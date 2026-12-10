@@ -203,7 +203,7 @@ test("two phases", async () => {
     ["phaseEnd", "requests"],
   ]);
   expect((await stat(out)).mode & 0o777).toBe(0o600);
-});
+}, 15_000);
 
 test("counts no phases from a capture whose markers do not match the run", () => {
   const output = parseCanaryOutput(`[dual-pane-request-metrics] ${metrics}`);

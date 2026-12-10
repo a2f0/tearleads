@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+PKG_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+TARGET="${1:-}"
+OUT_DIR_ARG="${2:-}"
+
+usage() {
+  echo "Usage: $0 <ios|android> [output-dir]" >&2
+  exit 2
+}
+
+build_ios() {
+  if [ "$(uname -s)" != "Darwin" ]; then
+    echo "error: iOS XCFramework builds require macOS with Xcode." >&2
+    exit 1
+  fi
+  cd "$PKG_ROOT"
+  local target_dir="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
+  local out_dir="${OUT_DIR_ARG:-$PKG_ROOT/pkg/mobile}"
+  local header_dir="$PKG_ROOT/include"
+
+  cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios --crate-type staticlib
+  cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios-sim --crate-type staticlib
+
+  rm -rf "$out_dir/TearleadsNative.xcframework"
+  mkdir -p "$out_dir"
+  xcodebuild -create-xcframework \
+    -library "$target_dir/aarch64-apple-ios/release-native/libtearleads_native.a" \
+    -headers "$header_dir" \
+    -library "$target_dir/aarch64-apple-ios-sim/release-native/libtearleads_native.a" \
+    -headers "$header_dir" \
+    -output "$out_dir/TearleadsNative.xcframework"
+
+  echo "Built iOS XCFramework -> $out_dir/TearleadsNative.xcframework"
+}
+
+resolve_android_ndk_clang() {
+  local ndk_root="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+  local compiler_prefix="$1"
+  if [ -z "$ndk_root" ] || [ ! -d "$ndk_root" ]; then
+    echo "error: ANDROID_NDK_HOME (or ANDROID_NDK_ROOT) must point to the Android NDK." >&2
+    exit 1
+  fi
+  local host_tag
+  case "$(uname -s)" in
+    Darwin) host_tag="darwin-x86_64" ;;
+    Linux) host_tag="linux-x86_64" ;;
+    *)
+      echo "error: Unsupported host OS for Android NDK clang: $(uname -s)" >&2
+      exit 1
+      ;;
+  esac
+  local clang_bin="$ndk_root/toolchains/llvm/prebuilt/$host_tag/bin/${compiler_prefix}31-clang"
+  if [ ! -x "$clang_bin" ]; then
+    echo "error: Could not locate NDK clang at $clang_bin" >&2
+    exit 1
+  fi
+  printf '%s\n' "$clang_bin"
+}
+
+build_android() {
+  if ! command -v cargo-ndk >/dev/null 2>&1; then
+    echo "error: Android native builds require cargo-ndk and the Android NDK." >&2
+    exit 1
+  fi
+  cd "$PKG_ROOT"
+  local jni_libs="${OUT_DIR_ARG:-$PKG_ROOT/pkg/mobile/android/jniLibs}"
+  mkdir -p "$jni_libs"
+  cargo ndk -t arm64-v8a -t x86_64 -o "$jni_libs" build --locked --profile release-native -p tearleads-native
+
+  local abi prefix clang_bin
+  for pair in "arm64-v8a:aarch64-linux-android" "x86_64:x86_64-linux-android"; do
+    abi="${pair%%:*}"
+    prefix="${pair#*:}"
+    clang_bin="$(resolve_android_ndk_clang "$prefix")"
+    "$clang_bin" -shared -fPIC -O2 \
+      -I"$PKG_ROOT/include" \
+      "$PKG_ROOT/mobile/android/tearleads_jni.c" \
+      -L"$jni_libs/$abi" -ltearleads_native \
+      -Wl,-soname,libtearleads_native_jni.so \
+      -o "$jni_libs/$abi/libtearleads_native_jni.so"
+  done
+
+  echo "Built Android libtearleads_native.so + libtearleads_native_jni.so -> $jni_libs"
+}
+
+case "$TARGET" in
+  ios) build_ios ;;
+  android) build_android ;;
+  *) usage ;;
+esac

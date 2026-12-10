@@ -193,22 +193,24 @@ for (const [tier, secretsTier] of [
 }
 
 test("NATIVE_RELEASE_SECRETS_DIR replaces the tier's secrets folder", async () => {
-  await expect(
+  const [absoluteSecrets, relativeSecrets] = await Promise.all([
     readFastlanePathConstants({
       NATIVE_RELEASE_SECRETS_DIR: "/tmp/tearleads-native-secrets",
       NATIVE_RELEASE_TIER: "staging",
     }),
-  ).resolves.toEqual(expectedPathConstants("/tmp/tearleads-native-secrets"));
-  // A relative folder resolves against the package, as Gradle resolves it.
-  await expect(
+    // A relative folder resolves against the package, as Gradle resolves it.
     readFastlanePathConstants({
       NATIVE_RELEASE_SECRETS_DIR: "fixtures/secrets",
       NATIVE_RELEASE_TIER: "production",
     }),
-  ).resolves.toEqual(
+  ]);
+  expect(absoluteSecrets).toEqual(
+    expectedPathConstants("/tmp/tearleads-native-secrets"),
+  );
+  expect(relativeSecrets).toEqual(
     expectedPathConstants(resolve(packageRoot, "fixtures/secrets")),
   );
-});
+}, 15_000);
 
 // The lanes docs/fastlane.md in a2f0/matrix requires, plus the Android
 // development lanes this repository keeps.

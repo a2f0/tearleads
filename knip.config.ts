@@ -13,11 +13,7 @@ const rootToolingWorkspace = {
   ignoreBinaries: ["du", "pwsh", "shellcheck", "tokei"],
 };
 
-const capacitorNativePluginDependencies = [
-  "@capacitor-community/sqlite",
-  "@capawesome/capacitor-file-picker",
-  "@capgo/capacitor-native-biometric",
-];
+const capacitorNativePluginDependencies = ["@capawesome/capacitor-file-picker"];
 
 const baseConfig = {
   ...strictConfigDefaults,

@@ -50,18 +50,6 @@ const config: CapacitorConfig = {
     CapacitorHttp: {
       enabled: true,
     },
-    CapacitorSQLite: {
-      iosDatabaseLocation: "Library/CapacitorDatabase",
-      iosIsEncryption: true,
-      androidIsEncryption: true,
-      iosKeychainPrefix: appId,
-      iosBiometric: {
-        biometricAuth: false,
-      },
-      androidBiometric: {
-        biometricAuth: false,
-      },
-    },
   },
 };
 
