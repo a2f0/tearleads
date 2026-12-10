@@ -175,8 +175,9 @@ fi
 stop_app
 assert_cef_launch
 
-if [ -z "$(find "$smoke_root/data" -path '*/native-sqlite/*.sqlite3' -size +0c)" ]; then
-  echo "Expected a populated native SQLite database under $smoke_root/data." >&2
+expected_db_file=$(bun -e 'import { createHash } from "node:crypto"; const { databaseName } = await Bun.file(process.argv[1]).json(); if (typeof databaseName !== "string" || !databaseName) process.exit(1); process.stdout.write(createHash("sha256").update(databaseName, "utf8").digest("hex") + ".sqlite3");' "$first_state")
+if [ -z "$(find "$smoke_root/data" -path "*/native-sqlite/$expected_db_file" -size +0c)" ]; then
+  echo "Expected populated native SQLite database $expected_db_file under $smoke_root/data." >&2
   exit 1
 fi
 

@@ -18,6 +18,9 @@ case "$uname_s" in
     ;;
   MINGW* | MSYS* | CYGWIN*)
     LIB_NAME="tearleads_native.dll"
+    # Statically link the MSVC CRT so tearleads_native.dll loads on clean
+    # Windows installs without requiring a separate Visual C++ Redistributable.
+    export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
     ;;
   *)
     echo "error: unsupported OS for tearleads-native: $uname_s" >&2

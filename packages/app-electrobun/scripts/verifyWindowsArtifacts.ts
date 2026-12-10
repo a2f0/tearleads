@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { verifyNativeLibraryLoad } from "./verifyNativeLibraryLoad";
 import {
   windowsArtifactDigest,
   windowsReleaseNames,
@@ -68,20 +69,7 @@ async function verifyWindowsNativeLibrary(
     "Native Windows library must have IMAGE_FILE_DLL characteristic",
   );
   if (verifyNativeLoad) {
-    // Load the DLL in a short-lived child process so Windows releases its file
-    // handle before the caller cleans up the extracted temp directory.
-    const abi = execFileSync(
-      process.execPath,
-      [
-        "-e",
-        'import { dlopen, FFIType } from "bun:ffi"; const lib = dlopen(process.env.TEARLEADS_VERIFY_NATIVE_LIB!, { tearleads_native_abi_version: { args: [], returns: FFIType.u32 } }); const v = lib.symbols.tearleads_native_abi_version(); lib.close(); console.log(String(v));',
-      ],
-      {
-        encoding: "utf8",
-        env: { ...process.env, TEARLEADS_VERIFY_NATIVE_LIB: nativeLib },
-      },
-    ).trim();
-    assert.match(abi, /^[1-9]\d*$/u, "Unexpected tearleads_native ABI");
+    verifyNativeLibraryLoad(nativeLib);
   }
 }
 

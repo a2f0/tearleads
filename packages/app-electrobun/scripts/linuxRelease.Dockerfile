@@ -1,7 +1,7 @@
 FROM oven/bun:1.4.3-debian@sha256:923bedb355f7746666659f71e724998159a5c8c54bd1cb1030e1975a0698415b AS bun
 # Debian 12 (glibc 2.36) builds a linux/amd64 libtearleads_native.so compatible
-# with Ubuntu 24.04 (glibc 2.39) and older Linux desktops without needing a
-# separate apt layer for gcc/libc6-dev.
+# with Ubuntu 24.04 (glibc 2.39) and Linux desktops on glibc 2.36 or newer
+# without needing a separate apt layer for gcc/libc6-dev.
 FROM rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS rust-builder
 
 WORKDIR /workspace

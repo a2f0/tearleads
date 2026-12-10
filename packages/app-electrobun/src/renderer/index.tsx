@@ -122,9 +122,10 @@ renderApp(createRoot(elem), {
     // a replacement, which has the same WebKit worker-startup failure mode as
     // Capacitor's iOS shell.
     reuseDatabaseWorker: true,
-    // Electrobun has OPFS in its worker, but WKWebView does not expose
-    // navigator.storage.getDirectory on the renderer main thread. The default
-    // auto-detect path would fall back to ephemeral memory storage.
+    // Desktop persistence is backed by the Bun main process's native Rust
+    // SQLite3MultipleCiphers bridge under Utils.paths.userData; explicitly
+    // select persistent storage rather than relying on browser OPFS feature
+    // detection (which WKWebView omits on the main thread).
     storagePersistence: PERSISTENT_STORAGE_POLICY,
     telemetryConsent,
     wsUrl,

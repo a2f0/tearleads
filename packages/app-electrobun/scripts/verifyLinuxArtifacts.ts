@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { access, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { verifyNativeLibraryLoad } from "./verifyNativeLibraryLoad";
 
 type Updater = {
   validateUpdateManifest(
@@ -60,18 +61,7 @@ async function verifyLinuxNativeLibrary(
     "Native Linux library must target x86_64",
   );
   if (verifyNativeLoad) {
-    const abi = execFileSync(
-      process.execPath,
-      [
-        "-e",
-        'import { dlopen, FFIType } from "bun:ffi"; const lib = dlopen(process.env.TEARLEADS_VERIFY_NATIVE_LIB!, { tearleads_native_abi_version: { args: [], returns: FFIType.u32 } }); const v = lib.symbols.tearleads_native_abi_version(); lib.close(); console.log(String(v));',
-      ],
-      {
-        encoding: "utf8",
-        env: { ...process.env, TEARLEADS_VERIFY_NATIVE_LIB: nativeLib },
-      },
-    ).trim();
-    assert.match(abi, /^[1-9]\d*$/u, "Unexpected libtearleads_native ABI");
+    verifyNativeLibraryLoad(nativeLib);
   }
 }
 

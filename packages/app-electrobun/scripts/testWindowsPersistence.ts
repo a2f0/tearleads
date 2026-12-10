@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -180,8 +181,15 @@ try {
     await mkdir(environment.LOCALAPPDATA);
   }
   await runRound("first", launcherPath);
+  const firstSnapshot = (await Bun.file(firstState).json()) as {
+    readonly databaseName?: string;
+  };
+  if (!firstSnapshot.databaseName) {
+    throw new Error("First-launch snapshot omitted databaseName.");
+  }
+  const expectedDbFile = `${createHash("sha256").update(firstSnapshot.databaseName, "utf8").digest("hex")}.sqlite3`;
   const nativeDbs = Array.from(
-    new Bun.Glob("**/native-sqlite/*.sqlite3").scanSync({
+    new Bun.Glob(`**/native-sqlite/${expectedDbFile}`).scanSync({
       cwd: environment.LOCALAPPDATA,
       absolute: true,
     }),
@@ -191,7 +199,7 @@ try {
     nativeDbs.every((file) => Bun.file(file).size === 0)
   ) {
     throw new Error(
-      `Expected a populated native SQLite database under ${environment.LOCALAPPDATA}.`,
+      `Expected populated native SQLite database ${expectedDbFile} under ${environment.LOCALAPPDATA}.`,
     );
   }
   await runRound("reopen", launcherPath);

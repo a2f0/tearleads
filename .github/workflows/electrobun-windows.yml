@@ -98,6 +98,7 @@ jobs:
       - name: Build native @tearleads/core library
         shell: bash
         run: |
+          # Remove the Ubuntu shared library bundled inside tearleads-core-wasm.
           rm -f packages/core/pkg/native/libtearleads_native.so
           env -u TEARLEADS_CORE_USE_PREBUILT_WASM bash packages/core/scripts/buildNative.sh
           echo "TEARLEADS_CORE_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"
@@ -165,6 +166,7 @@ jobs:
       - name: Build native @tearleads/core library in source export
         run: |
           release_root="$(cygpath -u "$RUNNER_TEMP")/windows-release"
+          # Remove the Ubuntu shared library bundled inside tearleads-core-wasm.
           rm -f "$release_root/packages/core/pkg/native/libtearleads_native.so"
           CARGO_TARGET_DIR="$(cygpath -m "$GITHUB_WORKSPACE/packages/core/target")" \
             env -u TEARLEADS_CORE_USE_PREBUILT_WASM \
