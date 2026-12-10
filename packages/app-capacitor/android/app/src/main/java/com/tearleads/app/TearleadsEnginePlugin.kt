@@ -230,8 +230,8 @@ class TearleadsEnginePlugin : Plugin() {
             if (manager != null) {
                 manager.wipeAllStorage()
             } else {
-                if (::sqliteDir.isInitialized && sqliteDir.exists()) {
-                    sqliteDir.walkBottomUp().forEach { it.delete() }
+                if (::sqliteDir.isInitialized) {
+                    tearleadsDeleteDirectoryRecursively(sqliteDir)
                 }
                 blobStore.wipeAll()
             }

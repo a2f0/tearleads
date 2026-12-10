@@ -26,7 +26,7 @@ import { clearNativeAppCache } from "./files/clearNativeAppCache";
 import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
 import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
 import {
-  resolveCapacitorNativeEngineCapabilities,
+  resolveCapacitorNativeEngineCapabilitiesOrFallback,
   TearleadsEngine,
 } from "./native/tearleadsEnginePlugin";
 
@@ -55,7 +55,7 @@ const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
 // Error reports follow the user's anonymous-telemetry opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
 const nativeCapabilities = Capacitor.isNativePlatform()
-  ? await resolveCapacitorNativeEngineCapabilities()
+  ? await resolveCapacitorNativeEngineCapabilitiesOrFallback()
   : null;
 const hostConfig = createAppHostConfig({
   apiBaseUrl,
@@ -85,6 +85,7 @@ const hostConfig = createAppHostConfig({
   // store (`Application Support/tearleads/blobs` on iOS,
   // `noBackupFilesDir/tearleads/blobs` on Android) wrapped with local-keyring
   // AES-256-GCM by `TearleadsProvider`, avoiding WebView IndexedDB quotas.
+  // Greenfield cutover per roadmap #3767 (no legacy IndexedDB migration shim).
   createBackingBlobStore: nativeCapabilities?.nativeBlobs
     ? (namespace) => createCapacitorNativeBlobStore(TearleadsEngine, namespace)
     : undefined,
@@ -126,7 +127,8 @@ const hostConfig = createAppHostConfig({
     ? createCapacitorScanner
     : undefined,
   // Use the native Rust `SQLite3MultipleCiphers` plugin when linked into the
-  // mobile binary; otherwise run the dedicated WebView SQLite worker.
+  // mobile binary (greenfield cutover per #3767, no OPFS migration shim);
+  // otherwise run the dedicated WebView SQLite worker.
   createSQLiteRuntime: nativeCapabilities?.nativeSqlite
     ? () => createCapacitorNativeSQLiteRuntime(TearleadsEngine)
     : createCapacitorSQLiteRuntime,

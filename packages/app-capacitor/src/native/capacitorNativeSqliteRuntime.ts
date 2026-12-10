@@ -92,15 +92,20 @@ function createCapacitorNativeSqliteSlot(
   const id: string = crypto.randomUUID();
   let status: "open" | "destroyed" = "open";
 
-  async function callPlugin(method: string, params?: unknown): Promise<object> {
+  function assertOpen(): void {
     if (status === "destroyed") {
       throw new Error("Database worker client has been destroyed.");
     }
+  }
+
+  async function callPlugin(method: string, params?: unknown): Promise<object> {
+    assertOpen();
     const raw = await plugin.sqliteRpc({
       connectionId: id,
       method,
       ...(params !== undefined ? { paramsJson: JSON.stringify(params) } : {}),
     });
+    assertOpen();
     return parseRpcResponse(raw);
   }
 

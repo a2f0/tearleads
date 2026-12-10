@@ -1,159 +1,5 @@
 import Capacitor
-import Darwin
 import Foundation
-
-private let expectedNativeAbiVersion: UInt32 = 3
-
-/// Dynamic C-ABI adapter over `libtearleads_native` (`TearleadsNative.xcframework`).
-/// Resolves exported symbols at runtime via `dlsym(RTLD_DEFAULT, ...)` so iOS
-/// simulator builds without the Rust XCFramework compile cleanly while release
-/// builds linking the XCFramework (with `-force_load`) run native Rust SQLite.
-private final class TearleadsNativeDynamicSqliteBackend: TearleadsSqliteBackend {
-    private typealias AbiVersionFn = @convention(c) () -> UInt32
-    private typealias FreeFn = @convention(c) (UInt64, UInt64) -> Void
-    private typealias OpenMemoryFn = @convention(c) (
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?
-    ) -> Int32
-    private typealias OpenPersistentFn = @convention(c) (
-        UnsafePointer<UInt8>?,
-        UInt64,
-        UnsafePointer<UInt8>?,
-        UInt64,
-        UInt64,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?
-    ) -> Int32
-    private typealias ExecFn = @convention(c) (
-        UInt64,
-        UnsafePointer<UInt8>?,
-        UInt64,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?
-    ) -> Int32
-    private typealias CloseFn = @convention(c) (UInt64) -> Int32
-
-    private let freeFn: FreeFn
-    private let openMemoryFn: OpenMemoryFn
-    private let openPersistentFn: OpenPersistentFn
-    private let execFn: ExecFn
-    private let closeFn: CloseFn
-
-    static func resolve() -> TearleadsNativeDynamicSqliteBackend? {
-        // Darwin RTLD_DEFAULT is ((void *) -2).
-        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
-        guard let abiPtr = dlsym(rtldDefault, "tearleads_native_abi_version"),
-              let freePtr = dlsym(rtldDefault, "tearleads_native_free"),
-              let openMemPtr = dlsym(rtldDefault, "tearleads_native_sqlite_open_memory"),
-              let openPerPtr = dlsym(rtldDefault, "tearleads_native_sqlite_open_persistent"),
-              let execPtr = dlsym(rtldDefault, "tearleads_native_sqlite_exec"),
-              let closePtr = dlsym(rtldDefault, "tearleads_native_sqlite_close") else {
-            return nil
-        }
-        let abiVersionFn = unsafeBitCast(abiPtr, to: AbiVersionFn.self)
-        guard abiVersionFn() == expectedNativeAbiVersion else {
-            return nil
-        }
-        return TearleadsNativeDynamicSqliteBackend(
-            freeFn: unsafeBitCast(freePtr, to: FreeFn.self),
-            openMemoryFn: unsafeBitCast(openMemPtr, to: OpenMemoryFn.self),
-            openPersistentFn: unsafeBitCast(openPerPtr, to: OpenPersistentFn.self),
-            execFn: unsafeBitCast(execPtr, to: ExecFn.self),
-            closeFn: unsafeBitCast(closePtr, to: CloseFn.self)
-        )
-    }
-
-    private init(
-        freeFn: @escaping FreeFn,
-        openMemoryFn: @escaping OpenMemoryFn,
-        openPersistentFn: @escaping OpenPersistentFn,
-        execFn: @escaping ExecFn,
-        closeFn: @escaping CloseFn
-    ) {
-        self.freeFn = freeFn
-        self.openMemoryFn = openMemoryFn
-        self.openPersistentFn = openPersistentFn
-        self.execFn = execFn
-        self.closeFn = closeFn
-    }
-
-    private func takeNativeBuffer(ptrAddr: UInt64, len: UInt64) throws -> Data {
-        guard ptrAddr != 0, len != 0 else {
-            return Data()
-        }
-        defer { freeFn(ptrAddr, len) }
-        guard len <= UInt64(Int.max),
-              let addr = UInt(exactly: ptrAddr),
-              let rawPtr = UnsafeRawPointer(bitPattern: addr) else {
-            throw TearleadsEngineStorageError.io("Native SQLite buffer pointer or length out of range.")
-        }
-        return Data(bytes: rawPtr, count: Int(len))
-    }
-
-    func openMemory() throws -> UInt64 {
-        var handle: UInt64 = 0
-        var errPtr: UInt64 = 0
-        var errLen: UInt64 = 0
-        let rc = openMemoryFn(&handle, &errPtr, &errLen)
-        if rc != 0 {
-            let errData = (try? takeNativeBuffer(ptrAddr: errPtr, len: errLen)) ?? Data()
-            throw TearleadsEngineStorageError.io(
-                extractNativeErrorMessage(errData, fallback: "Failed to open native memory SQLite.")
-            )
-        }
-        return handle
-    }
-
-    func openPersistent(databaseFile: String, key: [UInt8]) throws -> UInt64 {
-        let pathBytes = Array(databaseFile.utf8)
-        var handle: UInt64 = 0
-        var errPtr: UInt64 = 0
-        var errLen: UInt64 = 0
-        let rc: Int32 = pathBytes.withUnsafeBufferPointer { pathBuf in
-            key.withUnsafeBufferPointer { keyBuf in
-                openPersistentFn(
-                    pathBuf.baseAddress,
-                    UInt64(pathBuf.count),
-                    keyBuf.baseAddress,
-                    UInt64(keyBuf.count),
-                    0,
-                    &handle,
-                    &errPtr,
-                    &errLen
-                )
-            }
-        }
-        if rc != 0 {
-            let errData = (try? takeNativeBuffer(ptrAddr: errPtr, len: errLen)) ?? Data()
-            throw TearleadsEngineStorageError.io(
-                extractNativeErrorMessage(errData, fallback: "Failed to open native persistent SQLite.")
-            )
-        }
-        return handle
-    }
-
-    func exec(handle: UInt64, requestJson: Data) throws -> Data {
-        var outPtr: UInt64 = 0
-        var outLen: UInt64 = 0
-        let rc: Int32 = requestJson.withUnsafeBytes { rawBuf in
-            let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
-            return execFn(handle, ptr, UInt64(requestJson.count), &outPtr, &outLen)
-        }
-        let payload = try takeNativeBuffer(ptrAddr: outPtr, len: outLen)
-        if rc != 0 {
-            throw TearleadsEngineStorageError.io(
-                extractNativeErrorMessage(payload, fallback: "Native SQLite execution failed.")
-            )
-        }
-        return payload
-    }
-
-    func close(handle: UInt64) {
-        _ = closeFn(handle)
-    }
-}
 
 /// First-party Capacitor storage plugin backed by atomic native disk blobs and
 /// (when `TearleadsNative.xcframework` is linked) native Rust `SQLite3MultipleCiphers`.
@@ -176,6 +22,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private let queue = DispatchQueue(label: "com.tearleads.app.tearleads-engine", qos: .userInitiated)
+    private let queueKey = DispatchSpecificKey<Void>()
     private let blobsDir: URL
     private let sqliteDir: URL
     private let blobStore: TearleadsNativeBlobStore
@@ -203,14 +50,20 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             self.sqliteManager = nil
         }
         super.init()
+        queue.setSpecific(key: queueKey, value: ())
     }
 
     deinit {
         let manager = sqliteManager
         let store = blobStore
-        queue.sync {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
             manager?.closeAll()
             store.closeAll()
+        } else {
+            queue.async {
+                manager?.closeAll()
+                store.closeAll()
+            }
         }
     }
 

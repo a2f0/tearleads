@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import TearleadsEngineState
@@ -230,5 +231,92 @@ final class TearleadsEngineCoreTests: XCTestCase {
         }
         // The 17th memory handle must have evicted the 1st.
         XCTAssertEqual(backend.closedHandles, [1])
+    }
+
+    func testSqliteManagerDeleteSurfacesUnlinkFailure() throws {
+        let sqliteDir = tempRoot.appendingPathComponent("sqlite-unlink-fail", isDirectory: true)
+        let backend = StubSqliteBackend()
+        let manager = TearleadsNativeSqliteManager(sqliteDir: sqliteDir, backend: backend)
+        let key = Data([UInt8](repeating: 0x11, count: 32)).base64EncodedString()
+        let initParams = "{\"dbName\":\"stuck-db\",\"cipher\":\"chacha20\",\"key\":\"\(key)\",\"persistence\":\"opfs-sahpool\"}"
+        _ = manager.handleRequest(connectionId: "c1", method: "init", paramsJson: initParams)
+        let dbFile = backend.openedPersistent[0].file
+        _ = manager.handleRequest(connectionId: "c1", method: "close", paramsJson: nil)
+
+        // Replace the file with a directory so POSIX unlink() returns EPERM/EISDIR.
+        try FileManager.default.removeItem(atPath: dbFile)
+        try FileManager.default.createDirectory(atPath: dbFile, withIntermediateDirectories: true)
+
+        let delRes = try parseResponse(
+            manager.handleRequest(connectionId: "c1", method: "delete", paramsJson: nil)
+        )
+        XCTAssertEqual(delRes["ok"] as? Bool, false)
+    }
+
+    func testDynamicSqliteBackendWorksAgainstRealNativeLibraryWhenPresent() throws {
+        let sourceUrl = URL(fileURLWithPath: #filePath)
+        // packages/app-capacitor/ios/App/TearleadsEngineState/Tests/TearleadsEngineStateTests/TearleadsEngineCoreTests.swift
+        let packagesDir = sourceUrl
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let dylibUrl = packagesDir.appendingPathComponent("core/pkg/native/libtearleads_native.dylib")
+        guard FileManager.default.fileExists(atPath: dylibUrl.path) else {
+            return
+        }
+        guard let dlHandle = dlopen(dylibUrl.path, RTLD_NOW | RTLD_LOCAL) else {
+            XCTFail("Failed to dlopen \(dylibUrl.path)")
+            return
+        }
+        defer { dlclose(dlHandle) }
+
+        let backend = try XCTUnwrap(TearleadsNativeDynamicSqliteBackend.resolve(libraryHandle: dlHandle))
+        let sqliteDir = tempRoot.appendingPathComponent("real-native-sqlite", isDirectory: true)
+        let manager = TearleadsNativeSqliteManager(sqliteDir: sqliteDir, backend: backend)
+        let key = Data([UInt8](repeating: 0x42, count: 32)).base64EncodedString()
+        let wrongKey = Data([UInt8](repeating: 0x99, count: 32)).base64EncodedString()
+
+        let initParams = "{\"dbName\":\"real-vault\",\"cipher\":\"chacha20\",\"key\":\"\(key)\",\"persistence\":\"opfs-sahpool\"}"
+        let open1 = try parseResponse(manager.handleRequest(connectionId: "r1", method: "init", paramsJson: initParams))
+        XCTAssertEqual(open1["ok"] as? Bool, true)
+
+        let create = try parseResponse(
+            manager.handleRequest(
+                connectionId: "r1",
+                method: "exec",
+                paramsJson: "{\"sql\":\"CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 'secret-note');\"}"
+            )
+        )
+        XCTAssertEqual(create["ok"] as? Bool, true)
+
+        let query = try parseResponse(
+            manager.handleRequest(
+                connectionId: "r1",
+                method: "exec",
+                paramsJson: "{\"sql\":\"SELECT id, body FROM notes WHERE id = ?\",\"bind\":[1],\"rowMode\":\"object\"}"
+            )
+        )
+        XCTAssertEqual(query["ok"] as? Bool, true)
+        let rows = try XCTUnwrap(query["rows"] as? [[String: Any]])
+        XCTAssertEqual(rows.first?["body"] as? String, "secret-note")
+
+        _ = manager.handleRequest(connectionId: "r1", method: "close", paramsJson: nil)
+
+        // Wrong ChaCha20 key must be rejected by real SQLite3MultipleCiphers.
+        let wrongParams = "{\"dbName\":\"real-vault\",\"cipher\":\"chacha20\",\"key\":\"\(wrongKey)\",\"persistence\":\"opfs-sahpool\"}"
+        let wrongOpen = try parseResponse(
+            manager.handleRequest(connectionId: "r2", method: "init", paramsJson: wrongParams)
+        )
+        XCTAssertEqual(wrongOpen["ok"] as? Bool, false)
+
+        // Correct key reopens and deletes cleanly.
+        let reopen = try parseResponse(manager.handleRequest(connectionId: "r3", method: "init", paramsJson: initParams))
+        XCTAssertEqual(reopen["ok"] as? Bool, true)
+        let delRes = try parseResponse(manager.handleRequest(connectionId: "r3", method: "delete", paramsJson: nil))
+        XCTAssertEqual(delRes["ok"] as? Bool, true)
     }
 }

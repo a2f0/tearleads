@@ -59,10 +59,18 @@ internal fun tearleadsEnsurePrivateDirectory(dir: File) {
     }
 }
 
-private fun deleteDirectoryRecursively(dir: File) {
-    if (!dir.exists()) return
+internal fun tearleadsDeleteDirectoryRecursively(dir: File) {
+    if (!Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
     dir.walkBottomUp().forEach { entry ->
-        entry.delete()
+        try {
+            Files.deleteIfExists(entry.toPath())
+        } catch (error: Throwable) {
+            throw TearleadsEngineStorageException(
+                false,
+                "Failed to delete native storage path ${entry.name}: ${error.message ?: error}",
+                error,
+            )
+        }
     }
 }
 
@@ -262,7 +270,7 @@ internal class TearleadsNativeBlobStore(
 
     fun wipeAll() {
         closeAll()
-        deleteDirectoryRecursively(blobsDir)
+        tearleadsDeleteDirectoryRecursively(blobsDir)
     }
 
     private fun resolveBlobLocation(namespace: String, storageKey: String): Pair<Path, Path> {

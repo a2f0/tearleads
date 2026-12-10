@@ -219,6 +219,31 @@ class TearleadsEnginePluginTest {
     }
 
     @Test
+    fun sqliteManagerDeleteSurfacesUnlinkFailure() {
+        val sqliteDir = File(tempFolder.root, "sqlite-unlink-fail")
+        val backend = StubSqliteBackend()
+        val manager = TearleadsNativeSqliteManager(sqliteDir = sqliteDir, backend = backend)
+        val key = Base64.getEncoder().encodeToString(ByteArray(32) { 0x11.toByte() })
+        val initParams = JSONObject()
+            .put("dbName", "stuck-db")
+            .put("cipher", "chacha20")
+            .put("key", key)
+            .put("persistence", "opfs-sahpool")
+            .toString()
+        manager.handleRequest("c1", "init", initParams)
+        val dbFile = File(backend.openedPersistent[0].second)
+        manager.handleRequest("c1", "close", null)
+
+        // Replace DB file with a non-empty directory so Files.deleteIfExists throws DirectoryNotEmptyException.
+        assertTrue(dbFile.delete())
+        assertTrue(dbFile.mkdirs())
+        File(dbFile, "blocker").writeText("keep")
+
+        val delRes = JSONObject(manager.handleRequest("c1", "delete", null))
+        assertFalse(delRes.getBoolean("ok"))
+    }
+
+    @Test
     fun parseOptionalLongRejectsBooleansAndFractions() {
         assertNull(parseOptionalLong(JSONObject(), "offset"))
         assertEquals(123L, parseOptionalLong(JSONObject().put("offset", 123), "offset"))

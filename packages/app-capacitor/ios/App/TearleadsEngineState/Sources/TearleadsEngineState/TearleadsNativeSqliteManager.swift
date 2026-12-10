@@ -9,6 +9,165 @@ protocol TearleadsSqliteBackend: AnyObject {
     func close(handle: UInt64)
 }
 
+private let expectedNativeAbiVersion: UInt32 = 3
+
+/// Dynamic C-ABI adapter over `libtearleads_native` (`TearleadsNative.xcframework`
+/// or `libtearleads_native.dylib`). Resolves exported symbols at runtime via
+/// `dlsym` so iOS simulator builds without the Rust XCFramework compile cleanly
+/// while builds linking the XCFramework (with `-force_load`) run native Rust SQLite.
+final class TearleadsNativeDynamicSqliteBackend: TearleadsSqliteBackend {
+    private typealias AbiVersionFn = @convention(c) () -> UInt32
+    private typealias FreeFn = @convention(c) (UInt64, UInt64) -> Void
+    private typealias OpenMemoryFn = @convention(c) (
+        UnsafeMutablePointer<UInt64>?,
+        UnsafeMutablePointer<UInt64>?,
+        UnsafeMutablePointer<UInt64>?
+    ) -> Int32
+    private typealias OpenPersistentFn = @convention(c) (
+        UnsafePointer<UInt8>?,
+        UInt64,
+        UnsafePointer<UInt8>?,
+        UInt64,
+        UInt64,
+        UnsafeMutablePointer<UInt64>?,
+        UnsafeMutablePointer<UInt64>?,
+        UnsafeMutablePointer<UInt64>?
+    ) -> Int32
+    private typealias ExecFn = @convention(c) (
+        UInt64,
+        UnsafePointer<UInt8>?,
+        UInt64,
+        UnsafeMutablePointer<UInt64>?,
+        UnsafeMutablePointer<UInt64>?
+    ) -> Int32
+    private typealias CloseFn = @convention(c) (UInt64) -> Int32
+
+    private let freeFn: FreeFn
+    private let openMemoryFn: OpenMemoryFn
+    private let openPersistentFn: OpenPersistentFn
+    private let execFn: ExecFn
+    private let closeFn: CloseFn
+
+    /// Resolves C-ABI symbols from `libraryHandle` (defaults to Darwin `RTLD_DEFAULT`).
+    static func resolve(
+        libraryHandle: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: -2)
+    ) -> TearleadsNativeDynamicSqliteBackend? {
+        guard let abiPtr = dlsym(libraryHandle, "tearleads_native_abi_version"),
+              let freePtr = dlsym(libraryHandle, "tearleads_native_free"),
+              let openMemPtr = dlsym(libraryHandle, "tearleads_native_sqlite_open_memory"),
+              let openPerPtr = dlsym(libraryHandle, "tearleads_native_sqlite_open_persistent"),
+              let execPtr = dlsym(libraryHandle, "tearleads_native_sqlite_exec"),
+              let closePtr = dlsym(libraryHandle, "tearleads_native_sqlite_close") else {
+            return nil
+        }
+        let abiVersionFn = unsafeBitCast(abiPtr, to: AbiVersionFn.self)
+        guard abiVersionFn() == expectedNativeAbiVersion else {
+            return nil
+        }
+        return TearleadsNativeDynamicSqliteBackend(
+            freeFn: unsafeBitCast(freePtr, to: FreeFn.self),
+            openMemoryFn: unsafeBitCast(openMemPtr, to: OpenMemoryFn.self),
+            openPersistentFn: unsafeBitCast(openPerPtr, to: OpenPersistentFn.self),
+            execFn: unsafeBitCast(execPtr, to: ExecFn.self),
+            closeFn: unsafeBitCast(closePtr, to: CloseFn.self)
+        )
+    }
+
+    private init(
+        freeFn: @escaping FreeFn,
+        openMemoryFn: @escaping OpenMemoryFn,
+        openPersistentFn: @escaping OpenPersistentFn,
+        execFn: @escaping ExecFn,
+        closeFn: @escaping CloseFn
+    ) {
+        self.freeFn = freeFn
+        self.openMemoryFn = openMemoryFn
+        self.openPersistentFn = openPersistentFn
+        self.execFn = execFn
+        self.closeFn = closeFn
+    }
+
+    private func takeNativeBuffer(ptrAddr: UInt64, len: UInt64) throws -> Data {
+        guard ptrAddr != 0, len != 0 else {
+            return Data()
+        }
+        defer { freeFn(ptrAddr, len) }
+        guard len <= UInt64(Int.max),
+              let addr = UInt(exactly: ptrAddr),
+              let rawPtr = UnsafeRawPointer(bitPattern: addr) else {
+            throw TearleadsEngineStorageError.io(
+                "Native SQLite buffer pointer or length out of range."
+            )
+        }
+        return Data(bytes: rawPtr, count: Int(len))
+    }
+
+    func openMemory() throws -> UInt64 {
+        var handle: UInt64 = 0
+        var errPtr: UInt64 = 0
+        var errLen: UInt64 = 0
+        let rc = openMemoryFn(&handle, &errPtr, &errLen)
+        if rc != 0 {
+            let errData = (try? takeNativeBuffer(ptrAddr: errPtr, len: errLen)) ?? Data()
+            throw TearleadsEngineStorageError.io(
+                extractNativeErrorMessage(errData, fallback: "Failed to open native memory SQLite.")
+            )
+        }
+        return handle
+    }
+
+    func openPersistent(databaseFile: String, key: [UInt8]) throws -> UInt64 {
+        let pathBytes = Array(databaseFile.utf8)
+        var handle: UInt64 = 0
+        var errPtr: UInt64 = 0
+        var errLen: UInt64 = 0
+        let rc: Int32 = pathBytes.withUnsafeBufferPointer { pathBuf in
+            key.withUnsafeBufferPointer { keyBuf in
+                openPersistentFn(
+                    pathBuf.baseAddress,
+                    UInt64(pathBuf.count),
+                    keyBuf.baseAddress,
+                    UInt64(keyBuf.count),
+                    0,
+                    &handle,
+                    &errPtr,
+                    &errLen
+                )
+            }
+        }
+        if rc != 0 {
+            let errData = (try? takeNativeBuffer(ptrAddr: errPtr, len: errLen)) ?? Data()
+            throw TearleadsEngineStorageError.io(
+                extractNativeErrorMessage(
+                    errData,
+                    fallback: "Failed to open native persistent SQLite."
+                )
+            )
+        }
+        return handle
+    }
+
+    func exec(handle: UInt64, requestJson: Data) throws -> Data {
+        var outPtr: UInt64 = 0
+        var outLen: UInt64 = 0
+        let rc: Int32 = requestJson.withUnsafeBytes { rawBuf in
+            let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
+            return execFn(handle, ptr, UInt64(requestJson.count), &outPtr, &outLen)
+        }
+        let payload = try takeNativeBuffer(ptrAddr: outPtr, len: outLen)
+        if rc != 0 {
+            throw TearleadsEngineStorageError.io(
+                extractNativeErrorMessage(payload, fallback: "Native SQLite execution failed.")
+            )
+        }
+        return payload
+    }
+
+    func close(handle: UInt64) {
+        _ = closeFn(handle)
+    }
+}
+
 private struct ActiveSqliteConnection {
     let handle: UInt64
     let filePath: String?
@@ -94,8 +253,13 @@ private func parseJsonObject(_ json: String?, label: String) throws -> [String: 
     return obj
 }
 
-private func unlinkSqliteFileIfPresent(_ path: String) {
-    _ = path.withCString { Darwin.unlink($0) }
+private func unlinkSqliteFileIfPresent(_ path: String) throws {
+    let rc = path.withCString { Darwin.unlink($0) }
+    if rc != 0 && errno != ENOENT {
+        let code = errno
+        let detail = strerror(code).map { String(cString: $0) } ?? "errno \(code)"
+        throw TearleadsEngineStorageError.io("Failed to delete native SQLite file: \(detail)")
+    }
 }
 
 /// Manages native Rust `SQLite3MultipleCiphers` handles on iOS.
@@ -157,7 +321,7 @@ final class TearleadsNativeSqliteManager {
             case "prepareDelete":
                 return "{\"ok\":true}"
             case "delete":
-                return handleDelete(connectionId: connectionId)
+                return try handleDelete(connectionId: connectionId)
             case "wipeStorage":
                 return try handleWipeStorage(connectionId: connectionId)
             default:
@@ -285,7 +449,7 @@ final class TearleadsNativeSqliteManager {
         return "{\"ok\":true,\"rows\":\(rowsJson)}"
     }
 
-    private func handleDelete(connectionId: String) -> String {
+    private func handleDelete(connectionId: String) throws -> String {
         let closed = closeConnection(connectionId)
         let targetFilePath = closed?.filePath ?? lastPersistentFileByConnection[connectionId]
         lastPersistentFileByConnection.removeValue(forKey: connectionId)
@@ -297,10 +461,10 @@ final class TearleadsNativeSqliteManager {
             for staleId in staleIds {
                 lastPersistentFileByConnection.removeValue(forKey: staleId)
             }
-            unlinkSqliteFileIfPresent(targetFilePath)
-            unlinkSqliteFileIfPresent("\(targetFilePath)-journal")
-            unlinkSqliteFileIfPresent("\(targetFilePath)-wal")
-            unlinkSqliteFileIfPresent("\(targetFilePath)-shm")
+            try unlinkSqliteFileIfPresent(targetFilePath)
+            try unlinkSqliteFileIfPresent("\(targetFilePath)-journal")
+            try unlinkSqliteFileIfPresent("\(targetFilePath)-wal")
+            try unlinkSqliteFileIfPresent("\(targetFilePath)-shm")
         }
         return "{\"ok\":true}"
     }

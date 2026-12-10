@@ -8,6 +8,7 @@ import {
 } from "./capacitorNativeSqliteRuntimeState";
 import {
   resolveCapacitorNativeEngineCapabilities,
+  resolveCapacitorNativeEngineCapabilitiesOrFallback,
   type TearleadsEnginePlugin,
 } from "./tearleadsEnginePlugin";
 
@@ -139,6 +140,13 @@ test("resolveCapacitorNativeEngineCapabilities validates capability flags", asyn
   await expect(
     resolveCapacitorNativeEngineCapabilities(malformedPlugin),
   ).rejects.toThrow("malformed flags");
+
+  expect(
+    await resolveCapacitorNativeEngineCapabilitiesOrFallback(malformedPlugin),
+  ).toEqual({
+    nativeBlobs: false,
+    nativeSqlite: false,
+  });
 });
 
 test("createCapacitorNativeBlobStore supports single-shot, streaming, chunked reads, abort, and delete", async () => {
@@ -262,6 +270,31 @@ test("createCapacitorNativeSQLiteRuntime executes object/array rows and handles 
   runtime.renewClient?.();
   runtime.destroy();
   runtime.terminateNow?.();
+});
+
+test("createCapacitorNativeSQLiteRuntime rejects an in-flight exec when retired mid-flight", async () => {
+  const { plugin } = createFakeEnginePlugin();
+  let resolveRpc: ((value: { responseJson: string }) => void) | undefined;
+  const slowPlugin: TearleadsEnginePlugin = {
+    ...plugin,
+    sqliteRpc({ method }) {
+      if (method === "exec") {
+        return new Promise((resolve) => {
+          resolveRpc = resolve;
+        });
+      }
+      return Promise.resolve({ responseJson: JSON.stringify({ ok: true }) });
+    },
+  };
+
+  const runtime = createCapacitorNativeSQLiteRuntime(slowPlugin);
+  const inFlight = runtime.client.exec({ sql: "SELECT 1" });
+  runtime.renewClient?.();
+  resolveRpc?.({
+    responseJson: JSON.stringify({ ok: true, rows: [{ x: 1 }] }),
+  });
+
+  await expect(inFlight).rejects.toThrow("destroyed");
 });
 
 test("transitionCapacitorNativeSqliteRuntimeState is pure and idempotent once closed", () => {

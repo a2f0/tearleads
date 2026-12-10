@@ -9,7 +9,7 @@ publish.workspace = true
 repository.workspace = true
 
 [lib]
-crate-type = ["cdylib", "staticlib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 serde_json.workspace = true

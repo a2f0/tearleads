@@ -82,3 +82,13 @@ export async function resolveCapacitorNativeEngineCapabilities(
   }
   return { nativeBlobs, nativeSqlite };
 }
+
+export async function resolveCapacitorNativeEngineCapabilitiesOrFallback(
+  plugin: TearleadsEnginePlugin = TearleadsEngine,
+): Promise<TearleadsEngineCapabilities> {
+  try {
+    return await resolveCapacitorNativeEngineCapabilities(plugin);
+  } catch {
+    return { nativeBlobs: false, nativeSqlite: false };
+  }
+}

@@ -133,12 +133,15 @@ private fun encodeJsonError(message: String): String =
     JSONObject().put("ok", false).put("message", message).toString()
 
 private fun unlinkSqliteFileIfPresent(path: String) {
-    runCatching { Files.deleteIfExists(File(path).toPath()) }
-}
-
-private fun deleteSqliteDirRecursively(dir: File) {
-    if (!dir.exists()) return
-    dir.walkBottomUp().forEach { it.delete() }
+    try {
+        Files.deleteIfExists(File(path).toPath())
+    } catch (error: Throwable) {
+        throw TearleadsEngineStorageException(
+            false,
+            "Failed to delete native SQLite file: ${error.message ?: error}",
+            error,
+        )
+    }
 }
 
 /**
@@ -162,7 +165,7 @@ internal class TearleadsNativeSqliteManager(
 
     fun wipeAllStorage() {
         closeAll()
-        deleteSqliteDirRecursively(sqliteDir)
+        tearleadsDeleteDirectoryRecursively(sqliteDir)
         onWipeBlobs?.invoke()
     }
 

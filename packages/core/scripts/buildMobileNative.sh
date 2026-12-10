@@ -21,8 +21,8 @@ build_ios() {
   local out_dir="$PKG_ROOT/pkg/mobile"
   local header_dir="$PKG_ROOT/include"
 
-  cargo build --locked --profile release-native -p tearleads-native --target aarch64-apple-ios
-  cargo build --locked --profile release-native -p tearleads-native --target aarch64-apple-ios-sim
+  cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios --crate-type staticlib
+  cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios-sim --crate-type staticlib
 
   rm -rf "$out_dir/TearleadsNative.xcframework"
   mkdir -p "$out_dir"
