@@ -303,16 +303,29 @@ pub fn list_local_intents_by_lane_status<S: StoragePort + ?Sized>(
     lane: LocalIntentLane,
     sync_status: LocalIntentSyncStatus,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    list_local_intents_by_lane_status_bounded(storage, lane, sync_status, usize::MAX)
+}
+
+/// Lists up to `limit` intents for `(lane, sync_status)` in FIFO `created_at` order.
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_local_intents_by_lane_status_bounded<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lane: LocalIntentLane,
+    sync_status: LocalIntentSyncStatus,
+    limit: usize,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
     let res = exec_sql(
         storage,
         &format!(
             r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
                WHERE lane = ?1 AND sync_status = ?2
-               ORDER BY created_at ASC, id ASC"#
+               ORDER BY created_at ASC, id ASC LIMIT ?3"#
         ),
         vec![
             SqlValue::Text(lane.as_str().to_owned()),
             SqlValue::Text(sync_status.as_str().to_owned()),
+            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
         ],
     )?;
     res.rows.iter().map(decode_local_intent).collect()

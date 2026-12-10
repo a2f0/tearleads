@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, delete_document_local_records, get_document,
     is_storage_key_referenced_by_any_attachment, list_contact_projections,
@@ -17,6 +18,7 @@ use tearleads_client::repos::history::{
     HistoryUpdateState, list_history_tail_updates_bounded, list_queued_history_updates,
 };
 use tearleads_client::repos::intents::count_document_local_intents;
+use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
@@ -51,12 +53,15 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
         let pending_intents =
             count_document_local_intents(&mut storage, local_id, server_id.as_deref())
                 .map_err(|e| ("repo_error", e.to_string()))?;
-        if !queued.is_empty() || pending_intents > 0 {
+        let pending_atts = list_pending_attachments(&mut storage, local_id)
+            .map_err(|e| ("repo_error", e.to_string()))?;
+        if !queued.is_empty() || pending_intents > 0 || !pending_atts.is_empty() {
             return Err((
                 "pending_local_writes",
                 format!(
-                    "cannot delete document '{local_id}' with {} unsynced updates and {pending_intents} pending intents; pass force: true to discard",
-                    queued.len()
+                    "cannot delete document '{local_id}' with {} unsynced updates, {pending_intents} pending intents, and {} pending attachments; pass force: true to discard",
+                    queued.len(),
+                    pending_atts.len()
                 ),
             ));
         }
@@ -103,6 +108,8 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
             .retain(|item| !matches_doc(item));
         sync.engine
             .drop_document_lanes(local_id, server_doc_id.as_deref());
+        sync.driver
+            .cancel_inflight_document_op(local_id, server_doc_id.as_deref());
     }
 
     let mut purged_blob_count = 0_u64;
@@ -168,6 +175,28 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
             "document_remotely_purged",
             format!("cannot relink terminally purged document '{local_id}'"),
         ));
+    }
+    let pauses =
+        read_org_sync_pause_state(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
+    if !pauses.paused.is_empty() {
+        let existing_links = list_document_container_links(&mut storage, local_id)
+            .map_err(|e| ("repo_error", e.to_string()))?;
+        for cid in existing_links.iter().chain(container_ids.iter()) {
+            let blocked = match get_container(&mut storage, cid)
+                .map_err(|e| ("repo_error", e.to_string()))?
+            {
+                Some(c) => pauses.paused.contains(&c.organization_id),
+                None => true,
+            };
+            if blocked {
+                return Err((
+                    "org_sync_paused",
+                    format!(
+                        "cannot relink document '{local_id}' while container '{cid}' org is paused"
+                    ),
+                ));
+            }
+        }
     }
     let refs: Vec<&str> = container_ids.iter().map(String::as_str).collect();
     let primary = refs.first().copied();

@@ -48,6 +48,7 @@ pub(crate) struct DocumentLanePageState {
 pub(crate) struct DocumentPullOpState {
     pub(crate) request_id: u64,
     pub(crate) frontier: DocumentPullFrontier,
+    pub(crate) cancelled: bool,
 }
 
 /// In-flight state for a step-driven document purge proof fetch (`GET /documents/{id}/purge`).
@@ -71,6 +72,7 @@ pub(crate) struct ContainerProjectionsOpState {
 pub(crate) struct DocumentAttachmentsOpState {
     pub(crate) request_id: u64,
     pub(crate) document_id: String,
+    pub(crate) cancelled: bool,
 }
 
 /// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.

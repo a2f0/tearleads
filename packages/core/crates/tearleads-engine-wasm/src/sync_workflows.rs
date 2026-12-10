@@ -128,6 +128,7 @@ impl WasmSyncRuntime {
             PendingHttpOp::DocumentPullPage(Box::new(DocumentPullOpState {
                 request_id,
                 frontier,
+                cancelled: false,
             })),
             request,
         ))
@@ -139,6 +140,14 @@ impl WasmSyncRuntime {
         op: &DocumentPullOpState,
         response: Result<HttpResponse, PortError>,
     ) -> Value {
+        if op.cancelled {
+            return json!({
+                "kind": "documentPullPage",
+                "requestId": op.request_id,
+                "ok": false,
+                "error": format!("document '{}' was deleted while pull was in flight", op.frontier.document_id),
+            });
+        }
         if let Err((_, msg)) =
             self.ensure_document_workflow_allowed(host, &op.frontier.document_id, true)
         {
@@ -401,6 +410,7 @@ impl WasmSyncRuntime {
             PendingHttpOp::DocumentAttachmentsList(Box::new(DocumentAttachmentsOpState {
                 request_id,
                 document_id,
+                cancelled: false,
             })),
             request,
         ))
@@ -412,6 +422,15 @@ impl WasmSyncRuntime {
         op: &DocumentAttachmentsOpState,
         response: Result<HttpResponse, PortError>,
     ) -> Value {
+        if op.cancelled {
+            return json!({
+                "kind": "documentAttachmentsList",
+                "requestId": op.request_id,
+                "ok": false,
+                "documentId": op.document_id,
+                "error": format!("document '{}' was deleted while attachment list was in flight", op.document_id),
+            });
+        }
         if let Err((_, msg)) = self.ensure_document_workflow_allowed(host, &op.document_id, true) {
             return json!({
                 "kind": "documentAttachmentsList",

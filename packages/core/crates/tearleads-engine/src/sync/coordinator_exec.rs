@@ -450,7 +450,7 @@ impl SyncEngine {
         Ok(())
     }
 
-    fn pause_gate_fast_path(&self) -> Option<bool> {
+    pub(super) fn pause_gate_fast_path(&self) -> Option<bool> {
         (!matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read))
             .then_some(true)
             .or_else(|| (!self.has_any_paused_organization()).then_some(false))

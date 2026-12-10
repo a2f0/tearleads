@@ -178,12 +178,16 @@ fn paused_organization_refuses_step_driven_sync_workflows_and_logout_clears() {
             "text": "in paused org"
         }),
     );
-    let _ = call_ok(
+    // Attempting to relink a document out of a paused org must fail with org_sync_paused.
+    let relink_refused = call_state(
         &host,
         &mut state,
         "setDocumentContainerLinks",
-        &json!({ "localId": "doc-paused-resolved", "containerIds": ["ctr-active", "ctr-paused"] }),
+        &json!({ "localId": "doc-paused-resolved", "containerIds": ["ctr-active"] }),
     );
+    assert_eq!(relink_refused["ok"], false);
+    assert_eq!(relink_refused["code"], "org_sync_paused");
+
     let resolved_paused_refused = call_state(
         &host,
         &mut state,
@@ -383,20 +387,12 @@ fn container_projections_query_success_decoder() {
 
 #[test]
 fn delete_document_prevalidates_blob_store_and_prunes_pending_syncs() {
-    let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    assert_eq!(
-        call_state(&host, &mut state, "migrateSchema", &json!({}))["ok"],
-        true
-    );
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "saveDocument",
-            &json!({ "localId": "doc-keep", "containerId": "ctr-1", "runtimePeerSeed": "s1", "text": "keep" })
-        )["ok"],
-        true
+    let (host, mut state) = setup_authenticated_sync();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({ "localId": "doc-keep", "containerId": "ctr-1", "runtimePeerSeed": "s1", "text": "keep" }),
     );
     // No blob key installed -> purgeBlobs fails BEFORE deleting SQLite row.
     let failed = call_state(
@@ -406,47 +402,19 @@ fn delete_document_prevalidates_blob_store_and_prunes_pending_syncs() {
         &json!({ "localId": "doc-keep", "force": true, "purgeBlobs": true }),
     );
     assert_eq!(failed["ok"], false);
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "readDocument",
-            &json!({ "localId": "doc-keep" })
-        )["ok"],
-        true
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "readDocument",
+        &json!({ "localId": "doc-keep" }),
     );
-
-    // Deleting a document with a queued sync entry clears pendingDocumentSyncs.
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "syncInit",
-            &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" })
-        )["ok"],
-        true
-    );
-    assert_eq!(
-        call_state(
-            &host,
-            &mut state,
-            "syncSetSession",
-            &json!({
-                "userId": "u-1",
-                "token": "tok-1",
-                "issuedAtMs": 1_775_044_800_000_u64,
-                "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-            })
-        )["ok"],
-        true
-    );
-    let _ = call_state(
+    let _ = call_ok(
         &host,
         &mut state,
         "syncRequestDocumentSync",
         &json!({ "localId": "doc-keep", "documentId": "srv-keep" }),
     );
-    let stepped = call_state(&host, &mut state, "syncStep", &json!({}));
+    let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert_eq!(
         stepped["result"]["pendingDocumentSyncs"]
             .as_array()
@@ -454,7 +422,19 @@ fn delete_document_prevalidates_blob_store_and_prunes_pending_syncs() {
             .len(),
         1
     );
-    let deleted = call_state(
+    let pull = call_ok(
+        &host,
+        &mut state,
+        "syncPullDocumentPage",
+        &json!({
+            "documentId": "doc-keep",
+            "contentKeyEpoch": 1,
+            "expectedLinkSetManifestHash": "a".repeat(64),
+            "expectedTargetHash": "b".repeat(64)
+        }),
+    );
+    let pull_req = pull["result"]["pendingHttpRequestId"].as_u64().unwrap();
+    let deleted = call_ok(
         &host,
         &mut state,
         "deleteDocument",
@@ -468,4 +448,11 @@ fn delete_document_prevalidates_blob_store_and_prunes_pending_syncs() {
             .len(),
         0
     );
+    let late = call_ok(
+        &host,
+        &mut state,
+        "syncDeliverHttpResponse",
+        &json!({ "requestId": pull_req, "status": 200, "headers": [], "bodyBase64": encode_canonical_base64(b"{}") }),
+    );
+    assert_eq!(late["result"]["lastWorkflowResult"]["ok"], false);
 }

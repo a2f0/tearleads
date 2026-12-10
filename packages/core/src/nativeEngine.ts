@@ -42,16 +42,17 @@ export interface NativePersistentEngineOptions {
   /** Required persistent 32-byte AES-256-GCM key + namespace so disk blobs remain decryptable across reopens. */
   readonly blobEncryption: EngineWasmBlobEncryption;
   readonly runtimePeerSeed?: string;
+  /**
+   * Optional write-lock guard invoked synchronously before SQLite/blob mutations.
+   * Must NOT re-enter methods on the same {@link NativeEngineHost} handle (the
+   * native instance mutex is non-reentrant and would deadlock).
+   */
   readonly assertWritable?: (() => void) | undefined;
 }
 
 export interface NativeEngineHost
   extends EngineDomainMethods,
     EngineWasmSyncMethods {
-  callJson(
-    method: string,
-    params?: Record<string, unknown>,
-  ): Record<string, unknown>;
   close(): void;
 }
 
@@ -235,7 +236,6 @@ function wrapEngineHandle(
   return {
     ...domain,
     ...sync,
-    callJson,
     close,
   };
 }

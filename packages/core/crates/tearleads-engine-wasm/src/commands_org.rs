@@ -7,7 +7,7 @@ use tearleads_client::repos::device_enrollments::get_user_device_enrollment;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-    list_all_local_intents, list_local_intents_by_lane_status, list_local_sync_notices,
+    list_all_local_intents, list_local_intents_by_lane_status_bounded, list_local_sync_notices,
 };
 use tearleads_client::repos::org_ops::{
     load_org_data_usage_snapshot, read_org_sync_pause_state, write_org_sync_pause_change,
@@ -282,13 +282,13 @@ pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
         .unwrap_or(200)
         .clamp(1, 1000);
     let mut storage = HostStoragePort::new(host);
-    let mut rows = match (lane_raw, status_raw) {
+    let rows = match (lane_raw, status_raw) {
         (Some(l), Some(s)) => {
             let lane = LocalIntentLane::parse(l)
                 .ok_or_else(|| ("invalid_params", format!("unsupported intent lane '{l}'")))?;
             let status = LocalIntentSyncStatus::parse(s)
                 .ok_or_else(|| ("invalid_params", format!("unsupported intent status '{s}'")))?;
-            list_local_intents_by_lane_status(&mut storage, lane, status)
+            list_local_intents_by_lane_status_bounded(&mut storage, lane, status, limit)
                 .map_err(|e| ("repo_error", e.to_string()))?
         }
         (None, None) => list_all_local_intents(&mut storage, limit)
@@ -300,7 +300,6 @@ pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
             ));
         }
     };
-    rows.truncate(limit);
     let items: Vec<Value> = rows.into_iter().map(encode_intent).collect();
     Ok(json!({ "intents": items }))
 }

@@ -136,6 +136,29 @@ impl WasmSyncDriverState {
         }
     }
 
+    /// Marks an in-flight document pull or attachment-list workflow as cancelled
+    /// if it targets `local_id` or `server_doc_id` so late delivery cannot return
+    /// stale data for a locally deleted document.
+    pub(crate) fn cancel_inflight_document_op(
+        &mut self,
+        local_id: &str,
+        server_doc_id: Option<&str>,
+    ) {
+        let matches =
+            |doc_id: &str| doc_id == local_id || server_doc_id.is_some_and(|sid| doc_id == sid);
+        if let PendingHttpState::InFlight(op) = &mut self.http {
+            match op {
+                PendingHttpOp::DocumentPullPage(pull) if matches(&pull.frontier.document_id) => {
+                    pull.cancelled = true;
+                }
+                PendingHttpOp::DocumentAttachmentsList(att) if matches(&att.document_id) => {
+                    att.cancelled = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Consumes a fired timer iff its ID matches the currently armed timer.
     pub(crate) fn consume_fired_timer(&mut self, timer_id: u64) -> bool {
         match self.timer {

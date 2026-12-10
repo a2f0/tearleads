@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::sync::attention::SyncRefusalCode;
-use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 
 use super::SyncError;
@@ -103,11 +102,8 @@ impl SyncEngine {
         local_id: &str,
         document_id: &str,
     ) -> Result<bool, SyncError> {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(true);
-        }
-        if !self.has_any_paused_organization() {
-            return Ok(false);
+        if let Some(blocked) = self.pause_gate_fast_path() {
+            return Ok(blocked);
         }
         let mut linked: BTreeSet<String> = list_document_container_links(storage, local_id)?
             .into_iter()
