@@ -117,6 +117,7 @@ const runtimeFollowers = new WeakMap<Tearleads, () => void>();
  * unready and nothing it creates is sent.
  */
 function followRuntime(sdk: Tearleads, view: DeviceFirstView): void {
+  runtimeFollowers.get(sdk)?.();
   runtimeFollowers.set(
     sdk,
     sdk.runtime.subscribe(() =>

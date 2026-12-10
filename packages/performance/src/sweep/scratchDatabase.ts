@@ -3,13 +3,14 @@ import {
   PostgresPool,
 } from "@tearleads/api-shared/postgres-transport";
 import { parseLocalDatabaseUrl } from "../inProcess/postgresProxy";
+import { sweepSuiteDatabases } from "./suites";
 
-/** The only databases a sweep may drop: the probes' own. */
-const scratchDatabaseName = /^tearleads_[a-z]+_probe$/u;
+/** The only databases a sweep may drop: the six its probes measure against. */
+const scratchDatabases = new Set<string>(Object.values(sweepSuiteDatabases));
 
 /** The statements that leave `name` empty; refuses any other database. */
 export function recreateStatements(name: string): readonly string[] {
-  if (!scratchDatabaseName.test(name))
+  if (!scratchDatabases.has(name))
     throw new Error(`${name} is not a probe's scratch database.`);
   return [
     `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`,

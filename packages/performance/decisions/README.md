@@ -17,13 +17,17 @@ unsafe shortcuts.
 - [Epoch 4 decisions](epoch-4.md): ranked `D*` (database) and `P*` (protocol)
   proposals, architectural designs for cold hydration (#3497, #3498, #3499,
   #3500), cross-layer interactions, and declined candidates.
+- [Epoch 5 decisions](epoch-5.md): the queue after device chains, signed
+  content-key bundles, and background indexing landed; measurement repairs;
+  open items whose safety argument did not close; and declined candidates.
 
 ## Decision statuses
 
-Every entry in an epoch decision log carries one of four statuses:
+Every entry in an epoch decision log carries one of five statuses:
 
 | Status | Meaning |
 | --- | --- |
+| `open` | Measured and plausible, but a safety condition is unverified or an owner's ruling is needed; not in the active queue |
 | `planned` | Accepted for the active epoch queue with a measured baseline and target slice, not yet merged |
 | `shipped` | Merged to `main` with PR number and checkpoint id recorded |
 | `capability-trade` | Shipped or accepted with an explicit cross-dimension or UX tradeoff documented alongside its measurement |

@@ -1,6 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { sourceIdentity } from "../database/artifacts";
+import { isLoopbackHost } from "../inProcess/postgresProxy";
 import {
   privateDirectory,
   reportDirectory,
@@ -135,6 +136,10 @@ function namedServer(option: string): string {
     );
   if (url.search !== "" || url.hash !== "")
     throw new Error("--postgres takes no query string or fragment.");
+  if (!isLoopbackHost(url.hostname))
+    throw new Error(
+      "--postgres must name a loopback host: the sweep drops and creates its probes' databases there.",
+    );
   return option.replace(/\/+$/u, "");
 }
 
