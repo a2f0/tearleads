@@ -12,6 +12,8 @@ For protocol specifications and security guarantees, see the
   runtime behavior for `@tearleads/client-sdk`.
 - [User device state](user-device-state.md): the signed per-user device chain
   that separates the root identity from per-device keys.
+- [User device pairing](user-device-pairing.md): public-key pairing rendezvous,
+  cold recovery, and the two-way `Pair Device` tray app.
 - [User device descriptors](user-device-descriptors.md): the sealed platform and
   operating system each device entry carries, and how pairing confirms it.
 - [Verification](verification.md): local checks, test suites, and pinned tools.

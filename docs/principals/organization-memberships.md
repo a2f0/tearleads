@@ -137,15 +137,22 @@ reach another identity's data.
 
 A member cannot remove themselves, so leaving is a request an administrator
 acts on. The member's device first discovers and verifies the organization's
-current policy, then signs `{organizationId, userId, requestedAt, membersHead}`
-under the `tearleads.organization-leave-request.v2` domain with the member's
-identity signing key. `membersHead` is the exact [head](../glossary/sync.md#head)
+current policy, then signs `{organizationId, userId, requestedAt, membersHead,
+signerDeviceId, signerKeyFingerprint}` under the
+`tearleads.organization-leave-request.v3` domain
+([`organization.rs`](../../packages/core/crates/tearleads-core/src/keying/principal/organization.rs))
+using the install's active device `artifactSigner` (or the root key when no
+device signer is active;
+[`organizationMemberships.ts`](../../packages/client-sdk/src/client/organizations/organizationMemberships.ts)).
+`membersHead` is the exact [head](../glossary/sync.md#head)
 of the reserved Members group in that policy. The member files it with
 `PUT /organization-memberships/{organizationId}/leave-request`; `DELETE`
 withdraws it. The API checks that the request names the caller and the path's
-organization, was signed within ten minutes, and verifies against the caller's
-registered signing key; the window bounds how long a captured signature could
-re-file a withdrawn request. It also checks that `membersHead` is a stored state
+organization, was signed within ten minutes, and verifies the signer via
+`loadArtifactSignerPublicKey` under shared user-device-chain locks
+([`memberships.ts`](../../packages/api/src/workflows/organizations/memberships.ts));
+the window bounds how long a captured signature could re-file a withdrawn
+request. It also checks that `membersHead` is a stored state
 of the organization's Members group and that the member is in every Members
 state from that one on. It refuses a personal organization and a member who is
 the organization's only administrator, since no one else could approve the
@@ -161,8 +168,13 @@ content depends on the viewer's role, a change to `Admins` stamps the
 pending requests. Each administrator's client stores the request only if it
 names the organization and member, and shows it only if it verifies against the
 member's [trusted](../developer/client-sdk/trusted-user-identity.md),
-[pinned](../glossary/principals.md#identity-pin) identity, never the signing key
-served beside it, so a server cannot present a request the member never made.
+[pinned](../glossary/principals.md#identity-pin) root identity and verified
+[user device chain](../developer/user-device-state.md) (requiring the signing
+device to be active at the chain head via `resolvePolicyArtifactSignerPublicKey`
+with `requireActiveAtHead: true` in
+[`leaveRequestVerification.ts`](../../packages/client-sdk/src/workflows/organizations/memberships/leaveRequestVerification.ts)),
+never the signing key served beside it, so a server cannot present a request
+the member never made.
 
 The client also shows a request only while it belongs to the member's current
 membership, judged against the Members head in the client's own verified

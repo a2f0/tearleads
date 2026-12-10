@@ -1,65 +1,91 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="428" viewBox="0 0 720 428" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <title>Enrolling an install in its user’s device chain at sign-in</title>
-  <desc>After a sign-in the install reads and verifies its user’s chain. With no chain, the root signs a genesis for this install’s device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain never named it, the root adds this install’s device keys through the recovery key. If the chain named it and no longer does, it erases its keys and stays removed. The stored enrollment moves from pending to enrolled, and from either to removed.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="476" viewBox="0 0 720 476" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Enrolling an install in its user’s device chain</title>
+  <desc>Four paths where an install meets its user’s device chain: registration commits genesis atomically (or a root sign-in writes genesis if absent); an enrolled sign-in verifies the chain against its checkpoint and unwraps key epochs; public-key pairing or explicit cold recovery enrolls a new device; and a removed install erases its keys and keeps a removed marker until explicit cold recovery or re-pairing replaces it via allowRecoveryReplacement (pending at >= chainVersion, enrolled at > chainVersion).</desc>
   <defs>
     <marker id="device-enrollment-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
     <style>
-      .canvas { fill: #ffffff; }
+      .canvas,.box { fill: #ffffff; }
       .band { fill: #f8fafc; }
-      .box { fill: #ffffff; stroke: #4b5563; stroke-width: 1.25; }
-      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
+      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
+      .edge { fill: none; }
       .arrowhead { fill: #4b5563; }
       .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
       .name { font-size: 14px; font-weight: 600; fill: #111827; }
       .meta { font-size: 12px; fill: #4b5563; }
       .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .elabel { font-size: 12px; fill: #374151; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box { fill: #18181b; }
+        .band { fill: #242427; }
+        .box,.edge { stroke: #d4d4d8; }
+        .arrowhead,.meta { fill: #d4d4d8; }
+        .colhead,.name { fill: #fafafa; }
+        .mono { fill: #e4e4e7; }
+      }
     </style>
   </defs>
 
-  <rect width="720" height="428" class="canvas"/>
-  <rect x="230" y="16" width="260" height="40" rx="4" class="box"/>
-  <text x="360" y="41" text-anchor="middle" class="name">Sign-in succeeds</text>
-  <path d="M360 56 V82" class="edge" marker-end="url(#device-enrollment-arrow)"/>
-  <rect x="230" y="84" width="260" height="40" rx="4" class="box"/>
-  <text x="360" y="109" text-anchor="middle" class="name">Read and verify the user’s chain</text>
-  <path d="M360 124 V146 H96 V166" class="edge" marker-end="url(#device-enrollment-arrow)"/>
-  <path d="M360 124 V146 H272 V166" class="edge" marker-end="url(#device-enrollment-arrow)"/>
-  <path d="M360 124 V146 H448 V166" class="edge" marker-end="url(#device-enrollment-arrow)"/>
-  <path d="M360 124 V146 H624 V166" class="edge" marker-end="url(#device-enrollment-arrow)"/>
-  <rect x="16" y="168" width="160" height="84" rx="4" class="box"/>
-  <text x="28" y="192" class="name">No chain</text>
-  <text x="28" y="213" class="meta">Root signs genesis</text>
-  <text x="28" y="230" class="meta">for this install’s keys</text>
-  <rect x="192" y="168" width="160" height="84" rx="4" class="box"/>
-  <text x="204" y="192" class="name">Names this install</text>
-  <text x="204" y="213" class="meta">Unwrap key epochs</text>
-  <text x="204" y="230" class="meta">with the device key</text>
-  <rect x="368" y="168" width="160" height="84" rx="4" class="box"/>
-  <text x="380" y="192" class="name">Never named it</text>
-  <text x="380" y="213" class="meta">Root adds its keys</text>
-  <text x="380" y="230" class="meta">via the recovery key</text>
-  <rect x="544" y="168" width="160" height="84" rx="4" class="box"/>
-  <text x="556" y="192" class="name">No longer names it</text>
-  <text x="556" y="213" class="meta">Erase the keys and</text>
-  <text x="556" y="230" class="meta">stay removed</text>
-  <rect y="276" width="720" height="152" class="band"/>
-  <text x="16" y="304" class="colhead">Stored enrollment · in this install’s encrypted database only</text>
-  <rect x="16" y="320" width="200" height="76" rx="4" class="box"/>
-  <text x="30" y="344" class="name">pending</text>
-  <text x="30" y="365" class="meta">Keys stored, state not yet</text>
-  <text x="30" y="382" class="meta">confirmed by the server</text>
-  <rect x="260" y="320" width="200" height="76" rx="4" class="box"/>
-  <text x="274" y="344" class="name">enrolled</text>
-  <text x="274" y="365" class="meta">The chain names the device;</text>
-  <text x="274" y="382" class="meta">checkpoint kept</text>
-  <rect x="504" y="320" width="200" height="76" rx="4" class="box"/>
-  <text x="518" y="344" class="name">removed</text>
-  <text x="518" y="365" class="meta">Keys erased; a marker stops</text>
-  <text x="518" y="382" class="meta">it enrolling again</text>
-  <path d="M216 358 H258" class="edge" marker-end="url(#device-enrollment-arrow)"/>
-  <path d="M460 358 H502" class="edge" marker-end="url(#device-enrollment-arrow)"/>
-  <path d="M116 396 V412 H604 V398" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <rect width="720" height="476" class="canvas"/>
+  <rect x="190" y="16" width="340" height="42" rx="4" class="box"/>
+  <text x="360" y="42" text-anchor="middle" class="name">Device onboarding &amp; sign-in enrollment</text>
+  <path d="M360 58 V82 H96 V100" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <path d="M360 58 V82 H272 V100" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <path d="M360 58 V82 H448 V100" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <path d="M360 58 V82 H624 V100" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+
+  <rect x="16" y="102" width="160" height="104" rx="4" class="box"/>
+  <text x="26" y="126" class="name">Registration</text>
+  <text x="26" y="146" class="meta">POST /auth/register</text>
+  <text x="26" y="163" class="meta">commits v1 genesis</text>
+  <text x="26" y="180" class="meta">atomically (root sign-in</text>
+  <text x="26" y="197" class="meta">fallback if no chain)</text>
+
+  <rect x="192" y="102" width="160" height="104" rx="4" class="box"/>
+  <text x="202" y="126" class="name">Enrolled sign-in</text>
+  <text x="202" y="146" class="meta">Chain names install:</text>
+  <text x="202" y="163" class="meta">verify chain against</text>
+  <text x="202" y="180" class="meta">checkpoint, unwrap</text>
+  <text x="202" y="197" class="meta">key epochs</text>
+
+  <rect x="368" y="102" width="160" height="104" rx="4" class="box"/>
+  <text x="378" y="126" class="name">Pair or recover</text>
+  <text x="378" y="146" class="meta">Active device pairs via</text>
+  <text x="378" y="163" class="meta">/device-pairing (seed-</text>
+  <text x="378" y="180" class="meta">less) or phrase signs</text>
+  <text x="378" y="197" class="meta">root recovery state</text>
+
+  <rect x="544" y="102" width="160" height="104" rx="4" class="box"/>
+  <text x="554" y="126" class="name">Removed</text>
+  <text x="554" y="146" class="meta">Chain dropped device:</text>
+  <text x="554" y="163" class="meta">erase device keys,</text>
+  <text x="554" y="180" class="meta">write marker; fail</text>
+  <text x="554" y="197" class="meta">closed on sign-in</text>
+
+  <rect y="228" width="720" height="248" class="band"/>
+  <text x="16" y="252" class="colhead">Stored enrollment · user_device_enrollments (local encrypted DB only)</text>
+  <rect x="16" y="286" width="200" height="78" rx="4" class="box"/>
+  <text x="30" y="310" class="name">pending</text>
+  <text x="30" y="331" class="meta">Keys stored, state not yet</text>
+  <text x="30" y="348" class="meta">confirmed by the server</text>
+
+  <rect x="260" y="286" width="200" height="78" rx="4" class="box"/>
+  <text x="274" y="310" class="name">enrolled</text>
+  <text x="274" y="331" class="meta">Chain names the device;</text>
+  <text x="274" y="348" class="meta">epoch secrets + checkpoint</text>
+
+  <rect x="504" y="286" width="200" height="78" rx="4" class="box"/>
+  <text x="518" y="310" class="name">removed</text>
+  <text x="518" y="331" class="meta">Keys erased; blocks silent</text>
+  <text x="518" y="348" class="meta">re-enrollment of old id</text>
+
+  <path d="M216 325 H258" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <path d="M460 325 H502" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <path d="M116 286 V268 H604 V284" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <path d="M570 364 V390 H360 V366" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <path d="M638 364 V416 H116 V366" class="edge" marker-end="url(#device-enrollment-arrow)"/>
+  <text x="465" y="384" text-anchor="middle" class="mono">&gt; chainVersion</text>
+  <text x="360" y="410" text-anchor="middle" class="mono">&gt;= chainVersion</text>
+  <text x="360" y="440" text-anchor="middle" class="mono">allowRecoveryReplacement: true (explicit recovery or re-pairing)</text>
+  <text x="360" y="458" text-anchor="middle" class="meta">replaces removed marker with a new deviceId (pending at &gt;=, enrolled at &gt; chainVersion)</text>
 </svg>

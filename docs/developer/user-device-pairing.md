@@ -1,0 +1,83 @@
+# Public-Key Device Pairing And Cold Recovery
+
+Everyday additional installs enroll without ever entering or storing the 24-word
+recovery phrase. A new device generates its own random ML-DSA-87 and ML-KEM-1024
+keys locally, registers a short-lived public-key rendezvous on the API, and is
+approved by an already-signed-in device (which may itself be seedless).
+
+![Public-key device pairing in three lanes: the new device opens a rendezvous with self-signed public keys and a sealed descriptor, shares a QR/token commitment and 8-character SAS out of band, the approving device verifies and commits PUT /auth/device-state plus POST .../complete with an HMAC approval tag, and the new device polls /status, signs in with its device key, verifies the chain, and adopts a seedless identity.](../diagrams/device-pairing.svg)
+
+For the signed device-chain format, key epochs, and revocation rules, see
+[user-device-state.md](user-device-state.md). For sealed platform/OS labels, see
+[user-device-descriptors.md](user-device-descriptors.md).
+
+## Pairing rendezvous API
+
+Five routes under `/auth/device-pairing`
+([`routes/auth/devicePairing.ts`](../../packages/api/src/routes/auth/devicePairing.ts),
+[`operation/devicePairing.ts`](../../packages/validators/src/operation/devicePairing.ts))
+coordinate a single-use rendezvous backed by `KeyValueStore`
+([`services/auth/devicePairing.ts`](../../packages/api/src/services/auth/devicePairing.ts)):
+
+| Route | Auth | Role |
+| --- | --- | --- |
+| `POST /auth/device-pairing` | None (IP/bucket rate-limited: 30 req / 60 s) | Verify the new device's self-signature over `deviceId`, `signingPublicKey`, and `encapsulationPublicKey`; store a pending record (300 s TTL, including any optional AES-GCM sealed descriptor) and return `pairingId` + secret `statusToken`. |
+| `GET /auth/device-pairing/{pairingId}` | Session | Fetch the pending device's public keys, self-signature, and sealed descriptor for an approving device. |
+| `POST /auth/device-pairing/{pairingId}/complete` | Session | Verify the caller matches `userId` (403), the pending pairing exists (404), the submitted root public keys match the account (400), and the committed `headStateHash` names the paired device with matching key fingerprints (409); atomically consume the pending record and store the root public keys, `headStateHash`, and HMAC `approvalTag` until the original expiry (and at least 60 s). |
+| `GET /auth/device-pairing/{pairingId}/status` | `X-Pairing-Status-Token` | Poll whether the rendezvous is `pending` or `completed` (returning root public keys, `headStateHash`, and `approvalTag`). |
+| `DELETE /auth/device-pairing/{pairingId}` | `X-Pairing-Status-Token` | Cancel or clean up the rendezvous immediately. |
+
+The server stores only `SHA-256(statusToken)` (`statusTokenHash`) and validates
+`X-Pairing-Status-Token` against it on status polls and cancellations. The
+out-of-band pairing token carries the pairing id, a pairing nonce (which also
+derives the AES-256-GCM key sealing the device's
+[descriptor](user-device-descriptors.md)), and a commitment to the new device's
+public keys. Both devices display an 8-character SAS derived from the pairing
+inputs so the user confirms the approving device received the untampered keys;
+the approver's `approvalTag` proves back to the new device that the approver
+knew the out-of-band pairing nonce when binding the root identity.
+
+## SDK surface (`tearleads.devices`)
+
+[`UserDevices`](../../packages/client-sdk/src/client/session/installDevice.ts)
+exposes the full pairing, management, and recovery workflow:
+
+- **Initiator (new device):** `startPairing(options)` generates random device
+  keys inside the SDK, opens the rendezvous, and returns the QR/text token and
+  8-character SAS; `pollPairing(pairingId)` polls `/status` and verifies
+  `approvalTag`; `finishPairing(pairingId, options)` authenticates with the new
+  device key, verifies the user's device chain against the authenticated root
+  public keys, unwraps every key epoch from the sealed user keyring, adopts a
+  seedless device-backed identity, and commits the session;
+  `cancelPairing(pairingId)` discards local keys and deletes the rendezvous.
+- **Approver (existing device):** `inspectPairing(rawToken)` parses the token,
+  fetches `GET /auth/device-pairing/{pairingId}`, verifies the self-signature
+  and out-of-band commitment, and opens the sealed descriptor;
+  `approvePairing(candidate, options)` commits the successor device state via
+  `PUT /auth/device-state` (re-sealing the confirmed label and descriptor) and
+  completes the rendezvous via `POST /auth/device-pairing/{pairingId}/complete`.
+- **Cold recovery:** `recoverWithSeedPhrase(seedPhrase, options)` derives root
+  keys transiently from the 24-word recovery phrase, unwraps prior key epochs
+  via the root recovery key, signs a successor state adding a fresh device (and
+  optionally removing prior devices), discards the root keys from memory, and
+  opens a device-backed session. Both `finishPairing` and
+  `recoverWithSeedPhrase` pass `allowRecoveryReplacement: true` to
+  [`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts)
+  so a previously `removed` install can re-enroll under a new `deviceId` (as
+  `pending` at `>=` the stored `chainVersion`, or `enrolled` at a strictly
+  higher `chainVersion`).
+
+## Two-way `Pair Device` tray app
+
+[`PairDeviceTrayApp`](../../packages/app/src/tray-apps/pair-device/PairDeviceTrayApp.tsx)
+supports pairing in both directions without moving the recovery phrase:
+
+- **Pair another device:** available whenever an unlocked, authenticated
+  identity is active (including seedless paired installs). Scans or pastes a
+  new device's pairing code, displays the 8-character SAS and device descriptor
+  for confirmation, and calls `inspectPairing` + `approvePairing`.
+- **Pair this device:** shows a QR code and pairing code so another signed-in
+  device can approve and sign this install in — whether the install is keyless,
+  signed out, marked `removed`, or switching from another local identity (with
+  best-effort rollback to the previous identity on failure in
+  [`useDevicePairingAndRecoveryActions.ts`](../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts)).
