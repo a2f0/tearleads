@@ -28,6 +28,11 @@ import type {
   NativeEngineManager,
   NativeEngineRpcRequest,
 } from "./nativeEngineManager";
+import {
+  handleNativeKeystoreRequest,
+  isNativeKeystorePath,
+} from "./nativeKeystoreBridge";
+import type { NativeKeystoreManager } from "./nativeKeystoreManager";
 import type {
   NativeSqliteManager,
   NativeSqliteRpcRequest,
@@ -45,6 +50,7 @@ export interface NativeBridgeHandlerDependencies {
   readonly authPolicy: NativeBridgeAuthPolicy;
   readonly blobManager: NativeBlobManager | null;
   readonly engineManager?: NativeEngineManager | null | undefined;
+  readonly keystoreManager?: NativeKeystoreManager | null | undefined;
   readonly sqliteManager: NativeSqliteManager | null;
 }
 
@@ -275,8 +281,9 @@ async function handleStorageWipe(
   engineManager: NativeEngineManager | null,
   sqliteManager: NativeSqliteManager | null,
   blobManager: NativeBlobManager | null,
+  keystoreManager: NativeKeystoreManager | null,
 ): Promise<Response> {
-  if (!engineManager && !sqliteManager && !blobManager) {
+  if (!engineManager && !sqliteManager && !blobManager && !keystoreManager) {
     return textNoStore("Native storage backend is unavailable.", 503);
   }
   try {
@@ -287,6 +294,7 @@ async function handleStorageWipe(
       await sqliteManager.wipeOwnStorage();
     }
     await blobManager?.wipeAll();
+    await keystoreManager?.wipeAll();
     return emptyNoStore(204);
   } catch (error) {
     return textNoStore(errorMessage(error), 500);
@@ -443,6 +451,35 @@ async function handleBlobRequest(
   }
 }
 
+function dispatchNativeBridgeRoute(
+  pathname: string,
+  req: Request,
+  deps: NativeBridgeHandlerDependencies,
+): Promise<Response> {
+  if (pathname === ELECTROBUN_NATIVE_ENGINE_PATH) {
+    return handleEngineRequest(req, deps.engineManager ?? null);
+  }
+  if (pathname === ELECTROBUN_NATIVE_SQLITE_PATH) {
+    return handleSqliteRequest(req, deps.sqliteManager);
+  }
+  if (isNativeKeystorePath(pathname)) {
+    return handleNativeKeystoreRequest(
+      pathname,
+      req,
+      deps.keystoreManager ?? null,
+    );
+  }
+  if (pathname === ELECTROBUN_NATIVE_STORAGE_WIPE_PATH) {
+    return handleStorageWipe(
+      deps.engineManager ?? null,
+      deps.sqliteManager,
+      deps.blobManager,
+      deps.keystoreManager ?? null,
+    );
+  }
+  return handleBlobRequest(pathname, req, deps.blobManager);
+}
+
 export function createNativeBridgeHandler(
   deps: NativeBridgeHandlerDependencies,
 ): (req: Request) => Promise<Response | null> {
@@ -457,19 +494,6 @@ export function createNativeBridgeHandler(
       return textNoStore(auth.message, auth.status);
     }
 
-    if (pathname === ELECTROBUN_NATIVE_ENGINE_PATH) {
-      return handleEngineRequest(req, deps.engineManager ?? null);
-    }
-    if (pathname === ELECTROBUN_NATIVE_SQLITE_PATH) {
-      return handleSqliteRequest(req, deps.sqliteManager);
-    }
-    if (pathname === ELECTROBUN_NATIVE_STORAGE_WIPE_PATH) {
-      return handleStorageWipe(
-        deps.engineManager ?? null,
-        deps.sqliteManager,
-        deps.blobManager,
-      );
-    }
-    return handleBlobRequest(pathname, req, deps.blobManager);
+    return dispatchNativeBridgeRoute(pathname, req, deps);
   };
 }

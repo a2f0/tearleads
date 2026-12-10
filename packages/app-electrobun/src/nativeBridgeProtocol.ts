@@ -5,6 +5,14 @@ export const ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER =
 export const ELECTROBUN_NATIVE_BRIDGE_PREFIX = "/__electrobun/native/";
 
 export const ELECTROBUN_NATIVE_ENGINE_PATH = "/__electrobun/native/engine";
+export const ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH =
+  "/__electrobun/native/keystore/ensure";
+export const ELECTROBUN_NATIVE_KEYSTORE_WRAP_PATH =
+  "/__electrobun/native/keystore/wrap";
+export const ELECTROBUN_NATIVE_KEYSTORE_UNWRAP_PATH =
+  "/__electrobun/native/keystore/unwrap";
+export const ELECTROBUN_NATIVE_KEYSTORE_DELETE_PATH =
+  "/__electrobun/native/keystore/delete";
 export const ELECTROBUN_NATIVE_SQLITE_PATH = "/__electrobun/native/sqlite";
 export const ELECTROBUN_NATIVE_BLOB_STAT_PATH =
   "/__electrobun/native/blobs/stat";
@@ -35,6 +43,7 @@ const BRIDGE_TOKEN_PATTERN = /^[0-9a-f]{64}$/u;
 const ALLOWED_ORIGIN_PATTERN = /^http:\/\/127\.0\.0\.1:\d+$/u;
 
 export interface ElectrobunNativeBridgeConfig {
+  readonly nativeKeystore: boolean;
   readonly nativeStorage: boolean;
   readonly token: string;
 }
@@ -55,6 +64,7 @@ export function createNativeBridgePreloadScript(
     throw new Error(`Invalid native bridge origin: ${allowedOrigin}`);
   }
   const serializedConfig = JSON.stringify({
+    nativeKeystore: config.nativeKeystore,
     nativeStorage: config.nativeStorage,
     token: config.token,
   });
@@ -84,14 +94,17 @@ export function parseNativeBridgeConfig(
   }
   const token = Reflect.get(value, "token");
   const nativeStorage = Reflect.get(value, "nativeStorage");
+  const rawNativeKeystore = Reflect.get(value, "nativeKeystore");
   if (
     typeof token !== "string" ||
     !BRIDGE_TOKEN_PATTERN.test(token) ||
-    typeof nativeStorage !== "boolean"
+    typeof nativeStorage !== "boolean" ||
+    typeof rawNativeKeystore !== "boolean"
   ) {
     return null;
   }
   return {
+    nativeKeystore: rawNativeKeystore,
     nativeStorage,
     token,
   };

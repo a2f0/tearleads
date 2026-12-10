@@ -29,6 +29,12 @@ declare namespace NodeJS {
 declare const TEARLEADS_ELECTROBUN_APP_NAME: string;
 
 /**
+ * OS keychain service identifier scoped by release channel (dev, staging,
+ * production) so local-keyring wrapping keys never collide across tiers.
+ */
+declare const TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE: string | undefined;
+
+/**
  * Whether this desktop build requires the bundled native Rust SQLite library
  * (always `true` across macOS, Linux, and Windows builds).
  */

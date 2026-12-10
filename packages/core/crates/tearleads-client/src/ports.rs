@@ -9,8 +9,13 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-/// Canonical names of the seven I/O ports exposed by the client engine.
-pub const SUPPORTED_PORT_NAMES: [&str; 7] = [
+pub use crate::ports_keyring::{
+    CreateManifestResult, KeyringManifestStorePort, LocalKeyringManifest, LocalKeyringScope,
+    LocalSecretContext, WrappedLocalSecretEnvelope, WrappingKeyHandle, WrappingKeyPort,
+};
+
+/// Canonical names of the nine I/O ports exposed by the client engine.
+pub const SUPPORTED_PORT_NAMES: [&str; 9] = [
     "StoragePort",
     "HttpPort",
     "WebSocketPort",
@@ -18,6 +23,8 @@ pub const SUPPORTED_PORT_NAMES: [&str; 7] = [
     "RngPort",
     "BulkCryptoPort",
     "HostCapabilityPort",
+    "WrappingKeyPort",
+    "KeyringManifestStorePort",
 ];
 
 /// Errors returned by host I/O port implementations.

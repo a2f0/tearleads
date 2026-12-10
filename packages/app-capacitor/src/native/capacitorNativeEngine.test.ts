@@ -114,7 +114,27 @@ function createFakeEnginePlugin() {
         hasNativeData: blobs.size > 0,
         nativeBlobs: true,
         nativeEngine: true,
+        nativeKeystore: true,
         nativeSqlite: true,
+      };
+    },
+    async keystoreDelete() {},
+    async keystoreEnsure({ scopeHash }) {
+      return {
+        keyId: `ios-keychain:v1:${scopeHash}`,
+        provider: "ios-keychain",
+      };
+    },
+    async keystoreUnwrap() {
+      return { plaintextBase64: "" };
+    },
+    async keystoreWrap({ keyId }) {
+      return {
+        algorithm: "aes-256-gcm",
+        ciphertextBase64: "",
+        ivBase64: "",
+        keyId,
+        provider: "ios-keychain",
       };
     },
     async sqliteRpc({ connectionId, method, paramsJson }) {
@@ -149,6 +169,7 @@ test("resolveCapacitorNativeEngineCapabilities validates capability flags", asyn
     hasNativeData: false,
     nativeBlobs: true,
     nativeEngine: true,
+    nativeKeystore: true,
     nativeSqlite: true,
   });
 

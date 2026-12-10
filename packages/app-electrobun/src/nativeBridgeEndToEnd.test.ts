@@ -4,19 +4,32 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLazyEncryptedBlobStore } from "@tearleads/client-sdk";
-import { isNativeLibraryAvailable } from "@tearleads/core/native";
+import {
+  createLazyEncryptedBlobStore,
+  createLocalKeyring,
+  createMemoryLocalKeyringManifestStore,
+} from "@tearleads/client-sdk";
+import {
+  isNativeLibraryAvailable,
+  type NativeKeychainBackend,
+} from "@tearleads/core/native";
 import { NativeBlobManager } from "./nativeBlobManager";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
   ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
   ELECTROBUN_NATIVE_SQLITE_PATH,
 } from "./nativeBridgeProtocol";
 import { NativeEngineManager } from "./nativeEngineManager";
+import {
+  ELECTROBUN_KEYSTORE_STATE_FILE,
+  NativeKeystoreManager,
+} from "./nativeKeystoreManager";
 import { NativeSqliteManager } from "./nativeSqliteManager";
 import { createElectrobunNativeBlobStore } from "./renderer/electrobunNativeBlobStore";
 import { createElectrobunNativeEngineClient } from "./renderer/electrobunNativeEngineClient";
+import { createElectrobunNativeKeystore } from "./renderer/electrobunNativeKeystore";
 import { createElectrobunNativeSQLiteRuntime } from "./renderer/electrobunNativeSqliteRuntime";
 import { createElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
 
@@ -29,18 +42,37 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   let engineManager: NativeEngineManager;
   let sqliteManager: NativeSqliteManager;
   let blobManager: NativeBlobManager;
+  let keystoreManager: NativeKeystoreManager;
   let handler: (req: Request) => Promise<Response | null>;
   let bridgeClient: ReturnType<typeof createElectrobunNativeBridgeClient>;
 
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), "tearleads-electrobun-e2e-"));
     const token = createNativeBridgeToken();
+    const keychainMap = new Map<string, string>();
+    const memoryKeychain: NativeKeychainBackend = {
+      delete: (service, account) =>
+        keychainMap.delete(`${service}\0${account}`),
+      get: (service, account) =>
+        keychainMap.get(`${service}\0${account}`) ?? null,
+      set: (service, account, secret) => {
+        keychainMap.set(`${service}\0${account}`, secret);
+      },
+    };
     blobManager = new NativeBlobManager(join(rootDir, "native-blobs"));
+    keystoreManager = new NativeKeystoreManager({
+      keychain: memoryKeychain,
+      service: "com.tearleads.app.e2e.local-keyring",
+      stateFilePath: join(rootDir, ELECTROBUN_KEYSTORE_STATE_FILE),
+    });
     engineManager = new NativeEngineManager({
       engineDir: join(rootDir, "native-engine"),
     });
     sqliteManager = new NativeSqliteManager({
-      onWipeBlobs: () => blobManager.wipeAll(),
+      onWipeBlobs: async () => {
+        await blobManager.wipeAll();
+        await keystoreManager.wipeAll();
+      },
       sqliteDir: join(rootDir, "native-sqlite"),
     });
     handler = createNativeBridgeHandler({
@@ -51,6 +83,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
       },
       blobManager,
       engineManager,
+      keystoreManager,
       sqliteManager,
     });
 
@@ -224,10 +257,29 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     expect(existsSync(join(rootDir, "native-engine"))).toBe(false);
   });
 
+  test("wraps and unwraps LocalKeyring sessions through native Rust AES-256-GCM", async () => {
+    const manifestStore = createMemoryLocalKeyringManifestStore();
+    const scope = { namespace: "tearleads.blob-store" };
+    const keyring = createLocalKeyring({
+      keystore: createElectrobunNativeKeystore(bridgeClient),
+      manifestStore,
+    });
+    const session = await keyring.getOrCreateSession(scope);
+    const reopened = await createLocalKeyring({
+      keystore: createElectrobunNativeKeystore(bridgeClient),
+      manifestStore,
+    }).loadSession(scope);
+    expect(reopened?.sqliteKey).toBe(session.sqliteKey);
+    expect(reopened?.blobStoreKey).toEqual(session.blobStoreKey);
+    session.dispose();
+    reopened?.dispose();
+  });
+
   test("rejects unauthenticated requests at the bridge handler", async () => {
     for (const path of [
       ELECTROBUN_NATIVE_SQLITE_PATH,
       ELECTROBUN_NATIVE_ENGINE_PATH,
+      ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
     ]) {
       const response = await handler(
         new Request(`http://127.0.0.1:3002${path}`, {

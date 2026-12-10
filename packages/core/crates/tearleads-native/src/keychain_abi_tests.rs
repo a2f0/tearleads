@@ -162,3 +162,35 @@ fn linux_attributes_match_bun_schema_and_errors_classify_locked_and_unavailable(
         "unavailable"
     );
 }
+
+#[test]
+fn windows_target_name_is_injective_and_error_mapping_classifies_win32_codes() {
+    use crate::keychain_windows::{
+        WIN32_ERROR_ACCESS_DENIED, WIN32_ERROR_INVALID_PARAMETER,
+        WIN32_ERROR_NO_SUCH_LOGON_SESSION, WINDOWS_MAX_CREDENTIAL_BLOB_BYTES,
+        encode_windows_target_name, map_win32_error,
+    };
+
+    assert_eq!(WINDOWS_MAX_CREDENTIAL_BLOB_BYTES, 2560);
+
+    // Length-prefixed encoding prevents collisions when service or account contains ':'.
+    let first = encode_windows_target_name("a:b", "c");
+    let second = encode_windows_target_name("a", "b:c");
+    assert_ne!(first, second);
+    assert_eq!(first, "tearleads:v1:3:a:b:c");
+    assert_eq!(second, "tearleads:v1:1:a:b:c");
+
+    assert_eq!(
+        map_win32_error(WIN32_ERROR_ACCESS_DENIED, "CredReadW").kind(),
+        "locked"
+    );
+    assert_eq!(
+        map_win32_error(WIN32_ERROR_NO_SUCH_LOGON_SESSION, "CredWriteW").kind(),
+        "unavailable"
+    );
+    assert_eq!(
+        map_win32_error(WIN32_ERROR_INVALID_PARAMETER, "CredWriteW").kind(),
+        "invalid"
+    );
+    assert_eq!(map_win32_error(9999, "CredDeleteW").kind(), "keychain");
+}

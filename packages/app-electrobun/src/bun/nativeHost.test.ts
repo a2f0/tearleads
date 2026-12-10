@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { NativeSqliteDatabase } from "@tearleads/core/native";
+import {
+  type NativeKeychainBackend,
+  NativeKeychainError,
+  type NativeSqliteDatabase,
+} from "@tearleads/core/native";
 import {
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
   ELECTROBUN_NATIVE_ENGINE_PATH,
@@ -23,6 +27,21 @@ function makeMockDb(): NativeSqliteDatabase {
   };
 }
 
+function createMemoryKeychain(): NativeKeychainBackend {
+  const entries = new Map<string, string>();
+  return {
+    delete(service, account) {
+      return entries.delete(`${service}\0${account}`);
+    },
+    get(service, account) {
+      return entries.get(`${service}\0${account}`) ?? null;
+    },
+    set(service, account, secret) {
+      entries.set(`${service}\0${account}`, secret);
+    },
+  };
+}
+
 function createDeps(
   overrides: Partial<ElectrobunNativeHostDeps> & {
     readonly existingPaths?: ReadonlySet<string>;
@@ -32,6 +51,7 @@ function createDeps(
   return {
     existsSync: (path) => existing.has(String(path)),
     isNativeLibraryAvailable: () => true,
+    keychainBackend: createMemoryKeychain(),
     nativeLibraryFileName: () => "libtearleads_native.dylib",
     openNativeMemoryDatabase: makeMockDb,
     resolveNativeLibraryPath: () => "/app/pkg/native/libtearleads_native.dylib",
@@ -54,6 +74,7 @@ describe("createElectrobunNativeHost boot policy", () => {
       createDeps(),
     );
     expect(host.bridgeConfig.nativeStorage).toBe(true);
+    expect(host.bridgeConfig.nativeKeystore).toBe(true);
     expect(host.preloadScript).toContain(host.bridgeConfig.token);
     expect(host.preloadScript).toContain("http://127.0.0.1:3002");
     await host.close();
@@ -111,7 +132,57 @@ describe("createElectrobunNativeHost boot policy", () => {
       }),
     );
     expect(brokenHost.bridgeConfig.nativeStorage).toBe(false);
+    expect(brokenHost.bridgeConfig.nativeKeystore).toBe(false);
     await brokenHost.close();
+  });
+
+  test("disables nativeKeystore on headless Linux without Secret Service unless a prior keystore marker exists", async () => {
+    const unavailableKeychain: NativeKeychainBackend = {
+      delete: () => false,
+      get: () => {
+        throw new NativeKeychainError("unavailable", "No D-Bus Secret Service");
+      },
+      set: () => {},
+    };
+    const headlessHost = createElectrobunNativeHost(
+      { ...BASE_OPTIONS, requireNativeStorage: true },
+      createDeps({ keychainBackend: unavailableKeychain, platform: "linux" }),
+    );
+    expect(headlessHost.bridgeConfig.nativeStorage).toBe(true);
+    expect(headlessHost.bridgeConfig.nativeKeystore).toBe(false);
+    await headlessHost.close();
+
+    // Once a vault created OS-keychain keys, a subsequent unavailable daemon
+    // stays fail-closed on nativeKeystore=true instead of switching stores.
+    const markerPath = join(
+      BASE_OPTIONS.userDataDir,
+      "native-keystore-keys.json",
+    );
+    const existingMarkerHost = createElectrobunNativeHost(
+      { ...BASE_OPTIONS, requireNativeStorage: true },
+      createDeps({
+        existingPaths: new Set([markerPath]),
+        keychainBackend: unavailableKeychain,
+        platform: "linux",
+      }),
+    );
+    expect(existingMarkerHost.bridgeConfig.nativeKeystore).toBe(true);
+    await existingMarkerHost.close();
+
+    // A locked Linux keyring stays fail-closed on nativeKeystore=true.
+    const lockedKeychain: NativeKeychainBackend = {
+      delete: () => false,
+      get: () => {
+        throw new NativeKeychainError("locked", "Keyring is locked");
+      },
+      set: () => {},
+    };
+    const lockedHost = createElectrobunNativeHost(
+      { ...BASE_OPTIONS, requireNativeStorage: true },
+      createDeps({ keychainBackend: lockedKeychain, platform: "linux" }),
+    );
+    expect(lockedHost.bridgeConfig.nativeKeystore).toBe(true);
+    await lockedHost.close();
   });
 
   test("resolves workspace native library via packageDir when packaged path is absent", async () => {

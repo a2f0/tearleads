@@ -1,5 +1,5 @@
 //! C ABI entry points for native OS credential storage (macOS Security.framework
-//! Keychain and Linux pure-Rust D-Bus Secret Service).
+//! Keychain, Linux pure-Rust D-Bus Secret Service, and Windows Credential Manager).
 
 use zeroize::Zeroizing;
 
@@ -8,7 +8,7 @@ use crate::buffer::{
 };
 
 #[derive(Debug)]
-enum KeychainError {
+pub(crate) enum KeychainError {
     Invalid(String),
     Locked(String),
     Unavailable(String),
@@ -230,13 +230,16 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+use crate::keychain_windows::platform;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod platform {
     use zeroize::Zeroizing;
 
     use super::KeychainError;
 
-    const UNSUPPORTED: &str = "Native OS keychain is supported on macOS and Linux only.";
+    const UNSUPPORTED: &str = "Native OS keychain is supported on macOS, Linux, and Windows only.";
 
     pub(super) fn get(
         _service: &str,

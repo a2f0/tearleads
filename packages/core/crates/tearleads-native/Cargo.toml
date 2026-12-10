@@ -31,6 +31,9 @@ security-framework.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
 [build-dependencies]
 serde_json.workspace = true
 

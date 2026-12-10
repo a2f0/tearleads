@@ -16,6 +16,7 @@ import { configureElectrobunSentry } from "../diagnostics/sentry";
 import { createElectrobunFileSaver } from "./electrobunFileSaver";
 import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
 import { createElectrobunNativeEngineClient } from "./electrobunNativeEngineClient";
+import { createElectrobunNativeKeystore } from "./electrobunNativeKeystore";
 import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
 import { createFallbackWorkerEngineClient } from "./electrobunWorkerEngineClient";
 import { shareTelemetryConsentWithMainProcess } from "./mainProcessTelemetryConsent";
@@ -51,6 +52,8 @@ const nativeBridgeClient = nativeStorageConfig
   ? createElectrobunNativeBridgeClient(nativeStorageConfig.token)
   : null;
 const useNativeStorage = nativeBridgeClient !== null;
+const useNativeKeystore =
+  useNativeStorage && nativeStorageConfig?.nativeKeystore === true;
 
 const elem = document.getElementById("root");
 if (!elem) {
@@ -85,15 +88,6 @@ renderApp(createRoot(elem), {
       target: "electrobun",
       version: process.env.BUN_PUBLIC_APP_VERSION,
     }),
-    // WKWebView cannot structured-clone a non-extractable CryptoKey into
-    // IndexedDB (the default browser keyring) without keychain access, which an
-    // unsigned dev app lacks; persist raw bytes so keyring init (SQLite cipher
-    // key, identity persistence, crypto session) works on boot.
-    //
-    // Declared as a mode rather than by overriding createLocalKeyring, which
-    // would make the keyring host-managed and disable PIN locking. The record
-    // written is byte-identical, so existing installs are unaffected.
-    localKeyringKeyMaterialStorage: "raw-bytes",
     // Electrobun's macOS WKWebView implements no print handler, so
     // window.print() silently does nothing there. Printing through the CEF
     // renderer (Windows and Linux) is unverified, so it stays off everywhere.
@@ -110,6 +104,17 @@ renderApp(createRoot(elem), {
             createElectrobunNativeEngineClient(nativeBridgeClient, options),
           createSQLiteRuntime: () =>
             createElectrobunNativeSQLiteRuntime(nativeBridgeClient),
+          // Wrapping keys live in the OS Keychain / Credential Manager / Linux
+          // Secret Service inside the Bun main process (never crossing into the
+          // WebView), while LocalKeyringLockProvider keeps PIN locking enabled.
+          // Headless Linux without a Secret Service daemon falls back cleanly
+          // to Chromium CEF's non-extractable CryptoKey IndexedDB store.
+          ...(useNativeKeystore
+            ? {
+                createWrappingKeyKeystore: () =>
+                  createElectrobunNativeKeystore(nativeBridgeClient),
+              }
+            : {}),
         }
       : {
           createEngineClient: createFallbackWorkerEngineClient,

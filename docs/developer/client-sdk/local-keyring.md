@@ -44,21 +44,20 @@ stores). Hosts that need custom storage can compose
 [`createIndexedDbWrappingKeyKeystore(...)`](../../../packages/client-sdk/src/client/localKeyring/indexedDbKeystore.ts)
 with an explicit manifest store.
 
-WKWebView-based shells that cannot structured-clone `CryptoKey` objects into
-IndexedDB can use
+Native shells (Electrobun and Capacitor) inject a host-backed
+[`WrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
+through `createWrappingKeyKeystore` in
+[`AppHostConfig`](../../../packages/app/src/host/AppHostConfig.ts) — using
+macOS Keychain, Windows Credential Manager, Linux D-Bus Secret Service, iOS
+Keychain, or Android Keystore — so raw wrapping-key bytes never enter WebView
+IndexedDB while `LocalKeyringLockProvider` keeps optional PIN locking enabled.
+Legacy WKWebView-only shells without a native keystore bridge can fall back to
 [`createWebViewLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts)
-directly, or — in [`packages/app`](../../../packages/app/) shells such as
-Electrobun and Capacitor — pass `localKeyringKeyMaterialStorage: "raw-bytes"` in
-[`AppHostConfig`](../../../packages/app/src/host/AppHostConfig.ts) instead of a
-custom `createLocalKeyring` so `LocalKeyringLockProvider` keeps optional PIN
-locking enabled. Both use the same manifest and wrapping-key ids as
-`createBrowserLocalKeyring()`, writing new wrapping keys as raw AES-256 bytes to
-avoid the WebKit keychain clone path. Their records do not interchange with the
-browser `CryptoKey` mode, so hosts must choose a storage mode before creating
-local identity data. Raw-byte storage is weaker at rest: keep the default
-`createBrowserLocalKeyring()` when `CryptoKey` cloning works. [Soft
-limits](../../limits-soft.md#keyring-and-indexeddb) lists WKWebView's other
-IndexedDB constraint.
+or `localKeyringKeyMaterialStorage: "raw-bytes"`, which writes raw AES-256 bytes
+into IndexedDB to avoid WebKit's `CryptoKey` structured-clone path. Raw-byte
+storage is weaker at rest and does not interchange with `CryptoKey` or native
+OS keystore records. [Soft limits](../../limits-soft.md#keyring-and-indexeddb)
+lists WKWebView's other IndexedDB constraint.
 
 [`createPinCodeBrowserLocalKeyring({ pinCode })`](../../../packages/client-sdk/src/client/localKeyring/localKeyringPinCode.ts)
 enables opt-in PIN locking.
@@ -77,8 +76,8 @@ derives:
 
 Command-line hosts do not use `WrappingKeyKeystore` or this local keyring:
 `@tearleads/cli` and standalone Rust `tearleads-cli` store saved recovery
-credentials in the native OS keychain (macOS `Security.framework` and Linux
-D-Bus Secret Service;
+credentials in the native OS keychain (macOS `Security.framework`, Linux D-Bus
+Secret Service, and Windows Credential Manager;
 [`keychain_abi.rs`](../../../packages/core/crates/tearleads-native/src/keychain_abi.rs),
 [`recoveryKeyStore.ts`](../../../packages/cli/src/recoveryKeyStore.ts),
 [`keychain.rs`](../../../packages/core/crates/tearleads-host/src/keychain.rs))

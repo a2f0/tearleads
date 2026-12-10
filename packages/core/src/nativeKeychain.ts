@@ -63,8 +63,8 @@ function throwNativeKeychainError(
 
 /**
  * Reads a generic password secret from the native OS keychain (macOS
- * Security.framework or Linux pure-Rust D-Bus Secret Service). Returns `null`
- * when no matching item exists.
+ * Security.framework, Linux pure-Rust D-Bus Secret Service, or Windows
+ * Credential Manager). Returns `null` when no matching item exists.
  */
 export function nativeKeychainGet(
   service: string,

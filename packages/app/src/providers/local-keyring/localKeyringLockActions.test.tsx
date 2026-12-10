@@ -20,6 +20,8 @@ const ENVIRONMENT: LocalKeyringLockEnvironment = {
   canManagePinCode: true,
   diagnostics: undefined,
   hostCreateLocalKeyring: undefined,
+  hostCreateLocalKeyringManifestStore: undefined,
+  hostCreateWrappingKeyKeystore: undefined,
   keyMaterialStorage: undefined,
   manifestStore: null,
   pinCodeConfigNamespace: "test",

@@ -158,6 +158,16 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine an
     blobWriteChunk: async () => undefined,
     blobWriteCommit: async () => undefined,
     engineRpc: async () => ({ responseJson: '{"ok":true}' }),
+    keystoreDelete: async () => undefined,
+    keystoreEnsure: async () => ({ keyId: "k", provider: "ios-keychain" }),
+    keystoreUnwrap: async () => ({ plaintextBase64: "" }),
+    keystoreWrap: async () => ({
+      algorithm: "aes-256-gcm",
+      ciphertextBase64: "",
+      ivBase64: "",
+      keyId: "k",
+      provider: "ios-keychain",
+    }),
     sqliteRpc: async () => ({ responseJson: '{"ok":true}' }),
     storageWipe: async () => undefined,
   };
@@ -184,6 +194,7 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine an
     hasNativeData: false,
     nativeBlobs: true,
     nativeEngine: false,
+    nativeKeystore: false,
     nativeSqlite: true,
   });
 });

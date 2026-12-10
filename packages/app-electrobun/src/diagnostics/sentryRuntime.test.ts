@@ -23,7 +23,10 @@ const mocks: Record<string, string> = {
   "@tearleads/client-sdk": `export function createEngineClient() { return {}; }
     export function createRemoteEngineTransport() { return {}; }
     export function createWorkerEngineTransport() { return {}; }
-    export async function deriveRemoteEngineBlobKey() { return new Uint8Array(32); }`,
+    export async function deriveRemoteEngineBlobKey() { return new Uint8Array(32); }
+    export function localKeyringScopeKey(scope) { return JSON.stringify([scope.namespace, scope.accountId ?? null, scope.signingFingerprint ?? null]); }
+    export function normalizeLocalKeyringScope(scope) { return { accountId: scope.accountId ?? null, namespace: scope.namespace, signingFingerprint: scope.signingFingerprint ?? null }; }
+    export const WRAPPED_LOCAL_SECRET_FORMAT = "tearleads.wrapped-local-secret";`,
   "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";
     export function createBrowserRustEngineCoordinator() { return {}; }
     export function createSQLiteRuntime() { return {}; }`,
@@ -82,6 +85,7 @@ function mount(state) {
 mount({ ...base, ...JSON.parse(process.env.ELECTROBUN_FIXTURE) });
 globalThis.location = { protocol: "http:" };
 globalThis.__TEARLEADS_ELECTROBUN_BRIDGE__ = {
+  nativeKeystore: true,
   nativeStorage: true,
   token: "${"0".repeat(64)}",
 };

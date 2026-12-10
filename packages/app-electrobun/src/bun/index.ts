@@ -35,9 +35,15 @@ let telemetryEnabled = false;
 const mainDiagnostics = configureMainProcessDiagnostics(import.meta.url, {
   enabled: () => telemetryEnabled,
 });
+const keychainService =
+  typeof TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE === "string" &&
+  TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE.length > 0
+    ? TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE
+    : "com.tearleads.app.dev.local-keyring";
 const nativeHost = createElectrobunNativeHost({
   allowedHost: allowedBridgeHost,
   allowedOrigin: allowedBridgeOrigin,
+  keychainService,
   packageDir: process.env[packageDirEnvName],
   requireNativeStorage,
   userDataDir: Utils.paths.userData,

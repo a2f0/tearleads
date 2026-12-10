@@ -159,6 +159,7 @@ describe("verifyNativeBridgeRequest", () => {
 describe("nativeBridgeProtocol preload injection", () => {
   test("installs frozen config only on the allowed loopback origin", () => {
     const config = {
+      nativeKeystore: true,
       nativeStorage: true,
       token: createNativeBridgeToken(),
     };
@@ -199,19 +200,33 @@ describe("nativeBridgeProtocol preload injection", () => {
   test("rejects malformed bridge tokens and origins", () => {
     expect(() =>
       createNativeBridgePreloadScript(
-        { nativeStorage: true, token: "not-hex" },
+        { nativeKeystore: true, nativeStorage: true, token: "not-hex" },
         "http://127.0.0.1:3002",
       ),
     ).toThrow();
     expect(() =>
       createNativeBridgePreloadScript(
-        { nativeStorage: true, token: createNativeBridgeToken() },
+        {
+          nativeKeystore: true,
+          nativeStorage: true,
+          token: createNativeBridgeToken(),
+        },
         "https://evil.example",
       ),
     ).toThrow();
     expect(parseNativeBridgeConfig(null)).toBeNull();
     expect(
-      parseNativeBridgeConfig({ nativeStorage: true, token: "short" }),
+      parseNativeBridgeConfig({
+        nativeKeystore: true,
+        nativeStorage: true,
+        token: "short",
+      }),
+    ).toBeNull();
+    expect(
+      parseNativeBridgeConfig({
+        nativeStorage: true,
+        token: createNativeBridgeToken(),
+      }),
     ).toBeNull();
   });
 });
