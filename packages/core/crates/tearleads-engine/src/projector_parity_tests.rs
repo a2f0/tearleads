@@ -283,10 +283,14 @@ fn all_26_document_projectors_match_typescript_golden_parity_vectors() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|i| DocumentFieldValidationIssue {
-                field: i["field"].as_str().unwrap().to_owned(),
-                message: i["message"].as_str().unwrap().to_owned(),
-                value: i["value"].as_str().unwrap().to_owned(),
+            .map(|i| {
+                let message = i["message"].as_str().unwrap().to_owned();
+                DocumentFieldValidationIssue {
+                    is_non_string_value: message == "Expected a string value.",
+                    field: i["field"].as_str().unwrap().to_owned(),
+                    message,
+                    value: i["value"].as_str().unwrap().to_owned(),
+                }
             })
             .collect();
         if state.field_validation_issues != expected_issues {

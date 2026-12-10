@@ -44,16 +44,18 @@ const EQUIPMENT_RECEIPT_IMAGE_SLOT_ID = "receipt-image";
 
 export function readEquipmentFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
+  kind: StoredDocumentKind = "tool",
 ): ValidatedDocumentFields<EquipmentDocumentFields> {
-  return readProjectedFieldsWithRust<EquipmentDocumentFields>("tool", source, {
+  return readProjectedFieldsWithRust<EquipmentDocumentFields>(kind, source, {
     stripAvatarPhotoField: true,
   });
 }
 
 export function readEquipmentFields(
   fields: Readonly<Record<string, unknown>>,
+  kind: StoredDocumentKind = "tool",
 ): EquipmentDocumentFields {
-  return readEquipmentFieldsFromRecord(fields).fields;
+  return readEquipmentFieldsFromRecord(fields, kind).fields;
 }
 
 interface EquipmentDocumentTypeConfig {

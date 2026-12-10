@@ -30,6 +30,8 @@ pub struct DocumentFieldValidationIssue {
     pub message: String,
     /// Original offending value rendered for diagnostics.
     pub value: String,
+    /// `true` when the raw field failed type checking because it was not a string.
+    pub is_non_string_value: bool,
 }
 
 /// Option value/label pair used for title formatting.
@@ -58,6 +60,7 @@ pub fn read_string_field(
                 field: field.to_owned(),
                 message: "Expected a string value.".to_owned(),
                 value: format_raw_value(other),
+                is_non_string_value: true,
             });
             String::new()
         }
@@ -128,6 +131,7 @@ pub(super) fn push_row_issue(
         field: row_field_path(idx, field),
         message: message.to_owned(),
         value: value.to_owned(),
+        is_non_string_value: false,
     });
 }
 
@@ -173,6 +177,7 @@ pub fn add_format_issue(
         field: field.to_owned(),
         message: message.to_owned(),
         value: value.to_owned(),
+        is_non_string_value: false,
     });
 }
 

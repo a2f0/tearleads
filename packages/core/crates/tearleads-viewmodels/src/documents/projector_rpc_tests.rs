@@ -84,11 +84,13 @@ fn project_document_state_mode_round_trips_fields_rows_and_issues() {
     assert_eq!(projected.title, "Acme Bank ending in 4444");
     assert_eq!(projected.field_validation_issues.len(), 2);
     assert_eq!(projected.field_validation_issues[0].field, "nameOnCard");
+    assert!(projected.field_validation_issues[0].is_non_string_value);
     assert_eq!(
         projected.field_validation_issues[0].message,
         "Expected a string value."
     );
     assert_eq!(projected.field_validation_issues[1].field, "expirationDate");
+    assert!(!projected.field_validation_issues[1].is_non_string_value);
 
     assert_eq!(
         call_error(

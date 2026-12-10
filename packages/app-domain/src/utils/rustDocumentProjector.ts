@@ -19,8 +19,19 @@ import {
 } from "@tearleads/core";
 import { getRustDocumentProjectorClient } from "./rustViewModels";
 
-const EXPECTED_STRING_MESSAGE = "Expected a string value.";
 const AVATAR_PHOTO_FIELD = "avatarPhotoSlotId";
+const MAX_VALUE_VALIDATION_CACHE_ENTRIES = 512;
+const MAX_CACHED_VALUE_LENGTH = 128;
+
+type CachedValueValidationResult = {
+  readonly normalizedValue: string | null;
+  readonly valid: boolean;
+};
+
+// `ValidateDocumentValue` is a pure deterministic function of `(kind, value)`.
+// Bounding and clearing keeps sorting (`compareOrderKeys`) and per-render form
+// validation fast without duplicating Rust validation rules in TypeScript.
+const valueValidationCache = new Map<string, CachedValueValidationResult>();
 
 const CALENDAR_CATEGORIES: ReadonlyArray<DocumentCalendarCategory> = [
   "event",
@@ -107,6 +118,7 @@ function encodeRows(
 function mapValidationIssues(
   issues: ReadonlyArray<{
     readonly field: string;
+    readonly isNonStringValue: boolean;
     readonly message: string;
     readonly value: string;
   }>,
@@ -114,7 +126,7 @@ function mapValidationIssues(
 ): DocumentFieldValidationIssue[] {
   return issues.map((issue) => {
     const rawValue =
-      issue.message === EXPECTED_STRING_MESSAGE &&
+      issue.isNonStringValue &&
       Object.hasOwn(rawSource, issue.field) &&
       typeof rawSource[issue.field] !== "string"
         ? rawSource[issue.field]
@@ -307,13 +319,28 @@ export function extractContactProjectionWithRust(
 export function validateDocumentValueWithRust(
   kind: DocumentValueKind,
   value: string,
-): { readonly normalizedValue: string | null; readonly valid: boolean } {
+): CachedValueValidationResult {
+  const cacheable = value.length <= MAX_CACHED_VALUE_LENGTH;
+  const cacheKey = cacheable ? `${kind}\0${value}` : "";
+  if (cacheable) {
+    const cached = valueValidationCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
   const response = getRustDocumentProjectorClient().validateDocumentValue({
     kind,
     value,
   });
-  return {
+  const result: CachedValueValidationResult = {
     normalizedValue: response.normalizedValue ?? null,
     valid: response.valid,
   };
+  if (cacheable) {
+    if (valueValidationCache.size >= MAX_VALUE_VALIDATION_CACHE_ENTRIES) {
+      valueValidationCache.clear();
+    }
+    valueValidationCache.set(cacheKey, result);
+  }
+  return result;
 }

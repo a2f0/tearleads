@@ -264,6 +264,7 @@ pub(super) fn project_weight(
             field: "unit".to_owned(),
             message: "Expected one of lb, kg.".to_owned(),
             value: unit.to_owned(),
+            is_non_string_value: false,
         });
     }
     for (idx, row) in rows.iter().enumerate() {

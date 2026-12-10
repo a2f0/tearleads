@@ -59,6 +59,47 @@ fn decode_rows(rows: Vec<ProjectorRowMessage>) -> Vec<ProjectorRow> {
         .collect()
 }
 
+fn fill_calendar_response(resp: &mut ProjectDocumentResponse, req: ProjectDocumentRequest) {
+    let state = ProjectedDocumentState {
+        document_kind: req.document_kind,
+        title: req.title,
+        text: String::new(),
+        structured_fields: decode_string_fields(req.structured_fields),
+        field_validation_issues: Vec::new(),
+    };
+    let rows = decode_rows(req.rows);
+    if let Some(proj) = extract_document_calendar_projection(&state, &rows) {
+        resp.has_calendar_projection = true;
+        resp.calendar_items = proj
+            .items
+            .into_iter()
+            .map(|item| NormalizedCalendarItemMessage {
+                all_day: item.all_day,
+                category: item.category,
+                end_date: item.end_date,
+                end_time: item.end_time,
+                exdates: item.exdates,
+                item_key: item.item_key,
+                location: item.location,
+                notes: item.notes,
+                repeat: item.repeat,
+                repeat_interval: item.repeat_interval,
+                repeat_until: item.repeat_until,
+                row_id: item.row_id,
+                start_date: item.start_date,
+                start_time: item.start_time,
+                time_zone: item.time_zone,
+                title: item.title,
+            })
+            .collect();
+        resp.calendar_source = proj.source.map(|src| CalendarSourceMetadataMessage {
+            color: src.color,
+            description: src.description,
+            time_zone: src.time_zone,
+        });
+    }
+}
+
 #[inline(never)]
 pub(super) fn handle_project_document(
     req: ProjectDocumentRequest,
@@ -83,6 +124,7 @@ pub(super) fn handle_project_document(
                     field: issue.field,
                     message: issue.message,
                     value: issue.value,
+                    is_non_string_value: issue.is_non_string_value,
                 })
                 .collect();
             Ok(resp)
@@ -109,44 +151,7 @@ pub(super) fn handle_project_document(
             Ok(resp)
         }
         Ok(DocumentProjectionMode::Calendar) => {
-            let state = ProjectedDocumentState {
-                document_kind: req.document_kind,
-                title: req.title,
-                text: String::new(),
-                structured_fields: decode_string_fields(req.structured_fields),
-                field_validation_issues: Vec::new(),
-            };
-            let rows = decode_rows(req.rows);
-            if let Some(proj) = extract_document_calendar_projection(&state, &rows) {
-                resp.has_calendar_projection = true;
-                resp.calendar_items = proj
-                    .items
-                    .into_iter()
-                    .map(|item| NormalizedCalendarItemMessage {
-                        all_day: item.all_day,
-                        category: item.category,
-                        end_date: item.end_date,
-                        end_time: item.end_time,
-                        exdates: item.exdates,
-                        item_key: item.item_key,
-                        location: item.location,
-                        notes: item.notes,
-                        repeat: item.repeat,
-                        repeat_interval: item.repeat_interval,
-                        repeat_until: item.repeat_until,
-                        row_id: item.row_id,
-                        start_date: item.start_date,
-                        start_time: item.start_time,
-                        time_zone: item.time_zone,
-                        title: item.title,
-                    })
-                    .collect();
-                resp.calendar_source = proj.source.map(|src| CalendarSourceMetadataMessage {
-                    color: src.color,
-                    description: src.description,
-                    time_zone: src.time_zone,
-                });
-            }
+            fill_calendar_response(&mut resp, req);
             Ok(resp)
         }
         Ok(DocumentProjectionMode::Contact) => {

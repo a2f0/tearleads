@@ -104,9 +104,11 @@ fn parse_repeat_interval_digits(raw: &str) -> f64 {
     if sig.len() <= 3 {
         return sig.parse::<u32>().map_or(1.0, f64::from);
     }
-    // Any integer up to IEEE-754 f64 max (~1.7976931348623157e308) is finite
-    // and >= 1000, clamping to 999. Larger digit strings overflow to Infinity in
-    // JS `Number(raw)`, failing `Number.isInteger` and falling back to 1.
+    // Any digit string >= 1000 up to IEEE-754 f64 max (~1.7976931348623157e308)
+    // clamps to 999; larger digit strings overflow to Infinity in JS
+    // `Number(raw)` and fall back to 1. Compare the leading 31 digits of the
+    // 309-digit boundary as a lightweight approximation that avoids pulling
+    // `dec2flt` into WASM.
     if sig.len() <= 308 || (sig.len() == 309 && sig < "1797693134862315807937289714053") {
         999.0
     } else {

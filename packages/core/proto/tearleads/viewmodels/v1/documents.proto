@@ -12,7 +12,7 @@ service DocumentProjectorService {
   // Classifies a stored document kind (upload-only, file-backed, creatable).
   rpc ClassifyDocumentKind(ClassifyDocumentKindRequest) returns (ClassifyDocumentKindResponse);
 
-  // Projects document state, search text, calendar items, contact row, or kind metadata.
+  // Projects document state, search text, calendar items, or contact row.
   rpc ProjectDocument(ProjectDocumentRequest) returns (ProjectDocumentResponse);
 
   // Validates (and optionally normalizes) a single document field or row value.
@@ -402,6 +402,7 @@ message DocumentFieldValidationIssueMessage {
   string field = 1;
   string message = 2;
   string value = 3;
+  bool is_non_string_value = 4;
 }
 
 message ProjectDocumentRequest {
