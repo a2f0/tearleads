@@ -1,6 +1,10 @@
 import type { SigningKeyPair } from "@tearleads/crypto";
 import type { PutPrincipalPolicyRequest } from "@tearleads/validators/request";
 import { assertProjectionVerificationCurrent } from "../../data/keyingProjectionVerification/types";
+import {
+  scopeDeviceChainOperation,
+  type TrustedUserIdentityResolver,
+} from "../../data/trustedUserIdentity";
 import { createRuntimeGroupMetadataAccess } from "../../workflows/organizations/groupMetadata/groupMetadataRuntime";
 import { assertGroupMembershipName } from "../../workflows/organizations/groupNames/groupMembershipName";
 import { commitCurrentGroupPolicyMutation } from "../../workflows/organizations/groupPolicy/commitCurrentGroupPolicyMutation";
@@ -50,6 +54,25 @@ interface CurrentPrincipalMutationInput {
   readonly stillCurrent: () => boolean;
 }
 
+/** One attempt at a mutation, with the resolver its add target reads through. */
+type MutationAttempt = CurrentPrincipalMutationInput & {
+  readonly resolveAddTarget: TrustedUserIdentityResolver;
+};
+
+/**
+ * One attempt is one device chain operation: an add enrolls its target in
+ * Members and in the group, and reads the target's chain from the server once
+ * for both. A retry is another attempt and reads it again.
+ */
+function scopeAttempt(input: CurrentPrincipalMutationInput): MutationAttempt {
+  return {
+    ...input,
+    resolveAddTarget: scopeDeviceChainOperation(
+      input.runtime.resolveTrustedUserIdentity,
+    ),
+  };
+}
+
 export function createCurrentPrincipalMutation(
   input: CurrentPrincipalMutationInput,
 ) {
@@ -64,12 +87,13 @@ export function createCurrentPrincipalMutation(
         stillCurrent: input.stillCurrent,
       },
       async (context) => {
+        const attempt = scopeAttempt(input);
         const prepareChange = async (
           selected: RuntimeCurrentGroupMutationContext,
           change: CurrentGroupMutation,
         ) => ({
           context: selected,
-          request: await buildCurrentMutationRequest(input, selected, change),
+          request: await buildCurrentMutationRequest(attempt, selected, change),
           prepareContainerMutations: (
             nextPolicy: Parameters<
               typeof preparePrincipalContainerMutations
@@ -152,7 +176,7 @@ async function admitCurrentMembers(
 }
 
 async function buildAddMemberPolicyRequest(
-  input: CurrentPrincipalMutationInput,
+  input: MutationAttempt,
   shared: RuntimeCurrentGroupMutationContext & {
     readonly signerDeviceId?: string | undefined;
     readonly signerUserId: string;
@@ -161,6 +185,7 @@ async function buildAddMemberPolicyRequest(
   },
   targetUserId: string,
 ): Promise<PutPrincipalPolicyRequest> {
+  const resolveTrustedUserIdentity = input.resolveAddTarget;
   const currentUserSecretKey = unwrapSecretKeysFromRuntimeCrypto(
     input.runtime.crypto,
   );
@@ -168,7 +193,7 @@ async function buildAddMemberPolicyRequest(
     throw new Error("Organization encryption context is unavailable");
   }
   const identities = await resolveRequiredUserIdentities({
-    resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
+    resolveTrustedUserIdentity,
     userIds: [
       ...projectionUserIds(shared.currentPolicy.currentProjection),
       targetUserId,
@@ -178,10 +203,12 @@ async function buildAddMemberPolicyRequest(
     (identity) => identity.userId === targetUserId,
   );
   if (!targetUser) throw new Error("Group target identity is unavailable");
+  // The target's head is read from the server once per operation: the API
+  // refuses an envelope wrapped to anything but its current key epoch.
   const userEncryptionKeys = await resolveRequiredUserEncryptionTargets({
     identities,
     refreshUserIds: new Set([targetUserId]),
-    resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
+    resolveTrustedUserIdentity,
   });
   const targetUserEncryptionKey = userEncryptionKeys.find(
     (target) => target.userId === targetUserId,
@@ -212,7 +239,7 @@ async function buildAddMemberPolicyRequest(
 }
 
 async function buildCurrentMutationRequest(
-  input: CurrentPrincipalMutationInput,
+  input: MutationAttempt,
   context: RuntimeCurrentGroupMutationContext,
   mutation: CurrentGroupMutation,
 ): Promise<PutPrincipalPolicyRequest> {

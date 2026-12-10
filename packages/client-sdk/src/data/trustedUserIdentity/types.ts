@@ -139,6 +139,13 @@ export interface UserDeviceChainResolveOptions {
   readonly stateHash?: string | undefined;
   /** When true, always check the server for links past the held head. */
   readonly refresh?: boolean | undefined;
+  /**
+   * The caller's operation, as a token made for it. A `refresh` is satisfied
+   * by a read of this chain the resolver already made over the network for
+   * the same token, so one operation checks a user's head once however many
+   * of its steps require it fresh.
+   */
+  readonly operation?: object | undefined;
 }
 
 /**

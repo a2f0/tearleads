@@ -67,9 +67,9 @@ const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
 const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
   // Held-history recovery, batched container+metadata projections, batched
   // read-only pulls, empty-leaf skip, and read-path policy warmers cut
-  // completed calls from 46 to 26; user-key epoch verification adds
-  // GET /auth/device-states/:userId responses (#3580). Keep six calls of
-  // dual-pane scheduling headroom and response headroom for a real 409
+  // completed calls from 46 to 26, which includes the one read of the new
+  // admin's device chain that targets its user key epoch (#3580). Keep six
+  // calls of dual-pane scheduling headroom and response headroom for a real 409
   // stale-target refresh, spaced recitation, or uncoalesced projection.
   // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
   total: 32,
@@ -85,6 +85,10 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
     "POST /documents/:documentId/sync": 7,
     "POST /documents/pulls/query": 2,
     "GET /auth/user-identity/:userId": 2,
+    // Measured 1: the add checks the new admin's chain once for Members and
+    // Admins. Keep one for the peer's first read of the actor's chain, when
+    // its verification lands inside the window.
+    "GET /auth/device-states/:userId": 2,
     // None: the commit's response carries the actor's delta and the peer
     // keeps no read-model demand.
     "GET /organizations/:organizationId/read-model": 0,

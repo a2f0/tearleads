@@ -14,6 +14,7 @@ import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavai
 import {
   type CachedUserDeviceChainEntry,
   cacheVerifiedChain,
+  createOperationChainReads,
   createUserDeviceChainMemoryCache,
   enqueueChainRead,
   heldProgressSatisfiesRequest,
@@ -231,7 +232,9 @@ async function readAndPersistChain(input: {
   readonly cache: UserDeviceChainMemoryCache;
   readonly identity: ValidatedUserIdentityCandidate;
   readonly key: string;
-  readonly refresh: boolean;
+  /** Called once a read of the server is verified and cached. */
+  readonly onServerRead: () => void;
+  readonly refresh: () => boolean;
   readonly requestedStateHash?: string | undefined;
   readonly satisfiedBy: (held: CachedUserDeviceChainEntry | null) => boolean;
   readonly scopedCheckpoints?: UserDeviceChainCheckpointReadScope | undefined;
@@ -248,7 +251,7 @@ async function readAndPersistChain(input: {
   const canReuseHeld = heldProgressSatisfiesRequest({
     checkpoint,
     held,
-    refresh: input.refresh,
+    refresh: input.refresh(),
     requestedStateHash: input.requestedStateHash,
   });
   const extended =
@@ -267,15 +270,19 @@ async function readAndPersistChain(input: {
     extended,
     input.identity.userId,
   );
-  if (!scopedCheckpoints) {
+  const cacheRead = (persistedScope: unknown) => {
+    // Only a read whose result later calls are served counts as the
+    // operation's own.
+    if (!canReuseHeld || !held) input.onServerRead();
     return cacheVerifiedChain({
       cache: input.cache,
       key: input.key,
       merged,
-      persistedScope: null,
+      persistedScope,
       requestedStateHash: input.requestedStateHash,
     });
-  }
+  };
+  if (!scopedCheckpoints) return cacheRead(null);
   const saved = await persistVerifiedChainCheckpoint({
     checkpoint,
     headHash: merged.stateHashes[merged.head.version - 1],
@@ -283,14 +290,7 @@ async function readAndPersistChain(input: {
     scope: checkpointScope,
     scopedCheckpoints,
   });
-  if (!saved) return merged;
-  return cacheVerifiedChain({
-    cache: input.cache,
-    key: input.key,
-    merged,
-    persistedScope: scopedCheckpoints.scopeToken,
-    requestedStateHash: input.requestedStateHash,
-  });
+  return saved ? cacheRead(scopedCheckpoints.scopeToken) : merged;
 }
 
 /**
@@ -316,6 +316,7 @@ export function createUserDeviceChainResolver(
 } {
   const cache = createUserDeviceChainMemoryCache(options);
   const reads = new Map<string, Promise<unknown>>();
+  const operationReads = createOperationChainReads();
 
   const resolveUserDeviceChain: UserDeviceChainResolver = async (
     identity,
@@ -323,7 +324,11 @@ export function createUserDeviceChainResolver(
   ) => {
     const key = chainKey(identity);
     const stateHash = resolveOptions?.stateHash;
-    const refresh = resolveOptions?.refresh === true;
+    const operation = resolveOptions?.operation;
+    // Asked again when a queued read runs: the read ahead of it may be the
+    // operation's own.
+    const refresh = () =>
+      resolveOptions?.refresh === true && !operationReads.has(operation, key);
     const isHit = (entry: CachedUserDeviceChainEntry | null) =>
       cache.isHitForRequest({
         currentScopeToken: options?.checkpointStore
@@ -334,16 +339,17 @@ export function createUserDeviceChainResolver(
         stateHash,
       });
     const held = cache.getEntry(key);
-    if (!refresh && isHit(held)) return held?.progress ?? null;
+    if (!refresh() && isHit(held)) return held?.progress ?? null;
     const scopedCheckpoints = options?.checkpointStore?.beginRead();
     return enqueueChainRead(reads, key, () =>
       readAndPersistChain({
         cache,
         identity,
         key,
+        onServerRead: () => operationReads.note(operation, key),
         refresh,
         requestedStateHash: stateHash,
-        satisfiedBy: (current) => !refresh && isHit(current),
+        satisfiedBy: (current) => !refresh() && isHit(current),
         scopedCheckpoints,
         source,
       }),

@@ -208,3 +208,25 @@ export function enqueueChainRead<T>(
   read.then(forget, forget);
   return read;
 }
+
+/**
+ * Which chains each caller operation has read over the network. The token is
+ * the operation's own object, so its record is dropped with the operation and
+ * a later operation, or a retry under a new token, reads the server again.
+ */
+export function createOperationChainReads(): {
+  has(operation: object | undefined, key: string): boolean;
+  note(operation: object | undefined, key: string): void;
+} {
+  const readKeys = new WeakMap<object, Set<string>>();
+  return {
+    has: (operation, key) =>
+      operation !== undefined && readKeys.get(operation)?.has(key) === true,
+    note(operation, key) {
+      if (!operation) return;
+      const keys = readKeys.get(operation) ?? new Set<string>();
+      keys.add(key);
+      readKeys.set(operation, keys);
+    },
+  };
+}
