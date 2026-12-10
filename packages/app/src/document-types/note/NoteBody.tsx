@@ -3,6 +3,7 @@ import {
   type ChangeEvent,
   type RefObject,
   type SyntheticEvent,
+  type UIEvent,
   useCallback,
   useContext,
   useEffect,
@@ -11,8 +12,21 @@ import {
 } from "react";
 import { MiniAppEditor } from "../../components/mini-app/MiniAppLayout";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
+import {
+  HighlightedTextSpans,
+  scrollContainerToActiveFindMatch,
+} from "../shared/find/HighlightedTextContent";
+import type { TextMatchRange } from "../shared/find/textMatchRanges";
 import "./NoteDocument.css";
+import "./NoteDocumentFind.css";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
+
+export interface NoteBodyFindProps {
+  readonly activeIndex: number;
+  readonly isOpen: boolean;
+  readonly matches: ReadonlyArray<TextMatchRange>;
+  readonly scrollRevision: number;
+}
 
 interface CaretSelection {
   start: number;
@@ -68,8 +82,19 @@ function useNoteEditorTextarea(
   text: string,
   setText: (value: string) => void,
   ready: boolean,
+  externalRef?: RefObject<HTMLTextAreaElement | null> | undefined,
+  suppressAutoFocus = false,
 ) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const setTextareaRef = useCallback(
+    (node: HTMLTextAreaElement | null) => {
+      ref.current = node;
+      if (externalRef) {
+        externalRef.current = node;
+      }
+    },
+    [externalRef],
+  );
   const lastValueRef = useRef(text);
   const selectionRef = useRef<CaretSelection>({
     start: text.length,
@@ -146,10 +171,11 @@ function useNoteEditorTextarea(
     lastValueRef.current = text;
   }, [text]);
 
-  useAutoFocusEditorOnReady(ref, ready);
+  useAutoFocusEditorOnReady(ref, ready, suppressAutoFocus);
 
   return {
     ref,
+    setTextareaRef,
     handleChange,
     handleSelect,
     handleCompositionStart,
@@ -175,6 +201,7 @@ function useNoteEditorTextarea(
 function useAutoFocusEditorOnReady(
   ref: RefObject<HTMLTextAreaElement | null>,
   ready: boolean,
+  suppressAutoFocus: boolean,
 ) {
   const note = useContext(DocumentContext);
   // The note whose current ready spell the editor was focused for; null
@@ -192,6 +219,9 @@ function useAutoFocusEditorOnReady(
       return;
     }
     focusedRef.current = { note };
+    if (suppressAutoFocus) {
+      return;
+    }
 
     const editor = ref.current;
     if (!editor) {
@@ -202,17 +232,21 @@ function useAutoFocusEditorOnReady(
     const caret = editor.value.length;
     editor.setSelectionRange(caret, caret);
     editor.scrollTop = editor.scrollHeight;
-  }, [note, ready, ref]);
+  }, [note, ready, ref, suppressAutoFocus]);
 }
 
 // The editable note body: a caret-preserving textarea that fills its pane. Owns
 // its editor hook so NoteBody only threads the text/state props through.
 function NoteEditorTextarea({
+  editorRef,
+  find,
   ready,
   setText,
   syncing,
   text,
 }: {
+  editorRef?: RefObject<HTMLTextAreaElement | null> | undefined;
+  find?: NoteBodyFindProps | undefined;
   ready: boolean;
   setText: (text: string) => void;
   syncing: boolean;
@@ -220,33 +254,85 @@ function NoteEditorTextarea({
 }) {
   const {
     ref,
+    setTextareaRef,
     handleChange,
     handleSelect,
     handleCompositionStart,
     handleCompositionEnd,
-  } = useNoteEditorTextarea(text, setText, ready);
+  } = useNoteEditorTextarea(text, setText, ready, editorRef, find?.isOpen);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const lastScrolledRevisionRef = useRef(0);
+  const showBackdrop = Boolean(find?.isOpen && find.matches.length > 0);
+  const scrollRevision = find?.scrollRevision ?? 0;
+
+  const handleScroll = useCallback((event: UIEvent<HTMLTextAreaElement>) => {
+    const backdrop = backdropRef.current;
+    if (!backdrop) {
+      return;
+    }
+    backdrop.scrollTop = event.currentTarget.scrollTop;
+    backdrop.scrollLeft = event.currentTarget.scrollLeft;
+  }, []);
+
+  useLayoutEffect(() => {
+    const editor = ref.current;
+    const backdrop = backdropRef.current;
+    if (!showBackdrop || !editor || !backdrop) {
+      if (!find?.isOpen) {
+        lastScrolledRevisionRef.current = 0;
+      }
+      return;
+    }
+
+    backdrop.scrollTop = editor.scrollTop;
+    backdrop.scrollLeft = editor.scrollLeft;
+    if (
+      scrollRevision > 0 &&
+      scrollRevision !== lastScrolledRevisionRef.current
+    ) {
+      scrollContainerToActiveFindMatch(editor, backdrop, backdrop);
+      lastScrolledRevisionRef.current = scrollRevision;
+    }
+  }, [find?.isOpen, ref, scrollRevision, showBackdrop, text]);
 
   return (
-    <MiniAppEditor
-      ref={ref}
-      className="note-document-editor"
-      value={text}
-      onChange={handleChange}
-      onSelect={handleSelect}
-      onCompositionStart={handleCompositionStart}
-      onCompositionEnd={handleCompositionEnd}
-      placeholder={
-        ready
-          ? NOTE_DOCUMENT_LABELS.editorReadyPlaceholder
-          : NOTE_DOCUMENT_LABELS.editorLoadingPlaceholder
-      }
-      disabled={!ready}
-      aria-label={
-        syncing
-          ? NOTE_DOCUMENT_LABELS.editorSyncing
-          : NOTE_DOCUMENT_LABELS.editor
-      }
-    />
+    <div className="note-document-editor-stage">
+      {showBackdrop && find ? (
+        <div
+          aria-hidden="true"
+          className="note-document-editor note-document-editor--backdrop document-find-backdrop"
+          ref={backdropRef}
+        >
+          <HighlightedTextSpans
+            activeIndex={find.activeIndex}
+            matches={find.matches}
+            text={text}
+            trailingNewlineSentinel
+          />
+        </div>
+      ) : null}
+      <MiniAppEditor
+        ref={setTextareaRef}
+        className="note-document-editor"
+        value={text}
+        onChange={handleChange}
+        onScroll={handleScroll}
+        onSelect={handleSelect}
+        onCompositionStart={handleCompositionStart}
+        onCompositionEnd={handleCompositionEnd}
+        placeholder={
+          ready
+            ? NOTE_DOCUMENT_LABELS.editorReadyPlaceholder
+            : NOTE_DOCUMENT_LABELS.editorLoadingPlaceholder
+        }
+        disabled={!ready}
+        aria-label={
+          syncing
+            ? NOTE_DOCUMENT_LABELS.editorSyncing
+            : NOTE_DOCUMENT_LABELS.editor
+        }
+      />
+    </div>
   );
 }
 
@@ -257,7 +343,40 @@ function NoteEditorTextarea({
 // copying. It shares the editor's box (`note-document-editor`), so the text sits
 // exactly where the editor draws it and nothing shifts when a note changes
 // between read-only and writable.
-function NoteReadOnlyBody({ ready, text }: { ready: boolean; text: string }) {
+function NoteReadOnlyBody({
+  find,
+  readOnlyBodyRef,
+  ready,
+  text,
+}: {
+  find?: NoteBodyFindProps | undefined;
+  readOnlyBodyRef?: RefObject<HTMLElement | null> | undefined;
+  ready: boolean;
+  text: string;
+}) {
+  const internalRef = useRef<HTMLElement>(null);
+  const articleRef = readOnlyBodyRef ?? internalRef;
+  const lastScrolledRevisionRef = useRef(0);
+  const showHighlights = Boolean(find?.isOpen && find.matches.length > 0);
+  const scrollRevision = find?.scrollRevision ?? 0;
+
+  useLayoutEffect(() => {
+    const article = articleRef.current;
+    if (!showHighlights || !article) {
+      if (!find?.isOpen) {
+        lastScrolledRevisionRef.current = 0;
+      }
+      return;
+    }
+    if (
+      scrollRevision > 0 &&
+      scrollRevision !== lastScrolledRevisionRef.current
+    ) {
+      scrollContainerToActiveFindMatch(article, article);
+      lastScrolledRevisionRef.current = scrollRevision;
+    }
+  }, [articleRef, find?.isOpen, scrollRevision, showHighlights]);
+
   const placeholder = ready
     ? text.length === 0
       ? NOTE_DOCUMENT_LABELS.readOnlyEmpty
@@ -268,9 +387,18 @@ function NoteReadOnlyBody({ ready, text }: { ready: boolean; text: string }) {
     <article
       aria-label={NOTE_DOCUMENT_LABELS.readOnlyBody}
       className="note-document-editor note-document-editor--read-only"
+      ref={articleRef}
     >
       {placeholder === null ? (
-        text
+        showHighlights && find ? (
+          <HighlightedTextSpans
+            activeIndex={find.activeIndex}
+            matches={find.matches}
+            text={text}
+          />
+        ) : (
+          text
+        )
       ) : (
         <span className="note-document-editor-placeholder">{placeholder}</span>
       )}
@@ -279,25 +407,38 @@ function NoteReadOnlyBody({ ready, text }: { ready: boolean; text: string }) {
 }
 
 // The note's body: the editor while the note is writable, plain text while it
-// is not. Shared by the notes mini-app and the explorer's note renderer through
-// NoteEditorFields.
+// is not. Shared by the notes mini-app and the explorer's note document renderer
+// through NoteEditorFields.
 export function NoteBody({
-  ready,
+  editorRef,
+  find,
   readOnly,
+  readOnlyBodyRef,
+  ready,
   setText,
   syncing,
   text,
 }: {
-  ready: boolean;
+  editorRef?: RefObject<HTMLTextAreaElement | null> | undefined;
+  find?: NoteBodyFindProps | undefined;
   readOnly: boolean;
+  readOnlyBodyRef?: RefObject<HTMLElement | null> | undefined;
+  ready: boolean;
   setText: (text: string) => void;
   syncing: boolean;
   text: string;
 }) {
   return readOnly ? (
-    <NoteReadOnlyBody ready={ready} text={text} />
+    <NoteReadOnlyBody
+      find={find}
+      readOnlyBodyRef={readOnlyBodyRef}
+      ready={ready}
+      text={text}
+    />
   ) : (
     <NoteEditorTextarea
+      editorRef={editorRef}
+      find={find}
       ready={ready}
       setText={setText}
       syncing={syncing}

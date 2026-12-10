@@ -1,0 +1,101 @@
+import { afterEach, expect, test } from "bun:test";
+import { KEYBOARD_PANE_HOST_ATTR } from "@tearleads/windowing";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { useRef } from "react";
+import { useDocumentFindShortcut } from "./useDocumentFindShortcut";
+
+afterEach(cleanup);
+
+function ShortcutPane(props: {
+  readonly id: string;
+  readonly isOpen?: boolean;
+  readonly log: string[];
+  readonly selection?: string | null;
+  readonly zIndex?: number;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  useDocumentFindShortcut({
+    containerRef,
+    getSelectedText: () => props.selection ?? null,
+    isOpen: props.isOpen ?? false,
+    onClose: () => props.log.push(`${props.id}:close`),
+    onNext: () => props.log.push(`${props.id}:next`),
+    onOpen: (query) => props.log.push(`${props.id}:open:${query ?? ""}`),
+    onPrevious: () => props.log.push(`${props.id}:prev`),
+  });
+
+  return (
+    <section
+      data-testid={`host-${props.id}`}
+      style={props.zIndex === undefined ? undefined : { zIndex: props.zIndex }}
+      {...{ [KEYBOARD_PANE_HOST_ATTR]: "true" }}
+    >
+      <div ref={containerRef}>
+        <button data-testid={`btn-${props.id}`} type="button">
+          {props.id}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+test("scopes Cmd+F to the focused pane host when multiple windows are mounted", () => {
+  const log: string[] = [];
+  const view = render(
+    <div>
+      <ShortcutPane id="left" log={log} selection="picked" zIndex={10} />
+      <ShortcutPane id="right" log={log} zIndex={20} />
+    </div>,
+  );
+
+  fireEvent.keyDown(view.getByTestId("btn-left"), {
+    key: "f",
+    metaKey: true,
+  });
+  expect(log).toEqual(["left:open:picked"]);
+
+  // Unfocused Cmd+F on document.body routes to the topmost pane host (zIndex 20).
+  fireEvent.keyDown(document.body, { ctrlKey: true, key: "f" });
+  expect(log).toEqual(["left:open:picked", "right:open:"]);
+});
+
+test("blocks document find behind an open modal dialog", () => {
+  const log: string[] = [];
+  const view = render(
+    <div>
+      <ShortcutPane id="note" isOpen log={log} zIndex={10} />
+      <div aria-modal="true" role="dialog">
+        <button data-testid="modal-btn" type="button">
+          OK
+        </button>
+      </div>
+    </div>,
+  );
+
+  fireEvent.keyDown(view.getByTestId("btn-note"), {
+    key: "f",
+    metaKey: true,
+  });
+  fireEvent.keyDown(view.getByTestId("btn-note"), { key: "Escape" });
+  expect(log).toEqual([]);
+});
+
+test("supports Cmd+G, Shift+Cmd+G, F3, and Escape while find is open", () => {
+  const log: string[] = [];
+  const view = render(<ShortcutPane id="doc" isOpen log={log} zIndex={10} />);
+  const button = view.getByTestId("btn-doc");
+
+  fireEvent.keyDown(button, { key: "g", metaKey: true });
+  fireEvent.keyDown(button, { key: "g", metaKey: true, shiftKey: true });
+  fireEvent.keyDown(button, { key: "F3" });
+  fireEvent.keyDown(button, { key: "F3", shiftKey: true });
+  fireEvent.keyDown(button, { key: "Escape" });
+
+  expect(log).toEqual([
+    "doc:next",
+    "doc:prev",
+    "doc:next",
+    "doc:prev",
+    "doc:close",
+  ]);
+});

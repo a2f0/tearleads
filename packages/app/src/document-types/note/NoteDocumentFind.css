@@ -1,0 +1,51 @@
+.note-document-surface {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.note-document-editor-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-block-size: calc(4lh + 2 * var(--space-md));
+  min-inline-size: 0;
+  min-height: 0;
+}
+
+.note-document-editor-stage > .note-document-editor {
+  position: relative;
+  z-index: 1;
+}
+
+/* Backdrop mirror shares `.note-document-editor` so Explorer inline padding,
+   line-height, and scrollbar-gutter stay in exact lockstep with the textarea. */
+.note-document-editor-stage > .note-document-editor--backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  min-block-size: 0;
+  pointer-events: none;
+  user-select: none;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  color: transparent;
+  scrollbar-color: transparent transparent;
+}
+
+.note-document-editor--backdrop::-webkit-scrollbar,
+.note-document-editor--backdrop::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+:root[data-navigation-mode="routed"] .note-document-editor--backdrop {
+  font-size: max(16px, 1em);
+}
+
+/* Position relative so active `<mark>` offsetTop is measured against the
+   scrolling `<article>` box when stepping matches in read-only notes. */
+.note-document-editor--read-only {
+  position: relative;
+}
