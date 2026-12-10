@@ -52,8 +52,9 @@ const databases = databaseReferenceListings.map((listing) => ({
 
     <div class="site-prose api-intro">
       <p>
-        These pages are generated from the Drizzle table definitions and the
-        comments beside them, so they change with the schema.{" "}
+        These pages are generated from the API's Drizzle table definitions, the
+        client's canonical Rust SQLite schema catalog, and the doc comments
+        beside them, so they change with the schema.{" "}
         <a href={sourceUrl("scripts/docs/generateDatabaseReference.ts")}>The generator</a>{" "}
         writes <code>docs/database/postgres.json</code> and{" "}
         <code>docs/database/sqlite.json</code>, and the repository's checks

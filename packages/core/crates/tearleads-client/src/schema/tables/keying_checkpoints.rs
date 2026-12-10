@@ -1,0 +1,116 @@
+//! Canonical SQLite tables for verified access manifest bundles and keying/purge checkpoints.
+
+use super::super::{TableCategory, TableDefinition, TableKind};
+
+/// Anti-rollback pin for verified access manifests.
+///
+/// Records the highest access-manifest epoch this client has verified for each
+/// object, so a later projection that serves an older epoch (rollback) or a
+/// conflicting manifest at the same epoch (equivocation) is detected before any
+/// key is unwrapped. Updated monotonically after a projection verifies cleanly.
+///
+/// Indexes:
+/// - `(objectKind, organizationId, objectId)` is the primary key and gives one
+///   pin per object.
+///
+/// Columns:
+/// - `object_kind`: Access object kind (`container`, `document`, ...).
+/// - `organization_id`: Organization boundary that owns the object.
+/// - `object_id`: Stable object id.
+/// - `epoch`: Highest verified manifest epoch.
+/// - `manifest_hash`: Manifest hash pinned at that epoch.
+/// - `updated_at`: Local timestamp for the pin.
+const ACCESS_MANIFEST_CHECKPOINTS: TableDefinition = TableDefinition {
+    name: "access_manifest_checkpoints",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "access_manifest_checkpoints" (
+  "object_kind" TEXT NOT NULL,
+  "organization_id" TEXT NOT NULL,
+  "object_id" TEXT NOT NULL,
+  "epoch" INTEGER NOT NULL,
+  "manifest_hash" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL,
+  PRIMARY KEY ("object_kind", "organization_id", "object_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
+/// Durable terminal pins for documents whose signed purge proof was verified.
+/// These survive remote-state resets so a dishonest API cannot later replay the
+/// pre-purge writer projection and resurrect locally deleted content.
+///
+/// Columns:
+/// - `document_id`: Purged document id. A later pin for it with a different
+///   organization or hash is rejected as equivocation.
+/// - `organization_id`: Organization of the purged document's manifest.
+/// - `document_manifest_hash`: Hex SHA-256 hash of the document manifest head
+///   the signed purge event binds.
+/// - `purge_event_hash`: Hex SHA-256 hash of the verified purge event.
+/// - `updated_at`: ISO-8601 time the pin was first stored; repeating the same
+///   pin leaves it unchanged.
+const DOCUMENT_PURGE_CHECKPOINTS: TableDefinition = TableDefinition {
+    name: "document_purge_checkpoints",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "document_purge_checkpoints" (
+  "document_id" TEXT NOT NULL PRIMARY KEY,
+  "organization_id" TEXT NOT NULL,
+  "document_manifest_hash" TEXT NOT NULL,
+  "purge_event_hash" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
+/// Access-manifest bundles this device verified inside a writer projection,
+/// keyed by manifest hash. A later projection read cites them so the API can
+/// omit their bytes; the client refills each omission from this row and
+/// verifies the rebuilt projection from scratch. Rows are neither trust nor
+/// checkpoint state: a missing, evicted, or damaged row only costs bytes.
+///
+/// Container KEK levels share the table as typed rows (`objectKind`
+/// `container-kek-level`), keyed by `computeContainerKekLevelDigest`, the
+/// domain-separated hash of their canonical wire bytes.
+///
+/// Columns:
+/// - `manifest_hash`: Citation key: the stored bundle's `manifestHash`, or a
+///   level row's digest.
+/// - `organization_id` / `object_kind` / `object_id` / `epoch`: The verified
+///   manifest's object (or the level's container and key epoch), used to cite
+///   the lineage relevant to a request.
+/// - `bundle_json`: The exact verified bundle as JSON.
+/// - `bundle_digest`: SHA-256 hex of `bundleJson` (for a level row, its
+///   citation digest); a mismatch drops the row.
+/// - `verified_at`: Latest local verification time; oldest rows evict first.
+const VERIFIED_ACCESS_MANIFEST_BUNDLES: TableDefinition = TableDefinition {
+    name: "verified_access_manifest_bundles",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "verified_access_manifest_bundles" (
+  "manifest_hash" TEXT NOT NULL PRIMARY KEY,
+  "organization_id" TEXT NOT NULL,
+  "object_kind" TEXT NOT NULL,
+  "object_id" TEXT NOT NULL,
+  "epoch" INTEGER NOT NULL,
+  "bundle_json" TEXT NOT NULL,
+  "bundle_digest" TEXT NOT NULL,
+  "verified_at" TEXT NOT NULL
+)"#,
+    indexes: &[
+        r#"CREATE INDEX IF NOT EXISTS "verified_access_manifest_bundles_object_idx" ON "verified_access_manifest_bundles" ("object_kind", "object_id", "epoch" desc)"#,
+        // Eviction order: oldest verification first, hash as the tiebreak.
+        r#"CREATE INDEX IF NOT EXISTS "verified_access_manifest_bundles_eviction_idx" ON "verified_access_manifest_bundles" ("verified_at", "manifest_hash")"#,
+        // Recent citations: an organization's newest verifications first.
+        r#"CREATE INDEX IF NOT EXISTS "verified_access_manifest_bundles_organization_recent_idx" ON "verified_access_manifest_bundles" ("organization_id", "verified_at" desc, "manifest_hash")"#,
+    ],
+    required_columns: &[],
+};
+
+pub(super) const TABLES: &[TableDefinition] = &[
+    ACCESS_MANIFEST_CHECKPOINTS,
+    DOCUMENT_PURGE_CHECKPOINTS,
+    VERIFIED_ACCESS_MANIFEST_BUNDLES,
+];

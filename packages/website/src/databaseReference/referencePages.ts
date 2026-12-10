@@ -33,7 +33,8 @@ export function schemaVersionLabel(database: DatabaseId): string {
 /** A group's anchor on the database index: the module the tables share. */
 export function groupAnchor(source: string): string {
   return (source.split("/").at(-1) ?? source)
-    .replace(/\.ts$/, "")
+    .replace(/\.(?:ts|rs)$/, "")
+    .replaceAll("_", "-")
     .replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 }
 
@@ -46,15 +47,21 @@ const groupTitles: Readonly<Record<string, string>> = {
     "Local schema migrations",
 };
 
-/** `blobContentKeys.ts` reads as "Blob content keys". */
+/**
+ * `blobContentKeys.ts` reads as "Blob content keys";
+ * `document_loro_windows.rs` reads as "Document Loro windows".
+ */
 export function groupTitle(source: string): string {
   const known = groupTitles[source];
   if (known !== undefined) return known;
   const words = (source.split("/").at(-1) ?? source)
-    .replace(/\.ts$/, "")
-    .replace(/Schema$/, "")
-    .split(/(?=[A-Z])/)
-    .map((word) => (word === "Loro" ? word : word.toLowerCase()));
+    .replace(/\.(?:ts|rs)$/, "")
+    .replace(/(?:Schema|_schema)$/, "")
+    .split(/(?=[A-Z])|_/)
+    .filter((word) => word !== "")
+    .map((word) =>
+      word.toLowerCase() === "loro" ? "Loro" : word.toLowerCase(),
+    );
   const title = words.join(" ");
   return title.charAt(0).toUpperCase() + title.slice(1);
 }

@@ -274,6 +274,57 @@ describe("buildReference", () => {
       description: "The ledger.",
     });
   });
+
+  test("applies Enums annotations and rejects invalid or conflicting enums", () => {
+    const reference = build(
+      { migrations: [], tables: [described("targets")] },
+      [
+        declared(
+          "targets",
+          [
+            "Targets.",
+            "",
+            "Columns:",
+            "- `storage_key` / `sha256`: Fields.",
+            "",
+            "Enums:",
+            "- `storage_key`: `link`, `unlink`",
+          ].join("\n"),
+        ),
+      ],
+    );
+    expect(reference.tables[0].description).toBe("Targets.");
+    expect(reference.tables[0].columns[0].enumValues).toEqual([
+      "link",
+      "unlink",
+    ]);
+
+    const withSchemaEnum = {
+      ...described("targets"),
+      columns: [
+        { ...column("storageKey", "storage_key"), enumValues: ["link"] },
+        column("sha256", "sha256"),
+      ],
+    };
+    expect(() =>
+      build({ migrations: [], tables: [withSchemaEnum] }, [
+        declared(
+          "targets",
+          [
+            "Targets.",
+            "",
+            "Columns:",
+            "- `storage_key` / `sha256`: Fields.",
+            "",
+            "Enums:",
+            "- `storage_key`: `link`, `unlink`",
+          ].join("\n"),
+        ),
+      ]),
+    ).toThrow(
+      "schema/targets.ts: targets Enums: values for storage_key conflict with schema enum",
+    );
+  });
 });
 
 describe("parseDescription", () => {
