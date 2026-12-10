@@ -270,23 +270,26 @@ replacing option bags that thread the same collaborators through every call.
 A subsystem whose functions thread the same collaborators through option bags
 becomes one service class. The tiers run facade
 ([`client/<name>`](../../../../packages/client-sdk/src/client/)) → optional
-headless store / reconciler
-([`stores/`](../../../../packages/client-sdk/src/stores/),
-[`sync/`](../../../../packages/client-sdk/src/sync/)) → service
+reconciler / headless store
+([`sync/`](../../../../packages/client-sdk/src/sync/) →
+[`stores/`](../../../../packages/client-sdk/src/stores/)) → service
 ([`workflows/<name>`](../../../../packages/client-sdk/src/workflows/)) →
 repository
 ([`data/persistence/<name>`](../../../../packages/client-sdk/src/data/persistence/),
-[`data/sync/`](../../../../packages/client-sdk/src/data/sync/)) → SQLite
-runtimes
-([`data/sqlite`](../../../../packages/client-sdk/src/data/sqlite/),
-[`sqlite/engine-worker/`](../../../../packages/client-sdk/src/sqlite/engine-worker/)),
-with synchronous `@tearleads/core` RPCs via
+[`data/sync/`](../../../../packages/client-sdk/src/data/sync/)) → `Database`
+([`data/sqlite`](../../../../packages/client-sdk/src/data/sqlite/), executing
+`ExecSql` over the SQLite worker or native Rust SQLite), with synchronous
+`@tearleads/core` RPCs via
 [`rustClient.ts`](../../../../packages/client-sdk/src/data/shared/rustClient.ts)
-available beside them.
+available beside them. (The opt-in
+[co-located browser Rust engine worker](../co-located-engine-worker.md) under
+[`sqlite/engine-worker/`](../../../../packages/client-sdk/src/sqlite/engine-worker/)
+is a separate coarse-command runtime rather than an `ExecSql` layer beneath TS
+repositories.)
 [`BlobAttachmentService`](../../../../packages/client-sdk/src/workflows/blobs/blobAttachmentService.ts)
 is the first.
 
-![A client facade calls workflow services directly or through headless stores and reconciliation; workflow services call repositories over SQLite runtimes and synchronous Rust core RPCs. The composition root, a scoped singleton, or a test builds the service.](../../../diagrams/client-sdk-service-tiers.svg)
+![A client facade calls workflow services directly or through reconciliation and headless stores; workflow services call repositories over ExecSql SQLite runtimes and synchronous Rust core RPCs. The composition root, a scoped singleton, or a test builds the service.](../../../diagrams/client-sdk-service-tiers.svg)
 
 - **Lifetime.** Construct the service where its collaborators are fixed: in the
   composition root, in a runtime factory, or through a

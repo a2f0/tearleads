@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="608" viewBox="0 0 600 608" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>Client SDK service tiers</title>
-  <desc>A facade in client/&lt;name&gt;/ delegates directly to services or through headless stores (stores/) and background reconciliation (sync/) into workflow services (workflows/&lt;name&gt;/), which call repositories (data/persistence/&lt;name&gt;/ and data/sync/) and synchronous Rust core RPCs (data/shared/rustClient.ts over @tearleads/core), backed by SQLite runtimes (default worker, native Rust SQLite, or the opt-in co-located engine worker). The composition root, a scoped singleton, or a test builds the service, passing in fixed collaborators.</desc>
+  <desc>A facade in client/&lt;name&gt;/ delegates directly to services or through background reconciliation (sync/) and headless stores (stores/) into workflow services (workflows/&lt;name&gt;/), which call repositories (data/persistence/&lt;name&gt;/ and data/sync/) over ExecSql SQLite runtimes (data/sqlite/) and synchronous Rust core RPCs (data/shared/rustClient.ts over @tearleads/core). The composition root, a scoped singleton, or a test builds the service, passing in fixed collaborators.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
@@ -37,9 +37,9 @@
   <path d="M24 82 H12 V290 H22" class="edge" marker-end="url(#arrow)"/>
 
   <rect x="24" y="146" width="352" height="72" rx="4" class="box"/>
-  <text x="36" y="167" class="name">Stores &amp; reconciliation</text>
-  <text x="36" y="186" class="mono">stores/ · sync/</text>
-  <text x="36" y="204" class="meta">Headless document/container stores &amp; sync</text>
+  <text x="36" y="167" class="name">Reconciliation &amp; stores</text>
+  <text x="36" y="186" class="mono">sync/ → stores/</text>
+  <text x="36" y="204" class="meta">Background sync &amp; headless stores</text>
   <path d="M200 218 V238" class="edge" marker-end="url(#arrow)"/>
 
   <rect x="24" y="240" width="352" height="102" rx="4" class="box"/>
@@ -58,9 +58,9 @@
   <path d="M200 448 V468" class="edge" marker-end="url(#arrow)"/>
 
   <rect x="24" y="470" width="352" height="72" rx="4" class="box"/>
-  <text x="36" y="491" class="name">SQLite runtimes</text>
-  <text x="36" y="510" class="mono">data/sqlite/ · sqlite/engine-worker/</text>
-  <text x="36" y="528" class="meta">Worker, native Rust, or opt-in engine worker</text>
+  <text x="36" y="491" class="name">Database (ExecSql)</text>
+  <text x="36" y="510" class="mono">data/sqlite/</text>
+  <text x="36" y="528" class="meta">SQLite worker or native Rust SQLite host</text>
 
   <rect x="404" y="40" width="180" height="84" rx="4" class="box"/>
   <text x="416" y="61" class="name">Composition root</text>

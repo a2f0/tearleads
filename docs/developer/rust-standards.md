@@ -41,7 +41,7 @@ Workspace-level lints live in
 and every member crate opts in via `[lints] workspace = true`:
 
 - **Memory and panic safety**:
-  - `unsafe_code = "forbid"` across the 10 pure workspace crates
+  - `unsafe_code = "forbid"` across 10 workspace crates
     (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
     `tearleads-viewmodels`, `tearleads-engine`, `tearleads-ffi`,
     `tearleads-host`, `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`).

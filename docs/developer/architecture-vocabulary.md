@@ -9,10 +9,10 @@ import direction across lanes, layers, and planes.
 
 - **Lane** — a package (`packages/<name>/src`); the coarsest ownership boundary.
 - **Layer** — an intra-package directional tier, written caller → callee (api
-  `routes -> services -> workflows -> access`; client-sdk `client -> stores /
-  sync -> workflows -> data`; app `presentation -> stores / providers`). Cross-
-  package imports (such as `app -> app-domain -> client-sdk -> core`) cross
-  **lanes**, not layers.
+  `routes -> services -> workflows -> access`; client-sdk `client -> sync ->
+  stores -> workflows -> data`; app `presentation -> stores / providers`).
+  Cross-package imports (such as `app -> app-domain -> client-sdk -> core`)
+  cross **lanes**, not layers.
 - **Plane** — the api access read/write/shared split; a domain model, not a tree
   layout (see [API architecture](../api-architecture.md)).
 - **Facade** — a package's stable public seam (api
@@ -28,11 +28,11 @@ import direction across lanes, layers, and planes.
 The same word names a different layer per package. Read these layer nouns by
 their package:
 
-- **workflow** — api: the _low_ transaction-orchestration layer **below**
-  services. client-sdk: the domain-operations facade **above** `data/` and
-  **below** `stores/`, `sync/`, and `client/` (also exported as standalone
-  workflow functions). Opposite positions in the two stacks; the name is kept on
-  both.
+- **workflow** — api: the internal transaction-orchestration layer **below**
+  services (not exported outside the API). client-sdk: the public
+  domain-operations facade **above** `data/` and **below** `stores/`, `sync/`,
+  and `client/` (also exported as standalone workflow functions). Both sit one
+  tier above persistence, with opposite visibility roles.
 - **store** — app: a React/UI state container. client-sdk: a headless,
   React-free state machine. api `access`: a low-level persistence sink.
 - **runtime** — api
