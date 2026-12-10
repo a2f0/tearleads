@@ -75,20 +75,26 @@ function renderEnvironmentSection(
 
 function renderLatencySections(report: CrossBrowserBenchmarkReport): string[] {
   const engineTableCount = report.browsers[0]?.engineWorker.coldInit.tableCount;
+  const sqliteTableCount = report.browsers[0]?.sqliteWorker.coldInit.tableCount;
   const engineSchemaLabel =
     engineTableCount && engineTableCount > 0
       ? `${engineTableCount}-table`
       : "full";
+  const sqliteSchemaLabel =
+    sqliteTableCount && sqliteTableCount > 0
+      ? `${sqliteTableCount}-table`
+      : "subset";
   return [
     "## 1. Cold-Init Latency (Fresh Profile -> Open + Migrate)",
     "",
     "Speedup is `sqlite-worker / engine-worker` (> `1.00x` means",
     "`/engine-worker.js` is faster). Legacy `sqlite-worker` cold-init measures",
-    "worker + `sqlite3.wasm` + `ensureSqlTables` only (main-thread `loro-crdt` and",
-    "`tearleads_wasm_bg.wasm` init are excluded), while `/engine-worker.js` times",
-    "the coordinator's automatic `open` (both `sqlite3.wasm` and",
-    "`tearleads_engine_wasm.wasm` compilation/instantiation plus OPFS SAHPool +",
-    `blob pack open) and initial ${engineSchemaLabel} Rust \`migrateSchema\` replies directly.`,
+    `worker + \`sqlite3.wasm\` + \`ensureSqlTables\` (${sqliteSchemaLabel} client`,
+    "subset; main-thread `loro-crdt` and `tearleads_wasm_bg.wasm` init are",
+    "excluded), while `/engine-worker.js` times the coordinator's automatic",
+    "`open` (both `sqlite3.wasm` and `tearleads_engine_wasm.wasm`",
+    "compilation/instantiation plus OPFS SAHPool + blob pack open) and initial",
+    `${engineSchemaLabel} Rust \`migrateSchema\` replies directly.`,
     "",
     "| Browser | Candidate | Open median (p95) | Migrate median (p95) | Total median (p95) | Total min..max | Tables |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
@@ -137,10 +143,13 @@ function renderMemoryAndSizeSections(
     "non-timed probe worker that observes live `WebAssembly.Memory` instances (`2`",
     "instances for `/engine-worker.js`: `sqlite3.wasm` +",
     "`tearleads_engine_wasm.wasm`; `1` instance for `packages/sqlite-worker`:",
-    "`sqlite3.wasm`). JS heap figures are reported from Chromium",
-    "`performance.memory` and CDP (`Performance.getMetrics` on pages,",
-    "`Runtime.getHeapUsage` on dedicated workers; `N/A` on Firefox and WebKit",
-    "where those APIs are unavailable).",
+    "`sqlite3.wasm`). Main-thread `loro_wasm_bg.wasm` linear memory (used only by",
+    "the legacy `packages/sqlite-worker` path) is excluded from both Worker WASM",
+    "and Page JS Heap columns, so the legacy stack's total WASM footprint is",
+    "higher than the worker-only figure shown here. JS heap figures are reported",
+    "from Chromium `performance.memory` and CDP (`Performance.getMetrics` on",
+    "pages, `Runtime.getHeapUsage` on dedicated workers; `N/A` on Firefox and",
+    "WebKit where those APIs are unavailable).",
     "",
     "| Browser | Candidate | Worker WASM Linear Memory (instances) | Worker JS Heap Used | Page JS Heap Used | CDP Page JS Heap | CDP Worker JS Heap |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: |",

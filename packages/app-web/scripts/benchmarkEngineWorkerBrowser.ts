@@ -89,10 +89,16 @@ async function queryWorkerCdpHeap(
         resolveUsage(result);
       };
       pageCdp.on("Target.receivedMessageFromTarget", onMessage);
-      void pageCdp.send("Target.sendMessageToTarget", {
-        message: JSON.stringify({ id: 1, method: "Runtime.getHeapUsage" }),
-        sessionId: targetSessionId,
-      });
+      void pageCdp
+        .send("Target.sendMessageToTarget", {
+          message: JSON.stringify({ id: 1, method: "Runtime.getHeapUsage" }),
+          sessionId: targetSessionId,
+        })
+        .catch(() => {
+          clearTimeout(timer);
+          pageCdp.off("Target.receivedMessageFromTarget", onMessage);
+          resolveUsage(null);
+        });
     });
     const toRounded = (value: number | undefined): number | null =>
       typeof value === "number" && Number.isFinite(value)

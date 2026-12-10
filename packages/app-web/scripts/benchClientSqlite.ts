@@ -164,7 +164,7 @@ async function openAndMigrateSqlite(
     const migrateMs = performance.now() - migrateStart;
 
     const countRows = await execSql(
-      "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'document_search_fts_%_%'",
+      "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'document_search_fts_*_*'",
     );
     const rawCount = countRows[0] ? Reflect.get(countRows[0], "cnt") : 0;
     const tableCount = Number(rawCount);
