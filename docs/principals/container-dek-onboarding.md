@@ -60,18 +60,23 @@ This avoids a circular foreign key between organizations and containers.
 
 ## Registration Flow
 
-![The device builds and signs the policies, root container, root metadata document, and organization containers; one POST /auth/register commits them in a single transaction; the device then pins the identity, persists the result, and signs in.](../diagrams/registration-bootstrap.svg)
+![The device builds and signs the genesis user device state, policies, root container, root metadata document, and organization containers; one POST /auth/register commits them in a single transaction; the device then pins the identity, persists the enrollment and state, and signs in.](../diagrams/registration-bootstrap.svg)
 
 ### Client Side (before request)
 
-1. Use the identity's
- [ML-DSA-87 signing and ML-KEM-1024 encapsulation](../cipher-suites.md) key
- pairs.
+1. Use the root identity's
+ [ML-DSA-87 signing and ML-KEM-1024 recovery encapsulation](../cipher-suites.md)
+ key pairs, generate the genesis device's signing/encapsulation keys and
+ epoch-1 user encryption key secret, and root-sign version 1 of the
+ [user device state](../developer/user-device-state.md)
+ (`initialUserDeviceState`).
 2. Create the initial reserved `Admins` and `Members` group policies. Each
  projects the registering user as its sole admin member, with one
  [member envelope](../glossary/keys.md#member-envelope) wrapping the group key to
- that user.
-3. Create the initial organization policy and member envelope. Its authority
+ the user's epoch-1 encryption key (binding `userDeviceStateHash` and
+ `userKeyEpoch`).
+3. Create the initial organization policy and member envelope (likewise wrapped
+ to the epoch-1 user encryption key). Its authority
  descriptor binds both reserved group IDs and their initial
  [heads](../glossary/sync.md#head). The organization policy is cryptographic
  [principal state](../glossary/principals.md#principal-policy-state), not the org-manager
@@ -80,8 +85,9 @@ This avoids a circular foreign key between organizations and containers.
  locally.
 5. Build and sign the root container create request, including the initial
  container KEK epoch wrapped to the `Admins` group.
-6. Build and sign the root metadata document create request, wrapping its
- content key to the root container KEK target.
+6. Build and sign the root metadata document create request, encapsulating its
+ content key via ML-KEM-1024 to the root container's signed
+ `containerKeyPublicKey` with a writer-signed `SignedDocumentContentKeyBundle`.
 7. Build the organization metadata container, the roster-profile and
  organization-profile containers and encrypted documents, and any
  app-provisioned system containers.
@@ -91,30 +97,34 @@ This avoids a circular foreign key between organizations and containers.
 
 ### Server Side (atomic transaction)
 
-The register endpoint creates the identity, organization, root container,
-signed root access manifest, and root metadata document rows in one
-transaction:
+The register endpoint creates the identity, genesis device state, organization,
+root container, signed root access manifest, and root metadata document rows in
+one transaction:
 
-1. Insert the organization with `admin_group_id`, `member_group_id`, and
+1. Lock both the root and genesis device signing keys (checking for a known
+ user fingerprint or duplicate device key).
+2. Insert the organization with `admin_group_id`, `member_group_id`, and
  `root_container_id`, and its initial billing row.
-2. Insert the root container (`organization_id = org.id`, `parent_id = NULL`).
-3. Insert the user (`default_organization_id = org.id`), with the agreed legal
- terms revision and the time it was given.
-4. Insert the reserved `Admins` and `Members` group rows.
-5. Store the initial `Admins`, `Members`, and organization policies and the
+3. Insert the root container (`organization_id = org.id`, `parent_id = NULL`).
+4. Insert the user (`default_organization_id = org.id`), with the agreed legal
+ terms revision and the time it was given, and store the pre-verified
+ `initialUserDeviceState` in `user_device_states` and `user_devices`.
+5. Insert the reserved `Admins` and `Members` group rows.
+6. Store the initial `Admins`, `Members`, and organization policies and the
  initial [roster](../glossary/principals.md#organization-roster-entry).
-6. Verify and store the root container manifest and KEK state, which grants
+7. Verify and store the root container manifest and KEK state, which grants
  `Admins` admin access to the root (built-in, derived from
  `root_container_id`).
-7. Verify and store the root metadata document manifest, content-key
+8. Verify and store the root metadata document manifest, content-key
  targets, and initial encrypted update.
-8. Verify and store the roster-profile, organization metadata, and system
+9. Verify and store the roster-profile, organization metadata, and system
  containers, their metadata documents, and the encrypted initial profile
  updates.
 
 If the user's fingerprint already exists, the transaction rolls back and the
-endpoint returns 409. A legal terms revision other than the current one is
-refused with 409 before the transaction starts.
+endpoint returns 409; a duplicate device signing key returns 400. A legal terms
+revision other than the current one (409) or an invalid
+`initialUserDeviceState` (400) is refused before the transaction starts.
 
 ### Client Side (after response)
 
@@ -125,7 +135,8 @@ metadata, profile, and system container results, the committed update ids, and
 
 1. [Pin](../glossary/principals.md#identity-pin) the registering
  [identity](../developer/client-sdk/trusted-user-identity.md#pinning) once the response
- confirms its `userId`.
+ confirms its `userId`, persist the genesis enrollment in
+ `user_device_enrollments`, and adopt the epoch-1 user encryption key.
 2. Persist the root, metadata, profile, and system containers, their
  initialized document states, and the initial principal policy bundles to
  local SQLite.
@@ -196,6 +207,7 @@ interface RegistrationRequest {
  rootContainerId: string;
  signingPublicKey: string; // canonical base64 ML-DSA-87 public key bytes
  encapsulationPublicKey: string; // canonical base64 ML-KEM-1024 public key bytes
+ initialUserDeviceState: CommitUserDeviceStateRequest;
  initialAdminGroup: CreateOrganizationGroupRequest;
  initialMemberGroup: CreateOrganizationGroupRequest;
  initialOrganizationPolicy: OrganizationPrincipalPolicyRequest;
@@ -255,6 +267,7 @@ CREATE TABLE IF NOT EXISTS containers (
  parent_id UUID,
  system_slot TEXT,
  depth INTEGER NOT NULL DEFAULT 0,
+ discovery_order BIGINT NOT NULL DEFAULT 0,
  created_at TIMESTAMP NOT NULL DEFAULT now(),
  updated_at TIMESTAMP NOT NULL DEFAULT now()
 );
@@ -276,6 +289,8 @@ CREATE TABLE IF NOT EXISTS users (
  encapsulation_public_key TEXT NOT NULL,
  encapsulation_key_fingerprint TEXT NOT NULL,
  default_organization_id UUID NOT NULL,
+ legal_terms_version TEXT,
+ legal_terms_accepted_at TIMESTAMP,
  created_at TIMESTAMP NOT NULL DEFAULT now(),
  CONSTRAINT users_fingerprint_unique UNIQUE (fingerprint)
 );
@@ -326,6 +341,7 @@ CREATE TABLE containers (
  display_name TEXT,
  icon TEXT,
  effective_access_level TEXT NOT NULL DEFAULT 'read',
+ root_lane_member INTEGER NOT NULL DEFAULT 0,
  local_created_at TEXT NOT NULL,
  local_updated_at TEXT NOT NULL,
  server_created_at TEXT,
@@ -348,6 +364,7 @@ CREATE TABLE contact_projection (
  first_name TEXT NOT NULL DEFAULT '',
  last_name TEXT NOT NULL DEFAULT '',
  nickname TEXT NOT NULL DEFAULT '',
+ birthday TEXT NOT NULL DEFAULT '',
  user_id TEXT,
  encapsulation_public_key TEXT,
  is_self INTEGER NOT NULL DEFAULT 0,

@@ -141,7 +141,8 @@ merge; backup restore recomputes that identity and rejects non-canonical text.
 ## Member Envelope Binding
 
 The signed `memberEnvelopesRoot` commits each direct member's identity,
-recipient fingerprint, KEM ciphertext, and wrapped key. The signed state binds
+`userDeviceStateHash`, `userKeyEpoch`, recipient fingerprint, KEM ciphertext,
+and wrapped key. The signed state binds
 the root and key epoch; verification checks the envelope bundle's state hash
 and epoch. Principal signatures and hashes bind `tearleads.principal-state`.
 Exact ML-KEM-1024/AES-GCM formats are enforced. State, payload, projection, and

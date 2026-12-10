@@ -61,7 +61,11 @@ manifest path. They do not maintain a parallel mutable grant or epoch table.
 
 ## Principals
 
-Users have registered signing and encapsulation keys. Groups and
+Users have registered root signing and recovery encapsulation keys plus a
+signed [user device state](./developer/user-device-state.md) chain
+(`user_device_states` and `user_devices`) that carries per-device keys and the
+rotating user encryption key epoch targeted by direct-user container wraps and
+principal member envelopes. Groups and
 [organizations](./glossary/principals.md#organization) are
 [managed principals](./glossary/principals.md#managed-principal) with signed
 [policy state](./glossary/principals.md#principal-policy-state):
@@ -203,6 +207,7 @@ includes:
 - `containerKeyPublicKey`
 - `directGrants`
 - `referencedPrincipalHeads`
+- `referencedUserDeviceHeads`
 
 [Effective access](./glossary/access.md#effective-access) is resolved across the
 manifest path from root to target. Grants are additive along that path. A read

@@ -83,6 +83,13 @@ type ReferencedPrincipalHead = {
   keyFingerprint: string;
 };
 
+type ReferencedUserDeviceHead = {
+  userId: string;
+  userDeviceStateHash: string;
+  userKeyEpoch: number;
+  keyFingerprint: string;
+};
+
 type AccessManifest = {
   version: 1;
   objectKind: "blob" | "container" | "document";
@@ -94,6 +101,7 @@ type AccessManifest = {
   structuralHash: string;
   grantRoot: string;
   referencedPrincipalHeads: ReferencedPrincipalHead[];
+  referencedUserDeviceHeads: ReferencedUserDeviceHead[];
   keyTargetHash: string;
 };
 ```

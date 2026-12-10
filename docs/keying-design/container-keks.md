@@ -76,6 +76,8 @@ of them populated (a database check constraint enforces the all-or-none
 shape). The keyring is derived, rebuildable state; the bridge log is ground
 truth.
 
+![Container KEK recovery tiers: O(1) sealed keyring snapshot, write-once predecessor bridge walk on GET /containers/:id/kek-log, and retained cross-epoch wrap backstops.](../diagrams/container-kek-recovery.svg)
+
 Container KEK epochs use ids of the form
 `tearleads.container-kek.v2.sha256:<hash>`. The domain-separated hash commits to
 version 2, the container id, numeric KEK epoch, and the canonical ML-KEM wrapping

@@ -105,8 +105,8 @@ nonce uniqueness. Every encrypted content record needs a verifier-enforced
 encryption domain:
 
 1. assign a globally unique, high-entropy `contentRecordId` for each encrypted
- update, baseline, blob version, or replacement object, such as a UUIDv4 or
- another identifier with at least 128 bits of CSPRNG randomness;
+ update, blob version, or replacement object, such as a UUIDv4 or another
+ identifier with at least 128 bits of CSPRNG randomness;
 2. derive a per-record AEAD key with domain-separated HKDF inputs that include
  protocol version, organization id, object kind, object id, content-key epoch,
  encryption suite, and `contentRecordId`;
@@ -128,10 +128,7 @@ decrypt the record, and reject a plaintext-hash mismatch before importing it
 into [Loro](../sync/loro-e2ee-sync-protocol.md). Retained history thereby keeps
 a keyed identity for an authored plaintext while retaining its ciphertext,
 provided the signed header, original content-record id and epoch, and
-corresponding content key remain available. A full-history rotation snapshot's
-commitment is not comparable to its constituent per-update commitments, so this
-is weaker than per-update re-encryption with inner author signatures, which the
-protocol does not implement.
+corresponding content key remain available.
 
 The content-record suite is `aes-256-gcm-hkdf-sha256-record-key`. A content
 writer supplies a UUIDv4 `contentRecordId`, commits the suite in the signed
@@ -207,6 +204,8 @@ ciphertext, keeping forged blob wraps strictly an availability fault rather
 than a plaintext forgery.
 
 ### Document DEK Predecessor Bridge And Keyring
+
+![Document DEK epoch artifacts: ML-KEM-1024 target wraps, HKDF-isolated seal keys, write-once predecessor bridge, fixed-width sealed keyring, signed bundle, and dek-log recovery.](../diagrams/document-dek-keyring.svg)
 
 Epochs persist in `document_content_key_epochs`
 ([`documentContentKeys.ts`](../../packages/api-shared/src/schema/documentContentKeys.ts))

@@ -7,8 +7,9 @@ Part of the [glossary](../glossary.md).
 The wrapped [blob content key](#content-key) plus the derived
 [container KEK](#container-kek) target envelopes for the blob's active
 [attachment bindings](./content.md#attachment-binding). The bundle is persisted
-in blob content-key epoch and target rows, returned by attachment listing or bind
-responses, and is not embedded in committed blob encrypted bytes.
+in blob content-key epoch and target rows, returned by attachment listing
+responses (bind responses acknowledge by hash only), and is not embedded in
+committed blob encrypted bytes.
 
 Related docs:
 
@@ -158,9 +159,11 @@ Related docs:
 
 ## Key Target
 
-One recipient target for wrapped key material: a user's encapsulation key, a
-[group principal key](./principals.md#managed-principal), or a [container KEK](#container-kek).
-The [target hash](#target-hash) commits to the sorted derived target set.
+One recipient target for wrapped key material: a user's current encryption key
+epoch (from their signed [user device state](../developer/user-device-state.md)),
+a [group principal key](./principals.md#managed-principal), or a
+[container KEK](#container-kek). The [target hash](#target-hash) commits to the
+sorted derived target set.
 
 Related docs:
 

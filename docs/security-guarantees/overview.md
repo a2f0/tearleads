@@ -145,7 +145,10 @@ The access and policy handshake has these layers:
 
 1. [User
    registration](../principals/container-dek-onboarding.md#registration-flow)
-   stores the user's signing key, encapsulation key, personal organization,
+   stores the user's root signing and recovery encapsulation keys, genesis
+   [user device state](../developer/user-device-state.md)
+   (`initialUserDeviceState`, carrying the genesis device keys and epoch-1 user
+   encryption key), personal organization,
    [reserved `Admins`
    group](../glossary/principals.md#organization-admins-group), [reserved
    `Members` group](../glossary/principals.md#organization-members-group), [root
@@ -170,7 +173,8 @@ The access and policy handshake has these layers:
    [access events](../glossary/access.md#access-event) and derived access manifests.
    Manifests bind the object, organization, [epoch](../glossary/keys.md#epoch),
    predecessor hash, event hash, structural hash, grant root, referenced
-   principal heads, and [key-target hash](../glossary/keys.md#target-hash).
+   principal heads, referenced user device heads, and
+   [key-target hash](../glossary/keys.md#target-hash).
 6. Clients verify [historical policy proofs](../principals/projection-policy-evidence.md),
    including retained membership/grant metadata for authorized object readers,
    and fetch and cache verified full current policies for key unwrapping.

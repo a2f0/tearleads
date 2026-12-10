@@ -6,10 +6,15 @@ Part of the [keying design](../keying-design.md).
 
 Core server tables:
 
+- `user_device_states`
+- `user_devices`
 - `principal_states`
 - `principal_state_payloads`
 - `principal_membership_projection`
 - `principal_member_envelopes`
+- `principal_history_progress`
+- `principal_history_index_nodes`
+- `principal_directory_bindings`
 - `access_events`
 - `access_manifests`
 - `access_manifest_heads`
@@ -18,18 +23,22 @@ Core server tables:
 - `document_content_key_epochs`
 - `document_content_key_targets`
 - `document_content_write_headers`
+- `document_manifest_observations`
 - `blob_content_key_epochs`
 - `blob_content_key_targets`
 - `blob_content_write_headers`
+- `blob_audit_objects`
 
 Projection/cache tables include:
 
+- `access_manifest_container_grant_projection`
 - `access_manifest_principal_head_projection`
 - `access_manifest_document_link_projection`
 - `attachment_bindings`
 
 Identity pins and monotonic checkpoints live in client-local storage; the
-server has no identity-state or transparency-log tables.
+server stores signed user device chains in `user_device_states` and
+`user_devices`, and has no transparency-log tables.
 
 Projection tables are caches; the verifier must be able to reject a projection
 that does not match signed manifests.
