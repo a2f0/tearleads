@@ -11,8 +11,8 @@ formal-map checks, and `test:protocol-conformance` suites run in
 tests. `bun run check:protocol-proofs` is excluded from `check:fast` because of
 the ~2.8 GB Lean toolchain and runs in CI's conditional `Lean proofs` job when
 [`formal/lean/`](./lean/README.md) or its tooling changes (while the committed
-vector fixtures replay in `Lint` for TypeScript and in `core` whenever
-[`packages/core/`](../packages/core/) or
+vector fixtures replay in `Lint` for TypeScript and in `Rust and WASM core`
+whenever [`packages/core/`](../packages/core/) or
 [`formal/lean/vectors/`](./lean/vectors/) change for Rust).
 
 ## No-bricked-device model

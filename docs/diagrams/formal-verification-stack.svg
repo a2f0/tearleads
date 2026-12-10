@@ -49,7 +49,7 @@
   <text x="28" y="219" class="meta">canonical UTF-16 order, and .tbu v19 backup security-anchor restore merges</text>
   <text x="28" y="239" class="mono">Vectors: transparency.json + access.json -&gt; Rust + TS</text>
   <text x="28" y="255" class="mono">Vectors: backup_anchors.json (24 cases) -&gt; Rust only</text>
-  <text x="28" y="277" class="klabel">CI: Lean proofs (on formal/lean/ changes); vectors in Lint (TS) &amp; path-filtered core (Rust)</text>
+  <text x="28" y="277" class="klabel">CI: Lean proofs (on formal/lean/); vectors in Lint (TS) &amp; Rust and WASM core (path-filtered)</text>
 
   <path d="M370 298 V314" class="edge" marker-end="url(#arrow)"/>
 
@@ -58,15 +58,15 @@
   <text x="28" y="357" class="meta">6 #[kani::proof] harnesses on production Rust: Merkle split, UTF-16 order,</text>
   <text x="28" y="373" class="meta">.tbu headers &amp; IV injectivity, Gregorian dates, and sync catch-up guards</text>
   <text x="28" y="393" class="mono">Local: cargo kani -p tearleads-fuzz --tests (not run in CI)</text>
-  <text x="28" y="415" class="klabel">CI: compiled, Clippy-checked &amp; Bolero-sampled in core (when core or vectors change)</text>
+  <text x="28" y="415" class="klabel">CI: compiled, Clippy-checked &amp; Bolero-sampled in Rust and WASM core (path-filtered)</text>
 
   <path d="M370 432 V448" class="edge" marker-end="url(#arrow)"/>
 
   <rect x="16" y="450" width="708" height="96" rx="4" class="band"/>
   <text x="28" y="472" class="name">4 · Runtime property, fuzz, and multi-party E2E suites</text>
-  <text x="28" y="491" class="meta">fast-check (test:protocol-conformance in Lint) · Bolero (test:rust in core)</text>
+  <text x="28" y="491" class="meta">fast-check (test:protocol-conformance in Lint) · Bolero (test:rust in Rust and WASM core)</text>
   <text x="28" y="509" class="meta">bob-and-alice multi-party keying oracle · chaos-monkey restore &amp; tampering</text>
-  <text x="28" y="531" class="klabel">CI: Lint, path-filtered core, and Test (...) sharded suites gated by CI gate</text>
+  <text x="28" y="531" class="klabel">CI: Lint, path-filtered Rust and WASM core, and Test (...) sharded suites gated by CI gate</text>
 
   <text x="16" y="572" class="meta">Local check:fast runs TLA+ inline; CI Lint sets CI_DEFER_PROTOCOL_MODELS=1 to offload TLC.</text>
 </svg>

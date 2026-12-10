@@ -37,8 +37,8 @@
   </defs>
 
   <rect width="720" height="584" class="canvas"/>
-  <text x="16" y="26" class="colhead">CI workflow graph (.github/workflows/ci.yml)</text>
-  <text x="704" y="26" text-anchor="end" class="meta">PRs, main pushes, &amp; nightly Uncached tests (force: true)</text>
+  <text x="16" y="26" class="colhead">CI workflow graph</text>
+  <text x="704" y="26" text-anchor="end" class="meta">ci.yml · PRs, main pushes &amp; nightly Uncached tests (force: true)</text>
 
   <!-- Stage 1: entry jobs -->
   <rect x="16" y="42" width="220" height="68" rx="4" class="box"/>
@@ -108,7 +108,7 @@
   <text x="16" y="362" class="colhead">Conditional path-filtered jobs (gated by changes)</text>
 
   <rect x="16" y="372" width="164" height="76" rx="4" class="kbox"/>
-  <text x="26" y="392" class="name">core</text>
+  <text x="26" y="392" class="name">Rust and WASM core</text>
   <text x="26" y="410" class="mono">core.yml</text>
   <text x="26" y="426" class="meta">fmt, clippy, cargo test,</text>
   <text x="26" y="440" class="meta">fuzz, WASM size, cargo-deny</text>
@@ -141,5 +141,5 @@
   <text x="28" y="511" class="name">CI gate * — agent-tool ci gate (if: always(), scripts/checks/ciGate.json)</text>
   <text x="28" y="531" class="meta">Requires every always-on job and every applicable conditional job to succeed; unexpected skips fail the gate.</text>
 
-  <text x="16" y="568" class="meta">* Required by protect-main ruleset &amp; agent-tool.json merge policy. Solid = always-on; dashed = path-filtered.</text>
+  <text x="16" y="568" class="meta">* Required by protect-main. Entry, always-on, and applicable dashed jobs all feed CI gate.</text>
 </svg>

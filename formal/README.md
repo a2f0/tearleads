@@ -44,7 +44,8 @@ cryptographic verification, database constraints, or integration tests.
   verify production Rust trust-kernel, framing, date-math, and sync catch-up
   predicates directly without modeling indirection (`cargo kani` locally;
   compiled and sampled under `cargo test` via `test:all` → `test:rust` in CI's
-  `core` workflow whenever [`packages/core/`](../packages/core/) or
+  `Rust and WASM core` workflow (`core.yml`) whenever
+  [`packages/core/`](../packages/core/) or
   [`formal/lean/vectors/`](./lean/vectors/) change).
 - **Property tests (`test:protocol-conformance`)** exercise signed manifests,
   policy chains, ancestor paths, and Merkle mutations directly against the
@@ -74,7 +75,7 @@ Lean 4 proofs use a separate ~2.8 GB toolchain pinned in
 so CI runs them in the conditional `Lean proofs` job whenever
 [`lean/`](./lean/README.md) or its tooling changes (while TypeScript replays
 the transparency and access vector suites in `Lint`, and Rust replays all three
-committed vector suites in `core` whenever
+committed vector suites in `Rust and WASM core` whenever
 [`packages/core/`](../packages/core/) or
 [`formal/lean/vectors/`](./lean/vectors/) change):
 
