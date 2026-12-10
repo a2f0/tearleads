@@ -69,14 +69,14 @@ export const technicalDocs: readonly TechnicalDoc[] = [
     source: "docs/storage-layout.md",
     title: "Storage layout",
     summary:
-      "The files each device keeps in OPFS and the objects the API keeps in its object store: names, layout, and bytes.",
+      "The encrypted SQLite and blob files each device keeps across browser OPFS, native desktop/mobile, and CLI hosts, plus the API's object store.",
   },
   {
     slug: "protocol-models",
     source: "formal/README.md",
-    title: "Formal verification (TLA+ & Lean)",
+    title: "Formal verification (TLA+, Lean 4, Kani & Bolero)",
     summary:
-      "Bounded TLA+ protocol models and unbounded Lean 4 proofs that complement, not replace, tests.",
+      "Bounded TLA+ models, unbounded Lean 4 proofs, Kani Rust harnesses, and property/fuzz suites that complement, not replace, tests.",
   },
   {
     slug: "limits-hard",
@@ -263,6 +263,30 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
     summary:
       "Terms for checkpoints, heads, projections, and client sync scheduling.",
     parent: "glossary",
+  },
+  {
+    slug: "protocol-models/tla",
+    source: "formal/tla/README.md",
+    title: "Formal verification: TLA+ protocol models",
+    summary:
+      "Bounded TLC models, sharding, abstraction maps, trace bridges, negative controls, and suite limits.",
+    parent: "protocol-models",
+  },
+  {
+    slug: "protocol-models/lean",
+    source: "formal/lean/README.md",
+    title: "Formal verification: Lean 4 proofs",
+    summary:
+      "Unbounded machine-checked proofs for transparency, container access algebra, canonical ordering, and backup anchors, plus vector replays.",
+    parent: "protocol-models",
+  },
+  {
+    slug: "protocol-models/verification-gates",
+    source: "formal/verification-gates.md",
+    title: "Formal verification: verification gates",
+    summary:
+      "Cross-layer matrix mapping no-bricked-device, verifier, and identity-admission requirements to TLA+, Lean 4, Kani, and property suites.",
+    parent: "protocol-models",
   },
 ];
 

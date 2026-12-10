@@ -22,13 +22,14 @@ the code detects or works around.
 
 ## Browser storage
 
-Browser installs (and legacy desktop/mobile WebView fallback installs) keep
-local data in WebView origin storage: OPFS for SQLite databases, blobs, and
-desktop state, IndexedDB for the local keyring, and localStorage and
-sessionStorage for preferences
-([storage layout](./storage-layout.md#on-the-device),
+Browser installs (plus shipped Capacitor store builds that do not yet link the
+mobile native library, and Electrobun WebView fallback installs) keep local data
+in WebView origin storage: OPFS for SQLite databases, blobs, and desktop state,
+IndexedDB for the local keyring, and localStorage and sessionStorage for
+preferences ([storage layout](./storage-layout.md#on-the-device),
 [resetting this device](../packages/app/README.md#resetting-this-device)).
-When native Rust storage is active on Electrobun desktop and Capacitor mobile,
+When native Rust storage is active (Electrobun desktop with
+`libtearleads_native`, and Capacitor builds linking the mobile native library),
 SQLite databases and attachment blobs live in native OS app-data directories
 outside WebView OPFS quota and eviction, while the IndexedDB keyring and
 localStorage/sessionStorage preferences remain in WebView origin storage.

@@ -154,7 +154,7 @@ keep the harness default.
 | `tsc` | `local`: allowed | root | [`AGENTS.md`](../../AGENTS.md) and [client SDK seams](client-sdk/client-sdk-seams.md) type checks |
 | `commitlint` | `local`: allowed | root | [`AGENTS.md`](../../AGENTS.md) PR title check |
 | `cap` | `local`: allowed | [`packages/app-capacitor`](../../packages/app-capacitor/) | [Maestro](../../packages/app-capacitor/maestro/README.md) native syncs |
-| `wrangler` | `release`: no generated allow rule; follows user policy | [`packages/api`](../../packages/api/), [`packages/app-web`](../../packages/app-web/), [`packages/website`](../../packages/website/) | [Worker deletion](operations/greenfield-reset.md) and [log tails](api/api-request-cost.md); it can also deploy |
+| `wrangler` | `release`: no generated allow rule; follows user policy | [`packages/api`](../../packages/api/), [`packages/app-web`](../../packages/app-web/), [`packages/metrics`](../../packages/metrics/), [`packages/website`](../../packages/website/) | [Worker deletion](operations/greenfield-reset.md) and [log tails](api/api-request-cost.md); it can also deploy |
 
 Classify a whole executable by its riskiest subcommand, and add a CLI here and
 in [`agent-tool.json`](../../agent-tool.json) before guidance tells agents to

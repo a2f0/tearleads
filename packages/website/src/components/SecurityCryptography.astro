@@ -148,15 +148,17 @@ const tables: readonly {
       <p>
         The client isolates local at-rest keys across three keyring scopes—SQLite,
         the local file store, and persisted identities—each backed by its own
-        context-bound wrapped root key. In browsers (and legacy WebView fallback
-        installs), persistent SQLite and file chunks live in the Origin Private
-        File System (OPFS); the native desktop (Electrobun) and mobile
-        (Capacitor) shells instead store encrypted SQLite and file chunks in
-        native OS app-data directories through <code>libtearleads_native</code>.
-        Across those shells, the encrypted identity registry lives in
-        <code>localStorage</code>, and the host wrapping key and keyring manifest
-        live in IndexedDB (only the manifest store falls back to
-        <code>localStorage</code> when IndexedDB is unavailable).
+        context-bound wrapped root key. In browsers, shipped mobile (Capacitor)
+        builds that do not yet link the mobile native library, and desktop
+        WebView fallback installs, persistent SQLite and file chunks live in the
+        Origin Private File System (OPFS); the desktop (Electrobun) shell and
+        Capacitor builds linking the mobile native library instead store
+        encrypted SQLite and file chunks in native OS app-data directories
+        through <code>libtearleads_native</code>. Across those shells, the
+        encrypted identity registry lives in <code>localStorage</code>, and the
+        host wrapping key and keyring manifest live in IndexedDB (only the
+        manifest store falls back to <code>localStorage</code> when IndexedDB is
+        unavailable).
       </p>
       <p>
         The web app persists a non-extractable Web Crypto <code>CryptoKey</code> in

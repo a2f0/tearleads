@@ -3,9 +3,17 @@
 This page maps two [keying](../docs/keying-design.md) requirements to the
 executable evidence that enforces them: no device is ever bricked by another
 device's cache or write, and the keying verifiers refuse forged, rolled-back, or
-spliced state while accepting its honest twin. Every check below runs in
-`bun run check:fast` and in [CI](../docs/developer/ci-merge-gate.md), whose
-`Lint` and `Protocol models (...)` jobs gate every merge.
+spliced state while accepting its honest twin. The TLA+ checks, projections,
+formal-map checks, and `test:protocol-conformance` suites run in
+`bun run check:fast` and in [CI](../docs/developer/ci-merge-gate.md), where
+`Lint` sets `CI_DEFER_PROTOCOL_MODELS=1` so the pure TLC passes run in
+`Protocol models (...)` while `Lint` runs projections, maps, and conformance
+tests. `bun run check:protocol-proofs` is excluded from `check:fast` because of
+the ~2.8 GB Lean toolchain and runs in CI's conditional `Lean proofs` job when
+[`formal/lean/`](./lean/README.md) or its tooling changes (while the committed
+vector fixtures replay in `Lint` for TypeScript and in `Rust and WASM core`
+whenever [`packages/core/`](../packages/core/) or
+[`formal/lean/vectors/`](./lean/vectors/) change for Rust).
 
 ## No-bricked-device model
 
@@ -54,7 +62,7 @@ suite below.
 | Stale manifest and inherited path authority | [keyingPathProperties.test.ts](../packages/crypto/src/keying/properties/keyingPathProperties.test.ts): old signed manifest under a requested newer hash, removal of the authorizing root or cited parent, and splicing an unrelated authorizing root |
 | Exhaustive Merkle prefix and inclusion matrix | [transparencyProofs.test.ts](../packages/crypto/src/keying/transparency/transparencyProofs.test.ts): all 2,145 pairs `0 <= m <= n <= 64`, all 2,080 leaf positions through size 64, independent iterative root oracle, and explicit 5-to-6 proof shape |
 | Merkle mutation negatives | [transparencyProofMutations.test.ts](../packages/crypto/src/keying/transparency/transparencyProofMutations.test.ts): every node position of every nontrivial prefix and every inclusion proof through size 32; deletion, replacement, adjacent swaps, extra nodes, wrong leaves/positions, and decoy checkpoints |
-| Lean model parity | Transparency: [lean_vectors.rs](../packages/core/crates/tearleads-core/src/transparency/lean_vectors.rs) against the Rust engine and [transparencyLeanVectors.test.ts](../packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts) against its TypeScript callers (honest proofs through size 32 and mutations through size 16). Access, checkpoint, and KEK lineage algebra: [lean_vectors.rs](../packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs) against Rust and [accessLeanVectors.test.ts](../packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts) against TypeScript (path-access, local-checkpoint, and KEK lineage fixtures from [`vectors/access.json`](./lean/vectors/access.json)), each reaching the [Lean model's](./lean/README.md) outcome and refusal code |
+| Lean model parity | Transparency: [lean_vectors.rs](../packages/core/crates/tearleads-core/src/transparency/lean_vectors.rs) against the Rust engine and [transparencyLeanVectors.test.ts](../packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts) against its TypeScript callers (honest proofs through size 32 and mutations through size 16). Access, checkpoint, and KEK lineage algebra: [lean_vectors.rs](../packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs) against Rust and [accessLeanVectors.test.ts](../packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts) against TypeScript (path-access, local-checkpoint, and KEK lineage fixtures from [`vectors/access.json`](./lean/vectors/access.json)), each reaching the [Lean model's](./lean/README.md) outcome and refusal code. Canonical UTF-16 ordering and `.tbu` v19 backup security-anchor merges: [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs) replays the 24 cases in [`vectors/backup_anchors.json`](./lean/vectors/backup_anchors.json) directly against `tearleads-core` and `tearleads-client` under `cargo test` (Rust only; not part of `test:protocol-conformance`) |
 
 Each forged case has an accepted honest twin, and the mutation matrix checks
 its own honest proofs before mutating them, even when run alone. The path
@@ -85,11 +93,16 @@ no same-epoch fork, and KEK lineage non-latest epoch reuse refusal over
 arbitrary lengths and histories (Gate F4), re-checked by
 `leanchecker-paranoid`. They are about the symbolic models (see
 [Limits](./lean/README.md#limits) for checks outside the models), which the
-committed vector replays bind to both Rust and TypeScript production code on
-bounded inputs (through 32 leaves / 16-leaf mutations for transparency; 11
-path-access, 11 checkpoint, and 7 KEK lineage cases for Gate F4). Broader
-multi-party keying histories, signature verification, and storage atomicity
-remain covered by the property tests and bounded TLA+ models.
+committed vector replays bind to production code on bounded inputs (through 32
+leaves / 16-leaf mutations for transparency; 11 path-access, 11 checkpoint, and
+7 KEK lineage cases for Gate F4 in both Rust and TypeScript; plus 24 canonical
+UTF-16 ordering and `.tbu` v19 backup security-anchor cases in Rust). Six
+direct Kani proof harnesses in
+[`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs)
+(continuously sampled by Bolero in `cargo test`) further cover Rust framing,
+ordering, date math, and catch-up guards. Broader multi-party keying histories,
+signature verification, and storage atomicity remain covered by the property
+tests and bounded TLA+ models.
 
 ## Member identity commitments and chains
 

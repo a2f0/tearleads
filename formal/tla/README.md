@@ -15,12 +15,20 @@ property tests fit together.
 
 ## Running the models
 
-Run every bounded model with:
+Run every bounded model and the model-runner regression fixtures with:
 
 ```sh
 mise install java github:tlaplus/tlaplus
+bun run test:protocol-models
 bun run check:protocol-models
 ```
+
+In CI, `Lint` sets `CI_DEFER_PROTOCOL_MODELS=1` so the two pure TLC passes run
+in the dedicated `Protocol models (...)` workflow (with
+`CI_TURBO_PROTOCOL_CACHE=1`), while `Lint` still runs `test:protocol-models`,
+`lint:formal-maps`, `check:protocol-projection`, `check:no-brick-projection`,
+and `test:protocol-conformance`. Local `bun run check:fast` runs every TLC pass
+inline.
 
 The repository pins Java 25 LTS and the prebuilt TLA+ tools; TLC requires Java
 11 or newer. No generated state directory or tool binary is committed.

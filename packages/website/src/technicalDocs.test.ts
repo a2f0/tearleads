@@ -23,9 +23,9 @@ test("topic pages publish under their document", () => {
     const parent = docForSlug(page.parent ?? "");
     expect(parent.parent).toBeUndefined();
     expect(page.slug.startsWith(`${parent.slug}/`)).toBe(true);
-    expect(page.source.startsWith(parent.source.replace(/\.md$/, "/"))).toBe(
-      true,
-    );
+    expect(
+      page.source.startsWith(parent.source.replace(/(?:\/README)?\.md$/, "/")),
+    ).toBe(true);
   }
 });
 
@@ -41,6 +41,15 @@ test("links to published documents stay on the site", () => {
   ).toBe("/docs/protocol-specification/");
   expect(resolveDocHref("../formal/README.md", "docs/keying-design.md")).toBe(
     "/docs/protocol-models/",
+  );
+  expect(resolveDocHref("./tla/README.md", "formal/README.md")).toBe(
+    "/docs/protocol-models/tla/",
+  );
+  expect(resolveDocHref("./lean/README.md", "formal/README.md")).toBe(
+    "/docs/protocol-models/lean/",
+  );
+  expect(resolveDocHref("./verification-gates.md", "formal/README.md")).toBe(
+    "/docs/protocol-models/verification-gates/",
   );
   expect(
     resolveDocHref(

@@ -8,11 +8,17 @@ The ruleset is repository configuration; editing a workflow alone does not
 make a check required.
 
 `CI gate` runs on every pull request and main-branch push. On every PR it
-requires the `@tearleads/core` WASM build (`Build core WASM`), lint, the
-protocol models, workspace builds, TypeScript, package tests, the web build,
-the web E2E suite, Postgres concurrency, and Windows CEF persistence to pass.
-It also waits for native purchase bridge compiles, Lean proofs, Rust/WASM core
-checks, and Terraform checks when their paths change.
+requires the `@tearleads/core` WASM build (`Build core WASM`, which builds once
+and fans out through
+[`.github/actions/use-core-wasm`](../../.github/actions/use-core-wasm/) with
+`TEARLEADS_CORE_USE_PREBUILT_WASM=1`), lint, the protocol models, workspace
+builds, TypeScript, package tests, the web build, the web E2E suite, Postgres
+concurrency, and Windows CEF persistence to pass. It also waits for native
+purchase bridge compiles, Lean proofs, Rust/WASM core checks, and Terraform
+checks when their paths change.
+
+![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 16 Test shards, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native builds; Detect required checks gates conditional Rust and WASM core, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to
 `agent-tool branch check --pre-push` as stdin ref tuples, so the policy also
