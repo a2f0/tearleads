@@ -120,12 +120,26 @@ function isContainerEligibleForFindShortcut(
   return container.contains(targetNode);
 }
 
+function matchesLatinOrPhysicalKey(
+  event: KeyboardEvent,
+  letter: string,
+  physicalCode: string,
+): boolean {
+  if (event.key.toLowerCase() === letter) {
+    return true;
+  }
+  // Use physical key codes only when the layout produces a non-ASCII letter
+  // (e.g. Cyrillic) so Latin non-QWERTY layouts (Dvorak/Colemak) keep their
+  // own Cmd+U / Cmd+I / Cmd+D bindings intact.
+  return !/^[a-z]$/i.test(event.key) && event.code === physicalCode;
+}
+
 function isPrimaryFindChord(event: KeyboardEvent): boolean {
   return (
     (event.metaKey || event.ctrlKey) &&
     !event.altKey &&
     !event.shiftKey &&
-    (event.key.toLowerCase() === "f" || event.code === "KeyF")
+    matchesLatinOrPhysicalKey(event, "f", "KeyF")
   );
 }
 
@@ -135,7 +149,7 @@ function isStepFindChord(event: KeyboardEvent): "next" | "previous" | null {
   }
   if (
     (event.metaKey || event.ctrlKey) &&
-    (event.key.toLowerCase() === "g" || event.code === "KeyG")
+    matchesLatinOrPhysicalKey(event, "g", "KeyG")
   ) {
     return event.shiftKey ? "previous" : "next";
   }

@@ -97,6 +97,7 @@
   background: transparent;
 }
 
+:root[data-navigation-mode="routed"] .json-file-content-textarea,
 :root[data-navigation-mode="routed"] .json-file-content-backdrop {
   font-size: max(16px, 1em);
 }

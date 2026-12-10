@@ -122,3 +122,40 @@ test("registers a toolbar Find toggle alongside Edit for JSON files", async () =
   expect(findButton.getAttribute("aria-pressed")).toBe("true");
   expect(view.getByLabelText("Find text")).toBeTruthy();
 });
+
+test("flushes pending debounced draft text when leaving edit mode before 250ms", () => {
+  const committed: string[] = [];
+  const view = render(
+    <JsonFileFields
+      contentInputId="json-flush-content"
+      fields={jsonFields}
+      fileNameInputId="json-flush-name"
+      isEditing
+      onChangeFields={() => undefined}
+      onChangeText={(value) => committed.push(value)}
+      onToggleEditing={() => undefined}
+      ready
+      text={sampleJson}
+    />,
+  );
+
+  fireEvent.change(view.getByLabelText("JSON content"), {
+    target: { value: '{"flushed": true}' },
+  });
+  expect(committed).toEqual([]);
+
+  view.rerender(
+    <JsonFileFields
+      contentInputId="json-flush-content"
+      fields={jsonFields}
+      fileNameInputId="json-flush-name"
+      isEditing={false}
+      onChangeFields={() => undefined}
+      onChangeText={(value) => committed.push(value)}
+      onToggleEditing={() => undefined}
+      ready
+      text={sampleJson}
+    />,
+  );
+  expect(committed).toEqual(['{"flushed": true}']);
+});

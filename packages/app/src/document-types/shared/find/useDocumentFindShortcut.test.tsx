@@ -122,7 +122,7 @@ test("supports Cmd+G, Shift+Cmd+G, F3, and Escape while find is open", () => {
   ]);
 });
 
-test("matches physical KeyF/KeyG codes on non-Latin keyboard layouts", () => {
+test("matches physical KeyF/KeyG codes on non-Latin layouts without hijacking Dvorak/Colemak", () => {
   const log: string[] = [];
   const view = render(<ShortcutPane id="intl" isOpen log={log} zIndex={10} />);
   const button = view.getByTestId("btn-intl");
@@ -135,6 +135,9 @@ test("matches physical KeyF/KeyG codes on non-Latin keyboard layouts", () => {
     metaKey: true,
     shiftKey: true,
   });
+  // Dvorak maps physical KeyF -> "u" and KeyG -> "i"; must not hijack them.
+  fireEvent.keyDown(button, { code: "KeyF", key: "u", metaKey: true });
+  fireEvent.keyDown(button, { code: "KeyG", key: "i", metaKey: true });
 
   expect(log).toEqual(["intl:open:", "intl:next", "intl:prev"]);
 });

@@ -338,7 +338,7 @@ function useJsonFileFindController(params: {
         return;
       }
       if (!isEditing) {
-        preRef.current?.focus();
+        (preRef.current ?? containerRef.current)?.focus();
         return;
       }
       const editor = editorRef.current;
@@ -355,7 +355,7 @@ function useJsonFileFindController(params: {
         editor.setSelectionRange(closingMatch.start, closingMatch.end);
       }
     },
-    [editorRef, isEditing, preRef],
+    [containerRef, editorRef, isEditing, preRef],
   );
 
   return useTextDocumentFind({
@@ -420,7 +420,7 @@ export function JsonFileFields(params: {
   });
 
   return (
-    <div ref={containerRef}>
+    <div ref={containerRef} tabIndex={-1}>
       {isEditing ? (
         <JsonFileEditFields
           contentInputId={contentInputId}
