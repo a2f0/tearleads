@@ -117,8 +117,14 @@ client-principal-and-keying, `DA` api-access-and-projections.
     and root fingerprints at the checkpoint's version, its head's recomputed
     hash equals the checkpoint's state hash, its active devices and key epoch
     are the ones that head names, and every public key hashes to its recorded
-    fingerprint. Anything else, or a stored chain that refuses links while
-    being extended, falls back to a read from genesis whose verdict stands.
+    fingerprint. Its history must also have the shape every verified chain
+    has: device ids unique across all devices (the verifier never adds an id
+    again), each device added at or before the head and removed after it was
+    added and at or before the head, no state hash repeated, and key epochs
+    opened in strictly increasing versions from version `1`, none after the
+    head (added in review: the first cut bound only active devices and the
+    head). Anything else, or a stored chain that refuses links while being
+    extended, falls back to a read from genesis whose verdict stands.
   - Backups do not carry it: the table is device-local and a stored chain is
     usable only beside its checkpoint, which backups do not carry either.
 - **Left out**: routing the three remaining own-chain readers through the
