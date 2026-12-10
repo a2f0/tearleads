@@ -41,20 +41,33 @@ function scenarioReport(ran: readonly string[]): string {
  * way the real suite does, unless `fail` names them.
  */
 async function fakeHost(
-  input: { fail?: readonly string[]; scenarios?: readonly string[] } = {},
+  input: {
+    fail?: readonly string[];
+    scenarios?: readonly string[];
+    /** Scratch databases whose preparation throws. */
+    unprepared?: readonly string[];
+  } = {},
 ) {
   const root = await mkdtemp(resolve(tmpdir(), "sweep-command-"));
   directories.push(root);
   const reports = resolve(root, "reports");
   const runs: SuiteRun[] = [];
   const printed: string[] = [];
+  /** Each database prepared and each suite started, in order. */
+  const order: string[] = [];
   const host: SweepHost = {
     packageRoot: resolve(root, "package"),
     reportDirectory: reports,
     env: { USER: "tester", DATABASE_URL: "postgres://ambient/leak" },
+    prepareDatabase: async (server, name) => {
+      order.push(`prepare ${server}/${name}`);
+      if (input.unprepared?.includes(name))
+        throw new Error("the server refused the connection");
+    },
     runSuite: async (run) => {
       runs.push(run);
       const suite = basename(run.log, ".log");
+      order.push(`run ${suite}`);
       if (input.fail?.includes(suite)) {
         await writeFile(run.log, "boom\n");
         return { exitCode: 1, timedOut: false, wallMs: 5 };
@@ -86,7 +99,7 @@ async function fakeHost(
     source: () => ({ revision: "abc123", dirty: false }),
     print: (text) => printed.push(text),
   };
-  return { host, root, reports, runs, printed };
+  return { host, root, reports, runs, printed, order };
 }
 
 async function savedManifest(printed: readonly string[]) {
@@ -123,8 +136,24 @@ test("runs all nine suites in order and records every report", async () => {
 });
 
 test("gives each probe its own database and no suite the caller's", async () => {
-  const { host, reports, runs } = await fakeHost();
+  const { host, reports, runs, order } = await fakeHost();
   await runSweepCommand(["--postgres", "postgres://me@127.0.0.1:5433/"], host);
+
+  // Each probe's database is emptied just before the probe runs, and no
+  // other suite touches the server.
+  expect(order).toEqual([
+    "run canaries",
+    "run inventory",
+    "prepare postgres://me@127.0.0.1:5433/tearleads_plans_probe",
+    "run plans",
+    "run scenarios",
+    ...["reload", "realtime", "rotations", "baselines", "hydration"].flatMap(
+      (suite) => [
+        `prepare postgres://me@127.0.0.1:5433/tearleads_${suite}_probe`,
+        `run ${suite}`,
+      ],
+    ),
+  ]);
 
   const urls = Object.fromEntries(
     runs.map(({ log, env: { DATABASE_URL: url } }) => [
@@ -390,4 +419,28 @@ test("pins the scenario set and the probe sizes", () => {
     args: ["--folders", "54", "--samples", "2", "--latency-ms", "300"],
     database: "tearleads_hydration_probe",
   });
+});
+
+test("a scratch database that cannot be emptied fails its probe alone", async () => {
+  const { host, order, printed } = await fakeHost({
+    unprepared: ["tearleads_reload_probe"],
+  });
+
+  expect(
+    await runSweepCommand(["--suite", "reload", "--suite", "realtime"], host),
+  ).toBe(1);
+
+  // The probe never starts against rows it did not write.
+  expect(order.filter((entry) => entry.startsWith("run "))).toEqual([
+    "run realtime",
+  ]);
+  const manifest = await savedManifest(printed);
+  expect(manifest.suites).toMatchObject([
+    {
+      suite: "reload",
+      status: "failed",
+      reason: "the server refused the connection",
+    },
+    { suite: "realtime", status: "passed" },
+  ]);
 });

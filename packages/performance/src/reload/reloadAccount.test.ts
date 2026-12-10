@@ -31,10 +31,13 @@ function fakeLocalDb() {
 interface FakeSdkBehavior {
   readonly failRegister?: boolean;
   readonly failImportOnReload?: boolean;
+  readonly failLogin?: boolean;
   readonly onCreateChild?: (name: string) => Promise<{ id: string }>;
   readonly onSyncNote?: (text: string) => Promise<boolean>;
   /** Records each startup call this SDK instance receives, in order. */
   readonly startup?: string[];
+  /** Holds this SDK instance's runtime listeners, for a test to notify. */
+  readonly runtimeListeners?: Set<() => void>;
 }
 
 function fakeSdkInstance(
@@ -59,7 +62,14 @@ function fakeSdkInstance(
       },
     },
   };
+  const runtimeListeners = behavior.runtimeListeners ?? new Set<() => void>();
   const sdk = {
+    runtime: {
+      subscribe: (listener: () => void) => {
+        runtimeListeners.add(listener);
+        return () => runtimeListeners.delete(listener);
+      },
+    },
     identity: {
       signingFingerprint: "fp-1",
       generate: async () => ({ seedPhrase: "seed" }),
@@ -84,7 +94,10 @@ function fakeSdkInstance(
         if (behavior.failRegister) throw new Error("Register HTTP failed");
         return { challenge: "ch-1" };
       },
-      login: async () => true,
+      login: async () => {
+        behavior.startup?.push("sign in");
+        return behavior.failLogin !== true;
+      },
       setContext: () => {
         behavior.startup?.push("session");
       },
@@ -255,4 +268,105 @@ test("grow waits for every in-flight create before failing and ends with a quiet
   await account2.grow(2, 2);
   expect(events2).toEqual(["quiet"]);
   account2.close();
+});
+
+test("a peer device signs in for itself and is disposed with its database", async () => {
+  const db = fakeLocalDb();
+  const peerDb = fakeLocalDb();
+  const events: string[] = [];
+  const startup: string[] = [];
+  let databases = 0;
+  let seq = 0;
+  const account = await openReloadAccount("http://127.0.0.1:1", 50, {
+    openLocalDatabase: () => {
+      databases += 1;
+      return databases === 1 ? db.open() : peerDb.open();
+    },
+    openSdk: () => {
+      seq += 1;
+      return fakeSdkInstance(seq, events, seq === 2 ? { startup } : {});
+    },
+    waitIdle: async () => {},
+    waitQuiet: quietStub(events),
+  });
+
+  await account.peerEdit(1);
+
+  // The peer never takes the first device's session: it has no device key
+  // until its own sign-in enrolls one, and its notes are signed with it.
+  expect(startup).toEqual([
+    "import",
+    "open",
+    "sign in",
+    "bind",
+    "acknowledged",
+    "bind",
+  ]);
+  expect(events).toEqual(["quiet", "quiet", "dispose:2"]);
+  expect(peerDb.closed()).toBe(true);
+  expect(db.closed()).toBe(false);
+  account.close();
+});
+
+test("a peer device that cannot sign in fails the probe and is cleaned up", async () => {
+  const db = fakeLocalDb();
+  const peerDb = fakeLocalDb();
+  const events: string[] = [];
+  let databases = 0;
+  let seq = 0;
+  const account = await openReloadAccount("http://127.0.0.1:1", 50, {
+    openLocalDatabase: () => {
+      databases += 1;
+      return databases === 1 ? db.open() : peerDb.open();
+    },
+    openSdk: () => {
+      seq += 1;
+      return fakeSdkInstance(seq, events, { failLogin: seq === 2 });
+    },
+    waitIdle: async () => {},
+    waitQuiet: quietStub(events),
+  });
+
+  await expect(account.peerEdit(1)).rejects.toThrow(
+    "The peer device could not sign in.",
+  );
+  expect(events).toEqual(["dispose:2"]);
+  expect(peerDb.closed()).toBe(true);
+  account.close();
+});
+
+test("a reloaded view follows the runtime after launch, until its SDK is disposed", async () => {
+  const db = fakeLocalDb();
+  const events: string[] = [];
+  const startup: string[] = [];
+  const runtimeListeners = new Set<() => void>();
+  let seq = 0;
+  const account = await openReloadAccount("http://127.0.0.1:1", 50, {
+    openLocalDatabase: db.open,
+    openSdk: () => {
+      seq += 1;
+      return fakeSdkInstance(
+        seq,
+        events,
+        seq === 2 ? { startup, runtimeListeners } : {},
+      );
+    },
+    waitIdle: async () => {},
+    waitQuiet: quietStub(events),
+  });
+
+  await account.reload();
+  const launchBinds = startup.filter((step) => step === "bind").length;
+  expect(launchBinds).toBe(2);
+  expect(runtimeListeners.size).toBe(1);
+
+  // Keys read from the database after startup change the runtime: the view
+  // must be given it, or its sync lane never becomes ready.
+  for (const notify of runtimeListeners) notify();
+  expect(startup.filter((step) => step === "bind")).toHaveLength(
+    launchBinds + 1,
+  );
+
+  account.close();
+  expect(runtimeListeners.size).toBe(0);
 });
