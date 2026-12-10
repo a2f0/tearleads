@@ -42,9 +42,24 @@
       "recordedAt": "2026-12-10T15:44:53.584Z",
       "revision": "9124bcd072c44ffc752c55dd914b4f4e39329d59",
       "dirty": false,
+      "pr": 3839,
       "issues": [],
       "snapshotFile": "snapshots/002-api-projection-set-loads.json",
       "notes": "Not an idle sweep (two implementer agents were working), and lighter load than checkpoint 001, so compare the ordering-sensitive rows with the baseline, not with 001: canary requests 212 to 210, canary API statements 27,940 to 27,621, scenario requests 4,072 to 4,093 (batched pulls arriving as single syncs under load, as at 001). The change is API statements and PostgreSQL bytes only: the cold 54-folder pull 958.5 to 399.5 PostgreSQL statements and 8.35 MB to 7.78 MB returned, scenario API statements 99,731 to 97,515, fresh-reader rotation bytes 7.04 MB to 6.96 MB. Requests, HTTP bytes, and client SQLite are untouched by it. Measured on the index-pass branch (#3838) plus the four API commits, before #3838 was squashed.",
+      "agent": "Claude Fable 5.2",
+      "effort": "low"
+    },
+    {
+      "id": "003-device-chain-reads",
+      "seq": 3,
+      "label": "Sign-in probes its device chain head",
+      "kind": "checkpoint",
+      "recordedAt": "2026-12-10T16:18:19.854Z",
+      "revision": "464f440a2e8d0b61a0e8778f13af40dc0646fa4b",
+      "dirty": false,
+      "issues": [],
+      "snapshotFile": "snapshots/003-device-chain-reads.json",
+      "notes": "Not an idle sweep (three implementer agents were working); timing rows follow the load. Canary requests 212 to 201: the eleven requests device chains added since Epoch 4 are gone (sign-in's chain and keys reads, and the same-operation refresh of an added member's chain); canary response bytes 1,471,917 to 1,386,664; exact-head re-reads 11 to 8. Scenario requests 4,072 to 3,942 under load, where batched pulls arrive as single syncs (about +20 to +40 at checkpoints 001 and 002). The cold pull's sign-in is unchanged at 18 serial requests: a new install adding itself has no checkpoint to probe from. Measured on the API set-load branch (#3839) plus the five device-chain commits, before #3839 was squashed.",
       "agent": "Claude Fable 5.2",
       "effort": "low"
     }

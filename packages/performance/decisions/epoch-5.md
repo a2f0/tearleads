@@ -54,21 +54,58 @@ client-principal-and-keying, `DA` api-access-and-projections.
 
 ## Planned queue
 
-### `E5-P1` — Sign-in stops re-reading its own device chain (`planned`)
+### `E5-P1` — Sign-in probes its device chain head (`shipped`)
 
-- **Proposals**: `PB1`, `PP1`, `PP3`, `PB3`, `DA5`.
-- **Context**: every sign-in on an enrolled install reads
+- **Proposals**: `PB1`/`PP1` shapes (a) and (b), the freshness half of `PP3`
+  (which is `PB3`'s minimal variant), and `DA5` (checkpoint
+  `003-device-chain-reads`).
+- **Context**: every sign-in on an enrolled install read
   `GET /auth/device-states/:userId` from version `0` and then
-  `GET /auth/device-state/keys` (two serial requests, about `20 KB`), straight
-  after a registration that authored that state, and four other readers
-  bypass the resolver that can extend from held progress. Measured: `6`
-  canary requests, `222` scenario requests, two of the cold pull's three
-  added serial requests.
-- **Constraints**: device-chain verification, rollback and equivocation
-  detection against the stored checkpoint, removal discovery, two-factor
-  enforcement, and no-brick all hold; skipping the keys read is sound only
-  where the enrollment row stores the key-epoch secrets recovered at its
-  checkpoint.
+  `GET /auth/device-state/keys` (two serial requests, about `20 KB`),
+  straight after a registration that authored that state; an add-member
+  mutation resolved its target's chain and then refreshed it again before
+  signing.
+- **Decision**:
+  - An enrolled install reads from its checkpoint's version. An unchanged
+    head with no links confirms the enrollment with no keys read; a higher
+    version takes the full path; a lower version or a vanished chain is a
+    rollback; the same version with another hash, or links at an unchanged
+    version, is equivocation. Every writer of an enrolled row stores the key
+    epochs recovered or authored at its checkpoint, which is what makes the
+    skipped keys read sound.
+  - The session-issuing `POST /auth/verify` response carries the committed
+    head (`userDeviceHead`, optional and additive; a `two_factor_required`
+    response carries none), so an unchanged head costs no request. A sign-in
+    head behind the stored checkpoint falls back to the probe: another tab
+    may have committed and stored a newer checkpoint between the verify and
+    the load, and an honest server must not be reported for a rollback.
+  - A device-chain read made and verified inside one operation satisfies a
+    later `refresh: true` for that chain in the same operation. Rotation,
+    revocation, and key-refresh paths stay unscoped.
+  - The chain page route reads its head with the page in one statement.
+- **Left out**: dropping the add-member refresh outright (`PB3`): a stale
+  member envelope fails the commit with `state_conflict` and nothing retries
+  it, so a stale cached chain would fail every add. Folding links and key
+  envelopes into the verify response (`PP1`'s larger shape): it helps only a
+  moved head and adds wrapped key material to the sign-in route.
+- **Measured**: personal organization bootstrap `16 -> 14` requests and
+  `45,073 -> 25,044` bytes received; canary requests `212 -> 201`;
+  exact-head re-reads `11 -> 8`. The cold pull's sign-in does not move: a
+  new install adding itself has no checkpoint (see `E5-P3`).
+
+### `E5-P3` — The device-chain reads still left (`planned`)
+
+- **Context**: a new install adding itself reads its chain and then its key
+  envelopes in series before its `PUT /auth/device-state` (the cold pull's
+  sign-in is `5` requests); the resolver persists only a head checkpoint, so
+  each process reads a peer's or its own chain in full the first time it
+  needs it (`118` first and `25` repeat peer reads, `3.1 MB`, and `58`
+  own-chain reads in the scenarios; a chain grows about `13 KB` per
+  enrollment).
+- **Plan**: issue the two reads of a new install concurrently, and persist
+  the verified chain progress beside the checkpoint so a later session reads
+  only the suffix. The progress must be bound to the checkpoint it extends
+  and dropped for a full read whenever it fails to load or match.
 
 ### `E5-D1` — Set-load writer-projection and pull reads (`shipped`)
 
