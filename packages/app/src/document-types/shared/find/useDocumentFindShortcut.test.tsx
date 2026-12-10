@@ -121,3 +121,20 @@ test("supports Cmd+G, Shift+Cmd+G, F3, and Escape while find is open", () => {
     "doc:close",
   ]);
 });
+
+test("matches physical KeyF/KeyG codes on non-Latin keyboard layouts", () => {
+  const log: string[] = [];
+  const view = render(<ShortcutPane id="intl" isOpen log={log} zIndex={10} />);
+  const button = view.getByTestId("btn-intl");
+
+  fireEvent.keyDown(button, { code: "KeyF", key: "а", metaKey: true });
+  fireEvent.keyDown(button, { code: "KeyG", key: "п", metaKey: true });
+  fireEvent.keyDown(button, {
+    code: "KeyG",
+    key: "П",
+    metaKey: true,
+    shiftKey: true,
+  });
+
+  expect(log).toEqual(["intl:open:", "intl:next", "intl:prev"]);
+});

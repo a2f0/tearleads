@@ -6,6 +6,7 @@ import { extractInlineSelectionQuery } from "./textMatchRanges";
 const PANE_HOST_SELECTOR = `[${KEYBOARD_PANE_HOST_ATTR}="true"]`;
 const FIND_CONTAINER_ATTR = "data-document-find-container";
 const FIND_CONTAINER_SELECTOR = `[${FIND_CONTAINER_ATTR}="true"]`;
+const FIND_BAR_SELECTOR = ".document-find-bar";
 const MODAL_OVERLAY_SELECTOR =
   '[role="dialog"][aria-modal="true"], .mini-app-modal-backdrop';
 
@@ -124,7 +125,7 @@ function isPrimaryFindChord(event: KeyboardEvent): boolean {
     (event.metaKey || event.ctrlKey) &&
     !event.altKey &&
     !event.shiftKey &&
-    event.key.toLowerCase() === "f"
+    (event.key.toLowerCase() === "f" || event.code === "KeyF")
   );
 }
 
@@ -132,7 +133,10 @@ function isStepFindChord(event: KeyboardEvent): "next" | "previous" | null {
   if (event.altKey) {
     return null;
   }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "g") {
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    (event.key.toLowerCase() === "g" || event.code === "KeyG")
+  ) {
     return event.shiftKey ? "previous" : "next";
   }
   if (!event.metaKey && !event.ctrlKey && event.key === "F3") {
@@ -158,6 +162,27 @@ interface FindShortcutCallbacks {
   readonly onNext: () => void;
   readonly onOpen: (initialQuery?: string) => void;
   readonly onPrevious: () => void;
+}
+
+function handleOpenFindEscape(
+  event: KeyboardEvent,
+  container: HTMLElement,
+  onClose: FindShortcutCallbacks["onClose"],
+): void {
+  if (
+    !isPlainEscape(event) ||
+    !(event.target instanceof Node) ||
+    !container.contains(event.target) ||
+    !isContainerEligibleForFindShortcut(container, event.target)
+  ) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const fromFindBar =
+    event.target instanceof Element &&
+    event.target.closest(FIND_BAR_SELECTOR) !== null;
+  onClose(fromFindBar ? "bar-escape" : "editor-escape");
 }
 
 function dispatchFindShortcutEvent(
@@ -197,16 +222,7 @@ function dispatchFindShortcutEvent(
     }
     return;
   }
-  if (
-    isPlainEscape(event) &&
-    event.target instanceof Node &&
-    container.contains(event.target) &&
-    isContainerEligibleForFindShortcut(container, event.target)
-  ) {
-    event.preventDefault();
-    event.stopPropagation();
-    callbacks.onClose("editor-escape");
-  }
+  handleOpenFindEscape(event, container, callbacks.onClose);
 }
 
 export function useDocumentFindShortcut(params: {

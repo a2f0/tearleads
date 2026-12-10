@@ -10,7 +10,13 @@
   min-width: 0;
 }
 
+.json-file-find-bar {
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--app-radius-control);
+}
+
 .json-file-content-view {
+  position: relative;
   box-sizing: border-box;
   max-height: 32rem;
   min-height: 14rem;
@@ -29,30 +35,73 @@
   overflow-wrap: anywhere;
 }
 
+.json-file-content-view:focus-visible {
+  outline: 2px solid var(--app-editor-focus-ring);
+  outline-offset: -2px;
+}
+
 .json-file-content-field {
-  display: grid;
-  gap: var(--space-sm);
-  min-width: 0;
   font-size: var(--font-size-sm);
 }
 
-.json-file-content-field textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 18rem;
-  padding: var(--space-md);
-  border: var(--border);
-  border-color: var(--app-control-border);
+.json-file-content-stage {
+  position: relative;
+  display: grid;
+  min-width: 0;
   border-radius: var(--app-radius-control);
   background: var(--color-light);
-  color: inherit;
+}
+
+.json-file-content-textarea,
+.json-file-content-backdrop {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-md);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
   font-family: var(--tearleads-font-family);
   font-size: var(--font-size-sm);
   line-height: 1.5;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: var(--scrollbar-gutter);
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}
+
+.json-file-content-textarea {
+  position: relative;
+  z-index: 1;
+  min-height: 18rem;
+  border-color: var(--app-control-border);
+  background: transparent;
+  color: inherit;
   resize: vertical;
 }
 
-.json-file-content-field textarea:disabled {
+.json-file-content-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-color: transparent;
+  background: transparent;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+  scrollbar-color: transparent transparent;
+}
+
+.json-file-content-backdrop::-webkit-scrollbar,
+.json-file-content-backdrop::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+:root[data-navigation-mode="routed"] .json-file-content-backdrop {
+  font-size: max(16px, 1em);
+}
+
+.json-file-content-textarea:disabled {
   opacity: var(--opacity-disabled);
   cursor: default;
 }

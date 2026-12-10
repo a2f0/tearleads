@@ -18,6 +18,7 @@ import {
   DocumentFindBar,
   type DocumentFindCloseReason,
 } from "../shared/find/DocumentFindBar";
+import { readElementSelectionText } from "../shared/find/HighlightedTextContent";
 import type { TextMatchRange } from "../shared/find/textMatchRanges";
 import { useTextDocumentFind } from "../shared/find/useTextDocumentFind";
 import { NoteAttachmentOverlay } from "./NoteAttachmentPreview";
@@ -124,20 +125,6 @@ function NoteAttachmentFileInput({
   );
 }
 
-function readReadOnlySelectionText(article: HTMLElement | null): string | null {
-  const selection = window.getSelection();
-  if (!article || !selection || selection.isCollapsed) {
-    return null;
-  }
-  const { anchorNode, focusNode } = selection;
-  if (!anchorNode || !focusNode) {
-    return null;
-  }
-  return article.contains(anchorNode) && article.contains(focusNode)
-    ? selection.toString()
-    : null;
-}
-
 function useNoteFindController(params: {
   readonly editorRef: RefObject<HTMLTextAreaElement | null>;
   readonly readOnly: boolean;
@@ -152,7 +139,7 @@ function useNoteFindController(params: {
 
   const getSelectedNoteText = useCallback((): string | null => {
     if (readOnly) {
-      return readReadOnlySelectionText(readOnlyBodyRef.current);
+      return readElementSelectionText(readOnlyBodyRef.current);
     }
     const editor = editorRef.current;
     if (!editor || document.activeElement !== editor) {

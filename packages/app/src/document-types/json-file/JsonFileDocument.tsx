@@ -4,14 +4,34 @@ import {
 } from "@tearleads/app-domain/document-types/json-file/jsonFileDocumentDefinition";
 import {
   type ChangeEvent,
+  type RefObject,
+  type UIEvent,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { useDocument } from "../../stores/documents/DocumentsProvider";
+import {
+  DocumentContext,
+  useDocument,
+} from "../../stores/documents/DocumentsProvider";
+import {
+  DocumentFindBar,
+  type DocumentFindCloseReason,
+} from "../shared/find/DocumentFindBar";
+import {
+  HighlightedTextSpans,
+  readElementSelectionText,
+  useScrollToActiveFindMatch,
+} from "../shared/find/HighlightedTextContent";
+import type { TextMatchRange } from "../shared/find/textMatchRanges";
+import {
+  type TextDocumentFindModel,
+  useTextDocumentFind,
+} from "../shared/find/useTextDocumentFind";
 import {
   StructuredDocument,
   StructuredDocumentField,
@@ -27,10 +47,11 @@ const JSON_TEXT_COMMIT_DEBOUNCE_MS = 250;
 
 function useDebouncedJsonText(params: {
   controlsDisabled: boolean;
+  isEditing: boolean;
   onChangeText: (value: string) => void;
   text: string;
 }) {
-  const { controlsDisabled, onChangeText, text } = params;
+  const { controlsDisabled, isEditing, onChangeText, text } = params;
   const [draftText, setDraftText] = useState(text);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestDraftRef = useRef(text);
@@ -79,6 +100,12 @@ function useDebouncedJsonText(params: {
   }, [commitDraft]);
 
   useEffect(() => {
+    if (!isEditing) {
+      commitDraft(latestDraftRef.current);
+    }
+  }, [commitDraft, isEditing]);
+
+  useEffect(() => {
     if (text === committedTextRef.current) {
       return;
     }
@@ -105,11 +132,46 @@ function useDebouncedJsonText(params: {
   return { draftText, handleBlur, handleChange };
 }
 
+function JsonFileFindBar({ find }: { find: TextDocumentFindModel }) {
+  if (!find.isOpen) {
+    return null;
+  }
+  return (
+    <DocumentFindBar
+      activeIndex={find.activeIndex}
+      className="json-file-find-bar"
+      focusRevision={find.focusRevision}
+      matchCase={find.matchCase}
+      matchCount={find.matchCount}
+      onClose={find.close}
+      onNext={find.next}
+      onPrevious={find.previous}
+      onQueryChange={find.setQuery}
+      onToggleMatchCase={find.toggleMatchCase}
+      query={find.query}
+      truncated={find.truncated}
+    />
+  );
+}
+
 function JsonFileReadFields(params: {
   fields: ReturnType<typeof readJsonFileFields>;
+  find: TextDocumentFindModel;
+  preRef: RefObject<HTMLPreElement | null>;
   text: string;
 }) {
-  const fileName = params.fields.fileName ?? "";
+  const { fields, find, preRef, text } = params;
+  const fileName = fields.fileName ?? "";
+  const showHighlights = find.isOpen && find.matches.length > 0;
+
+  useScrollToActiveFindMatch({
+    isOpen: find.isOpen,
+    matchHostRef: preRef,
+    scrollContainerRef: preRef,
+    scrollRevision: find.scrollRevision,
+    showHighlights,
+  });
+
   return (
     <div className="json-file-document-fields">
       <StructuredDocumentReadFields
@@ -117,10 +179,21 @@ function JsonFileReadFields(params: {
       />
       <section className="json-file-content-section">
         <strong>Content</strong>
-        {params.text.trim().length === 0 ? (
+        <JsonFileFindBar find={find} />
+        {text.trim().length === 0 ? (
           <div className="json-file-empty-state">No JSON content</div>
         ) : (
-          <pre className="json-file-content-view">{params.text}</pre>
+          <pre className="json-file-content-view" ref={preRef} tabIndex={-1}>
+            {showHighlights ? (
+              <HighlightedTextSpans
+                activeIndex={find.activeIndex}
+                matches={find.matches}
+                text={text}
+              />
+            ) : (
+              text
+            )}
+          </pre>
         )}
       </section>
     </div>
@@ -130,60 +203,170 @@ function JsonFileReadFields(params: {
 function JsonFileEditFields(params: {
   contentInputId: string;
   controlsDisabled: boolean;
+  draftText: string;
+  editorRef: RefObject<HTMLTextAreaElement | null>;
   fields: ReturnType<typeof readJsonFileFields>;
   fileNameInputId: string;
+  find: TextDocumentFindModel;
+  handleBlur: () => void;
+  handleChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onChangeFields: (patch: JsonFilePatch) => void;
-  onChangeText: (value: string) => void;
   ready: boolean;
-  text: string;
 }) {
-  const fileName = params.fields.fileName ?? "";
-  const { draftText, handleBlur, handleChange } = useDebouncedJsonText({
-    controlsDisabled: params.controlsDisabled,
-    onChangeText: params.onChangeText,
-    text: params.text,
+  const {
+    contentInputId,
+    controlsDisabled,
+    draftText,
+    editorRef,
+    fields,
+    fileNameInputId,
+    find,
+    handleBlur,
+    handleChange,
+    onChangeFields,
+    ready,
+  } = params;
+  const fileName = fields.fileName ?? "";
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const showBackdrop = find.isOpen && find.matches.length > 0;
+
+  const handleScroll = useCallback((event: UIEvent<HTMLTextAreaElement>) => {
+    const backdrop = backdropRef.current;
+    if (!backdrop) {
+      return;
+    }
+    backdrop.scrollTop = event.currentTarget.scrollTop;
+    backdrop.scrollLeft = event.currentTarget.scrollLeft;
+  }, []);
+
+  useScrollToActiveFindMatch({
+    isOpen: find.isOpen,
+    matchHostRef: backdropRef,
+    mirrorContainerRef: backdropRef,
+    scrollContainerRef: editorRef,
+    scrollRevision: find.scrollRevision,
+    showHighlights: showBackdrop,
+    syncKey: draftText,
   });
 
   return (
     <div className="json-file-document-fields">
       <StructuredDocumentFields>
-        <StructuredDocumentField
-          inputId={params.fileNameInputId}
-          label="File Name"
-        >
+        <StructuredDocumentField inputId={fileNameInputId} label="File Name">
           <input
-            id={params.fileNameInputId}
+            id={fileNameInputId}
             aria-label="JSON file name"
             value={fileName}
             onChange={(event) =>
-              params.onChangeFields({ fileName: event.target.value })
+              onChangeFields({ fileName: event.target.value })
             }
-            placeholder={params.ready ? "data.json" : "Loading..."}
-            disabled={params.controlsDisabled}
+            placeholder={ready ? "data.json" : "Loading..."}
+            disabled={controlsDisabled}
             autoComplete="off"
           />
         </StructuredDocumentField>
       </StructuredDocumentFields>
-      <label
-        className="json-file-content-field"
-        htmlFor={params.contentInputId}
-      >
-        Content
-        <textarea
-          id={params.contentInputId}
-          aria-label="JSON content"
-          value={draftText}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          placeholder={params.ready ? "{}" : "Loading..."}
-          disabled={params.controlsDisabled}
-          autoCapitalize="off"
-          autoComplete="off"
-          spellCheck={false}
-        />
-      </label>
+      <div className="json-file-content-section">
+        <label className="json-file-content-field" htmlFor={contentInputId}>
+          Content
+        </label>
+        <JsonFileFindBar find={find} />
+        <div className="json-file-content-stage">
+          {showBackdrop ? (
+            <div
+              aria-hidden="true"
+              className="json-file-content-backdrop document-find-backdrop"
+              ref={backdropRef}
+            >
+              <HighlightedTextSpans
+                activeIndex={find.activeIndex}
+                matches={find.matches}
+                text={draftText}
+                trailingNewlineSentinel
+              />
+            </div>
+          ) : null}
+          <textarea
+            id={contentInputId}
+            aria-label="JSON content"
+            className="json-file-content-textarea"
+            ref={editorRef}
+            value={draftText}
+            onChange={handleChange}
+            onBlur={handleBlur}
+            onScroll={handleScroll}
+            placeholder={ready ? "{}" : "Loading..."}
+            disabled={controlsDisabled}
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+      </div>
     </div>
   );
+}
+
+function useJsonFileFindController(params: {
+  readonly containerRef: RefObject<HTMLDivElement | null>;
+  readonly editorRef: RefObject<HTMLTextAreaElement | null>;
+  readonly isEditing: boolean;
+  readonly preRef: RefObject<HTMLPreElement | null>;
+  readonly ready: boolean;
+  readonly searchableText: string;
+}): TextDocumentFindModel {
+  const { containerRef, editorRef, isEditing, preRef, ready, searchableText } =
+    params;
+  const activeDocument = useContext(DocumentContext);
+
+  const getSelectedText = useCallback((): string | null => {
+    if (!isEditing) {
+      return readElementSelectionText(preRef.current);
+    }
+    const editor = editorRef.current;
+    if (!editor || document.activeElement !== editor) {
+      return null;
+    }
+    const start = editor.selectionStart ?? 0;
+    const end = editor.selectionEnd ?? 0;
+    return end > start ? editor.value.slice(start, end) : null;
+  }, [editorRef, isEditing, preRef]);
+
+  const handleClose = useCallback(
+    (closingMatch: TextMatchRange | null, reason: DocumentFindCloseReason) => {
+      if (reason === "editor-escape" || reason === "toolbar-toggle") {
+        return;
+      }
+      if (!isEditing) {
+        preRef.current?.focus();
+        return;
+      }
+      const editor = editorRef.current;
+      if (!editor || editor.disabled) {
+        return;
+      }
+      editor.focus();
+      if (
+        reason === "bar-escape" &&
+        closingMatch &&
+        closingMatch.start >= 0 &&
+        closingMatch.end <= editor.value.length
+      ) {
+        editor.setSelectionRange(closingMatch.start, closingMatch.end);
+      }
+    },
+    [editorRef, isEditing, preRef],
+  );
+
+  return useTextDocumentFind({
+    containerRef,
+    disabled: !ready,
+    documentKey: activeDocument,
+    getSelectedText,
+    onClose: handleClose,
+    text: searchableText,
+    toolbarActionId: "json-file-document-find",
+  });
 }
 
 export function JsonFileFields(params: {
@@ -218,22 +401,49 @@ export function JsonFileFields(params: {
     onToggleEditing,
   });
   const safeText = text ?? "";
-
-  if (!isEditing) {
-    return <JsonFileReadFields fields={fields} text={safeText} />;
-  }
+  const containerRef = useRef<HTMLDivElement>(null);
+  const preRef = useRef<HTMLPreElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const { draftText, handleBlur, handleChange } = useDebouncedJsonText({
+    controlsDisabled,
+    isEditing,
+    onChangeText,
+    text: safeText,
+  });
+  const find = useJsonFileFindController({
+    containerRef,
+    editorRef,
+    isEditing,
+    preRef,
+    ready,
+    searchableText: isEditing ? draftText : safeText,
+  });
 
   return (
-    <JsonFileEditFields
-      contentInputId={contentInputId}
-      controlsDisabled={controlsDisabled}
-      fields={fields}
-      fileNameInputId={fileNameInputId}
-      onChangeFields={onChangeFields}
-      onChangeText={onChangeText}
-      ready={ready}
-      text={safeText}
-    />
+    <div ref={containerRef}>
+      {isEditing ? (
+        <JsonFileEditFields
+          contentInputId={contentInputId}
+          controlsDisabled={controlsDisabled}
+          draftText={draftText}
+          editorRef={editorRef}
+          fields={fields}
+          fileNameInputId={fileNameInputId}
+          find={find}
+          handleBlur={handleBlur}
+          handleChange={handleChange}
+          onChangeFields={onChangeFields}
+          ready={ready}
+        />
+      ) : (
+        <JsonFileReadFields
+          fields={fields}
+          find={find}
+          preRef={preRef}
+          text={safeText}
+        />
+      )}
+    </div>
   );
 }
 

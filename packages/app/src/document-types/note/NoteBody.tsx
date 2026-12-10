@@ -14,7 +14,7 @@ import { MiniAppEditor } from "../../components/mini-app/MiniAppLayout";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import {
   HighlightedTextSpans,
-  scrollContainerToActiveFindMatch,
+  useScrollToActiveFindMatch,
 } from "../shared/find/HighlightedTextContent";
 import type { TextMatchRange } from "../shared/find/textMatchRanges";
 import "./NoteDocument.css";
@@ -233,60 +233,6 @@ function useAutoFocusEditorOnReady(
     editor.setSelectionRange(caret, caret);
     editor.scrollTop = editor.scrollHeight;
   }, [note, ready, ref, suppressAutoFocus]);
-}
-
-function useScrollToActiveFindMatch(params: {
-  readonly isOpen: boolean;
-  readonly matchHostRef: RefObject<HTMLElement | null>;
-  readonly mirrorContainerRef?: RefObject<HTMLElement | null> | undefined;
-  readonly scrollContainerRef: RefObject<HTMLElement | null>;
-  readonly scrollRevision: number;
-  readonly showHighlights: boolean;
-  readonly syncKey?: string | undefined;
-}): void {
-  const {
-    isOpen,
-    matchHostRef,
-    mirrorContainerRef,
-    scrollContainerRef,
-    scrollRevision,
-    showHighlights,
-    syncKey,
-  } = params;
-  const lastScrolledRevisionRef = useRef(0);
-
-  useLayoutEffect(() => {
-    void syncKey;
-    const scrollContainer = scrollContainerRef.current;
-    const matchHost = matchHostRef.current;
-    const mirror = mirrorContainerRef?.current ?? null;
-    if (!showHighlights || !scrollContainer || !matchHost) {
-      if (!isOpen) {
-        lastScrolledRevisionRef.current = 0;
-      }
-      return;
-    }
-
-    if (mirror) {
-      mirror.scrollTop = scrollContainer.scrollTop;
-      mirror.scrollLeft = scrollContainer.scrollLeft;
-    }
-    if (
-      scrollRevision > 0 &&
-      scrollRevision !== lastScrolledRevisionRef.current
-    ) {
-      scrollContainerToActiveFindMatch(scrollContainer, matchHost, mirror);
-      lastScrolledRevisionRef.current = scrollRevision;
-    }
-  }, [
-    isOpen,
-    matchHostRef,
-    mirrorContainerRef,
-    scrollContainerRef,
-    scrollRevision,
-    showHighlights,
-    syncKey,
-  ]);
 }
 
 // The editable note body: a caret-preserving textarea that fills its pane. Owns
