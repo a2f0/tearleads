@@ -40,7 +40,9 @@ shared matrix-secrets/tearleads folder when one exists.
 
 Before Fastlane starts, the wrapper installs the locked dependencies and builds
 the @tearleads/core WASM bundle, so a checkout pulled since its last install
-builds what it holds.
+builds what it holds. Fastlane's release lane then builds and verifies the
+platform's mobile native Rust library (TearleadsNative.xcframework for iOS;
+arm64-v8a and x86_64 jniLibs for Android).
 
 When the platform/tier Sentry DSN is configured, the build uploads JavaScript
 source maps before native packaging. Maps and the private SENTRY_AUTH_TOKEN are
@@ -76,6 +78,11 @@ Android options:
 
 GOOGLE_PLAY_JSON_KEY_FILE (or SUPPLY_JSON_KEY) can override the default
 .secrets/<tier>/google-play-service-account-admin.json key path.
+
+Android release builds invoke \`packages/core\` \`build:mobile:android\` (requiring
+cargo-ndk and an Android NDK via ANDROID_NDK_HOME, ANDROID_NDK_ROOT, or
+ANDROID_HOME/ndk) and verify the resulting AAB bundles libtearleads_native.so
+and libtearleads_native_jni.so for arm64-v8a and x86_64.
 EOF
   else
     cat <<'EOF'
@@ -88,8 +95,11 @@ iOS options:
   skip_submission:true        Upload without submitting for review.
 
 iOS builds import Match signing assets into an isolated per-run keychain with a
-random password, then delete it after the archive. iOS releases render icons and
-splash images from assets/brand with the pinned agent-tool, which needs Bun.
+random password, then delete it after the archive. iOS releases build
+TearleadsNative.xcframework via \`packages/core\` \`build:mobile:ios\`, link it
+without dead-stripping tearleads_native_* symbols, verify the exported IPA
+contains those symbols, and render icons and splash images from assets/brand
+with the pinned agent-tool, which needs Bun.
 
 App Store Connect authentication uses APP_STORE_CONNECT_KEY_ID,
 APP_STORE_CONNECT_ISSUER_ID, and TEAM_ID. The private key defaults to

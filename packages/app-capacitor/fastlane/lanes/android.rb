@@ -4,6 +4,7 @@ require 'shellwords'
 require_relative '../lib/lane_options'
 require_relative '../lib/merged_release_pr'
 require_relative '../lib/native_release_target'
+require_relative '../lib/native_rust_bundle'
 
 ANDROID_DIR = File.expand_path('../../android', __dir__)
 ANDROID_ASSETS_DIR = File.join(ANDROID_DIR, 'app/src/main/assets')
@@ -107,6 +108,29 @@ def ensure_release_capacitor_sync!
     'Android',
     "bun run #{NATIVE_CAPACITOR_SYNC_SCRIPT} android"
   )
+end
+
+def android_native_rust_build_command
+  command = "bun run --cwd #{Shellwords.escape(CORE_PACKAGE_DIR)} build:mobile:android"
+  return command unless ENV['ANDROID_NDK_HOME'].to_s.strip.empty? && ENV['ANDROID_NDK_ROOT'].to_s.strip.empty?
+
+  ndk_home = NativeRustBundle.resolve_android_ndk_home(ENV)
+  return command if ndk_home.nil?
+
+  "ANDROID_NDK_HOME=#{Shellwords.escape(ndk_home)} #{command}"
+end
+
+def build_android_native_rust_libraries!
+  sh(android_native_rust_build_command)
+  NativeRustBundle.verify_android_jni_libs!
+rescue NativeRustBundle::VerificationError => e
+  UI.user_error!(e.message)
+end
+
+def verify_android_native_archive!(archive_path)
+  NativeRustBundle.verify_android_archive!(archive_path)
+rescue NativeRustBundle::VerificationError => e
+  UI.user_error!(e.message)
 end
 
 def load_android_release_secrets_env
@@ -330,10 +354,12 @@ platform :android do
 
   desc 'Build a release APK for sideloading'
   lane :build_release_apk do
+    build_android_native_rust_libraries!
     sh('VITE_SENTRY_DSN= bun run build')
     sh("bun run #{NATIVE_CAPACITOR_SYNC_SCRIPT} android")
     ensure_release_capacitor_sync!
     run_android_gradle("assemble#{ANDROID_BUILD_VARIANT_TASK}")
+    verify_android_native_archive!(RELEASE_APK_PATH)
   end
 
   desc 'Build a signed release App Bundle without uploading it (build_number:)'
@@ -347,6 +373,7 @@ platform :android do
     )
     release_build = next_android_release_build_number(options)
     require_android_release_signing!
+    build_android_native_rust_libraries!
     sh('bun run build:release android')
     sh("bun run #{NATIVE_CAPACITOR_SYNC_SCRIPT} android")
     ensure_release_capacitor_sync!
@@ -355,6 +382,7 @@ platform :android do
       "-P#{ANDROID_RELEASE_VERSION_CODE_PROPERTY}=#{release_build.fetch(:build_number)}"
     )
     assets = require_android_play_release_assets!
+    verify_android_native_archive!(RELEASE_AAB_PATH)
     print_android_play_release_assets(assets)
     android_play_release_result(release_build, assets)
   end
