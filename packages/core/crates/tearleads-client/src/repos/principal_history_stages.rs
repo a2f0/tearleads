@@ -50,6 +50,9 @@ pub fn get_principal_history_prefix<S: StoragePort + ?Sized>(
 /// preserving `progress` when identical, updating root refcount ownership,
 /// reclaiming superseded completed stages, and reclaiming zero-refcount nodes.
 ///
+/// Prefixes are disposable recovery hints (not trust pins — trust rests on
+/// `principal_policy_checkpoints`), matching `principalHistoryPrefixPersistence.ts`.
+///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(

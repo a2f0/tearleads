@@ -1,10 +1,13 @@
 //! Repository for `verified_access_manifest_bundles` (LRU-bounded verified
 //! manifest & container KEK-level citation cache).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlValue, StoragePort};
 
+pub use super::verified_manifests_queries::{
+    list_object_manifest_bundles, list_org_kek_level_headers, list_recent_org_manifest_bundles,
+};
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
 };
@@ -50,20 +53,6 @@ pub struct VerifiedKekLevelHeader {
     pub bundle_digest: String,
     /// ISO-8601 verified timestamp.
     pub verified_at: String,
-}
-
-fn parse_bundle_row(row: &SqlRow) -> Result<VerifiedAccessManifestBundle, RepoError> {
-    let table = "verified_access_manifest_bundles";
-    Ok(VerifiedAccessManifestBundle {
-        manifest_hash: req_text(row, table, "manifest_hash")?,
-        organization_id: req_text(row, table, "organization_id")?,
-        object_kind: req_text(row, table, "object_kind")?,
-        object_id: req_text(row, table, "object_id")?,
-        epoch: req_i64(row, table, "epoch")?,
-        bundle_json: req_text(row, table, "bundle_json")?,
-        bundle_digest: req_text(row, table, "bundle_digest")?,
-        verified_at: req_text(row, table, "verified_at")?,
-    })
 }
 
 /// Touch-first upserts verified manifest bundles into `verified_access_manifest_bundles`,
@@ -288,135 +277,6 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
         }
         Ok(())
     })
-}
-
-/// Lists cached manifest bundles for one `(organization_id, object_kind, object_id)`
-/// ordered by `epoch DESC, manifest_hash ASC`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_object_manifest_bundles<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    object_kind: &str,
-    object_id: &str,
-    limit: i64,
-) -> Result<Vec<VerifiedAccessManifestBundle>, RepoError> {
-    if limit <= 0 {
-        return Ok(Vec::new());
-    }
-    let res = exec_sql(
-        storage,
-        r#"SELECT manifest_hash, organization_id, object_kind, object_id,
-                  epoch, bundle_json, bundle_digest, verified_at
-           FROM "verified_access_manifest_bundles"
-           WHERE organization_id = ?1 AND object_kind = ?2 AND object_id = ?3
-           ORDER BY epoch DESC, manifest_hash ASC
-           LIMIT ?4"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(object_kind.to_owned()),
-            SqlValue::Text(object_id.to_owned()),
-            SqlValue::Integer(limit),
-        ],
-    )?;
-    res.rows.iter().map(parse_bundle_row).collect()
-}
-
-/// Lists cached container KEK-level headers for `organization_id`, ordered by
-/// `epoch DESC, verified_at DESC, manifest_hash ASC`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_org_kek_level_headers<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-) -> Result<Vec<VerifiedKekLevelHeader>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT manifest_hash, object_id, epoch, bundle_digest, verified_at
-           FROM "verified_access_manifest_bundles"
-           WHERE organization_id = ?1 AND object_kind = ?2
-           ORDER BY epoch DESC, verified_at DESC, manifest_hash ASC"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(KEK_LEVEL_OBJECT_KIND.to_owned()),
-        ],
-    )?;
-    let table = "verified_access_manifest_bundles";
-    let mut out = Vec::with_capacity(res.rows.len());
-    for row in &res.rows {
-        out.push(VerifiedKekLevelHeader {
-            manifest_hash: req_text(row, table, "manifest_hash")?,
-            container_id: req_text(row, table, "object_id")?,
-            epoch: req_i64(row, table, "epoch")?,
-            bundle_digest: req_text(row, table, "bundle_digest")?,
-            verified_at: req_text(row, table, "verified_at")?,
-        });
-    }
-    Ok(out)
-}
-
-/// Lists recent non-KEK-level manifest bundles for `organization_id`, excluding
-/// any hashes in `exclude_hashes`, ordered by `verified_at DESC, manifest_hash ASC`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_recent_org_manifest_bundles<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    exclude_hashes: &BTreeSet<String>,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<VerifiedAccessManifestBundle>, RepoError> {
-    if limit <= 0 || offset < 0 {
-        return Ok(Vec::new());
-    }
-    let res = if exclude_hashes.is_empty() {
-        exec_sql(
-            storage,
-            r#"SELECT manifest_hash, organization_id, object_kind, object_id,
-                      epoch, bundle_json, bundle_digest, verified_at
-               FROM "verified_access_manifest_bundles"
-               WHERE organization_id = ?1 AND object_kind != ?2
-               ORDER BY verified_at DESC, manifest_hash ASC
-               LIMIT ?3 OFFSET ?4"#,
-            vec![
-                SqlValue::Text(organization_id.to_owned()),
-                SqlValue::Text(KEK_LEVEL_OBJECT_KIND.to_owned()),
-                SqlValue::Integer(limit),
-                SqlValue::Integer(offset),
-            ],
-        )?
-    } else {
-        let mut bindings = vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(KEK_LEVEL_OBJECT_KIND.to_owned()),
-        ];
-        let placeholders = in_placeholders(3, exclude_hashes.len());
-        for hash in exclude_hashes {
-            bindings.push(SqlValue::Text(hash.clone()));
-        }
-        let limit_idx = 3 + exclude_hashes.len();
-        let offset_idx = limit_idx + 1;
-        bindings.push(SqlValue::Integer(limit));
-        bindings.push(SqlValue::Integer(offset));
-        exec_sql(
-            storage,
-            &format!(
-                r#"SELECT manifest_hash, organization_id, object_kind, object_id,
-                          epoch, bundle_json, bundle_digest, verified_at
-                   FROM "verified_access_manifest_bundles"
-                   WHERE organization_id = ?1
-                     AND object_kind != ?2
-                     AND manifest_hash NOT IN ({placeholders})
-                   ORDER BY verified_at DESC, manifest_hash ASC
-                   LIMIT ?{limit_idx} OFFSET ?{offset_idx}"#
-            ),
-            bindings,
-        )?
-    };
-    res.rows.iter().map(parse_bundle_row).collect()
 }
 
 /// CAS-deletes held manifest bundles whose `(manifest_hash, bundle_digest)` still

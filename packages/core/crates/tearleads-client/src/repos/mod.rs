@@ -67,6 +67,7 @@ pub mod verdicts;
 mod verdicts_types;
 /// LRU-bounded verified access manifest bundle and KEK-level citation cache.
 pub mod verified_manifests;
+mod verified_manifests_queries;
 /// Container sync watermarks and document lane revalidation repositories.
 pub mod watermarks;
 

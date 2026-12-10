@@ -193,30 +193,34 @@ fn resolve_sticky_discovery_input<S: StoragePort + ?Sized>(
     tx: &mut S,
     stored_json: &str,
     incoming_json: &str,
-) -> Result<String, RepoError> {
+) -> Result<(String, bool), RepoError> {
     assert_valid_json(tx, incoming_json)?;
     let res = exec_sql(
         tx,
-        r"SELECT CASE
-             WHEN json_valid(?1)
-              AND json_extract(?1, '$.requiresCurrentHead') = 1
-             THEN json_set(?2, '$.requiresCurrentHead', json('true'))
-             ELSE ?2
-           END AS merged",
+        r"WITH merged_cte AS (
+            SELECT CASE
+              WHEN json_valid(?1)
+               AND json_extract(?1, '$.requiresCurrentHead') = 1
+              THEN json_set(?2, '$.requiresCurrentHead', json('true'))
+              ELSE ?2
+            END AS merged
+          )
+          SELECT merged,
+                 CASE WHEN json_valid(?1) AND json(?1) = json(merged) THEN 1 ELSE 0 END AS unchanged
+          FROM merged_cte",
         vec![
             SqlValue::Text(stored_json.to_owned()),
             SqlValue::Text(incoming_json.to_owned()),
         ],
     )?;
-    res.rows
-        .first()
-        .map(|row| req_text(row, "pending_document_discoveries", "merged"))
-        .transpose()?
-        .ok_or_else(|| RepoError::CorruptRow {
-            table: "pending_document_discoveries",
-            column: "input_json",
-            detail: "failed to evaluate sticky requiresCurrentHead merge".to_owned(),
-        })
+    let row = res.rows.first().ok_or_else(|| RepoError::CorruptRow {
+        table: "pending_document_discoveries",
+        column: "input_json",
+        detail: "failed to evaluate sticky requiresCurrentHead merge".to_owned(),
+    })?;
+    let merged = req_text(row, "pending_document_discoveries", "merged")?;
+    let unchanged = req_i64(row, "pending_document_discoveries", "unchanged")? == 1;
+    Ok((merged, unchanged))
 }
 
 /// Stages pending document discoveries guarded by `generation > invalidated_through`.
@@ -260,8 +264,9 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
                 let stored_json = req_text(row, "pending_document_discoveries", "input_json")?;
                 let stored_retry = req_i64(row, "pending_document_discoveries", "retry_at")?;
                 let stored_attempts = req_i64(row, "pending_document_discoveries", "attempts")?;
-                let merged = resolve_sticky_discovery_input(tx, &stored_json, &entry.input_json)?;
-                if merged == stored_json {
+                let (merged, unchanged) =
+                    resolve_sticky_discovery_input(tx, &stored_json, &entry.input_json)?;
+                if unchanged {
                     (merged, stored_retry, stored_attempts)
                 } else {
                     (merged, 0, 0)

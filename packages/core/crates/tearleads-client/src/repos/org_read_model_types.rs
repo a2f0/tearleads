@@ -213,6 +213,11 @@ pub enum OrgReadModelMode {
 }
 
 /// Input bundle for [`super::org_read_model::apply_org_read_model_response`].
+///
+/// For every ordered lane (`directory_users`, `groups`, `replaced_memberships`,
+/// `grants`), the slice order is authoritative on write: each row's persisted
+/// `sort_order` is assigned its 0-based index in the input slice (matching TS
+/// `organizationReadModelPersistence.ts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplyOrgReadModelInput {
     /// Organization id.

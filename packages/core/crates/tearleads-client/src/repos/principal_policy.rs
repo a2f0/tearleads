@@ -224,7 +224,7 @@ fn extract_stored_head_version<S: StoragePort + ?Sized>(
         vec![SqlValue::Text(prev.current_state_json.clone())],
     )?;
     if let Some(row) = res.rows.first()
-        && let Some(ver) = opt_i64(row, "principal_policy_bundles", "current_state_json")?
+        && let Some(ver) = opt_i64(row, "principal_policy_bundles", "ver")?
     {
         return Ok(Some(ver));
     }
