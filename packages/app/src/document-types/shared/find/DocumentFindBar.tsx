@@ -30,6 +30,7 @@ export interface DocumentFindBarProps {
   readonly onPrevious: () => void;
   readonly onQueryChange: (query: string) => void;
   readonly onToggleMatchCase: () => void;
+  readonly pending?: boolean | undefined;
   readonly query: string;
   readonly showMatchCase?: boolean | undefined;
   readonly truncated?: boolean | undefined;
@@ -71,6 +72,28 @@ function handleFindInputKeyDown(
     event.stopPropagation();
     handlers.onClose("bar-escape");
   }
+}
+
+function handleFindBarKeyDown(
+  event: KeyboardEvent<HTMLElement>,
+  onClose: (reason?: DocumentFindCloseReason) => void,
+): void {
+  if (
+    event.nativeEvent.isComposing ||
+    event.defaultPrevented ||
+    event.key !== "Escape" ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
+  // Stop Escape at the React root bubble before document-level modal Escape
+  // listeners (`useModalEscapeAndFocusRestore`) see it.
+  event.preventDefault();
+  event.stopPropagation();
+  onClose("bar-escape");
 }
 
 function DocumentFindBarActions(params: {
@@ -162,6 +185,7 @@ export function DocumentFindBar(props: DocumentFindBarProps) {
     onPrevious,
     onQueryChange,
     onToggleMatchCase,
+    pending = false,
     query,
     showMatchCase = true,
     truncated = false,
@@ -183,16 +207,18 @@ export function DocumentFindBar(props: DocumentFindBarProps) {
   const countLabel = formatDocumentFindMatchCount({
     activeIndex,
     matchCount,
+    pending,
     query,
     truncated,
   });
   const hasMatches = matchCount > 0;
-  const noMatches = query.length > 0 && !hasMatches;
+  const noMatches = query.length > 0 && !hasMatches && !pending;
 
   return (
     <search
       aria-label={ariaLabel}
       className={classNames("document-find-bar", className)}
+      onKeyDown={(event) => handleFindBarKeyDown(event, onClose)}
     >
       <MiniAppInput
         aria-label={DOCUMENT_FIND_LABELS.inputAriaLabel}

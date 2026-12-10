@@ -9,6 +9,7 @@ export type DocumentFindState =
       readonly focusRevision: number;
       readonly matchCase: boolean;
       readonly matchCount: number;
+      readonly pending: boolean;
       readonly query: string;
       readonly scrollRevision: number;
       readonly status: "open";
@@ -22,6 +23,7 @@ export type DocumentFindEvent =
       readonly activeIndex?: number | undefined;
       readonly initialQuery?: string | undefined;
       readonly matchCount?: number | undefined;
+      readonly pending?: boolean | undefined;
       readonly truncated?: boolean | undefined;
       readonly type: "opened";
     }
@@ -29,6 +31,7 @@ export type DocumentFindEvent =
   | {
       readonly activeIndex?: number | undefined;
       readonly matchCount?: number | undefined;
+      readonly pending?: boolean | undefined;
       readonly query: string;
       readonly truncated?: boolean | undefined;
       readonly type: "query-changed";
@@ -36,6 +39,7 @@ export type DocumentFindEvent =
   | {
       readonly activeIndex?: number | undefined;
       readonly matchCount?: number | undefined;
+      readonly pending?: boolean | undefined;
       readonly truncated?: boolean | undefined;
       readonly type: "match-case-toggled";
     }
@@ -50,6 +54,7 @@ export type DocumentFindEvent =
   | {
       readonly activeIndex?: number | undefined;
       readonly matchCount: number;
+      readonly pending?: boolean | undefined;
       readonly scroll?: boolean | undefined;
       readonly truncated?: boolean | undefined;
       readonly type: "matches-synced";
@@ -91,6 +96,7 @@ function openFromClosed(
     focusRevision: 1,
     matchCase: state.matchCase,
     matchCount,
+    pending: query.length > 0 && event.pending === true,
     query,
     scrollRevision: matchCount > 0 ? 1 : 0,
     status: "open",
@@ -120,12 +126,16 @@ function reopenWhileOpen(
     replaceQuery,
     matchCount,
   );
+  const pending =
+    query.length > 0 &&
+    (event.pending !== undefined ? event.pending : state.pending);
 
   return {
     ...state,
     activeIndex,
     focusRevision: state.focusRevision + 1,
     matchCount,
+    pending,
     query,
     scrollRevision: state.scrollRevision + (shouldScroll ? 1 : 0),
     truncated,
@@ -221,11 +231,13 @@ function transitionMatchesSynced(
     event.activeIndex ?? (state.activeIndex >= 0 ? state.activeIndex : 0),
     matchCount,
   );
+  const pending = state.query.length > 0 && event.pending === true;
   const truncated = matchCount > 0 && event.truncated === true;
   const shouldScroll = event.scroll === true && matchCount > 0;
   if (
     state.matchCount === matchCount &&
     state.activeIndex === activeIndex &&
+    state.pending === pending &&
     state.truncated === truncated &&
     !shouldScroll
   ) {
@@ -235,8 +247,47 @@ function transitionMatchesSynced(
     ...state,
     activeIndex,
     matchCount,
+    pending,
     scrollRevision: state.scrollRevision + (shouldScroll ? 1 : 0),
     truncated,
+  };
+}
+
+function transitionQueryChanged(
+  state: DocumentFindState,
+  event: Extract<DocumentFindEvent, { type: "query-changed" }>,
+): DocumentFindState {
+  if (state.status === "closed") {
+    return state;
+  }
+  const matchCount = Math.max(0, event.matchCount ?? 0);
+  return {
+    ...state,
+    activeIndex: clampFindMatchIndex(event.activeIndex, matchCount),
+    matchCount,
+    pending: event.query.length > 0 && event.pending === true,
+    query: event.query,
+    scrollRevision: state.scrollRevision + (matchCount > 0 ? 1 : 0),
+    truncated: matchCount > 0 && event.truncated === true,
+  };
+}
+
+function transitionMatchCaseToggled(
+  state: DocumentFindState,
+  event: Extract<DocumentFindEvent, { type: "match-case-toggled" }>,
+): DocumentFindState {
+  if (state.status === "closed") {
+    return { ...state, matchCase: !state.matchCase };
+  }
+  const matchCount = Math.max(0, event.matchCount ?? 0);
+  return {
+    ...state,
+    activeIndex: clampFindMatchIndex(event.activeIndex, matchCount),
+    matchCase: !state.matchCase,
+    matchCount,
+    pending: state.query.length > 0 && event.pending === true,
+    scrollRevision: state.scrollRevision + (matchCount > 0 ? 1 : 0),
+    truncated: matchCount > 0 && event.truncated === true,
   };
 }
 
@@ -268,34 +319,10 @@ export function transitionDocumentFind(
             matchCase: state.matchCase,
             status: "closed",
           };
-    case "query-changed": {
-      if (state.status === "closed") {
-        return state;
-      }
-      const matchCount = Math.max(0, event.matchCount ?? 0);
-      return {
-        ...state,
-        activeIndex: clampFindMatchIndex(event.activeIndex, matchCount),
-        matchCount,
-        query: event.query,
-        scrollRevision: state.scrollRevision + (matchCount > 0 ? 1 : 0),
-        truncated: matchCount > 0 && event.truncated === true,
-      };
-    }
-    case "match-case-toggled": {
-      if (state.status === "closed") {
-        return { ...state, matchCase: !state.matchCase };
-      }
-      const matchCount = Math.max(0, event.matchCount ?? 0);
-      return {
-        ...state,
-        activeIndex: clampFindMatchIndex(event.activeIndex, matchCount),
-        matchCase: !state.matchCase,
-        matchCount,
-        scrollRevision: state.scrollRevision + (matchCount > 0 ? 1 : 0),
-        truncated: matchCount > 0 && event.truncated === true,
-      };
-    }
+    case "query-changed":
+      return transitionQueryChanged(state, event);
+    case "match-case-toggled":
+      return transitionMatchCaseToggled(state, event);
     case "next-requested":
       return transitionStep(state, 1, event.matchCount);
     case "previous-requested":
