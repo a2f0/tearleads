@@ -304,6 +304,8 @@ const SETTLED_RESTART_BUDGET: ProxiedApiRequestBudget = {
   total: 6,
   byRequest: {
     "POST /auth/ws-ticket": 1,
+    // A restart holds no membership list (it is kept in memory), so it names
+    // no revision on its declaration and reads the list once.
     "GET /organization-memberships": 1,
     "GET /organizations/:organizationId/billing": 1,
     "POST /containers/parent-lanes/query": 1,

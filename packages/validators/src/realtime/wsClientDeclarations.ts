@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { uuidV4StringSchema } from "../schema";
-import { parseWsJson, wsDeclarationIdSchema } from "./wsShared";
+import {
+  parseWsJson,
+  wsDeclarationIdSchema,
+  wsOrganizationMembershipsRevisionSchema,
+} from "./wsShared";
 
 /**
  * Client→server websocket interest declarations. Interest is routing state a
@@ -19,10 +23,14 @@ const interestContainerIdsSchema = z
   .array(uuidV4StringSchema)
   .max(MAX_WS_INTEREST_CONTAINER_IDS);
 
+// `organizationMembershipsRevision` names the membership list the client last
+// applied. It asks the acknowledgement for the user's current revision, so an
+// unchanged list is not read again. A client holding none omits it.
 export const WsKnownContainersReplaceSchema = z.object({
   type: z.literal("known_containers"),
   containerIds: interestContainerIdsSchema.optional(),
   declarationId: wsDeclarationIdSchema.optional(),
+  organizationMembershipsRevision: wsOrganizationMembershipsRevisionSchema,
 });
 
 export const WsKnownContainersAddSchema = z.object({

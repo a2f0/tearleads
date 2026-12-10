@@ -5,7 +5,11 @@ import {
   type WsInvalidationHint,
   WsInvalidationHintSchema,
 } from "./wsInvalidationHints";
-import { parseWsJson, wsDeclarationIdSchema } from "./wsShared";
+import {
+  parseWsJson,
+  wsDeclarationIdSchema,
+  wsOrganizationMembershipsRevisionSchema,
+} from "./wsShared";
 
 /**
  * Server→client websocket control frames: connection/interest lifecycle and
@@ -16,11 +20,15 @@ import { parseWsJson, wsDeclarationIdSchema } from "./wsShared";
 
 // A socket opens with no container interest. The acknowledgement of its first
 // authoritative declaration is the client's ordering barrier for closing the
-// lossy reconnect interval.
+// lossy reconnect interval. `organizationMembershipsRevision` is the revision
+// of the socket user's own membership list, read after the socket began
+// receiving that user's hints; it is present only when the declaration named
+// the revision its client holds. Without it the client reads the list.
 export const WsKnownContainersAckFrameSchema = z.object({
   type: z.literal("known_containers_ack"),
   containerIds: z.array(z.string().min(1)),
   declarationId: wsDeclarationIdSchema,
+  organizationMembershipsRevision: wsOrganizationMembershipsRevisionSchema,
 });
 
 export const WsKnownOrganizationsAckFrameSchema = z.object({

@@ -13,6 +13,7 @@ export function routeIncomingWsMessage(
     onContainerInterestAcknowledged: (
       declarationId: string,
       containerIds: string[],
+      organizationMembershipsRevision: string | undefined,
     ) => void;
     onOrganizationInterestAcknowledged: (
       declarationId: string,
@@ -40,6 +41,7 @@ export function routeIncomingWsMessage(
       handlers.onContainerInterestAcknowledged(
         message.declarationId,
         message.containerIds,
+        message.organizationMembershipsRevision,
       );
       return;
     case "known_organizations_ack":

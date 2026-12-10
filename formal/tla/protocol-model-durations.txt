@@ -33,6 +33,7 @@
 1 formal/tla/document-sync/DiscoveryLaneResumption.tla|formal/tla/document-sync/DiscoveryLaneResumption.cfg
 1 formal/tla/local-trust/DocumentMovePlacement.tla|formal/tla/local-trust/DocumentMovePlacement.cfg
 1 formal/tla/realtime/ContainerInterest.tla|formal/tla/realtime/ContainerInterest.cfg
+1 formal/tla/realtime/MembershipRevision.tla|formal/tla/realtime/MembershipRevision.cfg
 0 formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla|formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg
 0 formal/tla/blob-attachments/BlobSourceAuthority.tla|formal/tla/blob-attachments/BlobSourceAuthority.cfg
 0 formal/tla/blob-attachments/PendingAttachmentDetach.tla|formal/tla/blob-attachments/PendingAttachmentDetach.cfg

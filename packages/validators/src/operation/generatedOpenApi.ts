@@ -4198,6 +4198,8 @@ export type components = {
         /** @description Every organization where the caller has an active roster entry. */
         OrganizationMembershipsResponse: {
             memberships: components["schemas"]["OrganizationMembershipResponse"][];
+            /** @description An opaque token that is equal for two lists exactly when their rows are equal. A client that names it on its realtime declaration learns from the acknowledgement whether the list changed. */
+            revision?: string;
         } & {
             [key: string]: unknown;
         };

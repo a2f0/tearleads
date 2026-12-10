@@ -161,3 +161,38 @@ test("child-list refresh hints require at least one nonempty parent id", () => {
     ).toBeNull();
   }
 });
+
+test("an acknowledgement may carry the user's memberships revision", () => {
+  const frame: WsServerMessage = {
+    containerIds: [C1],
+    declarationId: "d-1",
+    organizationMembershipsRevision: "revision-1",
+    type: "known_containers_ack",
+  };
+  expect(parseWsServerMessage(serializeWsServerMessage(frame))).toEqual(frame);
+});
+
+test("an acknowledgement without a usable memberships revision still parses, with none", () => {
+  const acknowledgement: WsServerMessage = {
+    containerIds: [C1],
+    declarationId: "d-1",
+    type: "known_containers_ack",
+  };
+  // An absent field is a server that does not send one; a malformed one must
+  // not cost the client its ordering barrier. Either way the client reads.
+  for (const frame of [
+    acknowledgement,
+    { ...acknowledgement, organizationMembershipsRevision: "" },
+    { ...acknowledgement, organizationMembershipsRevision: "x".repeat(129) },
+    { ...acknowledgement, organizationMembershipsRevision: 7 },
+    { ...acknowledgement, organizationMembershipsRevision: null },
+  ]) {
+    const parsed = parseWsServerMessage(JSON.stringify(frame));
+    expect(parsed).toEqual(acknowledgement);
+    expect(
+      parsed?.type === "known_containers_ack"
+        ? parsed.organizationMembershipsRevision
+        : "wrong tag",
+    ).toBeUndefined();
+  }
+});

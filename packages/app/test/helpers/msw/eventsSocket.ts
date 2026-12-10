@@ -8,6 +8,20 @@ const eventsSocket = ws.link(wsUrl);
 // Resolve the client's one-time ?ticket= through the same module-level store
 // used by the proxied API; ticket minting already authenticated the session.
 export const eventRouter = createMswEventRouter({
+  // The hub's own read: the acknowledgement's revision comes from the same
+  // service function, against the same database, as the proxied list route.
+  readOrganizationMembershipsRevision: async (userId) => {
+    const { db, readOrganizationMembershipsRevision } = (await import(
+      appTestRuntimeModuleUrl
+    )) as {
+      db: unknown;
+      readOrganizationMembershipsRevision: (
+        db: unknown,
+        userId: string,
+      ) => Promise<string>;
+    };
+    return readOrganizationMembershipsRevision(db, userId);
+  },
   resolveTicketIdentity: async (ticket) => {
     const { createWebSocketTicketConsumer } = (await import(
       appTestRuntimeModuleUrl

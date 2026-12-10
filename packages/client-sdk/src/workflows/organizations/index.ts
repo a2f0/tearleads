@@ -47,6 +47,7 @@ export {
   withVerifiedUserLeaveRequest,
 } from "./memberships/leaveRequestVerification";
 export {
+  appliedOrganizationMembershipsRevision,
   type OrganizationContentHost,
   type OrganizationMembership,
   type OrganizationMembershipApi,

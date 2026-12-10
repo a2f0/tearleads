@@ -94,6 +94,13 @@ export interface ContainerInterestDeclarationOptions {
   readonly onDeclared?: () => void;
   /** Called if `deviceFirst.open()` fails when opening the container store. */
   readonly onUnavailable?: () => void;
+  /**
+   * The revision of the membership list the scope holds, read when the full
+   * declaration is sent. Naming it asks the acknowledgement whether that list
+   * is still current; a scope holding none sends no revision and reads the
+   * list after the acknowledgement.
+   */
+  readonly heldMembershipsRevision?: () => string | undefined;
 }
 
 function resolveContainerInterestStore(tearleads: Tearleads) {
@@ -129,23 +136,44 @@ export function startContainerInterestDeclaration(
   return declareInterest(ws, tree, options);
 }
 
+// The revision only spares a request: a host that cannot read it declares
+// without one rather than not at all.
+function heldMembershipsRevision(
+  options: ContainerInterestDeclarationOptions | undefined,
+): string | undefined {
+  try {
+    return options?.heldMembershipsRevision?.();
+  } catch {
+    return undefined;
+  }
+}
+
 function sendContainerDeclaration(
   ws: WebSocket,
   acknowledgments: ContainerInterestAcknowledgments,
   treeGeneration: number,
   type: ContainerDeclarationType,
   containerIds: readonly string[],
+  options: ContainerInterestDeclarationOptions | undefined,
 ): string | null {
   if (ws.readyState !== WebSocket.OPEN) return null;
   const bounded = containerIds.slice(0, MAX_WS_INTEREST_CONTAINER_IDS);
   const declarationId = `container-interest-${nextDeclarationId++}`;
   acknowledgments.register(declarationId, bounded, treeGeneration);
+  // Only the full declaration names the membership list the scope holds.
+  const organizationMembershipsRevision =
+    type === "known_containers" ? heldMembershipsRevision(options) : undefined;
   ws.send(
-    serializeWsClientDeclaration({
-      type,
-      containerIds: bounded,
-      declarationId,
-    }),
+    serializeWsClientDeclaration(
+      type === "known_containers" && organizationMembershipsRevision
+        ? {
+            type,
+            containerIds: bounded,
+            declarationId,
+            organizationMembershipsRevision,
+          }
+        : { type, containerIds: bounded, declarationId },
+    ),
   );
   return declarationId;
 }
@@ -173,6 +201,7 @@ function declareInterest(
       treeGeneration,
       type,
       containerIds,
+      options,
     );
 
   const syncInterest = (): void => {

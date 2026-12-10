@@ -344,6 +344,16 @@ outlives the next answered session read, and an unconfirmed session closes at
 its deadline. See the
 [production mapping and bounds](./realtime/ContainerInterest.md).
 
+### Membership List Revision
+
+[`realtime/MembershipRevision.tla`](./realtime/MembershipRevision.tla) checks
+that a client which applies the membership list it holds, because the
+interest acknowledgement names that list's revision, ends each connect with
+the server's list: the gateway reads the revision after the socket is routed
+for its user's hints, so a change is in the revision or arrives as a hint,
+and the client compares against the list it holds when it applies the answer.
+See the [mapping and negative controls](./realtime/MembershipRevision.md).
+
 ### Organization Read-Model Stamps
 
 [`realtime/OrganizationReadModelStamps.tla`](./realtime/OrganizationReadModelStamps.tla)

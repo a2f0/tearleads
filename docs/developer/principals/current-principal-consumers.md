@@ -205,8 +205,9 @@ before the tree crawl answers), and the first restart after a local edit.
 [`PaneReconnectRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx)
 caps an unchanged reconnect and the discovery of one peer-created folder.
 Every one of these cases pins organization-policy, group-policy and public
-history reads at zero. Each reconnect makes one memberships read and one
-WebSocket ticket request. The ceilings are upper bounds, not required minimum
+history reads at zero. Each reconnect makes one WebSocket ticket request and
+no memberships read, since the acknowledgement names the revision of the list
+the pane holds. The ceilings are upper bounds, not required minimum
 counts; they and the per-route table are in
 [restart and reconnect](../../sync/request-budgets.md#restart-and-reconnect),
 with the persistence boundary. All three fixtures contain two user folders and

@@ -446,6 +446,10 @@ describeSchema(
 describeSchema(
   OrganizationMembershipsResponseSchema,
   "Every organization where the caller has an active roster entry.",
+  {
+    revision:
+      "An opaque token that is equal for two lists exactly when their rows are equal. A client that names it on its realtime declaration learns from the acknowledgement whether the list changed.",
+  },
 );
 
 // OrganizationLeaveRequest is deliberately undescribed: it sits inside an inline anyOf/oneOf

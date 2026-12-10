@@ -91,6 +91,10 @@ installing the declaration's readable subset in its process-local event router.
 The acknowledgment includes the accepted IDs, so a refused ID is not retained as
 subscribed. It confirms processing despite denials; a stale local ID must not
 block HTTP reconciliation. A refused re-add also removes any older subscription.
+For a declaration that names the revision of the membership list its client
+holds, the acknowledgement also carries the user's current
+[membership list revision](../../developer/api/realtime-hints.md#membership-list-revision),
+so the client reads that list only when it changed.
 The client retries only refused interests after a [grant](../../glossary/access.md#grant)
 notification or tree change, including a change that arrived while authorization
 was pending. A socket opens with no interest and the server keeps none for a

@@ -74,4 +74,5 @@ formal/tla/local-trust/TransactionLease.tla|formal/tla/local-trust/TransactionLe
 formal/tla/local-trust/UnacknowledgedInput.tla|formal/tla/local-trust/UnacknowledgedInput.cfg
 formal/tla/local-trust/UserDeviceChain.tla|formal/tla/local-trust/UserDeviceChain.cfg
 formal/tla/realtime/ContainerInterest.tla|formal/tla/realtime/ContainerInterest.cfg
+formal/tla/realtime/MembershipRevision.tla|formal/tla/realtime/MembershipRevision.cfg
 formal/tla/realtime/OrganizationReadModelStamps.tla|formal/tla/realtime/OrganizationReadModelStamps.cfg

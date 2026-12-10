@@ -117,8 +117,14 @@ client-principal-and-keying, `DA` api-access-and-projections.
     and root fingerprints at the checkpoint's version, its head's recomputed
     hash equals the checkpoint's state hash, its active devices and key epoch
     are the ones that head names, and every public key hashes to its recorded
-    fingerprint. Anything else, or a stored chain that refuses links while
-    being extended, falls back to a read from genesis whose verdict stands.
+    fingerprint. Its history must also have the shape every verified chain
+    has: device ids unique across all devices (the verifier never adds an id
+    again), each device added at or before the head and removed after it was
+    added and at or before the head, no state hash repeated, and key epochs
+    opened in strictly increasing versions from version `1`, none after the
+    head (added in review: the first cut bound only active devices and the
+    head). Anything else, or a stored chain that refuses links while being
+    extended, falls back to a read from genesis whose verdict stands.
   - Backups do not carry it: the table is device-local and a stored chain is
     usable only beside its checkpoint, which backups do not carry either.
 - **Left out**: routing the three remaining own-chain readers through the
@@ -128,6 +134,45 @@ client-principal-and-keying, `DA` api-access-and-projections.
 - **Measured**: cold pull serial requests `18 -> 17`. A second session over
   the same database reads an unchanged chain as one small page where it read
   every link.
+
+### `E5-P4` — Unchanged reconnects skip the memberships read (`shipped`)
+
+- **Proposal**: `PB2`, in a narrower shape than audited (checkpoint
+  `006-memberships-revision`).
+- **Context**: every interest acknowledgement triggered
+  `GET /organization-memberships`, because a connect may have missed an
+  `organization_memberships_changed` hint. The refresh feeds four consumers:
+  the persisted pauses, the membership listeners, the app's scope record, and
+  the shared-group epoch rotation scans of every admin organization. A plain
+  skip would have stopped the last one silently.
+- **Decision**:
+  - A client that holds a list names its revision on `known_containers`: the
+    SHA-256 of the rows the list route returns, which the route now returns
+    too. Only then does the hub read the revision, in the socket's own
+    operation and before authorization, and answer on
+    `known_containers_ack`. It is its own statement: tabs of one session may
+    share a running authorization query whose snapshot predates a later
+    tab's socket.
+  - Equal revisions: the client applies the list it holds again through the
+    same path, with no request. It reads as before when the revisions
+    differ, when it holds none, when the frame has no field, or when the
+    hub's read failed. The server never compares or trusts the client's
+    value, and old peers ignore the field.
+  - Ordering: a socket is routed by user before any message is handled, and
+    every user-scoped hint is published after its commit, so a change is in
+    the revision or is published to a socket already routed. Removals
+    publish no user-scoped hint, before and after: the next connect's
+    revision differs. `formal/tla/realtime/MembershipRevision.tla` models
+    it, with two negative controls (a read before the socket is routed; a
+    comparison against a stale held list).
+- **Left out**: restarts, which hold no list. Closing that needs the list
+  and revision persisted in client SQLite, or the rows on the frame with a
+  guard against applying a frame older than a hint-driven read that already
+  landed (the second negative control models that failure).
+- **Measured**: reconnect without pending work `4 -> 3` requests; reconnect
+  after a peer folder create `7 -> 6`; acknowledgement frame `165 -> 245 B`;
+  hub declaration `10` statements unchanged without a revision, `11` with
+  one.
 
 ### `E5-D1` — Set-load writer-projection and pull reads (`shipped`)
 
@@ -235,12 +280,6 @@ client-principal-and-keying, `DA` api-access-and-projections.
   directory head; `PrincipalRecoveryReuse.tla` binds the recovery memo to a
   hint epoch observed before the reads and needs a variant for first-request
   observation.
-
-### `E5-O2` — Memberships on the interest acknowledgement (`PB2`, `open`)
-
-- **Would save**: `GET /organization-memberships` on every unchanged connect.
-- **Why not yet**: the server half (the acknowledgement builder) was not
-  read. Epoch 3's `P3` proposed a memberships revision on the same frame.
 
 ### `E5-O3` — Set reads in discovery and projection recovery (`open`)
 

@@ -20,8 +20,10 @@ import {
   postJson,
   START_TIMEOUT_MS,
   startLocalWorker,
+  stringField,
   waitForFrame,
 } from "../../test/helpers/localWorker";
+import { getDefaultOrganizationId } from "../../test/helpers/organizationMembership";
 import { registerUser } from "../../test/helpers/registerUser";
 
 /**
@@ -184,5 +186,92 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime interest", () => {
 
     ownerSocket.socket.close(1000, "done");
     recipientSocket.socket.close(1000, "done");
+  }, 120_000);
+
+  test("answers a declared memberships revision with the list route's own", async () => {
+    const base = worker.origin;
+    const user = createTestUser();
+    await registerUser(user);
+    await authenticate(user);
+    const organizationId = await getDefaultOrganizationId(user.userId);
+    const watcherToken = await loginThroughWorker(base, user);
+    const otherDevice = {
+      authorization: `Bearer ${await loginThroughWorker(base, user)}`,
+    };
+    const listedRevision = async (): Promise<string> =>
+      stringField(
+        await expectJson(
+          await fetch(`${base}/organization-memberships`, {
+            headers: otherDevice,
+          }),
+          200,
+        ),
+        "revision",
+      );
+    const socket = await openRealtimeSocket(base, watcherToken);
+    const acknowledged = async (
+      declarationId: string,
+      organizationMembershipsRevision?: string,
+    ) => {
+      socket.socket.send(
+        JSON.stringify({
+          type: "known_containers",
+          declarationId,
+          containerIds: [],
+          ...(organizationMembershipsRevision === undefined
+            ? {}
+            : { organizationMembershipsRevision }),
+        }),
+      );
+      return waitForFrame(
+        socket.frames,
+        (frame) => field(frame, "declarationId") === declarationId,
+        `acknowledgement ${declarationId}`,
+      );
+    };
+
+    // A client holding no list asks for nothing and is told nothing.
+    expect(await acknowledged("none")).toEqual({
+      type: "known_containers_ack",
+      declarationId: "none",
+      containerIds: [],
+    });
+    // A client naming a revision learns the current one, whatever it named.
+    const initial = await listedRevision();
+    for (const named of [initial, "revision-from-another-list"]) {
+      expect(await acknowledged(`held-${named}`, named)).toEqual({
+        type: "known_containers_ack",
+        declarationId: `held-${named}`,
+        containerIds: [],
+        organizationMembershipsRevision: initial,
+      });
+    }
+
+    // A choice made on another device reaches the open socket as a hint, and
+    // the next declaration is answered with the list's new revision.
+    const paused = await fetch(
+      `${base}/organization-memberships/${organizationId}`,
+      {
+        body: JSON.stringify({ syncPaused: true }),
+        headers: { ...otherDevice, "content-type": "application/json" },
+        method: "PUT",
+      },
+    );
+    expect(paused.status).toBe(200);
+    await waitForFrame(
+      socket.frames,
+      (frame) => field(frame, "type") === "organization_memberships_changed",
+      "memberships hint",
+    );
+    const changed = await listedRevision();
+    expect(changed).not.toBe(initial);
+    expect(await acknowledged("after-change", initial)).toEqual({
+      type: "known_containers_ack",
+      declarationId: "after-change",
+      containerIds: [],
+      organizationMembershipsRevision: changed,
+    });
+
+    socket.socket.close(1000, "done");
   }, 120_000);
 });

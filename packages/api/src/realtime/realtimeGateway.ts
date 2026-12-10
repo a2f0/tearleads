@@ -22,6 +22,11 @@ import {
   type AuthorizeOrganizationAccess,
   OrganizationInterestAuthorizer,
 } from "./organizationInterestAuthorization";
+import {
+  createDeclaredMembershipsRevisionReader,
+  type ReadOrganizationMembershipsRevision,
+  readOrganizationMembershipsRevisionWithService,
+} from "./organizationMembershipsRevision";
 import { parsePublishedRealtimeEvent } from "./publishedRealtimeEvents";
 import type { GatewaySocket, WsConnection } from "./wsConnection";
 import type { WsSessionValidator } from "./wsIdentity";
@@ -33,12 +38,20 @@ type SubscribeReconnect = typeof addSubscriberReconnectListener;
 const CONTAINER_AUTHORIZATION_TIMEOUT_MS = 10_000;
 const ORGANIZATION_AUTHORIZATION_TIMEOUT_MS = 10_000;
 const SESSION_READ_TIMEOUT_MS = 10_000;
+/**
+ * The membership revision read runs before authorization and only spares the
+ * client a request. Capped well under the authorization deadline, so the two
+ * together stay inside the 15 s a client waits for its acknowledgement.
+ */
+const MEMBERSHIPS_REVISION_TIMEOUT_MS = 2_000;
 
 interface RealtimeGatewayDeps {
   readonly authorizeContainerAccess?: AuthorizeContainerAccess;
   readonly containerAuthorizationTimeoutMs?: number;
   readonly authorizeOrganizationAccess?: AuthorizeOrganizationAccess;
   readonly organizationAuthorizationTimeoutMs?: number;
+  /** One user's membership list revision; defaults to the membership service. */
+  readonly readOrganizationMembershipsRevision?: ReadOrganizationMembershipsRevision;
   readonly revalidation?: RevalidationScheduleOptions;
   readonly router?: WsEventRouter;
   /** How long a session liveness check waits on the session store. */
@@ -186,11 +199,21 @@ function createInterestAuthorizers(
       ORGANIZATION_AUTHORIZATION_TIMEOUT_MS,
     shared.router,
   );
+  const containerAuthorizationTimeoutMs =
+    deps.containerAuthorizationTimeoutMs ?? CONTAINER_AUTHORIZATION_TIMEOUT_MS;
   const containerInterest = new ContainerInterestAuthorizer(
     deps.authorizeContainerAccess ?? authorizeContainerAccessWithWorkflow,
-    deps.containerAuthorizationTimeoutMs ?? CONTAINER_AUTHORIZATION_TIMEOUT_MS,
+    containerAuthorizationTimeoutMs,
     shared.router,
     shared.proofAge,
+    createDeclaredMembershipsRevisionReader(
+      deps.readOrganizationMembershipsRevision ??
+        readOrganizationMembershipsRevisionWithService,
+      Math.min(
+        containerAuthorizationTimeoutMs,
+        MEMBERSHIPS_REVISION_TIMEOUT_MS,
+      ),
+    ),
   );
   return { containerInterest, organizationInterest };
 }

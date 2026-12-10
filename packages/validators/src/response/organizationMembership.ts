@@ -22,9 +22,15 @@ export type OrganizationMembershipResponse = z.infer<
   typeof OrganizationMembershipResponseSchema
 >;
 
-/** Every organization whose roster lists the session user as active. */
+/**
+ * Every organization whose roster lists the session user as active.
+ * `revision` is an opaque token that is equal for two lists exactly when
+ * their rows are equal. The realtime acknowledgement reports the current one,
+ * so a client holding the same revision does not read the list again.
+ */
 export const OrganizationMembershipsResponseSchema = loosePlainObject({
   memberships: arraySchema(OrganizationMembershipResponseSchema),
+  revision: z.string().optional(),
 });
 
 export type OrganizationMembershipsResponse = z.infer<

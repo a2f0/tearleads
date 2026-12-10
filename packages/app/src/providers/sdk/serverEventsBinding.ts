@@ -31,6 +31,8 @@ export interface StartContainerInterestBindingOptions {
   readonly canRebind?: () => boolean;
   /** Called if an asynchronous rebind cannot open the replacement scope's store. */
   readonly onRebindUnavailable?: () => void;
+  /** The membership list revision to name on the full declaration, if held. */
+  readonly heldMembershipsRevision?: () => string | undefined;
 }
 
 const NOOP_DECLARATION: ContainerInterestDeclaration = {
@@ -99,6 +101,9 @@ export function startContainerInterestDeclaration(
     detachActive();
     const coordinator = getOrCreateDomainSyncCoordinator(scope);
     activeHandle = declareInterest(tearleads, ws, {
+      ...(options?.heldMembershipsRevision
+        ? { heldMembershipsRevision: options.heldMembershipsRevision }
+        : {}),
       onDeclared: () => {
         state = transitionContainerInterestBinding(state, {
           type: "declaration-sent",
@@ -246,14 +251,18 @@ function useRefreshGeneration(
 }
 
 // Applies the user's per-organization sync choices, including any made on
-// another device while this one was disconnected.
+// another device while this one was disconnected. `currentRevision` is the
+// revision an acknowledgement reported for the list as it is now: the SDK
+// applies the list it holds under that revision instead of reading it again.
+// A hint, or an acknowledgement without one, reads.
 function refreshOrganizationMemberships(
   tearleads: Tearleads,
   log: (message: string) => void,
+  currentRevision?: string | undefined,
 ): void {
   const domainScope = tearleads.runtime?.input().state.domainScope;
   void tearleads.organizations.memberships
-    .refresh()
+    .refresh(currentRevision === undefined ? undefined : { currentRevision })
     .then((memberships) => {
       if (memberships && domainScope) {
         recordScopeOrganizationMemberships(domainScope, memberships);
@@ -265,6 +274,7 @@ function refreshOrganizationMemberships(
 function markServerEventsConnected(
   tearleads: Tearleads,
   log: (message: string) => void,
+  organizationMembershipsRevision: string | undefined,
 ): void {
   const reconnecting = tearleads.events.connectionGeneration > 0;
   if (reconnecting) {
@@ -279,7 +289,14 @@ function markServerEventsConnected(
   // lists each document lane that moved and owes a read to each document
   // that moved in it.
   tearleads.events.setConnected(true);
-  refreshOrganizationMemberships(tearleads, log);
+  // Any connect may have missed a membership hint. The acknowledgement's
+  // revision was read after this socket began receiving the user's hints, so
+  // a change is in it or arrives as a hint after it.
+  refreshOrganizationMemberships(
+    tearleads,
+    log,
+    organizationMembershipsRevision,
+  );
   log("WebSocket: interest declaration acknowledged");
   log("WebSocket connected");
 }
@@ -293,11 +310,19 @@ function routeSocketMessage(
   onInitialAcknowledged?: () => void,
 ) {
   routeIncomingWsMessage(String(event.data), {
-    onContainerInterestAcknowledged: (declarationId, containerIds) => {
+    onContainerInterestAcknowledged: (
+      declarationId,
+      containerIds,
+      organizationMembershipsRevision,
+    ) => {
       if (!interestHandle?.acknowledge(declarationId, containerIds)) {
         return;
       }
-      markServerEventsConnected(tearleads, log);
+      markServerEventsConnected(
+        tearleads,
+        log,
+        organizationMembershipsRevision,
+      );
       onInitialAcknowledged?.();
     },
     onOrganizationInterestAcknowledged: (
@@ -410,6 +435,8 @@ export function useServerEventsBinding(
         interestHandle?.stop();
         interestHandle = startContainerInterestDeclaration(tearleads, ws, {
           canRebind: signInCurrent,
+          heldMembershipsRevision: () =>
+            tearleads.organizations.memberships.appliedRevision(),
           onRebindUnavailable: () => {
             attempts.end();
             ws.close();
