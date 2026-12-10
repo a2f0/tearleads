@@ -78,10 +78,7 @@
   <text x="550" y="222" class="mono">sim · fuzz · bench</text>
   <text x="550" y="238" class="klabel">TLA+/Bolero/Kani/perf</text>
 
-  <path d="M108 268 V294" class="edge" marker-end="url(#rust-arch-arrow)"/>
-  <path d="M276 268 V294" class="edge" marker-end="url(#rust-arch-arrow)"/>
-  <path d="M444 268 V294" class="edge" marker-end="url(#rust-arch-arrow)"/>
-  <path d="M612 268 V294" class="edge" marker-end="url(#rust-arch-arrow)"/>
+  <path d="M360 268 V294" class="edge" marker-end="url(#rust-arch-arrow)"/>
 
   <rect x="16" y="296" width="688" height="228" rx="4" class="band"/>
   <text x="28" y="318" class="colhead">3. Four delivery &amp; host topologies</text>
@@ -89,7 +86,7 @@
   <rect x="28" y="330" width="156" height="180" rx="4" class="box"/>
   <text x="38" y="352" class="name">tearleads-wasm</text>
   <text x="38" y="370" class="mono">wasm32-unknown</text>
-  <text x="38" y="388" class="meta">0 host imports</text>
+  <text x="38" y="388" class="meta">0 host imports (no engine)</text>
   <text x="38" y="404" class="meta">≤ 600 KB gzip</text>
   <text x="38" y="424" class="meta">6 tearleads_wasm_*</text>
   <text x="38" y="440" class="meta">exports (Protobuf)</text>

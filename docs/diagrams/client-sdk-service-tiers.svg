@@ -67,7 +67,7 @@
   <text x="416" y="80" class="meta">Tearleads.ts or a</text>
   <text x="416" y="97" class="meta">runtime factory, with</text>
   <text x="416" y="114" class="meta">production adapters</text>
-  <path d="M404 82 H392 V264 H378" class="edge" marker-end="url(#arrow)"/>
+  <path d="M404 82 H384 V264 H378" class="edge" marker-end="url(#arrow)"/>
 
   <rect x="404" y="146" width="180" height="98" rx="4" class="box"/>
   <text x="416" y="167" class="name">Scoped singleton</text>
@@ -75,7 +75,7 @@
   <text x="416" y="204" class="meta">One per database or</text>
   <text x="416" y="221" class="meta">domain scope, held in</text>
   <text x="416" y="238" class="meta">a private WeakMap</text>
-  <path d="M404 205 H384 V290 H378" class="edge" marker-end="url(#arrow)"/>
+  <path d="M404 205 H392 V290 H378" class="edge" marker-end="url(#arrow)"/>
 
   <rect x="404" y="264" width="180" height="84" rx="4" class="box"/>
   <text x="416" y="285" class="name">Tests</text>
