@@ -336,6 +336,16 @@ fn parse_blob_part_meta(plaintext: &[u8]) -> Result<ParsedBlobPartMeta, EngineBa
             "Backup blob part byte length does not match payload.".to_owned(),
         ));
     }
+    if (total_parts > 1 || byte_length > 0) && part_byte_length == 0 {
+        return Err(EngineBackupError::InvalidArchive(
+            "Backup blob part must be non-empty for non-empty or multi-part blobs.".to_owned(),
+        ));
+    }
+    if byte_length == 0 && total_parts != 1 {
+        return Err(EngineBackupError::InvalidArchive(
+            "Empty backup blob must have exactly one part.".to_owned(),
+        ));
+    }
     Ok(ParsedBlobPartMeta {
         storage_key: storage_key.to_owned(),
         byte_length,

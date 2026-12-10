@@ -8,12 +8,12 @@ use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, RngPort, SqlQuery, StoragePort};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 
-use crate::blobs::{BlobByteSource, BlobStorePort, SliceBlobSource};
+use crate::blobs::{BlobByteSource, BlobError, BlobStorePort, SliceBlobSource};
 use crate::sync::hex_lower;
 
 use super::codec::{
-    BackupBlobStreamEntry, BackupByteSink, VecBackupSink, create_backup_file_name,
-    encode_backup_to_sink,
+    BackupByteSink, BlobSourceRef, VecBackupSink, create_backup_file_name,
+    encode_backup_to_sink_with_blobs,
 };
 use super::database::{
     preflight_security_anchors, read_backup_database, restore_backup_database,
@@ -79,12 +79,14 @@ where
     let indexes = snapshot.indexes;
     let storage_keys = snapshot.storage_keys;
 
-    let mut opened_blobs: Vec<(String, Box<dyn BlobByteSource>)> = Vec::new();
+    // Probe presence and committed lengths first, dropping each source immediately
+    // so only one attachment byte source is ever open during streaming export.
+    let mut present_blobs: Vec<(String, u64)> = Vec::new();
     let mut missing_keys = Vec::new();
     if options.include_blobs {
         for key in storage_keys {
             match blob_store.open_byte_source(&key)? {
-                Some(source) => opened_blobs.push((key, source)),
+                Some(source) => present_blobs.push((key, source.byte_length())),
                 None => missing_keys.push(key),
             }
         }
@@ -92,26 +94,31 @@ where
         missing_keys = storage_keys;
     }
 
-    let entries: Vec<BackupBlobStreamEntry<'_>> = opened_blobs
+    let descriptors: Vec<(&str, u64)> = present_blobs
         .iter()
-        .map(|(key, src)| BackupBlobStreamEntry {
-            storage_key: key.as_str(),
-            source: &**src,
-        })
+        .map(|(key, len)| (key.as_str(), *len))
         .collect();
 
-    let (manifest, bytes_written) = encode_backup_to_sink(
+    let (manifest, bytes_written) = encode_backup_to_sink_with_blobs(
         crypto,
         rng,
         &tables,
         &indexes,
-        &entries,
+        &descriptors,
         &missing_keys,
         options.source.clone(),
         options.created_at,
         options.password,
         options.kdf_iterations,
         sink,
+        |_, key| {
+            let source = blob_store.open_byte_source(key)?.ok_or_else(|| {
+                EngineBackupError::Blob(BlobError::Io(format!(
+                    "Backup blob \"{key}\" disappeared while exporting."
+                )))
+            })?;
+            Ok(BlobSourceRef::Owned(source))
+        },
     )?;
     let file_name = create_backup_file_name(&manifest);
     Ok(ExportLocalBackupStreamResult {
@@ -159,6 +166,11 @@ enum BlobUndoEntry {
     },
 }
 
+// Overwritten blobs are staged under a unique `tearleads-restore-undo-<hash>`
+// key during restore so rollback streams in bounded chunks instead of buffering
+// gigabytes in RAM. Normal commit and rollback always delete every staged key;
+// an abrupt process kill (`SIGKILL`) mid-restore may leave unreferenced staged
+// blob(s) on disk (opaque HMAC-named disk stores cannot enumerate by prefix).
 fn allocate_undo_storage_key<B: BlobStorePort + ?Sized, C: BulkCryptoPort + ?Sized>(
     blob_store: &mut B,
     crypto: &C,

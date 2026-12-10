@@ -43,6 +43,12 @@ impl BackupByteSink for FileBackupSink {
     }
 }
 
+/// Removes the private `0600` temporary archive on normal error returns or
+/// stack unwind unless [`Self::disarm`] is called after atomic commit.
+///
+/// Note: abrupt termination (`SIGINT`/`SIGKILL`) skips `Drop` and may leave a
+/// private `*.tbu.tmp.<hex>` sibling in the output directory; unrelated `.tmp.`
+/// files in arbitrary user directories are intentionally not swept.
 pub(crate) struct TempArchiveGuard {
     path: Option<PathBuf>,
 }

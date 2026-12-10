@@ -3,16 +3,17 @@
 
 use std::path::{Path, PathBuf};
 
-use tearleads_client::backup::header::{BACKUP_HEADER_SIZE, parse_backup_file_header};
 use tearleads_engine::backup::codec::create_backup_file_name_from_parts;
-use tearleads_engine::backup::decoder::inspect_backup_manifest_from_source;
+use tearleads_engine::backup::decoder::{
+    inspect_backup_manifest_from_source, read_backup_file_header_from_source,
+};
 use tearleads_engine::backup::pipeline::{
     export_local_backup_to_sink, restore_local_backup_from_source,
 };
 use tearleads_engine::backup::{
-    BackupSourceMetadata, EngineBackupError, ExportLocalBackupOptions, RestoreLocalBackupOptions,
+    BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions,
 };
-use tearleads_engine::blobs::{BlobByteSource, PureRustBulkCrypto};
+use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_host::keychain::KeychainBackend;
 use zeroize::Zeroizing;
 
@@ -143,15 +144,7 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     }
 
     let archive_source = open_regular_archive_source(archive_path)?;
-    let header_len_u64 = u64::try_from(BACKUP_HEADER_SIZE).unwrap_or(56);
-    let header_bytes = if archive_source.byte_length() >= header_len_u64 {
-        archive_source
-            .read_range(0, BACKUP_HEADER_SIZE)
-            .map_err(EngineBackupError::from)?
-    } else {
-        Vec::new()
-    };
-    let header = parse_backup_file_header(&header_bytes).map_err(EngineBackupError::from)?;
+    let header = read_backup_file_header_from_source(&archive_source)?;
     let password: Option<Zeroizing<String>> = if header.encrypted {
         Some(io.read_secret("Restore password: ")?)
     } else {

@@ -300,3 +300,39 @@ fn cli_streaming_multi_chunk_backup_dir_output_inspect_and_restore_roundtrip()
     assert_eq!(cat_io.stdout, big_payload);
     Ok(())
 }
+
+#[test]
+fn cli_backup_refuses_existing_file_without_force_before_acquiring_lock() -> Result<(), CliError> {
+    let id = make_identity(0x9B)?;
+    let tmp = TempDirGuard::new("cli-bk-prelock")?;
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&data_dir)?;
+    let mut env = make_saved_env(data_dir.clone(), &id)?;
+
+    let existing = tmp.path().join("existing.tbu");
+    fs::write(&existing, b"already-here")?;
+    let existing_s = existing.to_string_lossy().into_owned();
+
+    // Hold the exclusive StoreLock open; backup without --force must reject the
+    // existing destination BEFORE trying to acquire StoreLock (not StoreBusy).
+    let mut held = NativeAccountStore::open_persistent(
+        &data_dir,
+        TargetName::Production,
+        &id.fingerprint,
+        &id.secret_key,
+        1_700_000_000_000,
+    )?;
+    let mut io = MockIo::new();
+    let err = run_cli(
+        &argv(&["backup", &existing_s, "--no-password"]),
+        &mut env,
+        &mut io,
+    )
+    .err();
+    held.close_now();
+    assert!(
+        matches!(err, Some(CliError::Runtime(ref msg)) if msg.contains("already exists; pass --force to overwrite")),
+        "expected pre-lock overwrite refusal, got {err:?}"
+    );
+    Ok(())
+}

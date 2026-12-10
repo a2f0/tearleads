@@ -6,6 +6,7 @@
 mod anchors_reconcile;
 /// Streaming chunked `.tbu` v19 binary archive encoder.
 pub mod codec;
+mod codec_chunks;
 /// SQLite snapshot reader, all-7 security-anchor merge, schema migration,
 /// restored document reconciliation, and FTS5 rebuild helpers.
 pub mod database;
@@ -207,6 +208,36 @@ impl fmt::Debug for BackupBlobStreamEntry<'_> {
             .field("byte_length", &self.source.byte_length())
             .finish()
     }
+}
+
+/// Formats the canonical `.tbu` backup filename from `created_at` and optional
+/// `signing_fingerprint` (matching `createBackupFileName`).
+#[must_use]
+pub fn create_backup_file_name_from_parts(
+    created_at: &str,
+    signing_fingerprint: Option<&str>,
+) -> String {
+    let timestamp = created_at
+        .replace([':', '.'], "")
+        .replace('T', "-")
+        .replace('Z', "");
+    let fp_prefix = match signing_fingerprint {
+        Some(fp) if !fp.is_empty() => {
+            let short: String = fp.chars().take(12).collect();
+            format!("{short}-")
+        }
+        _ => String::new(),
+    };
+    format!("tearleads-local-backup-{fp_prefix}{timestamp}{BACKUP_FILE_EXTENSION}")
+}
+
+/// Formats the canonical `.tbu` backup filename matching `createBackupFileName`.
+#[must_use]
+pub fn create_backup_file_name(manifest: &BackupManifest) -> String {
+    create_backup_file_name_from_parts(
+        &manifest.created_at,
+        manifest.source.signing_fingerprint.as_deref(),
+    )
 }
 
 /// One attachment blob stored inside a `.tbu` archive.

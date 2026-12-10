@@ -178,10 +178,9 @@ Values follow the
   contiguous `Uint8Array` to `FileSaver`
   ([`fileSaver.ts`](../packages/client-sdk/src/client/host/fileSaver.ts)) and
   hold SQLite table rows in memory during schema/anchor validation. Separately,
-  `tearleads-engine-wasm` and the standalone Rust `tearleads-cli` enforce a
-  256 MiB in-memory archive cap ([hard limits](./limits-hard.md#local-backups)),
-  with base64 command transport expanding peak browser engine-worker memory to
-  roughly 5x the archive size.
+  `tearleads-engine-wasm` enforces a 256 MiB in-memory archive cap
+  ([hard limits](./limits-hard.md#local-backups)), with base64 command transport
+  expanding peak browser engine-worker memory to roughly 5x the archive size.
 - **WebView process termination.** Nothing handles the operating system ending
   a WebView's content process under memory pressure.
 - **Durable Object singletons.** One `KeyValueStore` and one `RealtimeHub` serve

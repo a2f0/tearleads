@@ -153,9 +153,19 @@ fn copy_intersection(
     }
 }
 
+struct SealedChunkCache {
+    highest_sealed: Option<u32>,
+    cached: Option<(u32, Arc<Vec<u8>>)>,
+}
+
 /// Streaming v2 AES-256-GCM encrypting [`BlobByteSource`] that reads and seals
-/// at most one 5 MiB plaintext chunk at a time (caching the most recent sealed
-/// chunk so sequential writers crossing chunk boundaries never re-encrypt it).
+/// at most one 5 MiB plaintext chunk at a time.
+///
+/// Sequential-only contract: caches the most recently sealed chunk so
+/// sequential writers crossing chunk boundaries do not re-encrypt it, and
+/// fails closed if a caller seeks backward to an already-evicted chunk (which
+/// would otherwise risk AES-256-GCM nonce reuse if the underlying source
+/// changed).
 pub struct EncryptedBlobByteSource<'a, S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized> {
     plaintext_source: &'a S,
     crypto: &'a C,
@@ -167,7 +177,7 @@ pub struct EncryptedBlobByteSource<'a, S: BlobByteSource + ?Sized, C: BulkCrypto
     header_bytes: Vec<u8>,
     prefix_bytes: Vec<u8>,
     encrypted_byte_length: u64,
-    cached_chunk: Mutex<Option<(u32, Arc<Vec<u8>>)>>,
+    sealed_state: Mutex<SealedChunkCache>,
 }
 
 impl<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized> fmt::Debug
@@ -245,20 +255,28 @@ pub fn encrypt_blob_from_source<'a, S: BlobByteSource + ?Sized, C: BulkCryptoPor
         header_bytes,
         prefix_bytes,
         encrypted_byte_length,
-        cached_chunk: Mutex::new(None),
+        sealed_state: Mutex::new(SealedChunkCache {
+            highest_sealed: None,
+            cached: None,
+        }),
     })
 }
 
 impl<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized> EncryptedBlobByteSource<'_, S, C> {
     fn read_encrypted_chunk(&self, chunk_index: u32) -> Result<Arc<Vec<u8>>, BlobError> {
         {
-            let guard = self.cached_chunk.lock().map_err(|_| {
+            let guard = self.sealed_state.lock().map_err(|_| {
                 BlobError::Io("Encrypted blob chunk cache lock poisoned.".to_owned())
             })?;
-            if let Some((cached_idx, ref cached_bytes)) = *guard
+            if let Some((cached_idx, ref cached_bytes)) = guard.cached
                 && cached_idx == chunk_index
             {
                 return Ok(Arc::clone(cached_bytes));
+            }
+            if guard.highest_sealed.is_some_and(|max| chunk_index <= max) {
+                return Err(BlobError::InvalidInput(
+                    "EncryptedBlobByteSource cannot re-seal an already-evicted chunk.".to_owned(),
+                ));
             }
         }
 
@@ -287,10 +305,15 @@ impl<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized> EncryptedBlobByteSo
             &plaintext,
         )?);
         let mut guard = self
-            .cached_chunk
+            .sealed_state
             .lock()
             .map_err(|_| BlobError::Io("Encrypted blob chunk cache lock poisoned.".to_owned()))?;
-        *guard = Some((chunk_index, Arc::clone(&sealed)));
+        guard.highest_sealed = Some(
+            guard
+                .highest_sealed
+                .map_or(chunk_index, |prev| prev.max(chunk_index)),
+        );
+        guard.cached = Some((chunk_index, Arc::clone(&sealed)));
         Ok(sealed)
     }
 }
@@ -344,12 +367,10 @@ impl<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized> BlobByteSource
     }
 }
 
-type SharedPlaintext = Arc<Zeroizing<Vec<u8>>>;
-type CachedPlaintextChunk = Mutex<Option<(u32, SharedPlaintext)>>;
-
 /// Streaming v2 AES-256-GCM decrypting [`BlobByteSource`] that lazily
 /// authenticates and decrypts only the 5 MiB chunk(s) overlapping each read,
-/// zeroizing both its 32-byte key and cached plaintext chunk on drop.
+/// immediately zeroizing temporary plaintext buffers after each read and
+/// zeroizing its 32-byte key on drop.
 pub struct DecryptedBlobByteSource<C: BulkCryptoPort> {
     encrypted_source: Box<dyn BlobByteSource>,
     parsed: ParsedEncryptedBlobEnvelope,
@@ -357,7 +378,6 @@ pub struct DecryptedBlobByteSource<C: BulkCryptoPort> {
     key: Zeroizing<[u8; 32]>,
     namespace: String,
     storage_key: String,
-    cached_chunk: CachedPlaintextChunk,
 }
 
 impl<C: BulkCryptoPort> fmt::Debug for DecryptedBlobByteSource<C> {
@@ -392,22 +412,11 @@ impl<C: BulkCryptoPort> DecryptedBlobByteSource<C> {
             key,
             namespace,
             storage_key,
-            cached_chunk: Mutex::new(None),
         }
     }
 
-    fn read_decrypted_chunk(&self, chunk_index: u32) -> Result<Arc<Zeroizing<Vec<u8>>>, BlobError> {
-        {
-            let guard = self.cached_chunk.lock().map_err(|_| {
-                BlobError::Io("Decrypted blob chunk cache lock poisoned.".to_owned())
-            })?;
-            if let Some((cached_idx, ref cached_plain)) = *guard
-                && cached_idx == chunk_index
-            {
-                return Ok(Arc::clone(cached_plain));
-            }
-        }
-        let plain = Arc::new(Zeroizing::new(decrypt_one_chunk(
+    fn read_decrypted_chunk(&self, chunk_index: u32) -> Result<Zeroizing<Vec<u8>>, BlobError> {
+        decrypt_one_chunk(
             &*self.encrypted_source,
             &self.parsed,
             &self.crypto,
@@ -415,13 +424,8 @@ impl<C: BulkCryptoPort> DecryptedBlobByteSource<C> {
             &self.namespace,
             &self.storage_key,
             chunk_index,
-        )?));
-        let mut guard = self
-            .cached_chunk
-            .lock()
-            .map_err(|_| BlobError::Io("Decrypted blob chunk cache lock poisoned.".to_owned()))?;
-        *guard = Some((chunk_index, Arc::clone(&plain)));
-        Ok(plain)
+        )
+        .map(Zeroizing::new)
     }
 }
 

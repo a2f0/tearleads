@@ -27,11 +27,17 @@ use super::{
     EngineBackupError,
 };
 
-fn read_file_header_from_source<S: BlobByteSource + ?Sized>(
+const BACKUP_HEADER_SIZE_U64: u64 = BACKUP_HEADER_SIZE as u64;
+
+/// Reads and validates the 56-byte `.tbu` v19 binary file header from `source`
+/// without reading any following chunks.
+///
+/// # Errors
+/// Returns [`EngineBackupError`] if the header is missing, truncated, or invalid.
+pub fn read_backup_file_header_from_source<S: BlobByteSource + ?Sized>(
     source: &S,
 ) -> Result<ParsedBackupFileHeader, EngineBackupError> {
-    let header_len_u64 = u64::try_from(BACKUP_HEADER_SIZE).unwrap_or(56);
-    if source.byte_length() < header_len_u64 {
+    if source.byte_length() < BACKUP_HEADER_SIZE_U64 {
         return Ok(parse_backup_file_header(&[])?);
     }
     let header_bytes = source.read_range(0, BACKUP_HEADER_SIZE)?;
@@ -68,9 +74,9 @@ pub fn inspect_backup_manifest_from_source<
     source: &S,
     password: Option<&str>,
 ) -> Result<(ParsedBackupFileHeader, BackupManifest), EngineBackupError> {
-    let header = read_file_header_from_source(source)?;
+    let header = read_backup_file_header_from_source(source)?;
     let key = resolve_decode_key(&header, password)?;
-    let mut offset = u64::try_from(BACKUP_HEADER_SIZE).unwrap_or(56);
+    let mut offset = BACKUP_HEADER_SIZE_U64;
     let (chunk_hdr, _, plaintext) =
         read_chunk_from_source(crypto, source, &header, key.as_deref(), &mut offset, 0)?;
     if chunk_hdr.chunk_type != BACKUP_CHUNK_MANIFEST {
@@ -114,9 +120,9 @@ pub fn decode_backup_archive_from_source<
     source: &'a S,
     password: Option<&str>,
 ) -> Result<DecodedBackupStreamArchive<'a, C, S>, EngineBackupError> {
-    let header = read_file_header_from_source(source)?;
+    let header = read_backup_file_header_from_source(source)?;
     let key = resolve_decode_key(&header, password)?;
-    let mut offset = u64::try_from(BACKUP_HEADER_SIZE).unwrap_or(56);
+    let mut offset = BACKUP_HEADER_SIZE_U64;
 
     let (h0, _, p0) =
         read_chunk_from_source(crypto, source, &header, key.as_deref(), &mut offset, 0)?;
