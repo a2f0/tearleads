@@ -2,9 +2,10 @@
 
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::org_read_model::{
-    ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgContainerGrantRow, OrgDirectoryUserRow,
-    OrgGroupMemberRow, OrgGroupRow, OrgPresentationProjection, OrgReadModelMode,
-    OrgReadModelStateRow, ReplacedGroupMembership, apply_org_read_model_response,
+    ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgContainerGrantRow,
+    OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole,
+    OrgGroupMemberRow, OrgGroupRow, OrgGroupVerifiedState, OrgPresentationProjection,
+    OrgReadModelMode, OrgReadModelStateRow, ReplacedGroupMembership, apply_org_read_model_response,
     clear_org_presentation_denial, has_org_presentation_denial, load_applied_org_read_model_cursor,
     load_org_container_grants, load_org_directory_users, load_org_group_members, load_org_groups,
     load_org_profile_document_ids, load_org_read_model_state, purge_org_access_projection,
@@ -20,7 +21,7 @@ fn open_db() -> NativeSqliteConnection {
     conn
 }
 
-fn dir_user(org_id: &str, user_id: &str, status: &str) -> OrgDirectoryUserRow {
+fn dir_user(org_id: &str, user_id: &str, status: OrgDirectoryUserStatus) -> OrgDirectoryUserRow {
     OrgDirectoryUserRow {
         organization_id: org_id.to_owned(),
         user_id: user_id.to_owned(),
@@ -29,7 +30,7 @@ fn dir_user(org_id: &str, user_id: &str, status: &str) -> OrgDirectoryUserRow {
         encapsulation_key_fingerprint: format!("enc-{user_id}"),
         is_personal_organization_owner: false,
         created_at: "2026-04-01T00:00:00Z".to_owned(),
-        status: status.to_owned(),
+        status,
         profile_document_id: None,
         joined_at: "2026-04-01T00:00:00Z".to_owned(),
         updated_at: "2026-04-01T00:00:00Z".to_owned(),
@@ -44,7 +45,7 @@ fn group_member(
     org_id: &str,
     group_id: &str,
     user_id: &str,
-    role: &str,
+    role: OrgGroupMemberRole,
     sh: &str,
 ) -> OrgGroupMemberRow {
     OrgGroupMemberRow {
@@ -53,8 +54,45 @@ fn group_member(
         user_id: user_id.to_owned(),
         sort_order: 0,
         state_hash: sh.to_owned(),
-        role: role.to_owned(),
+        role,
     }
+}
+
+fn sample_groups(org_id: &str) -> Vec<OrgGroupRow> {
+    vec![
+        OrgGroupRow {
+            organization_id: org_id.to_owned(),
+            group_id: "grp-members".to_owned(),
+            sort_order: 0,
+            name: "Members".to_owned(),
+            created_at: "2026-04-01T00:00:00Z".to_owned(),
+            is_builtin: true,
+            verified_state: Some(OrgGroupVerifiedState {
+                state_hash: "sh-mem-1".to_owned(),
+                state_version: 1,
+                key_epoch: 1,
+                key_fingerprint: "fp-m1".to_owned(),
+                member_count: 2,
+            }),
+            members_state_hash: None,
+        },
+        OrgGroupRow {
+            organization_id: org_id.to_owned(),
+            group_id: "grp-eng".to_owned(),
+            sort_order: 1,
+            name: "Engineering".to_owned(),
+            created_at: "2026-04-01T00:00:00Z".to_owned(),
+            is_builtin: false,
+            verified_state: Some(OrgGroupVerifiedState {
+                state_hash: "sh-eng-1".to_owned(),
+                state_version: 1,
+                key_epoch: 1,
+                key_fingerprint: "fp-e1".to_owned(),
+                member_count: 1,
+            }),
+            members_state_hash: None,
+        },
+    ]
 }
 
 fn sample_read_model_snapshot(org_id: &str) -> ApplyOrgReadModelInput {
@@ -79,53 +117,40 @@ fn sample_read_model_snapshot(org_id: &str) -> ApplyOrgReadModelInput {
         mode: OrgReadModelMode::Snapshot,
         state: state_v1,
         directory_users: Some(vec![
-            dir_user(org_id, "alice", "active"),
-            dir_user(org_id, "bob", "active"),
+            dir_user(org_id, "alice", OrgDirectoryUserStatus::Active),
+            dir_user(org_id, "bob", OrgDirectoryUserStatus::Active),
         ]),
-        groups: Some(vec![
-            OrgGroupRow {
-                organization_id: org_id.to_owned(),
-                group_id: "grp-members".to_owned(),
-                sort_order: 0,
-                name: "Members".to_owned(),
-                created_at: "2026-04-01T00:00:00Z".to_owned(),
-                is_builtin: true,
-                state_hash: Some("sh-mem-1".to_owned()),
-                state_version: Some(1),
-                key_epoch: Some(1),
-                key_fingerprint: Some("fp-m1".to_owned()),
-                member_count: Some(2),
-                members_state_hash: None,
-            },
-            OrgGroupRow {
-                organization_id: org_id.to_owned(),
-                group_id: "grp-eng".to_owned(),
-                sort_order: 1,
-                name: "Engineering".to_owned(),
-                created_at: "2026-04-01T00:00:00Z".to_owned(),
-                is_builtin: false,
-                state_hash: Some("sh-eng-1".to_owned()),
-                state_version: Some(1),
-                key_epoch: Some(1),
-                key_fingerprint: Some("fp-e1".to_owned()),
-                member_count: Some(1),
-                members_state_hash: None,
-            },
-        ]),
+        groups: Some(sample_groups(org_id)),
         replaced_memberships: vec![
             ReplacedGroupMembership {
                 group_id: "grp-members".to_owned(),
                 state_hash: "sh-mem-1".to_owned(),
                 members: vec![
-                    group_member(org_id, "grp-members", "alice", "admin", "sh-mem-1"),
-                    group_member(org_id, "grp-members", "bob", "member", "sh-mem-1"),
+                    group_member(
+                        org_id,
+                        "grp-members",
+                        "alice",
+                        OrgGroupMemberRole::Admin,
+                        "sh-mem-1",
+                    ),
+                    group_member(
+                        org_id,
+                        "grp-members",
+                        "bob",
+                        OrgGroupMemberRole::Member,
+                        "sh-mem-1",
+                    ),
                 ],
             },
             ReplacedGroupMembership {
                 group_id: "grp-eng".to_owned(),
                 state_hash: "sh-eng-1".to_owned(),
                 members: vec![group_member(
-                    org_id, "grp-eng", "alice", "admin", "sh-eng-1",
+                    org_id,
+                    "grp-eng",
+                    "alice",
+                    OrgGroupMemberRole::Admin,
+                    "sh-eng-1",
                 )],
             },
         ],
@@ -133,8 +158,10 @@ fn sample_read_model_snapshot(org_id: &str) -> ApplyOrgReadModelInput {
         grants: Some(vec![OrgContainerGrantRow {
             organization_id: org_id.to_owned(),
             container_id: "ctr-1".to_owned(),
-            subject_type: "user".to_owned(),
-            subject_id: "alice".to_owned(),
+            subject: OrgContainerGrantSubject::User {
+                id: "alice".to_owned(),
+                signing_key_fingerprint: Some("sig-alice".to_owned()),
+            },
             sort_order: 0,
             access_level: "admin".to_owned(),
             created_at: "2026-04-01T00:00:00Z".to_owned(),
@@ -145,9 +172,6 @@ fn sample_read_model_snapshot(org_id: &str) -> ApplyOrgReadModelInput {
             metadata_document_id: None,
             parent_id: None,
             updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            user_id: Some("alice".to_owned()),
-            signing_key_fingerprint: Some("sig-alice".to_owned()),
-            group_id: None,
         }]),
     }
 }
@@ -313,7 +337,11 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
 
     // Delta removing bob prunes bob from requesters; purging alice then cascades shared state.
     bad_delta.replaced_memberships = Vec::new();
-    bad_delta.directory_users = Some(vec![dir_user(org_id, "alice", "active")]);
+    bad_delta.directory_users = Some(vec![dir_user(
+        org_id,
+        "alice",
+        OrgDirectoryUserStatus::Active,
+    )]);
     assert_eq!(
         apply_org_read_model_response(&mut db, &bad_delta).unwrap(),
         ApplyOrgReadModelOutcome::Applied
@@ -340,4 +368,18 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
     purge_org_access_projection(&mut db, org_id, "alice").unwrap();
     assert_eq!(load_org_read_model_state(&mut db, org_id).unwrap(), None);
     assert_eq!(load_org_groups(&mut db, org_id).unwrap(), Vec::new());
+}
+
+#[test]
+fn out_of_catalog_member_group_rejects_stale_state_hash() {
+    let mut db = open_db();
+    let org_id = "org-ooc";
+    let mut snap = sample_read_model_snapshot(org_id);
+    // Omit `grp-members` from `groups` catalog while supplying stale member-group rows.
+    snap.groups = Some(vec![snap.groups.as_ref().unwrap()[1].clone()]);
+    snap.replaced_memberships[0].state_hash = "sh-mem-STALE".to_owned();
+    assert!(matches!(
+        apply_org_read_model_response(&mut db, &snap),
+        Err(RepoError::CorruptRow { .. })
+    ));
 }

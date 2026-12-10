@@ -13,6 +13,7 @@ pub use super::dormant_metadata::{
     list_dormant_organization_ids, request_dormant_metadata_sweeps_for_user,
     retain_dormant_container_metadata,
 };
+use super::intents::LocalIntentLane;
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_bool, req_i64, req_text,
     run_in_savepoint,
@@ -49,6 +50,23 @@ pub struct ContainerDocumentTombstoneHold {
     pub updated_at: String,
 }
 
+/// Attempt mode for [`TombstoneHoldInput`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TombstoneHoldMode {
+    /// Deferred listing hold: inserts `attempts = 0` and only refreshes
+    /// `tombstoned_at` on conflict.
+    Deferred {
+        /// Whether the listing already refuted hiding (`hidden = 0`).
+        refuted: bool,
+    },
+    /// Verification attempt: inserts `attempts = 1` and advances `attempts`,
+    /// `updated_at`, and `MIN(hidden, excluded.hidden)` on conflict.
+    Attempted {
+        /// Whether verification refuted hiding (`hidden = 0`).
+        refuted: bool,
+    },
+}
+
 /// Input entry for [`hold_container_document_tombstones`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TombstoneHoldInput {
@@ -58,10 +76,8 @@ pub struct TombstoneHoldInput {
     pub container_id: String,
     /// Server tombstone timestamp.
     pub tombstoned_at: String,
-    /// When `true`, inserts `attempts = 0` and only updates `tombstoned_at` on conflict.
-    pub deferred: bool,
-    /// When `true` (and not `deferred`), inserts `hidden = 0` (visible refuted retry).
-    pub refuted: bool,
+    /// Deferred vs attempted hold mode and refuted visibility state.
+    pub mode: TombstoneHoldMode,
 }
 
 fn parse_hold_row(row: &SqlRow) -> Result<ContainerDocumentTombstoneHold, RepoError> {
@@ -103,7 +119,9 @@ pub fn hold_container_document_tombstones<S: StoragePort + ?Sized>(
         for chunk in doc_ids.chunks(SQLITE_IN_BATCH_SIZE) {
             let placeholders = in_placeholders(2, chunk.len());
             let mut bindings = Vec::with_capacity(1 + chunk.len());
-            bindings.push(SqlValue::Text("document.placement".to_owned()));
+            bindings.push(SqlValue::Text(
+                LocalIntentLane::DocumentPlacement.as_str().to_owned(),
+            ));
             for id in chunk {
                 bindings.push(SqlValue::Text((*id).to_owned()));
             }
@@ -125,41 +143,46 @@ pub fn hold_container_document_tombstones<S: StoragePort + ?Sized>(
             if protected.contains(&entry.document_id) {
                 continue;
             }
-            if entry.deferred {
-                let _ = exec_sql(
-                    tx,
-                    r#"INSERT INTO "container_document_tombstone_holds"
-                         (document_id, container_id, tombstoned_at, attempts, hidden, updated_at)
-                       VALUES (?1, ?2, ?3, 0, 1, ?4)
-                       ON CONFLICT (document_id, container_id) DO UPDATE SET
-                         tombstoned_at = excluded.tombstoned_at"#,
-                    vec![
-                        SqlValue::Text(entry.document_id.clone()),
-                        SqlValue::Text(entry.container_id.clone()),
-                        SqlValue::Text(entry.tombstoned_at.clone()),
-                        SqlValue::Text(now_iso.to_owned()),
-                    ],
-                )?;
-            } else {
-                let hidden_int = i64::from(!entry.refuted);
-                let _ = exec_sql(
-                    tx,
-                    r#"INSERT INTO "container_document_tombstone_holds"
-                         (document_id, container_id, tombstoned_at, attempts, hidden, updated_at)
-                       VALUES (?1, ?2, ?3, 1, ?4, ?5)
-                       ON CONFLICT (document_id, container_id) DO UPDATE SET
-                         tombstoned_at = excluded.tombstoned_at,
-                         updated_at = excluded.updated_at,
-                         hidden = MIN(container_document_tombstone_holds.hidden, excluded.hidden),
-                         attempts = container_document_tombstone_holds.attempts + 1"#,
-                    vec![
-                        SqlValue::Text(entry.document_id.clone()),
-                        SqlValue::Text(entry.container_id.clone()),
-                        SqlValue::Text(entry.tombstoned_at.clone()),
-                        SqlValue::Integer(hidden_int),
-                        SqlValue::Text(now_iso.to_owned()),
-                    ],
-                )?;
+            match entry.mode {
+                TombstoneHoldMode::Deferred { refuted } => {
+                    let hidden_int = i64::from(!refuted);
+                    let _ = exec_sql(
+                        tx,
+                        r#"INSERT INTO "container_document_tombstone_holds"
+                             (document_id, container_id, tombstoned_at, attempts, hidden, updated_at)
+                           VALUES (?1, ?2, ?3, 0, ?4, ?5)
+                           ON CONFLICT (document_id, container_id) DO UPDATE SET
+                             tombstoned_at = excluded.tombstoned_at"#,
+                        vec![
+                            SqlValue::Text(entry.document_id.clone()),
+                            SqlValue::Text(entry.container_id.clone()),
+                            SqlValue::Text(entry.tombstoned_at.clone()),
+                            SqlValue::Integer(hidden_int),
+                            SqlValue::Text(now_iso.to_owned()),
+                        ],
+                    )?;
+                }
+                TombstoneHoldMode::Attempted { refuted } => {
+                    let hidden_int = i64::from(!refuted);
+                    let _ = exec_sql(
+                        tx,
+                        r#"INSERT INTO "container_document_tombstone_holds"
+                             (document_id, container_id, tombstoned_at, attempts, hidden, updated_at)
+                           VALUES (?1, ?2, ?3, 1, ?4, ?5)
+                           ON CONFLICT (document_id, container_id) DO UPDATE SET
+                             tombstoned_at = excluded.tombstoned_at,
+                             updated_at = excluded.updated_at,
+                             hidden = MIN(container_document_tombstone_holds.hidden, excluded.hidden),
+                             attempts = container_document_tombstone_holds.attempts + 1"#,
+                        vec![
+                            SqlValue::Text(entry.document_id.clone()),
+                            SqlValue::Text(entry.container_id.clone()),
+                            SqlValue::Text(entry.tombstoned_at.clone()),
+                            SqlValue::Integer(hidden_int),
+                            SqlValue::Text(now_iso.to_owned()),
+                        ],
+                    )?;
+                }
             }
             written += 1;
         }

@@ -36,12 +36,6 @@ fn validate_memberships(
         }
         let mut seen_users = BTreeSet::new();
         for m in &entry.members {
-            if !matches!(m.role.as_str(), "member" | "admin") {
-                return Err(RepoError::InvalidInput(format!(
-                    "invalid group member role {}",
-                    m.role
-                )));
-            }
             if !seen_users.insert(m.user_id.as_str()) {
                 return Err(RepoError::InvalidInput(format!(
                     "duplicate user_id {} in group {}",
@@ -177,7 +171,7 @@ fn apply_memberships_lane<S: StoragePort + ?Sized>(
                     SqlValue::Text(m.user_id.clone()),
                     SqlValue::Integer(sort_order),
                     SqlValue::Text(entry.state_hash.clone()),
-                    SqlValue::Text(m.role.clone()),
+                    SqlValue::Text(m.role.as_str().to_owned()),
                 ],
             )?;
         }
@@ -220,11 +214,25 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
             });
         }
     }
+    if let Some(buckets) = member_counts.get(&state.member_group_id)
+        && buckets
+            .iter()
+            .any(|(sh, _)| sh != &state.member_group_state_hash)
+    {
+        return Err(RepoError::CorruptRow {
+            table,
+            column: "state_hash",
+            detail: format!(
+                "member group {} has member row bound to stale state_hash",
+                state.member_group_id
+            ),
+        });
+    }
     for g in &groups {
         let expected_head = if g.group_id == state.member_group_id {
             Some(state.member_group_state_hash.as_str())
         } else {
-            g.state_hash.as_deref()
+            g.verified_state.as_ref().map(|v| v.state_hash.as_str())
         };
         if let Some(expected_sh) = expected_head {
             if g.group_id != state.member_group_id
@@ -250,7 +258,7 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
                     ),
                 });
             }
-            if let Some(expected_count) = g.member_count
+            if let Some(expected_count) = g.verified_state.as_ref().map(|v| v.member_count)
                 && total != expected_count
             {
                 return Err(RepoError::CorruptRow {

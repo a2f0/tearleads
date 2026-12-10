@@ -154,7 +154,8 @@ fn dedupe_and_collapse_bundles(
     let mut winning_kek_per_container: BTreeMap<&str, (i64, usize, &str)> = BTreeMap::new();
     for (idx, bundle) in bundles.iter().enumerate() {
         if bundle.object_kind == KEK_LEVEL_OBJECT_KIND {
-            // Keep highest epoch; on equal epoch keep the last one seen (matches TS).
+            // One KEK level per container: keep highest epoch, last seen on a tie
+            // (matches TS `verifiedManifestBundleRows`, enforced at the write boundary).
             let candidate = (bundle.epoch, idx, bundle.manifest_hash.as_str());
             winning_kek_per_container
                 .entry(bundle.object_id.as_str())

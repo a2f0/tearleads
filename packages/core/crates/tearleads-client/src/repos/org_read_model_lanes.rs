@@ -7,7 +7,8 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::org_read_model::{load_org_directory_users, load_org_groups};
 use super::org_read_model_types::{
-    OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupRow, OrgReadModelMode,
+    OrgContainerGrantRow, OrgContainerGrantSubject, OrgDirectoryUserRow, OrgGroupRow,
+    OrgReadModelMode,
 };
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64_bind, opt_text_bind,
@@ -16,12 +17,6 @@ use super::{
 fn validate_directory_users(users: &[OrgDirectoryUserRow]) -> Result<(), RepoError> {
     let mut seen = BTreeSet::new();
     for u in users {
-        if !matches!(u.status.as_str(), "active" | "disabled") {
-            return Err(RepoError::InvalidInput(format!(
-                "invalid directory user status {}",
-                u.status
-            )));
-        }
         if !seen.insert(u.user_id.as_str()) {
             return Err(RepoError::InvalidInput(format!(
                 "duplicate directory user_id {}",
@@ -41,19 +36,15 @@ fn validate_groups(groups: &[OrgGroupRow]) -> Result<(), RepoError> {
                 g.group_id
             )));
         }
-        let all_none = g.state_hash.is_none()
-            && g.state_version.is_none()
-            && g.key_epoch.is_none()
-            && g.key_fingerprint.is_none()
-            && g.member_count.is_none();
-        let all_valid = g.state_hash.as_ref().is_some_and(|s| !s.is_empty())
-            && g.state_version.is_some_and(|v| v > 0)
-            && g.key_epoch.is_some_and(|e| e > 0)
-            && g.key_fingerprint.as_ref().is_some_and(|f| !f.is_empty())
-            && g.member_count.is_some_and(|c| c >= 0);
-        if !all_none && !all_valid {
+        if let Some(ref vs) = g.verified_state
+            && (vs.state_hash.is_empty()
+                || vs.state_version <= 0
+                || vs.key_epoch <= 0
+                || vs.key_fingerprint.is_empty()
+                || vs.member_count < 0)
+        {
             return Err(RepoError::InvalidInput(format!(
-                "invalid stateful/stateless group columns for {}",
+                "invalid verified group state for {}",
                 g.group_id
             )));
         }
@@ -64,39 +55,18 @@ fn validate_groups(groups: &[OrgGroupRow]) -> Result<(), RepoError> {
 fn validate_grants(grants: &[OrgContainerGrantRow]) -> Result<(), RepoError> {
     let mut seen = BTreeSet::new();
     for g in grants {
-        if !seen.insert((
-            g.container_id.as_str(),
-            g.subject_type.as_str(),
-            g.subject_id.as_str(),
-        )) {
+        let subject_type = g.subject.subject_type();
+        let subject_id = g.subject.subject_id();
+        if subject_id.is_empty() {
+            return Err(RepoError::InvalidInput(
+                "container grant subject_id must be non-empty".to_owned(),
+            ));
+        }
+        if !seen.insert((g.container_id.as_str(), subject_type, subject_id)) {
             return Err(RepoError::InvalidInput(format!(
                 "duplicate container grant ({}, {}, {})",
-                g.container_id, g.subject_type, g.subject_id
+                g.container_id, subject_type, subject_id
             )));
-        }
-        match g.subject_type.as_str() {
-            "user" => {
-                if g.user_id.as_deref() != Some(g.subject_id.as_str()) || g.group_id.is_some() {
-                    return Err(RepoError::InvalidInput(
-                        "user container grant subject binding mismatch".to_owned(),
-                    ));
-                }
-            }
-            "group" => {
-                if g.group_id.as_deref() != Some(g.subject_id.as_str())
-                    || g.user_id.is_some()
-                    || g.signing_key_fingerprint.is_some()
-                {
-                    return Err(RepoError::InvalidInput(
-                        "group container grant subject binding mismatch".to_owned(),
-                    ));
-                }
-            }
-            other => {
-                return Err(RepoError::InvalidInput(format!(
-                    "unsupported grant subject_type {other}"
-                )));
-            }
         }
     }
     Ok(())
@@ -173,7 +143,7 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
                 SqlValue::Text(u.encapsulation_key_fingerprint.clone()),
                 SqlValue::Integer(i64::from(u.is_personal_organization_owner)),
                 SqlValue::Text(u.created_at.clone()),
-                SqlValue::Text(u.status.clone()),
+                SqlValue::Text(u.status.as_str().to_owned()),
                 opt_text_bind(u.profile_document_id.as_deref()),
                 SqlValue::Text(u.joined_at.clone()),
                 SqlValue::Text(u.updated_at.clone()),
@@ -291,11 +261,15 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
                 SqlValue::Text(name),
                 SqlValue::Text(g.created_at.clone()),
                 SqlValue::Integer(i64::from(g.is_builtin)),
-                opt_text_bind(g.state_hash.as_deref()),
-                opt_i64_bind(g.state_version),
-                opt_i64_bind(g.key_epoch),
-                opt_text_bind(g.key_fingerprint.as_deref()),
-                opt_i64_bind(g.member_count),
+                opt_text_bind(g.verified_state.as_ref().map(|v| v.state_hash.as_str())),
+                opt_i64_bind(g.verified_state.as_ref().map(|v| v.state_version)),
+                opt_i64_bind(g.verified_state.as_ref().map(|v| v.key_epoch)),
+                opt_text_bind(
+                    g.verified_state
+                        .as_ref()
+                        .map(|v| v.key_fingerprint.as_str()),
+                ),
+                opt_i64_bind(g.verified_state.as_ref().map(|v| v.member_count)),
                 opt_text_bind(members_state_hash.as_deref()),
             ],
         )?;
@@ -316,6 +290,13 @@ pub(super) fn apply_grants_lane<S: StoragePort + ?Sized>(
     )?;
     for (idx, g) in grants.iter().enumerate() {
         let sort_order = i64::try_from(idx).unwrap_or(g.sort_order);
+        let (user_id, signing_fp, group_id) = match &g.subject {
+            OrgContainerGrantSubject::User {
+                id,
+                signing_key_fingerprint,
+            } => (Some(id.as_str()), signing_key_fingerprint.as_deref(), None),
+            OrgContainerGrantSubject::Group { id } => (None, None, Some(id.as_str())),
+        };
         let _ = exec_sql(
             tx,
             r#"INSERT INTO "organization_read_model_container_grants"
@@ -327,8 +308,8 @@ pub(super) fn apply_grants_lane<S: StoragePort + ?Sized>(
             vec![
                 SqlValue::Text(org_id.to_owned()),
                 SqlValue::Text(g.container_id.clone()),
-                SqlValue::Text(g.subject_type.clone()),
-                SqlValue::Text(g.subject_id.clone()),
+                SqlValue::Text(g.subject.subject_type().to_owned()),
+                SqlValue::Text(g.subject.subject_id().to_owned()),
                 SqlValue::Integer(sort_order),
                 SqlValue::Text(g.access_level.clone()),
                 SqlValue::Text(g.created_at.clone()),
@@ -339,9 +320,9 @@ pub(super) fn apply_grants_lane<S: StoragePort + ?Sized>(
                 opt_text_bind(g.metadata_document_id.as_deref()),
                 opt_text_bind(g.parent_id.as_deref()),
                 SqlValue::Text(g.updated_at.clone()),
-                opt_text_bind(g.user_id.as_deref()),
-                opt_text_bind(g.signing_key_fingerprint.as_deref()),
-                opt_text_bind(g.group_id.as_deref()),
+                opt_text_bind(user_id),
+                opt_text_bind(signing_fp),
+                opt_text_bind(group_id),
             ],
         )?;
     }

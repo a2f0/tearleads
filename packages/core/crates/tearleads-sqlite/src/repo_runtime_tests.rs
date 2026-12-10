@@ -277,6 +277,26 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "document_lane_revalidations",
 ];
 
+fn file_references_table_in_sql(source: &str, table: &str) -> bool {
+    let quoted = format!("\"{table}\"");
+    for kw in ["FROM", "INTO", "UPDATE", "JOIN"] {
+        let mut search = source;
+        while let Some(pos) = search.find(kw) {
+            let after_kw = &search[pos + kw.len()..];
+            let trimmed = after_kw.trim_start();
+            if trimmed.starts_with(&quoted) {
+                return true;
+            }
+            search = after_kw;
+        }
+    }
+    // FTS5 virtual tables (`*_fts_word` / `*_fts_trigram`) are iterated into
+    // parameterized SQL templates (`FROM "{table}"` / `INTO "{table}"`).
+    table.contains("_fts_")
+        && source.contains(&quoted)
+        && (source.contains("FROM \"{") || source.contains("INTO \"{"))
+}
+
 #[test]
 fn all_74_canonical_sqlite_tables_have_rust_repository_coverage() {
     let covered: BTreeSet<&str> = EXPECTED_COVERED_TABLES.iter().copied().collect();
@@ -287,23 +307,25 @@ fn all_74_canonical_sqlite_tables_have_rust_repository_coverage() {
         "every canonical SQLite table must be owned by a Rust repository"
     );
 
-    // Also verify every non-migration-ledger canonical table actually appears
-    // in SQL inside `tearleads-client/src/repos/*.rs`.
+    // Also verify every non-migration-ledger canonical table appears in a SQL
+    // `FROM`/`INTO`/`UPDATE`/`JOIN` clause inside `tearleads-client/src/repos/*.rs`.
     let repos_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tearleads-client/src/repos");
-    let mut repo_source = String::new();
+    let mut repo_files = Vec::new();
     for entry in std::fs::read_dir(&repos_dir).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            repo_source.push_str(&std::fs::read_to_string(&path).unwrap());
-            repo_source.push('\n');
+            repo_files.push(std::fs::read_to_string(&path).unwrap());
         }
     }
     let missing_in_sql: Vec<&str> = canonical
         .iter()
         .copied()
         .filter(|table| {
-            *table != "local_schema_migrations" && !repo_source.contains(&format!("\"{table}\""))
+            *table != "local_schema_migrations"
+                && !repo_files
+                    .iter()
+                    .any(|src| file_references_table_in_sql(src, table))
         })
         .collect();
     assert_eq!(

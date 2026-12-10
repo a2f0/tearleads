@@ -72,6 +72,36 @@ pub struct OrgReadModelRequesterRow {
     pub updated_at: String,
 }
 
+/// Status of a directory user in `organization_read_model_directory_users`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OrgDirectoryUserStatus {
+    /// Active member (`"active"`).
+    Active,
+    /// Disabled member (`"disabled"`).
+    Disabled,
+}
+
+impl OrgDirectoryUserStatus {
+    /// Canonical SQL representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    /// Parses SQL representation.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "active" => Some(Self::Active),
+            "disabled" => Some(Self::Disabled),
+            _ => None,
+        }
+    }
+}
+
 /// Directory member row in `organization_read_model_directory_users`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgDirectoryUserRow {
@@ -89,8 +119,8 @@ pub struct OrgDirectoryUserRow {
     pub is_personal_organization_owner: bool,
     /// ISO-8601 creation timestamp.
     pub created_at: String,
-    /// Status (`"active"` | `"disabled"`).
-    pub status: String,
+    /// Active vs disabled member status.
+    pub status: OrgDirectoryUserStatus,
     /// Optional profile document id.
     pub profile_document_id: Option<String>,
     /// ISO-8601 join timestamp.
@@ -105,6 +135,21 @@ pub struct OrgDirectoryUserRow {
     pub leave_request: Option<String>,
     /// Whether two-factor authentication is required for this member.
     pub two_factor_required: bool,
+}
+
+/// Verified policy state metadata attached to a stateful group row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrgGroupVerifiedState {
+    /// Verified group policy state hash.
+    pub state_hash: String,
+    /// Verified group policy state version (`> 0`).
+    pub state_version: i64,
+    /// Verified group key epoch (`> 0`).
+    pub key_epoch: i64,
+    /// Verified group key fingerprint.
+    pub key_fingerprint: String,
+    /// Verified group member count (`>= 0`).
+    pub member_count: i64,
 }
 
 /// Group catalog row in `organization_read_model_groups`.
@@ -122,18 +167,40 @@ pub struct OrgGroupRow {
     pub created_at: String,
     /// Whether this is a built-in system group.
     pub is_builtin: bool,
-    /// Optional verified group policy state hash.
-    pub state_hash: Option<String>,
-    /// Optional verified group policy state version.
-    pub state_version: Option<i64>,
-    /// Optional verified group key epoch.
-    pub key_epoch: Option<i64>,
-    /// Optional verified group key fingerprint.
-    pub key_fingerprint: Option<String>,
-    /// Optional verified group member count.
-    pub member_count: Option<i64>,
+    /// Verified policy state when this group is stateful (`None` for stateless groups).
+    pub verified_state: Option<OrgGroupVerifiedState>,
     /// State hash bound to currently stored `organization_read_model_group_members`.
     pub members_state_hash: Option<String>,
+}
+
+/// Role of a group member in `organization_read_model_group_members`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OrgGroupMemberRole {
+    /// Regular member (`"member"`).
+    Member,
+    /// Group administrator (`"admin"`).
+    Admin,
+}
+
+impl OrgGroupMemberRole {
+    /// Canonical SQL representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Member => "member",
+            Self::Admin => "admin",
+        }
+    }
+
+    /// Parses SQL representation.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "member" => Some(Self::Member),
+            "admin" => Some(Self::Admin),
+            _ => None,
+        }
+    }
 }
 
 /// Group membership edge row in `organization_read_model_group_members`.
@@ -149,8 +216,44 @@ pub struct OrgGroupMemberRow {
     pub sort_order: i64,
     /// Group state hash bound to this membership snapshot.
     pub state_hash: String,
-    /// Role (`"member"` | `"admin"`).
-    pub role: String,
+    /// Member vs admin role.
+    pub role: OrgGroupMemberRole,
+}
+
+/// Typed subject binding for a container grant projection row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrgContainerGrantSubject {
+    /// User-targeted container grant (`subject_type = "user"`).
+    User {
+        /// Subject user id.
+        id: String,
+        /// Optional verified signing key fingerprint.
+        signing_key_fingerprint: Option<String>,
+    },
+    /// Group-targeted container grant (`subject_type = "group"`).
+    Group {
+        /// Subject group id.
+        id: String,
+    },
+}
+
+impl OrgContainerGrantSubject {
+    /// Canonical SQL `subject_type` discriminator.
+    #[must_use]
+    pub const fn subject_type(&self) -> &'static str {
+        match self {
+            Self::User { .. } => "user",
+            Self::Group { .. } => "group",
+        }
+    }
+
+    /// Subject identifier (`user_id` or `group_id`).
+    #[must_use]
+    pub fn subject_id(&self) -> &str {
+        match self {
+            Self::User { id, .. } | Self::Group { id } => id.as_str(),
+        }
+    }
 }
 
 /// Container grant projection row in `organization_read_model_container_grants`.
@@ -160,10 +263,8 @@ pub struct OrgContainerGrantRow {
     pub organization_id: String,
     /// Container id.
     pub container_id: String,
-    /// Subject type (`"user"` | `"group"`).
-    pub subject_type: String,
-    /// Subject id (must equal `user_id` for `"user"` or `group_id` for `"group"`).
-    pub subject_id: String,
+    /// Typed user or group grant subject.
+    pub subject: OrgContainerGrantSubject,
     /// Server-assigned display order.
     pub sort_order: i64,
     /// Effective access level (`"read"` | `"write"` | `"admin"`).
@@ -184,12 +285,6 @@ pub struct OrgContainerGrantRow {
     pub parent_id: Option<String>,
     /// ISO-8601 updated timestamp.
     pub updated_at: String,
-    /// User id (`Some(subject_id)` when `subject_type == "user"`, else `None`).
-    pub user_id: Option<String>,
-    /// Optional user signing key fingerprint (`None` when `subject_type == "group"`).
-    pub signing_key_fingerprint: Option<String>,
-    /// Group id (`Some(subject_id)` when `subject_type == "group"`, else `None`).
-    pub group_id: Option<String>,
 }
 
 /// Replacement group-membership lane batch for one group.

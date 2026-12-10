@@ -5,7 +5,7 @@ use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
 use tearleads_client::repos::container_reconcile::{
-    ContainerMetadataRevalidation, DormantContainerMetadata, TombstoneHoldInput,
+    ContainerMetadataRevalidation, DormantContainerMetadata, TombstoneHoldInput, TombstoneHoldMode,
     claim_dormant_metadata_sweep_attempt, clear_dormant_container_metadata,
     complete_dormant_metadata_sweep_request, delete_tombstone_holds_by_pairs,
     held_tombstone_retry_delay_ms, hold_container_document_tombstones,
@@ -80,22 +80,19 @@ fn container_tombstone_holds_protection_refutation_and_orphan_pruning() {
                 document_id: "doc-protected".to_owned(),
                 container_id: "ctr-1".to_owned(),
                 tombstoned_at: "t1".to_owned(),
-                deferred: false,
-                refuted: false,
+                mode: TombstoneHoldMode::Attempted { refuted: false },
             },
             TombstoneHoldInput {
                 document_id: "doc-live".to_owned(),
                 container_id: "ctr-1".to_owned(),
                 tombstoned_at: "t1".to_owned(),
-                deferred: true,
-                refuted: false,
+                mode: TombstoneHoldMode::Deferred { refuted: false },
             },
             TombstoneHoldInput {
                 document_id: "doc-orphan".to_owned(),
                 container_id: "ctr-1".to_owned(),
                 tombstoned_at: "t1".to_owned(),
-                deferred: false,
-                refuted: false,
+                mode: TombstoneHoldMode::Attempted { refuted: false },
             },
         ],
         "2026-04-01T00:00:01Z",
@@ -123,8 +120,7 @@ fn container_tombstone_holds_protection_refutation_and_orphan_pruning() {
             document_id: "doc-live".to_owned(),
             container_id: "ctr-1".to_owned(),
             tombstoned_at: "t2".to_owned(),
-            deferred: false,
-            refuted: false,
+            mode: TombstoneHoldMode::Attempted { refuted: false },
         }],
         "2026-04-01T00:00:02Z",
     )
@@ -143,6 +139,34 @@ fn container_tombstone_holds_protection_refutation_and_orphan_pruning() {
             .unwrap(),
         1
     );
+}
+
+#[test]
+fn deferred_refuted_tombstone_hold_stays_visible() {
+    let mut db = open_db();
+    assert_eq!(
+        hold_container_document_tombstones(
+            &mut db,
+            &[TombstoneHoldInput {
+                document_id: "doc-deferred-refuted".to_owned(),
+                container_id: "ctr-1".to_owned(),
+                tombstoned_at: "t1".to_owned(),
+                mode: TombstoneHoldMode::Deferred { refuted: true },
+            }],
+            "2026-04-01T00:00:01Z",
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        list_hidden_tombstone_holds_for_documents(&mut db, &["doc-deferred-refuted".to_owned()])
+            .unwrap(),
+        Vec::new()
+    );
+    let holds = list_tombstone_holds_for_containers(&mut db, &["ctr-1".to_owned()]).unwrap();
+    assert_eq!(holds.len(), 1);
+    assert!(!holds[0].hidden);
+    assert_eq!(holds[0].attempts, 0);
 }
 
 #[test]

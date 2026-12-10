@@ -13,9 +13,10 @@ pub use super::org_read_model_denials::{
     clear_org_presentation_denial, has_org_presentation_denial, record_org_presentation_denials,
 };
 pub use super::org_read_model_types::{
-    ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgContainerGrantRow, OrgDirectoryUserRow,
-    OrgGroupMemberRow, OrgGroupRow, OrgPresentationProjection, OrgReadModelMode,
-    OrgReadModelRequesterRow, OrgReadModelStateRow, ReplacedGroupMembership,
+    ApplyOrgReadModelInput, ApplyOrgReadModelOutcome, OrgContainerGrantRow,
+    OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole,
+    OrgGroupMemberRow, OrgGroupRow, OrgGroupVerifiedState, OrgPresentationProjection,
+    OrgReadModelMode, OrgReadModelRequesterRow, OrgReadModelStateRow, ReplacedGroupMembership,
 };
 use super::{
     RepoError, exec_sql, opt_i64, opt_text, req_bool, req_i64, req_text, run_in_savepoint,
@@ -139,14 +140,14 @@ pub fn load_org_directory_users<S: StoragePort + ?Sized>(
     let table = "organization_read_model_directory_users";
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
-        let status = req_text(row, table, "status")?;
-        if !matches!(status.as_str(), "active" | "disabled") {
+        let raw_status = req_text(row, table, "status")?;
+        let Some(status) = OrgDirectoryUserStatus::parse(&raw_status) else {
             return Err(RepoError::CorruptRow {
                 table,
                 column: "status",
-                detail: format!("invalid directory user status {status}"),
+                detail: format!("invalid directory user status {raw_status}"),
             });
-        }
+        };
         out.push(OrgDirectoryUserRow {
             organization_id: req_text(row, table, "organization_id")?,
             user_id: req_text(row, table, "user_id")?,
@@ -190,6 +191,35 @@ pub fn load_org_groups<S: StoragePort + ?Sized>(
     let table = "organization_read_model_groups";
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
+        let verified_state = match (
+            opt_text(row, table, "state_hash")?,
+            opt_i64(row, table, "state_version")?,
+            opt_i64(row, table, "key_epoch")?,
+            opt_text(row, table, "key_fingerprint")?,
+            opt_i64(row, table, "member_count")?,
+        ) {
+            (None, None, None, None, None) => None,
+            (
+                Some(state_hash),
+                Some(state_version),
+                Some(key_epoch),
+                Some(key_fingerprint),
+                Some(member_count),
+            ) => Some(OrgGroupVerifiedState {
+                state_hash,
+                state_version,
+                key_epoch,
+                key_fingerprint,
+                member_count,
+            }),
+            _ => {
+                return Err(RepoError::CorruptRow {
+                    table,
+                    column: "state_hash",
+                    detail: "partially populated group verified state columns".to_owned(),
+                });
+            }
+        };
         out.push(OrgGroupRow {
             organization_id: req_text(row, table, "organization_id")?,
             group_id: req_text(row, table, "group_id")?,
@@ -197,11 +227,7 @@ pub fn load_org_groups<S: StoragePort + ?Sized>(
             name: req_text(row, table, "name")?,
             created_at: req_text(row, table, "created_at")?,
             is_builtin: req_bool(row, table, "is_builtin")?,
-            state_hash: opt_text(row, table, "state_hash")?,
-            state_version: opt_i64(row, table, "state_version")?,
-            key_epoch: opt_i64(row, table, "key_epoch")?,
-            key_fingerprint: opt_text(row, table, "key_fingerprint")?,
-            member_count: opt_i64(row, table, "member_count")?,
+            verified_state,
             members_state_hash: opt_text(row, table, "members_state_hash")?,
         });
     }
@@ -243,14 +269,14 @@ pub fn save_org_group_display_names<S: StoragePort + ?Sized>(
 
 fn parse_group_member_row(row: &SqlRow) -> Result<OrgGroupMemberRow, RepoError> {
     let table = "organization_read_model_group_members";
-    let role = req_text(row, table, "role")?;
-    if !matches!(role.as_str(), "member" | "admin") {
+    let raw_role = req_text(row, table, "role")?;
+    let Some(role) = OrgGroupMemberRole::parse(&raw_role) else {
         return Err(RepoError::CorruptRow {
             table,
             column: "role",
-            detail: format!("invalid group member role {role}"),
+            detail: format!("invalid group member role {raw_role}"),
         });
-    }
+    };
     Ok(OrgGroupMemberRow {
         organization_id: req_text(row, table, "organization_id")?,
         group_id: req_text(row, table, "group_id")?,
@@ -319,11 +345,37 @@ pub fn load_org_container_grants<S: StoragePort + ?Sized>(
     let table = "organization_read_model_container_grants";
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
+        let subject_type = req_text(row, table, "subject_type")?;
+        let subject_id = req_text(row, table, "subject_id")?;
+        let user_id = opt_text(row, table, "user_id")?;
+        let signing_key_fingerprint = opt_text(row, table, "signing_key_fingerprint")?;
+        let group_id = opt_text(row, table, "group_id")?;
+        let subject = match subject_type.as_str() {
+            "user" if user_id.as_deref() == Some(subject_id.as_str()) && group_id.is_none() => {
+                OrgContainerGrantSubject::User {
+                    id: subject_id,
+                    signing_key_fingerprint,
+                }
+            }
+            "group"
+                if group_id.as_deref() == Some(subject_id.as_str())
+                    && user_id.is_none()
+                    && signing_key_fingerprint.is_none() =>
+            {
+                OrgContainerGrantSubject::Group { id: subject_id }
+            }
+            _ => {
+                return Err(RepoError::CorruptRow {
+                    table,
+                    column: "subject_type",
+                    detail: format!("invalid grant subject binding ({subject_type})"),
+                });
+            }
+        };
         out.push(OrgContainerGrantRow {
             organization_id: req_text(row, table, "organization_id")?,
             container_id: req_text(row, table, "container_id")?,
-            subject_type: req_text(row, table, "subject_type")?,
-            subject_id: req_text(row, table, "subject_id")?,
+            subject,
             sort_order: req_i64(row, table, "sort_order")?,
             access_level: req_text(row, table, "access_level")?,
             created_at: req_text(row, table, "created_at")?,
@@ -334,9 +386,6 @@ pub fn load_org_container_grants<S: StoragePort + ?Sized>(
             metadata_document_id: opt_text(row, table, "metadata_document_id")?,
             parent_id: opt_text(row, table, "parent_id")?,
             updated_at: req_text(row, table, "updated_at")?,
-            user_id: opt_text(row, table, "user_id")?,
-            signing_key_fingerprint: opt_text(row, table, "signing_key_fingerprint")?,
-            group_id: opt_text(row, table, "group_id")?,
         });
     }
     Ok(out)
