@@ -48,6 +48,13 @@ export const documentSearchContent = sqliteTable(
      */
     bodyText: text("body_text").notNull().default(""),
     /**
+     * Searchable document type labels and aliases (e.g. `"to-do list todo list
+     * todos lists"`), at most 256 characters. Indexed in the word FTS5 table
+     * only so typing a document type matches matching kinds without substring
+     * trigram false positives.
+     */
+    typeText: text("type_text").notNull().default(""),
+    /**
      * Version of the extraction rules (`DOCUMENT_SEARCH_INDEX_VERSION`) that
      * wrote the row. The backfill reindexes a row at any other version.
      */
@@ -81,23 +88,25 @@ export const DOCUMENT_SEARCH_FTS_TABLES = [
  * local backup restore.
  *
  * Columns:
- * - `title` / `structured_text` / `attachment_text` / `body_text`: Word index
- *   of the same-named `document_search_content` column. A match reads the
- *   text back from that table's row.
+ * - `title` / `structured_text` / `attachment_text` / `body_text` /
+ *   `type_text`: Word index of the same-named `document_search_content`
+ *   column. A match reads the text back from that table's row.
  */
 export const DOCUMENT_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" USING fts5(
   title,
   structured_text,
   attachment_text,
   body_text,
+  type_text,
   content='${DOCUMENT_SEARCH_CONTENT_TABLE}',
   content_rowid='search_rowid',
   tokenize='unicode61 remove_diacritics 2'
 )`;
 
 /**
- * Substring index over `document_search_content`: the word index's shape with
- * the `trigram` tokenizer, so a query can match inside words.
+ * Substring index over `document_search_content`: the content columns with the
+ * `trigram` tokenizer, so a query can match inside words. Excludes `type_text`
+ * so short substrings never match unrelated document type names.
  *
  * Columns:
  * - `title` / `structured_text` / `attachment_text` / `body_text`: Trigram
@@ -115,5 +124,8 @@ export const DOCUMENT_SEARCH_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXIS
 )`;
 
 export const documentSearchTables: ReadonlyArray<SqlTableSchema> = [
-  defineSqlTableSchema(documentSearchContent),
+  {
+    ...defineSqlTableSchema(documentSearchContent),
+    requiredColumns: ["type_text"],
+  },
 ];

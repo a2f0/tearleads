@@ -36,6 +36,12 @@ export const containerSearchContent = sqliteTable(
     sourceName: text("source_name").notNull().default(""),
     /** The container's normalized display name, at most 1,024 characters. */
     name: text("name").notNull().default(""),
+    /**
+     * Searchable container type terms (e.g. `"folder folders"`). Indexed in the
+     * word FTS5 table only so typing `"folder"` matches visible folders without
+     * substring trigram false positives.
+     */
+    typeText: text("type_text").notNull().default(""),
   },
   (table) => [primaryKey({ columns: [table.searchRowId] })],
 );
@@ -58,11 +64,13 @@ export const CONTAINER_SEARCH_FTS_TABLES = [
  * local backup restore.
  *
  * Columns:
- * - `name`: Word index of the same-named `container_search_content` column. A
- *   match reads the text back from that table's row.
+ * - `name` / `type_text`: Word index of the same-named
+ *   `container_search_content` columns. A match reads the text back from that
+ *   table's row.
  */
 export const CONTAINER_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${CONTAINER_SEARCH_FTS_WORD_TABLE}" USING fts5(
   name,
+  type_text,
   content='${CONTAINER_SEARCH_CONTENT_TABLE}',
   content_rowid='search_rowid',
   tokenize='unicode61 remove_diacritics 2'
@@ -84,5 +92,8 @@ export const CONTAINER_SEARCH_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXI
 )`;
 
 export const containerSearchTables: ReadonlyArray<SqlTableSchema> = [
-  defineSqlTableSchema(containerSearchContent),
+  {
+    ...defineSqlTableSchema(containerSearchContent),
+    requiredColumns: ["type_text"],
+  },
 ];

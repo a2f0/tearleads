@@ -8,7 +8,7 @@ import {
   type DocumentProjection,
   type DocumentProjectorInput,
   type DocumentRowSummary,
-  type DocumentSearchProjection,
+  type DocumentSearchContentProjection,
   type DocumentSearchProjectionInput,
   isDocumentCalendarRecurrence,
   isValidCalendarClockTime,
@@ -224,7 +224,7 @@ function projectCalendar(input: DocumentProjectorInput): DocumentProjection {
 
 function extractCalendarSearchText(
   input: DocumentSearchProjectionInput,
-): DocumentSearchProjection {
+): DocumentSearchContentProjection {
   const fields = readCalendarFields(input.structuredFields, []);
   const eventParts = (input.rows ?? []).flatMap((row) => [
     row.fields[CALENDAR_EVENT_FIELDS.title] ?? "",
@@ -308,5 +308,6 @@ export const calendarDocumentProjectorDefinition = {
   kind: CALENDAR_DOCUMENT_KIND,
   label: "calendar",
   project: projectCalendar,
+  searchAliases: ["calendars"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

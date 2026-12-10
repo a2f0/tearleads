@@ -117,5 +117,6 @@ export const medicationDocumentProjectorDefinition = {
   kind: MEDICATION_DOCUMENT_KIND,
   label: "medication",
   project: projectMedication,
+  searchAliases: ["medications"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

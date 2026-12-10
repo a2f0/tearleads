@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 use loro::LoroDoc;
 use tearleads_client::persistence::calendar::NormalizedCalendarProjection;
 use tearleads_client::persistence::projections::{
-    NormalizedDocumentSearchProjection, extract_default_document_search_projection,
+    DOCUMENT_SEARCH_MAX_TYPE_CHARS, NormalizedDocumentSearchProjection,
+    extract_default_document_search_projection, normalize_document_search_text,
 };
 pub use tearleads_client::repos::documents::ContactProjectionRecord;
 
@@ -153,6 +154,47 @@ pub fn get_document_type_label(kind: &str) -> String {
     }
 }
 
+/// Returns the searchable document type labels and aliases indexed in
+/// `document_search_content.type_text`, matching `APP_DOCUMENT_PROJECTOR_DEFINITIONS`.
+///
+/// Kept in lockstep with `packages/app-domain/src/document-types/**` via the
+/// golden vectors in `src/fixtures/ts_projector_parity_*.jsonl`, checked on the
+/// TypeScript side by `packages/app/src/document-types/documentSearchProjectors.test.ts`
+/// and on the Rust side by `projector_parity_tests.rs`.
+#[must_use]
+pub fn get_document_search_type_text(kind: &str) -> String {
+    let raw = match kind {
+        "note" => "note notes".to_owned(),
+        "contact" => "contact contacts".to_owned(),
+        "drivers_license" => "driver's license drivers license licenses".to_owned(),
+        "credit_card" => "credit card cards".to_owned(),
+        "passport" => "passport passports".to_owned(),
+        "birth_certificate" => "birth certificate certificates".to_owned(),
+        "insurance_policy" => "insurance policy policies".to_owned(),
+        "license" => "license licenses permit permits".to_owned(),
+        "env_file" => ".env file files dotenv".to_owned(),
+        "passcode" => "passcode passcodes".to_owned(),
+        "blood_pressure" => "blood pressure tracker trackers".to_owned(),
+        "eyeglass_prescription" => "eyeglass prescription eyeglasses prescriptions".to_owned(),
+        "medication" => "medication medications".to_owned(),
+        "weight" => "weight tracker trackers".to_owned(),
+        "todo_list" => "to-do list todo list todos lists".to_owned(),
+        "calendar" => "calendar calendars".to_owned(),
+        "tool" => "tool tools".to_owned(),
+        "appliance" => "appliance appliances".to_owned(),
+        "vehicle" => "vehicle vehicles".to_owned(),
+        "json_file" => "JSON file files".to_owned(),
+        "image" => "image images".to_owned(),
+        "audio" => "audio".to_owned(),
+        "video" => "video videos".to_owned(),
+        "pdf" => "PDF pdfs".to_owned(),
+        "generic_file" => "file files".to_owned(),
+        "organization_profile" => "organization profile".to_owned(),
+        other => humanize_document_kind(other),
+    };
+    normalize_document_search_text(&raw, DOCUMENT_SEARCH_MAX_TYPE_CHARS)
+}
+
 /// Returns the untitled fallback title for `kind` (`getUntitledDocumentTitle`).
 #[must_use]
 pub fn get_untitled_document_title(kind: &str) -> String {
@@ -282,24 +324,22 @@ pub fn extract_document_search_projection(
     if is_hidden_summary_kind(&state.document_kind) {
         return None;
     }
-    if state.document_kind == "contact" {
-        return Some(extract_contact_search(
+    let mut projection = if state.document_kind == "contact" {
+        extract_contact_search(
             &state.title,
             &state.text,
             attachment_names,
             &state.structured_fields,
             rows,
-        ));
-    }
-    if state.document_kind == "credit_card" {
-        return Some(extract_credit_card_search(
+        )
+    } else if state.document_kind == "credit_card" {
+        extract_credit_card_search(
             &state.title,
             &state.text,
             attachment_names,
             &state.structured_fields,
-        ));
-    }
-    if let Some(custom) = extract_custom_tracker_search(
+        )
+    } else if let Some(custom) = extract_custom_tracker_search(
         &state.document_kind,
         &state.title,
         &state.text,
@@ -307,25 +347,28 @@ pub fn extract_document_search_projection(
         &state.structured_fields,
         rows,
     ) {
-        return Some(custom);
-    }
-
-    let field_pairs = ordered_search_fields(&state.document_kind, &state.structured_fields);
-    let row_pairs: Vec<Vec<(String, String)>> = if state.document_kind == DEFAULT_DOCUMENT_KIND {
-        Vec::new()
+        custom
     } else {
-        rows.iter()
-            .map(|r| ordered_search_row_fields(&state.document_kind, &r.fields))
-            .collect()
+        let field_pairs = ordered_search_fields(&state.document_kind, &state.structured_fields);
+        let row_pairs: Vec<Vec<(String, String)>> = if state.document_kind == DEFAULT_DOCUMENT_KIND
+        {
+            Vec::new()
+        } else {
+            rows.iter()
+                .map(|r| ordered_search_row_fields(&state.document_kind, &r.fields))
+                .collect()
+        };
+        extract_default_document_search_projection(
+            &state.document_kind,
+            &state.title,
+            &state.text,
+            attachment_names,
+            &field_pairs,
+            &row_pairs,
+        )
     };
-    Some(extract_default_document_search_projection(
-        &state.document_kind,
-        &state.title,
-        &state.text,
-        attachment_names,
-        &field_pairs,
-        &row_pairs,
-    ))
+    projection.type_text = get_document_search_type_text(&state.document_kind);
+    Some(projection)
 }
 
 /// Extracts the normalized calendar projection for a projected document.

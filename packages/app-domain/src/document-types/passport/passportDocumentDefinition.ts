@@ -58,5 +58,6 @@ export const passportDocumentProjectorDefinition: AppDocumentProjectorDefinition
       readPassportFieldsFromRecord,
       derivePassportTitle,
     ),
+    searchAliases: ["passports"],
     untitledTitle: "Untitled passport",
   };

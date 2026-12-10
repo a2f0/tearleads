@@ -23,6 +23,7 @@ import {
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
+  capturePairingPollInterval,
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
 } from "../../../test/helpers/pairDeviceTestKit";
@@ -192,17 +193,7 @@ test("supports switching between both directions with mouse and keyboard, cancel
 });
 
 test("completes pair-this-device from the tray dialog and shows paired confirmation", async () => {
-  let scheduledPoll: (() => void) | null = null;
-  const setIntervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((
-    callback: () => void,
-  ) => {
-    scheduledPoll = callback;
-    return 1 as unknown as ReturnType<typeof setInterval>;
-  }) as typeof setInterval);
-  const clearIntervalSpy = spyOn(
-    globalThis,
-    "clearInterval",
-  ).mockImplementation(() => undefined);
+  const pollCapture = capturePairingPollInterval();
 
   try {
     const { getLogs, tearleads, view } =
@@ -246,13 +237,16 @@ test("completes pair-this-device from the tray dialog and shows paired confirmat
     const dialog = view.getByRole("dialog", { name: "Pair this device" });
     await waitFor(() => {
       expect(within(dialog).getByText("QWER-TYUI")).toBeTruthy();
+      expect(pollCapture.hasPoll()).toBe(true);
     });
 
     await act(async () => {
-      scheduledPoll?.();
+      pollCapture.poll();
       await Promise.resolve();
     });
-    expect(within(dialog).getByText("Confirm account to join")).toBeTruthy();
+    await waitFor(() => {
+      expect(within(dialog).getByText("Confirm account to join")).toBeTruthy();
+    });
 
     await act(async () => {
       fireEvent.click(
@@ -275,23 +269,12 @@ test("completes pair-this-device from the tray dialog and shows paired confirmat
     expect(view.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
   } finally {
-    setIntervalSpy.mockRestore();
-    clearIntervalSpy.mockRestore();
+    pollCapture.restore();
   }
 });
 
 test("switches from an active account via pair-this-device through 2FA without closing the dialog", async () => {
-  let scheduledPoll: (() => void) | null = null;
-  const setIntervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((
-    callback: () => void,
-  ) => {
-    scheduledPoll = callback;
-    return 1 as unknown as ReturnType<typeof setInterval>;
-  }) as typeof setInterval);
-  const clearIntervalSpy = spyOn(
-    globalThis,
-    "clearInterval",
-  ).mockImplementation(() => undefined);
+  const pollCapture = capturePairingPollInterval();
 
   try {
     const { tearleads, view } = await renderPairDeviceInRuntime(
@@ -352,13 +335,16 @@ test("switches from an active account via pair-this-device through 2FA without c
     );
     await waitFor(() => {
       expect(within(dialog).getByText("QWER-TYUI")).toBeTruthy();
+      expect(pollCapture.hasPoll()).toBe(true);
     });
 
     await act(async () => {
-      scheduledPoll?.();
+      pollCapture.poll();
       await Promise.resolve();
     });
-    expect(within(dialog).getByText("Confirm account to join")).toBeTruthy();
+    await waitFor(() => {
+      expect(within(dialog).getByText("Confirm account to join")).toBeTruthy();
+    });
 
     await act(async () => {
       fireEvent.click(
@@ -392,8 +378,7 @@ test("switches from an active account via pair-this-device through 2FA without c
       ),
     ).toBeTruthy();
   } finally {
-    setIntervalSpy.mockRestore();
-    clearIntervalSpy.mockRestore();
+    pollCapture.restore();
   }
 });
 

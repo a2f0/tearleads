@@ -36,9 +36,10 @@ const DEFAULT_CALENDAR_SEARCH_LIMIT = 100;
 const MAX_CALENDAR_SEARCH_LIMIT = 500;
 
 const CALENDAR_ITEMS_FTS_INDEX: HybridFtsIndex = {
-  bm25Weights: "10.0, 5.0, 2.0",
   rowidColumn: "calendar_item_rowid",
+  trigramBm25Weights: "10.0, 5.0, 2.0",
   trigramTable: DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
+  wordBm25Weights: "10.0, 5.0, 2.0",
   wordTable: DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE,
 };
 

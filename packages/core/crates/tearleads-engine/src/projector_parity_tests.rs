@@ -230,6 +230,12 @@ fn check_search_parity(
             s.attachment_text, expected["attachmentText"]
         ));
     }
+    if s.type_text != expected["typeText"].as_str().unwrap() {
+        diffs.push(format!(
+            "{name}: search.typeText {:?} != {:?}",
+            s.type_text, expected["typeText"]
+        ));
+    }
 }
 
 #[test]

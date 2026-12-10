@@ -7,7 +7,7 @@ import {
   type DocumentProjection,
   type DocumentProjectorInput,
   type DocumentRowSummary,
-  type DocumentSearchProjection,
+  type DocumentSearchContentProjection,
   type DocumentSearchProjectionInput,
   isDocumentCalendarRecurrence,
   isValidIsoCalendarDate,
@@ -115,7 +115,7 @@ function projectTodoList(input: DocumentProjectorInput): DocumentProjection {
 
 function extractTodoListSearchText(
   input: DocumentSearchProjectionInput,
-): DocumentSearchProjection {
+): DocumentSearchContentProjection {
   const fields = readTodoListFields(input.structuredFields, []);
   const itemText = (input.rows ?? []).flatMap((row) => [
     row.fields[TODO_ITEM_FIELDS.text] ?? "",
@@ -170,5 +170,6 @@ export const todoListDocumentProjectorDefinition = {
   kind: TODO_LIST_DOCUMENT_KIND,
   label: "to-do list",
   project: projectTodoList,
+  searchAliases: ["todo list", "todos", "lists"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

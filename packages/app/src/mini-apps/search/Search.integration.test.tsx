@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type {
-  DocumentSearchInput,
-  DocumentSearchResult,
+import {
+  type DocumentSearchInput,
+  type DocumentSearchResult,
+  defaultDocumentsPersistence,
+  initializeStoredDocumentKind,
+  writeStoredDocumentFields,
 } from "@tearleads/client-sdk";
+import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  createDocument,
+  encodeVersionVector,
+  exportFullHistorySnapshot,
+} from "@tearleads/loro";
 import { WindowStateProvider } from "@tearleads/windowing";
 import {
   act,
@@ -307,6 +316,61 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       fireEvent.change(input, { target: { value: "" } });
       expect(view.getByText(SEARCH_LABELS.emptyPromptTitle)).toBeTruthy();
       expect(view.queryByText("0 matches")).toBeNull();
+    } finally {
+      view?.unmount();
+      sdk.dispose();
+      database.close();
+    }
+  });
+
+  test("finds to-do lists when typing 'todo' into the search box", async () => {
+    const { database, execSql, sdk } = await createRealSearchFixture(
+      "search-mini-app-todo-type",
+      { includeRoadmapDoc: true },
+    );
+    let view: ReturnType<typeof render> | null = null;
+    try {
+      const doc = await createDocument("search-todo-ui-peer");
+      try {
+        initializeStoredDocumentKind(doc, "todo_list");
+        writeStoredDocumentFields(doc, "todo_list", {
+          description: "Milk and eggs",
+          listName: "Weekend Errands",
+        });
+        doc.commit();
+        const version = encodeVersionVector(doc);
+        await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
+          execSql,
+          {
+            accessEpoch: 1,
+            containerId: "folder-root",
+            documentId: null,
+            documentKind: "todo_list",
+            id: "doc-todo-errands",
+            snapshotEndVersion: version,
+            text: "",
+            title: "Weekend Errands",
+          },
+          {
+            endVersionVector: version,
+            snapshot: bytesToBase64(exportFullHistorySnapshot(doc)),
+          },
+          { updatedAt: "2026-01-03T00:00:00.000Z" },
+          async () => undefined,
+        );
+      } finally {
+        doc.free();
+      }
+
+      view = renderSearchApp();
+      fireEvent.change(view.getByRole("searchbox"), {
+        target: { value: "todo" },
+      });
+
+      await waitFor(() => {
+        expect(view?.getByText("Weekend Errands")).toBeTruthy();
+      });
+      expect(view.queryByText("Quarterly Roadmap")).toBeNull();
     } finally {
       view?.unmount();
       sdk.dispose();

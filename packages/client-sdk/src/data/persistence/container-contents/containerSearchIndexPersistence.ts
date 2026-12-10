@@ -27,9 +27,12 @@ import {
   getContainerDisplayNameSql,
 } from "./containerPersistence";
 
+const CONTAINER_SEARCH_TYPE_TEXT = "folder folders";
+
 interface StoredContainerSearchRow {
   readonly name: string;
   readonly rowid: number;
+  readonly typeText: string;
 }
 
 interface ContainerSearchDiffRow {
@@ -73,6 +76,7 @@ const CONTAINER_SEARCH_DIFF_SQL = `
     ON cs.container_id = c.id
   WHERE cs.container_id IS NULL
      OR cs.source_name != ${RESOLVED_CONTAINER_NAME_SQL}
+     OR cs.type_text != ?
 `;
 
 function readNumber(row: SqlRow, key: string): number | null {
@@ -98,7 +102,7 @@ async function loadExistingContainerSearchRow(
   containerId: string,
 ): Promise<StoredContainerSearchRow | null> {
   const rows = await execSql(
-    `SELECT search_rowid, name
+    `SELECT search_rowid, name, type_text
       FROM "${CONTAINER_SEARCH_CONTENT_TABLE}"
       WHERE container_id = ?
       LIMIT 1`,
@@ -115,6 +119,7 @@ async function loadExistingContainerSearchRow(
   return {
     name: readRowString(row, "name"),
     rowid,
+    typeText: readRowString(row, "type_text"),
   };
 }
 
@@ -124,6 +129,14 @@ async function deleteContainerFtsEntries(
   row: StoredContainerSearchRow,
 ): Promise<void> {
   for (const table of ftsTables) {
+    if (table === CONTAINER_SEARCH_FTS_WORD_TABLE) {
+      await execSql(
+        `INSERT INTO "${table}"("${table}", rowid, name, type_text)
+         VALUES('delete', ?, ?, ?)`,
+        [row.rowid, row.name, row.typeText],
+      );
+      continue;
+    }
     await execSql(
       `INSERT INTO "${table}"("${table}", rowid, name)
        VALUES('delete', ?, ?)`,
@@ -137,8 +150,17 @@ async function insertContainerFtsEntries(
   ftsTables: ReadonlyArray<ContainerSearchFtsTableName>,
   rowid: number,
   name: string,
+  typeText: string,
 ): Promise<void> {
   for (const table of ftsTables) {
+    if (table === CONTAINER_SEARCH_FTS_WORD_TABLE) {
+      await execSql(
+        `INSERT INTO "${table}"(rowid, name, type_text)
+         VALUES(?, ?, ?)`,
+        [rowid, name, typeText],
+      );
+      continue;
+    }
     await execSql(
       `INSERT INTO "${table}"(rowid, name)
        VALUES(?, ?)`,
@@ -179,7 +201,9 @@ async function ensureMissingContainerFtsTablesInTransaction(
 async function readContainerSearchDiff(
   execSql: ExecSql,
 ): Promise<ContainerSearchDiffRow[]> {
-  const rows = await execSql(CONTAINER_SEARCH_DIFF_SQL);
+  const rows = await execSql(CONTAINER_SEARCH_DIFF_SQL, [
+    CONTAINER_SEARCH_TYPE_TEXT,
+  ]);
   const diff: ContainerSearchDiffRow[] = [];
   for (const row of rows) {
     const containerId = readRowString(row, "container_id");
@@ -214,6 +238,22 @@ async function applyContainerSearchDeleteInTransaction(
   );
 }
 
+function selectContainerFtsTablesToUpdate(
+  ftsTables: ReadonlyArray<ContainerSearchFtsTableName>,
+  nameChanged: boolean,
+  typeChanged: boolean,
+): ReadonlyArray<ContainerSearchFtsTableName> {
+  if (nameChanged) {
+    return ftsTables;
+  }
+  if (typeChanged) {
+    return ftsTables.filter(
+      (table) => table === CONTAINER_SEARCH_FTS_WORD_TABLE,
+    );
+  }
+  return [];
+}
+
 async function applyContainerSearchUpsertInTransaction(
   execSql: ExecSql,
   ftsTables: ReadonlyArray<ContainerSearchFtsTableName>,
@@ -226,23 +266,29 @@ async function applyContainerSearchUpsertInTransaction(
   );
   const existing = await loadExistingContainerSearchRow(execSql, containerId);
   if (existing) {
-    const textChanged = existing.name !== normalizedName;
-    if (textChanged && ftsTables.length > 0) {
-      await deleteContainerFtsEntries(execSql, ftsTables, existing);
+    const ftsTablesToUpdate = selectContainerFtsTablesToUpdate(
+      ftsTables,
+      existing.name !== normalizedName,
+      existing.typeText !== CONTAINER_SEARCH_TYPE_TEXT,
+    );
+    if (ftsTablesToUpdate.length > 0) {
+      await deleteContainerFtsEntries(execSql, ftsTablesToUpdate, existing);
     }
     await execSql(
       `UPDATE "${CONTAINER_SEARCH_CONTENT_TABLE}"
           SET source_name = ?,
-              name = ?
+              name = ?,
+              type_text = ?
         WHERE container_id = ?`,
-      [sourceName, normalizedName, containerId],
+      [sourceName, normalizedName, CONTAINER_SEARCH_TYPE_TEXT, containerId],
     );
-    if (textChanged && ftsTables.length > 0) {
+    if (ftsTablesToUpdate.length > 0) {
       await insertContainerFtsEntries(
         execSql,
-        ftsTables,
+        ftsTablesToUpdate,
         existing.rowid,
         normalizedName,
+        CONTAINER_SEARCH_TYPE_TEXT,
       );
     }
     return;
@@ -250,9 +296,9 @@ async function applyContainerSearchUpsertInTransaction(
 
   await execSql(
     `INSERT INTO "${CONTAINER_SEARCH_CONTENT_TABLE}"
-       (container_id, source_name, name)
-     VALUES (?, ?, ?)`,
-    [containerId, sourceName, normalizedName],
+       (container_id, source_name, name, type_text)
+     VALUES (?, ?, ?, ?)`,
+    [containerId, sourceName, normalizedName, CONTAINER_SEARCH_TYPE_TEXT],
   );
   if (ftsTables.length === 0) {
     return;
@@ -264,6 +310,7 @@ async function applyContainerSearchUpsertInTransaction(
       ftsTables,
       inserted.rowid,
       normalizedName,
+      CONTAINER_SEARCH_TYPE_TEXT,
     );
   }
 }

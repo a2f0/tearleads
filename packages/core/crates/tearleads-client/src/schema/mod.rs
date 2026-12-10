@@ -212,13 +212,26 @@ pub fn ensure_tables<S: StoragePort + ?Sized>(
     })?;
 
     with_savepoint(storage, ENSURE_TABLES_SAVEPOINT, |tx| {
+        let mut newly_created_fts: Vec<&str> = Vec::new();
         for table in &unique {
+            if table.kind == TableKind::Virtual
+                && table.category == TableCategory::Fts5Virtual
+                && !migrations_registry::has_table(tx, table.name)?
+            {
+                newly_created_fts.push(table.name);
+            }
             exec_plain(tx, table.create_sql)?;
         }
         for table in &unique {
             for &index_sql in table.indexes {
                 exec_plain(tx, index_sql)?;
             }
+        }
+        for fts_name in newly_created_fts {
+            exec_plain(
+                tx,
+                &format!(r#"INSERT INTO "{fts_name}"("{fts_name}") VALUES('rebuild')"#),
+            )?;
         }
         Ok(())
     })

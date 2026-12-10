@@ -23,6 +23,7 @@ export const toolDocumentProjectorDefinition = createEquipmentDocumentType({
   createLabel: "Tool",
   kind: TOOL_DOCUMENT_KIND,
   label: "tool",
+  searchAliases: ["tools"],
   typeOptions: TOOL_TYPE_OPTIONS,
   untitledTitle: "Untitled tool",
 });

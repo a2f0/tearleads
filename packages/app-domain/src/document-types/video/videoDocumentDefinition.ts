@@ -11,5 +11,6 @@ export const videoDocumentProjectorDefinition = createFileDocumentType({
   kind: VIDEO_DOCUMENT_KIND,
   label: "video",
   readFields: readVideoDocumentFieldsFromRecord,
+  searchAliases: ["videos"],
   untitledTitle: VIDEO_DOCUMENT_UNTITLED_TITLE,
 });

@@ -142,5 +142,5 @@ export async function createRealSearchSdkFixture(
     ),
   ];
 
-  return { database, loggedErrors, sdk, spies };
+  return { database, execSql, loggedErrors, sdk, spies };
 }

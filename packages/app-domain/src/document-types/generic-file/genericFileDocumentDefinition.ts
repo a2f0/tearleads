@@ -11,5 +11,6 @@ export const genericFileDocumentProjectorDefinition = createFileDocumentType({
   kind: GENERIC_FILE_DOCUMENT_KIND,
   label: "file",
   readFields: readFileDocumentFieldsFromRecord,
+  searchAliases: ["files"],
   untitledTitle: GENERIC_FILE_DOCUMENT_UNTITLED_TITLE,
 });

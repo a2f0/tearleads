@@ -134,5 +134,6 @@ export const weightDocumentProjectorDefinition: AppDocumentProjectorDefinition =
         title: deriveWeightTitle(trackerName),
       };
     },
+    searchAliases: ["trackers"],
     untitledTitle: WEIGHT_DEFAULT_TITLE,
   };

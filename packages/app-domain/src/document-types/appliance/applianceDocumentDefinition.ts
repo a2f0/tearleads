@@ -23,6 +23,7 @@ export const applianceDocumentProjectorDefinition = createEquipmentDocumentType(
     createLabel: "Appliance",
     kind: APPLIANCE_DOCUMENT_KIND,
     label: "appliance",
+    searchAliases: ["appliances"],
     typeOptions: APPLIANCE_TYPE_OPTIONS,
     untitledTitle: "Untitled appliance",
   },

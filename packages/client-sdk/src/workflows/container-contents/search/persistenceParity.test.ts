@@ -10,6 +10,7 @@ import {
   DOCUMENT_SEARCH_MAX_BODY_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   DOCUMENT_SEARCH_MAX_TITLE_CHARS,
+  DOCUMENT_SEARCH_MAX_TYPE_CHARS,
   extractDefaultDocumentSearchProjection,
   normalizeDocumentSearchText,
 } from "../../../data/documents/documentSearchProjection";
@@ -153,6 +154,7 @@ describe("Rust persistence & search SDK wrapper parity", () => {
       bodyText: "b".repeat(DOCUMENT_SEARCH_MAX_BODY_CHARS + 50),
       structuredText: "s".repeat(DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS + 50),
       title: "t".repeat(DOCUMENT_SEARCH_MAX_TITLE_CHARS + 50),
+      typeText: "k".repeat(DOCUMENT_SEARCH_MAX_TYPE_CHARS + 50),
     });
     expect(capped.attachmentText.length).toBe(
       DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
@@ -162,6 +164,7 @@ describe("Rust persistence & search SDK wrapper parity", () => {
       DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
     );
     expect(capped.title.length).toBe(DOCUMENT_SEARCH_MAX_TITLE_CHARS);
+    expect(capped.typeText.length).toBe(DOCUMENT_SEARCH_MAX_TYPE_CHARS);
   });
 
   test("calendar normalization and exdates match canonical sorting and clamping", () => {

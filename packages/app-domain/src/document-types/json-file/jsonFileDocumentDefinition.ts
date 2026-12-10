@@ -42,5 +42,6 @@ export const jsonFileDocumentProjectorDefinition: AppDocumentProjectorDefinition
       readJsonFileFieldsFromRecord,
       deriveJsonFileTitle,
     ),
+    searchAliases: ["files"],
     untitledTitle: JSON_FILE_UNTITLED_TITLE,
   };

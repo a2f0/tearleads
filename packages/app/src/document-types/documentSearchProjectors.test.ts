@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-projectors/appDocumentProjectors";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+  APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
+} from "@tearleads/app-domain/document-projectors/appDocumentProjectors";
 import {
   ENV_FILE_DOCUMENT_KIND,
   ENV_FILE_NAME_FIELD,
@@ -169,8 +175,99 @@ describe("app document search projectors exclude sensitive fields", () => {
       expect(combined).toContain("grace@navy.example");
       expect(combined).not.toContain("mlkem768_raw_public_key_blob_xyz");
       expect(combined).not.toContain("usr_internal_998877");
+      expect(projection?.typeText).toBe("contact contacts");
     } finally {
       doc.free();
+    }
+  });
+});
+
+interface ParityFixtureEntry {
+  readonly kind: string;
+  readonly expected: {
+    readonly search: { readonly typeText: string } | null;
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseParityFixtureEntry(
+  line: string,
+  relPath: string,
+): ParityFixtureEntry {
+  const parsed: unknown = JSON.parse(line);
+  const kind = isRecord(parsed) ? Reflect.get(parsed, "kind") : undefined;
+  if (!isRecord(parsed) || typeof kind !== "string") {
+    throw new Error(`Invalid parity fixture entry kind in ${relPath}`);
+  }
+  const expected = Reflect.get(parsed, "expected");
+  if (!isRecord(expected) || !("search" in expected)) {
+    throw new Error(`Invalid parity fixture expected.search in ${relPath}`);
+  }
+  const search = Reflect.get(expected, "search");
+  if (search === null) {
+    return { expected: { search: null }, kind };
+  }
+  const typeText = isRecord(search)
+    ? Reflect.get(search, "typeText")
+    : undefined;
+  if (!isRecord(search) || typeof typeText !== "string") {
+    throw new Error(
+      `Invalid parity fixture expected.search.typeText in ${relPath}`,
+    );
+  }
+  return {
+    expected: { search: { typeText } },
+    kind,
+  };
+}
+
+describe("documentSearchProjectors parity fixtures", () => {
+  test("extractStoredDocumentSearchProjection typeText matches all Rust parity fixtures across every app document kind", async () => {
+    const repoRoot = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../..",
+    );
+    const fixtureFiles = [
+      "packages/core/crates/tearleads-engine/src/fixtures/ts_projector_parity_identity.jsonl",
+      "packages/core/crates/tearleads-engine/src/fixtures/ts_projector_parity_records.jsonl",
+    ];
+    const seenSearchableKinds = new Set<string>();
+
+    for (const relPath of fixtureFiles) {
+      const lines = readFileSync(resolve(repoRoot, relPath), "utf8")
+        .trimEnd()
+        .split("\n");
+      for (const line of lines) {
+        const entry = parseParityFixtureEntry(line, relPath);
+        const doc = await createDocument("projector-type-text-parity-peer");
+        try {
+          initializeStoredDocumentKind(
+            doc,
+            entry.kind,
+            APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+          );
+          doc.commit();
+          const projection = extractStoredDocumentSearchProjection(
+            doc,
+            APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+          );
+          if (entry.expected.search === null) {
+            expect(projection).toBeNull();
+          } else {
+            seenSearchableKinds.add(entry.kind);
+            expect(projection?.typeText).toBe(entry.expected.search.typeText);
+          }
+        } finally {
+          doc.free();
+        }
+      }
+    }
+
+    for (const definition of APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS) {
+      expect(seenSearchableKinds.has(definition.kind)).toBe(true);
     }
   });
 });

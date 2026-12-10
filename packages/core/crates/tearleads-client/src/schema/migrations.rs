@@ -265,7 +265,7 @@ pub fn assert_restorable_local_schema_ledger(rows: &[SqlRow]) -> Result<(), Sche
     Ok(())
 }
 
-/// Migrates `storage` to [`super::LOCAL_SCHEMA_LATEST_VERSION`] (`25`) using
+/// Migrates `storage` to [`super::LOCAL_SCHEMA_LATEST_VERSION`] (`26`) using
 /// the canonical append-only migrations list.
 ///
 /// # Errors
