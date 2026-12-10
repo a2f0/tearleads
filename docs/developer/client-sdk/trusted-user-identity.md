@@ -71,12 +71,18 @@ takes one only when it is the chain its checkpoint pins:
   the head's signed fields cannot differ from the state the checkpoint pins.
 - Its active devices and current key epoch are the ones that head names, and
   every public key hashes to its recorded fingerprint.
+- Its history has the shape every verified chain has: no more devices,
+  versions, or key epochs than a chain may hold, each device id once, each
+  device added by a state of the chain and removed only by a later one, no
+  state hash at two versions, and key epochs opened in order from genesis.
 
 What decides who may sign the next state is therefore covered by the
 checkpoint's hash, and a stored chain authorizes nothing the checkpoint does
 not already pin. Devices the chain removed, earlier key epochs, and earlier
 versions' hashes are not covered by the head's hash. They rest on the local
-database, as the pins and checkpoints beside them do.
+database, as the pins and checkpoints beside them do, but the shape rules keep
+any of them from standing in front of an entry the head covers: a signer is
+looked up by device id and a cited state by its hash, and each names one entry.
 
 A stored chain can only spare work. A value that is absent, unparsable, or
 not its checkpoint's is ignored, and one that refuses the links it is asked

@@ -123,6 +123,22 @@ function store(execSql: ExecSql, text: string | null) {
   );
 }
 
+/**
+ * The devices of the fixture's third state: one active since genesis, one
+ * removed at version 3, and one added at version 2.
+ */
+function devicesOf(stored: UserDeviceChainProgress) {
+  const active = stored.devices.find(
+    (device) => device.addedVersion === 1 && device.removedVersion === null,
+  );
+  const removed = stored.devices.find(
+    (device) => device.removedVersion !== null,
+  );
+  const addedLater = stored.devices.find((device) => device.addedVersion === 2);
+  if (!active || !removed || !addedLater) throw new Error("no such device");
+  return { active, addedLater, removed };
+}
+
 function binding(progress: UserDeviceChainProgress) {
   return {
     checkpoint: userDeviceStateCheckpoint(progress),
@@ -197,14 +213,53 @@ test("a stored chain that is not the checkpoint's is read again and replaced", a
       ...stored,
       trusted: true,
     })),
+    // What the head's hash does not cover must still be a chain's history.
+    "a removed entry under an active device's id": edit((stored) => {
+      const { active } = devicesOf(stored);
+      return {
+        ...stored,
+        devices: [{ ...active, removedVersion: 2 }, ...stored.devices],
+      };
+    }),
+    "a device removed after the head": edit((stored) => {
+      Object.assign(devicesOf(stored).removed, { removedVersion: 4 });
+    }),
+    "a device removed by the state that added it": edit((stored) => {
+      Object.assign(devicesOf(stored).removed, { removedVersion: 1 });
+    }),
+    "a device added after the head": edit((stored) => {
+      Object.assign(devicesOf(stored).addedLater, { addedVersion: 4 });
+    }),
+    "a state hash held at two versions": edit((stored) => ({
+      ...stored,
+      stateHashes: [stored.stateHashes[2], ...stored.stateHashes.slice(1)],
+    })),
+    "a key epoch opened after the head": edit((stored) => {
+      Object.assign(stored.keyEpochs[1] ?? {}, { openedVersion: 4 });
+    }),
+    "key epochs opened out of order": edit((stored) => {
+      Object.assign(stored.keyEpochs[1] ?? {}, { openedVersion: 1 });
+    }),
+    "a first key epoch opened after genesis": edit((stored) => {
+      Object.assign(stored.keyEpochs[0] ?? {}, { openedVersion: 2 });
+    }),
+    "more devices than a chain may hold": edit((stored) => {
+      const { removed } = devicesOf(stored);
+      const extra = Array.from({ length: 1025 }, () => ({
+        ...removed,
+        deviceId: crypto.randomUUID(),
+      }));
+      return { ...stored, devices: [...stored.devices, ...extra] };
+    }),
   };
+  const fullRead = JSON.stringify([{ afterVersion: 0, links: 3 }]);
   for (const [what, text] of Object.entries(unusable)) {
     await store(peer.execSql, text);
     const read = await peer.resolveInNewSession();
-    expect({ what, reads: read.reads }).toEqual({
-      what,
-      reads: [{ afterVersion: 0, links: 3 }],
-    });
+    // Compared as one line, so a failure names its case.
+    expect(`${what}: ${JSON.stringify(read.reads)}`).toBe(
+      `${what}: ${fullRead}`,
+    );
     expect(read.progress).toEqual(peer.at(3));
     expect({ what, stored: await storedText(peer.execSql) }).toEqual({
       what,
@@ -341,6 +396,14 @@ test("a restored chain is bound to its user, root identity, and checkpoint", asy
 
   expect(await restoreStoredChain(text, bound)).toEqual(peer.at(3));
   expect(await restoreStoredChain(null, bound)).toBeNull();
+  // Every state of a verified chain restores: genesis, an added device, a
+  // removal that opens a key epoch, and what follows it.
+  for (const version of [1, 2, 3, 4, 5]) {
+    const verified = peer.at(version);
+    expect(
+      await restoreStoredChain(encodeStoredChain(verified), binding(verified)),
+    ).toEqual(verified);
+  }
   const refused = [
     binding(peer.at(2)),
     binding(peer.at(4)),

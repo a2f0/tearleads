@@ -11,6 +11,12 @@ import {
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
+import {
+  MAX_USER_DEVICE_STATE_VERSION,
+  MAX_USER_DEVICES,
+  MAX_USER_KEY_EPOCH,
+  MAX_USER_LIFETIME_DEVICES,
+} from "@tearleads/validators/util";
 
 /*
  * A verified device chain as the checkpoint store keeps it, and the checks
@@ -25,7 +31,9 @@ import { isPlainObject } from "@tearleads/validators/isPlainObject";
  * can then authorize nothing the checkpoint does not already pin. Devices the
  * chain removed, earlier key epochs, and earlier versions' hashes are not
  * covered by the head's hash: they rest on the local database, as the pins
- * and checkpoints beside them do.
+ * and checkpoints beside them do. They must still have the shape every chain
+ * the verifier accepts has (`assertHistoryShape`), so no stored entry can
+ * stand in front of one the head covers.
  *
  * Anything that fails here is not evidence against the server. The caller
  * drops the stored chain and reads from genesis, exactly as a device that
@@ -66,8 +74,9 @@ function count(value: unknown): number {
     : unusable();
 }
 
-function list(value: unknown): readonly unknown[] {
-  return Array.isArray(value) ? value : unusable();
+/** An array of at most `limit` entries, the most a verified chain holds. */
+function list(value: unknown, limit: number): readonly unknown[] {
+  return Array.isArray(value) && value.length <= limit ? value : unusable();
 }
 
 function signerKind(value: unknown): UnsignedUserDeviceState["signerKind"] {
@@ -125,7 +134,7 @@ function readHead(value: unknown): UnsignedUserDeviceState {
     rootSigningKeyFingerprint: text(head("rootSigningKeyFingerprint")),
     rootRecoveryKeyFingerprint: text(head("rootRecoveryKeyFingerprint")),
     userEncryptionKeyFingerprint: text(head("userEncryptionKeyFingerprint")),
-    devices: list(head("devices")).map(readEntry),
+    devices: list(head("devices"), MAX_USER_DEVICES).map(readEntry),
     keyEnvelopesHash: text(head("keyEnvelopesHash")),
     sealedUserKeyringHash: nullableText(head("sealedUserKeyringHash")),
     signedAt: text(head("signedAt")),
@@ -198,9 +207,16 @@ function readProgress(value: unknown): UserDeviceChainProgress {
     rootSigningKeyFingerprint: text(progress("rootSigningKeyFingerprint")),
     rootRecoveryKeyFingerprint: text(progress("rootRecoveryKeyFingerprint")),
     head: readHead(progress("head")),
-    stateHashes: list(progress("stateHashes")).map(text),
-    devices: list(progress("devices")).map(readDevice),
-    keyEpochs: list(progress("keyEpochs")).map(readKeyEpoch),
+    stateHashes: list(
+      progress("stateHashes"),
+      MAX_USER_DEVICE_STATE_VERSION,
+    ).map(text),
+    devices: list(progress("devices"), MAX_USER_LIFETIME_DEVICES).map(
+      readDevice,
+    ),
+    keyEpochs: list(progress("keyEpochs"), MAX_USER_KEY_EPOCH).map(
+      readKeyEpoch,
+    ),
   };
 }
 
@@ -227,9 +243,7 @@ function assertActiveDevicesAreTheHeads(
     progress.head.devices.map((entry) => [entry.deviceId, entry]),
   );
   need(
-    named.size === progress.head.devices.length &&
-      named.size === new Set(active.map((device) => device.deviceId)).size &&
-      named.size === active.length,
+    named.size === progress.head.devices.length && named.size === active.length,
   );
   for (const device of active) {
     const entry = named.get(device.deviceId);
@@ -243,6 +257,44 @@ function assertActiveDevicesAreTheHeads(
   }
 }
 
+/**
+ * What the head's hash does not cover has the shape of a chain's history, as
+ * the verifier builds it (`keying/device/transition.rs` and `chain.rs` of
+ * `@tearleads/core`). Each rule holds for every chain verified from genesis:
+ *
+ * - A device id is held once. A removed id never returns and a state names an
+ *   id once, so a signer is looked up among entries with distinct ids and no
+ *   stored entry can shadow the one the head names.
+ * - A device is added by a state of the chain and removed, if at all, by a
+ *   later one.
+ * - No two versions share a state hash, so a cited hash names one version.
+ * - Genesis opens key epoch 1, and each later epoch opens at a later state.
+ */
+function assertHistoryShape(progress: UserDeviceChainProgress): void {
+  const { devices, head, keyEpochs, stateHashes } = progress;
+  need(
+    new Set(devices.map((device) => device.deviceId)).size === devices.length &&
+      new Set(stateHashes).size === stateHashes.length &&
+      keyEpochs[0]?.openedVersion === 1,
+  );
+  for (const device of devices) {
+    need(
+      device.addedVersion <= head.version &&
+        (device.removedVersion === null ||
+          (device.addedVersion < device.removedVersion &&
+            device.removedVersion <= head.version)),
+    );
+  }
+  keyEpochs.forEach((epoch, index) => {
+    const earlier = keyEpochs[index - 1]?.openedVersion ?? 0;
+    need(
+      epoch.keyEpoch === index + 1 &&
+        earlier < epoch.openedVersion &&
+        epoch.openedVersion <= head.version,
+    );
+  });
+}
+
 /** The chain's own account of itself agrees with the head it ends at. */
 function assertChainEndsAtHead(progress: UserDeviceChainProgress): void {
   const { head, keyEpochs, stateHashes } = progress;
@@ -253,10 +305,10 @@ function assertChainEndsAtHead(progress: UserDeviceChainProgress): void {
       stateHashes.length === head.version &&
       (stateHashes.at(-2) ?? null) === head.prevStateHash &&
       keyEpochs.length === head.keyEpoch &&
-      keyEpochs.every((epoch, index) => epoch.keyEpoch === index + 1) &&
       keyEpochs.at(-1)?.userEncryptionKeyFingerprint ===
         head.userEncryptionKeyFingerprint,
   );
+  assertHistoryShape(progress);
   assertActiveDevicesAreTheHeads(progress);
 }
 
