@@ -33,6 +33,8 @@ const MAX_RETAINED_UPLOAD_ITEMS = 2000;
  */
 export interface ExplorerUploadHistory {
   add: (items: ReadonlyArray<ExplorerUploadItem>) => void;
+  /** Drop every confirmed completed (`uploaded`) item; keeps all other states. */
+  clearCompleted: () => void;
   dispatch: (itemIds: Iterable<string>, event: ExplorerUploadItemEvent) => void;
   getSnapshot: () => ReadonlyArray<ExplorerUploadItem>;
   /** Unique across every manager that shares this scope. */
@@ -74,6 +76,27 @@ function applyUploadEvent(
     return updated;
   });
   return changed ? next : null;
+}
+
+async function confirmUpload(
+  source: UploadConfirmationQueries,
+  itemId: string,
+  localId: string,
+  dispatch: (itemIds: Iterable<string>, event: ExplorerUploadItemEvent) => void,
+) {
+  try {
+    const syncState = await source.loadDocumentSyncState(localId);
+    // The transition ignores a confirmation for an item that has since
+    // failed or already been settled.
+    if (syncState === null) {
+      // Deleted before it synced: nothing is left to confirm or watch.
+      dispatch([itemId], { type: "document-missing" });
+    } else if (syncState.status === "synced") {
+      dispatch([itemId], { type: "upload-confirmed" });
+    }
+  } catch {
+    // The next completed run of the lane checks again.
+  }
 }
 
 function createExplorerUploadHistory(
@@ -140,27 +163,7 @@ function createExplorerUploadHistory(
       if (lane?.status !== "complete") continue;
       if (checkedRunByItemId.get(item.id) === lane.runCount) continue;
       checkedRunByItemId.set(item.id, lane.runCount);
-      void confirmUpload(queries, item.id, item.localId);
-    }
-  }
-
-  async function confirmUpload(
-    source: UploadConfirmationQueries,
-    itemId: string,
-    localId: string,
-  ) {
-    try {
-      const syncState = await source.loadDocumentSyncState(localId);
-      // The transition ignores a confirmation for an item that has since
-      // failed or already been settled.
-      if (syncState === null) {
-        // Deleted before it synced: nothing is left to confirm or watch.
-        dispatch([itemId], { type: "document-missing" });
-      } else if (syncState.status === "synced") {
-        dispatch([itemId], { type: "upload-confirmed" });
-      }
-    } catch {
-      // The next completed run of the lane checks again.
+      void confirmUpload(queries, item.id, item.localId, dispatch);
     }
   }
 
@@ -170,6 +173,13 @@ function createExplorerUploadHistory(
         publish(
           trimRetainedUploadItems([...sliceStore.getSnapshot(), ...added]),
         );
+    },
+    clearCompleted() {
+      const current = sliceStore.getSnapshot();
+      const remaining = current.filter((item) => item.status !== "uploaded");
+      if (remaining.length !== current.length) {
+        publish(remaining);
+      }
     },
     dispatch,
     getSnapshot: sliceStore.getSnapshot,

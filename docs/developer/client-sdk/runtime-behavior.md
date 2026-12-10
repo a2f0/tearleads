@@ -265,7 +265,9 @@ recorded. Each says where to open it: a document's projected `containerId` (null
 when orphaned), and a file's `storageKey` and `blobId`. Read it through
 [`getDomainDownloadHistorySnapshot`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)
 and
-[`subscribeToDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts).
+[`subscribeToDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts),
+and drop recorded completions with
+[`clearDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts).
 [`getOrCreateDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)
 returns the scope's history object, as
 [`getOrCreateDomainSyncCoordinator`](../../../packages/client-sdk/src/data/sync/syncCoordinator.ts)

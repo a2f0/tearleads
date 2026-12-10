@@ -8,6 +8,7 @@ export {
 } from "../../data/sync/crdtPeerSeed";
 export {
   type CompletedDownloadItem,
+  clearDomainDownloadHistory,
   type DomainDownloadHistory,
   type DomainDownloadHistorySnapshot,
   getDomainDownloadHistorySnapshot,

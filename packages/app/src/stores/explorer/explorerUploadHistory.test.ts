@@ -162,3 +162,56 @@ test("item ids stay unique across managers that share a scope", () => {
     "upload-2",
   ]);
 });
+
+test("clearCompleted removes only uploaded items and ignores scopes with none", () => {
+  const history = getOrCreateExplorerUploadHistory(createDomainScope());
+  let notifications = 0;
+  history.subscribe(() => {
+    notifications += 1;
+  });
+
+  const make = (
+    id: string,
+    status: ExplorerUploadItem["status"],
+  ): ExplorerUploadItem => ({
+    containerId: "folder",
+    error: status === "failed" ? "boom" : null,
+    fileName: `${id}.txt`,
+    fileSize: 1,
+    id,
+    localId: status === "uploaded" || status === "imported" ? id : null,
+    status,
+    storageKeys: [],
+  });
+
+  history.add([
+    make("queued", "queued"),
+    make("importing", "importing"),
+    make("imported", "imported"),
+    make("removed", "removed"),
+    make("failed", "failed"),
+    make("cancelled", "cancelled"),
+  ]);
+  notifications = 0;
+
+  history.clearCompleted();
+  expect(notifications).toBe(0);
+  expect(history.getSnapshot()).toHaveLength(6);
+
+  history.add([make("done-1", "uploaded"), make("done-2", "uploaded")]);
+  notifications = 0;
+
+  history.clearCompleted();
+  expect(notifications).toBe(1);
+  expect(history.getSnapshot().map((item) => item.id)).toEqual([
+    "queued",
+    "importing",
+    "imported",
+    "removed",
+    "failed",
+    "cancelled",
+  ]);
+
+  history.clearCompleted();
+  expect(notifications).toBe(1);
+});

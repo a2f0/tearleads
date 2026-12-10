@@ -41,6 +41,8 @@ export interface DomainDownloadHistorySnapshot {
 }
 
 export interface DomainDownloadHistory {
+  /** Drop every recorded completion; a no-op when already empty. */
+  clear: () => void;
   getSnapshot: () => DomainDownloadHistorySnapshot;
   /** A download finished; a repeat of the same item moves it to the front. */
   recordCompleted: (item: CompletedDownloadItem) => void;
@@ -50,6 +52,9 @@ export interface DomainDownloadHistory {
 // The newest completions kept, so a large first hydration cannot grow the
 // history without bound.
 const MAX_COMPLETED_DOWNLOADS = 2000;
+const EMPTY_DOWNLOAD_HISTORY_SNAPSHOT: DomainDownloadHistorySnapshot = {
+  completed: [],
+};
 
 function completedDownloadKey(item: CompletedDownloadItem): string {
   return item.objectKind === "attachment"
@@ -62,8 +67,15 @@ function createDomainDownloadHistory(): DomainDownloadHistory {
   // Oldest first, so recording is a delete and a set; the newest-first
   // snapshot is built only when read after a change.
   const items = new Map<string, CompletedDownloadItem>();
-  let snapshot: DomainDownloadHistorySnapshot | null = { completed: [] };
+  let snapshot: DomainDownloadHistorySnapshot | null =
+    EMPTY_DOWNLOAD_HISTORY_SNAPSHOT;
   return {
+    clear() {
+      if (items.size === 0) return;
+      items.clear();
+      snapshot = EMPTY_DOWNLOAD_HISTORY_SNAPSHOT;
+      listeners.notify();
+    },
     getSnapshot() {
       snapshot ??= { completed: [...items.values()].reverse() };
       return snapshot;
@@ -96,6 +108,10 @@ export function getOrCreateDomainDownloadHistory(
   const created = createDomainDownloadHistory();
   historiesByScope.set(domainScope, created);
   return created;
+}
+
+export function clearDomainDownloadHistory(domainScope: DomainScope): void {
+  historiesByScope.get(domainScope)?.clear();
 }
 
 export function recordDomainCompletedDownload(

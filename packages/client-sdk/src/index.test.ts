@@ -201,6 +201,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "checkNativePurchaseEligibility",
   "classifyContainerWriteRefusal",
   "classifySyncRefusalCode",
+  "clearDomainDownloadHistory",
   "clearRemoteSyncState",
   "containerWriterProjectionFromRekeyPlan",
   "createBackupFileName",

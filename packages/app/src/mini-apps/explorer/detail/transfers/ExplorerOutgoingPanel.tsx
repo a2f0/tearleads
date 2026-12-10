@@ -15,6 +15,7 @@ import {
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
+import { getOrCreateExplorerUploadHistory } from "../../../../stores/explorer/explorerUploadHistory";
 import { getQueueItems } from "../../../../stores/sync-queues/queueReadMachine";
 import { getOrCreatePendingWriteQueueStore } from "../../../../stores/sync-queues/syncQueueStores";
 import { useQueueRead } from "../../../../stores/sync-queues/useQueueRead";
@@ -25,6 +26,7 @@ import {
   getExplorerUploadsSummaryLabel,
   getExplorerWriteQueueSummaryLabel,
 } from "../../labels";
+import { useExplorerClearCompletedAction } from "../../toolbar/useExplorerClearCompletedAction";
 import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
 import {
   ExplorerWriteQueueEntryView,
@@ -358,10 +360,38 @@ export function ExplorerOutgoingPanel({
     dbReady ? documentQueries : null,
   );
   const actions = useWriteQueueActions(documentQueries, domainScope);
+  const writes = state.status === "failed" ? NO_ITEMS : getQueueItems(state);
+  const pendingUploadDocumentIds = useMemo(
+    () =>
+      new Set(
+        writes.flatMap((write) =>
+          write.objectKind === "document" && write.namespace === null
+            ? [write.localId]
+            : [],
+        ),
+      ),
+    [writes],
+  );
+  // Only standalone completed uploads render as Complete in the table; an
+  // uploaded file whose document later acquired a pending write reads as that
+  // queued write instead.
+  const hasCompletedUploads = useMemo(
+    () =>
+      shared.uploadManager.items.some(
+        (item) =>
+          item.status === "uploaded" &&
+          (item.localId === null ||
+            !pendingUploadDocumentIds.has(item.localId)),
+      ),
+    [pendingUploadDocumentIds, shared.uploadManager.items],
+  );
   const handleRefresh = useCallback(
     () => requestAllDomainSyncLanes(domainScope),
     [domainScope],
   );
+  const handleClearCompleted = useCallback(() => {
+    getOrCreateExplorerUploadHistory(domainScope).clearCompleted();
+  }, [domainScope]);
   // The same Refresh as Incoming: re-request sync for the scope, which
   // re-drives each imported file's existing upload (never re-importing it)
   // and every queued write, an entry's included.
@@ -369,6 +399,13 @@ export function ExplorerOutgoingPanel({
     disabled: !shared.online || !shared.isAuthenticated,
     onRefresh: handleRefresh,
     priority: 200,
+  });
+  useExplorerClearCompletedAction({
+    disabled: !hasCompletedUploads,
+    id: "explorer-outgoing-clear-completed",
+    label: EXPLORER_LABELS.outgoingClearCompletedAction,
+    onClear: handleClearCompleted,
+    show: shared.selectedEntryKey === null,
   });
 
   return (
@@ -381,7 +418,7 @@ export function ExplorerOutgoingPanel({
         error={state.status === "failed" ? state.message : null}
         loading={state.status === "loading"}
         snapshot={snapshot}
-        writes={state.status === "failed" ? NO_ITEMS : getQueueItems(state)}
+        writes={writes}
       />
     </MiniAppPanel>
   );
