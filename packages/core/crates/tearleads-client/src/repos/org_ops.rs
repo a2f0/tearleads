@@ -111,13 +111,10 @@ pub fn load_or_save_org_provisioning_attempt<S: StoragePort + ?Sized>(
                 r#"SELECT replaced_organization_id, user_id, organization_id, root_container_id,
                           identity_bundle_format, serialized_artifacts, creation_intent, created_at
                    FROM "organization_provisioning_attempts"
-                   WHERE (user_id = ?1 AND creation_intent = ?2)
-                      OR replaced_organization_id = ?3
-                   LIMIT 1"#,
+                   WHERE user_id = ?1 AND creation_intent = ?2"#,
                 vec![
                     SqlValue::Text(candidate.user_id.clone()),
                     SqlValue::Text(intent.to_owned()),
-                    SqlValue::Text(candidate.replaced_organization_id.clone()),
                 ],
             )?
         } else {
@@ -126,14 +123,18 @@ pub fn load_or_save_org_provisioning_attempt<S: StoragePort + ?Sized>(
                 r#"SELECT replaced_organization_id, user_id, organization_id, root_container_id,
                           identity_bundle_format, serialized_artifacts, creation_intent, created_at
                    FROM "organization_provisioning_attempts"
-                   WHERE replaced_organization_id = ?1"#,
-                vec![SqlValue::Text(candidate.replaced_organization_id.clone())],
+                   WHERE replaced_organization_id = ?1 AND user_id = ?2"#,
+                vec![
+                    SqlValue::Text(candidate.replaced_organization_id.clone()),
+                    SqlValue::Text(candidate.user_id.clone()),
+                ],
             )?
         };
-        let row = res.rows.first().ok_or_else(|| RepoError::CorruptRow {
-            table: "organization_provisioning_attempts",
-            column: "replaced_organization_id",
-            detail: "inserted or conflicting provisioning attempt not found".to_owned(),
+        let row = res.rows.first().ok_or_else(|| {
+            RepoError::Conflict(format!(
+                "provisioning attempt for {} conflicts with another intent or user",
+                candidate.replaced_organization_id
+            ))
         })?;
         parse_provisioning_row(row)
     })

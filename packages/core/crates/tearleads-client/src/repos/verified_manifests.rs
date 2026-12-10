@@ -142,6 +142,47 @@ fn evict_excess_verified_manifests<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn dedupe_and_collapse_bundles(
+    bundles: &[VerifiedAccessManifestBundle],
+) -> Result<BTreeMap<&str, &VerifiedAccessManifestBundle>, RepoError> {
+    let mut by_hash: BTreeMap<&str, &VerifiedAccessManifestBundle> = BTreeMap::new();
+    for bundle in bundles {
+        if bundle.manifest_hash.is_empty()
+            || bundle.organization_id.is_empty()
+            || bundle.object_kind.is_empty()
+            || bundle.object_id.is_empty()
+        {
+            return Err(RepoError::InvalidInput(
+                "verified manifest bundle requires non-empty identifiers".to_owned(),
+            ));
+        }
+        by_hash.insert(bundle.manifest_hash.as_str(), bundle);
+    }
+    let mut winning_kek_per_container: BTreeMap<&str, (i64, &str)> = BTreeMap::new();
+    for (&hash, bundle) in &by_hash {
+        if bundle.object_kind == KEK_LEVEL_OBJECT_KIND {
+            let candidate = (bundle.epoch, hash);
+            winning_kek_per_container
+                .entry(bundle.object_id.as_str())
+                .and_modify(|best| {
+                    if candidate > *best {
+                        *best = candidate;
+                    }
+                })
+                .or_insert(candidate);
+        }
+    }
+    Ok(by_hash
+        .into_iter()
+        .filter(|&(hash, bundle)| {
+            bundle.object_kind != KEK_LEVEL_OBJECT_KIND
+                || winning_kek_per_container
+                    .get(bundle.object_id.as_str())
+                    .is_some_and(|&(_, win_hash)| win_hash == hash)
+        })
+        .collect())
+}
+
 /// Same as [`write_verified_manifest_bundles`] with an explicit LRU capacity
 /// cap (primarily for deterministic testing).
 ///
@@ -161,20 +202,7 @@ pub fn write_verified_manifest_bundles_with_cap<S: StoragePort + ?Sized>(
             "verified_at must be non-empty and max_bundles must be positive".to_owned(),
         ));
     }
-    // Deduplicate input by manifest_hash (last wins).
-    let mut deduped: BTreeMap<&str, &VerifiedAccessManifestBundle> = BTreeMap::new();
-    for bundle in bundles {
-        if bundle.manifest_hash.is_empty()
-            || bundle.organization_id.is_empty()
-            || bundle.object_kind.is_empty()
-            || bundle.object_id.is_empty()
-        {
-            return Err(RepoError::InvalidInput(
-                "verified manifest bundle requires non-empty identifiers".to_owned(),
-            ));
-        }
-        deduped.insert(bundle.manifest_hash.as_str(), bundle);
-    }
+    let deduped = dedupe_and_collapse_bundles(bundles)?;
 
     run_in_savepoint(storage, "write_verified_manifests", |tx| {
         let hashes: Vec<&str> = deduped.keys().copied().collect();

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
@@ -16,7 +17,7 @@ use tearleads_client::repos::container_reconcile::{
     settle_container_metadata_revalidation,
 };
 use tearleads_client::repos::document_discovery::{
-    DocumentDiscoveryHead, DocumentListingRevalidation, PendingDocumentDiscovery,
+    DocumentDiscoveryHead, DocumentListingRevalidation, StagePendingDiscoveryInput,
     acknowledge_pending_discoveries, begin_discovery_generation,
     clear_discovery_evidence_on_remote_reset, defer_pending_discovery,
     find_document_listing_revalidation, forget_unheld_document_listing_revalidations,
@@ -212,14 +213,11 @@ fn document_discovery_fencing_heads_and_listing_revalidations() {
     let gen1 = begin_discovery_generation(&mut db).unwrap();
     assert!(is_discovery_generation_current(&mut db, gen1).unwrap());
 
-    let entry = PendingDocumentDiscovery {
+    let entry = StagePendingDiscoveryInput {
         container_id: "ctr-1".to_owned(),
         document_id: "doc-1".to_owned(),
         access_epoch: 1,
-        generation: gen1,
         input_json: r#"{"doc":"doc-1","requiresCurrentHead":false}"#.to_owned(),
-        retry_at: 0,
-        attempts: 0,
     };
     assert!(
         stage_pending_document_discoveries(&mut db, std::slice::from_ref(&entry), gen1, &[], &[])
@@ -265,6 +263,12 @@ fn document_discovery_fencing_heads_and_listing_revalidations() {
         links_json: "[]".to_owned(),
     };
     assert!(save_document_discovery_head(&mut db, &head, Some(gen2)).unwrap());
+    let mut fork_head = head.clone();
+    fork_head.manifest_hash = "mh-fork".to_owned();
+    assert!(matches!(
+        save_document_discovery_head(&mut db, &fork_head, Some(gen2)),
+        Err(RepoError::EquivocationDetected { .. })
+    ));
     assert!(
         get_document_discovery_head(&mut db, "doc-1", "mh-1")
             .unwrap()

@@ -144,9 +144,15 @@ pub(super) fn apply_root_deltas_in_tx<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Reclaims up to [`MAX_RECLAIMED_HISTORY_NODES`] managed proof nodes with
-/// `reference_count = 0` in cascading batches, decrementing surviving children
-/// by exact multiplicity.
+/// Reclaims up to [`MAX_RECLAIMED_HISTORY_NODES`] managed proof nodes
+/// (`managed = 1 AND reference_count = 0`) in cascading batches via
+/// `principal_history_nodes_reclaim_idx`, decrementing surviving children by
+/// exact multiplicity.
+///
+/// Unmanaged placeholder rows (`managed = 0`) are intentionally not deleted by
+/// this pass — matching `principalHistoryEvidenceSchema.ts` so pre-index nodes
+/// stay available and the reclaim index stays selective. Org resets purge all
+/// rows via `clear_org_principal_history_and_archive`.
 pub(super) fn reclaim_nodes_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     scope_id: &str,

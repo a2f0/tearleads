@@ -252,6 +252,76 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn is_requester_active_or_unpopulated<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    organization_id: &str,
+    requester_user_id: &str,
+) -> Result<bool, RepoError> {
+    let dir_populated = exec_sql(
+        tx,
+        r#"SELECT 1 FROM "organization_read_model_directory_users"
+           WHERE organization_id = ?1 LIMIT 1"#,
+        vec![SqlValue::Text(organization_id.to_owned())],
+    )?;
+    if dir_populated.rows.is_empty() {
+        return Ok(true);
+    }
+    let active = exec_sql(
+        tx,
+        r#"SELECT 1 FROM "organization_read_model_directory_users"
+           WHERE organization_id = ?1
+             AND user_id = ?2
+             AND status = 'active'
+           LIMIT 1"#,
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(requester_user_id.to_owned()),
+        ],
+    )?;
+    Ok(!active.rows.is_empty())
+}
+
+fn upsert_org_read_model_state_row<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    organization_id: &str,
+    state: &OrgReadModelStateRow,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        tx,
+        r#"INSERT INTO "organization_read_model_state"
+             (organization_id, cursor, profile_document_id, member_group_id,
+              member_group_state_hash, organization_state_hash,
+              organization_state_version, organization_key_epoch,
+              organization_key_fingerprint, organization_member_count, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+           ON CONFLICT (organization_id) DO UPDATE SET
+             cursor = excluded.cursor,
+             profile_document_id = excluded.profile_document_id,
+             member_group_id = excluded.member_group_id,
+             member_group_state_hash = excluded.member_group_state_hash,
+             organization_state_hash = excluded.organization_state_hash,
+             organization_state_version = excluded.organization_state_version,
+             organization_key_epoch = excluded.organization_key_epoch,
+             organization_key_fingerprint = excluded.organization_key_fingerprint,
+             organization_member_count = excluded.organization_member_count,
+             updated_at = excluded.updated_at"#,
+        vec![
+            SqlValue::Text(organization_id.to_owned()),
+            SqlValue::Text(state.cursor.clone()),
+            opt_text_bind(state.profile_document_id.as_deref()),
+            SqlValue::Text(state.member_group_id.clone()),
+            SqlValue::Text(state.member_group_state_hash.clone()),
+            SqlValue::Text(state.organization_state_hash.clone()),
+            SqlValue::Integer(state.organization_state_version),
+            SqlValue::Integer(state.organization_key_epoch),
+            SqlValue::Text(state.organization_key_fingerprint.clone()),
+            SqlValue::Integer(state.organization_member_count),
+            SqlValue::Text(state.updated_at.clone()),
+        ],
+    )?;
+    Ok(())
+}
+
 /// Applies an organization read-model snapshot or delta response transactionally
 /// inside a `SAVEPOINT` with cursor CAS, requester denial clearing, lane updates,
 /// inactive-requester pruning, and post-write membership binding checks.
@@ -267,6 +337,13 @@ pub fn apply_org_read_model_response<S: StoragePort + ?Sized>(
         let stored_cursor = existing_state.as_ref().map(|s| s.cursor.as_str());
         if stored_cursor != input.requested_cursor.as_deref() {
             if stored_cursor == Some(input.state.cursor.as_str()) {
+                if !is_requester_active_or_unpopulated(
+                    tx,
+                    &input.organization_id,
+                    &input.requester_user_id,
+                )? {
+                    return Ok(ApplyOrgReadModelOutcome::Stale);
+                }
                 upsert_requester_and_clear_denial(
                     tx,
                     &input.organization_id,
@@ -285,39 +362,7 @@ pub fn apply_org_read_model_response<S: StoragePort + ?Sized>(
             ));
         }
 
-        let _ = exec_sql(
-            tx,
-            r#"INSERT INTO "organization_read_model_state"
-                 (organization_id, cursor, profile_document_id, member_group_id,
-                  member_group_state_hash, organization_state_hash,
-                  organization_state_version, organization_key_epoch,
-                  organization_key_fingerprint, organization_member_count, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-               ON CONFLICT (organization_id) DO UPDATE SET
-                 cursor = excluded.cursor,
-                 profile_document_id = excluded.profile_document_id,
-                 member_group_id = excluded.member_group_id,
-                 member_group_state_hash = excluded.member_group_state_hash,
-                 organization_state_hash = excluded.organization_state_hash,
-                 organization_state_version = excluded.organization_state_version,
-                 organization_key_epoch = excluded.organization_key_epoch,
-                 organization_key_fingerprint = excluded.organization_key_fingerprint,
-                 organization_member_count = excluded.organization_member_count,
-                 updated_at = excluded.updated_at"#,
-            vec![
-                SqlValue::Text(input.organization_id.clone()),
-                SqlValue::Text(input.state.cursor.clone()),
-                opt_text_bind(input.state.profile_document_id.as_deref()),
-                SqlValue::Text(input.state.member_group_id.clone()),
-                SqlValue::Text(input.state.member_group_state_hash.clone()),
-                SqlValue::Text(input.state.organization_state_hash.clone()),
-                SqlValue::Integer(input.state.organization_state_version),
-                SqlValue::Integer(input.state.organization_key_epoch),
-                SqlValue::Text(input.state.organization_key_fingerprint.clone()),
-                SqlValue::Integer(input.state.organization_member_count),
-                SqlValue::Text(input.state.updated_at.clone()),
-            ],
-        )?;
+        upsert_org_read_model_state_row(tx, &input.organization_id, &input.state)?;
         upsert_requester_and_clear_denial(
             tx,
             &input.organization_id,

@@ -102,22 +102,33 @@ pub fn save_principal_history_prefix<S: StoragePort + ?Sized>(
                 opt_text_bind(prefix.root_hash.as_deref()),
             ],
         )?;
-        let mut root_deltas = Vec::new();
         if let Some(new_root) = &prefix.root_hash {
-            root_deltas.push(PrincipalHistoryRootDelta {
-                hash: new_root.clone(),
-                delta: 1,
-            });
+            apply_root_deltas_in_tx(
+                tx,
+                &prefix.scope_id,
+                &prefix.organization_id,
+                &[PrincipalHistoryRootDelta {
+                    hash: new_root.clone(),
+                    delta: 1,
+                }],
+            )?;
         }
-        if let Some(prev) = previous
-            && let Some(old_root) = prev.root_hash
-        {
-            root_deltas.push(PrincipalHistoryRootDelta {
-                hash: old_root,
-                delta: -1,
-            });
+        if let Some(prev) = previous {
+            if let Some(old_root) = prev.root_hash {
+                apply_root_deltas_in_tx(
+                    tx,
+                    &prev.scope_id,
+                    &prev.organization_id,
+                    &[PrincipalHistoryRootDelta {
+                        hash: old_root,
+                        delta: -1,
+                    }],
+                )?;
+            }
+            if prev.scope_id != prefix.scope_id || prev.organization_id != prefix.organization_id {
+                let _ = reclaim_nodes_in_tx(tx, &prev.scope_id, &prev.organization_id)?;
+            }
         }
-        apply_root_deltas_in_tx(tx, &prefix.scope_id, &prefix.organization_id, &root_deltas)?;
         let _ = reclaim_completed_stages_for_prefix_in_tx(
             tx,
             &prefix.scope_id,
@@ -257,22 +268,33 @@ pub fn save_principal_history_stage<S: StoragePort + ?Sized>(
                 opt_text_bind(stage.root_hash.as_deref()),
             ],
         )?;
-        let mut root_deltas = Vec::new();
         if let Some(new_root) = &stage.root_hash {
-            root_deltas.push(PrincipalHistoryRootDelta {
-                hash: new_root.clone(),
-                delta: 1,
-            });
+            apply_root_deltas_in_tx(
+                tx,
+                &stage.scope_id,
+                &stage.organization_id,
+                &[PrincipalHistoryRootDelta {
+                    hash: new_root.clone(),
+                    delta: 1,
+                }],
+            )?;
         }
-        if let Some(prev) = previous
-            && let Some(old_root) = prev.root_hash
-        {
-            root_deltas.push(PrincipalHistoryRootDelta {
-                hash: old_root,
-                delta: -1,
-            });
+        if let Some(prev) = previous {
+            if let Some(old_root) = prev.root_hash {
+                apply_root_deltas_in_tx(
+                    tx,
+                    &prev.scope_id,
+                    &prev.organization_id,
+                    &[PrincipalHistoryRootDelta {
+                        hash: old_root,
+                        delta: -1,
+                    }],
+                )?;
+            }
+            if prev.scope_id != stage.scope_id || prev.organization_id != stage.organization_id {
+                let _ = reclaim_nodes_in_tx(tx, &prev.scope_id, &prev.organization_id)?;
+            }
         }
-        apply_root_deltas_in_tx(tx, &stage.scope_id, &stage.organization_id, &root_deltas)?;
         let _ = reclaim_excess_stages_for_writer_in_tx(
             tx,
             &stage.scope_id,

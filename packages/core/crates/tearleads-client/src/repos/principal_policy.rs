@@ -187,18 +187,41 @@ fn upsert_bundle_row<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn get_policy_bundle_by_hash<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    principal_type: &str,
+    principal_id: &str,
+    state_hash: &str,
+) -> Result<Option<PrincipalPolicyBundle>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT principal_type, principal_id, state_hash, is_current,
+                  identity_bundle_format, current_state_json, current_payload_json,
+                  current_projection_json, current_grants_json,
+                  current_member_envelopes_json, previous_states_json, updated_at
+           FROM "principal_policy_bundles"
+           WHERE principal_type = ?1 AND principal_id = ?2 AND state_hash = ?3"#,
+        vec![
+            SqlValue::Text(principal_type.to_owned()),
+            SqlValue::Text(principal_id.to_owned()),
+            SqlValue::Text(state_hash.to_owned()),
+        ],
+    )?;
+    res.rows.first().map(parse_policy_bundle).transpose()
+}
+
 /// Saves `bundle` as the current (`is_current = 1`) policy bundle for its
 /// principal, retiring the prior current head (`is_current = 0`) if strictly
-/// older, checking anti-equivocation against both the stored head and optional
-/// durable checkpoint `(checkpoint_version, checkpoint_state_hash)`, and
-/// indexing `references`.
+/// older, checking anti-equivocation against the stored head, any retained row
+/// at `bundle.state_hash`, and optional durable checkpoint
+/// `(checkpoint_version, checkpoint_state_hash)`, and indexing `references`.
 ///
 /// Returns `false` (no-op) if `incoming_version` is strictly older than the
 /// effective stored head version.
 ///
 /// # Errors
-/// Returns [`RepoError::EquivocationDetected`], [`RepoError::Storage`], or
-/// [`RepoError::CorruptRow`].
+/// Returns [`RepoError::EquivocationDetected`], [`RepoError::InvalidInput`],
+/// [`RepoError::Storage`], or [`RepoError::CorruptRow`].
 pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     bundle: &PrincipalPolicyBundle,
@@ -233,16 +256,33 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
                 index_principal_policy_bundle_references(tx, references)?;
                 return Ok(true);
             }
-            if let Some(prev_ver) = stored_head_version {
-                if incoming_version == prev_ver {
-                    return Err(RepoError::EquivocationDetected {
-                        scope: scope.clone(),
-                        detail: format!("conflicting state_hash at version {prev_ver}"),
-                    });
-                }
-                if incoming_version < prev_ver {
-                    return Ok(false);
-                }
+            let prev_ver = stored_head_version.ok_or_else(|| {
+                RepoError::InvalidInput(format!(
+                    "stored_head_version is required to advance existing policy head for {scope}"
+                ))
+            })?;
+            if incoming_version == prev_ver {
+                return Err(RepoError::EquivocationDetected {
+                    scope: scope.clone(),
+                    detail: format!("conflicting state_hash at version {prev_ver}"),
+                });
+            }
+            if incoming_version < prev_ver {
+                return Ok(false);
+            }
+            // Check retained rows at `bundle.state_hash` before retiring the head.
+            if let Some(retained) = get_policy_bundle_by_hash(
+                tx,
+                &bundle.principal_type,
+                &bundle.principal_id,
+                &bundle.state_hash,
+            )? && !bundles_content_equal(&retained, bundle)
+            {
+                return Err(RepoError::EquivocationDetected {
+                    scope: scope.clone(),
+                    detail: "incoming head content conflicts with retained bundle at state_hash"
+                        .to_owned(),
+                });
             }
             let _ = exec_sql(
                 tx,
@@ -255,6 +295,18 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
                     SqlValue::Text(prev.state_hash.clone()),
                 ],
             )?;
+        } else if let Some(retained) = get_policy_bundle_by_hash(
+            tx,
+            &bundle.principal_type,
+            &bundle.principal_id,
+            &bundle.state_hash,
+        )? && !bundles_content_equal(&retained, bundle)
+        {
+            return Err(RepoError::EquivocationDetected {
+                scope: scope.clone(),
+                detail: "incoming head content conflicts with retained bundle at state_hash"
+                    .to_owned(),
+            });
         }
         upsert_bundle_row(tx, bundle, true)?;
         index_principal_policy_bundle_references(tx, references)?;

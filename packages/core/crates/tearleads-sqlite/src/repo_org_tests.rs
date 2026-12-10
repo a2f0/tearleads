@@ -174,6 +174,24 @@ fn org_provisioning_pauses_and_data_usage_snapshots() {
         load_or_save_org_provisioning_attempt(&mut db, &dup).unwrap(),
         attempt
     );
+    // Primary-key conflict with a different creation_intent or user_id returns Conflict (never leaks).
+    let pk_diff_intent = OrganizationProvisioningAttempt {
+        creation_intent: Some("intent-b".to_owned()),
+        ..attempt.clone()
+    };
+    assert!(matches!(
+        load_or_save_org_provisioning_attempt(&mut db, &pk_diff_intent),
+        Err(RepoError::Conflict(_))
+    ));
+    let pk_other_user = OrganizationProvisioningAttempt {
+        user_id: "user-2".to_owned(),
+        creation_intent: None,
+        ..attempt
+    };
+    assert!(matches!(
+        load_or_save_org_provisioning_attempt(&mut db, &pk_other_user),
+        Err(RepoError::Conflict(_))
+    ));
     assert!(
         get_org_provisioning_attempt(&mut db, "org-old")
             .unwrap()
@@ -246,11 +264,24 @@ fn org_data_usage_snapshots_clear_denials_and_self_heal() {
     );
     assert_eq!(
         load_org_data_usage_snapshot(&mut db, "org-a", "user-1").unwrap(),
-        Some(snap)
+        Some(snap.clone())
     );
     let _ = db
         .exec(&SqlQuery {
             sql: r#"UPDATE "organization_data_usage_snapshots" SET projection_version = 999"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        load_org_data_usage_snapshot(&mut db, "org-a", "user-1").unwrap(),
+        None
+    );
+    // Malformed column type (TEXT in integer column) also self-heals cleanly.
+    save_org_data_usage_snapshot(&mut db, &snap).unwrap();
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"UPDATE "organization_data_usage_snapshots" SET blob_count = 'corrupt'"#
                 .to_owned(),
             bindings: Vec::new(),
         })

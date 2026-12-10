@@ -245,6 +245,21 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
         load_applied_org_read_model_cursor(&mut db, org_id, "bob").unwrap(),
         Some("cur-1".to_owned())
     );
+    // An unknown/inactive user replaying the same cursor is treated as Stale and not added.
+    let eve_same = ApplyOrgReadModelInput {
+        requester_user_id: "eve".to_owned(),
+        is_org_admin: false,
+        requested_cursor: None,
+        ..snap_in.clone()
+    };
+    assert_eq!(
+        apply_org_read_model_response(&mut db, &eve_same).unwrap(),
+        ApplyOrgReadModelOutcome::Stale
+    );
+    assert_eq!(
+        load_applied_org_read_model_cursor(&mut db, org_id, "eve").unwrap(),
+        None
+    );
 
     // Mismatched member_count fails binding check and rolls back cleanly!
     let mut bad_delta = ApplyOrgReadModelInput {

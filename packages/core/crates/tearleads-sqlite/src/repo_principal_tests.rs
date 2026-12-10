@@ -125,9 +125,39 @@ fn principal_policy_bundles_references_and_mutation_journal() {
         retain_principal_policy_bundle(&mut db, &bad_retained, &[]),
         Err(RepoError::EquivocationDetected { .. })
     ));
+    // Saving a tampered head matching an existing retained (is_current=0) state_hash is also rejected.
+    assert!(matches!(
+        save_current_principal_policy_bundle(&mut db, &bad_retained, 3, Some(2), None, &[]),
+        Err(RepoError::EquivocationDetected { .. })
+    ));
+    // Advancing past an existing current head without stored_head_version fails closed.
+    let b3 = sample_policy_bundle("sh-3", "fp-3");
+    assert!(matches!(
+        save_current_principal_policy_bundle(&mut db, &b3, 3, None, None, &[]),
+        Err(RepoError::InvalidInput(_))
+    ));
     assert_eq!(list_all_principal_policy_bundles(&mut db).unwrap().len(), 2);
 
-    // Mutation journal claim conflict + full-row CAS clear.
+    delete_principal_policy_caches_by_ids(&mut db, "group", &["grp-1".to_owned()]).unwrap();
+    assert_eq!(
+        list_all_principal_policy_bundles(&mut db).unwrap(),
+        Vec::new()
+    );
+    assert!(save_current_principal_policy_bundle(&mut db, &b2, 2, None, None, &[]).unwrap());
+    delete_principal_policy_caches_for_principals(
+        &mut db,
+        &[("group".to_owned(), "grp-1".to_owned())],
+    )
+    .unwrap();
+    assert_eq!(
+        list_all_principal_policy_bundles(&mut db).unwrap(),
+        Vec::new()
+    );
+}
+
+#[test]
+fn principal_mutation_journal_claim_and_cas_clear() {
+    let mut db = open_db();
     let j = PrincipalMutationJournalRow {
         scope_id: "group:grp-1".to_owned(),
         organization_id: "org-1".to_owned(),
@@ -148,23 +178,6 @@ fn principal_policy_bundles_references_and_mutation_journal() {
     wrong_sig.signature = "sig-wrong".to_owned();
     assert!(!clear_principal_mutation_journal(&mut db, &wrong_sig).unwrap());
     assert!(clear_principal_mutation_journal(&mut db, &j).unwrap());
-
-    // Delete cache helpers.
-    delete_principal_policy_caches_by_ids(&mut db, "group", &["grp-1".to_owned()]).unwrap();
-    assert_eq!(
-        list_all_principal_policy_bundles(&mut db).unwrap(),
-        Vec::new()
-    );
-    assert!(save_current_principal_policy_bundle(&mut db, &b2, 2, None, None, &[]).unwrap());
-    delete_principal_policy_caches_for_principals(
-        &mut db,
-        &[("group".to_owned(), "grp-1".to_owned())],
-    )
-    .unwrap();
-    assert_eq!(
-        list_all_principal_policy_bundles(&mut db).unwrap(),
-        Vec::new()
-    );
 }
 
 #[test]
@@ -196,7 +209,13 @@ fn principal_history_merkle_refcounts_stages_and_expression_index_archive() {
     .unwrap();
     let entries = read_principal_history_entries(&mut db, scope, &["leaf-1".to_owned()]).unwrap();
     assert_eq!(entries.get("leaf-1").unwrap().entry_json, r#"{"v":2}"#);
+}
 
+#[test]
+fn principal_history_merkle_refcounts_and_org_move_reclaim() {
+    let mut db = open_db();
+    let scope = "org:org-1";
+    let org = "org-1";
     // Proof nodes + root delta -> child placeholders are hidden from proof reads.
     write_principal_history_nodes(
         &mut db,
@@ -265,7 +284,12 @@ fn principal_history_merkle_refcounts_stages_and_expression_index_archive() {
         "p-v2"
     );
 
-    assert!(discard_principal_history_prefix(&mut db, scope, "p-v2").unwrap());
+    // Re-saving prefix with a changed organization_id releases the old org's root.
+    let mut moved_prefix = prefix_v2;
+    moved_prefix.organization_id = "org-2".to_owned();
+    moved_prefix.version = 3;
+    moved_prefix.root_hash = None;
+    assert!(save_principal_history_prefix(&mut db, &moved_prefix, false).unwrap());
     assert!(
         read_principal_history_proof_nodes(
             &mut db,
@@ -275,6 +299,7 @@ fn principal_history_merkle_refcounts_stages_and_expression_index_archive() {
         .unwrap()
         .is_empty()
     );
+    assert!(discard_principal_history_prefix(&mut db, scope, "p-v2").unwrap());
 }
 
 #[test]
@@ -424,14 +449,16 @@ fn verified_manifest_bundles_touch_first_kek_supersede_lru_and_cas_drop() {
     assert_eq!(recent[0].manifest_hash, "mh-3");
     assert_eq!(recent[1].manifest_hash, "mh-1");
 
-    // KEK-level bundles supersede older KEK-level bundles for the same container.
+    // KEK-level bundles supersede older KEK-level bundles both across calls and within one batch.
     let k1 = sample_manifest("kek-1", KEK_LEVEL_OBJECT_KIND, "ctr-1", 1, "kd-1");
     let k2 = sample_manifest("kek-2", KEK_LEVEL_OBJECT_KIND, "ctr-1", 2, "kd-2");
+    let k3 = sample_manifest("kek-3", KEK_LEVEL_OBJECT_KIND, "ctr-1", 3, "kd-3");
     write_verified_manifest_bundles_with_cap(&mut db, &[k1], "2026-04-01T00:00:05Z", 10).unwrap();
-    write_verified_manifest_bundles_with_cap(&mut db, &[k2], "2026-04-01T00:00:06Z", 10).unwrap();
+    write_verified_manifest_bundles_with_cap(&mut db, &[k2, k3], "2026-04-01T00:00:06Z", 10)
+        .unwrap();
     let keks = list_org_kek_level_headers(&mut db, "org-1").unwrap();
     assert_eq!(keks.len(), 1);
-    assert_eq!(keks[0].manifest_hash, "kek-2");
+    assert_eq!(keks[0].manifest_hash, "kek-3");
 
     // CAS drop only deletes on matching digest.
     assert_eq!(

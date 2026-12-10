@@ -14,7 +14,8 @@ pub use super::document_discovery_heads::{
 use super::{RepoError, exec_sql, in_placeholders, opt_i64, req_i64, req_text, run_in_savepoint};
 
 const DISCOVERY_SEQUENCE_ID: &str = "requests";
-const MAX_PENDING_DISCOVERY_ATTEMPTS: i64 = 8;
+/// Maximum backoff deferral attempts tracked per pending document discovery.
+pub const MAX_PENDING_DISCOVERY_ATTEMPTS: i64 = 8;
 
 /// Allocates and returns the next monotonic discovery generation from
 /// `document_discovery_sequence`.
@@ -126,6 +127,19 @@ pub fn clear_discovery_evidence_on_remote_reset<S: StoragePort + ?Sized>(
     })
 }
 
+/// Input entry for [`stage_pending_document_discoveries`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagePendingDiscoveryInput {
+    /// Owning container id.
+    pub container_id: String,
+    /// Document id.
+    pub document_id: String,
+    /// Advertised access epoch.
+    pub access_epoch: i64,
+    /// Serialized discovery input JSON (may carry `"requiresCurrentHead": true`).
+    pub input_json: String,
+}
+
 /// Persisted row in `pending_document_discoveries`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingDocumentDiscovery {
@@ -158,19 +172,50 @@ fn parse_pending_discovery(row: &SqlRow) -> Result<PendingDocumentDiscovery, Rep
     })
 }
 
+fn resolve_sticky_discovery_input<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    stored_json: &str,
+    incoming_json: &str,
+) -> Result<String, RepoError> {
+    let res = exec_sql(
+        tx,
+        r"SELECT CASE
+             WHEN json_valid(?1)
+              AND json_extract(?1, '$.requiresCurrentHead') = 1
+              AND json_valid(?2)
+             THEN json_set(?2, '$.requiresCurrentHead', json('true'))
+             ELSE ?2
+           END AS merged",
+        vec![
+            SqlValue::Text(stored_json.to_owned()),
+            SqlValue::Text(incoming_json.to_owned()),
+        ],
+    )?;
+    res.rows
+        .first()
+        .map(|row| req_text(row, "pending_document_discoveries", "merged"))
+        .transpose()?
+        .ok_or_else(|| RepoError::CorruptRow {
+            table: "pending_document_discoveries",
+            column: "input_json",
+            detail: "failed to evaluate sticky requiresCurrentHead merge".to_owned(),
+        })
+}
+
 /// Stages pending document discoveries guarded by `generation > invalidated_through`.
 ///
 /// Preserves sticky `$.requiresCurrentHead = true` across updates, preserves
-/// retry backoff when `input_json` is unchanged, marks `conflicting_doc_ids` as
-/// requiring current head, and deletes `removed_pairs` whose `generation <= generation`.
+/// retry backoff when the effective `input_json` is unchanged, marks
+/// `conflicting_doc_ids` as requiring current head, and deletes `removed_pairs`
+/// whose `generation <= generation`.
 ///
 /// Returns `false` (no-op) if `generation` has already been invalidated.
 ///
 /// # Errors
-/// Returns [`RepoError::Storage`].
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
     storage: &mut S,
-    entries: &[PendingDocumentDiscovery],
+    entries: &[StagePendingDiscoveryInput],
     generation: i64,
     removed_pairs: &[(String, String)],
     conflicting_doc_ids: &[String],
@@ -180,50 +225,52 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
             return Ok(false);
         }
         for entry in entries {
+            let existing = exec_sql(
+                tx,
+                r#"SELECT generation, input_json, retry_at, attempts
+                   FROM "pending_document_discoveries"
+                   WHERE container_id = ?1 AND document_id = ?2"#,
+                vec![
+                    SqlValue::Text(entry.container_id.clone()),
+                    SqlValue::Text(entry.document_id.clone()),
+                ],
+            )?;
+            let (effective_json, retry_at, attempts) = if let Some(row) = existing.rows.first() {
+                let stored_gen = req_i64(row, "pending_document_discoveries", "generation")?;
+                if stored_gen > generation {
+                    continue;
+                }
+                let stored_json = req_text(row, "pending_document_discoveries", "input_json")?;
+                let stored_retry = req_i64(row, "pending_document_discoveries", "retry_at")?;
+                let stored_attempts = req_i64(row, "pending_document_discoveries", "attempts")?;
+                let merged = resolve_sticky_discovery_input(tx, &stored_json, &entry.input_json)?;
+                if merged == stored_json {
+                    (merged, stored_retry, stored_attempts)
+                } else {
+                    (merged, 0, 0)
+                }
+            } else {
+                (entry.input_json.clone(), 0, 0)
+            };
             let _ = exec_sql(
                 tx,
                 r#"INSERT INTO "pending_document_discoveries"
                      (container_id, document_id, access_epoch, generation, input_json, retry_at, attempts)
-                   VALUES (?1, ?2, ?3, ?4, ?5, 0, 0)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                    ON CONFLICT (container_id, document_id) DO UPDATE SET
                      access_epoch = excluded.access_epoch,
                      generation = excluded.generation,
-                     input_json = CASE
-                       WHEN json_valid(pending_document_discoveries.input_json)
-                        AND json_extract(pending_document_discoveries.input_json, '$.requiresCurrentHead') = 1
-                        AND json_valid(excluded.input_json)
-                       THEN json_set(excluded.input_json, '$.requiresCurrentHead', json('true'))
-                       ELSE excluded.input_json
-                     END,
-                     retry_at = CASE
-                       WHEN pending_document_discoveries.input_json = CASE
-                         WHEN json_valid(pending_document_discoveries.input_json)
-                          AND json_extract(pending_document_discoveries.input_json, '$.requiresCurrentHead') = 1
-                          AND json_valid(excluded.input_json)
-                         THEN json_set(excluded.input_json, '$.requiresCurrentHead', json('true'))
-                         ELSE excluded.input_json
-                       END
-                       THEN pending_document_discoveries.retry_at
-                       ELSE 0
-                     END,
-                     attempts = CASE
-                       WHEN pending_document_discoveries.input_json = CASE
-                         WHEN json_valid(pending_document_discoveries.input_json)
-                          AND json_extract(pending_document_discoveries.input_json, '$.requiresCurrentHead') = 1
-                          AND json_valid(excluded.input_json)
-                         THEN json_set(excluded.input_json, '$.requiresCurrentHead', json('true'))
-                         ELSE excluded.input_json
-                       END
-                       THEN pending_document_discoveries.attempts
-                       ELSE 0
-                     END
-                   WHERE pending_document_discoveries.generation <= excluded.generation"#,
+                     input_json = excluded.input_json,
+                     retry_at = excluded.retry_at,
+                     attempts = excluded.attempts"#,
                 vec![
                     SqlValue::Text(entry.container_id.clone()),
                     SqlValue::Text(entry.document_id.clone()),
                     SqlValue::Integer(entry.access_epoch),
                     SqlValue::Integer(generation),
-                    SqlValue::Text(entry.input_json.clone()),
+                    SqlValue::Text(effective_json),
+                    SqlValue::Integer(retry_at),
+                    SqlValue::Integer(attempts),
                 ],
             )?;
         }

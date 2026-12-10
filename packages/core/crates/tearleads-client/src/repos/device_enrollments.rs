@@ -125,6 +125,33 @@ pub fn get_user_device_enrollment<S: StoragePort + ?Sized>(
     }))
 }
 
+fn check_monotonic_chain(
+    scope: &str,
+    existing: &UserDeviceEnrollment,
+    next: &UserDeviceEnrollment,
+) -> Result<(i64, String), RepoError> {
+    if existing.chain_version > next.chain_version {
+        return Err(RepoError::RollbackDetected {
+            scope: scope.to_owned(),
+            stored_version: existing.chain_version,
+            candidate_version: next.chain_version,
+        });
+    }
+    if existing.chain_version == next.chain_version
+        && existing.chain_version != 0
+        && existing.chain_state_hash != next.chain_state_hash
+    {
+        return Err(RepoError::EquivocationDetected {
+            scope: scope.to_owned(),
+            detail: format!(
+                "conflicting chain_state_hash at version {}",
+                next.chain_version
+            ),
+        });
+    }
+    Ok((next.chain_version, next.chain_state_hash.clone()))
+}
+
 fn validate_enrollment_transition(
     stored: Option<&UserDeviceEnrollment>,
     next: &UserDeviceEnrollment,
@@ -144,72 +171,45 @@ fn validate_enrollment_transition(
         "user_device_enrollments:{}:{}",
         next.identity_trust_domain, next.user_id
     );
-    let Some(existing) = stored else {
-        if next.status == DeviceEnrollmentStatus::Removed {
-            return Err(RepoError::Conflict(format!(
-                "cannot insert removed enrollment without prior state for {scope}"
-            )));
+    match (stored, next.status) {
+        (None, DeviceEnrollmentStatus::Pending | DeviceEnrollmentStatus::Enrolled) => {
+            Ok((next.chain_version, next.chain_state_hash.clone()))
         }
-        return Ok((next.chain_version, next.chain_state_hash.clone()));
-    };
-
-    if allow_recovery_replacement
-        && existing.status == DeviceEnrollmentStatus::Removed
-        && next.device_id != existing.device_id
-    {
-        let valid_recovery = (next.status == DeviceEnrollmentStatus::Enrolled
-            && next.chain_version > existing.chain_version)
-            || (next.status == DeviceEnrollmentStatus::Pending
-                && next.chain_version >= existing.chain_version);
-        if valid_recovery {
-            return Ok((next.chain_version, next.chain_state_hash.clone()));
+        (None, DeviceEnrollmentStatus::Removed) => Err(RepoError::Conflict(format!(
+            "cannot insert removed enrollment without prior state for {scope}"
+        ))),
+        (Some(existing), next_status) if existing.status == DeviceEnrollmentStatus::Removed => {
+            let valid_recovery = allow_recovery_replacement
+                && next.device_id != existing.device_id
+                && ((next_status == DeviceEnrollmentStatus::Enrolled
+                    && next.chain_version > existing.chain_version)
+                    || (next_status == DeviceEnrollmentStatus::Pending
+                        && next.chain_version >= existing.chain_version));
+            if valid_recovery {
+                Ok((next.chain_version, next.chain_state_hash.clone()))
+            } else {
+                Err(RepoError::Conflict(format!(
+                    "cannot replace removed device enrollment for {scope}"
+                )))
+            }
         }
-        return Err(RepoError::Conflict(format!(
-            "recovery replacement for {scope} failed chain version check"
-        )));
+        (Some(existing), _) if existing.device_id != next.device_id => Err(RepoError::Conflict(
+            format!("cannot replace active device enrollment with different device_id for {scope}"),
+        )),
+        (Some(existing), DeviceEnrollmentStatus::Removed) => {
+            Ok((existing.chain_version, existing.chain_state_hash.clone()))
+        }
+        (Some(existing), DeviceEnrollmentStatus::Pending)
+            if existing.status == DeviceEnrollmentStatus::Enrolled =>
+        {
+            Err(RepoError::Conflict(format!(
+                "cannot downgrade enrolled device for {scope}"
+            )))
+        }
+        (Some(existing), DeviceEnrollmentStatus::Pending | DeviceEnrollmentStatus::Enrolled) => {
+            check_monotonic_chain(&scope, existing, next)
+        }
     }
-
-    if existing.status == DeviceEnrollmentStatus::Removed || existing.device_id != next.device_id {
-        return Err(RepoError::Conflict(format!(
-            "cannot replace device enrollment for {scope}"
-        )));
-    }
-
-    if next.status == DeviceEnrollmentStatus::Removed {
-        // Preserve stored chain_version and chain_state_hash when scrubbing keys.
-        return Ok((existing.chain_version, existing.chain_state_hash.clone()));
-    }
-
-    if existing.status == DeviceEnrollmentStatus::Enrolled
-        && next.status != DeviceEnrollmentStatus::Enrolled
-    {
-        return Err(RepoError::Conflict(format!(
-            "cannot downgrade enrolled device for {scope}"
-        )));
-    }
-
-    if existing.chain_version > next.chain_version {
-        return Err(RepoError::RollbackDetected {
-            scope,
-            stored_version: existing.chain_version,
-            candidate_version: next.chain_version,
-        });
-    }
-
-    if existing.chain_version == next.chain_version
-        && existing.chain_version != 0
-        && existing.chain_state_hash != next.chain_state_hash
-    {
-        return Err(RepoError::EquivocationDetected {
-            scope,
-            detail: format!(
-                "conflicting chain_state_hash at version {}",
-                next.chain_version
-            ),
-        });
-    }
-
-    Ok((next.chain_version, next.chain_state_hash.clone()))
 }
 
 /// Saves or transitions a `user_device_enrollments` row inside a `SAVEPOINT`,

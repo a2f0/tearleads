@@ -21,10 +21,12 @@ pub struct DocumentDiscoveryHead {
 }
 
 /// Monotonically upserts a `document_discovery_heads` row (never regresses
-/// `access_epoch`), optionally gated by `generation`.
+/// `access_epoch` and rejects same-epoch `manifest_hash` equivocation),
+/// optionally gated by `generation`.
 ///
 /// # Errors
-/// Returns [`RepoError::Storage`].
+/// Returns [`RepoError::EquivocationDetected`], [`RepoError::Storage`], or
+/// [`RepoError::CorruptRow`].
 pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
     storage: &mut S,
     head: &DocumentDiscoveryHead,
@@ -36,6 +38,35 @@ pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
         {
             return Ok(false);
         }
+        let existing = exec_sql(
+            tx,
+            r#"SELECT manifest_hash, access_epoch
+               FROM "document_discovery_heads"
+               WHERE document_id = ?1 AND organization_id = ?2"#,
+            vec![
+                SqlValue::Text(head.document_id.clone()),
+                SqlValue::Text(head.organization_id.clone()),
+            ],
+        )?;
+        if let Some(row) = existing.rows.first() {
+            let stored_epoch = req_i64(row, "document_discovery_heads", "access_epoch")?;
+            let stored_hash = req_text(row, "document_discovery_heads", "manifest_hash")?;
+            if stored_epoch > head.access_epoch {
+                return Ok(false);
+            }
+            if stored_epoch == head.access_epoch && stored_hash != head.manifest_hash {
+                return Err(RepoError::EquivocationDetected {
+                    scope: format!(
+                        "document_discovery_heads:{}:{}",
+                        head.organization_id, head.document_id
+                    ),
+                    detail: format!(
+                        "conflicting manifest_hash at access_epoch {stored_epoch}: stored {stored_hash}, got {}",
+                        head.manifest_hash
+                    ),
+                });
+            }
+        }
         let res = exec_sql(
             tx,
             r#"INSERT INTO "document_discovery_heads"
@@ -44,8 +75,7 @@ pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
                ON CONFLICT (document_id, organization_id) DO UPDATE SET
                  manifest_hash = excluded.manifest_hash,
                  access_epoch = excluded.access_epoch,
-                 links_json = excluded.links_json
-               WHERE document_discovery_heads.access_epoch <= excluded.access_epoch"#,
+                 links_json = excluded.links_json"#,
             vec![
                 SqlValue::Text(head.document_id.clone()),
                 SqlValue::Text(head.organization_id.clone()),

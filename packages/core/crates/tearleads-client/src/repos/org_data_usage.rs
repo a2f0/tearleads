@@ -45,35 +45,11 @@ fn validate_usage_snapshot(snapshot: &OrganizationDataUsageSnapshot) -> bool {
         && !snapshot.refreshed_at.is_empty()
 }
 
-/// Loads an `organization_data_usage_snapshots` row. If the stored row has a
-/// mismatched `projection_version`, negative counts, or empty `refreshed_at`,
-/// self-heals by purging the invalid row and returning `Ok(None)`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn load_org_data_usage_snapshot<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    requester_user_id: &str,
-) -> Result<Option<OrganizationDataUsageSnapshot>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT organization_id, requester_user_id, projection_version,
-                  blob_count, blob_byte_length, document_byte_length,
-                  document_count, document_update_count, total_byte_length,
-                  category_breakdown_json, refreshed_at
-           FROM "organization_data_usage_snapshots"
-           WHERE organization_id = ?1 AND requester_user_id = ?2"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(requester_user_id.to_owned()),
-        ],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
+fn decode_usage_snapshot(
+    row: &crate::ports::SqlRow,
+) -> Result<OrganizationDataUsageSnapshot, RepoError> {
     let table = "organization_data_usage_snapshots";
-    let snapshot = OrganizationDataUsageSnapshot {
+    Ok(OrganizationDataUsageSnapshot {
         organization_id: req_text(row, table, "organization_id")?,
         requester_user_id: req_text(row, table, "requester_user_id")?,
         projection_version: req_i64(row, table, "projection_version")?,
@@ -85,12 +61,48 @@ pub fn load_org_data_usage_snapshot<S: StoragePort + ?Sized>(
         total_byte_length: req_i64(row, table, "total_byte_length")?,
         category_breakdown_json: req_text(row, table, "category_breakdown_json")?,
         refreshed_at: req_text(row, table, "refreshed_at")?,
-    };
-    if !validate_usage_snapshot(&snapshot) {
-        let _ = purge_org_data_usage_snapshots(storage, organization_id, Some(requester_user_id))?;
-        return Ok(None);
-    }
-    Ok(Some(snapshot))
+    })
+}
+
+/// Loads an `organization_data_usage_snapshots` row inside a `SAVEPOINT`. If
+/// the stored row has malformed column types, a mismatched `projection_version`,
+/// negative counts, or empty `refreshed_at`, self-heals by purging the invalid
+/// row and returning `Ok(None)`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn load_org_data_usage_snapshot<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    requester_user_id: &str,
+) -> Result<Option<OrganizationDataUsageSnapshot>, RepoError> {
+    run_in_savepoint(storage, "load_org_usage", |tx| {
+        let res = exec_sql(
+            tx,
+            r#"SELECT organization_id, requester_user_id, projection_version,
+                      blob_count, blob_byte_length, document_byte_length,
+                      document_count, document_update_count, total_byte_length,
+                      category_breakdown_json, refreshed_at
+               FROM "organization_data_usage_snapshots"
+               WHERE organization_id = ?1 AND requester_user_id = ?2"#,
+            vec![
+                SqlValue::Text(organization_id.to_owned()),
+                SqlValue::Text(requester_user_id.to_owned()),
+            ],
+        )?;
+        let Some(row) = res.rows.first() else {
+            return Ok(None);
+        };
+        match decode_usage_snapshot(row) {
+            Ok(snapshot) if validate_usage_snapshot(&snapshot) => Ok(Some(snapshot)),
+            Ok(_) | Err(RepoError::CorruptRow { .. }) => {
+                let _ =
+                    purge_org_data_usage_snapshots(tx, organization_id, Some(requester_user_id))?;
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
+    })
 }
 
 /// Atomically clears any `'usage'` row in `organization_presentation_denials`
