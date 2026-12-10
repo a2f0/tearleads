@@ -118,6 +118,8 @@ function parsePreSchemaTableCount(logs: string): number | null {
   return match?.[1] ? Number(match[1]) : null;
 }
 
+// Uses a Chromium CDP session to bypass HTTP cache on reload; this spec runs
+// only on the Chromium project (no @themed-control tag).
 async function hardReload(page: Page): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   try {

@@ -307,8 +307,18 @@ test("forceStopOwner keeps the owner alive when both local panes tear down while
 
       expect(owner.terminated).toBe(false);
       expect(locks.heldLockNames.has(OWNER_LOCK_NAME)).toBe(true);
+
+      // Closing the last remaining (remote) client tears down the owner worker
+      // and its periodic liveness sweep cleanly before the test exits.
+      channel.postMessage({
+        type: "request",
+        clientId: "remote-tab-1",
+        hasClientLock: false,
+        request: { id: 11, method: "close", params: undefined },
+      });
+      await waitUntil(() => owner.terminated === true);
+      await waitUntil(() => !locks.heldLockNames.has(OWNER_LOCK_NAME));
     } finally {
-      channel.postMessage({ type: "disconnect", clientId: "remote-tab-1" });
       channel.close();
     }
   });
