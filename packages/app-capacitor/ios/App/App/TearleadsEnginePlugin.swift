@@ -323,13 +323,11 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
                 try FileManager.default.removeItem(at: plugin.engineDir)
             }
             if let manager = plugin.sqliteManager {
-                try manager.wipeAllStorage()
-            } else {
-                if FileManager.default.fileExists(atPath: plugin.sqliteDir.path) {
-                    try FileManager.default.removeItem(at: plugin.sqliteDir)
-                }
-                try plugin.blobStore.wipeAll()
+                try manager.wipeOwnStorage()
+            } else if FileManager.default.fileExists(atPath: plugin.sqliteDir.path) {
+                try FileManager.default.removeItem(at: plugin.sqliteDir)
             }
+            try plugin.blobStore.wipeAll()
             call.resolve()
         }
     }

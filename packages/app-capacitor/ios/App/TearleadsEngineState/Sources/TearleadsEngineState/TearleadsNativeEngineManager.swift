@@ -304,8 +304,13 @@ final class TearleadsNativeEngineManager {
                 "Engine call requires a non-empty requestJson string."
             )
         }
-        guard let requestData = requestJson.data(using: .utf8) else {
+        guard var requestData = requestJson.data(using: .utf8) else {
             throw TearleadsEngineStorageError.validation("Engine call requestJson must be valid UTF-8.")
+        }
+        defer {
+            if !requestData.isEmpty {
+                requestData.resetBytes(in: 0..<requestData.count)
+            }
         }
         if requestData.count > maxEngineRequestBytes {
             throw TearleadsEngineStorageError.validation(

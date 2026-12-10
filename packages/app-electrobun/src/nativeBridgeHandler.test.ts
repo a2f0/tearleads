@@ -363,6 +363,21 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
         },
       );
       expect((await engineHandler(oversized))?.status).toBe(413);
+      const oversizedSqlite = new Request(
+        `http://127.0.0.1:3002${ELECTROBUN_NATIVE_SQLITE_PATH}`,
+        {
+          body: "{}",
+          headers: {
+            "content-length": String(65 * 1024 * 1024),
+            "content-type": "application/json",
+            host: "127.0.0.1:3002",
+            origin: "http://127.0.0.1:3002",
+            [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
+          },
+          method: "POST",
+        },
+      );
+      expect((await engineHandler(oversizedSqlite))?.status).toBe(413);
     } finally {
       engineManager.closeAll();
     }

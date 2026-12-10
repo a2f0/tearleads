@@ -17,6 +17,7 @@ import type {
   EngineClientCommandResult,
   EngineTransport,
 } from "./engineClientTypes";
+import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import { dispatchAsyncRustEngineCommand } from "./remoteEngineDispatch";
 
 export { deriveLocalEngineBlobKey as deriveRemoteEngineBlobKey };
@@ -68,35 +69,6 @@ async function drainQueueWithTimeout(
   }
 }
 
-const READ_ONLY_METHODS: ReadonlySet<EngineClientCommand["method"]> = new Set<
-  EngineClientCommand["method"]
->([
-  "version",
-  "listContainers",
-  "getContainer",
-  "listChildContainers",
-  "searchContainers",
-  "readDocument",
-  "listDocuments",
-  "searchDocuments",
-  "queryCalendar",
-  "readBlob",
-  "exportBackup",
-  "inspectBackup",
-  "listDocumentContainerLinks",
-  "listDocumentHistory",
-  "listContacts",
-  "getOrgReadModel",
-  "listOrgSyncPauses",
-  "listLocalIntents",
-  "listLocalSyncNotices",
-  "listSecurityIncidents",
-  "getDeviceEnrollment",
-  "listSliceRevisions",
-  "getSliceSnapshot",
-  "syncStatus",
-]);
-
 interface RemoteInvalidationBatcher {
   pendingSlices: Set<string> | null;
 }
@@ -144,7 +116,7 @@ async function executeRemoteCommand(
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
   isClosed: () => boolean,
 ): Promise<EngineClientCommandResult> {
-  const before = READ_ONLY_METHODS.has(command.method)
+  const before = ENGINE_READ_ONLY_METHODS.has(command.method)
     ? null
     : indexEngineSliceRevisions(await engine.listSliceRevisions());
   const collected = new Set<string>();

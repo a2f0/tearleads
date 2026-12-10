@@ -172,6 +172,7 @@ export class NativeEngineManager {
   >();
   private readonly onWipeSiblingStorage: (() => Promise<void>) | undefined;
   private operationQueue: Promise<void> = Promise.resolve();
+  private pendingPersistentOpens = 0;
 
   constructor(options: NativeEngineManagerOptions) {
     this.engineDir = options.engineDir;
@@ -190,6 +191,9 @@ export class NativeEngineManager {
   }
 
   hasOpenPersistentConnection(): boolean {
+    if (this.pendingPersistentOpens > 0) {
+      return true;
+    }
     for (const active of this.connections.values()) {
       if (active.target !== null) {
         return true;
@@ -222,19 +226,29 @@ export class NativeEngineManager {
     });
   }
 
-  /** Wipes native engine storage and any sibling legacy native directories. */
-  wipeAllStorage(): Promise<void> {
-    return this.enqueue(async () => {
-      this.closeAll();
-      await rm(this.engineDir, { force: true, recursive: true });
-      await this.onWipeSiblingStorage?.();
-    });
-  }
-
   handleRequest(
     request: NativeEngineRpcRequest,
   ): Promise<NativeEngineRpcResponse> {
-    return this.enqueue(() => this.executeRequest(request));
+    const isPersistentOpen =
+      request.method === "open" &&
+      typeof request.params === "object" &&
+      request.params !== null &&
+      Reflect.get(request.params, "persistence") !== "memory";
+    if (isPersistentOpen) {
+      this.pendingPersistentOpens += 1;
+    }
+    return this.enqueue(async () => {
+      try {
+        return await this.executeRequest(request);
+      } finally {
+        if (isPersistentOpen) {
+          this.pendingPersistentOpens = Math.max(
+            0,
+            this.pendingPersistentOpens - 1,
+          );
+        }
+      }
+    });
   }
 
   private async executeRequest(

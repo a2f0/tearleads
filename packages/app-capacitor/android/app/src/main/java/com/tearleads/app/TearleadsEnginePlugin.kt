@@ -299,13 +299,9 @@ class TearleadsEnginePlugin : Plugin() {
         runOnIo(call) {
             engineManager?.wipeOwnStorage()
                 ?: tearleadsDeleteDirectoryRecursively(engineDir)
-            val manager = sqliteManager
-            if (manager != null) {
-                manager.wipeAllStorage()
-            } else {
-                tearleadsDeleteDirectoryRecursively(sqliteDir)
-                blobStore.wipeAll()
-            }
+            sqliteManager?.wipeOwnStorage()
+                ?: tearleadsDeleteDirectoryRecursively(sqliteDir)
+            blobStore.wipeAll()
             call.resolve()
         }
     }

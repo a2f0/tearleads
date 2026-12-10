@@ -35,9 +35,9 @@ import type {
 
 const MAX_BINARY_REQUEST_BYTES = 4 * 1024 * 1024;
 const MAX_SQLITE_JSON_REQUEST_BYTES = 64 * 1024 * 1024;
-// Matches MAX_ENGINE_WASM_REQUEST_JSON_BYTES in @tearleads/core so full
-// desktop backups and inline engine blob commands fit while bounding memory.
-const MAX_ENGINE_JSON_REQUEST_BYTES = 360 * 1024 * 1024;
+// Bounds the outer HTTP JSON RPC envelope with headroom above
+// MAX_ENGINE_WASM_REQUEST_JSON_BYTES (360 MiB) for JSON string escaping.
+const MAX_ENGINE_JSON_REQUEST_BYTES = 368 * 1024 * 1024;
 const UTF8_DECODER = new TextDecoder();
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
 
@@ -284,10 +284,9 @@ async function handleStorageWipe(
       await engineManager.wipeOwnStorage();
     }
     if (sqliteManager) {
-      await sqliteManager.wipeAllStorage();
-    } else {
-      await blobManager?.wipeAll();
+      await sqliteManager.wipeOwnStorage();
     }
+    await blobManager?.wipeAll();
     return emptyNoStore(204);
   } catch (error) {
     return textNoStore(errorMessage(error), 500);

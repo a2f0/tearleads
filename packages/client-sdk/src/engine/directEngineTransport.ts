@@ -15,6 +15,7 @@ import type {
   EngineClientCommandResult,
   EngineTransport,
 } from "./engineClientTypes";
+import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 export interface CreateDirectEngineTransportOptions {
   /**
@@ -29,35 +30,6 @@ export interface CreateDirectEngineTransportOptions {
    */
   readonly closeHostOnClose?: boolean;
 }
-
-const READ_ONLY_METHODS: ReadonlySet<EngineClientCommand["method"]> = new Set<
-  EngineClientCommand["method"]
->([
-  "version",
-  "listContainers",
-  "getContainer",
-  "listChildContainers",
-  "searchContainers",
-  "readDocument",
-  "listDocuments",
-  "searchDocuments",
-  "queryCalendar",
-  "readBlob",
-  "exportBackup",
-  "inspectBackup",
-  "listDocumentContainerLinks",
-  "listDocumentHistory",
-  "listContacts",
-  "getOrgReadModel",
-  "listOrgSyncPauses",
-  "listLocalIntents",
-  "listLocalSyncNotices",
-  "listSecurityIncidents",
-  "getDeviceEnrollment",
-  "listSliceRevisions",
-  "getSliceSnapshot",
-  "syncStatus",
-]);
 
 interface DirectInvalidationBatcher {
   pendingSlices: Set<string> | null;
@@ -105,7 +77,7 @@ function executeDirectCommand(
   batcher: DirectInvalidationBatcher,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
 ): EngineClientCommandResult {
-  const before = READ_ONLY_METHODS.has(command.method)
+  const before = ENGINE_READ_ONLY_METHODS.has(command.method)
     ? null
     : indexEngineSliceRevisions(host.listSliceRevisions());
   const collected = new Set<string>();
