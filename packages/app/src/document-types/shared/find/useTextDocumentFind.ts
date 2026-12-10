@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { DocumentFindCloseReason } from "./DocumentFindBar";
+import { usePendingInitialFindQuery } from "./DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
@@ -95,6 +96,10 @@ function usePreserveTextFindOnExternalEdit(params: {
           matches,
         ),
         matchCount: matches.length,
+        scroll:
+          previous.text.length === 0 &&
+          previous.matches.length === 0 &&
+          matches.length > 0,
         truncated,
         type: "matches-synced",
       });
@@ -262,6 +267,25 @@ function useResetFindOnDocumentSwitch(
   }
 }
 
+function useApplyInitialTextFindQuery(params: {
+  readonly dispatch: Dispatch<DocumentFindEvent>;
+  readonly findActive: boolean;
+  readonly matchCase: boolean;
+  readonly text: string;
+}): void {
+  const { dispatch, findActive, matchCase, text } = params;
+  const pendingQuery = usePendingInitialFindQuery(findActive);
+  if (pendingQuery !== null) {
+    const computed = findTextMatches(text, pendingQuery, { matchCase });
+    dispatch({
+      initialQuery: pendingQuery,
+      matchCount: computed.matches.length,
+      truncated: computed.truncated,
+      type: "opened",
+    });
+  }
+}
+
 function useTextFindHostBindings(params: {
   readonly actions: ReturnType<typeof useTextFindActions>;
   readonly containerRef: RefObject<HTMLElement | null>;
@@ -352,6 +376,12 @@ export function useTextDocumentFind(
     truncated,
   });
   useResetFindOnDocumentSwitch(params.documentKey, dispatch);
+  useApplyInitialTextFindQuery({
+    dispatch,
+    findActive,
+    matchCase,
+    text: params.text,
+  });
 
   const actions = useTextFindActions({
     activeMatchRef,

@@ -456,7 +456,7 @@ export function FileDocument(params: {
 
   return (
     <StructuredDocument
-      findEnabled={model.pdfPreview === null}
+      findEnabled={model.ready && model.pdfPreview === null}
       fields={
         <FileDocumentFields
           attachmentNotice={model.attachmentNotice}

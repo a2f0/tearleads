@@ -30,6 +30,7 @@ import {
   canWriteContainerNode,
 } from "../model/containerRules";
 import type { ExplorerRoute } from "../routes";
+import { useExplorerDocumentFindHandoff } from "../search/useExplorerDocumentFindHandoff";
 import {
   type ExplorerFolderState,
   ExplorerFolderStatus,
@@ -42,7 +43,7 @@ import {
   type ExplorerDocumentBannerControls,
   ExplorerDocumentDetail,
 } from "./document/ExplorerDocumentDetail";
-import { ExplorerNewStructuredDocumentPanel } from "./document/ExplorerNewStructuredDocumentPanel";
+import { ExplorerNewStructuredDocumentRoutePanel } from "./document/ExplorerNewStructuredDocumentPanel";
 import {
   ExplorerDocumentRouteDetail,
   isExplorerDocumentViewRoute,
@@ -51,37 +52,6 @@ import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { useExplorerDetailAutoFocus } from "./useExplorerDetailAutoFocus";
-
-type ExplorerNewStructuredDocumentRouteState = Extract<
-  ExplorerRoute,
-  { view: "new-structured-document" }
->;
-
-function ExplorerNewStructuredDocumentRoutePanel(params: {
-  nodes: ReadonlyArray<ContainerNode>;
-  openInlineDocument: OpenInlineDocument;
-  folderState: ExplorerFolderState;
-  route: ExplorerNewStructuredDocumentRouteState;
-}) {
-  const { nodes, openInlineDocument, folderState, route } = params;
-  const creationNode = nodes.find((node) => node.id === route.containerId);
-
-  if (!creationNode || !canWriteContainerNode(creationNode)) {
-    return <ExplorerFolderStatus state={folderState} />;
-  }
-
-  return (
-    <ExplorerNewStructuredDocumentPanel
-      key={creationNode.id}
-      // Creation replaces the picker route. Do not add an intermediate
-      // selection-route history entry for Back to land on.
-      onCreateDocument={(documentKind) =>
-        openInlineDocument(route.containerId, documentKind)
-      }
-      selectedNode={creationNode}
-    />
-  );
-}
 
 interface ExplorerDetailPanelProps {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
@@ -232,14 +202,18 @@ export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
       params.selectedDocument === undefined,
     selectedId: params.selectedNode?.id ?? null,
   });
+  const findHandoff = useExplorerDocumentFindHandoff(
+    params.selectedDocument?.id ?? null,
+  );
 
-  return renderExplorerRouteDetail({ ...params, ...autoFocus });
+  return renderExplorerRouteDetail({ ...params, ...autoFocus, ...findHandoff });
 }
 
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: Route rendering stays explicit so each Explorer state is easy to follow.
 function renderExplorerRouteDetail(
   params: ExplorerDetailPanelProps &
-    ReturnType<typeof useExplorerDetailAutoFocus>,
+    ReturnType<typeof useExplorerDetailAutoFocus> &
+    ReturnType<typeof useExplorerDocumentFindHandoff>,
 ) {
   const { route, selectedDocument, selectedNode } = params;
 
@@ -411,6 +385,7 @@ function renderExplorerRouteDetail(
         nodes={params.nodes}
         online={params.online}
         initialEditing={params.initialEditingSelectedDocument}
+        initialFindQuery={params.initialFindQuery}
         onInitialEditingConsumed={
           params.onInitialEditingSelectedDocumentConsumed
         }
@@ -455,6 +430,7 @@ function renderExplorerRouteDetail(
           onContainerContextMenu={params.onContainerContextMenu}
           onItemContextMenu={params.onItemContextMenu}
           onOpenContainer={params.onOpenContainer}
+          onRequestDocumentFind={params.requestDocumentFind}
           refreshError={params.refreshError}
           selectedNode={selectedNode}
           selectDocumentProjection={params.selectDocumentProjection}

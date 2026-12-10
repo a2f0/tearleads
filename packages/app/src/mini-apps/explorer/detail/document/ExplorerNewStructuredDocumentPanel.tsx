@@ -21,7 +21,14 @@ import {
 } from "../../../../components/mini-app/MiniAppLayout";
 import { CREATABLE_DOCUMENT_TYPE_DEFINITIONS } from "../../../../document-types/registry";
 import { focusSearchQueryInput } from "../../../shared/search/focusSearchQueryInput";
+import type { OpenInlineDocument } from "../../hooks/useInlineDocumentAction";
 import { EXPLORER_LABELS } from "../../labels";
+import { canWriteContainerNode } from "../../model/containerRules";
+import type { ExplorerRoute } from "../../routes";
+import {
+  type ExplorerFolderState,
+  ExplorerFolderStatus,
+} from "../../shared/ExplorerFolderStatus";
 
 interface Props {
   onCreateDocument: (documentKind: StoredDocumentKind) => void;
@@ -240,5 +247,36 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
         </div>
       </MiniAppSection>
     </MiniAppPanel>
+  );
+}
+
+type ExplorerNewStructuredDocumentRouteState = Extract<
+  ExplorerRoute,
+  { view: "new-structured-document" }
+>;
+
+export function ExplorerNewStructuredDocumentRoutePanel(params: {
+  nodes: ReadonlyArray<ContainerNode>;
+  openInlineDocument: OpenInlineDocument;
+  folderState: ExplorerFolderState;
+  route: ExplorerNewStructuredDocumentRouteState;
+}) {
+  const { nodes, openInlineDocument, folderState, route } = params;
+  const creationNode = nodes.find((node) => node.id === route.containerId);
+
+  if (!creationNode || !canWriteContainerNode(creationNode)) {
+    return <ExplorerFolderStatus state={folderState} />;
+  }
+
+  return (
+    <ExplorerNewStructuredDocumentPanel
+      key={creationNode.id}
+      // Creation replaces the picker route. Do not add an intermediate
+      // selection-route history entry for Back to land on.
+      onCreateDocument={(documentKind) =>
+        openInlineDocument(route.containerId, documentKind)
+      }
+      selectedNode={creationNode}
+    />
   );
 }

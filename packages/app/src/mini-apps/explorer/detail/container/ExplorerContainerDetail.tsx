@@ -180,6 +180,9 @@ interface ExplorerContainerDetailProps {
     row: ContainerItemRow,
   ) => void;
   onOpenContainer?: ((containerId: string) => void) | undefined;
+  onRequestDocumentFind?:
+    | ((localId: string, query: string) => void)
+    | undefined;
   // The element that held focus when Explorer opened.
   openingFocus?: Element | null | undefined;
   refreshError: string | null;
@@ -461,7 +464,10 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
             onFocusSearch={search.focusSearch}
             online={online}
             openContainer={openMatchFolder}
-            openDocument={params.selectDocumentProjection}
+            openDocument={(documentId, containerId) => {
+              params.onRequestDocumentFind?.(documentId, search.effectiveQuery);
+              params.selectDocumentProjection(documentId, containerId);
+            }}
             query={search.effectiveQuery}
             visibleSystemSlots={params.visibleSystemSlots}
           />

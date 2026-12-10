@@ -21,6 +21,10 @@ import {
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { getDocumentTypeDefinition } from "../../../../document-types/registry";
+import {
+  type DocumentFindInitialQueryContextValue,
+  DocumentFindInitialQueryProvider,
+} from "../../../../document-types/shared/find/DocumentFindInitialQuery";
 import { getViewerRelativeContactDocumentLabel } from "../../../../stores/contacts/contactLabels";
 import { isIgnorableDatabaseWorkerError } from "../../../../stores/explorer/documentRuntime";
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
@@ -353,6 +357,7 @@ interface ExplorerDocumentDetailProps {
   documentQueries: ContainerDocumentQueries;
   inTrash?: boolean | undefined;
   initialEditing: boolean;
+  initialFindQuery?: DocumentFindInitialQueryContextValue | null | undefined;
   logError: (message: string | Error, cause?: unknown) => void;
   nodes: ReadonlyArray<ContainerNode>;
   onInitialEditingConsumed: (localId: string) => void;
@@ -451,17 +456,21 @@ export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
         documentId={params.selectedDocument.id}
       />
       <div className="explorer-inline-note">
-        <SelectedDocumentApp
-          initialEditing={effectiveInitialEditing}
-          localId={params.selectedDocument.id}
-          readOnly={effectiveReadOnly}
-          {...(params.selectedDocument.containerId === null
-            ? {}
-            : { containerId: params.selectedDocument.containerId })}
-          {...(params.selectedDocument.documentId === null
-            ? {}
-            : { documentId: params.selectedDocument.documentId })}
-        />
+        <DocumentFindInitialQueryProvider
+          value={params.initialFindQuery ?? null}
+        >
+          <SelectedDocumentApp
+            initialEditing={effectiveInitialEditing}
+            localId={params.selectedDocument.id}
+            readOnly={effectiveReadOnly}
+            {...(params.selectedDocument.containerId === null
+              ? {}
+              : { containerId: params.selectedDocument.containerId })}
+            {...(params.selectedDocument.documentId === null
+              ? {}
+              : { documentId: params.selectedDocument.documentId })}
+          />
+        </DocumentFindInitialQueryProvider>
       </div>
     </MiniAppPanel>
   );
