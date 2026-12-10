@@ -227,19 +227,22 @@ test("selectAndPinCapacitorStorageBackend pins to webview when no marker exists 
   expect(
     await detectExistingWebViewVaultData({
       listIndexedDbNames: async () => [],
-      localStorageKeyCount: () => 0,
+      listLocalStorageKeys: () => [
+        "tearleads.device-reset.worker-storage-wipe",
+        "tearleads.theme",
+      ],
     }),
   ).toBe(false);
   expect(
     await detectExistingWebViewVaultData({
-      listIndexedDbNames: async () => ["tearleads-keyring"],
-      localStorageKeyCount: () => 0,
+      listIndexedDbNames: async () => ["tearleads-local-keyring"],
+      listLocalStorageKeys: () => [],
     }),
   ).toBe(true);
   expect(
     await detectExistingWebViewVaultData({
-      listIndexedDbNames: async () => [],
-      localStorageKeyCount: () => 2,
+      listIndexedDbNames: async () => ["unrelated-db"],
+      listLocalStorageKeys: () => ["tearleads.local-keyring.manifest:default"],
     }),
   ).toBe(true);
 });

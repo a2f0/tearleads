@@ -23,14 +23,20 @@ class TearleadsEnginePlugin : Plugin() {
         Thread(runnable, "tearleads-engine-io").apply { isDaemon = true }
     }
 
+    private lateinit var rootDir: File
     private lateinit var sqliteDir: File
+    private var initializedOnIo = false
     private lateinit var blobStore: TearleadsNativeBlobStore
     private var sqliteManager: TearleadsNativeSqliteManager? = null
 
     override fun load() {
-        val rootDir = File(context.noBackupFilesDir, "tearleads")
-        val blobsDir = File(rootDir, "blobs")
+        rootDir = File(context.noBackupFilesDir, "tearleads")
         sqliteDir = File(rootDir, "sqlite")
+    }
+
+    private fun ensureInitializedOnIo() {
+        if (initializedOnIo) return
+        val blobsDir = File(rootDir, "blobs")
         blobStore = TearleadsNativeBlobStore(blobsDir)
         sqliteManager = if (TearleadsNativeSqliteBridge.isAvailable) {
             TearleadsNativeSqliteManager(
@@ -41,13 +47,14 @@ class TearleadsEnginePlugin : Plugin() {
         } else {
             null
         }
+        initializedOnIo = true
     }
 
     override fun handleOnDestroy() {
         try {
             executor.execute {
-                sqliteManager?.closeAll()
-                if (::blobStore.isInitialized) {
+                if (initializedOnIo) {
+                    sqliteManager?.closeAll()
                     blobStore.closeAll()
                 }
             }
@@ -59,11 +66,13 @@ class TearleadsEnginePlugin : Plugin() {
 
     @PluginMethod
     fun getCapabilities(call: PluginCall) {
-        call.resolve(
-            JSObject()
-                .put("nativeBlobs", true)
-                .put("nativeSqlite", sqliteManager != null),
-        )
+        runOnIo(call) {
+            call.resolve(
+                JSObject()
+                    .put("nativeBlobs", true)
+                    .put("nativeSqlite", sqliteManager != null),
+            )
+        }
     }
 
     @PluginMethod
@@ -235,9 +244,7 @@ class TearleadsEnginePlugin : Plugin() {
             if (manager != null) {
                 manager.wipeAllStorage()
             } else {
-                if (::sqliteDir.isInitialized) {
-                    tearleadsDeleteDirectoryRecursively(sqliteDir)
-                }
+                tearleadsDeleteDirectoryRecursively(sqliteDir)
                 blobStore.wipeAll()
             }
             call.resolve()
@@ -248,6 +255,7 @@ class TearleadsEnginePlugin : Plugin() {
         try {
             executor.execute {
                 try {
+                    ensureInitializedOnIo()
                     block()
                 } catch (error: Throwable) {
                     rejectError(call, error)

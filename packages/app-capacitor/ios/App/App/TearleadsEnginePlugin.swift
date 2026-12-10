@@ -67,6 +67,20 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private func runOnQueue(_ call: CAPPluginCall, _ work: @escaping (TearleadsEnginePlugin) throws -> Void) {
+        queue.async { [weak self] in
+            guard let self else {
+                call.reject("TearleadsEngine plugin has been destroyed.", "PLUGIN_DESTROYED")
+                return
+            }
+            do {
+                try work(self)
+            } catch {
+                self.rejectCall(call, error: error)
+            }
+        }
+    }
+
     @objc func getCapabilities(_ call: CAPPluginCall) {
         call.resolve([
             "nativeBlobs": true,
@@ -80,17 +94,12 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("namespace and storageKey are required.", "INVALID_ARGUMENT")
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try self.blobStore.stat(namespace: namespace, storageKey: storageKey)
-                call.resolve([
-                    "exists": result.exists,
-                    "byteLength": NSNumber(value: result.byteLength)
-                ])
-            } catch {
-                self.rejectCall(call, error: error)
-            }
+        runOnQueue(call) { plugin in
+            let result = try plugin.blobStore.stat(namespace: namespace, storageKey: storageKey)
+            call.resolve([
+                "exists": result.exists,
+                "byteLength": NSNumber(value: result.byteLength)
+            ])
         }
     }
 
@@ -109,29 +118,24 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             rejectCall(call, error: error)
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                guard let result = try self.blobStore.readRange(
-                    namespace: namespace,
-                    storageKey: storageKey,
-                    offset: offset,
-                    byteLength: byteLength
-                ) else {
-                    call.resolve([
-                        "exists": false,
-                        "totalByteLength": 0
-                    ])
-                    return
-                }
+        runOnQueue(call) { plugin in
+            guard let result = try plugin.blobStore.readRange(
+                namespace: namespace,
+                storageKey: storageKey,
+                offset: offset,
+                byteLength: byteLength
+            ) else {
                 call.resolve([
-                    "exists": true,
-                    "totalByteLength": NSNumber(value: result.totalByteLength),
-                    "base64": result.data.base64EncodedString()
+                    "exists": false,
+                    "totalByteLength": 0
                 ])
-            } catch {
-                self.rejectCall(call, error: error)
+                return
             }
+            call.resolve([
+                "exists": true,
+                "totalByteLength": NSNumber(value: result.totalByteLength),
+                "base64": result.data.base64EncodedString()
+            ])
         }
     }
 
@@ -146,14 +150,9 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Invalid base64 payload.", "INVALID_ARGUMENT")
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.blobStore.writeBytes(namespace: namespace, storageKey: storageKey, data: data)
-                call.resolve()
-            } catch {
-                self.rejectCall(call, error: error)
-            }
+        runOnQueue(call) { plugin in
+            try plugin.blobStore.writeBytes(namespace: namespace, storageKey: storageKey, data: data)
+            call.resolve()
         }
     }
 
@@ -163,14 +162,9 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("namespace and storageKey are required.", "INVALID_ARGUMENT")
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let uploadId = try self.blobStore.beginWrite(namespace: namespace, storageKey: storageKey)
-                call.resolve(["uploadId": uploadId])
-            } catch {
-                self.rejectCall(call, error: error)
-            }
+        runOnQueue(call) { plugin in
+            let uploadId = try plugin.blobStore.beginWrite(namespace: namespace, storageKey: storageKey)
+            call.resolve(["uploadId": uploadId])
         }
     }
 
@@ -184,14 +178,9 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Invalid base64 payload.", "INVALID_ARGUMENT")
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.blobStore.appendChunk(uploadId: uploadId, chunk: data)
-                call.resolve()
-            } catch {
-                self.rejectCall(call, error: error)
-            }
+        runOnQueue(call) { plugin in
+            try plugin.blobStore.appendChunk(uploadId: uploadId, chunk: data)
+            call.resolve()
         }
     }
 
@@ -200,14 +189,9 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("uploadId is required.", "INVALID_ARGUMENT")
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.blobStore.commitWrite(uploadId: uploadId)
-                call.resolve()
-            } catch {
-                self.rejectCall(call, error: error)
-            }
+        runOnQueue(call) { plugin in
+            try plugin.blobStore.commitWrite(uploadId: uploadId)
+            call.resolve()
         }
     }
 
@@ -216,9 +200,8 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("uploadId is required.", "INVALID_ARGUMENT")
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.blobStore.abortWrite(uploadId: uploadId)
+        runOnQueue(call) { plugin in
+            plugin.blobStore.abortWrite(uploadId: uploadId)
             call.resolve()
         }
     }
@@ -229,14 +212,9 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("namespace and storageKey are required.", "INVALID_ARGUMENT")
             return
         }
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.blobStore.deleteBytes(namespace: namespace, storageKey: storageKey)
-                call.resolve()
-            } catch {
-                self.rejectCall(call, error: error)
-            }
+        runOnQueue(call) { plugin in
+            try plugin.blobStore.deleteBytes(namespace: namespace, storageKey: storageKey)
+            call.resolve()
         }
     }
 
@@ -247,9 +225,8 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let paramsJson = call.getString("paramsJson")
-        queue.async { [weak self] in
-            guard let self else { return }
-            guard let manager = self.sqliteManager else {
+        runOnQueue(call) { plugin in
+            guard let manager = plugin.sqliteManager else {
                 call.reject(
                     "Native Rust SQLite library is not linked in this iOS build.",
                     "NATIVE_SQLITE_UNAVAILABLE"
@@ -266,21 +243,16 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func storageWipe(_ call: CAPPluginCall) {
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                if let manager = self.sqliteManager {
-                    try manager.wipeAllStorage()
-                } else {
-                    if FileManager.default.fileExists(atPath: self.sqliteDir.path) {
-                        try FileManager.default.removeItem(at: self.sqliteDir)
-                    }
-                    try self.blobStore.wipeAll()
+        runOnQueue(call) { plugin in
+            if let manager = plugin.sqliteManager {
+                try manager.wipeAllStorage()
+            } else {
+                if FileManager.default.fileExists(atPath: plugin.sqliteDir.path) {
+                    try FileManager.default.removeItem(at: plugin.sqliteDir)
                 }
-                call.resolve()
-            } catch {
-                self.rejectCall(call, error: error)
+                try plugin.blobStore.wipeAll()
             }
+            call.resolve()
         }
     }
 

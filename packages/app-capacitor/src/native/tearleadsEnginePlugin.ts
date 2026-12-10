@@ -122,18 +122,47 @@ export function selectAndPinCapacitorStorageBackend(
   return selected;
 }
 
+const KNOWN_WEBVIEW_VAULT_LOCAL_STORAGE_PREFIXES = [
+  "tearleads.local-keyring.",
+] as const;
+
+const KNOWN_WEBVIEW_VAULT_INDEXED_DB_NAMES = new Set([
+  "tearleads-local-keyring",
+  "tearleads-local-keyring-manifests",
+]);
+
+function readWindowLocalStorageKeys(): readonly string[] {
+  if (typeof window === "undefined") {
+    return [];
+  }
+  const keys: string[] = [];
+  for (let index = 0; index < window.localStorage.length; index += 1) {
+    const key = window.localStorage.key(index);
+    if (key !== null) {
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+
 export async function detectExistingWebViewVaultData(deps?: {
   readonly listIndexedDbNames?: () => Promise<readonly string[]>;
-  readonly localStorageKeyCount?: () => number;
+  readonly listLocalStorageKeys?: () => readonly string[];
 }): Promise<boolean> {
-  const keyCount =
-    deps?.localStorageKeyCount?.() ??
-    (typeof window !== "undefined" ? window.localStorage.length : 0);
-  if (keyCount > 0) {
+  const localKeys =
+    deps?.listLocalStorageKeys?.() ?? readWindowLocalStorageKeys();
+  if (
+    localKeys.some((key) =>
+      KNOWN_WEBVIEW_VAULT_LOCAL_STORAGE_PREFIXES.some((prefix) =>
+        key.startsWith(prefix),
+      ),
+    )
+  ) {
     return true;
   }
   if (deps?.listIndexedDbNames) {
-    return (await deps.listIndexedDbNames()).length > 0;
+    const names = await deps.listIndexedDbNames();
+    return names.some((name) => KNOWN_WEBVIEW_VAULT_INDEXED_DB_NAMES.has(name));
   }
   if (
     typeof indexedDB !== "undefined" &&
@@ -141,7 +170,11 @@ export async function detectExistingWebViewVaultData(deps?: {
   ) {
     try {
       const dbs = await indexedDB.databases();
-      return dbs.length > 0;
+      return dbs.some(
+        (db) =>
+          typeof db.name === "string" &&
+          KNOWN_WEBVIEW_VAULT_INDEXED_DB_NAMES.has(db.name),
+      );
     } catch {
       return false;
     }

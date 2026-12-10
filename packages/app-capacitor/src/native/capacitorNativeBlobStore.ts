@@ -250,6 +250,8 @@ export function createCapacitorNativeBlobStore(
     },
     async writeByteSource(storageKey, source, assertCurrent) {
       if (source.byteLength <= SINGLE_SHOT_WRITE_LIMIT) {
+        // Single-shot payloads <= 2 MiB are buffered into memory and checked
+        // via `assertCurrent` right before the single native write call.
         const bytes = await readAllSourceBytes(source);
         await writeSingleShot(
           plugin,

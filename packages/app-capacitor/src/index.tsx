@@ -25,11 +25,10 @@ import { createCapacitorFileViewer } from "./files/capacitorFileViewer";
 import { clearNativeAppCache } from "./files/clearNativeAppCache";
 import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
 import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
+import { renderStorageBootError } from "./native/capacitorStorageBoot";
+import { resolveCapacitorBootStorage } from "./native/storageBootRecoveryState";
 import {
   clearPinnedCapacitorStorageBackend,
-  detectExistingWebViewVaultData,
-  resolveCapacitorNativeEngineCapabilities,
-  selectAndPinCapacitorStorageBackend,
   TearleadsEngine,
 } from "./native/tearleadsEnginePlugin";
 
@@ -57,6 +56,7 @@ const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
 
 // Error reports follow the user's anonymous-telemetry opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
+const diagnostics = await configureNativeSentry(telemetryConsent);
 const clearCapacitorNativeCache = () =>
   clearNativeAppCache({
     deleteStagedFiles: deleteStagedNativeFiles,
@@ -69,84 +69,26 @@ const clearCapacitorNativeCache = () =>
     },
   });
 
-function renderStorageBootError(rootElem: HTMLElement, error: unknown): void {
-  const message =
-    error instanceof Error && error.message.length > 0
-      ? error.message
-      : "Unable to initialize local device storage.";
-  const root = createRoot(rootElem);
-  const handleReset = async () => {
-    try {
-      await clearCapacitorNativeCache();
-    } catch {
-      // Proceed to clear WebView storage and reload so the user can recover.
-    }
-    try {
-      clearPinnedCapacitorStorageBackend(window.localStorage);
-      window.localStorage.clear();
-    } catch {
-      // Ignore WebView storage errors during emergency recovery.
-    }
-    window.location.reload();
-  };
-  root.render(
-    <main
-      style={{
-        fontFamily: "system-ui, -apple-system, sans-serif",
-        margin: "0 auto",
-        maxWidth: "30rem",
-        padding: "2rem 1.25rem",
-      }}
-    >
-      <h1 style={{ fontSize: "1.25rem", marginBottom: "0.75rem" }}>
-        Storage Unavailable
-      </h1>
-      <p style={{ lineHeight: 1.5, marginBottom: "1.25rem" }}>{message}</p>
-      <button
-        onClick={() => {
-          void handleReset();
-        }}
-        style={{
-          padding: "0.625rem 1rem",
-        }}
-        type="button"
-      >
-        Reset Device Storage
-      </button>
-    </main>,
-  );
-}
-
-async function resolveInitialStorageBackend(): Promise<
-  | { readonly ok: true; readonly useNativeStorage: boolean }
-  | { readonly error: unknown; readonly ok: false }
-> {
-  if (!Capacitor.isNativePlatform()) {
-    return { ok: true, useNativeStorage: false };
-  }
-  try {
-    const capabilities = await resolveCapacitorNativeEngineCapabilities();
-    const hasExistingWebViewData = await detectExistingWebViewVaultData();
-    const storageBackend = selectAndPinCapacitorStorageBackend(
-      capabilities,
-      window.localStorage,
-      hasExistingWebViewData,
-    );
-    return { ok: true, useNativeStorage: storageBackend === "native" };
-  } catch (error) {
-    return { error, ok: false };
-  }
-}
-
-const storageBoot = await resolveInitialStorageBackend();
+const storageBoot = await resolveCapacitorBootStorage({
+  diagnostics,
+  isNativePlatform: Capacitor.isNativePlatform(),
+  pinStore: window.localStorage,
+});
 if (!storageBoot.ok) {
   syncStatusBarWithTheme();
-  renderStorageBootError(elem, storageBoot.error);
+  renderStorageBootError({
+    clearLocalStorage: () => window.localStorage.clear(),
+    clearNativeCache: clearCapacitorNativeCache,
+    error: storageBoot.error,
+    pinStore: window.localStorage,
+    reload: () => window.location.reload(),
+    rootElem: elem,
+  });
 } else {
   const { useNativeStorage } = storageBoot;
   const hostConfig = createAppHostConfig({
     apiBaseUrl,
-    diagnostics: await configureNativeSentry(telemetryConsent),
+    diagnostics,
     telemetryConsent,
     // Resolved and inlined by vite.config.ts.
     buildInfo: createAppBuildInfo({
