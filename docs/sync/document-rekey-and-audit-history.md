@@ -45,9 +45,13 @@ keeps the active DEK and does not advance the content-key epoch.
 When access shrinks (such as an unlink) or a linked container KEK rotates, the
 client does not reuse the previous epoch's document DEK for later writes.
 Instead, a retained writer generates a fresh DEK at the next content-key epoch,
-seals a write-once `predecessorBridge` and fixed-width `sealedKeyring` over
-prior DEKs (`1 .. e - 1`), wraps the new DEK to every remaining linked
-container's current KEK public key, and signs the `SignedDocumentContentKeyBundle`.
+seals a write-once
+[predecessor bridge](../glossary/keys.md#document-dek-predecessor-bridge)
+(`predecessorBridge`) and fixed-width
+[sealed keyring](../glossary/keys.md#document-dek-keyring) (`sealedKeyring`)
+over prior DEKs (`1 .. e - 1`), wraps the new DEK to every remaining linked
+container's current KEK public key, and signs the
+`SignedDocumentContentKeyBundle`.
 
 Distinction:
 
