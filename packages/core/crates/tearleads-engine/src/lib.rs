@@ -47,6 +47,20 @@ mod sync_attachments_upload_tests;
 #[cfg(test)]
 mod sync_canary_and_parity_tests;
 #[cfg(test)]
+mod sync_container_carried_rekeys_tests;
+#[cfg(test)]
+mod sync_container_create_share_tests;
+#[cfg(test)]
+mod sync_container_crypto_tests;
+#[cfg(test)]
+mod sync_container_query_helpers;
+#[cfg(test)]
+mod sync_container_rekey_move_tests;
+#[cfg(test)]
+mod sync_container_repair_tests;
+#[cfg(test)]
+mod sync_container_test_helpers;
+#[cfg(test)]
 mod sync_containers_tests;
 #[cfg(test)]
 mod sync_coordinator_lifecycle_tests;
@@ -68,6 +82,8 @@ mod sync_document_flow_tests;
 mod sync_document_guards_tests;
 #[cfg(test)]
 mod sync_document_recovery_tests;
+#[cfg(test)]
+mod sync_document_stale_heal_tests;
 #[cfg(test)]
 mod sync_document_voids_tests;
 #[cfg(test)]

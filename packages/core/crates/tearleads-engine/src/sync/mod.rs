@@ -25,8 +25,16 @@ pub mod crypto;
 pub mod crypto_blobs;
 /// Document DEK commitments, sealed DEK keyrings, and DEK predecessor bridges.
 pub mod crypto_dek;
+/// Document DEK keyring and predecessor bridge sealing.
+pub mod crypto_dek_seal;
+/// Document DEK ML-KEM wrapping, writer-signed bundle authoring, and canonical hashing.
+pub mod crypto_dek_wrap;
 /// Container KEK ML-KEM wrapping, sealed KEK keyrings, and predecessor bridges.
 pub mod crypto_kek;
+/// Container KEK keyring & bridge sealing and `keyringEntriesOverride` lineage validation.
+pub mod crypto_kek_seal;
+/// Container KEK recipient wrapping/unwrapping and canonical KEK part hashing.
+pub mod crypto_kek_wrap;
 /// Document Loro update record AEAD encryption and decryption.
 pub mod crypto_records;
 /// User device-chain verification, anti-rollback checkpointing, and key-epoch recovery.
@@ -37,6 +45,10 @@ pub mod document_pull;
 mod document_pull_judge;
 /// Outgoing queue push, settlement, and 409 conflict handling.
 pub mod document_push;
+/// Stale document content-key bundle heal and automatic ancestor KEK repair push coordination.
+pub mod document_stale_heal;
+mod document_stale_heal_seal;
+mod document_stale_heal_support;
 mod document_sync_types;
 /// Wire types and strict validators for document sync requests, responses, and 409 conflicts.
 pub mod document_sync_wire;
@@ -46,6 +58,8 @@ pub mod document_write;
 pub mod error;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
+/// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
+pub mod mutations;
 mod origin;
 /// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
 pub mod peer_rebase;
