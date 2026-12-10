@@ -17,6 +17,7 @@ import {
   listUnindexedCandidateIds,
   pruneOrphanedSearchEntries,
   readSearchIndexCounts,
+  readSearchIndexPassState,
 } from "./documentSearchBackfillWorker";
 
 export type { DocumentSearchBackfillProgress };
@@ -88,11 +89,13 @@ function areAllCallersAborted(
   return true;
 }
 
+type ResolvedDocumentProjectors = ReturnType<
+  typeof resolveDocumentProjectorRegistry
+>;
+
 async function indexBackfillBatch(input: {
   readonly candidates: ReadonlyArray<string>;
-  readonly documentProjectors: ReturnType<
-    typeof resolveDocumentProjectorRegistry
-  >;
+  readonly documentProjectors: ResolvedDocumentProjectors;
   readonly execSql: ExecSql;
   readonly shouldAbort: () => boolean;
 }): Promise<{
@@ -120,33 +123,21 @@ async function indexBackfillBatch(input: {
   return { aborted: false, indexedInBatch, lastLocalId };
 }
 
-async function runBackfillLoop(input: {
-  readonly documentProjectors: ReturnType<
-    typeof resolveDocumentProjectorRegistry
-  >;
+/** Indexes every listed candidate, batch by batch, from `initialCounts`. */
+async function processBackfillBatches(input: {
+  readonly documentProjectors: ResolvedDocumentProjectors;
   readonly emitProgress: (progress: DocumentSearchBackfillProgress) => void;
   readonly execSql: ExecSql;
+  readonly initialCounts: DocumentSearchBackfillProgress;
   readonly shouldAbort: () => boolean;
 }): Promise<DocumentSearchBackfillStatus> {
-  const { documentProjectors, emitProgress, execSql, shouldAbort } = input;
-  if (shouldAbort()) {
-    return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
-  }
-  await sqlDocumentsPersistence.ensureSchema(execSql);
-  await ensureDocumentSearchSchema(execSql);
-  if (await pruneOrphanedSearchEntries(execSql, shouldAbort)) {
-    return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
-  }
-
-  const initialCounts = await readSearchIndexCounts(execSql);
-  if (shouldAbort()) {
-    return { ...initialCounts, aborted: true, indexedThisRun: 0 };
-  }
-  emitProgress(initialCounts);
-  if (initialCounts.indexedCount >= initialCounts.totalCount) {
-    return { ...initialCounts, aborted: false, indexedThisRun: 0 };
-  }
-
+  const {
+    documentProjectors,
+    emitProgress,
+    execSql,
+    initialCounts,
+    shouldAbort,
+  } = input;
   let afterLocalId: string | null = null;
   let indexedThisRun = 0;
   let indexedCount = initialCounts.indexedCount;
@@ -182,9 +173,52 @@ async function runBackfillLoop(input: {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
-  const finalCounts = await readSearchIndexCounts(execSql);
+  // A pass that indexed nothing left the counts it started from.
+  const finalCounts =
+    indexedThisRun === 0 ? initialCounts : await readSearchIndexCounts(execSql);
   emitProgress(finalCounts);
   return { ...finalCounts, aborted: false, indexedThisRun };
+}
+
+async function runBackfillLoop(input: {
+  readonly documentProjectors: ResolvedDocumentProjectors;
+  readonly emitProgress: (progress: DocumentSearchBackfillProgress) => void;
+  readonly execSql: ExecSql;
+  readonly shouldAbort: () => boolean;
+}): Promise<DocumentSearchBackfillStatus> {
+  const { documentProjectors, emitProgress, execSql, shouldAbort } = input;
+  if (shouldAbort()) {
+    return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
+  }
+  await sqlDocumentsPersistence.ensureSchema(execSql);
+  await ensureDocumentSearchSchema(execSql);
+  if (shouldAbort()) {
+    return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
+  }
+
+  // One scan gives the counts and says whether any entry needs pruning, so a
+  // pass with nothing to do reads the index once.
+  const { orphanCount, ...initialCounts } =
+    await readSearchIndexPassState(execSql);
+  if (
+    shouldAbort() ||
+    (orphanCount > 0 &&
+      (await pruneOrphanedSearchEntries(execSql, shouldAbort)))
+  ) {
+    return { ...initialCounts, aborted: true, indexedThisRun: 0 };
+  }
+  emitProgress(initialCounts);
+  if (initialCounts.indexedCount >= initialCounts.totalCount) {
+    return { ...initialCounts, aborted: false, indexedThisRun: 0 };
+  }
+
+  return processBackfillBatches({
+    documentProjectors,
+    emitProgress,
+    execSql,
+    initialCounts,
+    shouldAbort,
+  });
 }
 
 function joinOrStartBackfillRun(params: {

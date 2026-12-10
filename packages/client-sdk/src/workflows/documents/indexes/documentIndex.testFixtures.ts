@@ -59,9 +59,9 @@ export function recordingExecSql(execSql: ExecSql) {
     statements.push(sql);
     return execSql(sql, bind, options);
   }) as ExecSql;
-  const record = async (run: () => Promise<unknown>) => {
+  const record = async <T>(run: () => Promise<T>) => {
     statements.length = 0;
-    await run();
+    const value = await run();
     const kinds = statements.map(classify);
     const commit = kinds.lastIndexOf("transaction");
     const begin = kinds.lastIndexOf("transaction", commit - 1);
@@ -70,6 +70,7 @@ export function recordingExecSql(execSql: ExecSql) {
       inWriteTransaction: begin < 0 ? [] : kinds.slice(begin + 1, commit),
       kinds,
       total: statements.length,
+      value,
     };
   };
   return { execSql: recording, record };

@@ -153,6 +153,57 @@ export async function readCalendarIndexCounts(
   };
 }
 
+export interface DocumentCalendarIndexPassState
+  extends DocumentCalendarBackfillProgress {
+  /** Stored entries whose document is no longer indexable. */
+  readonly orphanCount: number;
+}
+
+/**
+ * What a pass starts from, in one scan: the progress counts and how many
+ * stored entries no indexable document claims. Every stored entry joins at
+ * most one indexable document, so the entries the scan did not reach are the
+ * orphans.
+ */
+export async function readCalendarIndexPassState(
+  execSql: ExecSql,
+  indexableKinds: ReadonlyArray<StoredDocumentKind>,
+): Promise<DocumentCalendarIndexPassState> {
+  const where = buildIndexableKindsWhere(indexableKinds);
+  const rows = await execSql(
+    `SELECT
+       COUNT(*) AS total_count,
+       COALESCE(
+         SUM(
+           CASE
+             WHEN ci.index_version = ?
+               AND ci.snapshot_end_version = doc.snapshot_end_version
+             THEN 1
+             ELSE 0
+           END
+         ),
+         0
+       ) AS indexed_count,
+       (SELECT COUNT(*) FROM "${DOCUMENT_CALENDAR_INDEX_TABLE}")
+         - COUNT(ci.local_id) AS orphan_count
+     ${HYDRATED_DOCUMENTS_FROM}
+     LEFT JOIN "${DOCUMENT_CALENDAR_INDEX_TABLE}" ci
+       ON ci.local_id = d.local_id
+     WHERE ${where.sql}`,
+    [DOCUMENT_CALENDAR_INDEX_VERSION, ...where.bind],
+  );
+  return {
+    indexedCount: readRowNumber(rows[0], "indexed_count"),
+    orphanCount: readRowNumber(rows[0], "orphan_count"),
+    totalCount: readRowNumber(rows[0], "total_count"),
+  };
+}
+
+/**
+ * Removes the stored entries whose document is no longer indexable. Returns
+ * true when the run was aborted first. Call it only when
+ * `readCalendarIndexPassState` counted orphans: it scans every stored entry.
+ */
 export async function pruneOrphanedCalendarEntries(
   execSql: ExecSql,
   indexableKinds: ReadonlyArray<StoredDocumentKind>,

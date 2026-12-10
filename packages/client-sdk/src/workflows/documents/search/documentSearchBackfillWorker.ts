@@ -116,6 +116,55 @@ export async function readSearchIndexCounts(
   };
 }
 
+export interface DocumentSearchIndexPassState
+  extends DocumentSearchBackfillProgress {
+  /** Stored entries whose document is no longer indexable. */
+  readonly orphanCount: number;
+}
+
+/**
+ * What a pass starts from, in one scan: the progress counts and how many
+ * stored entries no indexable document claims. Every stored entry joins at
+ * most one indexable document, so the entries the scan did not reach are the
+ * orphans.
+ */
+export async function readSearchIndexPassState(
+  execSql: ExecSql,
+): Promise<DocumentSearchIndexPassState> {
+  const rows = await execSql(
+    `SELECT
+       COUNT(*) AS total_count,
+       COALESCE(
+         SUM(
+           CASE
+             WHEN s.index_version = ?
+               AND s.snapshot_end_version = doc.snapshot_end_version
+             THEN 1
+             ELSE 0
+           END
+         ),
+         0
+       ) AS indexed_count,
+       (SELECT COUNT(*) FROM "${DOCUMENT_SEARCH_CONTENT_TABLE}")
+         - COUNT(s.local_id) AS orphan_count
+     ${HYDRATED_INDEXABLE_DOCUMENTS_FROM}
+     LEFT JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" s
+       ON s.local_id = d.local_id
+     WHERE ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}`,
+    [DOCUMENT_SEARCH_INDEX_VERSION],
+  );
+  return {
+    indexedCount: readRowNumber(rows[0], "indexed_count"),
+    orphanCount: readRowNumber(rows[0], "orphan_count"),
+    totalCount: readRowNumber(rows[0], "total_count"),
+  };
+}
+
+/**
+ * Removes the stored entries whose document is no longer indexable. Returns
+ * true when the run was aborted first. Call it only when
+ * `readSearchIndexPassState` counted orphans: it scans every stored entry.
+ */
 export async function pruneOrphanedSearchEntries(
   execSql: ExecSql,
   shouldAbort: () => boolean,

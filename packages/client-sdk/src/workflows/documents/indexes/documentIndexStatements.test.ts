@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
+import { createDocument } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { createDocumentProjectorRegistry } from "../../../data/documents/documentKinds";
+import {
+  createDocumentProjectorRegistry,
+  initializeStoredDocumentKind,
+} from "../../../data/documents/documentKinds";
 import { addDocumentRow } from "../../../data/documents/documentRowList";
 import { syncContainerSearchIndex } from "../../../data/persistence/container-contents/containerSearchIndexPersistence";
 import {
@@ -69,10 +73,17 @@ test("indexing one document for search reads its entry state once and probes no 
     ]);
     expect(updated.kinds).not.toContain("schema-probe");
     await assertFtsIntegrity(execSql);
-    // The whole pass: three scans and the candidate list, the document's
-    // history read (five), and the write transaction.
-    expect(created.total).toBe(15);
-    expect(updated.total).toBe(17);
+    // The whole pass: the scan it starts from, the candidate list, the
+    // document's history read (five), the write transaction, and the counts
+    // it ends on.
+    expect(created.total).toBe(14);
+    expect(updated.total).toBe(16);
+
+    // Nothing to index: one scan gives the counts and finds no orphan.
+    const idle = await recording.record(() =>
+      backfillDocumentSearchIndex(recording.execSql),
+    );
+    expect(idle.total).toBe(1);
   } finally {
     doc.free();
     close();
@@ -158,9 +169,49 @@ test("indexing one document for the calendar reads its entry state once and skip
         `INSERT INTO "${table}"("${table}") VALUES('integrity-check')`,
       );
     }
-    expect(withoutItems.total).toBe(13);
-    expect(firstItem.total).toBe(16);
-    expect(replaced.total).toBe(19);
+    expect(withoutItems.total).toBe(12);
+    expect(firstItem.total).toBe(15);
+    expect(replaced.total).toBe(18);
+
+    const idle = await recording.record(() => backfill(recording.execSql));
+    expect(idle.total).toBe(1);
+  } finally {
+    doc.free();
+    close();
+  }
+});
+
+test("a pass that indexes none of its candidates ends on the counts it started from", async () => {
+  const { close, execSql } = await createTestExecSql("index-statements-skip");
+  const documentProjectors = createDocumentProjectorRegistry([
+    {
+      extractCalendarItems: () => {
+        throw new Error("extractor exploded");
+      },
+      kind: "broken_kind",
+    },
+  ]);
+  const backfill = (target: ExecSql) =>
+    backfillDocumentCalendarIndex(target, { documentProjectors });
+  const doc = await createDocument("index-statements-skip");
+  try {
+    initializeStoredDocumentKind(doc, "broken_kind");
+    doc.commit();
+    await saveIndexTestRoot(execSql);
+    const recording = recordingExecSql(execSql);
+    await backfill(recording.execSql);
+    await saveIndexTestDocument(execSql, "broken", doc, "broken_kind");
+
+    const skipped = await recording.record(() => backfill(recording.execSql));
+    expect(skipped.value).toEqual({
+      aborted: false,
+      indexedCount: 0,
+      indexedThisRun: 0,
+      totalCount: 1,
+    });
+    // The starting scan, the candidate list, and the document's history read
+    // (five); no second count.
+    expect(skipped.total).toBe(7);
   } finally {
     doc.free();
     close();
@@ -194,6 +245,10 @@ test("indexing one container reads the diff once under the lock and nothing per 
     ]);
     // The unlocked diff, then the transaction: seven statements in all.
     expect(created.total).toBe(7);
+    const idle = await recording.record(() =>
+      syncContainerSearchIndex(recording.execSql),
+    );
+    expect(idle.total).toBe(1);
 
     await saveTestContainer({
       execSql,

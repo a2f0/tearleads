@@ -18,6 +18,7 @@ import {
   listUnindexedCalendarCandidateIds,
   pruneOrphanedCalendarEntries,
   readCalendarIndexCounts,
+  readCalendarIndexPassState,
   resolveIndexableCalendarKinds,
 } from "./documentCalendarBackfillWorker";
 
@@ -182,7 +183,11 @@ async function processCalendarBackfillBatches(input: {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
-  const finalCounts = await readCalendarIndexCounts(execSql, indexableKinds);
+  // A pass that indexed nothing left the counts it started from.
+  const finalCounts =
+    indexedThisRun === 0
+      ? initialCounts
+      : await readCalendarIndexCounts(execSql, indexableKinds);
   emitProgress(finalCounts);
   return { ...finalCounts, aborted: false, indexedThisRun };
 }
@@ -206,14 +211,25 @@ async function runCalendarBackfillLoop(input: {
     emitProgress(empty);
     return { ...empty, aborted: false, indexedThisRun: 0 };
   }
-  if (
-    await pruneOrphanedCalendarEntries(execSql, indexableKinds, shouldAbort)
-  ) {
+  if (shouldAbort()) {
     return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
   }
 
-  const initialCounts = await readCalendarIndexCounts(execSql, indexableKinds);
-  if (shouldAbort()) {
+  // One scan gives the counts and says whether any entry needs pruning, so a
+  // pass with nothing to do reads the index once.
+  const { orphanCount, ...initialCounts } = await readCalendarIndexPassState(
+    execSql,
+    indexableKinds,
+  );
+  if (
+    shouldAbort() ||
+    (orphanCount > 0 &&
+      (await pruneOrphanedCalendarEntries(
+        execSql,
+        indexableKinds,
+        shouldAbort,
+      )))
+  ) {
     return { ...initialCounts, aborted: true, indexedThisRun: 0 };
   }
   emitProgress(initialCounts);
