@@ -37,6 +37,8 @@ mod test_host;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_container_cleanup;
+#[cfg(test)]
 mod tests_delete_cleanup;
 #[cfg(test)]
 mod tests_security;

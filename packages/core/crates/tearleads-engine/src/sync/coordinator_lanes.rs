@@ -161,6 +161,27 @@ impl SyncLaneScheduler {
         });
     }
 
+    /// Removes any queued non-running `ContainerParent` or `ContainerDocuments`
+    /// lanes targeting a container ID in `deleted_ids`.
+    pub fn cancel_container_lanes(&mut self, deleted_ids: &std::collections::BTreeSet<String>) {
+        self.lanes.retain(|_, lane| {
+            if lane.is_running() {
+                return true;
+            }
+            match &lane.kind {
+                SyncLaneKind::ContainerParent {
+                    parent_id: Some(id),
+                }
+                | SyncLaneKind::ContainerDocuments { container_id: id } => {
+                    !deleted_ids.contains(id)
+                }
+                SyncLaneKind::ContainerParent { parent_id: None }
+                | SyncLaneKind::DocumentSync { .. }
+                | SyncLaneKind::AttachmentSync { .. } => true,
+            }
+        });
+    }
+
     /// Marks the scheduler disposed (refuses new admissions).
     pub fn dispose(&mut self) {
         self.disposed = true;

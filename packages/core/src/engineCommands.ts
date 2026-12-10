@@ -41,8 +41,14 @@ type EngineCallJson = (
 
 function createContainerMethods(callJson: EngineCallJson) {
   return {
-    deleteContainers(ids: ReadonlyArray<string>) {
-      const res = callJson("deleteContainers", { ids: [...ids] });
+    deleteContainers(
+      ids: ReadonlyArray<string>,
+      options?: { readonly force?: boolean },
+    ) {
+      const res = callJson("deleteContainers", {
+        ids: [...ids],
+        ...(options?.force !== undefined ? { force: options.force } : {}),
+      });
       return {
         deletedCount: reqNumber(res, "deletedCount", "deleteContainers"),
       };

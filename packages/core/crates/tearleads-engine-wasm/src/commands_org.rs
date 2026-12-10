@@ -19,7 +19,7 @@ use tearleads_client::repos::org_read_model::{
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::sync::hex_lower;
 
-use crate::commands::{opt_str, req_str};
+use crate::commands::{opt_limit, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
@@ -278,9 +278,7 @@ pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let lane_raw = opt_str(params, "lane")?;
     let status_raw = opt_str(params, "status")?;
-    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(200))
-        .unwrap_or(200)
-        .clamp(1, 1000);
+    let limit = opt_limit(params, "limit", 200, 1000)?;
     let mut storage = HostStoragePort::new(host);
     let rows = match (lane_raw, status_raw) {
         (Some(l), Some(s)) => {
@@ -331,9 +329,7 @@ pub(crate) fn cmd_list_security_incidents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(100))
-        .unwrap_or(100)
-        .min(1000);
+    let limit = opt_limit(params, "limit", 100, 1000)?;
     let mut storage = HostStoragePort::new(host);
     let incidents =
         list_security_incidents(&mut storage, limit).map_err(|e| ("repo_error", e.to_string()))?;

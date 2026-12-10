@@ -89,6 +89,21 @@ impl SyncEngine {
         });
     }
 
+    /// Removes any queued or parked `ContainerParent`/`ContainerDocuments` lanes
+    /// targeting any container ID in `deleted_ids`.
+    pub fn drop_container_lanes(&mut self, deleted_ids: &BTreeSet<String>) {
+        self.scheduler.cancel_container_lanes(deleted_ids);
+        self.pause_gate.retain_parked(|_, kind| match kind {
+            SyncLaneKind::ContainerParent {
+                parent_id: Some(id),
+            }
+            | SyncLaneKind::ContainerDocuments { container_id: id } => !deleted_ids.contains(id),
+            SyncLaneKind::ContainerParent { parent_id: None }
+            | SyncLaneKind::DocumentSync { .. }
+            | SyncLaneKind::AttachmentSync { .. } => true,
+        });
+    }
+
     /// Returns `true` when sync for a document identified by `(local_id, document_id)`
     /// is blocked by organization sync pauses. Unions container links across both keys
     /// so a paused link on either key always blocks, and fails closed if neither key

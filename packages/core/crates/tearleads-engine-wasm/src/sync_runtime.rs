@@ -25,6 +25,7 @@ use crate::sync_effects::{
     EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
 };
 use crate::sync_state::{DriverEvent, WasmSyncDriverState};
+use crate::sync_workflow_codec::encode_logout_cancelled_workflow;
 
 const fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     match (a, b) {
@@ -224,6 +225,10 @@ impl WasmSyncRuntime {
         if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
             return self.status_json(&[]);
         }
+        let cancelled_workflow = self
+            .driver
+            .take_any_http()
+            .and_then(encode_logout_cancelled_workflow);
         let mut effects = Vec::new();
         self.driver
             .transition(DriverEvent::ResetForLogout, &mut effects);
@@ -254,7 +259,7 @@ impl WasmSyncRuntime {
             }
         }
         self.engine.enter_logged_out();
-        self.status_json(&effects)
+        self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
     }
 
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(

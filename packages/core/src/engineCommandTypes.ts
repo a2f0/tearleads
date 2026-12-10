@@ -208,8 +208,11 @@ export interface EngineDomainMethods {
   listChildContainers(
     parentId: string,
   ): ReadonlyArray<EngineWasmContainerSummary>;
-  /** Local-only recursive container cleanup (does not queue server deletes). `deletedCount` includes deleted descendant containers. */
-  deleteContainers(ids: ReadonlyArray<string>): {
+  /** Local-only recursive container cleanup (refuses paused-org containers or pending intents unless `force: true`; does not queue server deletes). `deletedCount` includes deleted descendant containers. */
+  deleteContainers(
+    ids: ReadonlyArray<string>,
+    options?: { readonly force?: boolean },
+  ): {
     readonly deletedCount: number;
   };
   searchContainers(query: string, limit?: number): ReadonlyArray<string>;

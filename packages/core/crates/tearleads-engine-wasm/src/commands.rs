@@ -79,7 +79,7 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "getContainer" => cmd_get_container(host, params),
         "listContainers" => cmd_list_containers(host, params),
         "listChildContainers" => cmd_list_child_containers(host, params),
-        "deleteContainers" => cmd_delete_containers(host, params),
+        "deleteContainers" => cmd_delete_containers(host, state, params),
         "searchContainers" => cmd_search_containers(host, params),
         "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
         "saveDocument" => cmd_save_document(host, state, params),
@@ -198,6 +198,33 @@ pub(crate) fn opt_bool(
                 format!("optional field '{field}' must be a boolean"),
             )
         }),
+    }
+}
+
+pub(crate) fn opt_limit(
+    params: &Value,
+    field: &str,
+    default: usize,
+    max: usize,
+) -> Result<usize, (&'static str, String)> {
+    match params.get(field) {
+        None | Some(Value::Null) => Ok(default),
+        Some(raw) => {
+            let n = raw.as_u64().ok_or_else(|| {
+                (
+                    "invalid_params",
+                    format!("optional field '{field}' must be a positive integer"),
+                )
+            })?;
+            let val = usize::try_from(n).unwrap_or(max);
+            if val == 0 {
+                return Err((
+                    "invalid_params",
+                    format!("optional field '{field}' must be at least 1"),
+                ));
+            }
+            Ok(val.min(max))
+        }
     }
 }
 

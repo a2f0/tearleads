@@ -353,7 +353,8 @@ pub fn settle_local_intent_cas<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
-/// Counts `local_intents` rows referencing `local_id` (or optional `server_doc_id`).
+/// Counts replayable (`sync_status = 'pending'`) `local_intents` rows
+/// referencing `local_id` (or optional `server_doc_id`).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -366,7 +367,8 @@ pub fn count_document_local_intents<S: StoragePort + ?Sized>(
         exec_sql(
             storage,
             r#"SELECT COUNT(*) AS cnt FROM "local_intents"
-               WHERE local_id = ?1 OR subject_id = ?1 OR subject_id = ?2"#,
+               WHERE sync_status = 'pending'
+                 AND (local_id = ?1 OR subject_id = ?1 OR subject_id = ?2)"#,
             vec![
                 SqlValue::Text(local_id.to_owned()),
                 SqlValue::Text(sid.to_owned()),
@@ -376,7 +378,8 @@ pub fn count_document_local_intents<S: StoragePort + ?Sized>(
         exec_sql(
             storage,
             r#"SELECT COUNT(*) AS cnt FROM "local_intents"
-               WHERE local_id = ?1 OR subject_id = ?1"#,
+               WHERE sync_status = 'pending'
+                 AND (local_id = ?1 OR subject_id = ?1)"#,
             vec![SqlValue::Text(local_id.to_owned())],
         )?
     };

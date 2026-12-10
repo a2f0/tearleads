@@ -9,8 +9,43 @@ use tearleads_engine::sync::document_sync_wire::DocumentSyncResponseWire;
 use tearleads_engine::sync::projections_wire::DecodedContainerProjectionItem;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 
-use crate::sync_effects::encode_host_effects;
+use crate::sync_effects::{PendingHttpOp, encode_host_effects};
 use crate::sync_runtime::WasmSyncRuntime;
+
+pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Value> {
+    match op {
+        PendingHttpOp::DocumentPullPage(p) => Some(json!({
+            "kind": "documentPullPage",
+            "requestId": p.request_id,
+            "ok": false,
+            "error": "sync logged out while request was in flight",
+        })),
+        PendingHttpOp::PurgeProofFetch(p) => Some(json!({
+            "kind": "purgeProofFetch",
+            "requestId": p.request_id,
+            "ok": false,
+            "documentId": p.document_id,
+            "error": "sync logged out while request was in flight",
+        })),
+        PendingHttpOp::ContainerProjectionsQuery(p) => Some(json!({
+            "kind": "containerProjectionsQuery",
+            "requestId": p.request_id,
+            "ok": false,
+            "error": "sync logged out while request was in flight",
+        })),
+        PendingHttpOp::DocumentAttachmentsList(p) => Some(json!({
+            "kind": "documentAttachmentsList",
+            "requestId": p.request_id,
+            "ok": false,
+            "documentId": p.document_id,
+            "error": "sync logged out while request was in flight",
+        })),
+        PendingHttpOp::MintWsTicket { .. }
+        | PendingHttpOp::ParentLanePage(_)
+        | PendingHttpOp::DocumentLanePage(_)
+        | PendingHttpOp::Logout { .. } => None,
+    }
+}
 
 pub(crate) fn encode_pull_response(resp: &DocumentSyncResponseWire) -> Value {
     let updates: Vec<Value> = resp

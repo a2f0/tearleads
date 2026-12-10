@@ -1,19 +1,24 @@
 //! Container CRUD, tree listing, FTS5 hybrid search, cascade deletion, and
 //! hydration tombstone command handlers for `tearleads-engine-wasm`.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::repos::containers::{
-    ContainerRecord, TombstoneReason, delete_containers_cascade, get_container,
-    list_all_containers, list_child_containers, record_container_tombstone, upsert_container,
+    ContainerRecord, TombstoneReason, count_pending_container_intents, delete_containers_cascade,
+    get_container, list_all_containers, list_child_containers, record_container_tombstone,
+    upsert_container,
 };
+use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::{
     delete_container_search_entry, search_containers_hybrid, upsert_container_search_entry,
 };
 
-use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
+use crate::session_state::WasmEngineState;
 
 fn encode_container_summary(c: &ContainerRecord) -> Value {
     json!({
@@ -118,18 +123,36 @@ pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
     Ok(json!({ "containers": items }))
 }
 
+enum ContainerDeleteOutcome {
+    Paused {
+        container_id: String,
+    },
+    PendingIntents {
+        container_id: String,
+        count: u64,
+    },
+    Deleted {
+        present: usize,
+        all_ids: BTreeSet<String>,
+    },
+}
+
 /// Local-only cascade container cleanup (recursively deletes the requested
-/// containers, all descendant child containers, and their FTS5 search entries;
-/// does not queue a server-side container delete intent). `deletedCount` counts
-/// every existing container removed across the deleted subtree(s).
+/// containers, all descendant child containers, their FTS5 search entries, and
+/// dangling document container links; does not queue a server-side delete
+/// intent). Refuses containers belonging to a paused org or carrying pending
+/// local intents unless `force: true` is passed. `deletedCount` counts every
+/// existing container removed across the deleted subtree(s).
 pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let Some(arr) = params.get("ids").and_then(Value::as_array) else {
         return Err(("invalid_params", "missing required 'ids' array".to_owned()));
     };
-    let mut seed_ids = Vec::with_capacity(arr.len());
+    let force = opt_bool(params, "force", false)?;
+    let mut seed_ids = BTreeSet::new();
     for raw in arr {
         let Some(id) = raw.as_str().filter(|s| !s.is_empty()) else {
             return Err((
@@ -137,34 +160,69 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
                 "every entry in 'ids' must be a non-empty string".to_owned(),
             ));
         };
-        if !seed_ids.iter().any(|existing| existing == id) {
-            seed_ids.push(id.to_owned());
-        }
+        seed_ids.insert(id.to_owned());
     }
     let mut storage = HostStoragePort::new(host);
-    let existing_count = run_in_savepoint(&mut storage, "engine_delete_containers", |tx| {
-        let mut all_ids = Vec::new();
-        let mut queue = seed_ids;
+    let outcome = run_in_savepoint(&mut storage, "engine_delete_containers", |tx| {
+        let pauses = read_org_sync_pause_state(tx)?;
+        let mut all_ids = BTreeSet::new();
+        let mut queue: Vec<String> = seed_ids.into_iter().collect();
         let mut present = 0_usize;
         while let Some(id) = queue.pop() {
-            if all_ids.iter().any(|seen| seen == &id) {
+            if !all_ids.insert(id.clone()) {
                 continue;
             }
-            if get_container(tx, &id)?.is_some() {
+            if let Some(record) = get_container(tx, &id)? {
                 present += 1;
+                if !force && pauses.paused.contains(&record.organization_id) {
+                    return Ok(ContainerDeleteOutcome::Paused { container_id: id });
+                }
+            }
+            if !force {
+                let pending = count_pending_container_intents(tx, &id)?;
+                if pending > 0 {
+                    return Ok(ContainerDeleteOutcome::PendingIntents {
+                        container_id: id,
+                        count: pending,
+                    });
+                }
             }
             for child in list_child_containers(tx, &id)? {
                 queue.push(child.id);
             }
-            let _ = delete_container_search_entry(tx, &id)?;
-            all_ids.push(id);
+        }
+        for id in &all_ids {
+            let _ = delete_container_search_entry(tx, id)?;
         }
         let id_refs: Vec<&str> = all_ids.iter().map(String::as_str).collect();
         delete_containers_cascade(tx, &id_refs)?;
-        Ok(present)
+        Ok(ContainerDeleteOutcome::Deleted { present, all_ids })
     })
     .map_err(|e| ("repo_error", e.to_string()))?;
-    Ok(json!({ "deletedCount": existing_count }))
+
+    match outcome {
+        ContainerDeleteOutcome::Paused { container_id } => Err((
+            "org_sync_paused",
+            format!(
+                "cannot delete container '{container_id}' while its organization is paused; pass force: true to override"
+            ),
+        )),
+        ContainerDeleteOutcome::PendingIntents {
+            container_id,
+            count,
+        } => Err((
+            "pending_local_writes",
+            format!(
+                "cannot delete container '{container_id}' with {count} pending local intents; pass force: true to discard"
+            ),
+        )),
+        ContainerDeleteOutcome::Deleted { present, all_ids } => {
+            if let Some(ref mut sync) = state.sync {
+                sync.engine.drop_container_lanes(&all_ids);
+            }
+            Ok(json!({ "deletedCount": present }))
+        }
+    }
 }
 
 pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
@@ -172,9 +230,7 @@ pub(crate) fn cmd_search_containers<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let query = params.get("query").and_then(Value::as_str).unwrap_or("");
-    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(50))
-        .unwrap_or(50)
-        .min(500);
+    let limit = opt_limit(params, "limit", 50, 500)?;
     let mut storage = HostStoragePort::new(host);
     let ids = search_containers_hybrid(&mut storage, query, limit)
         .map_err(|e| ("repo_error", e.to_string()))?;

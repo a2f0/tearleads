@@ -23,9 +23,22 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
 
-use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
+
+enum DocDeleteOutcome {
+    PendingWrites {
+        updates: usize,
+        intents: u64,
+        attachments: usize,
+    },
+    Deleted {
+        existed: bool,
+        server_doc_id: Option<String>,
+        reclaimable: Vec<String>,
+    },
+}
 
 /// Local-only document purge (removes local SQLite document, projection,
 /// intent, revalidation, and discovery rows plus unreferenced blobs; does not
@@ -44,59 +57,67 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
         None
     };
     let mut storage = HostStoragePort::new(host);
-    if !force {
-        let server_id = get_document(&mut storage, "documents", local_id)
-            .map_err(|e| ("repo_error", e.to_string()))?
-            .and_then(|doc| doc.document_id);
-        let queued = list_queued_history_updates(&mut storage, "documents", local_id)
-            .map_err(|e| ("repo_error", e.to_string()))?;
-        let pending_intents =
-            count_document_local_intents(&mut storage, local_id, server_id.as_deref())
-                .map_err(|e| ("repo_error", e.to_string()))?;
-        let pending_atts = list_pending_attachments(&mut storage, local_id)
-            .map_err(|e| ("repo_error", e.to_string()))?;
-        if !queued.is_empty() || pending_intents > 0 || !pending_atts.is_empty() {
+    let outcome = run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
+        let server_id = get_document(tx, "documents", local_id)?.and_then(|doc| doc.document_id);
+        let pending_atts = list_pending_attachments(tx, local_id)?;
+        if !force {
+            let queued = list_queued_history_updates(tx, "documents", local_id)?;
+            let pending_intents = count_document_local_intents(tx, local_id, server_id.as_deref())?;
+            if !queued.is_empty() || pending_intents > 0 || !pending_atts.is_empty() {
+                return Ok(DocDeleteOutcome::PendingWrites {
+                    updates: queued.len(),
+                    intents: pending_intents,
+                    attachments: pending_atts.len(),
+                });
+            }
+        }
+        let candidate_keys: BTreeSet<String> = if purge_blobs {
+            let mut keys: BTreeSet<String> = list_attachment_blob_projections(tx, local_id)?
+                .into_iter()
+                .map(|row| row.storage_key)
+                .collect();
+            for pending in pending_atts {
+                keys.insert(pending.storage_key);
+            }
+            keys
+        } else {
+            BTreeSet::new()
+        };
+        delete_document_projections(tx, local_id)?;
+        let existed = delete_document_local_records(tx, "documents", local_id)?;
+        let mut reclaimable = Vec::new();
+        for key in &candidate_keys {
+            if !is_storage_key_referenced_by_any_attachment(tx, key)? {
+                reclaimable.push(key.clone());
+            }
+        }
+        Ok(DocDeleteOutcome::Deleted {
+            existed,
+            server_doc_id: server_id,
+            reclaimable,
+        })
+    })
+    .map_err(|e| ("repo_error", e.to_string()))?;
+
+    let (deleted, server_doc_id, unreferenced_keys) = match outcome {
+        DocDeleteOutcome::PendingWrites {
+            updates,
+            intents,
+            attachments,
+        } => {
             return Err((
                 "pending_local_writes",
                 format!(
-                    "cannot delete document '{local_id}' with {} unsynced updates, {pending_intents} pending intents, and {} pending attachments; pass force: true to discard",
-                    queued.len(),
-                    pending_atts.len()
+                    "cannot delete document '{local_id}' with {updates} unsynced updates, {intents} pending intents, and {attachments} pending attachments; pass force: true to discard"
                 ),
             ));
         }
-    }
-    let candidate_keys: BTreeSet<String> = if purge_blobs {
-        let mut keys: BTreeSet<String> = list_attachment_blob_projections(&mut storage, local_id)
-            .map_err(|e| ("repo_error", e.to_string()))?
-            .into_iter()
-            .map(|row| row.storage_key)
-            .collect();
-        for pending in list_pending_attachments(&mut storage, local_id)
-            .map_err(|e| ("repo_error", e.to_string()))?
-        {
-            keys.insert(pending.storage_key);
-        }
-        keys
-    } else {
-        BTreeSet::new()
+        DocDeleteOutcome::Deleted {
+            existed,
+            server_doc_id,
+            reclaimable,
+        } => (existed, server_doc_id, reclaimable),
     };
-
-    let (deleted, server_doc_id, unreferenced_keys) =
-        run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
-            let server_id =
-                get_document(tx, "documents", local_id)?.and_then(|doc| doc.document_id);
-            delete_document_projections(tx, local_id)?;
-            let existed = delete_document_local_records(tx, "documents", local_id)?;
-            let mut reclaimable = Vec::new();
-            for key in &candidate_keys {
-                if !is_storage_key_referenced_by_any_attachment(tx, key)? {
-                    reclaimable.push(key.clone());
-                }
-            }
-            Ok((existed, server_id, reclaimable))
-        })
-        .map_err(|e| ("repo_error", e.to_string()))?;
 
     if let Some(ref mut sync) = state.sync {
         let matches_doc = |(lid, did): &(String, String)| {
@@ -231,9 +252,7 @@ pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let include_payloads = opt_bool(params, "includePayloads", false)?;
-    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(500))
-        .unwrap_or(500)
-        .clamp(1, 5000);
+    let limit = opt_limit(params, "limit", 500, 5000)?;
     let mut storage = HostStoragePort::new(host);
     let updates = list_history_tail_updates_bounded(
         &mut storage,
@@ -284,9 +303,7 @@ pub(crate) fn cmd_list_contacts<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let container_id = opt_str(params, "containerId")?;
-    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(500))
-        .unwrap_or(500)
-        .clamp(1, 5000);
+    let limit = opt_limit(params, "limit", 500, 5000)?;
     let mut storage = HostStoragePort::new(host);
     let contacts = list_contact_projections(&mut storage, container_id, limit)
         .map_err(|e| ("repo_error", e.to_string()))?;

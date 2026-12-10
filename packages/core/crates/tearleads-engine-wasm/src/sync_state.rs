@@ -125,6 +125,15 @@ impl WasmSyncDriverState {
         }
     }
 
+    /// Takes any currently in-flight HTTP operation regardless of request ID
+    /// (used on logout to surface a cancellation result for caller workflows).
+    pub(crate) fn take_any_http(&mut self) -> Option<PendingHttpOp> {
+        match std::mem::replace(&mut self.http, PendingHttpState::Idle) {
+            PendingHttpState::Idle => None,
+            PendingHttpState::InFlight(op) => Some(op),
+        }
+    }
+
     /// Consumes the matching in-flight HTTP operation (`Idle` on match).
     pub(crate) fn take_matching_http(&mut self, request_id: u64) -> Option<PendingHttpOp> {
         if self.http.request_id() != Some(request_id) {

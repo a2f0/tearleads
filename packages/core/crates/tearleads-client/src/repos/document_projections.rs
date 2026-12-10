@@ -271,6 +271,22 @@ pub fn delete_contact_projection<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn decode_contact_row(row: &crate::ports::SqlRow) -> Result<ContactProjectionRecord, RepoError> {
+    Ok(ContactProjectionRecord {
+        local_id: req_text(row, "contact_projection", "local_id")?,
+        document_id: opt_text(row, "contact_projection", "document_id")?,
+        container_id: opt_text(row, "contact_projection", "container_id")?,
+        first_name: req_text(row, "contact_projection", "first_name")?,
+        last_name: req_text(row, "contact_projection", "last_name")?,
+        nickname: req_text(row, "contact_projection", "nickname")?,
+        birthday: req_text(row, "contact_projection", "birthday")?,
+        user_id: opt_text(row, "contact_projection", "user_id")?,
+        encapsulation_public_key: opt_text(row, "contact_projection", "encapsulation_public_key")?,
+        is_self: req_bool(row, "contact_projection", "is_self")?,
+        updated_at: req_text(row, "contact_projection", "updated_at")?,
+    })
+}
+
 /// Reads a `contact_projection` row by `local_id`, if present.
 ///
 /// # Errors
@@ -286,22 +302,7 @@ pub fn get_contact_projection<S: StoragePort + ?Sized>(
            FROM "contact_projection" WHERE local_id = ?1"#,
         vec![SqlValue::Text(local_id.to_owned())],
     )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(ContactProjectionRecord {
-        local_id: req_text(row, "contact_projection", "local_id")?,
-        document_id: opt_text(row, "contact_projection", "document_id")?,
-        container_id: opt_text(row, "contact_projection", "container_id")?,
-        first_name: req_text(row, "contact_projection", "first_name")?,
-        last_name: req_text(row, "contact_projection", "last_name")?,
-        nickname: req_text(row, "contact_projection", "nickname")?,
-        birthday: req_text(row, "contact_projection", "birthday")?,
-        user_id: opt_text(row, "contact_projection", "user_id")?,
-        encapsulation_public_key: opt_text(row, "contact_projection", "encapsulation_public_key")?,
-        is_self: req_bool(row, "contact_projection", "is_self")?,
-        updated_at: req_text(row, "contact_projection", "updated_at")?,
-    }))
+    res.rows.first().map(decode_contact_row).transpose()
 }
 
 /// Lists `contact_projection` rows (optionally filtered by `container_id`),
@@ -337,28 +338,7 @@ pub fn list_contact_projections<S: StoragePort + ?Sized>(
             vec![SqlValue::Integer(limit_i64)],
         )?
     };
-    res.rows
-        .iter()
-        .map(|row| {
-            Ok(ContactProjectionRecord {
-                local_id: req_text(row, "contact_projection", "local_id")?,
-                document_id: opt_text(row, "contact_projection", "document_id")?,
-                container_id: opt_text(row, "contact_projection", "container_id")?,
-                first_name: req_text(row, "contact_projection", "first_name")?,
-                last_name: req_text(row, "contact_projection", "last_name")?,
-                nickname: req_text(row, "contact_projection", "nickname")?,
-                birthday: req_text(row, "contact_projection", "birthday")?,
-                user_id: opt_text(row, "contact_projection", "user_id")?,
-                encapsulation_public_key: opt_text(
-                    row,
-                    "contact_projection",
-                    "encapsulation_public_key",
-                )?,
-                is_self: req_bool(row, "contact_projection", "is_self")?,
-                updated_at: req_text(row, "contact_projection", "updated_at")?,
-            })
-        })
-        .collect()
+    res.rows.iter().map(decode_contact_row).collect()
 }
 
 /// Updates the primary `container_id` on `document_projection` and
