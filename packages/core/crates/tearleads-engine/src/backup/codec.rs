@@ -15,7 +15,7 @@ use tearleads_client::backup::table::{BackupIndex, BackupRow, BackupSqlValue, Ba
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use zeroize::Zeroizing;
 
-use crate::blobs::derive_pbkdf2_sha256_key;
+use crate::blobs::{BlobError, SliceBlobSource, derive_pbkdf2_sha256_key};
 
 use super::{
     BACKUP_BLOB_CHUNK_SIZE_BYTES, BACKUP_CHUNK_BLOB_PART, BACKUP_CHUNK_END, BACKUP_CHUNK_MANIFEST,
@@ -24,18 +24,22 @@ use super::{
     BackupArchiveBlob, BackupManifest, BackupSourceMetadata, BackupSummary, EngineBackupError,
     MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES,
 };
+pub use super::{BackupBlobStreamEntry, BackupByteSink, VecBackupSink};
 
 const BACKUP_GCM_TAG_BYTES: usize = 16;
 
-/// Formats the canonical `.tbu` backup filename matching `createBackupFileName`.
+/// Formats the canonical `.tbu` backup filename from `created_at` and optional
+/// `signing_fingerprint` (matching `createBackupFileName`).
 #[must_use]
-pub fn create_backup_file_name(manifest: &BackupManifest) -> String {
-    let timestamp = manifest
-        .created_at
+pub fn create_backup_file_name_from_parts(
+    created_at: &str,
+    signing_fingerprint: Option<&str>,
+) -> String {
+    let timestamp = created_at
         .replace([':', '.'], "")
         .replace('T', "-")
         .replace('Z', "");
-    let fp_prefix = match &manifest.source.signing_fingerprint {
+    let fp_prefix = match signing_fingerprint {
         Some(fp) if !fp.is_empty() => {
             let short: String = fp.chars().take(12).collect();
             format!("{short}-")
@@ -43,6 +47,15 @@ pub fn create_backup_file_name(manifest: &BackupManifest) -> String {
         _ => String::new(),
     };
     format!("tearleads-local-backup-{fp_prefix}{timestamp}{BACKUP_FILE_EXTENSION}")
+}
+
+/// Formats the canonical `.tbu` backup filename matching `createBackupFileName`.
+#[must_use]
+pub fn create_backup_file_name(manifest: &BackupManifest) -> String {
+    create_backup_file_name_from_parts(
+        &manifest.created_at,
+        manifest.source.signing_fingerprint.as_deref(),
+    )
 }
 
 fn gzip_compress(plaintext: &[u8]) -> Result<Vec<u8>, EngineBackupError> {
@@ -90,16 +103,28 @@ fn row_to_json(row: &BackupRow) -> Result<Value, EngineBackupError> {
     Ok(Value::Object(map))
 }
 
-struct ChunkEncoder<'a, C: BulkCryptoPort + ?Sized> {
+struct ChunkEncoder<'a, C: BulkCryptoPort + ?Sized, W: BackupByteSink + ?Sized> {
     crypto: &'a C,
     file_header: [u8; BACKUP_HEADER_SIZE],
     key: Option<Zeroizing<[u8; 32]>>,
     base_iv: Option<[u8; BACKUP_IV_BYTES]>,
     chunk_index: u32,
-    out: Vec<u8>,
+    sink: &'a mut W,
+    bytes_written: u64,
 }
 
-impl<C: BulkCryptoPort + ?Sized> ChunkEncoder<'_, C> {
+impl<C: BulkCryptoPort + ?Sized, W: BackupByteSink + ?Sized> ChunkEncoder<'_, C, W> {
+    fn emit_raw(&mut self, bytes: &[u8]) -> Result<(), EngineBackupError> {
+        self.sink.write_chunk(bytes)?;
+        let len = u64::try_from(bytes.len()).map_err(|_| {
+            EngineBackupError::InvalidArchive("Backup byte count overflow.".to_owned())
+        })?;
+        self.bytes_written = self.bytes_written.checked_add(len).ok_or_else(|| {
+            EngineBackupError::InvalidArchive("Backup archive size overflow.".to_owned())
+        })?;
+        Ok(())
+    }
+
     fn write_chunk(
         &mut self,
         chunk_type: u8,
@@ -137,8 +162,8 @@ impl<C: BulkCryptoPort + ?Sized> ChunkEncoder<'_, C> {
         } else {
             body
         };
-        self.out.extend_from_slice(&chunk_header);
-        self.out.extend_from_slice(&payload);
+        self.emit_raw(&chunk_header)?;
+        self.emit_raw(&payload)?;
         self.chunk_index = self.chunk_index.checked_add(1).ok_or_else(|| {
             EngineBackupError::InvalidArchive("Backup chunk count overflow.".to_owned())
         })?;
@@ -152,29 +177,43 @@ impl<C: BulkCryptoPort + ?Sized> ChunkEncoder<'_, C> {
     }
 }
 
-/// Encodes tables, indexes, and attachment blobs into a `.tbu` v19 binary archive.
+/// Streams tables, indexes, and attachment blob byte sources into a `.tbu` v19
+/// binary archive written incrementally to `sink`, returning the committed
+/// manifest and total wire bytes written.
 ///
 /// # Errors
 /// Returns [`EngineBackupError`] on invalid password/KDF bounds, oversized
-/// rows, or crypto/RNG failure.
+/// rows, blob source read failures, crypto/RNG failure, or sink write errors.
 #[allow(clippy::too_many_arguments)]
-pub fn encode_backup_archive<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub fn encode_backup_to_sink<
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+    W: BackupByteSink + ?Sized,
+>(
     crypto: &C,
     rng: &mut R,
     tables: &[BackupTable],
     indexes: &[BackupIndex],
-    blobs: &[BackupArchiveBlob],
+    blobs: &[BackupBlobStreamEntry<'_>],
     missing_blob_storage_keys: &[String],
     source: BackupSourceMetadata,
     created_at: &str,
     password: Option<&str>,
     kdf_iterations: Option<u32>,
-) -> Result<(BackupManifest, Vec<u8>), EngineBackupError> {
+    sink: &mut W,
+) -> Result<(BackupManifest, u64), EngineBackupError> {
+    let mut total_blob_bytes = 0_u64;
+    for blob in blobs {
+        total_blob_bytes = total_blob_bytes
+            .checked_add(blob.source.byte_length())
+            .ok_or_else(|| {
+                EngineBackupError::InvalidArchive(
+                    "Backup total blob byte length overflow.".to_owned(),
+                )
+            })?;
+    }
     let summary = BackupSummary {
-        blob_bytes: blobs
-            .iter()
-            .map(|b| u64::try_from(b.bytes.len()).unwrap_or(0))
-            .sum(),
+        blob_bytes: total_blob_bytes,
         blob_count: u64::try_from(blobs.len()).unwrap_or(0),
         missing_blob_count: u64::try_from(missing_blob_storage_keys.len()).unwrap_or(0),
         row_count: tables
@@ -215,16 +254,16 @@ pub fn encode_backup_archive<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         }
     };
 
-    let mut out = Vec::with_capacity(4096);
-    out.extend_from_slice(&file_header);
     let mut enc = ChunkEncoder {
         crypto,
         file_header,
         key,
         base_iv,
         chunk_index: 0,
-        out,
+        sink,
+        bytes_written: 0,
     };
+    enc.emit_raw(&file_header)?;
 
     write_manifest_and_schema(&mut enc, &manifest, tables, indexes)?;
     write_table_row_chunks(&mut enc, tables)?;
@@ -239,11 +278,57 @@ pub fn encode_backup_archive<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         "tableCount": summary.table_count,
     });
     enc.write_json_chunk(BACKUP_CHUNK_END, &end_json)?;
-    Ok((manifest, enc.out))
+    Ok((manifest, enc.bytes_written))
 }
 
-fn write_manifest_and_schema<C: BulkCryptoPort + ?Sized>(
-    enc: &mut ChunkEncoder<'_, C>,
+/// Encodes tables, indexes, and attachment blobs into an in-memory `.tbu` v19
+/// binary archive (thin wrapper over [`encode_backup_to_sink`]).
+///
+/// # Errors
+/// Returns [`EngineBackupError`] on invalid password/KDF bounds, oversized
+/// rows, or crypto/RNG failure.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_backup_archive<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+    crypto: &C,
+    rng: &mut R,
+    tables: &[BackupTable],
+    indexes: &[BackupIndex],
+    blobs: &[BackupArchiveBlob],
+    missing_blob_storage_keys: &[String],
+    source: BackupSourceMetadata,
+    created_at: &str,
+    password: Option<&str>,
+    kdf_iterations: Option<u32>,
+) -> Result<(BackupManifest, Vec<u8>), EngineBackupError> {
+    let sources: Vec<SliceBlobSource<'_>> =
+        blobs.iter().map(|b| SliceBlobSource(&b.bytes)).collect();
+    let entries: Vec<BackupBlobStreamEntry<'_>> = blobs
+        .iter()
+        .zip(sources.iter())
+        .map(|(blob, src)| BackupBlobStreamEntry {
+            storage_key: &blob.storage_key,
+            source: src,
+        })
+        .collect();
+    let mut sink = VecBackupSink::new();
+    let (manifest, _) = encode_backup_to_sink(
+        crypto,
+        rng,
+        tables,
+        indexes,
+        &entries,
+        missing_blob_storage_keys,
+        source,
+        created_at,
+        password,
+        kdf_iterations,
+        &mut sink,
+    )?;
+    Ok((manifest, sink.into_bytes()))
+}
+
+fn write_manifest_and_schema<C: BulkCryptoPort + ?Sized, W: BackupByteSink + ?Sized>(
+    enc: &mut ChunkEncoder<'_, C, W>,
     manifest: &BackupManifest,
     tables: &[BackupTable],
     indexes: &[BackupIndex],
@@ -282,8 +367,8 @@ fn write_manifest_and_schema<C: BulkCryptoPort + ?Sized>(
     )
 }
 
-fn write_table_row_chunks<C: BulkCryptoPort + ?Sized>(
-    enc: &mut ChunkEncoder<'_, C>,
+fn write_table_row_chunks<C: BulkCryptoPort + ?Sized, W: BackupByteSink + ?Sized>(
+    enc: &mut ChunkEncoder<'_, C, W>,
     tables: &[BackupTable],
 ) -> Result<(), EngineBackupError> {
     for table in tables {
@@ -325,22 +410,34 @@ fn write_table_row_chunks<C: BulkCryptoPort + ?Sized>(
     Ok(())
 }
 
-fn write_blob_part_chunks<C: BulkCryptoPort + ?Sized>(
-    enc: &mut ChunkEncoder<'_, C>,
-    blobs: &[BackupArchiveBlob],
+fn write_blob_part_chunks<C: BulkCryptoPort + ?Sized, W: BackupByteSink + ?Sized>(
+    enc: &mut ChunkEncoder<'_, C, W>,
+    blobs: &[BackupBlobStreamEntry<'_>],
 ) -> Result<(), EngineBackupError> {
+    let chunk_size_u64 = u64::try_from(BACKUP_BLOB_CHUNK_SIZE_BYTES).unwrap_or(1);
     for blob in blobs {
-        let total_parts = blob
-            .bytes
-            .len()
-            .div_ceil(BACKUP_BLOB_CHUNK_SIZE_BYTES)
-            .max(1);
+        let byte_length = blob.source.byte_length();
+        let total_parts_u64 = byte_length.div_ceil(chunk_size_u64).max(1);
+        let total_parts = u32::try_from(total_parts_u64).map_err(|_| {
+            EngineBackupError::InvalidArchive("Backup blob part count overflow.".to_owned())
+        })?;
         for part_index in 0..total_parts {
-            let start = part_index * BACKUP_BLOB_CHUNK_SIZE_BYTES;
-            let end = (start + BACKUP_BLOB_CHUNK_SIZE_BYTES).min(blob.bytes.len());
-            let part_bytes = blob.bytes.get(start..end).unwrap_or(&[]);
+            let part_offset = u64::from(part_index).saturating_mul(chunk_size_u64);
+            let remaining = byte_length.saturating_sub(part_offset);
+            let part_len = usize::try_from(remaining.min(chunk_size_u64)).unwrap_or(0);
+            let part_bytes = if part_len == 0 {
+                let _ = blob.source.read_range(0, 0)?;
+                Vec::new()
+            } else {
+                blob.source.read_range(part_offset, part_len)?
+            };
+            if part_bytes.len() != part_len {
+                return Err(EngineBackupError::Blob(BlobError::Io(
+                    "Backup blob source returned fewer bytes than expected.".to_owned(),
+                )));
+            }
             let part_header = serde_json::to_vec(&json!({
-                "byteLength": blob.bytes.len(),
+                "byteLength": byte_length,
                 "partByteLength": part_bytes.len(),
                 "partIndex": part_index,
                 "storageKey": blob.storage_key,
@@ -353,7 +450,7 @@ fn write_blob_part_chunks<C: BulkCryptoPort + ?Sized>(
             let mut plaintext = Vec::with_capacity(4 + part_header.len() + part_bytes.len());
             plaintext.extend_from_slice(&header_len.to_be_bytes());
             plaintext.extend_from_slice(&part_header);
-            plaintext.extend_from_slice(part_bytes);
+            plaintext.extend_from_slice(&part_bytes);
             enc.write_chunk(BACKUP_CHUNK_BLOB_PART, false, &plaintext)?;
         }
     }

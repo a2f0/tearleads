@@ -1,50 +1,36 @@
-//! Native `.tbu` v19 backup export and verified restore/inspect commands
-//! over `tearleads-engine::backup` and `NativeAccountStore`.
+//! Native streaming `.tbu` v19 backup export and verified restore/inspect
+//! commands over `tearleads-engine::backup` and `NativeAccountStore`.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use tearleads_client::backup::header::parse_backup_file_header;
-use tearleads_client::ports::RngPort;
-use tearleads_engine::backup::decoder::inspect_backup_manifest;
-use tearleads_engine::backup::pipeline::{export_local_backup, restore_local_backup};
-use tearleads_engine::backup::{
-    BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions,
+use tearleads_client::backup::header::{BACKUP_HEADER_SIZE, parse_backup_file_header};
+use tearleads_engine::backup::codec::create_backup_file_name_from_parts;
+use tearleads_engine::backup::decoder::inspect_backup_manifest_from_source;
+use tearleads_engine::backup::pipeline::{
+    export_local_backup_to_sink, restore_local_backup_from_source,
 };
-use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::hex_lower;
-use tearleads_host::clock_rng::NativeRng;
+use tearleads_engine::backup::{
+    BackupSourceMetadata, EngineBackupError, ExportLocalBackupOptions, RestoreLocalBackupOptions,
+};
+use tearleads_engine::blobs::{BlobByteSource, PureRustBulkCrypto};
 use tearleads_host::keychain::KeychainBackend;
 use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
+use crate::cmd_backup_io::{
+    FileBackupSink, TempArchiveGuard, commit_temp_archive, create_private_temp_file,
+    open_regular_archive_source, resolve_backup_destination,
+};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, format_bytes, open_account_store, printable,
     resolve_api_origin, resolve_credential, short_fingerprint,
 };
 
-/// Maximum `.tbu` archive size supported symmetrically by `backup` and `restore`
-/// while using the in-memory codec (256 MiB; incremental streaming I/O lands in Stage 4B).
-pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
-
-/// Verifies that an archive byte length fits within `limit` bytes.
-pub(crate) fn check_archive_size(len: u64, limit: u64) -> Result<(), CliError> {
-    if len > limit {
-        return Err(CliError::Runtime(format!(
-            "backup archive ({}) exceeds maximum supported size ({})",
-            format_bytes(len),
-            format_bytes(limit)
-        )));
-    }
-    Ok(())
-}
-
 /// Options for [`run_backup`].
 #[derive(Debug, Clone)]
 pub(crate) struct BackupCommandOptions {
-    /// Explicit destination file path (defaults to manifest filename in cwd).
+    /// Explicit destination file or directory path (defaults to manifest filename in cwd).
     pub(crate) output: Option<PathBuf>,
     /// Omit attachment blobs from the `.tbu` archive.
     pub(crate) no_blobs: bool,
@@ -86,8 +72,17 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         Some(pw)
     };
 
-    let mut store = open_account_store(env, global, &cred)?;
     let now_iso = env.clock.now_iso();
+    let default_name = create_backup_file_name_from_parts(
+        &now_iso,
+        Some(cred.derived.signing_fingerprint.as_str()),
+    );
+    let dest = resolve_backup_destination(opts.output.as_deref(), &default_name, opts.force)?;
+    let (temp_path, temp_file) = create_private_temp_file(&dest)?;
+    let mut temp_guard = TempArchiveGuard::new(temp_path.clone());
+    let mut sink = FileBackupSink::new(temp_file);
+
+    let mut store = open_account_store(env, global, &cred)?;
     let crypto = PureRustBulkCrypto;
     let export_opts = ExportLocalBackupOptions {
         password: password.as_deref().map(String::as_str),
@@ -101,20 +96,13 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         },
     };
     let (db, blobs) = store.split_mut();
-    let exported = export_local_backup(db, blobs, &crypto, &mut env.rng, &export_opts)?;
+    let export_res =
+        export_local_backup_to_sink(db, blobs, &crypto, &mut env.rng, &export_opts, &mut sink);
     store.close_now();
-    check_archive_size(
-        u64::try_from(exported.bytes.len()).unwrap_or(u64::MAX),
-        MAX_ARCHIVE_BYTES,
-    )?;
-
-    let dest = if let Some(ref explicit) = opts.output {
-        explicit.clone()
-    } else {
-        validate_bare_filename(&exported.file_name)?;
-        PathBuf::from(&exported.file_name)
-    };
-    write_archive_atomically(&dest, &exported.bytes, opts.force)?;
+    let exported = export_res?;
+    sink.sync_and_close()?;
+    commit_temp_archive(&temp_path, &dest, opts.force)?;
+    temp_guard.disarm();
 
     if opts.no_password {
         io.write_stderr_line("Warning: this backup archive is not encrypted (--no-password).")?;
@@ -125,7 +113,7 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     io.write_stdout_line(&printable(&format!(
         "Wrote {} ({}, {} tables, {} rows, {} blobs).",
         dest.display(),
-        format_bytes(u64::try_from(exported.bytes.len()).unwrap_or(u64::MAX)),
+        format_bytes(exported.bytes_written),
         exported.manifest.summary.table_count,
         exported.manifest.summary.row_count,
         exported.manifest.summary.blob_count,
@@ -154,9 +142,16 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         ));
     }
 
-    let archive_bytes = read_regular_archive_file(archive_path)?;
-    let header = parse_backup_file_header(&archive_bytes)
-        .map_err(tearleads_engine::backup::EngineBackupError::from)?;
+    let archive_source = open_regular_archive_source(archive_path)?;
+    let header_len_u64 = u64::try_from(BACKUP_HEADER_SIZE).unwrap_or(56);
+    let header_bytes = if archive_source.byte_length() >= header_len_u64 {
+        archive_source
+            .read_range(0, BACKUP_HEADER_SIZE)
+            .map_err(EngineBackupError::from)?
+    } else {
+        Vec::new()
+    };
+    let header = parse_backup_file_header(&header_bytes).map_err(EngineBackupError::from)?;
     let password: Option<Zeroizing<String>> = if header.encrypted {
         Some(io.read_secret("Restore password: ")?)
     } else {
@@ -164,9 +159,9 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     };
 
     let crypto = PureRustBulkCrypto;
-    let (hdr, manifest) = inspect_backup_manifest(
+    let (hdr, manifest) = inspect_backup_manifest_from_source(
         &crypto,
-        &archive_bytes,
+        &archive_source,
         password.as_deref().map(String::as_str),
     )?;
     if inspect_only {
@@ -209,15 +204,16 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         now_iso: &now_iso,
     };
     let (db, blobs) = store.split_mut();
-    let result = restore_local_backup(
+    let restore_res = restore_local_backup_from_source(
         db,
         blobs,
         &crypto,
         &env.clock,
-        &archive_bytes,
+        &archive_source,
         &restore_opts,
-    )?;
+    );
     store.close_now();
+    let result = restore_res?;
 
     io.write_stdout_line(&printable(&format!(
         "Restored {} ({} tables, {} rows, {} blobs, {} FTS5 indexes rebuilt).",
@@ -271,153 +267,6 @@ fn confirm_restore_overwrite<I: CliIo>(
     let answer = io.read_line("Type yes to replace this identity's local data: ")?;
     if !answer.trim().eq_ignore_ascii_case("yes") {
         return Err(CliError::Runtime("restore cancelled".to_owned()));
-    }
-    Ok(())
-}
-
-fn validate_bare_filename(name: &str) -> Result<(), CliError> {
-    let mut components = Path::new(name).components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(_)), None) if !name.is_empty() => Ok(()),
-        _ => Err(CliError::Runtime(format!(
-            "refusing unsafe generated backup filename '{name}'"
-        ))),
-    }
-}
-
-fn read_regular_archive_file(path: &Path) -> Result<Vec<u8>, CliError> {
-    read_regular_archive_file_with_limit(path, MAX_ARCHIVE_BYTES)
-}
-
-pub(crate) fn read_regular_archive_file_with_limit(
-    path: &Path,
-    max_bytes: u64,
-) -> Result<Vec<u8>, CliError> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(CliError::Runtime(format!(
-            "refusing non-regular backup archive path {}",
-            path.display()
-        )));
-    }
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = opts.open(path)?;
-    let opened_meta = file.metadata()?;
-    if !opened_meta.is_file() {
-        return Err(CliError::Runtime(
-            "backup archive handle is not a regular file".to_owned(),
-        ));
-    }
-    check_archive_size(opened_meta.len(), max_bytes)?;
-    let mut bytes = Vec::new();
-    let _ = file
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    check_archive_size(u64::try_from(bytes.len()).unwrap_or(u64::MAX), max_bytes)?;
-    Ok(bytes)
-}
-
-fn write_archive_atomically(dest: &Path, bytes: &[u8], force: bool) -> Result<(), CliError> {
-    match fs::symlink_metadata(dest) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err(CliError::Runtime(format!(
-                    "refusing to write backup over non-regular path {}",
-                    dest.display()
-                )));
-            }
-            if !force {
-                return Err(CliError::Runtime(format!(
-                    "{} already exists; pass --force to overwrite",
-                    dest.display()
-                )));
-            }
-        }
-        Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(err) => return Err(CliError::Io(err)),
-    }
-    let parent = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut rand = [0_u8; 12];
-    let mut rng = NativeRng;
-    rng.fill_bytes(&mut rand)
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let file_name = dest
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| CliError::Runtime("invalid backup destination filename".to_owned()))?;
-    let temp = parent.join(format!("{file_name}.tmp.{}", hex_lower(&rand)));
-
-    let res = (|| -> Result<(), std::io::Error> {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts.open(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        if force {
-            fs::rename(&temp, dest)?;
-        } else {
-            // Prefer atomic non-clobbering hard link; fall back to atomic create_new
-            // on filesystems without hard-link support (e.g. FAT32/exFAT/SMB).
-            match fs::hard_link(&temp, dest) {
-                Ok(()) => {
-                    let _ = fs::remove_file(&temp);
-                }
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        ErrorKind::Unsupported | ErrorKind::PermissionDenied
-                    ) =>
-                {
-                    let mut direct = OpenOptions::new();
-                    direct.write(true).create_new(true);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::OpenOptionsExt;
-                        direct.mode(0o600);
-                    }
-                    let mut dest_file = direct.open(dest)?;
-                    if let Err(write_err) = dest_file
-                        .write_all(bytes)
-                        .and_then(|()| dest_file.sync_all())
-                    {
-                        drop(dest_file);
-                        let _ = fs::remove_file(dest);
-                        return Err(write_err);
-                    }
-                    let _ = fs::remove_file(&temp);
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(())
-    })();
-    if let Err(err) = res {
-        let _ = fs::remove_file(&temp);
-        if err.kind() == ErrorKind::AlreadyExists {
-            return Err(CliError::Runtime(format!(
-                "{} already exists; pass --force to overwrite",
-                dest.display()
-            )));
-        }
-        return Err(CliError::Io(err));
-    }
-    if let Ok(dir) = File::open(parent) {
-        let _ = dir.sync_all();
     }
     Ok(())
 }

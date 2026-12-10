@@ -4,20 +4,23 @@
 //! [`ClockPort`].
 
 mod anchors_reconcile;
-/// Chunked `.tbu` v19 binary archive encoder (in-memory buffer API;
-/// incremental streaming host I/O follows in Stage 4B).
+/// Streaming chunked `.tbu` v19 binary archive encoder.
 pub mod codec;
 /// SQLite snapshot reader, all-7 security-anchor merge, schema migration,
 /// restored document reconciliation, and FTS5 rebuild helpers.
 pub mod database;
-/// Chunked `.tbu` v19 binary archive authenticating decoder (in-memory buffer
-/// API; incremental streaming host I/O follows in Stage 4B).
+/// Streaming chunked `.tbu` v19 binary archive authenticating decoder with
+/// lazy pass-2 indexed blob reads.
 pub mod decoder;
 mod decoder_chunks;
-/// End-to-end `export_local_backup` and `restore_local_backup` orchestrators.
+mod decoder_stream;
+/// End-to-end streaming `export_local_backup_to_sink` and
+/// `restore_local_backup_from_source` orchestrators (with slice wrappers).
 pub mod pipeline;
 /// Backup DDL, migration ledger, and principal-identity format validation.
 pub mod validation;
+
+use std::fmt;
 
 use tearleads_client::backup::table::{BackupIndex, BackupTable};
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
@@ -26,7 +29,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::schema::SchemaError;
 use thiserror::Error;
 
-use crate::blobs::BlobError;
+use crate::blobs::{BlobByteSource, BlobError};
 
 /// `.tbu` manifest format identifier (`BACKUP_MANIFEST_FORMAT`).
 pub const BACKUP_MANIFEST_FORMAT: &str = "tearleads.local-backup.manifest";
@@ -150,6 +153,62 @@ pub struct BackupManifest {
     pub version: u16,
 }
 
+/// Target-neutral sequential byte sink for streaming `.tbu` v19 archive output
+/// without materializing the entire archive in RAM.
+pub trait BackupByteSink {
+    /// Appends `bytes` to the outgoing `.tbu` archive stream.
+    ///
+    /// # Errors
+    /// Returns [`EngineBackupError`] on underlying sink write failure.
+    fn write_chunk(&mut self, bytes: &[u8]) -> Result<(), EngineBackupError>;
+}
+
+/// In-memory [`BackupByteSink`] accumulating `.tbu` archive bytes in a `Vec<u8>`.
+#[derive(Debug, Default, Clone)]
+pub struct VecBackupSink {
+    bytes: Vec<u8>,
+}
+
+impl VecBackupSink {
+    /// Creates an empty in-memory backup sink.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            bytes: Vec::with_capacity(4096),
+        }
+    }
+
+    /// Consumes the sink and returns the serialized archive bytes.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+impl BackupByteSink for VecBackupSink {
+    fn write_chunk(&mut self, bytes: &[u8]) -> Result<(), EngineBackupError> {
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// Streaming attachment blob entry supplied to [`codec::encode_backup_to_sink`].
+pub struct BackupBlobStreamEntry<'a> {
+    /// Attachment storage key.
+    pub storage_key: &'a str,
+    /// Random-access byte source read in 5 MiB parts during encoding.
+    pub source: &'a dyn BlobByteSource,
+}
+
+impl fmt::Debug for BackupBlobStreamEntry<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackupBlobStreamEntry")
+            .field("storage_key", &self.storage_key)
+            .field("byte_length", &self.source.byte_length())
+            .finish()
+    }
+}
+
 /// One attachment blob stored inside a `.tbu` archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupArchiveBlob {
@@ -187,6 +246,17 @@ pub struct ExportLocalBackupOptions<'a> {
     pub created_at: &'a str,
     /// Provenance metadata recorded in the manifest.
     pub source: BackupSourceMetadata,
+}
+
+/// Result returned by [`pipeline::export_local_backup_to_sink`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportLocalBackupStreamResult {
+    /// Suggested `.tbu` filename matching `createBackupFileName`.
+    pub file_name: String,
+    /// Validated backup manifest.
+    pub manifest: BackupManifest,
+    /// Total serialized `.tbu` v19 bytes written to the sink.
+    pub bytes_written: u64,
 }
 
 /// Result returned by [`pipeline::export_local_backup`].
