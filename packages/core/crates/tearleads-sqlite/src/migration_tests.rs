@@ -331,7 +331,7 @@ fn assert_migrated_watermarks_windows_and_projections(conn: &mut NativeSqliteCon
 }
 
 #[test]
-fn legacy_database_migrates_through_every_step_v2_to_v25() {
+fn legacy_database_migrates_through_every_step_v2_to_v26() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     seed_legacy_directory_documents_and_watermarks(&mut conn);
     seed_legacy_revalidations_intents_containers_and_calendar(&mut conn);

@@ -67,6 +67,7 @@ export {
   DOCUMENT_SEARCH_MAX_BODY_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   DOCUMENT_SEARCH_MAX_TITLE_CHARS,
+  DOCUMENT_SEARCH_MAX_TYPE_CHARS,
   type DocumentSearchAttachmentSummary,
   type DocumentSearchContentProjection,
   type DocumentSearchProjection,

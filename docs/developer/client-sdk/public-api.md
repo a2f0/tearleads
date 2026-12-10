@@ -657,9 +657,13 @@ supply `extractSearchText` returning
 [`DocumentSearchContentProjection`](../../../packages/client-sdk/src/data/documents/documentSearchProjection.ts)
 to exclude sensitive fields from indexed text and snippets, and optional
 `searchAliases` indexed alongside `label` in `document_search_content.type_text`
-(with `"folder folders"` in `container_search_content.type_text`, local SQLite
-migration v26) in the `unicode61` word FTS5 indexes only so typing a type
-string matches matching kinds without substring trigram false positives.
+(capped to `DOCUMENT_SEARCH_MAX_TYPE_CHARS`, with `"folder folders"` in
+`container_search_content.type_text`, local SQLite migration v26) in the
+`unicode61` word FTS5 indexes only so typing a type string matches matching
+kinds without substring trigram false positives.
+[`DocumentSearchProjection`](../../../packages/client-sdk/src/data/documents/documentSearchProjection.ts)
+now requires `typeText` (a source-level change for callers building projections
+directly).
 
 ### Local calendar index
 

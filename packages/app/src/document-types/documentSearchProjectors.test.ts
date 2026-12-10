@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-projectors/appDocumentProjectors";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+  APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
+} from "@tearleads/app-domain/document-projectors/appDocumentProjectors";
 import {
   ENV_FILE_DOCUMENT_KIND,
   ENV_FILE_NAME_FIELD,
@@ -175,35 +181,54 @@ describe("app document search projectors exclude sensitive fields", () => {
     }
   });
 
-  test("extractStoredDocumentSearchProjection populates searchable typeText across document kinds", async () => {
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ["todo_list", "to-do list todo list todos lists"],
-      ["drivers_license", "driver's license drivers license licenses"],
-      ["license", "license licenses permit permits"],
-      ["credit_card", "credit card cards"],
-      ["env_file", ".env file files dotenv"],
-      ["note", "note notes"],
-      ["pdf", "PDF pdfs"],
-      ["audio", "audio"],
+  test("extractStoredDocumentSearchProjection typeText matches all Rust parity fixtures across every app document kind", async () => {
+    const repoRoot = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../..",
+    );
+    const fixtureFiles = [
+      "packages/core/crates/tearleads-engine/src/fixtures/ts_projector_parity_identity.jsonl",
+      "packages/core/crates/tearleads-engine/src/fixtures/ts_projector_parity_records.jsonl",
     ];
+    const seenSearchableKinds = new Set<string>();
 
-    for (const [kind, expectedTypeText] of cases) {
-      const doc = await createDocument("projector-type-text-peer");
-      try {
-        initializeStoredDocumentKind(
-          doc,
-          kind,
-          APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-        );
-        doc.commit();
-        const projection = extractStoredDocumentSearchProjection(
-          doc,
-          APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-        );
-        expect(projection?.typeText).toBe(expectedTypeText);
-      } finally {
-        doc.free();
+    for (const relPath of fixtureFiles) {
+      const lines = readFileSync(resolve(repoRoot, relPath), "utf8")
+        .trimEnd()
+        .split("\n");
+      for (const line of lines) {
+        const entry = JSON.parse(line) as {
+          readonly kind: string;
+          readonly expected: {
+            readonly search: { readonly typeText: string } | null;
+          };
+        };
+        const doc = await createDocument("projector-type-text-parity-peer");
+        try {
+          initializeStoredDocumentKind(
+            doc,
+            entry.kind,
+            APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+          );
+          doc.commit();
+          const projection = extractStoredDocumentSearchProjection(
+            doc,
+            APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+          );
+          if (entry.expected.search === null) {
+            expect(projection).toBeNull();
+          } else {
+            seenSearchableKinds.add(entry.kind);
+            expect(projection?.typeText).toBe(entry.expected.search.typeText);
+          }
+        } finally {
+          doc.free();
+        }
       }
+    }
+
+    for (const definition of APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS) {
+      expect(seenSearchableKinds.has(definition.kind)).toBe(true);
     }
   });
 });

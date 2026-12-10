@@ -119,23 +119,8 @@ fn should_skip_default_row_field(document_kind: &str, row: &[(String, String)], 
     false
 }
 
-fn humanize_default_document_kind(kind: &str) -> String {
-    let label = kind
-        .trim()
-        .split(|c: char| c.is_whitespace() || c == '_' || c == '-')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    if label.is_empty() {
-        "document".to_owned()
-    } else {
-        label
-    }
-}
-
 /// Extracts and caps the default secret-filtered search projection for a
-/// structured document.
+/// structured document (callers stamp `type_text` from their projector registry).
 #[must_use]
 pub fn extract_default_document_search_projection(
     document_kind: &str,
@@ -179,7 +164,6 @@ pub fn extract_default_document_search_projection(
     } else {
         text
     };
-    let type_raw = humanize_default_document_kind(document_kind);
 
     NormalizedDocumentSearchProjection {
         title: normalize_document_search_text(title, DOCUMENT_SEARCH_MAX_TITLE_CHARS),
@@ -192,6 +176,6 @@ pub fn extract_default_document_search_projection(
             &attachment_joined,
             DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
         ),
-        type_text: normalize_document_search_text(&type_raw, DOCUMENT_SEARCH_MAX_TYPE_CHARS),
+        type_text: String::new(),
     }
 }
