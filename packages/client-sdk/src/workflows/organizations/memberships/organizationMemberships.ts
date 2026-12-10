@@ -122,6 +122,11 @@ async function currentMembershipList(
       revision: applied.revision,
     };
   }
+  // A read was asked for, so the held list is no longer known to be current.
+  // Dropped before the request: if a hint's read fails, the acknowledgement
+  // that follows may still name the revision from before the change, and it
+  // must find nothing held and read.
+  pauses.appliedMembershipList = undefined;
   return input.apiClient.listOrganizationMemberships();
 }
 

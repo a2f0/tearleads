@@ -308,3 +308,37 @@ test("a list that failed to apply is not held", async () => {
     expect(paused()).toEqual([]);
   });
 });
+
+test("a hint's read that fails leaves no list held, so the acknowledgement after it reads", async () => {
+  await withScope(async ({ domainScope, execSql, host, paused }) => {
+    const { apiClient, server } = createServer(PAUSED);
+    const input = {
+      apiClient,
+      domainScope,
+      execSql,
+      host,
+      isCurrent: () => true,
+    };
+    await refreshOrganizationMemberships(input);
+    expect(appliedOrganizationMembershipsRevision(domainScope)).toBe(
+      "revision-paused",
+    );
+
+    // The list changes and its hint arrives, but the hint's read fails.
+    server.list = null;
+    expect(await refreshOrganizationMemberships(input)).toBeNull();
+    expect(appliedOrganizationMembershipsRevision(domainScope)).toBeUndefined();
+
+    // The hub read its revision before the change committed, so the
+    // acknowledgement still names the old one. It must not stand in for the
+    // read the hint lost.
+    server.list = RESUMED;
+    expect(
+      await refreshOrganizationMemberships(input, {
+        currentRevision: "revision-paused",
+      }),
+    ).toEqual(RESUMED.memberships);
+    expect(server.reads).toBe(3);
+    expect(paused()).toEqual([]);
+  });
+});
