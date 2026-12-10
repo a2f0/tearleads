@@ -3,138 +3,24 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  DEFAULT_WASM_GZIP_BUDGET_BYTES,
   diffWasmSizeReports,
   inspectWasmBinary,
   type WasmSizeDiff,
   type WasmSizeReport,
 } from "./wasmBinaryInspect";
-
-interface CliOptions {
-  readonly wasmPath: string | undefined;
-  readonly symbols: boolean;
-  readonly top: number;
-  readonly json: boolean;
-  readonly outPath: string | undefined;
-  readonly diffPath: string | undefined;
-  readonly twiggy: boolean;
-  readonly budgetGzipBytes: number;
-}
+import {
+  type ProfileWasmCliOptions,
+  parseProfileWasmArgs,
+  WASM_PROFILE_TARGETS,
+  type WasmProfileTarget,
+} from "./wasmSizeCliArgs";
+import {
+  formatWasmSizeTextReport,
+  parseWasmBaselineReport,
+  type StrippedSizeSummary,
+} from "./wasmSizeReportFormat";
 
 const PKG_ROOT = resolve(import.meta.dir, "..");
-const DEFAULT_WASM_PATH = resolve(PKG_ROOT, "pkg/tearleads_wasm_bg.wasm");
-
-function parsePositiveInt(value: string, flag: string): number {
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    throw new Error(`${flag} must be a positive integer`);
-  }
-  return parsed;
-}
-
-type MutableCliOptions = {
-  -readonly [K in keyof CliOptions]: CliOptions[K];
-};
-
-const VALUE_FLAG_HANDLERS: ReadonlyMap<
-  string,
-  (opts: MutableCliOptions, value: string) => void
-> = new Map([
-  [
-    "--wasm",
-    (opts, value) => {
-      opts.wasmPath = resolve(value);
-    },
-  ],
-  [
-    "--top",
-    (opts, value) => {
-      opts.top = parsePositiveInt(value, "--top");
-    },
-  ],
-  [
-    "--out",
-    (opts, value) => {
-      opts.outPath = resolve(value);
-    },
-  ],
-  [
-    "--diff",
-    (opts, value) => {
-      opts.diffPath = resolve(value);
-    },
-  ],
-  [
-    "--budget-gzip",
-    (opts, value) => {
-      opts.budgetGzipBytes = parsePositiveInt(value, "--budget-gzip");
-    },
-  ],
-]);
-
-const BOOL_FLAG_HANDLERS: ReadonlyMap<
-  string,
-  (opts: MutableCliOptions) => void
-> = new Map([
-  [
-    "--symbols",
-    (opts) => {
-      opts.symbols = true;
-    },
-  ],
-  [
-    "--json",
-    (opts) => {
-      opts.json = true;
-    },
-  ],
-  [
-    "--twiggy",
-    (opts) => {
-      opts.twiggy = true;
-    },
-  ],
-]);
-
-function parseArgs(argv: readonly string[]): CliOptions {
-  const { TEARLEADS_WASM_MAX_GZIP_BYTES: envBudget } = process.env;
-  const opts: MutableCliOptions = {
-    wasmPath: undefined,
-    symbols: false,
-    top: 25,
-    json: false,
-    outPath: undefined,
-    diffPath: undefined,
-    twiggy: false,
-    budgetGzipBytes: envBudget
-      ? parsePositiveInt(envBudget, "TEARLEADS_WASM_MAX_GZIP_BYTES")
-      : DEFAULT_WASM_GZIP_BUDGET_BYTES,
-  };
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i] ?? "";
-    const boolHandler = BOOL_FLAG_HANDLERS.get(arg);
-    if (boolHandler) {
-      boolHandler(opts);
-      continue;
-    }
-    const valueHandler = VALUE_FLAG_HANDLERS.get(arg);
-    if (!valueHandler) {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-    const value = argv[i + 1];
-    if (!value) throw new Error(`${arg} requires a value`);
-    i += 1;
-    valueHandler(opts, value);
-  }
-  if (opts.symbols && opts.wasmPath) {
-    throw new Error("--symbols and --wasm cannot be combined");
-  }
-  if (opts.json && opts.twiggy) {
-    throw new Error("--json and --twiggy cannot be combined");
-  }
-  return opts;
-}
 
 function runOrThrow(
   command: string,
@@ -182,7 +68,10 @@ function buildWasmCargoEnv(): NodeJS.ProcessEnv {
   };
 }
 
-async function buildSymbolizedWasm(workDir: string): Promise<{
+async function buildSymbolizedWasm(
+  workDir: string,
+  target: WasmProfileTarget,
+): Promise<{
   readonly symbolizedPath: string;
   readonly strippedPath: string;
 }> {
@@ -194,9 +83,9 @@ async function buildSymbolizedWasm(workDir: string): Promise<{
       "--profile",
       "wasm-profiling",
       "--target",
-      "wasm32-unknown-unknown",
+      target.triple,
       "-p",
-      "tearleads-wasm",
+      target.crate,
     ],
     PKG_ROOT,
     buildWasmCargoEnv(),
@@ -207,11 +96,12 @@ async function buildSymbolizedWasm(workDir: string): Promise<{
     : resolve(PKG_ROOT, "target");
   const rawWasm = join(
     targetDir,
-    "wasm32-unknown-unknown",
+    target.triple,
     "wasm-profiling",
-    "tearleads_wasm.wasm",
+    target.artifact,
   );
-  const symbolizedPath = join(workDir, "tearleads_wasm.named.wasm");
+  const stem = target.artifact.replace(/\.wasm$/, "");
+  const symbolizedPath = join(workDir, `${stem}.named.wasm`);
   runOrThrow(
     "wasm-opt",
     [
@@ -228,7 +118,7 @@ async function buildSymbolizedWasm(workDir: string): Promise<{
     ],
     PKG_ROOT,
   );
-  const strippedPath = join(workDir, "tearleads_wasm.stripped.wasm");
+  const strippedPath = join(workDir, `${stem}.stripped.wasm`);
   runOrThrow(
     "wasm-opt",
     [
@@ -243,100 +133,6 @@ async function buildSymbolizedWasm(workDir: string): Promise<{
     PKG_ROOT,
   );
   return { symbolizedPath, strippedPath };
-}
-
-function formatBytes(bytes: number): string {
-  const sign = bytes < 0 ? "-" : "";
-  const abs = Math.abs(bytes);
-  if (abs >= 1024 * 1024) {
-    return `${sign}${(abs / (1024 * 1024)).toFixed(2)} MiB (${bytes.toLocaleString("en-US")} B)`;
-  }
-  return `${sign}${(abs / 1024).toFixed(1)} KiB (${bytes.toLocaleString("en-US")} B)`;
-}
-
-function formatSignedBytes(delta: number): string {
-  return `${delta >= 0 ? "+" : ""}${delta.toLocaleString("en-US")} B`;
-}
-
-interface StrippedSizeSummary {
-  readonly rawBytes: number;
-  readonly gzipBytes: number;
-  readonly headroomGzipBytes: number;
-}
-
-function formatTextReport(
-  report: WasmSizeReport,
-  sourcePath: string,
-  stripped?: StrippedSizeSummary,
-  diff?: WasmSizeDiff,
-): string {
-  const gzipLine = stripped
-    ? `Gzip (with names): ${formatBytes(report.gzipBytes)}`
-    : `Gzip:     ${formatBytes(report.gzipBytes)} / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(report.headroomGzipBytes)})`;
-  const lines: string[] = [
-    `WASM Size Profile: ${sourcePath}`,
-    `Raw:      ${formatBytes(report.rawBytes)}`,
-    gzipLine,
-    ...(stripped
-      ? [
-          `Stripped: ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
-        ]
-      : []),
-    `Code:     ${formatBytes(report.codeBytes)} across ${report.definedFunctions} defined functions (${report.importedFunctions} imported)`,
-    `Symbols:  ${report.hasNameSection ? "present (custom name section)" : "stripped (re-run with --symbols for crate/function attribution)"}`,
-    "",
-    "Sections:",
-    "| Section | Bytes | % Raw |",
-    "| --- | ---: | ---: |",
-    ...report.sections.map(
-      (section) =>
-        `| ${section.name} | ${section.bytes.toLocaleString("en-US")} | ${section.pctOfRaw.toFixed(2)}% |`,
-    ),
-    "",
-    "Top crate/module groups (code section):",
-    "| Crate / Module | Functions | Bytes | % Code |",
-    "| --- | ---: | ---: | ---: |",
-    ...report.crateGroups
-      .slice(0, 20)
-      .map(
-        (group) =>
-          `| ${group.crateGroup} | ${group.functionCount} | ${group.bytes.toLocaleString("en-US")} | ${group.pctOfCode.toFixed(2)}% |`,
-      ),
-    "",
-    `Top ${report.topFunctions.length} functions (code section):`,
-    "| Bytes | % Code | Crate / Module | Function |",
-    "| ---: | ---: | --- | --- |",
-    ...report.topFunctions.map(
-      (fn) =>
-        `| ${fn.bytes.toLocaleString("en-US")} | ${fn.pctOfCode.toFixed(2)}% | ${fn.crateGroup} | ${fn.name} |`,
-    ),
-  ];
-
-  if (diff) {
-    lines.push(
-      "",
-      `Diff vs baseline: raw ${formatSignedBytes(diff.rawDeltaBytes)}, gzip ${formatSignedBytes(diff.gzipDeltaBytes)}, code ${formatSignedBytes(diff.codeDeltaBytes)}`,
-      "| Crate / Module | Base (B) | Current (B) | Delta (B) |",
-      "| --- | ---: | ---: | ---: |",
-      ...diff.crateGroups.map(
-        (entry) =>
-          `| ${entry.key} | ${entry.baseBytes.toLocaleString("en-US")} | ${entry.currentBytes.toLocaleString("en-US")} | ${formatSignedBytes(entry.deltaBytes)} |`,
-      ),
-      ...(diff.topFunctionDeltas.length > 0
-        ? [
-            "",
-            "Top function deltas (captured top-N):",
-            "| Function | Base (B) | Current (B) | Delta (B) |",
-            "| --- | ---: | ---: | ---: |",
-            ...diff.topFunctionDeltas.map(
-              (entry) =>
-                `| ${entry.key} | ${entry.baseBytes.toLocaleString("en-US")} | ${entry.currentBytes.toLocaleString("en-US")} | ${formatSignedBytes(entry.deltaBytes)} |`,
-            ),
-          ]
-        : []),
-    );
-  }
-  return lines.join("\n");
 }
 
 function runOptionalTwiggy(wasmPath: string, top: number): string | null {
@@ -366,7 +162,7 @@ async function measureStripped(
 }
 
 function emitReportOutput(
-  options: CliOptions,
+  options: ProfileWasmCliOptions,
   targetPath: string,
   report: WasmSizeReport,
   stripped: StrippedSizeSummary | undefined,
@@ -386,7 +182,7 @@ function emitReportOutput(
     );
     return;
   }
-  console.log(formatTextReport(report, targetPath, stripped, diff));
+  console.log(formatWasmSizeTextReport(report, targetPath, stripped, diff));
   if (options.twiggy) {
     const twiggyOutput = runOptionalTwiggy(targetPath, options.top);
     if (twiggyOutput) {
@@ -395,50 +191,20 @@ function emitReportOutput(
   }
 }
 
-function parseBaselineReport(rawJson: string, path: string): WasmSizeReport {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawJson);
-  } catch (error) {
-    throw new Error(
-      `Invalid JSON in baseline report ${path}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  const candidate =
-    typeof parsed === "object" && parsed !== null && "report" in parsed
-      ? (parsed as { readonly report: unknown }).report
-      : parsed;
-  if (
-    typeof candidate !== "object" ||
-    candidate === null ||
-    !("rawBytes" in candidate) ||
-    !("gzipBytes" in candidate) ||
-    !("codeBytes" in candidate) ||
-    !("sections" in candidate) ||
-    !Array.isArray(candidate.sections) ||
-    !("crateGroups" in candidate) ||
-    !Array.isArray(candidate.crateGroups) ||
-    !("topFunctions" in candidate) ||
-    !Array.isArray(candidate.topFunctions)
-  ) {
-    throw new Error(
-      `Baseline file ${path} is not a valid WasmSizeReport JSON (expected output from --out or --json)`,
-    );
-  }
-  return candidate as WasmSizeReport;
-}
-
 async function main(): Promise<void> {
-  const options = parseArgs(process.argv.slice(2));
+  const options = parseProfileWasmArgs(process.argv.slice(2));
   const tempDir = options.symbols
     ? await mkdtemp(join(tmpdir(), "tearleads-wasm-profile-"))
     : undefined;
   try {
+    const target = options.engine
+      ? WASM_PROFILE_TARGETS.engine
+      : WASM_PROFILE_TARGETS.core;
     const built = options.symbols
-      ? await buildSymbolizedWasm(tempDir ?? tmpdir())
+      ? await buildSymbolizedWasm(tempDir ?? tmpdir(), target)
       : undefined;
     const targetPath =
-      built?.symbolizedPath ?? options.wasmPath ?? DEFAULT_WASM_PATH;
+      built?.symbolizedPath ?? options.wasmPath ?? target.defaultPath;
     const bytes = new Uint8Array(await readFile(targetPath));
     const report = inspectWasmBinary(bytes, {
       topFunctions: options.top,
@@ -449,7 +215,7 @@ async function main(): Promise<void> {
       : undefined;
     const diff = options.diffPath
       ? diffWasmSizeReports(
-          parseBaselineReport(
+          parseWasmBaselineReport(
             await readFile(options.diffPath, "utf8"),
             options.diffPath,
           ),

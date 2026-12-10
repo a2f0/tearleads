@@ -141,6 +141,7 @@
     "perf:rust-core": "bun run --cwd packages/performance rust-core",
     "perf:rust-native": "bun run --cwd packages/core bench:rust",
     "perf:wasm-size": "bun run --cwd packages/core profile:wasm-size",
+    "perf:engine-worker": "bun run --cwd packages/app-web perf:engine-worker",
     "perf:sweep": "bun run --cwd packages/performance sweep",
     "tearleads": "bun run --cwd packages/cli start"
   },

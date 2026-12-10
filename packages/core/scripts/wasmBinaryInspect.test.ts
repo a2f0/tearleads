@@ -1,10 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import {
   classifyCrateGroup,
+  DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
+  DEFAULT_WASM_GZIP_BUDGET_BYTES,
   demangleSymbolName,
   diffWasmSizeReports,
   inspectWasmBinary,
 } from "./wasmBinaryInspect";
+import { parseProfileWasmArgs } from "./wasmSizeCliArgs";
+import {
+  formatWasmSizeTextReport,
+  parseWasmBaselineReport,
+} from "./wasmSizeReportFormat";
 
 function encodeVarUint32(value: number): number[] {
   const out: number[] = [];
@@ -226,5 +233,57 @@ describe("wasmBinaryInspect", () => {
     expect(() =>
       inspectWasmBinary(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])),
     ).toThrow(/Invalid WebAssembly/i);
+  });
+
+  it("formats text reports and round-trips engine-wasm baseline JSON", () => {
+    const wasm = buildSyntheticWasm({ includeNames: true, extraBodyBytes: 16 });
+    const report = inspectWasmBinary(wasm, {
+      budgetGzipBytes: DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
+    });
+    expect(report.budgetGzipBytes).toBe(1_350_000);
+    const text = formatWasmSizeTextReport(
+      report,
+      "pkg/engine/tearleads_engine_wasm.wasm",
+    );
+    expect(text).toContain("tearleads_engine_wasm.wasm");
+    expect(text).toContain("1,350,000 B");
+    const parsed = parseWasmBaselineReport(
+      JSON.stringify({ report }),
+      "baseline.json",
+    );
+    expect(parsed.gzipBytes).toBe(report.gzipBytes);
+  });
+
+  it("parses --engine, env budgets, --budget-gzip overrides, and invalid flag combinations", () => {
+    const coreDefault = parseProfileWasmArgs([], {});
+    expect(coreDefault.engine).toBe(false);
+    expect(coreDefault.budgetGzipBytes).toBe(DEFAULT_WASM_GZIP_BUDGET_BYTES);
+
+    const engineDefault = parseProfileWasmArgs(["--engine"], {});
+    expect(engineDefault.engine).toBe(true);
+    expect(engineDefault.budgetGzipBytes).toBe(
+      DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
+    );
+
+    const engineEnv = parseProfileWasmArgs(["--engine"], {
+      TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES: "1400000",
+    });
+    expect(engineEnv.budgetGzipBytes).toBe(1_400_000);
+
+    const explicitOverride = parseProfileWasmArgs(
+      ["--engine", "--budget-gzip", "1250000"],
+      { TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES: "1400000" },
+    );
+    expect(explicitOverride.budgetGzipBytes).toBe(1_250_000);
+
+    expect(() =>
+      parseProfileWasmArgs(["--engine", "--wasm", "foo.wasm"], {}),
+    ).toThrow(/--engine and --wasm cannot be combined/);
+    expect(() =>
+      parseProfileWasmArgs(["--symbols", "--wasm", "foo.wasm"], {}),
+    ).toThrow(/--symbols and --wasm cannot be combined/);
+    expect(() => parseProfileWasmArgs(["--json", "--twiggy"], {})).toThrow(
+      /--json and --twiggy cannot be combined/,
+    );
   });
 });
