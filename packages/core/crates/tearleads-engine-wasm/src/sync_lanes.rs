@@ -81,76 +81,77 @@ impl WasmSyncRuntime {
             SyncLaneKind::DocumentSync {
                 local_id,
                 document_id,
-            } => {
-                let mut storage = HostStoragePort::new(host);
-                if self
-                    .engine
-                    .is_document_org_blocked(&mut storage, document_id)
-                    .map_err(|e| ("sync_error", e.to_string()))?
-                {
-                    self.engine
-                        .park_lane(admitted.key.clone(), admitted.kind.clone());
-                    self.engine
-                        .scheduler_mut()
-                        .settle_success(&admitted.key, admitted.token);
-                    return Ok(LaneStartOutcome::Settled);
-                }
-                if get_document_purge_checkpoint(&mut storage, document_id)
-                    .map_err(|e| ("repo_error", e.to_string()))?
-                    .is_some()
-                {
-                    self.engine
-                        .scheduler_mut()
-                        .settle_success(&admitted.key, admitted.token);
-                    return Ok(LaneStartOutcome::Settled);
-                }
-                self.pending_document_syncs
-                    .insert((local_id.clone(), document_id.clone()));
-                effects.push(HostEffect::InvalidateSlices {
-                    slice_keys: vec!["sync-queues".to_owned()],
-                });
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&admitted.key, admitted.token);
-                Ok(LaneStartOutcome::Settled)
-            }
+            } => self.admit_document_or_attachment_lane(
+                host,
+                admitted,
+                local_id,
+                document_id,
+                false,
+                effects,
+            ),
             SyncLaneKind::AttachmentSync {
                 local_id,
                 document_id,
-            } => {
-                let mut storage = HostStoragePort::new(host);
-                if self
-                    .engine
-                    .is_document_org_blocked(&mut storage, document_id)
-                    .map_err(|e| ("sync_error", e.to_string()))?
-                {
-                    self.engine
-                        .park_lane(admitted.key.clone(), admitted.kind.clone());
-                    self.engine
-                        .scheduler_mut()
-                        .settle_success(&admitted.key, admitted.token);
-                    return Ok(LaneStartOutcome::Settled);
-                }
-                if get_document_purge_checkpoint(&mut storage, document_id)
-                    .map_err(|e| ("repo_error", e.to_string()))?
-                    .is_some()
-                {
-                    self.engine
-                        .scheduler_mut()
-                        .settle_success(&admitted.key, admitted.token);
-                    return Ok(LaneStartOutcome::Settled);
-                }
-                self.pending_attachment_syncs
-                    .insert((local_id.clone(), document_id.clone()));
-                effects.push(HostEffect::InvalidateSlices {
-                    slice_keys: vec!["sync-queues".to_owned()],
-                });
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&admitted.key, admitted.token);
-                Ok(LaneStartOutcome::Settled)
-            }
+            } => self.admit_document_or_attachment_lane(
+                host,
+                admitted,
+                local_id,
+                document_id,
+                true,
+                effects,
+            ),
         }
+    }
+
+    fn admit_document_or_attachment_lane<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        admitted: &AdmittedLane,
+        local_id: &str,
+        document_id: &str,
+        is_attachment: bool,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<LaneStartOutcome, (&'static str, String)> {
+        let mut storage = HostStoragePort::new(host);
+        let blocked = self
+            .engine
+            .is_document_org_blocked(&mut storage, local_id)
+            .map_err(|e| ("sync_error", e.to_string()))?
+            && self
+                .engine
+                .is_document_org_blocked(&mut storage, document_id)
+                .map_err(|e| ("sync_error", e.to_string()))?;
+        if blocked {
+            self.engine
+                .park_lane(admitted.key.clone(), admitted.kind.clone());
+            self.engine
+                .scheduler_mut()
+                .settle_success(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        if get_document_purge_checkpoint(&mut storage, document_id)
+            .map_err(|e| ("repo_error", e.to_string()))?
+            .is_some()
+        {
+            self.engine
+                .scheduler_mut()
+                .settle_success(&admitted.key, admitted.token);
+            return Ok(LaneStartOutcome::Settled);
+        }
+        if is_attachment {
+            self.pending_attachment_syncs
+                .insert((local_id.to_owned(), document_id.to_owned()));
+        } else {
+            self.pending_document_syncs
+                .insert((local_id.to_owned(), document_id.to_owned()));
+        }
+        effects.push(HostEffect::InvalidateSlices {
+            slice_keys: vec!["sync-queues".to_owned()],
+        });
+        self.engine
+            .scheduler_mut()
+            .settle_success(&admitted.key, admitted.token);
+        Ok(LaneStartOutcome::Settled)
     }
 
     fn start_parent_lane<H: EngineHostCallbacks>(

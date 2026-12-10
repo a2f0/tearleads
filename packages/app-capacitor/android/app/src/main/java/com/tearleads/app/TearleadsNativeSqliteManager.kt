@@ -47,6 +47,22 @@ internal object TearleadsNativeSqliteBridge : TearleadsSqliteBackend {
     @JvmStatic
     external fun nativeSqliteClose(handle: Long)
 
+    @JvmStatic
+    external fun nativeEngineOpenMemory(): Long
+
+    @JvmStatic
+    external fun nativeEngineOpenPersistent(
+        path: ByteArray,
+        key: ByteArray,
+        blobDir: ByteArray,
+    ): Long
+
+    @JvmStatic
+    external fun nativeEngineCall(handle: Long, requestJson: ByteArray): ByteArray
+
+    @JvmStatic
+    external fun nativeEngineClose(handle: Long)
+
     override fun openMemory(): Long =
         wrapNativeCall("Failed to open native memory SQLite.") { nativeSqliteOpenMemory() }
 

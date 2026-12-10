@@ -18,23 +18,6 @@ import {
   reqNumber,
   reqString,
 } from "./engineWasmDecoders";
-import type { EngineWasmContainerSummary } from "./engineWasmTypes";
-
-export function decodeContainerSummary(
-  raw: unknown,
-): EngineWasmContainerSummary {
-  const c = asRecord(raw, "container");
-  return {
-    displayName: optStringOrNull(c, "displayName", "container"),
-    effectiveAccessLevel: reqString(c, "effectiveAccessLevel", "container"),
-    id: reqString(c, "id", "container"),
-    localUpdatedAt: reqString(c, "localUpdatedAt", "container"),
-    organizationId: reqString(c, "organizationId", "container"),
-    parentId: optStringOrNull(c, "parentId", "container"),
-    rootLaneMember: reqBoolean(c, "rootLaneMember", "container"),
-    systemSlot: optStringOrNull(c, "systemSlot", "container"),
-  };
-}
 
 export function decodeHistoryItems(
   res: Record<string, unknown>,

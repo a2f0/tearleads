@@ -1,0 +1,149 @@
+//! JSON encoders for step-driven sync workflow results and sync runtime status.
+
+use serde_json::{Value, json};
+use tearleads_client::execution::HostEffect;
+use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_engine::sync::attachments::BlobAttachmentSummaryWire;
+use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+use tearleads_engine::sync::document_sync_wire::DocumentSyncResponseWire;
+use tearleads_engine::sync::projections_wire::DecodedContainerProjectionItem;
+use tearleads_engine::sync::realtime::RealtimeConnectionState;
+
+use crate::sync_effects::encode_host_effects;
+use crate::sync_runtime::WasmSyncRuntime;
+
+pub(crate) fn encode_pull_response(resp: &DocumentSyncResponseWire) -> Value {
+    let updates: Vec<Value> = resp
+        .updates
+        .iter()
+        .map(|u| {
+            json!({
+                "id": u.id,
+                "documentId": u.document_id,
+                "accessEpoch": u.access_epoch,
+                "authorFingerprint": u.author_fingerprint,
+                "createdAt": u.created_at,
+                "dependencyVersionVector": u.dependency_version_vector,
+                "partialStartVersionVector": u.partial_start_version_vector,
+                "partialEndVersionVector": u.partial_end_version_vector,
+                "plaintextHash": u.plaintext_hash,
+                "encryptedData": u.encrypted_data,
+                "writeHeader": u.write_header,
+            })
+        })
+        .collect();
+    json!({
+        "documentId": resp.document_id,
+        "acceptedOutgoingUpdateIds": resp.accepted_outgoing_update_ids,
+        "commitLsn": resp.commit_lsn,
+        "commitLsnTracked": resp.commit_lsn_tracked,
+        "contentKeyBundles": resp.content_key_bundles,
+        "pullPage": {
+            "hasMore": resp.pull_page.has_more,
+            "nextCursor": resp.pull_page.next_cursor,
+            "throughUpdateCount": resp.pull_page.through_update_count,
+            "throughUpdateId": resp.pull_page.through_update_id,
+        },
+        "updates": updates,
+    })
+}
+
+pub(crate) fn encode_attachment_summary(att: &BlobAttachmentSummaryWire) -> Value {
+    json!({
+        "bindingId": att.binding_id,
+        "blobId": att.blob_id,
+        "slotId": att.slot_id,
+        "previousBindingId": att.previous_binding_id,
+        "documentManifestHash": att.document_manifest_hash,
+        "bindingEvent": att.binding_event,
+        "writeHeader": att.write_header,
+        "blobKekTargets": att.blob_kek_targets,
+        "writeAuthorization": att.write_authorization,
+        "contentKeyBundle": att.content_key_bundle,
+        "contentKeyEpoch": att.content_key_epoch,
+    })
+}
+
+pub(crate) fn encode_projection_item(item: DecodedContainerProjectionItem) -> Value {
+    match item {
+        DecodedContainerProjectionItem::Projection {
+            container_id,
+            projection,
+            metadata_document,
+            metadata_document_failure,
+        } => json!({
+            "kind": "projection",
+            "containerId": container_id,
+            "projection": projection,
+            "metadataDocument": metadata_document,
+            "metadataDocumentFailure": metadata_document_failure.map(|f| json!({
+                "status": f.status,
+                "code": f.code,
+                "error": f.error,
+            })),
+        }),
+        DecodedContainerProjectionItem::Failure {
+            container_id,
+            failure,
+        } => json!({
+            "kind": "failure",
+            "containerId": container_id,
+            "failure": {
+                "status": failure.status,
+                "code": failure.code,
+                "error": failure.error,
+            },
+        }),
+    }
+}
+
+impl WasmSyncRuntime {
+    pub(crate) fn status_json(&self, effects: &[HostEffect]) -> Value {
+        self.status_json_with_workflow(effects, None)
+    }
+
+    pub(crate) fn status_json_with_workflow(
+        &self,
+        effects: &[HostEffect],
+        workflow_result: Option<&Value>,
+    ) -> Value {
+        let lifecycle = match self.engine.lifecycle() {
+            SyncEngineLifecycle::Active => "active",
+            SyncEngineLifecycle::LoggedOut => "logged_out",
+        };
+        let realtime_state = match self.engine.realtime().connection_state() {
+            RealtimeConnectionState::Disconnected { .. } => "disconnected",
+            RealtimeConnectionState::Connecting { .. } => "connecting",
+            RealtimeConnectionState::AwaitingTree { .. } => "awaiting_tree",
+            RealtimeConnectionState::DeclaringInitial { .. } => "declaring_initial",
+            RealtimeConnectionState::Acknowledged { .. } => "acknowledged",
+            RealtimeConnectionState::Closed => "closed",
+        };
+        let pending_docs: Vec<Value> = self
+            .pending_document_syncs
+            .iter()
+            .map(
+                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
+            )
+            .collect();
+        let pending_atts: Vec<Value> = self
+            .pending_attachment_syncs
+            .iter()
+            .map(
+                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
+            )
+            .collect();
+        json!({
+            "lifecycle": lifecycle,
+            "authenticated": self.engine.session().is_some(),
+            "realtimeState": realtime_state,
+            "treeReady": self.engine.is_tree_ready(),
+            "pendingHttpRequestId": self.driver.pending_http_request_id(),
+            "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
+            "pendingDocumentSyncs": pending_docs,
+            "pendingAttachmentSyncs": pending_atts,
+            "lastWorkflowResult": workflow_result,
+            "effects": encode_host_effects(effects),
+        })
+    }
+}

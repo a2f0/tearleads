@@ -27,6 +27,7 @@ mod sync_effects;
 mod sync_lanes;
 mod sync_runtime;
 mod sync_state;
+mod sync_workflow_codec;
 mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;
@@ -39,6 +40,8 @@ mod tests;
 mod tests_security;
 #[cfg(test)]
 mod tests_sync;
+#[cfg(test)]
+mod tests_sync_workflows;
 #[cfg(test)]
 mod tests_workflows;
 

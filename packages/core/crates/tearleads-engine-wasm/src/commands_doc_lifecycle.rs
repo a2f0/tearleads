@@ -10,7 +10,9 @@ use tearleads_client::repos::documents::{
     list_document_container_links, replace_document_container_links,
     update_document_projection_container,
 };
-use tearleads_client::repos::history::{HistoryUpdateState, list_history_tail_updates};
+use tearleads_client::repos::history::{
+    HistoryUpdateState, list_history_tail_updates, list_queued_history_updates,
+};
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
@@ -34,7 +36,29 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
             )
         })?,
     };
+    let force = match params.get("force") {
+        None | Some(Value::Null) => false,
+        Some(raw) => raw.as_bool().ok_or_else(|| {
+            (
+                "invalid_params",
+                "optional field 'force' must be a boolean".to_owned(),
+            )
+        })?,
+    };
     let mut storage = HostStoragePort::new(host);
+    if !force {
+        let queued = list_queued_history_updates(&mut storage, "documents", local_id)
+            .map_err(|e| ("repo_error", e.to_string()))?;
+        if !queued.is_empty() {
+            return Err((
+                "pending_local_writes",
+                format!(
+                    "cannot delete document '{local_id}' with {} unsynced local updates; pass force: true to discard",
+                    queued.len()
+                ),
+            ));
+        }
+    }
     let candidate_keys: Vec<String> = if purge_blobs {
         list_attachment_blob_projections(&mut storage, local_id)
             .map_err(|e| ("repo_error", e.to_string()))?
@@ -115,6 +139,8 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
             format!("cannot relink terminally purged document '{local_id}'"),
         ));
     }
+    container_ids.sort();
+    container_ids.dedup();
     let refs: Vec<&str> = container_ids.iter().map(String::as_str).collect();
     let primary = refs.first().copied();
     run_in_savepoint(&mut storage, "engine_relink_doc", |tx| {

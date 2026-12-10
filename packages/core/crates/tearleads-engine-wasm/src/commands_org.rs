@@ -16,6 +16,8 @@ use tearleads_client::repos::org_read_model::{
     OrgContainerGrantSubject, load_applied_org_read_model_cursor, load_org_container_grants,
     load_org_directory_users, load_org_group_members, load_org_groups, load_org_read_model_state,
 };
+use tearleads_client::repos::run_in_savepoint;
+use tearleads_engine::sync::hex_lower;
 
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -203,30 +205,38 @@ pub(crate) fn cmd_set_org_sync_pause<H: EngineHostCallbacks>(
                 "missing required boolean field 'paused'".to_owned(),
             )
         })?;
-    let resume_nonce = opt_str(params, "resumeNonce")?.map(str::to_owned);
+    let resume_nonce = if let Some(nonce) = opt_str(params, "resumeNonce")? {
+        nonce.to_owned()
+    } else {
+        let mut rand_bytes = [0_u8; 16];
+        host.fill_random(&mut rand_bytes)
+            .map_err(|e| ("rng_error", e.to_string()))?;
+        format!("resume-{}", hex_lower(&rand_bytes))
+    };
 
     let mut storage = HostStoragePort::new(host);
-    let mut current =
-        read_org_sync_pause_state(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
-    let was_paused = current.paused.contains(&org_id);
-    let mut newly_paused = Vec::new();
-    let mut newly_resumed = Vec::new();
-    if paused {
-        current.paused.insert(org_id.clone());
-        if !was_paused {
-            newly_paused.push(org_id.clone());
+    let current = run_in_savepoint(&mut storage, "engine_org_sync_pause", |tx| {
+        let mut current = read_org_sync_pause_state(tx)?;
+        let was_paused = current.paused.contains(&org_id);
+        let mut newly_paused = Vec::new();
+        let mut newly_resumed = Vec::new();
+        if paused {
+            current.paused.insert(org_id.clone());
+            if !was_paused {
+                newly_paused.push(org_id.clone());
+            }
+            current.resume_resets.remove(&org_id);
+        } else {
+            current.paused.remove(&org_id);
+            if was_paused {
+                newly_resumed.push((org_id.clone(), resume_nonce.clone()));
+                current.resume_resets.insert(org_id.clone(), resume_nonce);
+            }
         }
-        current.resume_resets.remove(&org_id);
-    } else {
-        current.paused.remove(&org_id);
-        if was_paused {
-            let nonce = resume_nonce.unwrap_or_else(|| format!("resume-{}", host.now_ms()));
-            newly_resumed.push((org_id.clone(), nonce.clone()));
-            current.resume_resets.insert(org_id.clone(), nonce);
-        }
-    }
-    write_org_sync_pause_change(&mut storage, &current.paused, &newly_paused, &newly_resumed)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+        write_org_sync_pause_change(tx, &current.paused, &newly_paused, &newly_resumed)?;
+        Ok(current)
+    })
+    .map_err(|e| ("repo_error", e.to_string()))?;
 
     if let Some(ref mut sync) = state.sync {
         sync.engine

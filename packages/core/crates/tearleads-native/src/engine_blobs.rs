@@ -95,11 +95,51 @@ fn open_read_nofollow(path: &Path) -> std::io::Result<File> {
 
 #[cfg(not(unix))]
 fn open_read_nofollow(path: &Path) -> std::io::Result<File> {
+    // Non-Unix targets lack POSIX O_NOFOLLOW; verify symlink metadata immediately before open.
     let meta = fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() {
         return Err(std::io::Error::other("refusing symlink blob file"));
     }
     File::open(path)
+}
+
+#[cfg(unix)]
+fn sync_parent_dir(dir: &Path) -> std::io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_parent_dir(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+fn cleanup_unfinished_temp_files(
+    dir: &Path,
+    write_guard: Option<&WriteGuard>,
+) -> Result<(), String> {
+    let entries = fs::read_dir(dir)
+        .map_err(|err| format!("Failed reading blob directory '{}': {err}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|err| format!("Failed iterating blob directory: {err}"))?;
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.contains(&format!("{BLOB_SUFFIX}{TEMP_MARKER}")) {
+            continue;
+        }
+        if let Some(guard) = write_guard {
+            guard()?;
+        }
+        let path = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && !meta.file_type().is_symlink()
+            && meta.is_file()
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -129,6 +169,7 @@ impl NativeBlobBackend {
         write_guard: Option<WriteGuard>,
     ) -> Result<Self, String> {
         verify_real_directory(&directory)?;
+        cleanup_unfinished_temp_files(&directory, write_guard.as_ref())?;
         let name_key = derive_name_key(store_key)?;
         Ok(Self::Disk {
             directory,
@@ -198,6 +239,7 @@ impl NativeBlobBackend {
                     }
                     fs::rename(&temp_path, &final_path)
                         .map_err(|err| BlobError::Io(err.to_string()))?;
+                    sync_parent_dir(directory).map_err(|err| BlobError::Io(err.to_string()))?;
                     Ok(())
                 })();
                 if write_res.is_err() {

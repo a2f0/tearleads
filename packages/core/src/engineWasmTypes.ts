@@ -60,11 +60,16 @@ export interface EngineWasmContainerSummary {
   readonly id: string;
   readonly organizationId: string;
   readonly parentId: string | null;
+  readonly metadataDocumentId?: string | null;
   readonly displayName: string | null;
+  readonly icon?: string | null;
   readonly systemSlot: string | null;
   readonly effectiveAccessLevel: string;
   readonly rootLaneMember: boolean;
+  readonly localCreatedAt?: string;
   readonly localUpdatedAt: string;
+  readonly serverCreatedAt?: string | null;
+  readonly serverUpdatedAt?: string | null;
 }
 
 export interface EngineWasmAttachmentInput {

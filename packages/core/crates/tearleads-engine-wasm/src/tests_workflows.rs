@@ -224,12 +224,21 @@ fn document_lifecycle_links_history_contacts_and_shared_blob_purge_guard() {
     assert_eq!(history["result"]["updates"].as_array().unwrap().len(), 1);
     assert!(history["result"]["updates"][0].get("updateData").is_none());
 
-    // Deleting contact-1 with purgeBlobs deletes blob-only-1 but preserves blob-shared!
-    let del = call_state(
+    // Unsynced local updates refuse non-forced delete; force + purgeBlobs cleans up unreferenced blobs only.
+    let blocked = call_state(
         &host,
         &mut state,
         "deleteDocument",
         &json!({ "localId": "contact-1", "purgeBlobs": true }),
+    );
+    assert_eq!(blocked["ok"], false);
+    assert_eq!(blocked["code"], "pending_local_writes");
+
+    let del = call_state(
+        &host,
+        &mut state,
+        "deleteDocument",
+        &json!({ "localId": "contact-1", "force": true, "purgeBlobs": true }),
     );
     assert_eq!(del["result"]["deleted"], true);
     assert_eq!(del["result"]["purgedBlobCount"], 1);

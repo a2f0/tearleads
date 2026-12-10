@@ -5,111 +5,31 @@
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_client::sync::attention::SyncRefusalCode;
-use tearleads_engine::sync::attachments::{BlobAttachmentSummaryWire, list_document_attachments};
-use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
+use tearleads_engine::sync::attachments::list_document_attachments;
 use tearleads_engine::sync::document_pull::pull_document_page;
-use tearleads_engine::sync::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
+use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::projections::query_container_writer_projections;
-use tearleads_engine::sync::projections_wire::DecodedContainerProjectionItem;
 use tearleads_engine::sync::purge::fetch_document_purge_proof;
-use tearleads_engine::sync::realtime::RealtimeConnectionState;
 
-use crate::host_bridge::{EngineHostCallbacks, FixedClock};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::sync_effects::{
     ContainerProjectionsOpState, DocumentAttachmentsOpState, DocumentPullOpState, PendingHttpOp,
-    PurgeProofOpState, StepHttpPort, encode_host_effects,
+    PurgeProofOpState, StepHttpPort, load_org_pauses_from_storage,
 };
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
-
-fn encode_pull_response(resp: &DocumentSyncResponseWire) -> Value {
-    let updates: Vec<Value> = resp
-        .updates
-        .iter()
-        .map(|u| {
-            json!({
-                "id": u.id,
-                "documentId": u.document_id,
-                "accessEpoch": u.access_epoch,
-                "authorFingerprint": u.author_fingerprint,
-                "createdAt": u.created_at,
-                "dependencyVersionVector": u.dependency_version_vector,
-                "partialStartVersionVector": u.partial_start_version_vector,
-                "partialEndVersionVector": u.partial_end_version_vector,
-                "plaintextHash": u.plaintext_hash,
-                "encryptedData": u.encrypted_data,
-                "writeHeader": u.write_header,
-            })
-        })
-        .collect();
-    json!({
-        "documentId": resp.document_id,
-        "acceptedOutgoingUpdateIds": resp.accepted_outgoing_update_ids,
-        "commitLsn": resp.commit_lsn,
-        "commitLsnTracked": resp.commit_lsn_tracked,
-        "contentKeyBundles": resp.content_key_bundles,
-        "pullPage": {
-            "hasMore": resp.pull_page.has_more,
-            "nextCursor": resp.pull_page.next_cursor,
-            "throughUpdateCount": resp.pull_page.through_update_count,
-            "throughUpdateId": resp.pull_page.through_update_id,
-        },
-        "updates": updates,
-    })
-}
-
-fn encode_attachment_summary(att: &BlobAttachmentSummaryWire) -> Value {
-    json!({
-        "bindingId": att.binding_id,
-        "blobId": att.blob_id,
-        "slotId": att.slot_id,
-        "previousBindingId": att.previous_binding_id,
-        "documentManifestHash": att.document_manifest_hash,
-        "bindingEvent": att.binding_event,
-        "writeHeader": att.write_header,
-        "blobKekTargets": att.blob_kek_targets,
-        "writeAuthorization": att.write_authorization,
-        "contentKeyBundle": att.content_key_bundle,
-        "contentKeyEpoch": att.content_key_epoch,
-    })
-}
-
-fn encode_projection_item(item: DecodedContainerProjectionItem) -> Value {
-    match item {
-        DecodedContainerProjectionItem::Projection {
-            container_id,
-            projection,
-            metadata_document,
-            metadata_document_failure,
-        } => json!({
-            "kind": "projection",
-            "containerId": container_id,
-            "projection": projection,
-            "metadataDocument": metadata_document,
-            "metadataDocumentFailure": metadata_document_failure.map(|f| json!({
-                "status": f.status,
-                "code": f.code,
-                "error": f.error,
-            })),
-        }),
-        DecodedContainerProjectionItem::Failure {
-            container_id,
-            failure,
-        } => json!({
-            "kind": "failure",
-            "containerId": container_id,
-            "failure": {
-                "status": failure.status,
-                "code": failure.code,
-                "error": failure.error,
-            },
-        }),
-    }
-}
+use crate::sync_workflow_codec::{
+    encode_attachment_summary, encode_projection_item, encode_pull_response,
+};
 
 impl WasmSyncRuntime {
-    fn ensure_workflow_slot(&self) -> Result<(), (&'static str, String)> {
+    fn ensure_workflow_slot<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+    ) -> Result<(), (&'static str, String)> {
         self.engine
             .ensure_active()
             .map_err(|e| ("sync_error", e.to_string()))?;
@@ -123,6 +43,51 @@ impl WasmSyncRuntime {
             return Err((
                 "sync_http_busy",
                 "another sync HTTP operation is already in flight".to_owned(),
+            ));
+        }
+        if matches!(
+            self.engine.pause_read_state(),
+            OrganizationSyncPauseRead::Unread
+        ) {
+            let mut storage = HostStoragePort::new(host);
+            load_org_pauses_from_storage(&mut storage, &mut self.engine);
+        }
+        Ok(())
+    }
+
+    fn ensure_document_workflow_allowed<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        document_id: &str,
+        reject_purged: bool,
+    ) -> Result<(), (&'static str, String)> {
+        let mut storage = HostStoragePort::new(host);
+        let app_kind = self.engine.config().app_kind.clone();
+        let link_key = find_document_by_server_id(&mut storage, &app_kind, document_id)
+            .map_err(|e| ("repo_error", e.to_string()))?
+            .map_or_else(|| document_id.to_owned(), |d| d.local_id);
+        let blocked = self
+            .engine
+            .is_document_org_blocked(&mut storage, &link_key)
+            .map_err(|e| ("sync_error", e.to_string()))?
+            && self
+                .engine
+                .is_document_org_blocked(&mut storage, document_id)
+                .map_err(|e| ("sync_error", e.to_string()))?;
+        if blocked {
+            return Err((
+                "org_sync_paused",
+                format!("sync is paused for document '{document_id}'"),
+            ));
+        }
+        if reject_purged
+            && get_document_purge_checkpoint(&mut storage, document_id)
+                .map_err(|e| ("repo_error", e.to_string()))?
+                .is_some()
+        {
+            return Err((
+                "document_remotely_purged",
+                format!("document '{document_id}' is terminally purged"),
             ));
         }
         Ok(())
@@ -145,7 +110,8 @@ impl WasmSyncRuntime {
         host: &H,
         frontier: DocumentPullFrontier,
     ) -> Result<Value, (&'static str, String)> {
-        self.ensure_workflow_slot()?;
+        self.ensure_workflow_slot(host)?;
+        self.ensure_document_workflow_allowed(host, &frontier.document_id, true)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
         let mut client = self
@@ -176,8 +142,7 @@ impl WasmSyncRuntime {
         host: &H,
         op: &DocumentPullOpState,
         response: Result<HttpResponse, PortError>,
-        effects: &mut Vec<HostEffect>,
-    ) {
+    ) -> Value {
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
         let outcome = self
@@ -185,25 +150,18 @@ impl WasmSyncRuntime {
             .http_client(&mut http, &clock)
             .and_then(|mut client| pull_document_page(&mut client, &op.frontier));
         match outcome {
-            Ok(resp) => {
-                self.last_workflow_result = Some(json!({
-                    "kind": "documentPullPage",
-                    "requestId": op.request_id,
-                    "ok": true,
-                    "response": encode_pull_response(&resp),
-                }));
-                effects.push(HostEffect::InvalidateSlices {
-                    slice_keys: vec!["documents".to_owned(), "sync-queues".to_owned()],
-                });
-            }
-            Err(err) => {
-                self.last_workflow_result = Some(json!({
-                    "kind": "documentPullPage",
-                    "requestId": op.request_id,
-                    "ok": false,
-                    "error": err.to_string(),
-                }));
-            }
+            Ok(resp) => json!({
+                "kind": "documentPullPage",
+                "requestId": op.request_id,
+                "ok": true,
+                "response": encode_pull_response(&resp),
+            }),
+            Err(err) => json!({
+                "kind": "documentPullPage",
+                "requestId": op.request_id,
+                "ok": false,
+                "error": err.to_string(),
+            }),
         }
     }
 
@@ -213,7 +171,8 @@ impl WasmSyncRuntime {
         document_id: String,
         checkpoint_manifest_hash: Option<String>,
     ) -> Result<Value, (&'static str, String)> {
-        self.ensure_workflow_slot()?;
+        self.ensure_workflow_slot(host)?;
+        self.ensure_document_workflow_allowed(host, &document_id, false)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
         let mut client = self
@@ -249,7 +208,7 @@ impl WasmSyncRuntime {
         host: &H,
         op: &PurgeProofOpState,
         response: Result<HttpResponse, PortError>,
-    ) {
+    ) -> Value {
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
         let outcome = self
@@ -262,7 +221,7 @@ impl WasmSyncRuntime {
                     op.checkpoint_manifest_hash.as_deref(),
                 )
             });
-        self.last_workflow_result = Some(match outcome {
+        match outcome {
             Ok(proof) => json!({
                 "kind": "purgeProofFetch",
                 "requestId": op.request_id,
@@ -277,7 +236,7 @@ impl WasmSyncRuntime {
                 "documentId": op.document_id,
                 "error": err.to_string(),
             }),
-        });
+        }
     }
 
     pub(crate) fn start_container_projections_query<H: EngineHostCallbacks>(
@@ -286,14 +245,29 @@ impl WasmSyncRuntime {
         container_ids: Vec<String>,
         include_metadata_document: bool,
     ) -> Result<Value, (&'static str, String)> {
-        self.ensure_workflow_slot()?;
+        self.ensure_workflow_slot(host)?;
+        {
+            let mut storage = HostStoragePort::new(host);
+            for cid in &container_ids {
+                if self
+                    .engine
+                    .is_container_org_blocked(&mut storage, cid)
+                    .map_err(|e| ("sync_error", e.to_string()))?
+                {
+                    return Err((
+                        "org_sync_paused",
+                        format!("sync is paused for container '{cid}'"),
+                    ));
+                }
+            }
+        }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
-        let mut held_scratch = self.engine.held_citations_mut().clone();
         let mut client = self
             .engine
             .http_client(&mut http, &clock)
             .map_err(|e| ("sync_error", e.to_string()))?;
+        let mut held_scratch = self.engine.held_citations_mut().clone();
         let res = query_container_writer_projections(
             &mut client,
             &container_ids,
@@ -324,10 +298,9 @@ impl WasmSyncRuntime {
         host: &H,
         op: &ContainerProjectionsOpState,
         response: Result<HttpResponse, PortError>,
-    ) {
+    ) -> Value {
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
-        let mut held = self.engine.held_citations_mut().clone();
         let outcome = self
             .engine
             .http_client(&mut http, &clock)
@@ -336,12 +309,11 @@ impl WasmSyncRuntime {
                     &mut client,
                     &op.container_ids,
                     op.include_metadata_document,
-                    &mut held,
+                    self.engine.held_citations_mut(),
                 )
             });
-        self.last_workflow_result = Some(match outcome {
+        match outcome {
             Ok(batch) => {
-                *self.engine.held_citations_mut() = held;
                 let results: Vec<Value> = batch
                     .results
                     .into_iter()
@@ -360,7 +332,7 @@ impl WasmSyncRuntime {
                 "ok": false,
                 "error": err.to_string(),
             }),
-        });
+        }
     }
 
     pub(crate) fn start_document_attachments_list<H: EngineHostCallbacks>(
@@ -368,7 +340,8 @@ impl WasmSyncRuntime {
         host: &H,
         document_id: String,
     ) -> Result<Value, (&'static str, String)> {
-        self.ensure_workflow_slot()?;
+        self.ensure_workflow_slot(host)?;
+        self.ensure_document_workflow_allowed(host, &document_id, true)?;
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::capture();
         let mut client = self
@@ -399,14 +372,14 @@ impl WasmSyncRuntime {
         host: &H,
         op: &DocumentAttachmentsOpState,
         response: Result<HttpResponse, PortError>,
-    ) {
+    ) -> Value {
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
         let outcome = self
             .engine
             .http_client(&mut http, &clock)
             .and_then(|mut client| list_document_attachments(&mut client, &op.document_id));
-        self.last_workflow_result = Some(match outcome {
+        match outcome {
             Ok(items) => {
                 let encoded: Vec<Value> = items.iter().map(encode_attachment_summary).collect();
                 json!({
@@ -424,47 +397,6 @@ impl WasmSyncRuntime {
                 "documentId": op.document_id,
                 "error": err.to_string(),
             }),
-        });
-    }
-
-    pub(crate) fn status_json(&self, effects: &[HostEffect]) -> Value {
-        let lifecycle = match self.engine.lifecycle() {
-            SyncEngineLifecycle::Active => "active",
-            SyncEngineLifecycle::LoggedOut => "logged_out",
-        };
-        let realtime_state = match self.engine.realtime().connection_state() {
-            RealtimeConnectionState::Disconnected { .. } => "disconnected",
-            RealtimeConnectionState::Connecting { .. } => "connecting",
-            RealtimeConnectionState::AwaitingTree { .. } => "awaiting_tree",
-            RealtimeConnectionState::DeclaringInitial { .. } => "declaring_initial",
-            RealtimeConnectionState::Acknowledged { .. } => "acknowledged",
-            RealtimeConnectionState::Closed => "closed",
-        };
-        let pending_docs: Vec<Value> = self
-            .pending_document_syncs
-            .iter()
-            .map(
-                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
-            )
-            .collect();
-        let pending_atts: Vec<Value> = self
-            .pending_attachment_syncs
-            .iter()
-            .map(
-                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
-            )
-            .collect();
-        json!({
-            "lifecycle": lifecycle,
-            "authenticated": self.engine.session().is_some(),
-            "realtimeState": realtime_state,
-            "treeReady": self.engine.is_tree_ready(),
-            "pendingHttpRequestId": self.driver.pending_http_request_id(),
-            "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
-            "pendingDocumentSyncs": pending_docs,
-            "pendingAttachmentSyncs": pending_atts,
-            "lastWorkflowResult": self.last_workflow_result,
-            "effects": encode_host_effects(effects),
-        })
+        }
     }
 }

@@ -63,6 +63,10 @@ describe("@tearleads/core/native unified Rust engine", () => {
         token: "tok-1",
         userId: "user-1",
       });
+      expect(() => engine.syncFetchPurgeProof("doc-server-1")).toThrow(
+        /org_sync_paused/,
+      );
+      expect(engine.setOrgSyncPause("org-1", false).paused).toBe(false);
       const fetchStart = engine.syncFetchPurgeProof("doc-server-1");
       expect(fetchStart.pendingHttpRequestId).not.toBeNull();
       const reqId = fetchStart.pendingHttpRequestId ?? 0;
@@ -77,8 +81,16 @@ describe("@tearleads/core/native unified Rust engine", () => {
         kind: "purgeProofFetch",
         ok: true,
       });
+      // Workflow result is one-shot (not re-sent on subsequent syncStatus ticks).
+      expect(engine.syncStatus().lastWorkflowResult).toBeNull();
 
-      expect(engine.deleteDocument("contact-grace").deleted).toBe(true);
+      // Unsynced local edit blocks non-forced delete; force: true discards it cleanly.
+      expect(() => engine.deleteDocument("contact-grace")).toThrow(
+        /pending_local_writes/,
+      );
+      expect(
+        engine.deleteDocument("contact-grace", { force: true }).deleted,
+      ).toBe(true);
       expect(engine.deleteContainers(["root-1"]).deletedCount).toBe(1);
     } finally {
       engine.close();

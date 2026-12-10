@@ -1,6 +1,5 @@
 import {
   decodeContacts,
-  decodeContainerSummary,
   decodeEnrollment,
   decodeHistoryItems,
   decodeIncidents,
@@ -19,6 +18,7 @@ import {
   decodeBackupInspectResult,
   decodeBackupRestoreResult,
   decodeCalendarItems,
+  decodeContainerSummary,
   decodeContainers,
   decodeDocuments,
   decodeMigrateResult,
@@ -113,10 +113,11 @@ function createDocumentMethods(
   return {
     deleteDocument(
       localId: string,
-      options?: { readonly purgeBlobs?: boolean },
+      options?: { readonly force?: boolean; readonly purgeBlobs?: boolean },
     ) {
       const res = callJson("deleteDocument", {
         localId,
+        ...(options?.force !== undefined ? { force: options.force } : {}),
         ...(options?.purgeBlobs !== undefined
           ? { purgeBlobs: options.purgeBlobs }
           : {}),

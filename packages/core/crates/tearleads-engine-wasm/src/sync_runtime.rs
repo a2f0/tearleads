@@ -41,7 +41,6 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) driver: WasmSyncDriverState,
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
-    pub(crate) last_workflow_result: Option<Value>,
 }
 
 impl WasmSyncRuntime {
@@ -51,7 +50,6 @@ impl WasmSyncRuntime {
             driver: WasmSyncDriverState::new(),
             pending_document_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
-            last_workflow_result: None,
         }
     }
 
@@ -269,34 +267,37 @@ impl WasmSyncRuntime {
             return self.status_json(&[]);
         };
         let mut effects = Vec::new();
-        match op {
+        let workflow_result = match op {
             PendingHttpOp::MintWsTicket { .. } => {
                 self.finish_mint_ws_ticket(host, response, &mut effects);
+                None
             }
             PendingHttpOp::ParentLanePage(page) => {
                 self.finish_parent_lane_page(host, *page, response, &mut effects);
+                None
             }
             PendingHttpOp::DocumentLanePage(page) => {
                 self.finish_document_lane_page(host, *page, response, &mut effects);
+                None
             }
             PendingHttpOp::DocumentPullPage(op) => {
-                self.finish_document_pull_page(host, &op, response, &mut effects);
+                Some(self.finish_document_pull_page(host, &op, response))
             }
             PendingHttpOp::PurgeProofFetch(op) => {
-                self.finish_purge_proof_fetch(host, &op, response);
+                Some(self.finish_purge_proof_fetch(host, &op, response))
             }
             PendingHttpOp::ContainerProjectionsQuery(op) => {
-                self.finish_container_projections_query(host, &op, response);
+                Some(self.finish_container_projections_query(host, &op, response))
             }
             PendingHttpOp::DocumentAttachmentsList(op) => {
-                self.finish_document_attachments_list(host, &op, response);
+                Some(self.finish_document_attachments_list(host, &op, response))
             }
-            PendingHttpOp::Logout { .. } => {}
-        }
+            PendingHttpOp::Logout { .. } => None,
+        };
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
             self.pump_effects(host, &mut effects);
         }
-        self.status_json(&effects)
+        self.status_json_with_workflow(&effects, workflow_result.as_ref())
     }
 
     fn compute_next_wakeup_ms(&self, now_ms: u64) -> Option<u64> {

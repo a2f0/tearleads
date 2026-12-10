@@ -151,7 +151,7 @@ export interface EngineDomainMethods {
   readDocument(localId: string): EngineWasmReadDocumentResult;
   deleteDocument(
     localId: string,
-    options?: { readonly purgeBlobs?: boolean },
+    options?: { readonly force?: boolean; readonly purgeBlobs?: boolean },
   ): EngineDeleteDocumentResult;
   setDocumentContainerLinks(
     localId: string,
