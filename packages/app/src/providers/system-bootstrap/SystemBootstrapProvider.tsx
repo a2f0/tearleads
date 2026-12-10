@@ -43,7 +43,6 @@ const SystemBootstrapContext =
   createContext<SystemBootstrapContextValue | null>(null);
 
 function useSystemBootstrapInput(input: {
-  readonly awaitingUserEncryptionKeys: boolean;
   readonly bootstrapContacts: boolean | null;
   readonly enabled: boolean;
   readonly store: ContainerContentsStore;
@@ -86,8 +85,7 @@ function useSystemBootstrapInput(input: {
       appData.infra.dbStatus !== "ready" ||
       !appData.state.containerId ||
       !input.storeReady ||
-      (input.bootstrapContacts &&
-        (input.awaitingUserEncryptionKeys || !hasContactsSystemContainer)) ||
+      (input.bootstrapContacts && !hasContactsSystemContainer) ||
       input.systemContainers.length === 0 ||
       !canProvisionSystemContainers
     ) {
@@ -113,7 +111,6 @@ function useSystemBootstrapInput(input: {
     contactsContainer,
     hasContactsSystemContainer,
     hasIdentity,
-    input.awaitingUserEncryptionKeys,
     input.bootstrapContacts,
     input.enabled,
     input.store,
@@ -145,9 +142,7 @@ export function SystemBootstrapProvider({
     isAuthenticated: appData.auth.isAuthenticated,
     primaryLocalOrganization,
   });
-  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
-    awaitingUserEncryptionKeys,
     bootstrapContacts,
     enabled,
     store,
@@ -164,6 +159,7 @@ export function SystemBootstrapProvider({
     runBootstrap: runSystemBootstrap,
   });
 
+  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
   const online = appData.state.online && appData.infra.dbStatus === "ready";
 
   usePromoteLocalSystemContainers({
