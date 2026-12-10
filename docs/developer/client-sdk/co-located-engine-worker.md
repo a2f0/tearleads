@@ -6,13 +6,21 @@ synchronous OPFS `FileSystemSyncAccessHandle` dual-pack blob store inside one
 worker per database
 ([`engine-worker/README.md`](../../../packages/client-sdk/src/sqlite/engine-worker/README.md)).
 
-> **Status:** Shipped shells still default to `createSQLiteRuntime()` (web,
-> shipped Capacitor mobile releases, and Linux Docker / Windows Electrobun
-> builds) or native Rust storage (Electrobun builds with `libtearleads_native`,
-> and Capacitor builds that link the mobile native library).
-> `createBrowserRustEngineCoordinator` is currently an opt-in SDK runtime
-> exercised by browser E2E fixtures
-> ([`rustEngineWorkerFixture.ts`](../../../packages/app-web/e2e/fixtures/rustEngineWorkerFixture.ts)).
+> **Status:** Active user vaults in shipped shells still boot
+> `DatabaseProvider` (`createSQLiteRuntime()` on web, shipped Capacitor mobile
+> releases, and Linux Docker / Windows Electrobun builds, or native Rust
+> SQLite on native Electrobun/Capacitor builds) for the imperative `Tearleads`
+> SDK workflows. All three shells (`app-web`, `app-electrobun`, and
+> `app-capacitor`) supply `AppHostConfig.createEngineClient` to
+> [`EngineProvider`](../../../packages/app/src/providers/engine/EngineProvider.tsx)
+> (backed by `/engine-worker.js` on web and fallback desktop builds, or native
+> `libtearleads_native` ABI v4 on desktop and linked mobile builds), and
+> [`packages/app`](../../../packages/app/) exposes
+> [`useOptionalEngineSlice`](../../../packages/app/src/providers/engine/useEngineSlice.ts)
+> and [`useEngineSyncStatus`](../../../packages/app/src/providers/engine/useEngineSlice.ts),
+> but no production app workflow calls `EngineProvider.open()` yet (so the
+> engine stays idle until UI cutover). Browser OPFS worker behavior is exercised
+> by [`rustEngineWorkerFixture.ts`](../../../packages/app-web/e2e/fixtures/rustEngineWorkerFixture.ts).
 
 ![Multi-tab browser pages elect one leader via Web Locks and BroadcastChannel keyed by dbName; only the leader spawns /engine-worker.js, which co-locates tearleads_engine_wasm.wasm with synchronous sqlite3.wasm and TLB2 dual-pack OPFS blob storage alongside an async fetch and WebSocket sync effect runner.](../../diagrams/co-located-engine-worker.svg)
 
@@ -32,10 +40,15 @@ document writes, search, backup/restore, sync control) and receives push events.
 ## Static assets to serve
 
 Serve these three files side by side from the app origin (copied from
-`@tearleads/client-sdk/sqlite/*` and bundled by
-[`packages/app-web`](../../../packages/app-web/) in
+`@tearleads/client-sdk/sqlite/*`, precached in the service worker by
+[`buildServiceWorker.ts`](../../../packages/app-web/scripts/buildServiceWorker.ts),
+served with `Cache-Control: no-cache` by
+[`deployAppWeb.sh`](../../../packages/app-web/scripts/deployAppWeb.sh), and
+bundled by [`packages/app-web`](../../../packages/app-web/) in
 [`buildStaticAssets.ts`](../../../packages/app-web/scripts/buildStaticAssets.ts)
-and [`serverConfig.ts`](../../../packages/app-web/src/servers/serverConfig.ts)):
+and [`serverConfig.ts`](../../../packages/app-web/src/servers/serverConfig.ts),
+as well as [`packages/app-electrobun`](../../../packages/app-electrobun/) in
+[`packageElectrobunAssets.ts`](../../../packages/app-electrobun/scripts/packageElectrobunAssets.ts)):
 
 | Asset | Package export | Role |
 | --- | --- | --- |
@@ -88,3 +101,34 @@ coordinate tabs on the same origin:
   [`coLocatedRustSyncRunner.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts)
   executes `fetch`, `WebSocket`, and timer effects emitted by the Sans-I/O
   `WasmSyncRuntime` without blocking synchronous local SQLite UI commands.
+
+## Reactive ViewModel slices and `EngineClient`
+
+Both `tearleads-engine-wasm` and `tearleads-native` serve `listSliceRevisions`
+and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
+`explorer`, `document-session`, `document-history`, `calendar`, `sync-queues`,
+`org-manager`, `favorites`, `contacts`, `system-monitor`; see
+[`commands_slices.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_slices.rs)).
+
+- [`createEngineClient`](../../../packages/client-sdk/src/engine/engineClient.ts)
+  provides a host-agnostic `useSyncExternalStore`-compatible cache with an
+  explicit slice-fetch state machine
+  ([`engineClientMachine.ts`](../../../packages/client-sdk/src/engine/engineClientMachine.ts)),
+  canonical parameter deduplication, global LRU eviction, and targeted push
+  invalidations ([`coLocatedRustPushHub.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustPushHub.ts)).
+- Three transports feed the same `EngineClient` contract:
+  - [`createWorkerEngineTransport`](../../../packages/client-sdk/src/engine/workerEngineTransport.ts)
+    for `/engine-worker.js` via `createBrowserRustEngineCoordinator`.
+  - [`createDirectEngineTransport`](../../../packages/client-sdk/src/engine/directEngineTransport.ts)
+    for in-process `NativeEngineHost` or `EngineWasmHost` handles.
+  - [`createRemoteEngineTransport`](../../../packages/client-sdk/src/engine/remoteEngineTransport.ts)
+    for WebView-to-native JSON-RPC bridges in Electrobun
+    ([`electrobunNativeEngineClient.ts`](../../../packages/app-electrobun/src/renderer/electrobunNativeEngineClient.ts))
+    and Capacitor
+    ([`capacitorNativeEngineClient.ts`](../../../packages/app-capacitor/src/native/capacitorNativeEngineClient.ts)).
+- [`EngineProvider`](../../../packages/app/src/providers/engine/EngineProvider.tsx),
+  [`useEngineSliceSnapshot`](../../../packages/app/src/providers/sdk/useTearleadsSubscription.ts),
+  [`useOptionalEngineSlice`](../../../packages/app/src/providers/engine/useEngineSlice.ts),
+  and [`useEngineSyncStatus`](../../../packages/app/src/providers/engine/useEngineSlice.ts)
+  connect the active host client into `AppRuntimeProvider` and System Monitor
+  Environment.

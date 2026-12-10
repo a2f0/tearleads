@@ -48,20 +48,28 @@ and explicitly disable CEF bundling. These settings apply to both development
 and release builds in [`electrobun.config.ts`](electrobun.config.ts).
 
 The packaging step emits the renderer HTML and assets together with Bun,
-PDF.js worker/assets, Loro's WASM, the SQLite worker and WASM, and (when built
-with native storage) `packages/core/pkg/native/*`. Both packaged and
-development apps use `http://127.0.0.1:3002` so localStorage and IndexedDB
-retain the same origin after a restart.
+PDF.js worker/assets, Loro's WASM, the SQLite worker (`worker.js`,
+`sqlite3.wasm`), the co-located Rust engine worker fallback (`engine-worker.js`,
+`tearleads_engine_wasm.wasm`), and (when built with native storage)
+`packages/core/pkg/native/*`. Both packaged and development apps use
+`http://127.0.0.1:3002` so localStorage and IndexedDB retain the same origin
+after a restart.
 
-### Native Rust storage (greenfield cutover)
+### Native Rust storage and engine (greenfield cutover)
 
 Desktop builds with a compiled `@tearleads/core` native shared library
 (`packages/core/pkg/native/libtearleads_native.{dylib,so}` or
-`tearleads_native.dll`) run SQLite and encrypted disk blobs directly in the Bun
-main process over `@tearleads/core/native` (`SQLite3MultipleCiphers` ChaCha20
-under `Utils.paths.userData/native-sqlite` and atomic ciphertext files under
-`Utils.paths.userData/native-blobs`), authenticated by a per-launch token
-delivered exclusively through Electrobun's native `BrowserWindow` preload.
+`tearleads_native.dll`) run SQLite, encrypted disk blobs, and native Rust engine
+handles directly in the Bun main process over `@tearleads/core/native`
+(`SQLite3MultipleCiphers` ChaCha20 under `Utils.paths.userData/native-sqlite`,
+atomic ciphertext files under `Utils.paths.userData/native-blobs`, and native
+engine databases/blobs under `Utils.paths.userData/native-engine`),
+authenticated by a per-launch token delivered exclusively through Electrobun's
+native `BrowserWindow` preload. The renderer wires `AppHostConfig.createEngineClient`
+to [`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
+when native storage is active, or
+[`createFallbackWorkerEngineClient`](src/renderer/electrobunWorkerEngineClient.ts)
+(`/engine-worker.js`) when running in WASM fallback mode.
 
 This is an intentional greenfield cutover with no legacy OPFS migration. Local
 `dev`, macOS releases, and local non-Docker Linux builds require
@@ -120,8 +128,9 @@ the owner's
 interactive Terminal when macOS requires keychain authorization.
 
 The `postBuild` hook packages the final renderer, PDF.js worker/assets, Loro
-WASM, SQLite worker and WASM, and `pkg/native/*` before Electrobun signs or
-archives the app. For a release tier the
+WASM, SQLite worker (`worker.js`, `sqlite3.wasm`), Rust engine worker fallback
+(`engine-worker.js`, `tearleads_engine_wasm.wasm`), and `pkg/native/*` before
+Electrobun signs or archives the app. For a release tier the
 hook also stages source maps outside the app, under a Sentry dist naming the
 tier and the target Hutch built, and removes every map before signing; the
 build wrapper uploads them afterwards. Release icons come from
