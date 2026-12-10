@@ -93,4 +93,4 @@ Baseline `131ae7e9e` -> Latest `624004483` (7 checkpoints recorded).
 | `003-device-chain-reads` | checkpoint | `464f440a2` | #3841 | — | Claude Fable 5.2 (low) | Sign-in probes its device chain head | 7 improved, 1 regressed, 1 tradeoffs |
 | `004-client-read-models` | checkpoint | `f29be1079` | #3843 | — | Claude Fable 5.2 (low) | Client read models and keying reads in one statement | 6 improved, 4 regressed, 2 tradeoffs |
 | `005-device-chain-progress` | checkpoint | `e1a8a7395` | #3844 | — | Claude Fable 5.2 (low) | New installs read chain and keys together; chains stored | 4 improved, 6 regressed, 3 tradeoffs |
-| `006-memberships-revision` | checkpoint | `624004483` | — | — | Claude Fable 5.2 (low) | Unchanged reconnects skip the memberships read | 2 improved, 1 regressed, 1 tradeoffs |
+| `006-memberships-revision` | checkpoint | `624004483` | #3845 | — | Claude Fable 5.2 (low) | Unchanged reconnects skip the memberships read | 2 improved, 1 regressed, 1 tradeoffs |
