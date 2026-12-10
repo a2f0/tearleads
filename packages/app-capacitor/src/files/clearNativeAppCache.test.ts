@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { clearNativeAppCache } from "./clearNativeAppCache";
 
-test("clearNativeAppCache deletes files and finishes promptly when purchases reset hangs", async () => {
+test("clearNativeAppCache wipes native storage, deletes files, and finishes promptly when purchases reset hangs", async () => {
   const events: string[] = [];
   await clearNativeAppCache({
     deleteStagedFiles: async () => {
@@ -12,9 +12,12 @@ test("clearNativeAppCache deletes files and finishes promptly when purchases res
       return new Promise<void>(() => {});
     },
     resetTimeoutMs: 15,
+    wipeNativeStorage: async () => {
+      events.push("wiped-native");
+    },
   });
 
-  expect(events).toEqual(["deleted", "reset-started"]);
+  expect(events).toEqual(["wiped-native", "deleted", "reset-started"]);
 });
 
 test("clearNativeAppCache tolerates synchronous and asynchronous purchases reset failures", async () => {
@@ -37,4 +40,51 @@ test("clearNativeAppCache tolerates synchronous and asynchronous purchases reset
   });
 
   expect(deleted).toBe(2);
+});
+
+test("clearNativeAppCache still deletes staged files and resets purchases when native storage wipe rejects", async () => {
+  const events: string[] = [];
+  await expect(
+    clearNativeAppCache({
+      deleteStagedFiles: async () => {
+        events.push("deleted");
+      },
+      resetPurchases: async () => {
+        events.push("reset");
+      },
+      resetTimeoutMs: 50,
+      wipeNativeStorage: async () => {
+        events.push("wipe-failed");
+        throw new Error("disk locked");
+      },
+    }),
+  ).rejects.toThrow("disk locked");
+
+  expect(events).toEqual(["wipe-failed", "deleted", "reset"]);
+});
+
+test("clearNativeAppCache reports both failures via AggregateError when wipe and staged delete both reject", async () => {
+  const events: string[] = [];
+  let caught: unknown;
+  try {
+    await clearNativeAppCache({
+      deleteStagedFiles: async () => {
+        events.push("delete-failed");
+        throw new Error("staged fail");
+      },
+      resetPurchases: async () => {
+        events.push("reset");
+      },
+      resetTimeoutMs: 50,
+      wipeNativeStorage: async () => {
+        events.push("wipe-failed");
+        throw new Error("wipe fail");
+      },
+    });
+  } catch (error) {
+    caught = error;
+  }
+
+  expect(events).toEqual(["wipe-failed", "delete-failed", "reset"]);
+  expect(caught).toBeInstanceOf(AggregateError);
 });

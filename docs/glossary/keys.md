@@ -70,9 +70,12 @@ Related docs:
 
 The collection of wrapped [content-key material](#content-key) for one document
 or blob content key epoch. A bundle must match the [target hash](#target-hash)
-derived from verified access state before the API or app accepts it. A
-document bundle also declares its epoch's
-[content-key commitment](#content-key-commitment).
+derived from verified access state before the API or app accepts it. A document
+bundle also declares its epoch's
+[content-key commitment](#content-key-commitment), carries a writer-signed
+`SignedDocumentContentKeyBundle`, and for rotated epochs (`>= 2`) persists a
+[document DEK predecessor bridge](#document-dek-predecessor-bridge) and
+[document DEK keyring](#document-dek-keyring).
 
 Related docs:
 
@@ -103,6 +106,44 @@ Related docs:
 
 - [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md)
 - [security-guarantees.md](../security-guarantees/overview.md#short-answer)
+
+## Document DEK Keyring
+
+The document's complete predecessor [content-key](#content-key) ([DEK](#dek))
+history (`1 .. e - 1`) sealed under an HKDF-SHA-256 key derived from the current
+epoch's DEK — the snapshot read path for cold-device replay without rotation
+baselines. One decrypt yields every retained historical DEK; each entry is
+verified against its epoch's [content-key commitment](#content-key-commitment),
+and the sealed length is an exact function of the epoch number. Rewritten at
+every rotation by re-sealing the previous entries plus the retiring DEK and
+committed by `sealedKeyringHash` in the writer-signed
+[content-key bundle](#content-key-bundle). Distinct from the
+[Container KEK Keyring](#container-kek-keyring) and
+[Local Keyring](#local-keyring).
+
+Related docs:
+
+- [keying-design.md](../keying-design/content-keys.md#document-dek-predecessor-bridge-and-keyring)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rotate-seals-historical-deks-for-later-writes)
+
+## Document DEK Predecessor Bridge
+
+The write-once append-only rotation artifact a document [DEK](#dek) rotation
+(`epoch >= 2`) stores alongside the
+[document DEK keyring](#document-dek-keyring): the immediately preceding
+epoch's DEK (`e - 1`) encrypted under an HKDF-SHA-256 seal key derived from
+epoch `e`'s DEK, with both epochs and their
+[content-key commitments](#content-key-commitment) bound as AES-GCM additional
+data and committed by `predecessorBridgeHash` in the writer-signed
+[content-key bundle](#content-key-bundle). Never rewritten by later rotations,
+making the bridge log and retained container wraps served by
+`GET /documents/:documentId/dek-log` the recovery path for rebuilding a damaged
+document DEK keyring.
+
+Related docs:
+
+- [keying-design.md](../keying-design/content-keys.md#document-dek-predecessor-bridge-and-keyring)
+- [security-guarantees.md](../security-guarantees/access-and-content.md#content-confidentiality)
 
 ## Epoch
 
@@ -176,9 +217,10 @@ Related docs:
 
 A subtractive-access operation that stops using prior plaintext key material for
 future writes. For documents, rotate advances the content-key epoch to a
-[fresh DEK](#dek) and seals prior DEKs in a write-once predecessor bridge and
-`sealedKeyring` so authorized readers recover history in O(1) without a
-rotation baseline.
+[fresh DEK](#dek) and seals prior DEKs in a write-once
+[predecessor bridge](#document-dek-predecessor-bridge) and
+[sealed keyring](#document-dek-keyring) so authorized readers recover history
+in O(1) without a rotation baseline.
 
 Related docs:
 

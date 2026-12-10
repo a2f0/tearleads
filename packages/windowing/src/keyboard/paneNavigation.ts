@@ -16,6 +16,7 @@ import {
   KEYBOARD_COMPOSITE_ATTR,
   KEYBOARD_PANE_ATTR,
   KEYBOARD_PANE_RESIZER_ATTR,
+  shouldPreserveHorizontalArrowKey,
 } from "./paneTargets";
 
 export {
@@ -59,7 +60,7 @@ function focusCompositeHeaderControl(
   return false;
 }
 
-function handleAltHistoryNavigation(
+function handleHistoryNavigation(
   event: ReactKeyboardEvent<HTMLElement>,
   options: {
     canGoBack?: boolean | undefined;
@@ -67,18 +68,25 @@ function handleAltHistoryNavigation(
     onGoBack?: (() => void) | undefined;
     onGoForward?: (() => void) | undefined;
   },
-): void {
+): boolean {
+  if (event.repeat) {
+    return false;
+  }
   if (event.key === "ArrowLeft" && options.canGoBack && options.onGoBack) {
     consumeKeyEvent(event);
     options.onGoBack();
-  } else if (
+    return true;
+  }
+  if (
     event.key === "ArrowRight" &&
     options.canGoForward &&
     options.onGoForward
   ) {
     consumeKeyEvent(event);
     options.onGoForward();
+    return true;
   }
+  return false;
 }
 
 function handleAltShiftShortcut(
@@ -124,7 +132,7 @@ function handleAltShortcut(
     );
     return;
   }
-  handleAltHistoryNavigation(event, options);
+  handleHistoryNavigation(event, options);
 }
 
 function handleEscapeFromChrome(
@@ -195,8 +203,10 @@ function handleF6PaneCycle(
  *   handle (`Escape` returns to the pane).
  * - `F6` / `Shift+F6` cycles between visible panes from anywhere in the host,
  *   including inside forms and document editors.
- * - `Alt+ArrowLeft` / `Alt+ArrowRight` trigger Back / Forward navigation when
- *   not inside an editable field.
+ * - `ArrowLeft` / `ArrowRight` (and `Alt+ArrowLeft` / `Alt+ArrowRight`) trigger
+ *   Back / Forward navigation when not consumed by an editor or horizontal
+ *   widget (such as a grid, folder tree, tab list, toolbar, slider, or radio
+ *   group).
  */
 export function handlePaneNavigationKeyDown(
   event: ReactKeyboardEvent<HTMLElement>,
@@ -233,5 +243,13 @@ export function handlePaneNavigationKeyDown(
   }
   if (event.key === "Tab") {
     handleTabPaneSwitch(event, options.root);
+    return;
+  }
+  if (
+    !event.shiftKey &&
+    (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+    !shouldPreserveHorizontalArrowKey(event.target)
+  ) {
+    handleHistoryNavigation(event, options);
   }
 }

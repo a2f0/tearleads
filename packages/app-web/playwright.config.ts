@@ -67,13 +67,14 @@ export default defineConfig({
       stdout: "pipe",
       stderr: "pipe",
     },
-    // The demo host profile (see e2e/demoServer.ts), for the specs that need
-    // the page the demo shows before its panes start.
+    // The demo host profile (see e2e/demoServer.ts), backed by the local
+    // in-memory API so specs can exercise both dual-pane peers safely.
     {
       command:
         "sh ../../scripts/lib/withBuildInfoEnv.sh bun src/servers/e2eServer.ts",
       env: {
         APP_WEB_PORT: DEMO_APP_PORT,
+        BUN_PUBLIC_API_BASE_URL: SIGNED_IN_API_URL,
         BUN_PUBLIC_APP_VARIANT: "demo",
       },
       url: DEMO_APP_URL,

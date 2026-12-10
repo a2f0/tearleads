@@ -34,6 +34,33 @@ const EDITABLE_INPUT_TYPES = new Set([
   "week",
 ]);
 
+const HORIZONTAL_ARROW_INPUT_TYPES = new Set(["color", "radio", "range"]);
+
+const HORIZONTAL_ARROW_CONTROL_SELECTOR = [
+  "form",
+  `[${KEYBOARD_TAB_SCOPE_ATTR}='true']`,
+  "[aria-orientation='horizontal']",
+  "[role='combobox']",
+  "[role='grid']",
+  "[role='listbox']",
+  "[role='menubar']",
+  "[role='menuitem']",
+  "[role='menuitemcheckbox']",
+  "[role='menuitemradio']",
+  "[role='option']",
+  "[role='radio']",
+  "[role='radiogroup']",
+  "[role='separator']",
+  "[role='slider']",
+  "[role='spinbutton']",
+  "[role='tab']",
+  "[role='tablist']",
+  "[role='toolbar']",
+  "[role='tree']",
+  "[role='treegrid']",
+  ".routed-pane-sheet",
+].join(", ");
+
 /**
  * True when keyboard events belong to text entry or a native select control, so
  * navigation shortcuts (like Alt+ArrowLeft) must not interfere with editing.
@@ -53,6 +80,37 @@ export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
     return EDITABLE_INPUT_TYPES.has(target.type.toLowerCase());
   }
   return target.closest("[contenteditable='true'], [role='textbox']") !== null;
+}
+
+/**
+ * True when unmodified `ArrowLeft` / `ArrowRight` belong to the focused
+ * control (text entry, sliders, radio groups, tabs, toolbars, menus, grids,
+ * trees, resize separators, media elements, or the bottom launcher sheet), so
+ * plain arrow history navigation must leave the key alone.
+ */
+export function shouldPreserveHorizontalArrowKey(
+  target: EventTarget | null,
+): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (isEditableKeyboardTarget(target)) {
+    return true;
+  }
+  if (
+    target instanceof HTMLInputElement &&
+    HORIZONTAL_ARROW_INPUT_TYPES.has(target.type.toLowerCase())
+  ) {
+    return true;
+  }
+  if (
+    target instanceof HTMLAudioElement ||
+    target instanceof HTMLVideoElement ||
+    target instanceof HTMLHRElement
+  ) {
+    return true;
+  }
+  return target.closest(HORIZONTAL_ARROW_CONTROL_SELECTOR) !== null;
 }
 
 export function isModalOrMenuTarget(target: EventTarget | null): boolean {

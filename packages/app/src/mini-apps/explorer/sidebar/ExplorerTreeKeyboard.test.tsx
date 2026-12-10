@@ -92,8 +92,11 @@ test("ExplorerSidebarVirtualTree skips section headings, supports ArrowLeft/Arro
   fireEvent.keyDown(projects, { key: "ArrowDown" });
   expect(document.activeElement).toBe(partner);
 
-  // Enter selects Partner Docs; Shift+F10 opens its context menu.
+  // ArrowLeft and ArrowRight on a leaf folder are consumed so neither falls
+  // through to host-level Back/Forward navigation.
   fireEvent.keyDown(partner, { key: "Enter" });
+  expect(fireEvent.keyDown(partner, { key: "ArrowRight" })).toBe(false);
+  expect(fireEvent.keyDown(partner, { key: "ArrowLeft" })).toBe(false);
   fireEvent.keyDown(partner, { key: "F10", shiftKey: true });
   expect(selected).toEqual(["shared"]);
   expect(contextIds).toEqual(["shared"]);
@@ -136,6 +139,10 @@ test("ExplorerSidebarVirtualTree expands a collapsed folder on ArrowRight", () =
 
   const personal = view.getByRole("button", { name: "Personal" });
   personal.focus();
+  // ArrowLeft on a collapsed root folder is consumed so it does not trigger
+  // host-level Back navigation.
+  expect(fireEvent.keyDown(personal, { key: "ArrowLeft" })).toBe(false);
+  expect(toggled).toEqual([]);
   fireEvent.keyDown(personal, { key: "ArrowRight" });
   expect(toggled).toEqual(["root"]);
 });

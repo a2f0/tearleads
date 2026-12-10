@@ -33,6 +33,7 @@ CAPACITOR_WEB_DIR=$web_dir CAPACITOR_BUILD_CONFIGURATION=Release-Staging \
   NATIVE_RELEASE_TIER=staging bunx cap sync ios
 swift test --package-path ios/App/RevenueCatPurchaseState
 swift test --package-path ios/App/PasswordKeychainState
+swift test --package-path ios/App/TearleadsEngineState
 xcodebuild \
   -quiet \
   -project ios/App/App.xcodeproj \

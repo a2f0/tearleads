@@ -25,6 +25,8 @@
     "build": "bash ./scripts/buildWasm.sh && bash ./scripts/buildEngineWasm.sh && bash ./scripts/buildNative.sh",
     "build:cli-rust": "cargo build --locked --profile release-native -p tearleads-cli",
     "build:engine-wasm": "bash ./scripts/buildEngineWasm.sh",
+    "build:mobile:android": "bash ./scripts/buildMobileNative.sh android",
+    "build:mobile:ios": "bash ./scripts/buildMobileNative.sh ios",
     "build:native": "bash ./scripts/buildNative.sh",
     "build:wasm": "bash ./scripts/buildWasm.sh",
     "check": "tsc -p tsconfig.json --noEmit",

@@ -113,9 +113,10 @@ test("resolveKeyboardShortcutSections filters by mode and prepends the active ap
   ]);
   expect(windowed[0]?.badge).toBe("Current app");
   expect(windowed[1]?.shortcuts.map((entry) => entry.id)).toContain("pane-tab");
-  expect(windowed[1]?.shortcuts.map((entry) => entry.id)).toContain(
-    "pane-back-windowed",
-  );
+  expect(
+    windowed[1]?.shortcuts.find((entry) => entry.id === "pane-back-windowed")
+      ?.chords,
+  ).toEqual([["ArrowLeft"], ["Alt", "ArrowLeft"]]);
   expect(windowed[1]?.shortcuts.map((entry) => entry.id)).not.toContain(
     "pane-history-routed",
   );
@@ -139,9 +140,15 @@ test("resolveKeyboardShortcutSections filters by mode and prepends the active ap
     "routed-only-section",
   ]);
   expect(routed[0]?.shortcuts.map((entry) => entry.id)).toContain("pane-tab");
-  expect(routed[0]?.shortcuts.map((entry) => entry.id)).toContain(
-    "pane-history-routed",
-  );
+  expect(
+    routed[0]?.shortcuts.find((entry) => entry.id === "pane-history-routed")
+      ?.chords,
+  ).toEqual([
+    ["ArrowLeft"],
+    ["ArrowRight"],
+    ["Alt", "ArrowLeft"],
+    ["Alt", "ArrowRight"],
+  ]);
   expect(routed[1]?.shortcuts.map((entry) => entry.id)).toContain(
     "chrome-routed-launcher",
   );

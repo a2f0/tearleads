@@ -38,6 +38,19 @@ class LocalStorageLocalKeyringManifestStore
     this.storage = options?.storage ?? getDefaultLocalKeyringManifestStorage();
   }
 
+  async createManifestIfAbsent(manifest: LocalKeyringManifest): Promise<{
+    readonly created: boolean;
+    readonly manifest: LocalKeyringManifest;
+  }> {
+    const key = this.storageKey(manifest.scope);
+    const existing = this.storage.getItem(key);
+    if (existing) {
+      return { created: false, manifest: parseLocalKeyringManifest(existing) };
+    }
+    this.storage.setItem(key, serializeLocalKeyringManifest(manifest));
+    return { created: true, manifest };
+  }
+
   async deleteManifest(scope: LocalKeyringScope): Promise<void> {
     this.storage.removeItem(this.storageKey(scope));
   }

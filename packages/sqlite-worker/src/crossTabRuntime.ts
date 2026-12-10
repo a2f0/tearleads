@@ -113,23 +113,17 @@ class CrossTabCoordinator {
    * per-URL module singleton, that pins EVERY database, not just the one that
    * wedged.
    *
-   * So on abrupt teardown, after unregistering the client, stop the owner —
-   * `stop()` terminates the worker, releases the owner lock, and (via the release
-   * callback) nulls `this.owner` + resets the gate, so the next `createWorker()`
-   * re-contends and constructs a fresh owner. Gated to stay multi-tab-safe: only
-   * when this tab has no other open local client AND the owner serves no other
-   * (remote) client, so it can never strand a sibling tab still routing here.
-   *
-   * The remote-client half of the gate reads the owner's `activeClientIds`, which
-   * is coarse: a wedged local client that was force-torn-down without a close
-   * response leaves a *stale* id there (only a close-response or the liveness sweep
-   * removes it). So if TWO local clients on one coordinator were wedged and torn
-   * down in the same tick, the second would see the first's stale id and decline to
-   * stop — leaving the wedge unhealed. That cannot happen here: the app drives a
-   * single runtime at a time (`useManagedSQLiteRuntime` holds one runtimeRef and
-   * defers each spawn on the prior release), so a coordinator never has two live
-   * local clients. The gate therefore errs, at worst, toward NOT stopping — which
-   * only ever risks a missed heal, never wrongly stranding a real remote tab.
+   * So on abrupt teardown, after unregistering the client, either stop the owner
+   * (when no other local or remote client remains) or detach just this client
+   * from the owner. `stop()` terminates the worker, releases the owner lock, and
+   * (via the release callback) nulls `this.owner` + resets the gate, so the next
+   * `createWorker()` re-contends and constructs a fresh owner. Detaching early
+   * when another client keeps the owner alive closes this client's worker port
+   * and clears its `activeClientIds` entry immediately — critical when one tab
+   * hosts multiple local runtimes (e.g. demo dual-pane mode tearing both panes
+   * down on `pagehide`), where leaving the first pane's id in `activeClientIds`
+   * would make the second pane mistake it for a live remote tab and skip
+   * `owner.stop()`.
    */
   private forceStopOwnerFor(clientId: string): void {
     // A lost client's database died with an earlier owner; the current owner
@@ -137,14 +131,27 @@ class CrossTabCoordinator {
     const lost =
       this.localClientsById.get(clientId)?.connection.status === "lost";
     this.unregisterLocalClient(clientId);
-    if (lost || this.hasOpenLocalClients()) {
+    if (lost) {
       return;
     }
 
     const owner = this.owner;
-    if (owner && !owner.hasActiveClientsExcept(clientId)) {
-      owner.stop();
+    if (!owner) {
+      // Tell a remote owner tab to drop this unloading client's port right
+      // away instead of waiting for the 1s Web Lock liveness sweep.
+      this.channel.postMessage({ type: "disconnect", clientId });
+      return;
     }
+
+    if (
+      !this.hasOpenLocalClients() &&
+      !owner.hasActiveClientsExcept(clientId)
+    ) {
+      owner.stop();
+      return;
+    }
+
+    owner.disconnectClient(clientId);
   }
 
   private route(clientId: string, request: unknown): void {

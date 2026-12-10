@@ -46,7 +46,6 @@
     "sentry:cli": "sentry-cli"
   },
   "dependencies": {
-    "@capacitor-community/sqlite": "8.1.1",
     "@capacitor/app": "8.1.2",
     "@capacitor/camera": "8.2.6",
     "@capacitor/core": "8.6.0",
@@ -57,7 +56,6 @@
     "@capacitor/share": "8.0.3",
     "@capacitor/status-bar": "8.0.4",
     "@capawesome/capacitor-file-picker": "8.1.1",
-    "@capgo/capacitor-native-biometric": "8.9.1",
     "@revenuecat/purchases-capacitor": "13.7.4",
     "@tearleads/client-sdk": "workspace:*",
     "@tearleads/diagnostics": "workspace:*",

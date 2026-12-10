@@ -115,22 +115,39 @@ class LocalKeyringService implements LocalKeyring {
     scope: NormalizedLocalKeyringScope,
   ): Promise<LocalKeyringSession> {
     const rootKey = randomBytes(LOCAL_ROOT_KEY_BYTES);
-    const handle = await this.options.keystore.getOrCreateWrappingKey(scope);
-    const now = this.options.now().toISOString();
-    const manifest: LocalKeyringManifest = {
-      createdAt: now,
-      format: LOCAL_KEYRING_MANIFEST_FORMAT,
-      rootKeyEnvelope: await this.options.keystore.wrapSecret({
-        context: localSecretContext(scope, "account-root"),
-        handle,
-        plaintext: rootKey,
-      }),
-      scope,
-      updatedAt: now,
-      version: 1,
-    };
-    await this.options.manifestStore.saveManifest(manifest);
-    return createLocalKeyringSession({ manifest, rootKey });
+    let createdManifest: LocalKeyringManifest;
+    try {
+      const handle = await this.options.keystore.getOrCreateWrappingKey(scope);
+      const now = this.options.now().toISOString();
+      const manifest: LocalKeyringManifest = {
+        createdAt: now,
+        format: LOCAL_KEYRING_MANIFEST_FORMAT,
+        rootKeyEnvelope: await this.options.keystore.wrapSecret({
+          context: localSecretContext(scope, "account-root"),
+          handle,
+          plaintext: rootKey,
+        }),
+        scope,
+        updatedAt: now,
+        version: 1,
+      };
+      if (this.options.manifestStore.createManifestIfAbsent) {
+        const result =
+          await this.options.manifestStore.createManifestIfAbsent(manifest);
+        if (!result.created) {
+          rootKey.fill(0);
+          return await this.openSession(result.manifest);
+        }
+        createdManifest = result.manifest;
+      } else {
+        await this.options.manifestStore.saveManifest(manifest);
+        createdManifest = manifest;
+      }
+    } catch (error) {
+      rootKey.fill(0);
+      throw error;
+    }
+    return createLocalKeyringSession({ manifest: createdManifest, rootKey });
   }
 
   private async openSession(

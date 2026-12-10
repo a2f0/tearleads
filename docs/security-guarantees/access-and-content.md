@@ -216,8 +216,11 @@ keyring hash); clients verify signer write/admin authority and opening KEK-epoch
 bindings before checking unwrapped DEKs against `contentKeyCommitment`, blocking
 server-planted DEKs. Blobs rely on the signed `WriteHeader` `ciphertextHash` and
 AEAD decryption, keeping forged wraps an availability fault. Rotated epochs
-(`>= 2`) persist a write-once `predecessorBridge` and fixed-width
-`sealedKeyring` for O(1) cold-device history without rotation baselines; on a
+(`>= 2`) persist a write-once
+[predecessor bridge](../glossary/keys.md#document-dek-predecessor-bridge)
+(`predecessorBridge`) and fixed-width
+[sealed keyring](../glossary/keys.md#document-dek-keyring) (`sealedKeyring`)
+for O(1) cold-device history without rotation baselines; on a
 poisoned keyring or bridge, retained wraps and
 `GET /documents/{documentId}/dek-log` (`WrapBackstop`,
 [`DocumentKeyringReachability.tla`](../../formal/tla/document-sync/DocumentKeyringReachability.tla))
