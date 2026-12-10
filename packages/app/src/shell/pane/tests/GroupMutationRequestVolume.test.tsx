@@ -99,12 +99,15 @@ test("group creation and adding a peer have separate request budgets", async () 
         );
       },
       budget: {
-        // Adding a peer also checks the founder's and peer's current user
-        // device chain heads to target their active user key epochs (#3580).
-        total: group === "first" ? 21 : 5,
+        // Adding a peer checks the peer's current user device chain head
+        // once to target its active user key epoch (#3580), on a first add
+        // too, though it enrolls the peer in Members and in the group.
+        // Measured 15 and 4 in ten runs; the first add keeps the headroom
+        // its other routes name.
+        total: group === "first" ? 18 : 4,
         byRequest: {
           "GET /principals/history": 0,
-          "GET /auth/device-states/:userId": group === "first" ? 4 : 2,
+          "GET /auth/device-states/:userId": 1,
           "POST /containers/writer-projections/query":
             group === "first" ? 2 : 1,
           // The commit's response carries the delta, on a first add too.
@@ -145,8 +148,8 @@ test("group creation and adding a peer have separate request budgets", async () 
     if (group === "first") expect(body).toHaveProperty("memberPolicy");
     else expect(body).not.toHaveProperty("memberPolicy");
     // The first pair adds private metadata-root authority reads. Each pair's
-    // ceiling is the sum of its phases' (measured 20/6, plus the first add's
-    // one call of headroom), so it limits nothing the phase budgets do not:
+    // ceiling is the sum of its phases' (measured 19/7, plus the phases'
+    // headroom), so it limits nothing the phase budgets do not:
     // it only catches a request sent outside the two measured windows, after
     // the create's closes and before the add's opens.
     const combined = listProxiedApiRequests().slice(pairStart);
@@ -154,7 +157,7 @@ test("group creation and adding a peer have separate request budgets", async () 
       `create and add peer to ${group} group`,
       pairStart,
     );
-    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 26 : 9);
+    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 23 : 8);
     expect(
       combined.filter(
         (request) =>

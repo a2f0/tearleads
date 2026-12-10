@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loosePlainObject, nonEmptyStringSchema } from "../../schema";
+import { UserDeviceStateHeadSchema } from "../../userDeviceStateSchemas";
 
 export const VERIFY_ERROR_CODES = {
   /**
@@ -42,6 +43,12 @@ export const VerifySuccessResponseSchema = loosePlainObject({
    * later sign-in from this device stands in for a code until it expires.
    */
   twoFactorDeviceToken: nonEmptyStringSchema.optional(),
+  /**
+   * The head of the user's device chain when the sign-in read the user,
+   * absent for a user with no chain. An install whose stored checkpoint is
+   * this head confirms its enrollment without reading the chain.
+   */
+  userDeviceHead: UserDeviceStateHeadSchema.optional(),
   userId: nonEmptyStringSchema,
   /** Single-use upgrade ticket for this session's first websocket connect. */
   wsTicket: nonEmptyStringSchema,
@@ -55,6 +62,7 @@ export const VerifyFailureResponseSchema = loosePlainObject({
   organizationId: z.never().optional(),
   rootContainerId: z.never().optional(),
   token: z.never().optional(),
+  userDeviceHead: z.never().optional(),
   userId: z.never().optional(),
   wsTicket: z.never().optional(),
 });

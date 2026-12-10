@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="476" viewBox="0 0 720 476" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Enrolling an install in its user’s device chain</title>
-  <desc>Four paths where an install meets its user’s device chain: registration commits genesis atomically (or a root sign-in writes genesis if absent); an enrolled sign-in verifies the chain against its checkpoint and unwraps key epochs; public-key pairing or explicit cold recovery enrolls a new device; and a removed install erases its keys and keeps a removed marker until explicit cold recovery or re-pairing replaces it via allowRecoveryReplacement (pending at >= chainVersion, enrolled at > chainVersion).</desc>
+  <desc>Four paths where an install meets its user’s device chain: registration commits genesis atomically (or a root sign-in writes genesis if absent); an enrolled sign-in keeps what it holds while the head is its checkpoint, and verifies a chain that moved past it and unwraps its key epochs; public-key pairing or explicit cold recovery enrolls a new device; and a removed install erases its keys and keeps a removed marker until explicit cold recovery or re-pairing replaces it via allowRecoveryReplacement (pending at >= chainVersion, enrolled at > chainVersion).</desc>
   <defs>
     <marker id="device-enrollment-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
@@ -44,9 +44,9 @@
   <rect x="192" y="102" width="160" height="104" rx="4" class="box"/>
   <text x="202" y="126" class="name">Enrolled sign-in</text>
   <text x="202" y="146" class="meta">Chain names install:</text>
-  <text x="202" y="163" class="meta">verify chain against</text>
-  <text x="202" y="180" class="meta">checkpoint, unwrap</text>
-  <text x="202" y="197" class="meta">key epochs</text>
+  <text x="202" y="163" class="meta">head at checkpoint is</text>
+  <text x="202" y="180" class="meta">kept; a moved chain is</text>
+  <text x="202" y="197" class="meta">verified and unwrapped</text>
 
   <rect x="368" y="102" width="160" height="104" rx="4" class="box"/>
   <text x="378" y="126" class="name">Pair or recover</text>

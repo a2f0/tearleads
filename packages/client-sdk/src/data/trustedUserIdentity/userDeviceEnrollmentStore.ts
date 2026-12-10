@@ -34,7 +34,10 @@ interface HeldDeviceKeys {
  *   the server. `checkpoint` is the chain this install had verified when it
  *   made them, or null when the user had no chain.
  * - `enrolled`: the chain names the device. `checkpoint` is the last state of
- *   the chain this install verified.
+ *   the chain this install verified, and `keyEpochSecrets` are the key epochs
+ *   unwrapped at that state. Every writer moves the three together, so an
+ *   install that is served the same head again holds all the head would give
+ *   it.
  * - `removed`: the chain named the device and no longer does. Nothing is held
  *   but the device id, which keeps the install from enrolling again.
  */

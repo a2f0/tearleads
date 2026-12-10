@@ -16082,6 +16082,9 @@
           "token": {
             "not": {}
           },
+          "userDeviceHead": {
+            "not": {}
+          },
           "userId": {
             "not": {}
           },
@@ -16174,6 +16177,35 @@
             "type": "string",
             "minLength": 1,
             "description": "Issued when the sign-in asked to remember this device; send it with later sign-ins."
+          },
+          "userDeviceHead": {
+            "type": "object",
+            "properties": {
+              "stateHash": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "Hash of the head state."
+              },
+              "userId": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "version": {
+                "maximum": 8192,
+                "minimum": 1,
+                "type": "integer",
+                "description": "Version of the head state."
+              }
+            },
+            "required": [
+              "stateHash",
+              "userId",
+              "version"
+            ],
+            "additionalProperties": {},
+            "description": "The newest state of a user's device chain."
           },
           "userId": {
             "type": "string",

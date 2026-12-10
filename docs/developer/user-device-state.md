@@ -420,7 +420,7 @@ may manually destroy the local identity.
 
 ## Enrollment
 
-![Device onboarding and sign-in enrollment paths plus stored enrollment transitions: registration commits genesis atomically, enrolled sign-in verifies the chain and unwraps key epochs, pairing or cold recovery adds a new device, and removed installs erase keys until explicit recovery or re-pairing replaces the marker via allowRecoveryReplacement.](../diagrams/device-enrollment.svg)
+![Device onboarding and sign-in enrollment paths plus stored enrollment transitions: registration commits genesis atomically, enrolled sign-in keeps what it holds while the head is its checkpoint and verifies and unwraps a chain that moved, pairing or cold recovery adds a new device, and removed installs erase keys until explicit recovery or re-pairing replaces the marker via allowRecoveryReplacement.](../diagrams/device-enrollment.svg)
 
 After a sign-in that is not a renewal, the SDK runs the enrollment check
 ([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
@@ -428,9 +428,9 @@ After a sign-in that is not a renewal, the SDK runs the enrollment check
 - A user with no chain (legacy/pre-chain root sign-in fallback, since normal
   registration commits genesis atomically): the install generates device keys
   and a first key epoch, and commits a root-signed genesis.
-- A chain that already names this install: it verifies the chain against its
-  checkpoint, checks the head's envelopes and keyring, and unwraps every key
-  epoch with its device key.
+- A chain that already names this install: a head still at its checkpoint,
+  as `POST /auth/verify` reports it, confirms the enrollment; a moved chain is
+  verified against the checkpoint and held keys and its key epochs unwrapped.
 - A chain that does not name this install: if root keys are loaded (such as an
   unpaired root sign-in), it unwraps epochs through the recovery key and signs a
   state adding the install; everyday additional installs instead pair seedlessly
@@ -447,15 +447,16 @@ therefore never leaves the chain naming keys nobody holds: the next sign-in
 finds the pending keys and either confirms them against the chain or sends the
 same keys again.
 
-A sign-in waits for enrollment, which costs an enrolled install two reads and
-is cut off after 15 seconds. Enrollment never decides the sign-in, though. It
-is skipped without a local database or a stable trust domain, an unreachable
-server or a transient local database lock only defers it to the next sign-in,
-and a commit lost to another install enrolling at the same moment is read again
+A sign-in waits for enrollment, which costs an enrolled install no request
+while its chain is unchanged (a retry, which has no sign-in response, reads
+one empty page after its checkpoint), since each `enrolled` row is written
+with the key epochs unwrapped at its checkpoint, and is cut off after 15
+seconds. Enrollment never decides the sign-in: it is skipped without a local
+database or a stable trust domain, an unreachable server or a transient local
+database lock defers it to the next sign-in, and a lost commit is read again
 and retried. The chain read is bounded: each page must continue where the last
 stopped. A chain that fails verification, or is older than the install's
-checkpoint, is recorded as a security incident, logged as an error, and stores
-nothing.
+checkpoint, is recorded as a security incident and stores nothing.
 
 The stored enrollment is one closed state with a single transition rule,
 [`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts),

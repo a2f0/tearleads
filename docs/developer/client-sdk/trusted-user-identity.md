@@ -30,6 +30,17 @@ Recipient admission, container projection verification, container sharing and
 rotation wraps, and principal policy verification all consult peers' verified
 device chains.
 
+A caller that wraps to a user's current key epoch resolves the chain with
+`refresh`, which asks the server for links past the held head. Inside one
+operation
+([`scopeDeviceChainOperation`](../../../packages/client-sdk/src/data/trustedUserIdentity/deviceChainOperation.ts))
+a read of the server answers every later `refresh` of that chain, so adding a
+member, which enrolls the target in Members and in the group, checks the
+target's head once. A retry is a new operation and reads again. The API refuses
+an envelope wrapped to anything but the recipient's current head, so the read
+spares a refused commit; it does not decide whether a stale wrap is accepted.
+Rotation and revocation paths, which read to detect staleness, are not scoped.
+
 ## Pinning
 
 The first valid bundle for `(identityTrustDomain, userId)` is inserted into

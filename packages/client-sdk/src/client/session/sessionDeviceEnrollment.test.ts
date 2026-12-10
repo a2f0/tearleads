@@ -13,6 +13,11 @@ const signedIn = {
   organizationId: "org-1",
   rootContainerId: "server-root",
   token: "token",
+  userDeviceHead: {
+    stateHash: "a".repeat(64),
+    userId: "user-1",
+    version: 3,
+  },
   userId: "user-1",
   wsTicket: "ws-ticket",
 } as const;
@@ -38,6 +43,8 @@ test("a sign-in enrolls the device with the root keys it signed in with", async 
     userId: "user-1",
     rootSigningKeyPair: identity.signingKeyPair,
     rootRecoveryKeyPair: identity.encapsulationKeyPair,
+    // The head the sign-in's response reported reaches enrollment.
+    signInHead: signedIn.userDeviceHead,
   });
   // The check holds for the session the sign-in produced.
   expect(calls[0]?.isCurrent()).toBe(true);

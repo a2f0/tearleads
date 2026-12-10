@@ -3,6 +3,7 @@ export {
   createApiUserDeviceChainSource,
   createApiUserIdentitySource,
 } from "./apiAdapter";
+export { scopeDeviceChainOperation } from "./deviceChainOperation";
 export {
   createUserDeviceChainResolver,
   resolveCurrentUserEncryptionTarget,

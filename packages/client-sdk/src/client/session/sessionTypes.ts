@@ -4,6 +4,7 @@ import type {
   SigningKeyPair,
   UserDeviceChainProgress,
   UserDeviceDescriptor,
+  UserDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import type { DocumentProjectorRegistryInput } from "../../data/documents/documentKinds";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
@@ -29,6 +30,8 @@ export type DeviceEnroller = (input: {
   readonly rootSigningKeyPair?: SigningKeyPair | null | undefined;
   readonly rootRecoveryKeyPair?: EncapsulationKeyPair | null | undefined;
   readonly isCurrent: () => boolean;
+  /** The chain head the sign-in's response reported, when it reported one. */
+  readonly signInHead?: UserDeviceStateCheckpoint | undefined;
 }) => Promise<void>;
 
 export type DeviceSignInKeyResolution =

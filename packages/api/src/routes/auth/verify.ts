@@ -99,6 +99,9 @@ export function createVerifyRoute(
           ...(result.twoFactorDeviceToken === null
             ? {}
             : { twoFactorDeviceToken: result.twoFactorDeviceToken }),
+          ...(result.userDeviceHead === null
+            ? {}
+            : { userDeviceHead: result.userDeviceHead }),
           userId: result.userId,
           wsTicket,
         });
