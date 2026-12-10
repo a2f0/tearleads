@@ -122,11 +122,12 @@ connected client learns of it on its next connect, whose acknowledgement then
 names a revision the client does not hold.
 
 An absent field means "read": a declaration without a revision, an older
-gateway, a failed or slow read (bounded by the authorization deadline), and a
-value outside the 128-character bound all leave the acknowledgement without
-one, and a client that receives none reads the list as it did before the
-field existed. A malformed value never fails the frame, so it cannot cost a
-client its acknowledgement.
+gateway, a failed read, a read slower than two seconds (it runs before
+authorization, whose ten-second deadline starts after it, and a client waits
+fifteen for its acknowledgement), and a value outside the 128-character bound
+all leave the acknowledgement without one, and a client that receives none
+reads the list as it did before the field existed. A malformed value never
+fails the frame, so it cannot cost a client its acknowledgement.
 
 ## Organization read-model hints
 

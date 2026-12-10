@@ -38,6 +38,12 @@ type SubscribeReconnect = typeof addSubscriberReconnectListener;
 const CONTAINER_AUTHORIZATION_TIMEOUT_MS = 10_000;
 const ORGANIZATION_AUTHORIZATION_TIMEOUT_MS = 10_000;
 const SESSION_READ_TIMEOUT_MS = 10_000;
+/**
+ * The membership revision read runs before authorization and only spares the
+ * client a request. Capped well under the authorization deadline, so the two
+ * together stay inside the 15 s a client waits for its acknowledgement.
+ */
+const MEMBERSHIPS_REVISION_TIMEOUT_MS = 2_000;
 
 interface RealtimeGatewayDeps {
   readonly authorizeContainerAccess?: AuthorizeContainerAccess;
@@ -203,7 +209,10 @@ function createInterestAuthorizers(
     createDeclaredMembershipsRevisionReader(
       deps.readOrganizationMembershipsRevision ??
         readOrganizationMembershipsRevisionWithService,
-      containerAuthorizationTimeoutMs,
+      Math.min(
+        containerAuthorizationTimeoutMs,
+        MEMBERSHIPS_REVISION_TIMEOUT_MS,
+      ),
     ),
   );
   return { containerInterest, organizationInterest };
