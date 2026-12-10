@@ -132,11 +132,14 @@ private fun unlinkEngineFileIfPresent(path: String) {
 internal class TearleadsNativeEngineManager(
     private val engineDir: File,
     private val backend: TearleadsEngineBackend,
+    private val hasSiblingOpenPersistent: (() -> Boolean)? = null,
     private val onWipeSiblingStorage: (() -> Unit)? = null,
 ) {
     private val connections = LinkedHashMap<String, ActiveEngineConnection>()
     private val lastPersistentTargetByConnection = HashMap<String, PersistentEngineTarget>()
     private val secureRandom = SecureRandom()
+
+    fun hasOpenPersistentConnection(): Boolean = connections.values.any { it.target != null }
 
     fun closeAll() {
         for (connectionId in connections.keys.toList()) {
@@ -379,9 +382,9 @@ internal class TearleadsNativeEngineManager(
     }
 
     private fun handleWipeStorage(): String {
-        if (connections.values.any { it.target != null }) {
+        if (hasOpenPersistentConnection() || hasSiblingOpenPersistent?.invoke() == true) {
             return encodeEngineJsonError(
-                "Cannot wipe storage while any connection holds an open persistent engine.",
+                "Cannot wipe storage while any connection holds an open persistent database or engine.",
             )
         }
         wipeAllStorage()

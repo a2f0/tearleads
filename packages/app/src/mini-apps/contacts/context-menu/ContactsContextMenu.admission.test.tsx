@@ -1,19 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createDocumentsWorkflowRuntime,
-  createDomainScope,
-  createMemoryBlobStore,
   deriveStableDocumentId,
   openDocumentStore,
   defaultDocumentsPersistence as persistence,
 } from "@tearleads/client-sdk";
-import { createExecSql } from "@tearleads/client-sdk/sqlite";
-import { openNativePersistentDatabase } from "@tearleads/core/native";
-import { createMockApiClient } from "@tearleads/test-utils";
+import {
+  createExecSql,
+  type SqlArrayRow,
+  type SqlRow,
+} from "@tearleads/client-sdk/sqlite";
+import { execDatabaseStatement } from "@tearleads/sqlite-worker/load-sqlite3";
+import {
+  createMockApiClient,
+  initTestSqliteDatabase,
+} from "@tearleads/test-utils";
 import {
   act,
   cleanup,
@@ -22,6 +24,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
+import { createSqlRuntimeBase } from "../../../../test/helpers/createSqlRuntime";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import {
   type ContactsRuntime,
@@ -40,59 +43,33 @@ afterEach(cleanup);
 
 const CONTACTS = "builtin-contacts-container";
 const TRASH = "builtin-trash-container";
-const DATABASE_KEY = new Uint8Array(32).fill(0x5a);
+const DATABASE_KEY = "contacts-menu-removal-admission-test";
 
 async function createRemovalFixture() {
-  const tempDir = mkdtempSync(join(tmpdir(), "tearleads-contacts-admit-"));
-  const dbPath = join(tempDir, "contacts.sqlite3");
-  const initialDb = openNativePersistentDatabase(dbPath, DATABASE_KEY);
-  let dbClosed = false;
-  let dirRemoved = false;
-  const closeDb = () => {
-    if (dbClosed) return;
-    dbClosed = true;
-    initialDb.close();
-  };
+  const { close: closeDatabase, ...base } =
+    await createSqlRuntimeBase(DATABASE_KEY);
+  let closed = false;
   const close = () => {
-    closeDb();
-    if (!dirRemoved) {
-      dirRemoved = true;
-      rmSync(tempDir, { force: true, recursive: true });
-    }
+    if (closed) return;
+    closed = true;
+    closeDatabase();
   };
   try {
-    const sql = createExecSql({
-      exec: async (options) => initialDb.exec(options),
-    });
+    const sql = base.infra.execSql;
+    const databases = await sql("PRAGMA database_list");
+    const { file: dbName } =
+      databases.find(({ name }) => name === "main") ?? {};
+    if (typeof dbName !== "string" || !dbName)
+      throw new Error("Expected a named SQLite test database");
     const documents = createDocumentsWorkflowRuntime({
+      ...base,
       apiClient: createMockApiClient(),
-      auth: {
-        isAuthenticated: false,
-        organizationId: null,
-        userId: "self-user",
-      },
-      crypto: {
-        encapsulationKeyPair: null,
-        signingFingerprint: null,
-        signingKeyPair: null,
-      },
+      auth: { ...base.auth, userId: "self-user" },
       infra: {
-        blobStore: createMemoryBlobStore(),
-        dbStatus: "ready",
+        ...base.infra,
         documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-        execSql: sql,
       },
-      resolveTrustedUserIdentity: async () => null,
-      state: {
-        containerId: CONTACTS,
-        domainScope: createDomainScope(),
-        events: [],
-        online: false,
-      },
-      util: {
-        log: () => undefined,
-        reportSecurityIncident: async () => undefined,
-      },
+      state: { ...base.state, containerId: CONTACTS },
     });
     const moved: string[] = [];
     // Same real persistence ports as contactStore.removeContact.test.ts.
@@ -146,12 +123,21 @@ async function createRemovalFixture() {
       sql,
       store,
       async reopen(contactId: string) {
-        // Reopen the actual persistent ChaCha20 SQLite file on disk.
-        closeDb();
-        const db = openNativePersistentDatabase(dbPath, DATABASE_KEY);
+        // Reopen the actual named WASM-VFS database, not a copied snapshot.
+        // This is process-local persistence, NOT OPFS or restart durability.
+        close();
+        const db = await initTestSqliteDatabase({
+          dbName,
+          cipher: "chacha20",
+          key: DATABASE_KEY,
+        });
         try {
           const reopenedSql = createExecSql({
-            exec: async (options) => db.exec(options),
+            exec: async (options) => ({
+              rows: execDatabaseStatement(db, options) as Array<
+                SqlRow | SqlArrayRow
+              >,
+            }),
           });
           return {
             document: await persistence.loadDocument(reopenedSql, contactId),

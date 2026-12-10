@@ -19,6 +19,7 @@
         "@tearleads/core#build",
         "@tearleads/core#runtime-sources",
         "@tearleads/crypto#runtime-sources",
+        "@tearleads/sqlite-worker#runtime-sources",
         "@tearleads/api-shared#runtime-sources",
         "@tearleads/api#runtime-sources"
       ]

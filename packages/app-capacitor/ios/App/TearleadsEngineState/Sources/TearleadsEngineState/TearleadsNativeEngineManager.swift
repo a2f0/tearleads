@@ -70,6 +70,7 @@ private func zeroizeBytes(_ bytes: inout [UInt8]) {
 final class TearleadsNativeEngineManager {
     private let engineDir: URL
     private let backend: TearleadsEngineBackend
+    private let hasSiblingOpenPersistent: (() -> Bool)?
     private let onWipeSiblingStorage: (() throws -> Void)?
     private var connections: [String: ActiveEngineConnection] = [:]
     private var connectionOrder: [String] = []
@@ -78,11 +79,17 @@ final class TearleadsNativeEngineManager {
     init(
         engineDir: URL,
         backend: TearleadsEngineBackend,
+        hasSiblingOpenPersistent: (() -> Bool)? = nil,
         onWipeSiblingStorage: (() throws -> Void)? = nil
     ) {
         self.engineDir = engineDir
         self.backend = backend
+        self.hasSiblingOpenPersistent = hasSiblingOpenPersistent
         self.onWipeSiblingStorage = onWipeSiblingStorage
+    }
+
+    func hasOpenPersistentConnection() -> Bool {
+        connections.values.contains(where: { $0.target != nil })
     }
 
     func closeAll() {
@@ -336,9 +343,9 @@ final class TearleadsNativeEngineManager {
     }
 
     private func handleWipeStorage() throws -> String {
-        if connections.values.contains(where: { $0.target != nil }) {
+        if hasOpenPersistentConnection() || hasSiblingOpenPersistent?() == true {
             return encodeEngineJsonError(
-                "Cannot wipe storage while any connection holds an open persistent engine."
+                "Cannot wipe storage while any connection holds an open persistent database or engine."
             )
         }
         try wipeAllStorage()

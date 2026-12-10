@@ -43,6 +43,29 @@ export interface CreateRemoteEngineTransportOptions {
   readonly syncNetwork?: CoLocatedSyncNetworkOptions | undefined;
   /** When `true`, `EngineClient.close()` also invokes `channel.close?.()`. Defaults to `true`. */
   readonly closeChannelOnClose?: boolean | undefined;
+  /** Maximum milliseconds `close()` waits for in-flight RPCs to drain before closing the channel (default 5000). */
+  readonly closeTimeoutMs?: number | undefined;
+}
+
+const DEFAULT_CLOSE_TIMEOUT_MS = 5000;
+
+async function drainQueueWithTimeout(
+  queue: Promise<void>,
+  timeoutMs: number,
+): Promise<void> {
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      queue,
+      new Promise<void>((resolve) => {
+        timeoutHandle = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutHandle !== undefined) {
+      clearTimeout(timeoutHandle);
+    }
+  }
 }
 
 const READ_ONLY_METHODS: ReadonlySet<EngineClientCommand["method"]> = new Set<
@@ -175,6 +198,12 @@ export function createRemoteEngineTransport(
   const pushHub = new CoLocatedRustPushEventHub({});
   const batcher: RemoteInvalidationBatcher = { pendingSlices: null };
   const closeChannelOnClose = options.closeChannelOnClose ?? true;
+  const closeTimeoutMs =
+    typeof options.closeTimeoutMs === "number" &&
+    Number.isFinite(options.closeTimeoutMs) &&
+    options.closeTimeoutMs >= 0
+      ? options.closeTimeoutMs
+      : DEFAULT_CLOSE_TIMEOUT_MS;
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
 
@@ -243,7 +272,7 @@ export function createRemoteEngineTransport(
       closed = true;
       syncRunner?.stop();
       pushHub.clear();
-      await queue;
+      await drainQueueWithTimeout(queue, closeTimeoutMs);
       if (closeChannelOnClose) {
         await channel.close?.();
       }

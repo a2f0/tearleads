@@ -214,6 +214,23 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
       await client.close();
     }
   });
+
+  test("close() bounds drain wait via closeTimeoutMs when a bridge RPC stalls", async () => {
+    let channelClosed = false;
+    const transport = createRemoteEngineTransport(
+      {
+        callRawJson: () => new Promise<string>(() => undefined),
+        close() {
+          channelClosed = true;
+        },
+      },
+      { closeChannelOnClose: true, closeTimeoutMs: 25 },
+    );
+    const client = createEngineClient(transport);
+    void client.dispatch({ method: "version" }).catch(() => undefined);
+    await client.close();
+    expect(channelClosed).toBe(true);
+  });
 });
 
 describe("deriveRemoteEngineBlobKey", () => {

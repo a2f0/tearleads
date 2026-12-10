@@ -47,6 +47,12 @@ export interface CreateEngineClientOptions {
   /** Optional blob namespace (defaults to `scopeKey`). */
   readonly blobNamespace?: string | undefined;
   readonly dbName: string;
+  /**
+   * Database encryption key. Persistent opens (`persistence: "opfs-sahpool"`)
+   * MUST supply a canonical 32-byte base64 (`LocalKeyring.sqliteKey`) or
+   * 64-character hex key so web and native (`SQLite3MultipleCiphers`) hosts
+   * enforce identical key format validation.
+   */
   readonly key: string;
   readonly persistence: "memory" | "opfs-sahpool";
   readonly runtimePeerSeed?: string | undefined;

@@ -55,23 +55,34 @@ export async function createElectrobunNativeEngineClient(
         : await deriveRemoteEngineBlobKey(options.key, options.scopeKey);
       blobKeyBase64 = encodeSmallBytesBase64(blobKeyBytes);
     }
-    const openEnvelope = parseRpcEnvelope(
-      await bridge.postJson(ELECTROBUN_NATIVE_ENGINE_PATH, {
-        connectionId,
-        method: "open",
-        params: {
-          ...(blobKeyBase64 !== undefined ? { blobKeyBase64 } : {}),
-          blobNamespace: options.blobNamespace ?? options.scopeKey,
-          cipher: "chacha20",
-          dbName: options.dbName,
-          key: options.key,
-          persistence: options.persistence,
-          ...(options.runtimePeerSeed !== undefined
-            ? { runtimePeerSeed: options.runtimePeerSeed }
-            : {}),
-        },
-      }),
-    );
+    const rawOpen = await bridge.postJson(ELECTROBUN_NATIVE_ENGINE_PATH, {
+      connectionId,
+      method: "open",
+      params: {
+        ...(blobKeyBase64 !== undefined ? { blobKeyBase64 } : {}),
+        blobNamespace: options.blobNamespace ?? options.scopeKey,
+        cipher: "chacha20",
+        dbName: options.dbName,
+        key: options.key,
+        persistence: options.persistence,
+        ...(options.runtimePeerSeed !== undefined
+          ? { runtimePeerSeed: options.runtimePeerSeed }
+          : {}),
+      },
+    });
+    let openEnvelope: ReturnType<typeof parseRpcEnvelope>;
+    try {
+      openEnvelope = parseRpcEnvelope(rawOpen);
+    } catch (parseError) {
+      await bridge
+        .postJson(
+          ELECTROBUN_NATIVE_ENGINE_PATH,
+          { connectionId, method: "close" },
+          { keepalive: true },
+        )
+        .catch(() => undefined);
+      throw parseError;
+    }
     if (!openEnvelope.ok) {
       throw new Error(
         openEnvelope.message ?? "Failed to open Electrobun native Rust engine.",

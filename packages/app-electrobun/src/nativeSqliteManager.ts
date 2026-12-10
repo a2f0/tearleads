@@ -26,6 +26,7 @@ export interface NativeSqliteBackend {
 
 export interface NativeSqliteManagerOptions {
   readonly backend?: NativeSqliteBackend | undefined;
+  readonly hasSiblingOpenPersistent?: (() => boolean) | undefined;
   readonly onWipeBlobs?: (() => Promise<void>) | undefined;
   readonly sqliteDir: string;
 }
@@ -209,18 +210,29 @@ async function unlinkIfPresent(filePath: string): Promise<void> {
 export class NativeSqliteManager {
   private readonly backend: NativeSqliteBackend;
   private readonly connections = new Map<string, ActiveConnection>();
+  private readonly hasSiblingOpenPersistent: (() => boolean) | undefined;
   private readonly lastPersistentFileByConnection = new Map<string, string>();
   private readonly onWipeBlobs: (() => Promise<void>) | undefined;
   private readonly sqliteDir: string;
 
   constructor(options: NativeSqliteManagerOptions) {
     this.sqliteDir = options.sqliteDir;
+    this.hasSiblingOpenPersistent = options.hasSiblingOpenPersistent;
     this.onWipeBlobs = options.onWipeBlobs;
     this.backend = options.backend ?? {
       openMemory: openNativeMemoryDatabase,
       openPersistent: (databaseFile, key) =>
         openNativePersistentDatabase(databaseFile, key),
     };
+  }
+
+  hasOpenPersistentConnection(): boolean {
+    for (const active of this.connections.values()) {
+      if (active.filePath !== null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   closeAll(): void {
@@ -416,10 +428,13 @@ export class NativeSqliteManager {
     connectionId: string,
   ): Promise<NativeSqliteRpcResponse> {
     const active = this.connections.get(connectionId);
-    if (active?.filePath !== null && active !== undefined) {
+    if (
+      (active?.filePath !== null && active !== undefined) ||
+      this.hasSiblingOpenPersistent?.()
+    ) {
       return {
         message:
-          "Cannot wipe storage while this connection holds an open persistent database.",
+          "Cannot wipe storage while this connection or a sibling native engine holds an open persistent database.",
         ok: false,
       };
     }

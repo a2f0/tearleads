@@ -375,6 +375,7 @@
         "@tearleads/client-sdk": "workspace:*",
         "@tearleads/core": "workspace:*",
         "@tearleads/crypto": "workspace:*",
+        "@tearleads/sqlite-worker": "workspace:*",
       },
       "devDependencies": {
         "@types/bun": "catalog:",
@@ -403,7 +404,6 @@
       "version": "0.1.13",
       "dependencies": {
         "@tearleads/api-client": "workspace:*",
-        "@tearleads/core": "workspace:*",
         "@tearleads/crypto": "workspace:*",
         "@tearleads/encoding": "workspace:*",
         "@tearleads/sqlite-worker": "workspace:*",

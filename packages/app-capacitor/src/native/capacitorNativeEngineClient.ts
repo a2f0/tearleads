@@ -69,7 +69,15 @@ export async function createCapacitorNativeEngineClient(
           : {}),
       }),
     });
-    const parsedOpen = parseEngineRpcResponse(openResult.responseJson);
+    let parsedOpen: ReturnType<typeof parseEngineRpcResponse>;
+    try {
+      parsedOpen = parseEngineRpcResponse(openResult.responseJson);
+    } catch (parseError) {
+      await plugin
+        .engineRpc({ connectionId, method: "close" })
+        .catch(() => undefined);
+      throw parseError;
+    }
     if (!parsedOpen.ok) {
       throw new Error(
         parsedOpen.message ?? "Failed to open Capacitor native Rust engine.",

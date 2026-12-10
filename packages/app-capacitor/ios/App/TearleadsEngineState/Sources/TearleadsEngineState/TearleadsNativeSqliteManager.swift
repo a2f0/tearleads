@@ -267,6 +267,7 @@ private func unlinkSqliteFileIfPresent(_ path: String) throws {
 final class TearleadsNativeSqliteManager {
     private let sqliteDir: URL
     private let backend: TearleadsSqliteBackend
+    private let hasSiblingOpenPersistent: (() -> Bool)?
     private let onWipeBlobs: (() throws -> Void)?
     private var connections: [String: ActiveSqliteConnection] = [:]
     private var connectionOrder: [String] = []
@@ -275,11 +276,17 @@ final class TearleadsNativeSqliteManager {
     init(
         sqliteDir: URL,
         backend: TearleadsSqliteBackend,
+        hasSiblingOpenPersistent: (() -> Bool)? = nil,
         onWipeBlobs: (() throws -> Void)? = nil
     ) {
         self.sqliteDir = sqliteDir
         self.backend = backend
+        self.hasSiblingOpenPersistent = hasSiblingOpenPersistent
         self.onWipeBlobs = onWipeBlobs
+    }
+
+    func hasOpenPersistentConnection() -> Bool {
+        connections.values.contains(where: { $0.filePath != nil })
     }
 
     deinit {
@@ -480,9 +487,9 @@ final class TearleadsNativeSqliteManager {
     }
 
     private func handleWipeStorage(connectionId: String) throws -> String {
-        if let active = connections[connectionId], active.filePath != nil {
+        if (connections[connectionId]?.filePath != nil) || hasSiblingOpenPersistent?() == true {
             return encodeJsonError(
-                "Cannot wipe storage while this connection holds an open persistent database."
+                "Cannot wipe storage while this connection or a sibling native engine holds an open persistent database."
             )
         }
         try wipeAllStorage()

@@ -1,5 +1,7 @@
-import { openNativeMemoryDatabase } from "@tearleads/core/native";
-import { initDatabase } from "@tearleads/sqlite-worker/load-sqlite3";
+import {
+  execDatabaseStatement,
+  initDatabase,
+} from "@tearleads/sqlite-worker/load-sqlite3";
 
 let expectedSqliteWarningSuppressionDepth = 0;
 let originalConsoleWarn: typeof console.warn | null = null;
@@ -109,22 +111,22 @@ export async function initTestSqliteDatabase(
   return withExpectedSqliteWarningsSuppressed(() => initDatabase(options));
 }
 
-/**
- * Opens an ephemeral in-memory native Rust SQLite database (`@tearleads/core/native`).
- * Requires the built `libtearleads_native` library (`bun run --filter=@tearleads/core build:native`
- * or CI `core-wasm`); ChaCha20 encryption-at-rest is covered by persistent native
- * database tests using `openNativePersistentDatabase`.
- */
-export async function createTestExecSql(_key: string): Promise<{
+export async function createTestExecSql(key: string): Promise<{
   close: () => void;
   execSql: TestExecSql;
 }> {
-  const db = openNativeMemoryDatabase();
+  const db = await initTestSqliteDatabase({
+    dbName: `/${crypto.randomUUID()}.db`,
+    cipher: "chacha20",
+    key,
+  });
 
   return {
     close: () => db.close(),
     execSql: createTestExecSqlAdapter({
-      exec: async (options) => db.exec(options),
+      exec: async (options) => ({
+        rows: execDatabaseStatement(db, options),
+      }),
     }),
   };
 }

@@ -29,6 +29,7 @@ export interface NativeEngineBackend {
 export interface NativeEngineManagerOptions {
   readonly backend?: NativeEngineBackend | undefined;
   readonly engineDir: string;
+  readonly hasSiblingOpenPersistent?: (() => boolean) | undefined;
   readonly onWipeSiblingStorage?: (() => Promise<void>) | undefined;
 }
 
@@ -164,6 +165,7 @@ export class NativeEngineManager {
   private readonly backend: NativeEngineBackend;
   private readonly connections = new Map<string, ActiveEngineConnection>();
   private readonly engineDir: string;
+  private readonly hasSiblingOpenPersistent: (() => boolean) | undefined;
   private readonly lastPersistentTargetByConnection = new Map<
     string,
     PersistentEngineTarget
@@ -173,6 +175,7 @@ export class NativeEngineManager {
 
   constructor(options: NativeEngineManagerOptions) {
     this.engineDir = options.engineDir;
+    this.hasSiblingOpenPersistent = options.hasSiblingOpenPersistent;
     this.onWipeSiblingStorage = options.onWipeSiblingStorage;
     this.backend = options.backend ?? {
       openMemory: (openOptions) => openNativeMemoryEngine(openOptions),
@@ -184,6 +187,15 @@ export class NativeEngineManager {
           openOptions,
         ),
     };
+  }
+
+  hasOpenPersistentConnection(): boolean {
+    for (const active of this.connections.values()) {
+      if (active.target !== null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   closeAll(): void {
@@ -344,6 +356,8 @@ export class NativeEngineManager {
 
       this.closeConnection(connectionId);
       this.lastPersistentTargetByConnection.delete(connectionId);
+      // libtearleads_native enforces single-open-per-path within the process;
+      // release any stale handle for the same dbFile before reopening on reload.
       this.closeConnectionsForFile(dbFile);
 
       const namespace =
@@ -412,14 +426,15 @@ export class NativeEngineManager {
   }
 
   private async handleWipeStorage(): Promise<NativeEngineRpcResponse> {
-    for (const active of this.connections.values()) {
-      if (active.target !== null) {
-        return {
-          message:
-            "Cannot wipe storage while any connection holds an open persistent engine.",
-          ok: false,
-        };
-      }
+    if (
+      this.hasOpenPersistentConnection() ||
+      this.hasSiblingOpenPersistent?.()
+    ) {
+      return {
+        message:
+          "Cannot wipe storage while any connection holds an open persistent database or engine.",
+        ok: false,
+      };
     }
     this.closeAll();
     await rm(this.engineDir, { force: true, recursive: true });

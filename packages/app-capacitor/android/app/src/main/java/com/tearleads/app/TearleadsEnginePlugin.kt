@@ -46,6 +46,7 @@ class TearleadsEnginePlugin : Plugin() {
             TearleadsNativeSqliteManager(
                 sqliteDir = sqliteDir,
                 backend = TearleadsNativeSqliteBridge,
+                hasSiblingOpenPersistent = { engineManager?.hasOpenPersistentConnection() == true },
                 onWipeBlobs = {
                     engineManager?.wipeOwnStorage()
                         ?: tearleadsDeleteDirectoryRecursively(engineDir)
@@ -59,6 +60,7 @@ class TearleadsEnginePlugin : Plugin() {
             TearleadsNativeEngineManager(
                 engineDir = engineDir,
                 backend = TearleadsNativeEngineBridge,
+                hasSiblingOpenPersistent = { sqliteManager?.hasOpenPersistentConnection() == true },
                 onWipeSiblingStorage = {
                     val sqlite = sqliteManager
                     if (sqlite != null) {

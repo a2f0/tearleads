@@ -49,6 +49,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             sqliteManager = TearleadsNativeSqliteManager(
                 sqliteDir: sqliteDir,
                 backend: sqliteBackend,
+                hasSiblingOpenPersistent: { weakEngineManager?.hasOpenPersistentConnection() == true },
                 onWipeBlobs: {
                     if let engine = weakEngineManager {
                         try engine.wipeOwnStorage()
@@ -66,6 +67,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             engineManager = TearleadsNativeEngineManager(
                 engineDir: engineDir,
                 backend: engineBackend,
+                hasSiblingOpenPersistent: { weakSqliteManager?.hasOpenPersistentConnection() == true },
                 onWipeSiblingStorage: {
                     if let sqlite = weakSqliteManager {
                         try sqlite.wipeOwnStorage()

@@ -90,6 +90,8 @@ function createNativeStorageManagers(
   const blobManager = new NativeBlobManager(paths.blobsDir);
   let engineManager: NativeEngineManager | null = null;
   const sqliteManager = new NativeSqliteManager({
+    hasSiblingOpenPersistent: () =>
+      engineManager?.hasOpenPersistentConnection() ?? false,
     onWipeBlobs: async () => {
       await engineManager?.wipeOwnStorage();
       await blobManager.wipeAll();
@@ -98,6 +100,7 @@ function createNativeStorageManagers(
   });
   engineManager = new NativeEngineManager({
     engineDir: paths.engineDir,
+    hasSiblingOpenPersistent: () => sqliteManager.hasOpenPersistentConnection(),
     onWipeSiblingStorage: async () => {
       await sqliteManager.wipeOwnStorage();
       await blobManager.wipeAll();
