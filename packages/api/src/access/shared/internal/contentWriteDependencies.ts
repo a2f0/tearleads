@@ -86,6 +86,15 @@ async function readDocumentContentWriteDependencyHashes(
   return { hashesByDocumentId, unreadableDocumentIds };
 }
 
+/**
+ * The spelling a `uuid` column returns. A request may spell a document id in
+ * upper case; the statement matches it either way, and its rows come back
+ * lower case, so a lookup by the caller's spelling would miss them.
+ */
+function storedDocumentId(documentId: string): string {
+  return documentId.toLowerCase();
+}
+
 /** Transfer unique signed path hashes, not every retained ciphertext header. */
 export async function listDocumentContentWriteDependencyHashes(
   documentId: string,
@@ -98,9 +107,10 @@ export async function listDocumentContentWriteDependencyHashes(
       executor,
       options,
     );
-  if (unreadableDocumentIds.has(documentId))
+  const stored = storedDocumentId(documentId);
+  if (unreadableDocumentIds.has(stored))
     throw new Error("Invalid stored write dependency hash");
-  return hashesByDocumentId.get(documentId) ?? [];
+  return hashesByDocumentId.get(stored) ?? [];
 }
 
 /**
@@ -121,10 +131,13 @@ export async function listDocumentContentWriteDependencyHashesByDocumentId(
     );
   return new Map(
     [...new Set(documentIds)]
-      .filter((documentId) => !unreadableDocumentIds.has(documentId))
+      .filter(
+        (documentId) =>
+          !unreadableDocumentIds.has(storedDocumentId(documentId)),
+      )
       .map((documentId) => [
         documentId,
-        hashesByDocumentId.get(documentId) ?? [],
+        hashesByDocumentId.get(storedDocumentId(documentId)) ?? [],
       ]),
   );
 }

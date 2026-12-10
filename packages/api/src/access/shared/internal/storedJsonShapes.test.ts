@@ -303,6 +303,30 @@ describe("raw query rows", () => {
         ["00000000-0000-4000-8000-000000000002", []],
       ]),
     );
+    // A document id spelled in upper case finds the rows a uuid column
+    // returns in lower case: its hashes, and its unreadable row.
+    const spelled = "ABCDEF00-0000-4000-8000-00000000000A";
+    const stored = spelled.toLowerCase();
+    expect(
+      await listDocumentContentWriteDependencyHashes(
+        spelled,
+        rowsExecutor([row("b", stored), row("a", stored)]),
+      ),
+    ).toEqual(["a", "b"]);
+    expect(
+      await rejection(() =>
+        listDocumentContentWriteDependencyHashes(
+          spelled,
+          rowsExecutor([row(1, stored)]),
+        ),
+      ),
+    ).toBe("Invalid stored write dependency hash");
+    expect(
+      await listDocumentContentWriteDependencyHashesByDocumentId(
+        [spelled, otherId.toUpperCase()],
+        rowsExecutor([row("a", stored), row(1, otherId)]),
+      ),
+    ).toEqual(new Map([[spelled, ["a"]]]));
   });
 
   test("the Postgres commit LSN must be a non-empty string", async () => {
