@@ -214,12 +214,12 @@ with a write-once ML-DSA-87 `signed_bundle` and, for every epoch `>= 2`, both
 `predecessor_bridge` and `sealed_keyring` (`null` at epoch 1; check constraint
 `document_content_key_epochs_rotation_artifacts_complete`). Rotations past
 [`MAX_DOCUMENT_CONTENT_KEY_EPOCH`](../../packages/validators/src/util/documentContentKeyWire.ts)
-(65,536) fail (`400` / `key_epoch_limit`); retained history stays readable. To
-keep raw DEKs separate from HKDF record keys,
+(65,536) fail with `400`, which clients surface as `key_epoch_limit`; retained
+history stays readable. To keep raw DEKs separate from record encryption keys,
 [`deriveDocumentContentKeyArtifactSealKey`](../../packages/crypto/src/keying/documentContentKey/documentContentKeyCommitment.ts)
-derives a 32-byte AES-256-GCM seal key via HKDF-SHA-256 (salt
-`tearleads.document.content-record-hkdf-salt`; canonical JSON info with
-`version: 1`, `objectKind: "document"`, `objectId`, and `contentKeyEpoch`) in
+derives a 32-byte AES-256-GCM seal key via HKDF-SHA-256 under the shared salt
+`tearleads.document.content-record-hkdf-salt`, isolated by canonical JSON info
+(`version: 1`, `objectKind: "document"`, `objectId`, `contentKeyEpoch`) in
 domain `tearleads.document-content-key-predecessor-bridge.seal-key` or
 `tearleads.document-content-key-keyring.seal-key`.
 
@@ -258,22 +258,24 @@ Each epoch opens with a writer-signed `SignedDocumentContentKeyBundle`
 document/organization id, opening `linkSetManifestHash`,
 `openingContainerManifestHashes`, `authorizingManifestHashes`,
 `contentKeyEpoch`, `contentKeyCommitment`, `predecessorBridgeHash`, and
-`sealedKeyringHash`. Clients verify the ML-DSA-87 signature, opening KEK-epoch
-bindings (allowing same-KEK `container.grant` descendants), lineage floors, and
-signer write/admin authority before unwrapping or encrypting, blocking
-server-planted DEKs. Cold devices open prior DEKs in O(1) from `sealedKeyring`.
-Since the server checks signature, shape, hashes, and exact keyring length
-rather than plaintext, a compromised writer can poison a keyring or bridge;
-readers recover via `GET /documents/{documentId}/dek-log` (up to 256
-epochs/page: retained wraps for authorizing containers, write-once bridges, and
-one optional `keyringForEpoch` keyring; `WrapBackstop`) and repair the keyring
-on the next honest rotation
+`sealedKeyringHash`. On every untrusted projection and historical bundle,
+clients verify the ML-DSA-87 signature, opening KEK-epoch bindings (allowing
+same-KEK `container.grant` descendants), lineage floors, and signer write/admin
+authority before unwrapping or encrypting, preventing a dishonest server holding
+`containerKeyPublicKey` from planting a DEK of its choosing. Cold devices open
+prior DEKs in O(1) from `sealedKeyring`. Since the server checks signature,
+shape, hashes, and exact keyring length rather than plaintext, a compromised
+writer can poison a keyring or bridge; readers recover via
+`GET /documents/{documentId}/dek-log` (up to 256 epochs/page: retained wraps for
+authorizing containers, write-once bridges, and one optional `keyringForEpoch`
+keyring; `WrapBackstop`) and repair the keyring on the next honest rotation
 ([`DocumentKeyringReachability.tla`](../../formal/tla/document-sync/DocumentKeyringReachability.tla)).
 
 ### Content-Key And KEK Wrapping Suites
 
-Content-key and KEK wraps do not use the content-record HKDF suite. Their
-[suite identifiers](../cipher-suites.md) are:
+Content-key and KEK wraps do not use the content-record HKDF suite (document DEK
+bridges and keyrings share its salt but separate keys via `*.seal-key` info
+domains). Their [suite identifiers](../cipher-suites.md) are:
 
 - document content-key to container public key (ML-KEM-1024 + HKDF-SHA-256 + AES-256-GCM):
   `tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek`
