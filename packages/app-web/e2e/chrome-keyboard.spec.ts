@@ -257,3 +257,77 @@ test("pinned tablet left drawer bounces Tab back and forth with the main right c
   await page.keyboard.press("Tab");
   await expect(generalTab).toBeFocused();
 });
+
+test("ArrowLeft and ArrowRight navigate Back and Forward outside editable and horizontal controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/explorer");
+
+  const pane = page.locator(".routed-pane--tablet");
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  const main = pane.locator(".routed-pane-main");
+  const searchBox = main.getByRole("searchbox", { name: "Search this folder" });
+  await expect(searchBox).toBeVisible({ timeout: 30_000 });
+
+  // Navigate Explorer -> Settings -> Favorites using the pinned rail.
+  await page.getByRole("button", { name: "Expand navigation rail" }).click();
+  await pane
+    .locator('.routed-pane-nav-panel[aria-label="Apps"]')
+    .getByRole("link", { name: "Settings" })
+    .click();
+  await expect(page).toHaveURL(/\/app\/display-properties/);
+  await pane
+    .locator('.routed-pane-nav-panel[aria-label="Apps"]')
+    .getByRole("link", { name: "Favorites" })
+    .click();
+  await expect(page).toHaveURL(/\/app\/favorites/);
+
+  // Focus a non-editable control and step Back (Favorites -> Settings).
+  const favoritesLink = pane
+    .locator('.routed-pane-nav-panel[aria-label="Apps"]')
+    .getByRole("link", { name: "Favorites" });
+  await favoritesLink.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page).toHaveURL(/\/app\/display-properties/);
+
+  // On Settings' tablist, ArrowRight switches tabs rather than navigating Forward.
+  const generalTab = pane
+    .locator(".routed-pane-main")
+    .getByRole("tab", { name: "General" });
+  await expect(generalTab).toBeVisible();
+  await generalTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/\/app\/display-properties\/desktop/);
+
+  // Step Back from the rail link through Settings back to Explorer.
+  await pane
+    .locator('.routed-pane-nav-panel[aria-label="Apps"]')
+    .getByRole("link", { name: "Settings" })
+    .focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page).toHaveURL(/\/app\/display-properties$/);
+  await page.keyboard.press("ArrowLeft");
+  await expect(page).toHaveURL(/\/app\/explorer/);
+
+  // Inside Explorer's search input, ArrowLeft stays in the text field.
+  const explorerSearch = pane
+    .locator(".routed-pane-main")
+    .getByRole("searchbox", { name: "Search this folder" });
+  await expect(explorerSearch).toBeVisible({ timeout: 30_000 });
+  await explorerSearch.focus();
+  await page.keyboard.type("abc");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page).toHaveURL(/\/app\/explorer/);
+
+  // Moving to an Explorer row button lets ArrowRight step Forward to Settings.
+  const firstPrimaryItem = pane
+    .locator(
+      '.routed-pane-main [data-keyboard-pane-primary="true"] [data-keyboard-item-key]',
+    )
+    .first();
+  await expect(firstPrimaryItem).toBeVisible({ timeout: 30_000 });
+  await firstPrimaryItem.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/\/app\/display-properties$/);
+});

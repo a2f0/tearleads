@@ -245,26 +245,23 @@ function handleTreeArrowLeft(params: {
   row: ExplorerContainerRow;
 }): boolean {
   const { allRows, event, focusIndex, onToggleCollapsed, row } = params;
+  event.preventDefault();
+  event.stopPropagation();
   if (row.entry.children.length > 0 && !row.isCollapsed) {
-    event.preventDefault();
-    event.stopPropagation();
     onToggleCollapsed(row.entry.node.id);
     return true;
   }
   const parentId = row.entry.node.parentId;
   if (!parentId) {
-    return false;
+    return true;
   }
   const parentKey = `container:${parentId}`;
   const parentIndex = allRows.findIndex(
     (candidate) => candidate.key === parentKey,
   );
-  if (parentIndex < 0) {
-    return false;
+  if (parentIndex >= 0) {
+    focusIndex(parentIndex, parentKey);
   }
-  event.preventDefault();
-  event.stopPropagation();
-  focusIndex(parentIndex, parentKey);
   return true;
 }
 

@@ -136,6 +136,10 @@ test("ExplorerSidebarVirtualTree expands a collapsed folder on ArrowRight", () =
 
   const personal = view.getByRole("button", { name: "Personal" });
   personal.focus();
+  // ArrowLeft on a collapsed root folder is consumed so it does not trigger
+  // host-level Back navigation.
+  expect(fireEvent.keyDown(personal, { key: "ArrowLeft" })).toBe(false);
+  expect(toggled).toEqual([]);
   fireEvent.keyDown(personal, { key: "ArrowRight" });
   expect(toggled).toEqual(["root"]);
 });
