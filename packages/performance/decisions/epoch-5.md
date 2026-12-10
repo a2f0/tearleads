@@ -82,17 +82,27 @@ client-principal-and-keying, `DA` api-access-and-projections.
   row needs the table to be insert-only; reusing locked head rows in pulls
   needs link-projection rows to be write-once per manifest hash.
 
-### `E5-D2` — Index passes stop rescanning on every save (`planned`)
+### `E5-D2` — Index passes read their state once (`shipped`)
 
-- **Proposals**: `DS1` (`DS1a`, `DS1b`, `DS1c`).
-- **Context**: each persisted save starts a search pass and a calendar pass
-  that scan every document (container diff, prune, counts, candidates,
-  counts), and each indexed document pays two schema probes and an insert
-  followed by a re-select. `5.5 ms` and `7.7 ms` per save at `10,000`
-  documents on native SQLite.
-- **Constraints**: indexing by changed id is sound only if every writer that
-  can stale an index emits an event the listener sees or is covered by a full
-  reconcile; SQLite wasm and native parity.
+- **Proposals**: `DS1a`, `DS1b` (checkpoint `001-index-pass-state`).
+- **Context**: each persisted save starts a search pass and a calendar pass,
+  and each indexed document paid two schema probes, a read of the existing
+  row, and an insert followed by a re-select of its rowid.
+- **Decision**:
+  - One read per indexed document returns the stored entry and the FTS5
+    table list, inside the write transaction, and the insert returns its
+    rowid (`INSERT ... RETURNING`). The table list is read there and not once
+    per pass on purpose: a backup restore between candidate listing and the
+    write drops the FTS5 tables, a list read earlier would be stale, the
+    insert would throw, and the index machine does not rerun a failed pass.
+  - The counts scan also counts the stored entries it joined, so the
+    per-entry orphan scan runs only when stored entries outnumber them, and a
+    pass that indexes none of its candidates ends on the counts it began
+    with. An idle pass is one statement per index.
+- **Measured**: index statements in the four indexing canaries
+  `4,738 -> 2,878`; canary client SQLite statements `82,151 -> 78,665`.
+  Transaction controls do not move: every indexing pass in the canaries lists
+  one candidate, so batching upserts per transaction saves nothing there.
 
 ### `E5-D3` — Client read models and keying statements (`planned`)
 
@@ -145,6 +155,24 @@ client-principal-and-keying, `DA` api-access-and-projections.
 - **Why not this pass**: the "citations never leave the target's
   organization" rule needs an owner's ruling before an unplaced target may
   cite the active organization's directories.
+
+### `E5-O5` — Index only the documents a save changed (`DS1c`, `open`)
+
+- **Would save**: the scans of every document that each save still runs
+  (about `7 ms` per save at `10,000` documents after `E5-D2`).
+- **Why not this pass**: the local document indexes promise that a write
+  which bypasses the document stores, and so sends no notification, reaches
+  them at the next pass. Several writers change indexed state without a
+  persisted-document event: a save that returns unsettled or after its
+  context retired, the peer-rebase install, the registration bootstrap,
+  remote reset, backup restore, the Rust engine's `saveDocument`, and another
+  tab. Indexing by changed id would turn "the next pass" into "the next full
+  reconcile".
+- **Routes that would close it**: a durable staleness marker (an
+  indexed-version stamp on `documents` with a partial index, or triggers,
+  which would be the client schema's first), or indexing by id plus a
+  time-bounded full reconcile, which changes the documented guarantee to a
+  bounded delay. Either is an owner's decision.
 
 ## Declined / refuted candidates
 
