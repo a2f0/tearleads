@@ -6,6 +6,7 @@ import {
   extractDocumentCalendarWithRust,
   projectDocumentWithRust,
   readProjectedFieldsWithRust,
+  readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import type { DocumentFieldOption } from "../shared/documentFieldOptions";
@@ -103,10 +104,8 @@ export function getLicenseFieldLabel(
     : field.label;
 }
 
-export function readLicenseFields(
-  source: Readonly<Record<string, unknown>>,
-): ValidatedDocumentFields<LicenseDocumentFields> {
-  return readProjectedFieldsWithRust(LICENSE_DOCUMENT_KIND, source, (get) => ({
+function mapLicenseFields(get: (key: string) => string): LicenseDocumentFields {
+  return {
     customerId: get("customerId"),
     expirationDate: get("expirationDate"),
     holderName: get("holderName"),
@@ -118,13 +117,23 @@ export function readLicenseFields(
     privileges: get("privileges"),
     residency: get("residency"),
     restrictions: get("restrictions"),
-  }));
+  };
+}
+
+export function readLicenseFields(
+  source: Readonly<Record<string, unknown>>,
+): ValidatedDocumentFields<LicenseDocumentFields> {
+  return readProjectedFieldsWithRust(
+    LICENSE_DOCUMENT_KIND,
+    source,
+    mapLicenseFields,
+  );
 }
 
 export function readLicenseFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): LicenseDocumentFields {
-  return readLicenseFields(source).fields;
+  return readStringFieldValues(source, mapLicenseFields);
 }
 
 const untitledTitle = "Untitled license";

@@ -3,7 +3,7 @@ import {
   extractDocumentCalendarWithRust,
   extractDocumentSearchWithRust,
   projectDocumentWithRust,
-  readProjectedFieldsWithRust,
+  readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -27,14 +27,10 @@ const untitledTitle = "Untitled to-do list";
 export function readTodoListFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): TodoListDocumentFields {
-  return readProjectedFieldsWithRust(
-    TODO_LIST_DOCUMENT_KIND,
-    source,
-    (get) => ({
-      description: get("description"),
-      listName: get("listName"),
-    }),
-  ).fields;
+  return readStringFieldValues(source, (get) => ({
+    description: get("description"),
+    listName: get("listName"),
+  }));
 }
 
 export const todoListDocumentProjectorDefinition = {

@@ -6,6 +6,7 @@ import {
   extractDocumentCalendarWithRust,
   projectDocumentWithRust,
   readProjectedFieldsWithRust,
+  readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 import type { DocumentAttachmentSlot } from "./documentAttachmentUtils";
@@ -42,30 +43,32 @@ export interface EquipmentDocumentTypeDefinition
 const EQUIPMENT_PHOTO_SLOT_ID = "equipment-photos";
 const EQUIPMENT_RECEIPT_IMAGE_SLOT_ID = "receipt-image";
 
+function mapEquipmentFields(
+  get: (key: string) => string,
+): EquipmentDocumentFields {
+  return {
+    equipmentType: get("equipmentType"),
+    make: get("make"),
+    model: get("model"),
+    purchaseDate: get("purchaseDate"),
+    serialNumber: get("serialNumber"),
+    warrantyExpirationDate: get("warrantyExpirationDate"),
+  };
+}
+
 export function readEquipmentFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
   kind: "tool" | "appliance" = "tool",
 ): ValidatedDocumentFields<EquipmentDocumentFields> {
-  return readProjectedFieldsWithRust(
-    kind,
-    source,
-    (get) => ({
-      equipmentType: get("equipmentType"),
-      make: get("make"),
-      model: get("model"),
-      purchaseDate: get("purchaseDate"),
-      serialNumber: get("serialNumber"),
-      warrantyExpirationDate: get("warrantyExpirationDate"),
-    }),
-    { stripAvatarPhotoField: true },
-  );
+  return readProjectedFieldsWithRust(kind, source, mapEquipmentFields, {
+    stripAvatarPhotoField: true,
+  });
 }
 
 export function readEquipmentFields(
   fields: Readonly<Record<string, unknown>>,
-  kind: "tool" | "appliance" = "tool",
 ): EquipmentDocumentFields {
-  return readEquipmentFieldsFromRecord(fields, kind).fields;
+  return readStringFieldValues(fields, mapEquipmentFields);
 }
 
 interface EquipmentDocumentTypeConfig {

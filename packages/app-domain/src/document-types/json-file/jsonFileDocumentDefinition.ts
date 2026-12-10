@@ -1,6 +1,6 @@
 import {
   projectDocumentWithRust,
-  readProjectedFieldsWithRust,
+  readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -14,13 +14,9 @@ export type JsonFileDocumentFields = {
 export function readJsonFileFields(
   fields: Readonly<Record<string, unknown>>,
 ): JsonFileDocumentFields {
-  return readProjectedFieldsWithRust(
-    JSON_FILE_DOCUMENT_KIND,
-    fields,
-    (get) => ({
-      fileName: get("fileName"),
-    }),
-  ).fields;
+  return readStringFieldValues(fields, (get) => ({
+    fileName: get("fileName"),
+  }));
 }
 
 export const jsonFileDocumentProjectorDefinition: AppDocumentProjectorDefinition =

@@ -10,9 +10,12 @@ own avatar code.
 1. Give the kind's definition a `photos` capability
    ([`DocumentPhotoCapability`](../documentPhotos.ts)): the gallery's slot ID
    and the `avatarFallbackIcon` drawn in the circle before a photo is chosen.
-   Enable avatar-slot passthrough in the Rust projector
-   ([`projectDocumentWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
-   so the projection keeps the selection field. Equipment kinds get their
+   Also register avatar-slot passthrough for the kind in the Rust projector
+   (`passthrough_avatar_photo_slot` in `tearleads-client/src/projectors/`,
+   reached through
+   [`projectDocumentWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
+   so the projection preserves `avatarPhotoSlotId` (adding `photos` in
+   TypeScript alone does not enable passthrough). Equipment kinds get their
    capability from
    [`createEquipmentDocumentType`](../../../../../app-domain/src/document-types/shared/equipmentDocumentDefinition.ts).
 2. Render [`DocumentAvatar`](DocumentAvatar.tsx) in the document's `leading`

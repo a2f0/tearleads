@@ -20,7 +20,7 @@ import {
 import { getRustDocumentProjectorClient } from "./rustViewModels";
 
 const AVATAR_PHOTO_FIELD = "avatarPhotoSlotId";
-const MAX_VALUE_VALIDATION_CACHE_ENTRIES = 512;
+const MAX_VALUE_VALIDATION_CACHE_ENTRIES = 2048;
 const MAX_CACHED_VALUE_LENGTH = 128;
 
 type CachedValueValidationResult = {
@@ -29,7 +29,7 @@ type CachedValueValidationResult = {
 };
 
 // `ValidateDocumentValue` is a pure deterministic function of `(kind, value)`.
-// Bounding and clearing keeps sorting (`compareOrderKeys`) and per-render form
+// A bounded LRU keeps sorting (`compareOrderKeys`) and per-render form
 // validation fast without duplicating Rust validation rules in TypeScript.
 const valueValidationCache = new Map<string, CachedValueValidationResult>();
 
@@ -188,6 +188,23 @@ export function projectDocumentWithRust(
 }
 
 /**
+ * Reads plain string field values from a structured-fields record without
+ * crossing into WASM. Intended for render-time UI selectors that only need
+ * string defaults (`""` for missing or non-string entries) and do not need
+ * title derivation or validation issues.
+ */
+export function readStringFieldValues<TFields>(
+  source: Readonly<Record<string, unknown>>,
+  mapFields: (get: (key: string) => string) => TFields,
+): TFields {
+  const get = (key: string) => {
+    const raw = source[key];
+    return typeof raw === "string" ? raw : "";
+  };
+  return mapFields(get);
+}
+
+/**
  * Validates and projects structured fields for `kind` via Rust without
  * attaching row validation or optional avatar-slot passthrough, then maps the
  * projected string fields into a strongly-typed record without type assertions.
@@ -329,6 +346,8 @@ export function validateDocumentValueWithRust(
   if (cacheable) {
     const cached = valueValidationCache.get(cacheKey);
     if (cached !== undefined) {
+      valueValidationCache.delete(cacheKey);
+      valueValidationCache.set(cacheKey, cached);
       return cached;
     }
   }
@@ -342,7 +361,10 @@ export function validateDocumentValueWithRust(
   };
   if (cacheable) {
     if (valueValidationCache.size >= MAX_VALUE_VALIDATION_CACHE_ENTRIES) {
-      valueValidationCache.clear();
+      const oldestKey = valueValidationCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        valueValidationCache.delete(oldestKey);
+      }
     }
     valueValidationCache.set(cacheKey, result);
   }

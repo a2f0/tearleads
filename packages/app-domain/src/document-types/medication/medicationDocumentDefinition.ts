@@ -1,7 +1,7 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import {
   projectDocumentWithRust,
-  readProjectedFieldsWithRust,
+  readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import type { AppDocumentProjectorDefinition } from "../types";
@@ -39,22 +39,18 @@ export type MedicationDocumentFields = Record<MedicationFieldKey, string>;
 export function readMedicationFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): MedicationDocumentFields {
-  return readProjectedFieldsWithRust(
-    MEDICATION_DOCUMENT_KIND,
-    source,
-    (get) => ({
-      directions: get("directions"),
-      dosageForm: get("dosageForm"),
-      endDate: get("endDate"),
-      medicationName: get("medicationName"),
-      patientName: get("patientName"),
-      pharmacy: get("pharmacy"),
-      prescriber: get("prescriber"),
-      prescriptionNumber: get("prescriptionNumber"),
-      startDate: get("startDate"),
-      strength: get("strength"),
-    }),
-  ).fields;
+  return readStringFieldValues(source, (get) => ({
+    directions: get("directions"),
+    dosageForm: get("dosageForm"),
+    endDate: get("endDate"),
+    medicationName: get("medicationName"),
+    patientName: get("patientName"),
+    pharmacy: get("pharmacy"),
+    prescriber: get("prescriber"),
+    prescriptionNumber: get("prescriptionNumber"),
+    startDate: get("startDate"),
+    strength: get("strength"),
+  }));
 }
 
 const untitledTitle = "Untitled medication";

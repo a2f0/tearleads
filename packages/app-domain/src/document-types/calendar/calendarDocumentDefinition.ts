@@ -4,7 +4,7 @@ import {
   extractDocumentCalendarWithRust,
   extractDocumentSearchWithRust,
   projectDocumentWithRust,
-  readProjectedFieldsWithRust,
+  readStringFieldValues,
   validateDocumentValueWithRust,
 } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
@@ -31,12 +31,12 @@ export function isValidIanaTimeZone(value: string): boolean {
 export function readCalendarFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): CalendarDocumentFields {
-  return readProjectedFieldsWithRust(CALENDAR_DOCUMENT_KIND, source, (get) => ({
+  return readStringFieldValues(source, (get) => ({
     calendarName: get("calendarName"),
     color: get("color"),
     description: get("description"),
     timeZone: get("timeZone"),
-  })).fields;
+  }));
 }
 
 export const calendarDocumentProjectorDefinition = {

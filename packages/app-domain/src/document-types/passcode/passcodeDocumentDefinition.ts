@@ -3,7 +3,7 @@ import {
   extractDocumentCalendarWithRust,
   extractDocumentSearchWithRust,
   projectDocumentWithRust,
-  readProjectedFieldsWithRust,
+  readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -46,7 +46,7 @@ const untitledTitle = "Untitled passcode";
 export function readPasscodeFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): PasscodeDocumentFields {
-  return readProjectedFieldsWithRust(PASSCODE_DOCUMENT_KIND, source, (get) => ({
+  return readStringFieldValues(source, (get) => ({
     expirationDate: get("expirationDate"),
     notes: get("notes"),
     otp: get("otp"),
@@ -58,7 +58,7 @@ export function readPasscodeFieldValues(
     title: get("title"),
     url: get("url"),
     username: get("username"),
-  })).fields;
+  }));
 }
 
 export const passcodeDocumentProjectorDefinition = {

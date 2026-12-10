@@ -6,6 +6,7 @@ import {
   extractDocumentCalendarWithRust,
   projectDocumentWithRust,
   readProjectedFieldsWithRust,
+  readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import type { DocumentFieldOption } from "../shared/documentFieldOptions";
@@ -82,36 +83,42 @@ export function getInsurancePolicyFieldLabel(
     : field.label;
 }
 
+function mapInsurancePolicyFields(
+  get: (key: string) => string,
+): InsurancePolicyDocumentFields {
+  return {
+    agentName: get("agentName"),
+    agentPhone: get("agentPhone"),
+    effectiveDate: get("effectiveDate"),
+    expirationDate: get("expirationDate"),
+    groupNumber: get("groupNumber"),
+    insured: get("insured"),
+    insurer: get("insurer"),
+    memberId: get("memberId"),
+    planName: get("planName"),
+    policyNumber: get("policyNumber"),
+    policyType: get("policyType"),
+    policyholder: get("policyholder"),
+    rxBin: get("rxBin"),
+    rxGroup: get("rxGroup"),
+    rxPcn: get("rxPcn"),
+  };
+}
+
 export function readInsurancePolicyFields(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<InsurancePolicyDocumentFields> {
   return readProjectedFieldsWithRust(
     INSURANCE_POLICY_DOCUMENT_KIND,
     source,
-    (get) => ({
-      agentName: get("agentName"),
-      agentPhone: get("agentPhone"),
-      effectiveDate: get("effectiveDate"),
-      expirationDate: get("expirationDate"),
-      groupNumber: get("groupNumber"),
-      insured: get("insured"),
-      insurer: get("insurer"),
-      memberId: get("memberId"),
-      planName: get("planName"),
-      policyNumber: get("policyNumber"),
-      policyType: get("policyType"),
-      policyholder: get("policyholder"),
-      rxBin: get("rxBin"),
-      rxGroup: get("rxGroup"),
-      rxPcn: get("rxPcn"),
-    }),
+    mapInsurancePolicyFields,
   );
 }
 
 export function readInsurancePolicyFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): InsurancePolicyDocumentFields {
-  return readInsurancePolicyFields(source).fields;
+  return readStringFieldValues(source, mapInsurancePolicyFields);
 }
 
 const untitledTitle = "Untitled insurance policy";

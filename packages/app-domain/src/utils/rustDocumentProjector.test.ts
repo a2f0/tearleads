@@ -6,6 +6,7 @@ import {
   extractDocumentSearchWithRust,
   projectDocumentWithRust,
   readProjectedFieldsWithRust,
+  readStringFieldValues,
   validateDocumentValueWithRust,
 } from "./rustDocumentProjector";
 
@@ -196,6 +197,34 @@ describe("rustDocumentProjector", () => {
       lastName: "Lovelace",
       nickname: "Countess",
       userId: "user-42",
+    });
+  });
+
+  test("readStringFieldValues matches Rust projected string fields without invoking WASM", () => {
+    const raw = {
+      calendarName: "Work",
+      color: 123,
+      description: null,
+      timeZone: undefined,
+    };
+    const fast = readStringFieldValues(raw, (get) => ({
+      calendarName: get("calendarName"),
+      color: get("color"),
+      description: get("description"),
+      timeZone: get("timeZone"),
+    }));
+    const viaRust = readProjectedFieldsWithRust("calendar", raw, (get) => ({
+      calendarName: get("calendarName"),
+      color: get("color"),
+      description: get("description"),
+      timeZone: get("timeZone"),
+    })).fields;
+    expect(fast).toEqual(viaRust);
+    expect(fast).toEqual({
+      calendarName: "Work",
+      color: "",
+      description: "",
+      timeZone: "",
     });
   });
 
