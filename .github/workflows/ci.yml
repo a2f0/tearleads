@@ -362,14 +362,9 @@ jobs:
       - name: Restore @tearleads/core WASM
         uses: ./.github/actions/use-core-wasm
 
-      # Only the shard's browsers: most shards need Chromium alone.
+      # Only the shard's browsers, from an apt source the runner image has.
       - name: Install Playwright browsers
-        run: |
-          # The runner's Azure mirror has timed out fetching WebKit dependencies.
-          printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
-          browsers=$(bun packages/app-web/scripts/e2eShardBrowsers.ts "$E2E_SHARD")
-          # shellcheck disable=SC2086
-          bun run --cwd packages/app-web playwright install --with-deps $browsers
+        run: sh scripts/testing/installPlaywrightBrowsers.sh "$E2E_SHARD"
 
       - name: Run E2E tests
         run: bun scripts/testing/runVerifiedTurbo.ts e2e --filter=app-web -- "--shard=$E2E_SHARD"

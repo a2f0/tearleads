@@ -375,8 +375,18 @@ test("Web E2E runs every Playwright shard through verified Turbo", async () => {
     'bun scripts/testing/runVerifiedTurbo.ts e2e --filter=app-web -- "--shard=$E2E_SHARD"',
   );
   // Browsers come from the same shard's listing, so none it runs is missing.
-  expect(step("Install Playwright browsers")?.run).toContain(
-    'e2eShardBrowsers.ts "$E2E_SHARD"',
+  expect(step("Install Playwright browsers")?.run).toBe(
+    'sh scripts/testing/installPlaywrightBrowsers.sh "$E2E_SHARD"',
+  );
+  const install = await Bun.file(
+    `${repoRoot}/scripts/testing/installPlaywrightBrowsers.sh`,
+  ).text();
+  expect(install).toContain('e2eShardBrowsers.ts "$shard"');
+  // A runner whose update listed no Ubuntu index still finds the fonts
+  // Playwright installs: the archive is named before the install runs.
+  expect(install.indexOf("ubuntu-archive.sources")).toBeGreaterThan(-1);
+  expect(install.indexOf("ubuntu-archive.sources")).toBeLessThan(
+    install.indexOf("playwright install --with-deps"),
   );
   // Shards fail independently, so each keeps its own failure output.
   expect(step("Upload Playwright failure output")?.with?.name).toContain(
