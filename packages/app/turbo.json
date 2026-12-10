@@ -13,11 +13,16 @@
       ]
     },
     "test": {
-      "description": "The suite boots the API in-process from its source (test/helpers/msw/), so an API change must miss this cache.",
+      "description": "The suite boots the API in-process from its source (test/helpers/msw/) and verifies TS/Rust search projector parity fixtures, so changes to either must miss this cache.",
       "dependsOn": [
         "build",
         "$TURBO_EXTENDS$",
         "@tearleads/api#runtime-sources"
+      ],
+      "inputs": [
+        "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/packages/core/crates/tearleads-engine/src/fixtures/ts_projector_parity_identity.jsonl",
+        "$TURBO_ROOT$/packages/core/crates/tearleads-engine/src/fixtures/ts_projector_parity_records.jsonl"
       ],
       "env": ["TEARLEADS_TEST_FAST_SIGNATURES"]
     }

@@ -660,7 +660,8 @@ to exclude sensitive fields from indexed text and snippets, and optional
 (capped to `DOCUMENT_SEARCH_MAX_TYPE_CHARS`, with `"folder folders"` in
 `container_search_content.type_text`, local SQLite migration v26) in the
 `unicode61` word FTS5 indexes only so typing a type string matches matching
-kinds without substring trigram false positives.
+kinds without substring trigram false positives (queries combining a type word
+with a mid-word substring, such as `"todo rocer"`, match neither tier).
 [`DocumentSearchProjection`](../../../packages/client-sdk/src/data/documents/documentSearchProjection.ts)
 now requires `typeText` (a source-level change for callers building projections
 directly).

@@ -6,7 +6,6 @@ import {
   initializeStoredDocumentKind,
   writeStoredDocumentFields,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
@@ -325,13 +324,12 @@ describe("Search mini-app real Tearleads SDK integration", () => {
   });
 
   test("finds to-do lists when typing 'todo' into the search box", async () => {
-    const { database, sdk } = await createRealSearchFixture(
+    const { database, execSql, sdk } = await createRealSearchFixture(
       "search-mini-app-todo-type",
       { includeRoadmapDoc: true },
     );
     let view: ReturnType<typeof render> | null = null;
     try {
-      const execSql = database.execSql as ExecSql;
       const doc = await createDocument("search-todo-ui-peer");
       try {
         initializeStoredDocumentKind(doc, "todo_list");

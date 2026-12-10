@@ -180,7 +180,51 @@ describe("app document search projectors exclude sensitive fields", () => {
       doc.free();
     }
   });
+});
 
+interface ParityFixtureEntry {
+  readonly kind: string;
+  readonly expected: {
+    readonly search: { readonly typeText: string } | null;
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseParityFixtureEntry(
+  line: string,
+  relPath: string,
+): ParityFixtureEntry {
+  const parsed: unknown = JSON.parse(line);
+  const kind = isRecord(parsed) ? Reflect.get(parsed, "kind") : undefined;
+  if (!isRecord(parsed) || typeof kind !== "string") {
+    throw new Error(`Invalid parity fixture entry kind in ${relPath}`);
+  }
+  const expected = Reflect.get(parsed, "expected");
+  if (!isRecord(expected) || !("search" in expected)) {
+    throw new Error(`Invalid parity fixture expected.search in ${relPath}`);
+  }
+  const search = Reflect.get(expected, "search");
+  if (search === null) {
+    return { expected: { search: null }, kind };
+  }
+  const typeText = isRecord(search)
+    ? Reflect.get(search, "typeText")
+    : undefined;
+  if (!isRecord(search) || typeof typeText !== "string") {
+    throw new Error(
+      `Invalid parity fixture expected.search.typeText in ${relPath}`,
+    );
+  }
+  return {
+    expected: { search: { typeText } },
+    kind,
+  };
+}
+
+describe("documentSearchProjectors parity fixtures", () => {
   test("extractStoredDocumentSearchProjection typeText matches all Rust parity fixtures across every app document kind", async () => {
     const repoRoot = resolve(
       dirname(fileURLToPath(import.meta.url)),
@@ -197,12 +241,7 @@ describe("app document search projectors exclude sensitive fields", () => {
         .trimEnd()
         .split("\n");
       for (const line of lines) {
-        const entry = JSON.parse(line) as {
-          readonly kind: string;
-          readonly expected: {
-            readonly search: { readonly typeText: string } | null;
-          };
-        };
+        const entry = parseParityFixtureEntry(line, relPath);
         const doc = await createDocument("projector-type-text-parity-peer");
         try {
           initializeStoredDocumentKind(
