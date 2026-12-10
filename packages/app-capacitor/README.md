@@ -32,16 +32,17 @@ encrypted disk blobs, and native Rust engine handles (`engineRpc` /
   `<noBackupFilesDir>/tearleads/{sqlite,blobs,engine}/` when the native `.so`
   libraries are packaged in `jniLibs/`.
 - **Fail-closed backend pinning & recovery:**
-  [`storageBootRecoveryState.ts`](src/native/storageBootRecoveryState.ts),
-  [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts), and
-  [`capacitorNativeEngineClient.ts`](src/native/capacitorNativeEngineClient.ts)
-  pin `localStorage["tearleads:capacitor:storage-backend"]` to `"native"` on
-  fresh installs only when `nativeSqlite && nativeBlobs` are available (and
-  expose `AppHostConfig.createEngineClient` when `nativeEngine` is available,
-  while preserving `"webview"` on existing WebView installs). Shipped Fastlane
-  store builds do not yet invoke `build:mobile:{ios,android}` or bundle the
-  native libraries, so fresh installs on shipped builds currently detect
-  `nativeSqlite: false` and pin `"webview"`. Boot failures on a pinned
+  [`storageBootRecoveryState.ts`](src/native/storageBootRecoveryState.ts) and
+  [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts) pin
+  `localStorage["tearleads:capacitor:storage-backend"]` to `"native"` on fresh
+  installs only when `nativeSqlite && nativeBlobs` are available (preserving
+  `"webview"` on existing WebView installs). When `nativeEngine` is available,
+  [`src/index.tsx`](src/index.tsx) also wires `AppHostConfig.createEngineClient`
+  through
+  [`capacitorNativeEngineClient.ts`](src/native/capacitorNativeEngineClient.ts).
+  Shipped Fastlane store builds do not yet invoke `build:mobile:{ios,android}`
+  or bundle the native libraries, so fresh installs on shipped builds currently
+  detect `nativeSqlite: false` and pin `"webview"`. Boot failures on a pinned
   `"native"` vault surface
   [`StorageBootRecovery`](src/native/capacitorStorageBoot.tsx) rather than
   silently switching backends (see

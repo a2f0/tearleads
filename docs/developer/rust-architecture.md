@@ -115,4 +115,6 @@ CLI) through two focused hubs:
   `sync-queues`, `org-manager`, `favorites`, `contacts`, `system-monitor`),
   wired into `AppRuntimeProvider` via `AppHostConfig.createEngineClient` and
   surfaced in System Monitor Environment through `useOptionalEngineSlice` and
-  `useEngineSyncStatus`.
+  `useEngineSyncStatus` (no production app flow calls `EngineProvider.open()`
+  yet; active vaults remain on `DatabaseProvider` / `Tearleads` until the UI
+  cutover).

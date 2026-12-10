@@ -11,15 +11,16 @@ worker per database
 > releases, and Linux Docker / Windows Electrobun builds, or native Rust
 > SQLite on native Electrobun/Capacitor builds) for the imperative `Tearleads`
 > SDK workflows. All three shells (`app-web`, `app-electrobun`, and
-> `app-capacitor`) also wire `AppHostConfig.createEngineClient` into
+> `app-capacitor`) supply `AppHostConfig.createEngineClient` to
 > [`EngineProvider`](../../../packages/app/src/providers/engine/EngineProvider.tsx)
 > (backed by `/engine-worker.js` on web and fallback desktop builds, or native
 > `libtearleads_native` ABI v4 on desktop and linked mobile builds), and
-> [`packages/app`](../../../packages/app/) subscribes via
+> [`packages/app`](../../../packages/app/) exposes
 > [`useOptionalEngineSlice`](../../../packages/app/src/providers/engine/useEngineSlice.ts)
-> and [`useEngineSyncStatus`](../../../packages/app/src/providers/engine/useEngineSlice.ts).
-> Browser OPFS worker behavior is exercised by
-> [`rustEngineWorkerFixture.ts`](../../../packages/app-web/e2e/fixtures/rustEngineWorkerFixture.ts).
+> and [`useEngineSyncStatus`](../../../packages/app/src/providers/engine/useEngineSlice.ts),
+> but no production app workflow calls `EngineProvider.open()` yet (so the
+> engine stays idle until UI cutover). Browser OPFS worker behavior is exercised
+> by [`rustEngineWorkerFixture.ts`](../../../packages/app-web/e2e/fixtures/rustEngineWorkerFixture.ts).
 
 ![Multi-tab browser pages elect one leader via Web Locks and BroadcastChannel keyed by dbName; only the leader spawns /engine-worker.js, which co-locates tearleads_engine_wasm.wasm with synchronous sqlite3.wasm and TLB2 dual-pack OPFS blob storage alongside an async fetch and WebSocket sync effect runner.](../../diagrams/co-located-engine-worker.svg)
 

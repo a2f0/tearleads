@@ -21,8 +21,9 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   `status`-tagged lifecycle state machine for the Rust engine worker host.
 - [`coLocatedRustPushHub.ts`](coLocatedRustPushHub.ts) &
   [`localEngineBlobKey.ts`](localEngineBlobKey.ts): slice-invalidation push hub
-  and shared HKDF-SHA-256 per-scope blob key derivation reused by remote native
-  engine transports.
+  and shared HKDF-SHA-256 per-scope blob key derivation
+  (`deriveLocalEngineBlobKey`, re-exported as `deriveRemoteEngineBlobKey` by
+  [`remoteEngineTransport.ts`](../../engine/remoteEngineTransport.ts)).
 - [`coLocatedRustSyncRunner.ts`](coLocatedRustSyncRunner.ts) &
   [`coLocatedRustSyncHttp.ts`](coLocatedRustSyncHttp.ts): async `fetch`,
   `WebSocket`, and timer effect runner driving `tearleads-engine-wasm`'s
