@@ -231,6 +231,14 @@ test("Clear completed hides completed lanes from list and metrics, keeps others,
       name: EXPLORER_LABELS.syncLanesClearCompletedAction,
     }),
   );
+  await waitFor(() => {
+    expect(
+      reopened.getByRole("button", { name: /Complete/u }).textContent,
+    ).toBe("0Complete");
+  });
+  expect(
+    reopened.getByRole("button", { name: /Registered/u }).textContent,
+  ).toBe("1Registered");
   reopened.rerender(
     renderSyncLanesPanelElement({
       domainScope,

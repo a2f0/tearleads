@@ -33,8 +33,11 @@ const MAX_RETAINED_UPLOAD_ITEMS = 2000;
  */
 export interface ExplorerUploadHistory {
   add: (items: ReadonlyArray<ExplorerUploadItem>) => void;
-  /** Drop every confirmed completed (`uploaded`) item; keeps all other states. */
-  clearCompleted: () => void;
+  /**
+   * Drop confirmed completed (`uploaded`) items; when `itemIds` is given, only
+   * matching `uploaded` items are removed so joined rows keep their identity.
+   */
+  clearCompleted: (itemIds?: ReadonlySet<string>) => void;
   dispatch: (itemIds: Iterable<string>, event: ExplorerUploadItemEvent) => void;
   getSnapshot: () => ReadonlyArray<ExplorerUploadItem>;
   /** Unique across every manager that shares this scope. */
@@ -174,9 +177,13 @@ function createExplorerUploadHistory(
           trimRetainedUploadItems([...sliceStore.getSnapshot(), ...added]),
         );
     },
-    clearCompleted() {
+    clearCompleted(itemIds) {
       const current = sliceStore.getSnapshot();
-      const remaining = current.filter((item) => item.status !== "uploaded");
+      const remaining = current.filter(
+        (item) =>
+          item.status !== "uploaded" ||
+          (itemIds !== undefined && !itemIds.has(item.id)),
+      );
       if (remaining.length !== current.length) {
         publish(remaining);
       }

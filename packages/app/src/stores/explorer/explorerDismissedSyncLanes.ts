@@ -7,8 +7,9 @@ import type {
 /**
  * Identifies the exact completed state a lane was in when the user cleared it.
  * Checking `registrationIndex` alongside `runCount` and timestamps ensures an
- * evicted observational upload lane that is later recreated with the same key
- * still reappears as new work.
+ * evicted observational upload lane recreated with the same key reappears as
+ * new work, and including `lastActionAt` fails safe so any later lane activity
+ * brings the row back.
  */
 export interface SyncLaneCompletionWatermark {
   readonly lastActionAt: string;

@@ -400,4 +400,32 @@ test("Clear completed uploads stays disabled when the only uploaded file has a p
     name: EXPLORER_LABELS.outgoingClearCompletedAction,
   }) as HTMLButtonElement;
   expect(clearButton.disabled).toBe(true);
+
+  // Adding a standalone Complete upload enables Clear; clicking it removes only
+  // the standalone Complete row while keeping the joined queued file intact.
+  act(() => {
+    getOrCreateExplorerUploadHistory(world.domainScope).add([
+      {
+        containerId: "folder",
+        error: null,
+        fileName: "standalone.txt",
+        fileSize: 24,
+        id: "upload-standalone",
+        localId: "standalone",
+        status: "uploaded",
+        storageKeys: [],
+      },
+    ]);
+  });
+
+  await waitFor(() =>
+    expectRow(view, "standalone.txt", { percent: "100", status: "Complete" }),
+  );
+  expect(clearButton.disabled).toBe(false);
+
+  fireEvent.click(clearButton);
+
+  await waitFor(() => expect(view.queryByText("standalone.txt")).toBeNull());
+  expectRow(view, "alpha.txt", { percent: "25", status: "Queued" });
+  expect(clearButton.disabled).toBe(true);
 });

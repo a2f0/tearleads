@@ -201,8 +201,21 @@ test("clearCompleted removes only uploaded items and ignores scopes with none", 
   history.add([make("done-1", "uploaded"), make("done-2", "uploaded")]);
   notifications = 0;
 
-  history.clearCompleted();
+  // Passing an id filter removes only matching uploaded items.
+  history.clearCompleted(new Set(["done-1", "failed"]));
   expect(notifications).toBe(1);
+  expect(history.getSnapshot().map((item) => item.id)).toEqual([
+    "queued",
+    "importing",
+    "imported",
+    "removed",
+    "failed",
+    "cancelled",
+    "done-2",
+  ]);
+
+  history.clearCompleted();
+  expect(notifications).toBe(2);
   expect(history.getSnapshot().map((item) => item.id)).toEqual([
     "queued",
     "importing",
@@ -213,5 +226,5 @@ test("clearCompleted removes only uploaded items and ignores scopes with none", 
   ]);
 
   history.clearCompleted();
-  expect(notifications).toBe(1);
+  expect(notifications).toBe(2);
 });

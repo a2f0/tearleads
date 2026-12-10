@@ -7,7 +7,7 @@ import {
   requestAllDomainSyncLanes,
 } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   MiniAppButton,
   MiniAppNoticeBanner,
@@ -41,7 +41,11 @@ import {
 } from "../sync/useWriteQueueActions";
 import { countWriteQueueWrites } from "../sync/writeQueueItems";
 import { ExplorerOutgoingTable } from "./ExplorerOutgoingTable";
-import { deriveOutgoingRows, type OutgoingRow } from "./outgoingRows";
+import {
+  deriveOutgoingRows,
+  getCompletedOutgoingUploadIds,
+  type OutgoingRow,
+} from "./outgoingRows";
 import { isOutstandingUploadStatus } from "./uploadTransfer";
 
 const NO_ITEMS: ReadonlyArray<PendingWriteQueueItem> = [];
@@ -361,36 +365,29 @@ export function ExplorerOutgoingPanel({
   );
   const actions = useWriteQueueActions(documentQueries, domainScope);
   const writes = state.status === "failed" ? NO_ITEMS : getQueueItems(state);
-  const pendingUploadDocumentIds = useMemo(
-    () =>
-      new Set(
-        writes.flatMap((write) =>
-          write.objectKind === "document" && write.namespace === null
-            ? [write.localId]
-            : [],
-        ),
-      ),
-    [writes],
-  );
   // Only standalone completed uploads render as Complete in the table; an
   // uploaded file whose document later acquired a pending write reads as that
-  // queued write instead.
-  const hasCompletedUploads = useMemo(
+  // queued write instead, so clear only the standalone Complete rows.
+  const completedUploadIds = useMemo(
     () =>
-      shared.uploadManager.items.some(
-        (item) =>
-          item.status === "uploaded" &&
-          (item.localId === null ||
-            !pendingUploadDocumentIds.has(item.localId)),
-      ),
-    [pendingUploadDocumentIds, shared.uploadManager.items],
+      getCompletedOutgoingUploadIds({
+        uploads: shared.uploadManager.items,
+        writes,
+      }),
+    [shared.uploadManager.items, writes],
   );
+  const completedUploadIdsRef = useRef(completedUploadIds);
+  useLayoutEffect(() => {
+    completedUploadIdsRef.current = completedUploadIds;
+  }, [completedUploadIds]);
   const handleRefresh = useCallback(
     () => requestAllDomainSyncLanes(domainScope),
     [domainScope],
   );
   const handleClearCompleted = useCallback(() => {
-    getOrCreateExplorerUploadHistory(domainScope).clearCompleted();
+    const ids = completedUploadIdsRef.current;
+    if (ids.length === 0) return;
+    getOrCreateExplorerUploadHistory(domainScope).clearCompleted(new Set(ids));
   }, [domainScope]);
   // The same Refresh as Incoming: re-request sync for the scope, which
   // re-drives each imported file's existing upload (never re-importing it)
@@ -401,7 +398,7 @@ export function ExplorerOutgoingPanel({
     priority: 200,
   });
   useExplorerClearCompletedAction({
-    disabled: !hasCompletedUploads,
+    disabled: completedUploadIds.length === 0,
     id: "explorer-outgoing-clear-completed",
     label: EXPLORER_LABELS.outgoingClearCompletedAction,
     onClear: handleClearCompleted,
