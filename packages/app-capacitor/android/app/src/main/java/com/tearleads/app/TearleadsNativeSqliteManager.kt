@@ -18,7 +18,7 @@ internal interface TearleadsSqliteBackend {
  * bundled Rust Android native libraries compile and pass JVM unit tests cleanly.
  */
 internal object TearleadsNativeSqliteBridge : TearleadsSqliteBackend {
-    private const val EXPECTED_ABI_VERSION = 3
+    private const val EXPECTED_ABI_VERSION = 4
 
     val isAvailable: Boolean = loadLibraries()
 

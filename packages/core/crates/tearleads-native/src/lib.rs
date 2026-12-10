@@ -10,6 +10,12 @@ mod buffer;
 #[cfg(not(target_arch = "wasm32"))]
 mod core_abi;
 #[cfg(not(target_arch = "wasm32"))]
+mod engine_abi;
+#[cfg(not(target_arch = "wasm32"))]
+mod engine_blobs;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod engine_tests;
+#[cfg(not(target_arch = "wasm32"))]
 mod keychain_abi;
 #[cfg(not(target_arch = "wasm32"))]
 mod sqlite_abi;
@@ -21,6 +27,11 @@ pub use core_abi::{
     tearleads_native_aead_open, tearleads_native_aead_seal, tearleads_native_backup_chunk_open,
     tearleads_native_backup_chunk_seal, tearleads_native_core_version,
     tearleads_native_dispatch_rpc,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use engine_abi::{
+    tearleads_native_engine_call, tearleads_native_engine_close,
+    tearleads_native_engine_open_memory, tearleads_native_engine_open_persistent,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use keychain_abi::{

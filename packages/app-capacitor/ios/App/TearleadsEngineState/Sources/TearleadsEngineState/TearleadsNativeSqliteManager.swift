@@ -9,7 +9,7 @@ protocol TearleadsSqliteBackend: AnyObject {
     func close(handle: UInt64)
 }
 
-private let expectedNativeAbiVersion: UInt32 = 3
+private let expectedNativeAbiVersion: UInt32 = 4
 
 /// Dynamic C-ABI adapter over `libtearleads_native` (`TearleadsNative.xcframework`
 /// or `libtearleads_native.dylib`). Resolves exported symbols at runtime via

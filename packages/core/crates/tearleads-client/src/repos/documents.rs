@@ -3,13 +3,16 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text};
+use super::{
+    RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
+};
 
 pub use super::document_projections::{
     ContactProjectionRecord, DocumentProjectionRecord, delete_contact_projection,
-    delete_document_projection, get_contact_projection, list_document_container_links,
-    list_document_projections_in_container, replace_document_container_links,
-    unlink_document_container, upsert_contact_projection, upsert_document_projection,
+    delete_document_projection, get_contact_projection, list_contact_projections,
+    list_document_container_links, list_document_projections_in_container,
+    replace_document_container_links, unlink_document_container,
+    update_document_projection_container, upsert_contact_projection, upsert_document_projection,
 };
 
 /// Terminal refusal code that cannot be overwritten or cleared by retries.
@@ -364,4 +367,67 @@ pub fn set_document_sync_failure<S: StoragePort + ?Sized>(
         ],
     )?;
     Ok(res.rows_affected > 0)
+}
+
+/// Deletes local document state, CRDT history, container links, attachment
+/// projections, and sync/verdict metadata for `(app_kind, local_id)` inside a
+/// savepoint. Returns `true` if a `documents` row existed.
+///
+/// Callers tearing down a full document should compose this with projection
+/// teardown (`delete_document_projections`) inside the same savepoint.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_document_local_records<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<bool, RepoError> {
+    run_in_savepoint(storage, "delete_doc_local", |tx| {
+        let scoped = vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+        ];
+        for sql in [
+            r#"DELETE FROM "document_history_updates" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_history_checkpoints" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_recorded_attachment_slots" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_sync_progress" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_void_updates" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_peer_preemptions" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_loro_isolation" WHERE app_kind = ?1 AND local_id = ?2"#,
+            r#"DELETE FROM "document_loro_windows" WHERE app_kind = ?1 AND local_id = ?2"#,
+        ] {
+            let _ = exec_sql(tx, sql, scoped.clone())?;
+        }
+        let existing_server_id =
+            get_document(tx, app_kind, local_id)?.and_then(|doc| doc.document_id);
+        let by_local = vec![SqlValue::Text(local_id.to_owned())];
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
+            by_local.clone(),
+        )?;
+        if let Some(server_id) = existing_server_id
+            && server_id != local_id
+        {
+            let _ = exec_sql(
+                tx,
+                r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
+                vec![SqlValue::Text(server_id)],
+            )?;
+        }
+        for sql in [
+            r#"DELETE FROM "document_attachment_blob_projection" WHERE local_id = ?1"#,
+            r#"DELETE FROM "document_pending_attachments" WHERE local_id = ?1"#,
+        ] {
+            let _ = exec_sql(tx, sql, by_local.clone())?;
+        }
+        let doc_del = exec_sql(
+            tx,
+            r#"DELETE FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#,
+            scoped,
+        )?;
+        Ok(doc_del.rows_affected > 0)
+    })
 }

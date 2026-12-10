@@ -268,6 +268,30 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Lists all rows in `local_intents` in FIFO `created_at ASC, id ASC` order.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_all_local_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    limit: usize,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+    let res = exec_sql(
+        storage,
+        &format!(
+            r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
+               ORDER BY created_at ASC, id ASC
+               LIMIT ?1"#
+        ),
+        vec![SqlValue::Integer(lim)],
+    )?;
+    res.rows.iter().map(decode_local_intent).collect()
+}
+
 /// Lists intents for `(lane, sync_status)` in FIFO `created_at` order.
 ///
 /// # Errors

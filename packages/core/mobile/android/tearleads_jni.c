@@ -177,3 +177,113 @@ Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeSqliteClose(
   (void)clazz;
   (void)tearleads_native_sqlite_close((uint64_t)handle);
 }
+
+JNIEXPORT jlong JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeEngineOpenMemory(
+    JNIEnv *env, jclass clazz) {
+  (void)clazz;
+  uint64_t handle = 0;
+  uint64_t err_ptr = 0;
+  uint64_t err_len = 0;
+  int32_t rc = tearleads_native_engine_open_memory(&handle, &err_ptr, &err_len);
+  if (rc != 0) {
+    throw_native_error(env, err_ptr, err_len,
+                       "Failed to open native memory engine.");
+    return 0;
+  }
+  return (jlong)handle;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeEngineOpenPersistent(
+    JNIEnv *env, jclass clazz, jbyteArray path_arr, jbyteArray key_arr,
+    jbyteArray blob_dir_arr) {
+  (void)clazz;
+  if (path_arr == NULL || key_arr == NULL || blob_dir_arr == NULL) {
+    throw_native_error(env, 0, 0, "Null path, key, or blob directory array.");
+    return 0;
+  }
+  jsize path_len = (*env)->GetArrayLength(env, path_arr);
+  jsize key_len = (*env)->GetArrayLength(env, key_arr);
+  jsize blob_dir_len = (*env)->GetArrayLength(env, blob_dir_arr);
+  if (path_len < 0 || blob_dir_len < 0 ||
+      key_len != TEARLEADS_SQLITE_KEY_BYTES) {
+    throw_native_error(
+        env, 0, 0,
+        "Invalid engine path length or non-32-byte cipher key.");
+    return 0;
+  }
+  uint8_t key_buf[TEARLEADS_SQLITE_KEY_BYTES];
+  (*env)->GetByteArrayRegion(env, key_arr, 0, TEARLEADS_SQLITE_KEY_BYTES,
+                             (jbyte *)key_buf);
+  if ((*env)->ExceptionCheck(env)) {
+    zeroize_bytes(key_buf, sizeof(key_buf));
+    return 0;
+  }
+  jbyte *path_bytes = (*env)->GetByteArrayElements(env, path_arr, NULL);
+  if (path_bytes == NULL) {
+    zeroize_bytes(key_buf, sizeof(key_buf));
+    return 0;
+  }
+  jbyte *blob_dir_bytes = (*env)->GetByteArrayElements(env, blob_dir_arr, NULL);
+  if (blob_dir_bytes == NULL) {
+    zeroize_bytes(key_buf, sizeof(key_buf));
+    (*env)->ReleaseByteArrayElements(env, path_arr, path_bytes, JNI_ABORT);
+    return 0;
+  }
+  uint64_t handle = 0;
+  uint64_t err_ptr = 0;
+  uint64_t err_len = 0;
+  int32_t rc = tearleads_native_engine_open_persistent(
+      (const uint8_t *)path_bytes, (uint64_t)path_len, key_buf,
+      (uint64_t)TEARLEADS_SQLITE_KEY_BYTES, (const uint8_t *)blob_dir_bytes,
+      (uint64_t)blob_dir_len, 0, &handle, &err_ptr, &err_len);
+  zeroize_bytes(key_buf, sizeof(key_buf));
+  (*env)->ReleaseByteArrayElements(env, blob_dir_arr, blob_dir_bytes,
+                                   JNI_ABORT);
+  (*env)->ReleaseByteArrayElements(env, path_arr, path_bytes, JNI_ABORT);
+  if (rc != 0) {
+    throw_native_error(env, err_ptr, err_len,
+                       "Failed to open native persistent engine.");
+    return 0;
+  }
+  return (jlong)handle;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeEngineCall(
+    JNIEnv *env, jclass clazz, jlong handle, jbyteArray req_arr) {
+  (void)clazz;
+  if (req_arr == NULL) {
+    throw_native_error(env, 0, 0, "Null engine command request array.");
+    return NULL;
+  }
+  jsize req_len = (*env)->GetArrayLength(env, req_arr);
+  if (req_len < 0) {
+    throw_native_error(env, 0, 0, "Invalid negative engine request length.");
+    return NULL;
+  }
+  jbyte *req_bytes = (*env)->GetByteArrayElements(env, req_arr, NULL);
+  if (req_bytes == NULL) {
+    return NULL;
+  }
+  uint64_t out_ptr = 0;
+  uint64_t out_len = 0;
+  int32_t rc = tearleads_native_engine_call(
+      (uint64_t)handle, (const uint8_t *)req_bytes, (uint64_t)req_len, &out_ptr,
+      &out_len);
+  (*env)->ReleaseByteArrayElements(env, req_arr, req_bytes, JNI_ABORT);
+  if (rc != 0) {
+    throw_native_error(env, out_ptr, out_len, "Native engine command failed.");
+    return NULL;
+  }
+  return take_native_bytes(env, out_ptr, out_len);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeEngineClose(
+    JNIEnv *env, jclass clazz, jlong handle) {
+  (void)env;
+  (void)clazz;
+  (void)tearleads_native_engine_close((uint64_t)handle);
+}

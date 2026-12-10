@@ -1,28 +1,13 @@
+import { createEngineDomainMethods } from "./engineCommands";
+import type { EngineWasmHost } from "./engineCommandTypes";
 import {
-  decodeBase64,
   decodeUtf8,
   encodeBase64,
   encodeUtf8,
   executeHostBlobJson,
   executeHostSqlJson,
 } from "./engineWasmCodec";
-import {
-  decodeBackupExportResult,
-  decodeBackupInspectResult,
-  decodeBackupRestoreResult,
-  decodeCalendarItems,
-  decodeContainers,
-  decodeDocuments,
-  decodeMigrateResult,
-  decodeReadDocumentResult,
-  decodeSaveDocumentResult,
-  decodeStringArray,
-  decodeVersionInfo,
-  optStringOrNull,
-  reqNumber,
-  reqString,
-  unwrapEnvelope,
-} from "./engineWasmDecoders";
+import { unwrapEnvelope } from "./engineWasmDecoders";
 import {
   assertAllowedImports,
   bindEngineExports,
@@ -30,7 +15,6 @@ import {
   defaultFillRandom,
 } from "./engineWasmImports";
 import {
-  assertBoundedPayload,
   type EngineWasmHostState,
   EngineWasmTrappedError,
   INITIAL_ENGINE_WASM_HOST_STATE,
@@ -43,25 +27,22 @@ import {
   writeWasmMemoryBuffer,
 } from "./engineWasmState";
 import { createEngineWasmSyncMethods } from "./engineWasmSyncDecoders";
-import type {
-  CreateEngineWasmHostOptions,
-  EngineWasmBackupExportOptions,
-  EngineWasmBackupExportResult,
-  EngineWasmBackupInspectResult,
-  EngineWasmBackupRestoreOptions,
-  EngineWasmBackupRestoreResult,
-  EngineWasmCalendarItem,
-  EngineWasmContainerInput,
-  EngineWasmContainerSummary,
-  EngineWasmDocumentSummary,
-  EngineWasmHost,
-  EngineWasmMigrateResult,
-  EngineWasmReadDocumentResult,
-  EngineWasmSaveDocumentInput,
-  EngineWasmSaveDocumentResult,
-  EngineWasmVersionInfo,
-} from "./engineWasmTypes";
+import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
 
+export type {
+  EngineContactSummary,
+  EngineContainerTombstoneResult,
+  EngineDeleteDocumentResult,
+  EngineDeviceEnrollmentSummary,
+  EngineDocumentHistoryItem,
+  EngineDomainMethods,
+  EngineLocalIntentSummary,
+  EngineLocalSyncNoticeSummary,
+  EngineOrgReadModelResult,
+  EngineOrgSyncPausesResult,
+  EngineSecurityIncidentSummary,
+  EngineWasmHost,
+} from "./engineCommandTypes";
 export type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
@@ -79,6 +60,7 @@ export {
 export type {
   EngineWasmHostEffect,
   EngineWasmPendingDocumentSync,
+  EngineWasmPullDocumentPageInput,
   EngineWasmRealtimeState,
   EngineWasmSyncConfig,
   EngineWasmSyncHttpHeader,
@@ -102,7 +84,6 @@ export type {
   EngineWasmContainerInput,
   EngineWasmContainerSummary,
   EngineWasmDocumentSummary,
-  EngineWasmHost,
   EngineWasmMigrateResult,
   EngineWasmReadDocumentResult,
   EngineWasmSaveDocumentInput,
@@ -161,121 +142,8 @@ class EngineWasmHostImpl {
     return this.hostState;
   }
 
-  version(): EngineWasmVersionInfo {
-    return decodeVersionInfo(this.callJson("version", {}));
-  }
-
-  migrateSchema(): EngineWasmMigrateResult {
-    return decodeMigrateResult(this.callJson("migrateSchema", {}));
-  }
-
-  upsertContainer(params: EngineWasmContainerInput): { readonly id: string } {
-    const res = this.callJson("upsertContainer", { ...params });
-    return { id: reqString(res, "id", "upsertContainer") };
-  }
-
-  listContainers(
-    organizationId?: string,
-  ): ReadonlyArray<EngineWasmContainerSummary> {
-    return decodeContainers(
-      this.callJson(
-        "listContainers",
-        organizationId !== undefined ? { organizationId } : {},
-      ),
-    );
-  }
-
-  saveDocument(
-    params: EngineWasmSaveDocumentInput,
-  ): EngineWasmSaveDocumentResult {
-    return decodeSaveDocumentResult(
-      this.callJson("saveDocument", {
-        ...params,
-        runtimePeerSeed: params.runtimePeerSeed ?? this.runtimePeerSeed,
-      }),
-    );
-  }
-
-  readDocument(localId: string): EngineWasmReadDocumentResult {
-    return decodeReadDocumentResult(this.callJson("readDocument", { localId }));
-  }
-
-  listDocuments(containerId: string): ReadonlyArray<EngineWasmDocumentSummary> {
-    return decodeDocuments(this.callJson("listDocuments", { containerId }));
-  }
-
-  searchDocuments(query: string, limit?: number): ReadonlyArray<string> {
-    const res = this.callJson("searchDocuments", {
-      query,
-      ...(limit !== undefined ? { limit } : {}),
-    });
-    return decodeStringArray(res, "localIds", "searchDocuments");
-  }
-
-  queryCalendar(
-    startDate: string,
-    endDate: string,
-  ): ReadonlyArray<EngineWasmCalendarItem> {
-    return decodeCalendarItems(
-      this.callJson("queryCalendar", { endDate, startDate }),
-    );
-  }
-
-  writeBlob(
-    storageKey: string,
-    bytes: Uint8Array,
-  ): { readonly byteLength: number } {
-    assertBoundedPayload(bytes, "blob payload");
-    const res = this.callJson("writeBlob", {
-      dataBase64: encodeBase64(bytes),
-      storageKey,
-    });
-    return { byteLength: reqNumber(res, "byteLength", "writeBlob") };
-  }
-
-  readBlob(storageKey: string): Uint8Array | null {
-    const res = this.callJson("readBlob", { storageKey });
-    const raw = optStringOrNull(res, "dataBase64", "readBlob");
-    return raw === null ? null : decodeBase64(raw);
-  }
-
-  deleteBlob(storageKey: string): void {
-    this.callJson("deleteBlob", { storageKey });
-  }
-
-  exportBackup(
-    exportOpts: EngineWasmBackupExportOptions,
-  ): EngineWasmBackupExportResult {
-    return decodeBackupExportResult(
-      this.callJson("exportBackup", { ...exportOpts }),
-      decodeBase64,
-    );
-  }
-
-  inspectBackup(
-    archiveBytes: Uint8Array,
-    password?: string,
-  ): EngineWasmBackupInspectResult {
-    assertBoundedPayload(archiveBytes, "backup archive");
-    return decodeBackupInspectResult(
-      this.callJson("inspectBackup", {
-        archiveBase64: encodeBase64(archiveBytes),
-        ...(password !== undefined ? { password } : {}),
-      }),
-    );
-  }
-
-  restoreBackup(
-    archiveBytes: Uint8Array,
-    restoreOpts: EngineWasmBackupRestoreOptions = {},
-  ): EngineWasmBackupRestoreResult {
-    assertBoundedPayload(archiveBytes, "backup archive");
-    return decodeBackupRestoreResult(
-      this.callJson("restoreBackup", {
-        ...restoreOpts,
-        archiveBase64: encodeBase64(archiveBytes),
-      }),
-    );
+  get peerSeed(): string {
+    return this.runtimePeerSeed;
   }
 
   dispose(): void {
@@ -463,32 +331,18 @@ export function createEngineWasmHost(
   options: CreateEngineWasmHostOptions,
 ): EngineWasmHost {
   const core = new EngineWasmHostImpl(options);
-  const sync = createEngineWasmSyncMethods((method, params) =>
-    core.callJson(method, params),
-  );
+  const callJson = (
+    method: string,
+    params: Record<string, unknown>,
+  ): Record<string, unknown> => core.callJson(method, params);
+  const domain = createEngineDomainMethods(callJson, core.peerSeed);
+  const sync = createEngineWasmSyncMethods(callJson);
   return {
-    deleteBlob: (storageKey) => core.deleteBlob(storageKey),
+    ...domain,
+    ...sync,
     dispose: () => core.dispose(),
-    exportBackup: (exportOpts) => core.exportBackup(exportOpts),
-    inspectBackup: (archiveBytes, password) =>
-      core.inspectBackup(archiveBytes, password),
-    listContainers: (organizationId) => core.listContainers(organizationId),
-    listDocuments: (containerId) => core.listDocuments(containerId),
-    migrateSchema: () => core.migrateSchema(),
-    queryCalendar: (startDate, endDate) =>
-      core.queryCalendar(startDate, endDate),
-    readBlob: (storageKey) => core.readBlob(storageKey),
-    readDocument: (localId) => core.readDocument(localId),
-    restoreBackup: (archiveBytes, restoreOpts) =>
-      core.restoreBackup(archiveBytes, restoreOpts),
-    saveDocument: (params) => core.saveDocument(params),
-    searchDocuments: (query, limit) => core.searchDocuments(query, limit),
     get state() {
       return core.state;
     },
-    ...sync,
-    upsertContainer: (params) => core.upsertContainer(params),
-    version: () => core.version(),
-    writeBlob: (storageKey, bytes) => core.writeBlob(storageKey, bytes),
   };
 }

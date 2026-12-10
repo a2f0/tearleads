@@ -7,6 +7,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
+use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands::{opt_str, req_str};
@@ -211,4 +212,121 @@ pub(crate) fn cmd_sync_status(
     state: &mut WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
     Ok(require_sync(state)?.status_json(&[]))
+}
+
+pub(crate) fn cmd_sync_request_document(
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?.to_owned();
+    let document_id = req_str(params, "documentId")?.to_owned();
+    let runtime = require_sync(state)?;
+    runtime.request_document_sync(local_id, document_id);
+    Ok(runtime.status_json(&[]))
+}
+
+pub(crate) fn cmd_sync_request_attachment(
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?.to_owned();
+    let document_id = req_str(params, "documentId")?.to_owned();
+    let runtime = require_sync(state)?;
+    runtime.request_attachment_sync(local_id, document_id);
+    Ok(runtime.status_json(&[]))
+}
+
+pub(crate) fn cmd_sync_pull_document_page<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let document_id = req_str(params, "documentId")?.to_owned();
+    let content_key_epoch = u32::try_from(req_u64(params, "contentKeyEpoch")?).map_err(|_| {
+        (
+            "invalid_params",
+            "'contentKeyEpoch' out of u32 range".to_owned(),
+        )
+    })?;
+    let expected_link_set_manifest_hash =
+        req_str(params, "expectedLinkSetManifestHash")?.to_owned();
+    let expected_target_hash = req_str(params, "expectedTargetHash")?.to_owned();
+    let max_page_updates = match params.get("maxPageUpdates") {
+        None | Some(Value::Null) => None,
+        Some(raw) => Some(
+            raw.as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| {
+                    (
+                        "invalid_params",
+                        "'maxPageUpdates' must be a non-negative 32-bit integer".to_owned(),
+                    )
+                })?,
+        ),
+    };
+    let frontier = DocumentPullFrontier {
+        document_id,
+        content_key_epoch,
+        expected_link_set_manifest_hash,
+        expected_target_hash,
+        local_version_vector: opt_str(params, "localVersionVector")?.map(str::to_owned),
+        max_page_updates,
+        min_lsn: opt_str(params, "minLsn")?.map(str::to_owned),
+        processed_through_update_id: opt_str(params, "processedThroughUpdateId")?
+            .map(str::to_owned),
+        pull_cursor: opt_str(params, "pullCursor")?.map(str::to_owned),
+    };
+    require_sync(state)?.start_document_pull_page(host, frontier)
+}
+
+pub(crate) fn cmd_sync_fetch_purge_proof<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let document_id = req_str(params, "documentId")?.to_owned();
+    let checkpoint_manifest_hash = opt_str(params, "checkpointManifestHash")?.map(str::to_owned);
+    require_sync(state)?.start_purge_proof_fetch(host, document_id, checkpoint_manifest_hash)
+}
+
+pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let Some(arr) = params.get("containerIds").and_then(Value::as_array) else {
+        return Err((
+            "invalid_params",
+            "missing required 'containerIds' array".to_owned(),
+        ));
+    };
+    let mut container_ids = Vec::with_capacity(arr.len());
+    for raw in arr {
+        let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {
+            return Err((
+                "invalid_params",
+                "every entry in 'containerIds' must be a non-empty string".to_owned(),
+            ));
+        };
+        container_ids.push(cid.to_owned());
+    }
+    let include_metadata = match params.get("includeMetadataDocument") {
+        None | Some(Value::Null) => false,
+        Some(raw) => raw.as_bool().ok_or_else(|| {
+            (
+                "invalid_params",
+                "'includeMetadataDocument' must be a boolean".to_owned(),
+            )
+        })?,
+    };
+    require_sync(state)?.start_container_projections_query(host, container_ids, include_metadata)
+}
+
+pub(crate) fn cmd_sync_list_document_attachments<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let document_id = req_str(params, "documentId")?.to_owned();
+    require_sync(state)?.start_document_attachments_list(host, document_id)
 }

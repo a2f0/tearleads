@@ -304,6 +304,95 @@ pub fn get_contact_projection<S: StoragePort + ?Sized>(
     }))
 }
 
+/// Lists all `contact_projection` rows (optionally filtered by `container_id`),
+/// ordered by `first_name ASC, last_name ASC, local_id ASC`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_contact_projections<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: Option<&str>,
+) -> Result<Vec<ContactProjectionRecord>, RepoError> {
+    let res = if let Some(cid) = container_id {
+        exec_sql(
+            storage,
+            r#"SELECT local_id, document_id, container_id, first_name, last_name,
+                      nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
+               FROM "contact_projection"
+               WHERE container_id = ?1
+               ORDER BY first_name ASC, last_name ASC, local_id ASC"#,
+            vec![SqlValue::Text(cid.to_owned())],
+        )?
+    } else {
+        exec_sql(
+            storage,
+            r#"SELECT local_id, document_id, container_id, first_name, last_name,
+                      nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
+               FROM "contact_projection"
+               ORDER BY first_name ASC, last_name ASC, local_id ASC"#,
+            Vec::new(),
+        )?
+    };
+    res.rows
+        .iter()
+        .map(|row| {
+            Ok(ContactProjectionRecord {
+                local_id: req_text(row, "contact_projection", "local_id")?,
+                document_id: opt_text(row, "contact_projection", "document_id")?,
+                container_id: opt_text(row, "contact_projection", "container_id")?,
+                first_name: req_text(row, "contact_projection", "first_name")?,
+                last_name: req_text(row, "contact_projection", "last_name")?,
+                nickname: req_text(row, "contact_projection", "nickname")?,
+                birthday: req_text(row, "contact_projection", "birthday")?,
+                user_id: opt_text(row, "contact_projection", "user_id")?,
+                encapsulation_public_key: opt_text(
+                    row,
+                    "contact_projection",
+                    "encapsulation_public_key",
+                )?,
+                is_self: req_bool(row, "contact_projection", "is_self")?,
+                updated_at: req_text(row, "contact_projection", "updated_at")?,
+            })
+        })
+        .collect()
+}
+
+/// Updates the primary `container_id` on `document_projection` and
+/// `contact_projection` for `local_id` after container link replacement.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn update_document_projection_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    container_id: Option<&str>,
+    updated_at: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"UPDATE "document_projection"
+           SET container_id = ?2, updated_at = ?3
+           WHERE local_id = ?1"#,
+        vec![
+            SqlValue::Text(local_id.to_owned()),
+            opt_text_bind(container_id),
+            SqlValue::Text(updated_at.to_owned()),
+        ],
+    )?;
+    let _ = exec_sql(
+        storage,
+        r#"UPDATE "contact_projection"
+           SET container_id = ?2, updated_at = ?3
+           WHERE local_id = ?1"#,
+        vec![
+            SqlValue::Text(local_id.to_owned()),
+            opt_text_bind(container_id),
+            SqlValue::Text(updated_at.to_owned()),
+        ],
+    )?;
+    Ok(())
+}
+
 /// Lists `document_projection` summaries in a container ordered newest-first
 /// using `document_projection_container_updated_idx`.
 ///

@@ -13,11 +13,9 @@ import type {
   EngineWasmHostEffect,
   EngineWasmPendingDocumentSync,
   EngineWasmRealtimeState,
-  EngineWasmSyncConfig,
   EngineWasmSyncHttpHeader,
-  EngineWasmSyncHttpResponse,
   EngineWasmSyncLifecycle,
-  EngineWasmSyncSessionInput,
+  EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "./engineWasmSyncTypes";
 
@@ -166,11 +164,16 @@ function decodePendingSyncList(
 }
 
 function decodeSyncStatus(obj: Record<string, unknown>): EngineWasmSyncStatus {
+  const rawWorkflow = prop(obj, "lastWorkflowResult");
   return {
     authenticated: reqBoolean(obj, "authenticated", "syncStatus"),
     effects: asArray(prop(obj, "effects"), "syncStatus.effects").map(
       decodeHostEffect,
     ),
+    lastWorkflowResult:
+      rawWorkflow === null || rawWorkflow === undefined
+        ? null
+        : asRecord(rawWorkflow, "syncStatus.lastWorkflowResult"),
     lifecycle: decodeLifecycle(reqString(obj, "lifecycle", "syncStatus")),
     pendingAttachmentSyncs: decodePendingSyncList(
       prop(obj, "pendingAttachmentSyncs"),
@@ -191,30 +194,6 @@ function decodeSyncStatus(obj: Record<string, unknown>): EngineWasmSyncStatus {
     ),
     treeReady: reqBoolean(obj, "treeReady", "syncStatus"),
   };
-}
-
-export interface EngineWasmSyncMethods {
-  syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
-  syncSetSession(session: EngineWasmSyncSessionInput): EngineWasmSyncStatus;
-  syncRequestCrawl(options?: {
-    readonly parentId?: string;
-    readonly containerId?: string;
-  }): EngineWasmSyncStatus;
-  syncStep(): EngineWasmSyncStatus;
-  syncDeliverHttpResponse(
-    requestId: number,
-    response: EngineWasmSyncHttpResponse,
-  ): EngineWasmSyncStatus;
-  syncDeliverHttpError(
-    requestId: number,
-    message: string,
-  ): EngineWasmSyncStatus;
-  syncOnWsOpen(): EngineWasmSyncStatus;
-  syncOnWsFrame(text: string): EngineWasmSyncStatus;
-  syncOnWsClose(code?: number): EngineWasmSyncStatus;
-  syncOnTimer(timerId: number): EngineWasmSyncStatus;
-  syncLogout(): EngineWasmSyncStatus;
-  syncStatus(): EngineWasmSyncStatus;
 }
 
 export function createEngineWasmSyncMethods(
@@ -240,8 +219,23 @@ export function createEngineWasmSyncMethods(
         }),
       );
     },
+    syncFetchPurgeProof(documentId, checkpointManifestHash) {
+      return decodeSyncStatus(
+        callJson("syncFetchPurgeProof", {
+          documentId,
+          ...(checkpointManifestHash !== undefined
+            ? { checkpointManifestHash }
+            : {}),
+        }),
+      );
+    },
     syncInit(config) {
       return decodeSyncStatus(callJson("syncInit", { ...config }));
+    },
+    syncListDocumentAttachments(documentId) {
+      return decodeSyncStatus(
+        callJson("syncListDocumentAttachments", { documentId }),
+      );
     },
     syncLogout() {
       return decodeSyncStatus(callJson("syncLogout", {}));
@@ -260,9 +254,34 @@ export function createEngineWasmSyncMethods(
     syncOnWsOpen() {
       return decodeSyncStatus(callJson("syncOnWsOpen", {}));
     },
+    syncPullDocumentPage(frontier) {
+      return decodeSyncStatus(
+        callJson("syncPullDocumentPage", { ...frontier }),
+      );
+    },
+    syncQueryContainerProjections(containerIds, includeMetadataDocument) {
+      return decodeSyncStatus(
+        callJson("syncQueryContainerProjections", {
+          containerIds: [...containerIds],
+          ...(includeMetadataDocument !== undefined
+            ? { includeMetadataDocument }
+            : {}),
+        }),
+      );
+    },
+    syncRequestAttachmentSync(localId, documentId) {
+      return decodeSyncStatus(
+        callJson("syncRequestAttachmentSync", { documentId, localId }),
+      );
+    },
     syncRequestCrawl(options) {
       return decodeSyncStatus(
         callJson("syncRequestCrawl", options ? { ...options } : {}),
+      );
+    },
+    syncRequestDocumentSync(localId, documentId) {
+      return decodeSyncStatus(
+        callJson("syncRequestDocumentSync", { documentId, localId }),
       );
     },
     syncSetSession(session) {

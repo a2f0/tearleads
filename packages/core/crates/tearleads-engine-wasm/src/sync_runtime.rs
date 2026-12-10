@@ -5,10 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, WebSocketFrame, WebSocketState};
-use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::logout_session;
@@ -23,8 +22,7 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
 use crate::sync_effects::{
-    EffectWebSocketPort, PendingHttpOp, StepHttpPort, encode_host_effects,
-    load_org_pauses_from_storage,
+    EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
 };
 use crate::sync_state::{DriverEvent, WasmSyncDriverState};
 
@@ -43,6 +41,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) driver: WasmSyncDriverState,
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
+    pub(crate) last_workflow_result: Option<Value>,
 }
 
 impl WasmSyncRuntime {
@@ -52,6 +51,7 @@ impl WasmSyncRuntime {
             driver: WasmSyncDriverState::new(),
             pending_document_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
+            last_workflow_result: None,
         }
     }
 
@@ -74,6 +74,14 @@ impl WasmSyncRuntime {
 
     pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
         self.engine.request_document_lane_crawl(container_id);
+    }
+
+    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
+        self.engine.request_document_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
+        self.engine.request_attachment_sync(local_id, document_id);
     }
 
     pub(crate) fn step<H: EngineHostCallbacks>(&mut self, host: &H) -> Value {
@@ -271,6 +279,18 @@ impl WasmSyncRuntime {
             PendingHttpOp::DocumentLanePage(page) => {
                 self.finish_document_lane_page(host, *page, response, &mut effects);
             }
+            PendingHttpOp::DocumentPullPage(op) => {
+                self.finish_document_pull_page(host, &op, response, &mut effects);
+            }
+            PendingHttpOp::PurgeProofFetch(op) => {
+                self.finish_purge_proof_fetch(host, &op, response);
+            }
+            PendingHttpOp::ContainerProjectionsQuery(op) => {
+                self.finish_container_projections_query(host, &op, response);
+            }
+            PendingHttpOp::DocumentAttachmentsList(op) => {
+                self.finish_document_attachments_list(host, &op, response);
+            }
             PendingHttpOp::Logout { .. } => {}
         }
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
@@ -447,45 +467,5 @@ impl WasmSyncRuntime {
                     .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
             }
         }
-    }
-
-    pub(crate) fn status_json(&self, effects: &[HostEffect]) -> Value {
-        let lifecycle = match self.engine.lifecycle() {
-            SyncEngineLifecycle::Active => "active",
-            SyncEngineLifecycle::LoggedOut => "logged_out",
-        };
-        let realtime_state = match self.engine.realtime().connection_state() {
-            RealtimeConnectionState::Disconnected { .. } => "disconnected",
-            RealtimeConnectionState::Connecting { .. } => "connecting",
-            RealtimeConnectionState::AwaitingTree { .. } => "awaiting_tree",
-            RealtimeConnectionState::DeclaringInitial { .. } => "declaring_initial",
-            RealtimeConnectionState::Acknowledged { .. } => "acknowledged",
-            RealtimeConnectionState::Closed => "closed",
-        };
-        let pending_docs: Vec<Value> = self
-            .pending_document_syncs
-            .iter()
-            .map(
-                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
-            )
-            .collect();
-        let pending_atts: Vec<Value> = self
-            .pending_attachment_syncs
-            .iter()
-            .map(
-                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
-            )
-            .collect();
-        json!({
-            "lifecycle": lifecycle,
-            "authenticated": self.engine.session().is_some(),
-            "realtimeState": realtime_state,
-            "treeReady": self.engine.is_tree_ready(),
-            "pendingHttpRequestId": self.driver.pending_http_request_id(),
-            "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
-            "pendingDocumentSyncs": pending_docs,
-            "pendingAttachmentSyncs": pending_atts,
-            "effects": encode_host_effects(effects),
-        })
     }
 }

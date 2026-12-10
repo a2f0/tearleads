@@ -2448,11 +2448,15 @@ dependencies = [
 name = "tearleads-native"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
+ "libc",
  "secret-service",
  "security-framework",
  "serde_json",
  "tearleads-client",
  "tearleads-core",
+ "tearleads-engine",
+ "tearleads-engine-wasm",
  "tearleads-ffi",
  "tearleads-proto",
  "tearleads-sqlite",

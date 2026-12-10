@@ -2,13 +2,6 @@ import type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
 } from "./engineWasmCodec";
-import type { EngineWasmHostState } from "./engineWasmState";
-import type {
-  EngineWasmSyncConfig,
-  EngineWasmSyncHttpResponse,
-  EngineWasmSyncSessionInput,
-  EngineWasmSyncStatus,
-} from "./engineWasmSyncTypes";
 
 export interface EngineWasmBlobEncryption {
   /** Exact 32-byte AES-256-GCM key passed into `EncryptedBlobStore` inside WASM. */
@@ -206,63 +199,4 @@ export interface EngineWasmBackupRestoreResult {
   readonly restoredBlobCount: number;
   readonly rebuiltFtsTables: number;
   readonly signingFingerprint: string | null;
-}
-
-export interface EngineWasmHost {
-  readonly state: EngineWasmHostState;
-  version(): EngineWasmVersionInfo;
-  migrateSchema(): EngineWasmMigrateResult;
-  upsertContainer(params: EngineWasmContainerInput): { readonly id: string };
-  listContainers(
-    organizationId?: string,
-  ): ReadonlyArray<EngineWasmContainerSummary>;
-  saveDocument(
-    params: EngineWasmSaveDocumentInput,
-  ): EngineWasmSaveDocumentResult;
-  readDocument(localId: string): EngineWasmReadDocumentResult;
-  listDocuments(containerId: string): ReadonlyArray<EngineWasmDocumentSummary>;
-  searchDocuments(query: string, limit?: number): ReadonlyArray<string>;
-  queryCalendar(
-    startDate: string,
-    endDate: string,
-  ): ReadonlyArray<EngineWasmCalendarItem>;
-  writeBlob(
-    storageKey: string,
-    bytes: Uint8Array,
-  ): { readonly byteLength: number };
-  readBlob(storageKey: string): Uint8Array | null;
-  deleteBlob(storageKey: string): void;
-  exportBackup(
-    options: EngineWasmBackupExportOptions,
-  ): EngineWasmBackupExportResult;
-  inspectBackup(
-    archiveBytes: Uint8Array,
-    password?: string,
-  ): EngineWasmBackupInspectResult;
-  restoreBackup(
-    archiveBytes: Uint8Array,
-    options?: EngineWasmBackupRestoreOptions,
-  ): EngineWasmBackupRestoreResult;
-  syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
-  syncSetSession(session: EngineWasmSyncSessionInput): EngineWasmSyncStatus;
-  syncRequestCrawl(options?: {
-    readonly parentId?: string;
-    readonly containerId?: string;
-  }): EngineWasmSyncStatus;
-  syncStep(): EngineWasmSyncStatus;
-  syncDeliverHttpResponse(
-    requestId: number,
-    response: EngineWasmSyncHttpResponse,
-  ): EngineWasmSyncStatus;
-  syncDeliverHttpError(
-    requestId: number,
-    message: string,
-  ): EngineWasmSyncStatus;
-  syncOnWsOpen(): EngineWasmSyncStatus;
-  syncOnWsFrame(text: string): EngineWasmSyncStatus;
-  syncOnWsClose(code?: number): EngineWasmSyncStatus;
-  syncOnTimer(timerId: number): EngineWasmSyncStatus;
-  syncLogout(): EngineWasmSyncStatus;
-  syncStatus(): EngineWasmSyncStatus;
-  dispose(): void;
 }

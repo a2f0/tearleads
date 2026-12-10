@@ -14,6 +14,7 @@ use tearleads_engine::sync::containers::{
     DocumentLaneCrawlOutcome, ParentLaneCrawlOutcome, SyncWatermarkWire,
 };
 use tearleads_engine::sync::coordinator::SyncEngine;
+use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 
 /// In-flight state for a step-driven multi-page container parent-lane crawl.
 #[derive(Debug)]
@@ -42,12 +43,46 @@ pub(crate) struct DocumentLanePageState {
     pub(crate) outcome: DocumentLaneCrawlOutcome,
 }
 
+/// In-flight state for a step-driven single-document pull page (`POST /documents/{id}/sync`).
+#[derive(Debug)]
+pub(crate) struct DocumentPullOpState {
+    pub(crate) request_id: u64,
+    pub(crate) frontier: DocumentPullFrontier,
+}
+
+/// In-flight state for a step-driven document purge proof fetch (`GET /documents/{id}/purge`).
+#[derive(Debug)]
+pub(crate) struct PurgeProofOpState {
+    pub(crate) request_id: u64,
+    pub(crate) document_id: String,
+    pub(crate) checkpoint_manifest_hash: Option<String>,
+}
+
+/// In-flight state for a step-driven container writer projections query.
+#[derive(Debug)]
+pub(crate) struct ContainerProjectionsOpState {
+    pub(crate) request_id: u64,
+    pub(crate) container_ids: Vec<String>,
+    pub(crate) include_metadata_document: bool,
+}
+
+/// In-flight state for a step-driven document attachments list query.
+#[derive(Debug)]
+pub(crate) struct DocumentAttachmentsOpState {
+    pub(crate) request_id: u64,
+    pub(crate) document_id: String,
+}
+
 /// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.
 #[derive(Debug)]
 pub(crate) enum PendingHttpOp {
     MintWsTicket { request_id: u64 },
     ParentLanePage(Box<ParentLanePageState>),
     DocumentLanePage(Box<DocumentLanePageState>),
+    DocumentPullPage(Box<DocumentPullOpState>),
+    PurgeProofFetch(Box<PurgeProofOpState>),
+    ContainerProjectionsQuery(Box<ContainerProjectionsOpState>),
+    DocumentAttachmentsList(Box<DocumentAttachmentsOpState>),
     Logout { request_id: u64 },
 }
 
@@ -57,6 +92,10 @@ impl PendingHttpOp {
             Self::MintWsTicket { request_id } | Self::Logout { request_id } => *request_id,
             Self::ParentLanePage(p) => p.request_id,
             Self::DocumentLanePage(d) => d.request_id,
+            Self::DocumentPullPage(p) => p.request_id,
+            Self::PurgeProofFetch(p) => p.request_id,
+            Self::ContainerProjectionsQuery(q) => q.request_id,
+            Self::DocumentAttachmentsList(a) => a.request_id,
         }
     }
 }

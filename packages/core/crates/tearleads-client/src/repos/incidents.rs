@@ -199,6 +199,48 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
     })
 }
 
+/// Lists persisted `security_incidents` ordered newest-first (`last_detected_at DESC, id DESC`).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_security_incidents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    limit: usize,
+) -> Result<Vec<SecurityIncidentRecord>, RepoError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+    let res = exec_sql(
+        storage,
+        r#"SELECT id, trust_domain, code, operation, object_kind, object_id,
+                  organization_id, evidence_hashes, detected_at, last_detected_at, occurrence_count
+           FROM "security_incidents"
+           ORDER BY last_detected_at DESC, id DESC
+           LIMIT ?1"#,
+        vec![SqlValue::Integer(lim)],
+    )?;
+    let table = "security_incidents";
+    res.rows
+        .iter()
+        .map(|row| {
+            Ok(SecurityIncidentRecord {
+                id: req_text(row, table, "id")?,
+                trust_domain: opt_text(row, table, "trust_domain")?,
+                code: req_text(row, table, "code")?,
+                operation: req_text(row, table, "operation")?,
+                object_kind: req_text(row, table, "object_kind")?,
+                object_id: opt_text(row, table, "object_id")?,
+                organization_id: opt_text(row, table, "organization_id")?,
+                evidence_hashes_json: req_text(row, table, "evidence_hashes")?,
+                detected_at: req_text(row, table, "detected_at")?,
+                last_detected_at: req_text(row, table, "last_detected_at")?,
+                occurrence_count: req_i64(row, table, "occurrence_count")?,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

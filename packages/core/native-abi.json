@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "abiVersion": 3,
+  "abiVersion": 4,
   "symbols": [
     {
       "name": "tearleads_native_abi_version",
@@ -193,6 +193,51 @@
     },
     {
       "name": "tearleads_native_sqlite_close",
+      "unsafe": true,
+      "params": [{ "name": "handle", "type": "u64" }],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_engine_open_memory",
+      "unsafe": true,
+      "params": [
+        { "name": "out_handle", "type": "mut_u64_ptr" },
+        { "name": "out_err_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_err_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_engine_open_persistent",
+      "unsafe": true,
+      "params": [
+        { "name": "db_path_ptr", "type": "const_u8_ptr" },
+        { "name": "db_path_len", "type": "u64" },
+        { "name": "key_ptr", "type": "const_u8_ptr" },
+        { "name": "key_len", "type": "u64" },
+        { "name": "blob_dir_ptr", "type": "const_u8_ptr" },
+        { "name": "blob_dir_len", "type": "u64" },
+        { "name": "guard_fn_addr", "type": "u64" },
+        { "name": "out_handle", "type": "mut_u64_ptr" },
+        { "name": "out_err_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_err_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_engine_call",
+      "unsafe": true,
+      "params": [
+        { "name": "handle", "type": "u64" },
+        { "name": "req_ptr", "type": "const_u8_ptr" },
+        { "name": "req_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_engine_close",
       "unsafe": true,
       "params": [{ "name": "handle", "type": "u64" }],
       "returns": "i32"

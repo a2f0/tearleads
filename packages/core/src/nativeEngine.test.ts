@@ -1,0 +1,133 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  NativeEngineError,
+  openNativeMemoryEngine,
+  openNativePersistentEngine,
+} from "./native";
+
+describe("@tearleads/core/native unified Rust engine", () => {
+  test("memory engine executes full container, document, contact, org pause, and sync workflows", () => {
+    const engine = openNativeMemoryEngine({
+      runtimePeerSeed: "native-ts-test-seed",
+    });
+    try {
+      const info = engine.version();
+      expect(info.tableCount).toBe(74);
+      const migrated = engine.migrateSchema();
+      expect(migrated.tableCount).toBe(74);
+
+      expect(
+        engine.upsertContainer({
+          displayName: "Projects Root",
+          id: "root-1",
+          organizationId: "org-1",
+        }),
+      ).toEqual({ id: "root-1" });
+      expect(engine.getContainer("root-1")?.displayName).toBe("Projects Root");
+      expect(engine.searchContainers("Projects")).toEqual(["root-1"]);
+
+      const saved = engine.saveDocument({
+        containerId: "root-1",
+        documentKind: "contact",
+        fields: { firstName: "Grace", lastName: "Hopper" },
+        localId: "contact-grace",
+      });
+      expect(saved.contactProjected).toBe(true);
+      expect(engine.listContacts().map((c) => c.firstName)).toEqual(["Grace"]);
+      expect(engine.listDocumentHistory("contact-grace")).toHaveLength(1);
+
+      engine.setDocumentContainerLinks("contact-grace", ["root-1", "ctr-2"]);
+      expect(engine.listDocumentContainerLinks("contact-grace")).toEqual([
+        "ctr-2",
+        "root-1",
+      ]);
+
+      const pauseRes = engine.setOrgSyncPause("org-1", true);
+      expect(pauseRes.paused).toBe(true);
+      expect(engine.listOrgSyncPauses().pausedOrganizationIds).toEqual([
+        "org-1",
+      ]);
+      expect(engine.getOrgReadModel("org-1").paused).toBe(true);
+
+      const syncInit = engine.syncInit({
+        apiOrigin: "https://api.example",
+        deviceId: "dev-1",
+        userId: "user-1",
+      });
+      expect(syncInit.lifecycle).toBe("active");
+      engine.syncSetSession({
+        issuedAtMs: 1_775_044_800_000,
+        token: "tok-1",
+        userId: "user-1",
+      });
+      const fetchStart = engine.syncFetchPurgeProof("doc-server-1");
+      expect(fetchStart.pendingHttpRequestId).not.toBeNull();
+      const reqId = fetchStart.pendingHttpRequestId ?? 0;
+      const delivered = engine.syncDeliverHttpResponse(reqId, {
+        body: new TextEncoder().encode(
+          JSON.stringify({ documentId: "doc-server-1", purged: true }),
+        ),
+        headers: [{ name: "content-type", value: "application/json" }],
+        status: 200,
+      });
+      expect(delivered.lastWorkflowResult).toMatchObject({
+        kind: "purgeProofFetch",
+        ok: true,
+      });
+
+      expect(engine.deleteDocument("contact-grace").deleted).toBe(true);
+      expect(engine.deleteContainers(["root-1"]).deletedCount).toBe(1);
+    } finally {
+      engine.close();
+    }
+
+    expect(() => engine.version()).toThrow(NativeEngineError);
+  });
+
+  test("persistent engine survives reopen with encrypted SQLite and HMAC-named disk blobs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tearleads-native-engine-ts-"));
+    const dbFile = join(dir, "vault.sqlite");
+    const blobDir = join(dir, "blobs");
+    const storeKey = new Uint8Array(32).fill(0x33);
+    const blobKey = new Uint8Array(32).fill(0x77);
+    const payload = new TextEncoder().encode("top-secret-blob-content");
+
+    try {
+      mkdirSync(blobDir, { recursive: true });
+
+      const first = openNativePersistentEngine(dbFile, storeKey, blobDir, {
+        blobEncryption: { key: blobKey, namespace: "persist-test" },
+        runtimePeerSeed: "persist-seed-1",
+      });
+      try {
+        first.migrateSchema();
+        first.saveDocument({
+          containerId: "ctr-1",
+          localId: "note-1",
+          text: "persisted note via native C ABI",
+        });
+        first.writeBlob("att-1", payload);
+      } finally {
+        first.close();
+      }
+
+      const second = openNativePersistentEngine(dbFile, storeKey, blobDir, {
+        blobEncryption: { key: blobKey, namespace: "persist-test" },
+        runtimePeerSeed: "persist-seed-1",
+      });
+      try {
+        expect(second.readDocument("note-1").text).toBe(
+          "persisted note via native C ABI",
+        );
+        expect(second.readBlob("att-1")).toEqual(payload);
+      } finally {
+        second.close();
+      }
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+});

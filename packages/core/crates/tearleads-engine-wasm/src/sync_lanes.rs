@@ -3,6 +3,7 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::get_container_tombstone;
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
@@ -81,8 +82,33 @@ impl WasmSyncRuntime {
                 local_id,
                 document_id,
             } => {
+                let mut storage = HostStoragePort::new(host);
+                if self
+                    .engine
+                    .is_document_org_blocked(&mut storage, document_id)
+                    .map_err(|e| ("sync_error", e.to_string()))?
+                {
+                    self.engine
+                        .park_lane(admitted.key.clone(), admitted.kind.clone());
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&admitted.key, admitted.token);
+                    return Ok(LaneStartOutcome::Settled);
+                }
+                if get_document_purge_checkpoint(&mut storage, document_id)
+                    .map_err(|e| ("repo_error", e.to_string()))?
+                    .is_some()
+                {
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&admitted.key, admitted.token);
+                    return Ok(LaneStartOutcome::Settled);
+                }
                 self.pending_document_syncs
                     .insert((local_id.clone(), document_id.clone()));
+                effects.push(HostEffect::InvalidateSlices {
+                    slice_keys: vec!["sync-queues".to_owned()],
+                });
                 self.engine
                     .scheduler_mut()
                     .settle_success(&admitted.key, admitted.token);
@@ -92,8 +118,33 @@ impl WasmSyncRuntime {
                 local_id,
                 document_id,
             } => {
+                let mut storage = HostStoragePort::new(host);
+                if self
+                    .engine
+                    .is_document_org_blocked(&mut storage, document_id)
+                    .map_err(|e| ("sync_error", e.to_string()))?
+                {
+                    self.engine
+                        .park_lane(admitted.key.clone(), admitted.kind.clone());
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&admitted.key, admitted.token);
+                    return Ok(LaneStartOutcome::Settled);
+                }
+                if get_document_purge_checkpoint(&mut storage, document_id)
+                    .map_err(|e| ("repo_error", e.to_string()))?
+                    .is_some()
+                {
+                    self.engine
+                        .scheduler_mut()
+                        .settle_success(&admitted.key, admitted.token);
+                    return Ok(LaneStartOutcome::Settled);
+                }
                 self.pending_attachment_syncs
                     .insert((local_id.clone(), document_id.clone()));
+                effects.push(HostEffect::InvalidateSlices {
+                    slice_keys: vec!["sync-queues".to_owned()],
+                });
                 self.engine
                     .scheduler_mut()
                     .settle_success(&admitted.key, admitted.token);

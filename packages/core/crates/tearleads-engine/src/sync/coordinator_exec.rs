@@ -452,6 +452,12 @@ impl SyncEngine {
         Ok(())
     }
 
+    fn pause_gate_fast_path(&self) -> Option<bool> {
+        (!matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read))
+            .then_some(true)
+            .or_else(|| (!self.has_any_paused_organization()).then_some(false))
+    }
+
     /// Returns `true` when sync for `container_id` is blocked by org sync pauses.
     /// # Errors
     /// Returns [`SyncError`] on SQLite read failure.
@@ -460,37 +466,32 @@ impl SyncEngine {
         storage: &mut S,
         container_id: &str,
     ) -> Result<bool, SyncError> {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(true);
-        }
-        if !self.has_any_paused_organization() {
-            return Ok(false);
+        if let Some(blocked) = self.pause_gate_fast_path() {
+            return Ok(blocked);
         }
         match get_container(storage, container_id)? {
             Some(c) => Ok(self.is_organization_sync_blocked(&c.organization_id)),
-            // Fail closed when at least one org is paused and container's org is unknown.
             None => Ok(true),
         }
     }
 
-    fn is_document_org_blocked<S: StoragePort + ?Sized>(
+    /// Returns `true` when sync for `document_id` is blocked by org sync pauses.
+    /// # Errors
+    /// Returns [`SyncError`] on storage failure.
+    pub fn is_document_org_blocked<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
         document_id: &str,
     ) -> Result<bool, SyncError> {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(true);
-        }
-        if !self.has_any_paused_organization() {
-            return Ok(false);
+        if let Some(blocked) = self.pause_gate_fast_path() {
+            return Ok(blocked);
         }
         let links = list_document_container_links(storage, document_id)?;
         if links.is_empty() {
-            // Fail closed when at least one org is paused and document's org is unresolved.
             return Ok(true);
         }
-        for cid in links {
-            if self.is_container_org_blocked(storage, &cid)? {
+        for cid in &links {
+            if self.is_container_org_blocked(storage, cid)? {
                 return Ok(true);
             }
         }

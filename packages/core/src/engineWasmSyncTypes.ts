@@ -80,6 +80,18 @@ export interface EngineWasmPendingDocumentSync {
   readonly documentId: string;
 }
 
+export interface EngineWasmPullDocumentPageInput {
+  readonly documentId: string;
+  readonly contentKeyEpoch: number;
+  readonly expectedLinkSetManifestHash: string;
+  readonly expectedTargetHash: string;
+  readonly localVersionVector?: string;
+  readonly maxPageUpdates?: number;
+  readonly minLsn?: string;
+  readonly processedThroughUpdateId?: string;
+  readonly pullCursor?: string;
+}
+
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
   readonly authenticated: boolean;
@@ -89,5 +101,50 @@ export interface EngineWasmSyncStatus {
   readonly primaryAttention: string | null;
   readonly pendingDocumentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
   readonly pendingAttachmentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
+  readonly lastWorkflowResult: Readonly<Record<string, unknown>> | null;
   readonly effects: ReadonlyArray<EngineWasmHostEffect>;
+}
+
+export interface EngineWasmSyncMethods {
+  syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
+  syncSetSession(session: EngineWasmSyncSessionInput): EngineWasmSyncStatus;
+  syncRequestCrawl(options?: {
+    readonly parentId?: string;
+    readonly containerId?: string;
+  }): EngineWasmSyncStatus;
+  syncRequestDocumentSync(
+    localId: string,
+    documentId: string,
+  ): EngineWasmSyncStatus;
+  syncRequestAttachmentSync(
+    localId: string,
+    documentId: string,
+  ): EngineWasmSyncStatus;
+  syncPullDocumentPage(
+    frontier: EngineWasmPullDocumentPageInput,
+  ): EngineWasmSyncStatus;
+  syncFetchPurgeProof(
+    documentId: string,
+    checkpointManifestHash?: string,
+  ): EngineWasmSyncStatus;
+  syncQueryContainerProjections(
+    containerIds: ReadonlyArray<string>,
+    includeMetadataDocument?: boolean,
+  ): EngineWasmSyncStatus;
+  syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
+  syncStep(): EngineWasmSyncStatus;
+  syncDeliverHttpResponse(
+    requestId: number,
+    response: EngineWasmSyncHttpResponse,
+  ): EngineWasmSyncStatus;
+  syncDeliverHttpError(
+    requestId: number,
+    message: string,
+  ): EngineWasmSyncStatus;
+  syncOnWsOpen(): EngineWasmSyncStatus;
+  syncOnWsFrame(text: string): EngineWasmSyncStatus;
+  syncOnWsClose(code?: number): EngineWasmSyncStatus;
+  syncOnTimer(timerId: number): EngineWasmSyncStatus;
+  syncLogout(): EngineWasmSyncStatus;
+  syncStatus(): EngineWasmSyncStatus;
 }

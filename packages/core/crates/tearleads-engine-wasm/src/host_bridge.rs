@@ -15,11 +15,15 @@ use crate::sql_codec::{
 };
 
 /// Synchronous host callbacks provided by either the `wasm32` Dedicated Worker
-/// JS glue (`wasm_abi.rs`) or native Rust test harnesses (`tests.rs`).
+/// JS glue (`wasm_abi.rs`) or native Rust hosts (`tearleads-native` / tests).
 ///
 /// Uses `&self` so `HostStoragePort`, `HostBlobStore`, and `HostRng` can be
 /// borrowed simultaneously by pipelines such as `export_local_backup` and
 /// `restore_local_backup` without borrow-checker conflicts.
+///
+/// Native hosts may override [`Self::exec_sql_direct`] and the
+/// `*_blob_direct` methods to execute directly against `NativeSqliteConnection`
+/// and native blob storage without JSON round-tripping per SQL statement.
 pub trait EngineHostCallbacks {
     /// Executes one SQL statement + bindings JSON request and returns JSON result bytes.
     fn sql_exec(&self, request_json: &[u8]) -> Vec<u8>;
@@ -35,47 +39,27 @@ pub trait EngineHostCallbacks {
     /// # Errors
     /// Returns [`PortError::Crypto`] if the host CSPRNG fails.
     fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError>;
-}
 
-/// [`StoragePort`] backed by synchronous [`EngineHostCallbacks::sql_exec`].
-#[derive(Debug)]
-pub(crate) struct HostStoragePort<'a, H: EngineHostCallbacks> {
-    host: &'a H,
-}
-
-impl<'a, H: EngineHostCallbacks> HostStoragePort<'a, H> {
-    pub(crate) const fn new(host: &'a H) -> Self {
-        Self { host }
-    }
-}
-
-impl<H: EngineHostCallbacks> StoragePort for HostStoragePort<'_, H> {
-    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+    /// Executes a typed [`SqlQuery`]. Defaults to JSON-encoding through [`Self::sql_exec`].
+    ///
+    /// # Errors
+    /// Returns [`PortError`] on serialization or SQLite execution failure.
+    fn exec_sql_direct(&self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
         let mut req = encode_sql_request(query)?;
-        let mut resp = self.host.sql_exec(&req);
+        let mut resp = self.sql_exec(&req);
         req.zeroize();
         let decoded = decode_sql_response(&resp);
         resp.zeroize();
         decoded
     }
-}
 
-/// [`BlobStorePort`] backed by synchronous [`EngineHostCallbacks::blob_op`].
-#[derive(Debug)]
-pub(crate) struct HostBlobStore<'a, H: EngineHostCallbacks> {
-    host: &'a H,
-}
-
-impl<'a, H: EngineHostCallbacks> HostBlobStore<'a, H> {
-    pub(crate) const fn new(host: &'a H) -> Self {
-        Self { host }
-    }
-}
-
-impl<H: EngineHostCallbacks> BlobStorePort for HostBlobStore<'_, H> {
-    fn read_blob(&mut self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+    /// Reads raw bytes for `storage_key`. Defaults to JSON-encoding through [`Self::blob_op`].
+    ///
+    /// # Errors
+    /// Returns [`BlobError`] on serialization, base64, or I/O failure.
+    fn read_blob_direct(&self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
         let mut req = encode_blob_request("read", Some(storage_key), None)?;
-        let mut resp = self.host.blob_op(&req);
+        let mut resp = self.blob_op(&req);
         req.zeroize();
         let obj = decode_blob_response(&resp);
         resp.zeroize();
@@ -91,9 +75,13 @@ impl<H: EngineHostCallbacks> BlobStorePort for HostBlobStore<'_, H> {
         }
     }
 
-    fn write_blob(&mut self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+    /// Writes raw `bytes` for `storage_key`. Defaults to JSON-encoding through [`Self::blob_op`].
+    ///
+    /// # Errors
+    /// Returns [`BlobError`] on serialization or I/O failure.
+    fn write_blob_direct(&self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
         let mut req = encode_blob_request("write", Some(storage_key), Some(bytes))?;
-        let mut resp = self.host.blob_op(&req);
+        let mut resp = self.blob_op(&req);
         req.zeroize();
         let decoded = decode_blob_response(&resp);
         resp.zeroize();
@@ -101,14 +89,62 @@ impl<H: EngineHostCallbacks> BlobStorePort for HostBlobStore<'_, H> {
         Ok(())
     }
 
-    fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError> {
+    /// Deletes `storage_key`. Defaults to JSON-encoding through [`Self::blob_op`].
+    ///
+    /// # Errors
+    /// Returns [`BlobError`] on serialization or I/O failure.
+    fn delete_blob_direct(&self, storage_key: &str) -> Result<(), BlobError> {
         let mut req = encode_blob_request("delete", Some(storage_key), None)?;
-        let mut resp = self.host.blob_op(&req);
+        let mut resp = self.blob_op(&req);
         req.zeroize();
         let decoded = decode_blob_response(&resp);
         resp.zeroize();
         let _ = decoded?;
         Ok(())
+    }
+}
+
+/// [`StoragePort`] backed by synchronous [`EngineHostCallbacks::exec_sql_direct`].
+#[derive(Debug)]
+pub(crate) struct HostStoragePort<'a, H: EngineHostCallbacks> {
+    host: &'a H,
+}
+
+impl<'a, H: EngineHostCallbacks> HostStoragePort<'a, H> {
+    pub(crate) const fn new(host: &'a H) -> Self {
+        Self { host }
+    }
+}
+
+impl<H: EngineHostCallbacks> StoragePort for HostStoragePort<'_, H> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        self.host.exec_sql_direct(query)
+    }
+}
+
+/// [`BlobStorePort`] backed by synchronous [`EngineHostCallbacks`] blob operations.
+#[derive(Debug)]
+pub(crate) struct HostBlobStore<'a, H: EngineHostCallbacks> {
+    host: &'a H,
+}
+
+impl<'a, H: EngineHostCallbacks> HostBlobStore<'a, H> {
+    pub(crate) const fn new(host: &'a H) -> Self {
+        Self { host }
+    }
+}
+
+impl<H: EngineHostCallbacks> BlobStorePort for HostBlobStore<'_, H> {
+    fn read_blob(&mut self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+        self.host.read_blob_direct(storage_key)
+    }
+
+    fn write_blob(&mut self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        self.host.write_blob_direct(storage_key, bytes)
+    }
+
+    fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError> {
+        self.host.delete_blob_direct(storage_key)
     }
 }
 
