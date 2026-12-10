@@ -1,4 +1,13 @@
-import { expect, type Page, test } from "@playwright/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type BrowserContext,
+  expect,
+  type Page,
+  test,
+  webkit,
+} from "@playwright/test";
 
 interface FixtureResult {
   readonly kind?: string;
@@ -51,7 +60,7 @@ async function seedViaFollowerTab(
   const upsert = await execOnPage(pageB, {
     method: "upsertContainer",
     params: {
-      displayName: "Chromium OPFS Folder",
+      displayName: "OPFS Folder",
       id: "ctr-opfs-1",
       organizationId: "org-e2e",
     },
@@ -100,7 +109,7 @@ async function seedViaFollowerTab(
       fields: { title: "OPFS Persisted Note" },
       localId: "doc-opfs-1",
       organizationId: "org-e2e",
-      text: "Persisted across Chromium OPFS reload and failover",
+      text: "Persisted across OPFS reload and failover",
     },
   });
   expect(saved.kind).toBe("documentSaved");
@@ -162,16 +171,20 @@ async function verifyReloadAndEncryptedBackup(
 }
 
 async function verifyFailoverAndBlobStore(pageB: Page): Promise<void> {
-  await expect(pageB.locator("output")).toHaveText("Rust engine leader");
+  await expect(pageB.locator("output")).toHaveText("Rust engine leader", {
+    timeout: 15_000,
+  });
   await expect
-    .poll(async () =>
-      pageB.evaluate(() => {
-        const api = Reflect.get(
-          globalThis,
-          "__tearleadsRustEngineFixture",
-        ) as FixtureHandle;
-        return api.getLeaderChanges();
-      }),
+    .poll(
+      async () =>
+        pageB.evaluate(() => {
+          const api = Reflect.get(
+            globalThis,
+            "__tearleadsRustEngineFixture",
+          ) as FixtureHandle;
+          return api.getLeaderChanges();
+        }),
+      { timeout: 15_000 },
     )
     .toEqual(
       expect.arrayContaining([
@@ -198,74 +211,124 @@ async function verifyFailoverAndBlobStore(pageB: Page): Promise<void> {
   expect(blobStoreRange).toEqual({ afterDelete: null, slice: "CO_LOCATED" });
 }
 
-test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted SAHPool blobs and fails over across tabs", async ({
-  context,
-}) => {
+async function openOpfsContext(
+  browserName: string,
+  defaultContext: BrowserContext,
+  baseURL: string | undefined,
+): Promise<{
+  readonly context: BrowserContext;
+  readonly cleanup: () => Promise<void>;
+}> {
+  if (browserName !== "webkit") {
+    return { cleanup: async () => {}, context: defaultContext };
+  }
+  // Playwright's default WebKit context uses a non-persistent data store
+  // (Private Browsing), where WebKit rejects navigator.storage.getDirectory().
+  // Use a temporary persistent profile so WebKit enables OPFS SyncAccessHandle.
+  const userDataDir = await mkdtemp(join(tmpdir(), "tearleads-webkit-opfs-"));
+  try {
+    const persistent = await webkit.launchPersistentContext(userDataDir, {
+      ...(baseURL !== undefined ? { baseURL } : {}),
+    });
+    return {
+      cleanup: async () => {
+        try {
+          await persistent.close();
+        } finally {
+          await rm(userDataDir, { force: true, recursive: true });
+        }
+      },
+      context: persistent,
+    };
+  } catch (error) {
+    await rm(userDataDir, { force: true, recursive: true });
+    throw error;
+  }
+}
+
+test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted SAHPool blobs and fails over across tabs", {
+  tag: "@cross-browser",
+}, async ({ baseURL, browserName, context: defaultContext }) => {
   test.setTimeout(60_000);
-  const suffix = crypto.randomUUID().slice(0, 8);
-  const db = `e2e-rust-${suffix}`;
-  const scope = `scope-rust-${suffix}`;
-  const key = "b".repeat(64);
-  const query = `?db=${db}&scope=${scope}&key=${key}&peer=peer-${suffix}`;
-  const secretText = "CHROMIUM_OPFS_SAHPOOL_PLAINTEXT_MUST_NEVER_APPEAR_RAW";
-
-  const pageA = await context.newPage();
-  const pageB = await context.newPage();
-
-  await pageA.goto(`/e2e/rust-engine-worker${query}&tab=tab-A`);
-  await expect(pageA.locator("output")).toHaveText("Rust engine leader");
-
-  await pageB.goto(`/e2e/rust-engine-worker${query}&tab=tab-B`);
-  await expect(pageB.locator("output")).toHaveText("Rust engine follower");
-
-  await seedViaFollowerTab(pageB, secretText);
-
-  await expect
-    .poll(async () =>
-      pageB.evaluate(() => {
-        const api = Reflect.get(
-          globalThis,
-          "__tearleadsRustEngineFixture",
-        ) as FixtureHandle;
-        return api.getInvalidations().flat();
-      }),
-    )
-    .toEqual(expect.arrayContaining(["containers", "documents"]));
-
-  await pageA.evaluate(() =>
-    (
-      Reflect.get(globalThis, "__tearleadsRustEngineFixture") as FixtureHandle
-    ).close(),
+  const { cleanup, context } = await openOpfsContext(
+    browserName,
+    defaultContext,
+    baseURL,
   );
-  await pageA.close();
-  await verifyFailoverAndBlobStore(pageB);
+  try {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const db = `e2e-rust-${suffix}`;
+    const scope = `scope-rust-${suffix}`;
+    const key = "b".repeat(64);
+    const query = `?db=${db}&scope=${scope}&key=${key}&peer=peer-${suffix}`;
+    const secretText = "BROWSER_OPFS_SAHPOOL_PLAINTEXT_MUST_NEVER_APPEAR_RAW";
 
-  // Close Tab B cleanly so OPFS SyncAccessHandles release, then inspect raw OPFS bytes.
-  await pageB.evaluate(() =>
-    (
-      Reflect.get(globalThis, "__tearleadsRustEngineFixture") as FixtureHandle
-    ).close(),
-  );
-  const rawPack = await pageB.evaluate((targetScope) => {
-    const api = Reflect.get(
-      globalThis,
-      "__tearleadsRustEngineFixture",
-    ) as FixtureHandle;
-    return api.inspectRawOpfsBlobPack(targetScope);
-  }, scope);
-  expect(rawPack.totalBytes).toBeGreaterThan(secretText.length);
-  expect(rawPack.decodedLatin1).toContain(
-    "tearleads.local-blob-store.encrypted.v2",
-  );
-  expect(rawPack.decodedLatin1).not.toContain(secretText);
+    const pageA = await context.newPage();
+    const pageB = await context.newPage();
 
-  await pageB.reload();
-  await expect(pageB.locator("output")).toHaveText("Rust engine leader");
-  await verifyReloadAndEncryptedBackup(pageB, secretText);
+    await pageA.goto(`/e2e/rust-engine-worker${query}&tab=tab-A`);
+    await expect(pageA.locator("output")).toHaveText("Rust engine leader", {
+      timeout: 15_000,
+    });
 
-  await pageB.evaluate(() =>
-    (
-      Reflect.get(globalThis, "__tearleadsRustEngineFixture") as FixtureHandle
-    ).deleteDatabase(),
-  );
+    await pageB.goto(`/e2e/rust-engine-worker${query}&tab=tab-B`);
+    await expect(pageB.locator("output")).toHaveText("Rust engine follower", {
+      timeout: 15_000,
+    });
+
+    await seedViaFollowerTab(pageB, secretText);
+
+    await expect
+      .poll(async () =>
+        pageB.evaluate(() => {
+          const api = Reflect.get(
+            globalThis,
+            "__tearleadsRustEngineFixture",
+          ) as FixtureHandle;
+          return api.getInvalidations().flat();
+        }),
+      )
+      .toEqual(expect.arrayContaining(["containers", "documents"]));
+
+    await pageA.evaluate(() =>
+      (
+        Reflect.get(globalThis, "__tearleadsRustEngineFixture") as FixtureHandle
+      ).close(),
+    );
+    await pageA.close();
+    await verifyFailoverAndBlobStore(pageB);
+
+    // Close Tab B cleanly so OPFS SyncAccessHandles release, then inspect raw OPFS bytes.
+    await pageB.evaluate(() =>
+      (
+        Reflect.get(globalThis, "__tearleadsRustEngineFixture") as FixtureHandle
+      ).close(),
+    );
+    const rawPack = await pageB.evaluate((targetScope) => {
+      const api = Reflect.get(
+        globalThis,
+        "__tearleadsRustEngineFixture",
+      ) as FixtureHandle;
+      return api.inspectRawOpfsBlobPack(targetScope);
+    }, scope);
+    expect(rawPack.totalBytes).toBeGreaterThan(secretText.length);
+    expect(rawPack.decodedLatin1).toContain(
+      "tearleads.local-blob-store.encrypted.v2",
+    );
+    expect(rawPack.decodedLatin1).not.toContain(secretText);
+
+    await pageB.reload();
+    await expect(pageB.locator("output")).toHaveText("Rust engine leader", {
+      timeout: 15_000,
+    });
+    await verifyReloadAndEncryptedBackup(pageB, secretText);
+
+    await pageB.evaluate(() =>
+      (
+        Reflect.get(globalThis, "__tearleadsRustEngineFixture") as FixtureHandle
+      ).deleteDatabase(),
+    );
+  } finally {
+    await cleanup();
+  }
 });

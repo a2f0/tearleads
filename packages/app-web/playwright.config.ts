@@ -22,9 +22,13 @@ export default defineConfig({
     {
       name: "firefox",
       use: { browserName: "firefox" },
-      grep: /@themed-control/,
+      grep: /@themed-control|@cross-browser/,
     },
-    { name: "webkit", use: { browserName: "webkit" }, grep: /@themed-control/ },
+    {
+      name: "webkit",
+      use: { browserName: "webkit" },
+      grep: /@themed-control|@cross-browser/,
+    },
   ],
   use: {
     baseURL,

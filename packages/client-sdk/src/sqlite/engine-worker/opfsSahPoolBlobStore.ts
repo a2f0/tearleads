@@ -1,4 +1,9 @@
 import {
+  SAHPOOL_STEP_HANG_TIMEOUT_MS,
+  SahPoolStepTimeoutError,
+  withSahPoolStepHangTimeout,
+} from "@tearleads/sqlite-worker/sah-pool-hang-timeout";
+import {
   createOpfsSahPoolBlobPack,
   type OpfsSahPoolBlobPackOptions,
   type OpfsSahPoolBlobStore,
@@ -46,6 +51,7 @@ export interface OpenOpfsSahPoolBlobStoreOptions
   readonly getRootDirectory?: () => Promise<OpfsDirectoryHandleLike>;
   readonly maxAcquireAttempts?: number;
   readonly retryBaseMs?: number;
+  readonly stepHangTimeoutMs?: number;
 }
 
 export interface DeleteOpfsSahPoolBlobStoreOptions {
@@ -160,13 +166,33 @@ async function acquireSyncHandleWithRetry(
   fileName: string,
   maxAttempts: number,
   retryBaseMs: number,
+  stepHangTimeoutMs: number,
 ): Promise<SyncAccessHandleLike> {
   const fileHandle = await dir.getFileHandle(fileName, { create: true });
   let delayMs = retryBaseMs;
   for (let attempt = 1; ; attempt += 1) {
+    let handlePromise: Promise<SyncAccessHandleLike> | null = null;
     try {
-      return await fileHandle.createSyncAccessHandle();
+      handlePromise = fileHandle.createSyncAccessHandle();
+      return await withSahPoolStepHangTimeout(handlePromise, stepHangTimeoutMs);
     } catch (error: unknown) {
+      if (error instanceof SahPoolStepTimeoutError) {
+        if (handlePromise) {
+          void handlePromise.then(
+            (lateHandle) => {
+              try {
+                lateHandle.close();
+              } catch {
+                // Best-effort close if a timed-out handle later resolves.
+              }
+            },
+            () => {
+              // Rejection is already swallowed by withSahPoolStepHangTimeout.
+            },
+          );
+        }
+        throw error;
+      }
       if (!isContentionError(error) || attempt >= maxAttempts) {
         throw error;
       }
@@ -191,6 +217,8 @@ export async function openOpfsSahPoolBlobStore(
   const getRoot = options.getRootDirectory ?? defaultGetOpfsRoot;
   const maxAttempts = options.maxAcquireAttempts ?? DEFAULT_OPEN_RETRIES;
   const retryBaseMs = options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
+  const stepHangTimeoutMs =
+    options.stepHangTimeoutMs ?? SAHPOOL_STEP_HANG_TIMEOUT_MS;
 
   const root = await getRoot();
   const blobsRoot = await root.getDirectoryHandle(OPFS_BLOB_STORE_ROOT_DIR, {
@@ -208,6 +236,7 @@ export async function openOpfsSahPoolBlobStore(
       ACTIVE_FILE_NAME,
       maxAttempts,
       retryBaseMs,
+      stepHangTimeoutMs,
     );
     acquired.push(active);
     const pack0 = await acquireSyncHandleWithRetry(
@@ -215,6 +244,7 @@ export async function openOpfsSahPoolBlobStore(
       PACK_0_FILE_NAME,
       maxAttempts,
       retryBaseMs,
+      stepHangTimeoutMs,
     );
     acquired.push(pack0);
     const pack1 = await acquireSyncHandleWithRetry(
@@ -222,6 +252,7 @@ export async function openOpfsSahPoolBlobStore(
       PACK_1_FILE_NAME,
       maxAttempts,
       retryBaseMs,
+      stepHangTimeoutMs,
     );
     acquired.push(pack1);
     return createOpfsSahPoolBlobPack(
