@@ -109,8 +109,9 @@ pub fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
         input.caller_keys,
         input.known_keks,
     )?;
-    let _ = unwrap_container_kek_path_for_mutation(dest_projection, input.caller_keys, &unwrapped)?;
-    let pred_kek = unwrapped.get(leaf.key_epoch_id).ok_or_else(|| {
+    let unwrapped_all =
+        unwrap_container_kek_path_for_mutation(dest_projection, input.caller_keys, &unwrapped)?;
+    let pred_kek = unwrapped_all.get(leaf.key_epoch_id).ok_or_else(|| {
         SyncError::ContainerKekTargetUnreachable {
             container_id: leaf.container_id.to_owned(),
         }
@@ -154,6 +155,7 @@ pub fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
             new_parent_id: Some(dest.container_id),
             new_parent_manifest_hash: Some(dest.manifest_hash),
             parent_target: Some((dest.manifest_bundle, dest.kek)),
+            unwrapped_keks: &unwrapped_all,
             dest_projection: Some(dest_projection),
             direct_grants,
             referenced_principal_heads,

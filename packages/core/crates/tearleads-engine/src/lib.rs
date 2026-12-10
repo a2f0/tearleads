@@ -63,6 +63,8 @@ mod sync_container_rekey_move_tests;
 #[cfg(test)]
 mod sync_container_repair_tests;
 #[cfg(test)]
+mod sync_container_security_tests;
+#[cfg(test)]
 mod sync_container_test_helpers;
 #[cfg(test)]
 mod sync_containers_tests;
@@ -82,6 +84,8 @@ mod sync_device_chain_security_tests;
 mod sync_device_chain_tests;
 #[cfg(test)]
 mod sync_document_flow_tests;
+#[cfg(test)]
+mod sync_document_frontier_tests;
 #[cfg(test)]
 mod sync_document_guards_tests;
 #[cfg(test)]

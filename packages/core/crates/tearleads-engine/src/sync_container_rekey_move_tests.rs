@@ -28,7 +28,7 @@ use crate::sync::projections_wire::{
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan,
+    make_root_plan, signer_keys_for,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -46,7 +46,14 @@ fn rekey_override_lineage_and_move_replay_depth_guards() {
     let mut user_targets = BTreeMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
     let group_policies = BTreeMap::new();
-    let ctx = make_ctx(&alice, &caller_keys, &user_targets, &group_policies);
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
     let mut known_keks = BTreeMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(3_000);
@@ -310,7 +317,14 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     let mut user_targets = BTreeMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
     let group_policies = BTreeMap::new();
-    let ctx = make_ctx(&alice, &caller_keys, &user_targets, &group_policies);
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
     let clock = FixedClock(7_000);
 
     let _ = advance_access_manifest_checkpoint(

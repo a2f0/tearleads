@@ -27,7 +27,7 @@ use crate::sync::projections_wire::{
 };
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_group_policy, make_root_plan,
+    make_group_policy, make_root_plan, signer_keys_for,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -56,7 +56,14 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
     let mut user_targets = BTreeMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
     let group_policies = BTreeMap::new();
-    let ctx = make_ctx(&alice, &caller_keys, &user_targets, &group_policies);
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
     let mut known_keks = BTreeMap::new();
     let mut held = HeldProjectionCitations::default();
 
@@ -247,7 +254,14 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     user_targets.insert("bob".to_owned(), bob.target.clone());
     let mut group_policies = BTreeMap::new();
     group_policies.insert("grp-1".to_owned(), grp_pol.clone());
-    let ctx = make_ctx(&alice, &caller_keys, &user_targets, &group_policies);
+    let signer_keys = signer_keys_for(&[&alice, &bob]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
     let mut known_keks = BTreeMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(2_000);
@@ -263,7 +277,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
         &mut known_keks,
     );
 
-    // Honest share with Bob + readModelCursor query parameter.
+    // Honest share with Bob + URL-encoded readModelCursor query parameter.
     let prev_state_share = root.head.state.clone();
     let mut http = DynamicMockHttp::new(move |req| {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -286,7 +300,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
                 target: &bob.target,
                 access_level: "write",
             },
-            Some("cur-42"),
+            Some("cur&bad=1#frag"),
             &ctx,
             &mut known_keks,
         )
@@ -296,7 +310,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     assert!(
         http.requests[0]
             .url
-            .ends_with("/containers/ctr-root/share?readModelCursor=cur-42")
+            .ends_with("/containers/ctr-root/share?readModelCursor=cur%26bad%3D1%23frag")
     );
 
     // Prove Bob can unwrap the shared container KEK!
@@ -432,6 +446,8 @@ fn verify_group_share_and_bob_revoke(
     .unwrap();
     shared_proj["path"] = json!([share_bundle]);
     shared_proj["containerKeks"][0]["accessManifestHash"] = json!(share_manifest_hash);
+    shared_proj["containerKeks"][0]["containerManifestHistory"] =
+        json!([root.writer_projection["path"][0].clone()]);
     shared_proj["containerKeks"][0]["wraps"] = shared_wraps.clone();
     let rev_prev_state = share_bundle["state"].clone();
     let mut http_rev = DynamicMockHttp::new(move |req| {

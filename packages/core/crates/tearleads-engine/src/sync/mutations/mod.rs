@@ -26,6 +26,9 @@ pub mod plan_rekey;
 pub mod plan_revoke;
 /// Container share (`container.grant`) plan builder.
 pub mod plan_share;
+/// Cryptographic verification of container and document writer projections.
+pub mod projection_verify;
+mod projection_verify_doc;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.
 pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
@@ -34,6 +37,7 @@ pub mod workflows;
 pub mod workflows_move_recite;
 /// Recipient KEK wrapping, KEK path unwrapping, and author path access verification.
 pub mod wraps;
+mod wraps_access;
 
 pub use self::ack_persist::{
     persist_acknowledged_container_create_atomically,
@@ -78,6 +82,9 @@ pub use self::plan_revoke::build_container_revoke_plan;
 pub use self::plan_share::{
     ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
 };
+pub use self::projection_verify::{
+    verify_container_writer_projection, verify_document_writer_projection,
+};
 pub use self::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
@@ -97,7 +104,8 @@ pub use self::workflows_move_recite::{
     replay_move_container,
 };
 pub use self::wraps::{
-    CallerUnwrapKeys, assert_author_access_on_projection, build_container_group_wrap,
+    CallerUnwrapKeys, assert_author_access_on_projection,
+    assert_parent_public_key_matches_held_kek, build_container_group_wrap,
     build_container_parent_wrap, build_container_user_wrap, collect_signed_history_epoch_ids,
     unwrap_container_kek_path_for_mutation,
 };

@@ -15,19 +15,21 @@ use super::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
 use super::document_stale_heal_seal::{
-    SealHealedBundleSpec, seal_and_sign_healed_bundle, wrap_dek_for_targets,
+    SealHealedBundleSpec, build_authorizing_path_refs, collect_authorizing_manifest_hashes,
+    fetch_single_document_projection, seal_and_sign_healed_bundle, wrap_dek_for_targets,
 };
 use super::document_stale_heal_support::{
-    build_authorizing_path_refs, collect_authorizing_manifest_hashes,
-    collect_document_container_keks, fetch_single_document_projection, recover_prior_document_deks,
-    req_field, resolve_verified_wrap_targets,
+    collect_document_container_keks, recover_prior_document_deks, req_field,
+    resolve_verified_wrap_targets,
 };
+use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use super::http::SyncHttpClient;
 use super::mutations::ancestor_repair::{
     first_stale_document_container, repair_document_ancestors_standalone,
 };
 use super::mutations::author::ContainerMutationAuthor;
+use super::mutations::projection_verify::verify_document_writer_projection;
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::projections_wire::HeldProjectionCitations;
@@ -96,6 +98,7 @@ pub fn plan_stale_document_content_key_heal<H, K, C, R>(
     author: &ContainerMutationAuthor,
     caller_keys: &CallerUnwrapKeys,
     known_container_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError>
 where
@@ -104,6 +107,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    verify_document_writer_projection(doc_projection, signer_public_keys)?;
     if let Some(stale) = first_stale_document_container(doc_projection) {
         return Err(SyncError::Protocol(format!(
             "cannot heal document content-key bundle while container {} has a stale KEK path",
@@ -239,6 +243,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    verify_document_writer_projection(&initial_doc_projection, ctx.signer_public_keys)?;
     let mut doc_projection = initial_doc_projection;
     let mut repaired_containers = Vec::new();
     let mut did_409_repair = false;
@@ -257,7 +262,12 @@ where
                 known_keks,
             )?;
             repaired_containers.extend(newly);
-            doc_projection = fetch_single_document_projection(client, held, document_id)?;
+            doc_projection = fetch_single_document_projection(
+                client,
+                held,
+                document_id,
+                ctx.signer_public_keys,
+            )?;
         }
 
         let active = resolve_active_push_material(
@@ -278,8 +288,7 @@ where
             .to_owned();
         let auth_refs = build_authorizing_path_refs(&doc_projection)?;
         let dep_hashes = collect_authorizing_manifest_hashes(&doc_projection)?;
-        let mut frontier = base_frontier.clone();
-        frontier.content_key_epoch = active.epoch;
+        let frontier = build_refreshed_frontier(base_frontier, &doc_projection, active.epoch)?;
         let bundle_ref = active.healed.as_ref().map(|h| &h.request_bundle);
         let outcome = push_queued_document_updates(
             storage,
@@ -310,20 +319,22 @@ where
         ) && !did_409_repair
         {
             did_409_repair = true;
-            doc_projection = fetch_single_document_projection(client, held, document_id)?;
-            let newly = repair_document_ancestors_standalone(
-                storage,
+            let refreshed = fetch_single_document_projection(
                 client,
-                crypto,
-                rng,
                 held,
-                &doc_projection,
-                None,
-                ctx,
-                known_keks,
+                document_id,
+                ctx.signer_public_keys,
+            )?;
+            let newly = repair_document_ancestors_standalone(
+                storage, client, crypto, rng, held, &refreshed, None, ctx, known_keks,
             )?;
             repaired_containers.extend(newly);
-            doc_projection = fetch_single_document_projection(client, held, document_id)?;
+            doc_projection = fetch_single_document_projection(
+                client,
+                held,
+                document_id,
+                ctx.signer_public_keys,
+            )?;
             continue;
         }
 
@@ -333,6 +344,23 @@ where
             healed_material: active.healed,
         });
     }
+}
+
+fn build_refreshed_frontier(
+    base_frontier: &DocumentPullFrontier,
+    doc_projection: &Value,
+    content_key_epoch: u32,
+) -> Result<DocumentPullFrontier, SyncError> {
+    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
+        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
+    })?;
+    let mut frontier = base_frontier.clone();
+    frontier.content_key_epoch = content_key_epoch;
+    req_field(kek_targets, "linkSetManifestHash", "documentKekTargets")?
+        .clone_into(&mut frontier.expected_link_set_manifest_hash);
+    req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?
+        .clone_into(&mut frontier.expected_target_hash);
+    Ok(frontier)
 }
 
 struct ActivePushMaterial {
@@ -365,6 +393,7 @@ where
             ctx.author,
             ctx.caller_keys,
             known_keks,
+            ctx.signer_public_keys,
             ctx.now_iso,
         )?;
         let dek = healed.new_dek.clone();

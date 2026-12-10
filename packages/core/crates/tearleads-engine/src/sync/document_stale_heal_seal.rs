@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{BulkCryptoPort, RngPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
@@ -20,9 +20,15 @@ use super::crypto_dek_wrap::{
 };
 use super::crypto_kek::derive_container_kek_wrapping_key_pair;
 use super::document_stale_heal::ResolvedStaleHealMaterial;
-use super::document_stale_heal_support::VerifiedDocWrapTarget;
+use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
+use super::document_sync_types::WriterKeyIdentity;
+use super::http::SyncHttpClient;
 use super::mutations::author::ContainerMutationAuthor;
-use super::projections::verify_signed_document_content_key_bundle;
+use super::mutations::projection_verify::verify_document_writer_projection;
+use super::projections::{
+    query_document_writer_projections, verify_signed_document_content_key_bundle,
+};
+use super::projections_wire::{DecodedDocumentProjectionItem, HeldProjectionCitations};
 
 pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     rng: &mut R,
@@ -180,4 +186,92 @@ pub(super) fn seal_and_sign_healed_bundle<C: BulkCryptoPort + ?Sized, R: RngPort
         request_bundle,
         response_bundle,
     })
+}
+
+pub(super) fn fetch_single_document_projection<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    document_id: &str,
+    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+) -> Result<Value, SyncError> {
+    let ids = vec![document_id.to_owned()];
+    let batch = query_document_writer_projections(client, &ids, held)?;
+    for item in batch.results {
+        match item {
+            DecodedDocumentProjectionItem::Projection {
+                document_id: did,
+                projection,
+            } if did == document_id => {
+                verify_document_writer_projection(&projection, signer_public_keys)?;
+                return Ok(projection);
+            }
+            DecodedDocumentProjectionItem::Failure {
+                document_id: did,
+                failure,
+            } if did == document_id => {
+                return Err(SyncError::HttpStatus {
+                    status: failure.status,
+                    code: failure.code,
+                    message: failure.error,
+                    retry_after_ms: None,
+                    body: None,
+                });
+            }
+            _ => {}
+        }
+    }
+    Err(SyncError::Protocol(format!(
+        "document projection query omitted {document_id}"
+    )))
+}
+
+pub(super) fn build_authorizing_path_refs(doc_projection: &Value) -> Result<Value, SyncError> {
+    let paths = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
+        })?;
+    let mut all_refs = Vec::with_capacity(paths.len());
+    for auth in paths {
+        let arr = auth
+            .get("path")
+            .and_then(Value::as_array)
+            .ok_or_else(|| SyncError::Protocol("authorizing path missing path".to_owned()))?;
+        let mut refs = Vec::with_capacity(arr.len());
+        for b in arr {
+            let cid = b
+                .get("state")
+                .and_then(|s| s.get("containerId"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    SyncError::Protocol("auth path bundle missing containerId".to_owned())
+                })?;
+            let mh = req_field(b, "manifestHash", "auth path bundle")?;
+            refs.push(json!({ "containerId": cid, "manifestHash": mh }));
+        }
+        all_refs.push(Value::Array(refs));
+    }
+    Ok(Value::Array(all_refs))
+}
+
+pub(super) fn collect_authorizing_manifest_hashes(
+    doc_projection: &Value,
+) -> Result<Vec<String>, SyncError> {
+    let mut set = BTreeSet::new();
+    let paths = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
+        })?;
+    for auth in paths {
+        if let Some(arr) = auth.get("path").and_then(Value::as_array) {
+            for b in arr {
+                let mh = req_field(b, "manifestHash", "auth path bundle")?;
+                let _ = set.insert(mh.to_owned());
+            }
+        }
+    }
+    Ok(set.into_iter().collect())
 }

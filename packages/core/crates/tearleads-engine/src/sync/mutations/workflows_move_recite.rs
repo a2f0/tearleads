@@ -18,6 +18,7 @@ use super::plan_move_recite::{
     AppliedContainerMove, MovePlanOutcome, build_container_move_plan, build_container_recite_plan,
 };
 use super::plan_rekey::ContainerRotationPlanInput;
+use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
     ContainerReciteAck, MAX_RECITES_PER_PASS, classify_container_mutation_http_error,
 };
@@ -62,6 +63,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    verify_container_writer_projection(source_projection, &[], ctx.signer_public_keys)?;
+    verify_container_writer_projection(dest_projection, &[], ctx.signer_public_keys)?;
     let outcome = build_container_move_plan(
         crypto,
         rng,
@@ -118,8 +121,14 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let source = fetch_single_container_projection(client, held, container_id)?;
-    let dest = fetch_single_container_projection(client, held, destination_parent_id)?;
+    let source =
+        fetch_single_container_projection(client, held, container_id, ctx.signer_public_keys)?;
+    let dest = fetch_single_container_projection(
+        client,
+        held,
+        destination_parent_id,
+        ctx.signer_public_keys,
+    )?;
     move_container(
         storage, client, crypto, rng, held, &source, &dest, true, ctx, known_keks,
     )
@@ -145,6 +154,7 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    verify_container_writer_projection(projection, &[], ctx.signer_public_keys)?;
     let plan =
         build_container_recite_plan(rng, projection, ctx.author, ctx.group_policies, ctx.now_iso)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;

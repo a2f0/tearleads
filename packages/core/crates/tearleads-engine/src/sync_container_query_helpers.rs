@@ -42,6 +42,44 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
         dm_hash.clone(),
         to_served_access_manifest_bundle(dm).unwrap(),
     );
+    let wire_doc_hist: Vec<Value> = doc_proj
+        .get("documentManifestHistory")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|b| {
+                    let h = b["manifestHash"].as_str().unwrap().to_owned();
+                    bundles.insert(h.clone(), to_served_access_manifest_bundle(b).unwrap());
+                    Value::String(h)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let wire_public_paths: Vec<Value> = doc_proj
+        .get("linkedContainerPublicPaths")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|entry| {
+                    let hashes: Vec<Value> = entry["path"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|b| {
+                            let h = b["manifestHash"].as_str().unwrap().to_owned();
+                            bundles.insert(h.clone(), to_served_access_manifest_bundle(b).unwrap());
+                            Value::String(h)
+                        })
+                        .collect();
+                    json!({
+                        "containerId": entry["containerId"],
+                        "containerKeyEpoch": entry["containerKeyEpoch"],
+                        "path": hashes,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let wire_auth: Vec<Value> = doc_proj["authorizingContainerPaths"]
         .as_array()
         .unwrap()
@@ -60,11 +98,11 @@ pub(crate) fn encode_document_query_response(doc_proj: &Value) -> HttpResponse {
                     "documentId": did,
                     "organizationId": oid,
                     "documentManifest": dm_hash,
-                    "documentManifestHistory": [],
+                    "documentManifestHistory": wire_doc_hist,
                     "documentContainerManifestHistory": [],
                     "documentManifestContainerPaths": [],
                     "authorizingContainerPaths": wire_auth,
-                    "linkedContainerPublicPaths": [],
+                    "linkedContainerPublicPaths": wire_public_paths,
                     "contentKeyBundle": doc_proj["contentKeyBundle"],
                     "documentKekTargets": doc_proj["documentKekTargets"],
                 },

@@ -17,7 +17,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, status_resp,
+    make_root_plan, signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -35,7 +35,14 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
     let mut user_targets = BTreeMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
     let group_policies = BTreeMap::new();
-    let ctx = make_ctx(&alice, &caller_keys, &user_targets, &group_policies);
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
     let mut known_keks = BTreeMap::new();
     known_keks.insert(
         root.container_key_epoch_id.clone(),
@@ -243,15 +250,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
         Err(SyncError::Protocol(msg)) if msg.contains("does not sit below")
     ));
 
-    let mut cross_org_mid = mid_proj.clone();
-    let leaf_mut = cross_org_mid["path"]
-        .as_array_mut()
-        .unwrap()
-        .last_mut()
-        .unwrap();
-    leaf_mut["manifest"]["organizationId"] = json!("org-other");
-    leaf_mut["state"]["organizationId"] = json!("org-other");
-    cross_org_mid["organizationId"] = json!("org-other");
+    let cross_org_mid = make_root_plan(rng, "org-other", "ctr-mid", alice).writer_projection;
     let mut http_xorg =
         DynamicMockHttp::new(move |_| encode_container_query_response(&[&cross_org_mid]));
     let mut c_xorg = authed_mock_client(&mut http_xorg, clock);

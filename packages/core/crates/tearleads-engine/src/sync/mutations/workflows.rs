@@ -10,9 +10,11 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
+use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::document_write::DocumentCreatePlanExpectation;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::ws_codec::percent_encode_query_value;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::{
     persist_acknowledged_container_create_atomically,
@@ -31,6 +33,7 @@ use super::plan_rekey::{
 };
 use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
+use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
     ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerRotationAck, classify_container_mutation_http_error,
@@ -48,6 +51,9 @@ pub struct ContainerMutationContext<'a> {
     pub user_targets: &'a BTreeMap<String, UserEncryptionTarget>,
     /// Verified current group principal policies indexed by `principalId`.
     pub group_policies: &'a BTreeMap<String, GroupPrincipalPolicyRef>,
+    /// Trusted ML-DSA-87 public keys indexed by `(userId, deviceId, fingerprint)`
+    /// for verifying fetched and caller-supplied container/document projections.
+    pub signer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
     /// Current ISO-8601 UTC timestamp for signatures and SQLite rows.
     pub now_iso: &'a str,
 }
@@ -59,6 +65,7 @@ impl fmt::Debug for ContainerMutationContext<'_> {
             .field("caller_keys", &self.caller_keys)
             .field("user_targets_count", &self.user_targets.len())
             .field("group_policies_count", &self.group_policies.len())
+            .field("signer_public_keys_count", &self.signer_public_keys.len())
             .field("now_iso", &self.now_iso)
             .finish()
     }
@@ -270,7 +277,10 @@ where
         ctx.now_iso,
     )?;
     let path = match read_model_cursor.filter(|s| !s.is_empty()) {
-        Some(cursor) => format!("/containers/{container_id}/share?readModelCursor={cursor}"),
+        Some(cursor) => {
+            let encoded = percent_encode_query_value(cursor);
+            format!("/containers/{container_id}/share?readModelCursor={encoded}")
+        }
         None => format!("/containers/{container_id}/share"),
     };
     let resp = client
@@ -312,6 +322,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    verify_container_writer_projection(projection, &[], ctx.signer_public_keys)?;
     let plan = build_container_rekey_plan(
         crypto,
         rng,
@@ -360,6 +371,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    verify_container_writer_projection(projection, &[], ctx.signer_public_keys)?;
     let plan = build_container_revoke_plan(
         crypto,
         rng,

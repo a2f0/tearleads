@@ -9,7 +9,7 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
-    build_child_container_create_plan, build_container_rekey_plan,
+    build_child_container_create_plan, build_container_rekey_plan, build_container_share_plan,
     derive_container_manifest_from_state, first_stale_kek_level_id,
     projection_with_current_ancestors, rebase_container_writer_projection, share_container,
 };
@@ -17,7 +17,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, status_resp,
+    make_root_plan, signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -37,7 +37,14 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
     user_targets.insert("alice".to_owned(), alice.target.clone());
     user_targets.insert("bob".to_owned(), bob.target.clone());
     let group_policies = BTreeMap::new();
-    let ctx = make_ctx(&alice, &caller_keys, &user_targets, &group_policies);
+    let signer_keys = signer_keys_for(&[&alice, &bob]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
     let mut known_keks = BTreeMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(4_000);
@@ -46,48 +53,7 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
         build_stale_three_level_tree(&mut rng, &alice, &root, &ctx, &mut known_keks);
 
     let state = RefCell::new((mid_stale, leaf_stale.clone(), Vec::<String>::new()));
-    let mut http = DynamicMockHttp::new(|req| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let mut st = state.borrow_mut();
-        if req.url.ends_with("/containers/writer-projections/query") {
-            let cid = body["containerIds"][0].as_str().unwrap();
-            let proj = if cid == "ctr-mid" { &st.0 } else { &st.1 };
-            return encode_container_query_response(&[proj]);
-        }
-        if req.url.ends_with("/containers/ctr-mid/rekey") {
-            st.2.push("rekey:ctr-mid".to_owned());
-            let prev_state = st.0["path"].as_array().unwrap().last().unwrap()["state"].clone();
-            let ack =
-                ack_from_mutation_request(&body, Some(&prev_state), None, Some("ctr-root"), None);
-            let next_mid = build_updated_proj_from_req(&st.0, &body, &ack);
-            st.1 = rebase_container_writer_projection(&st.1, &next_mid).unwrap();
-            st.0 = next_mid;
-            return json_resp(200, &ack);
-        }
-        if req.url.ends_with("/containers/ctr-leaf/rekey") {
-            st.2.push("rekey:ctr-leaf".to_owned());
-            let prev_state = st.1["path"].as_array().unwrap().last().unwrap()["state"].clone();
-            let ack =
-                ack_from_mutation_request(&body, Some(&prev_state), None, Some("ctr-mid"), None);
-            st.1 = build_updated_proj_from_req(&st.1, &body, &ack);
-            return json_resp(200, &ack);
-        }
-        if req.url.ends_with("/containers/ctr-leaf/share") {
-            st.2.push("share:ctr-leaf".to_owned());
-            let prev_state = st.1["path"].as_array().unwrap().last().unwrap()["state"].clone();
-            let prev_kr =
-                st.1["containerKeks"].as_array().unwrap().last().unwrap()["keyring"].clone();
-            let ack = ack_from_mutation_request(
-                &body,
-                Some(&prev_state),
-                (!prev_kr.is_null()).then_some(&prev_kr),
-                Some("ctr-mid"),
-                None,
-            );
-            return json_resp(200, &ack);
-        }
-        panic!("unexpected request {}", req.url);
-    });
+    let mut http = DynamicMockHttp::new(|req| handle_repair_http(&state, req));
     let share_ack = {
         let mut client = authed_mock_client(&mut http, &clock);
         share_container(
@@ -119,11 +85,57 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
         &mut rng,
         &mut held,
         &clock,
+        &alice,
         &bob,
         &user_targets,
         &group_policies,
+        &signer_keys,
+        &known_keks,
         leaf_stale,
     );
+}
+
+fn handle_repair_http(
+    state: &RefCell<(Value, Value, Vec<String>)>,
+    req: &tearleads_client::ports::HttpRequest,
+) -> tearleads_client::ports::HttpResponse {
+    let body: Value = serde_json::from_slice(&req.body).unwrap();
+    let mut st = state.borrow_mut();
+    if req.url.ends_with("/containers/writer-projections/query") {
+        let cid = body["containerIds"][0].as_str().unwrap();
+        let proj = if cid == "ctr-mid" { &st.0 } else { &st.1 };
+        return encode_container_query_response(&[proj]);
+    }
+    if req.url.ends_with("/containers/ctr-mid/rekey") {
+        st.2.push("rekey:ctr-mid".to_owned());
+        let prev_state = st.0["path"].as_array().unwrap().last().unwrap()["state"].clone();
+        let ack = ack_from_mutation_request(&body, Some(&prev_state), None, Some("ctr-root"), None);
+        let next_mid = build_updated_proj_from_req(&st.0, &body, &ack);
+        st.1 = rebase_container_writer_projection(&st.1, &next_mid).unwrap();
+        st.0 = next_mid;
+        return json_resp(200, &ack);
+    }
+    if req.url.ends_with("/containers/ctr-leaf/rekey") {
+        st.2.push("rekey:ctr-leaf".to_owned());
+        let prev_state = st.1["path"].as_array().unwrap().last().unwrap()["state"].clone();
+        let ack = ack_from_mutation_request(&body, Some(&prev_state), None, Some("ctr-mid"), None);
+        st.1 = build_updated_proj_from_req(&st.1, &body, &ack);
+        return json_resp(200, &ack);
+    }
+    if req.url.ends_with("/containers/ctr-leaf/share") {
+        st.2.push("share:ctr-leaf".to_owned());
+        let prev_state = st.1["path"].as_array().unwrap().last().unwrap()["state"].clone();
+        let prev_kr = st.1["containerKeks"].as_array().unwrap().last().unwrap()["keyring"].clone();
+        let ack = ack_from_mutation_request(
+            &body,
+            Some(&prev_state),
+            (!prev_kr.is_null()).then_some(&prev_kr),
+            Some("ctr-mid"),
+            None,
+        );
+        return json_resp(200, &ack);
+    }
+    panic!("unexpected request {}", req.url);
 }
 
 fn build_stale_three_level_tree(
@@ -216,15 +228,18 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
     rng: &mut TestRng,
     held: &mut HeldProjectionCitations,
     clock: &FixedClock,
+    alice: &UserActor,
     bob: &UserActor,
     user_targets: &BTreeMap<String, crate::sync::mutations::UserEncryptionTarget>,
     group_policies: &BTreeMap<String, crate::sync::mutations::GroupPrincipalPolicyRef>,
+    signer_keys: &BTreeMap<crate::sync::document_sync_wire::WriterKeyIdentity, Vec<u8>>,
+    alice_keks: &BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
     leaf_stale: Value,
 ) {
     let crypto = &PureRustBulkCrypto;
     // Inaccessible stale ancestor refusal: Bob cannot access/rekey ctr-mid -> ContainerKekRepairInaccessible!
     let bob_keys = bob.caller_keys();
-    let bob_ctx = make_ctx(bob, &bob_keys, user_targets, group_policies);
+    let bob_ctx = make_ctx(bob, &bob_keys, user_targets, group_policies, signer_keys);
     let mut bob_held_keks = BTreeMap::new();
     let mut http_403 = DynamicMockHttp::new(|_| {
         status_resp(
@@ -250,14 +265,49 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
         SyncError::ContainerKekRepairInaccessible { container_id } if container_id == "ctr-mid"
     ));
 
-    // Defensive fallback (server_decides): when leaf carries a direct grant, returns current projection!
+    // Defensive fallback (server_decides): when leaf carries a real signed direct grant, returns current projection!
+    let alice_unwrap_keys = alice.caller_keys();
+    let share_bob = build_container_share_plan(
+        rng,
+        &leaf_stale,
+        &ContainerShareRecipient::User {
+            target: &bob.target,
+            access_level: "admin",
+        },
+        &alice.author,
+        &alice_unwrap_keys,
+        group_policies,
+        alice_keks,
+        bob_ctx.now_iso,
+    )
+    .unwrap();
     let mut leaf_with_direct = leaf_stale;
-    leaf_with_direct["path"]
+    let prev_leaf_bundle = leaf_with_direct["path"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    let grant_bundle = json!({
+        "event": {
+            "body": share_bob.head.body,
+            "event": share_bob.head.event,
+            "eventHash": share_bob.head.event_hash,
+        },
+        "manifest": share_bob.head.manifest,
+        "manifestHash": share_bob.head.manifest_hash,
+        "state": share_bob.head.state,
+    });
+    *leaf_with_direct["path"]
         .as_array_mut()
         .unwrap()
         .last_mut()
-        .unwrap()["state"]["directGrants"] =
-        json!([{ "subjectType": "user", "subjectId": "bob", "accessLevel": "admin" }]);
+        .unwrap() = grant_bundle;
+    leaf_with_direct["containerKeks"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["containerManifestHistory"] = json!([prev_leaf_bundle]);
     let fallback_proj = projection_with_current_ancestors(
         db,
         &mut c403,

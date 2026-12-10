@@ -11,11 +11,12 @@ use super::super::SyncError;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
-use super::ack_verify::{parse_and_verify_container_rotation_ack, req_str};
+use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::plan_helpers::read_projection_leaf;
 use super::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
 };
+use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
     ContainerMutationPlanHead, ContainerRotationAck, MAX_ROTATION_CONTAINER_REKEYS,
     classify_container_mutation_http_error, parse_descendant_rekeys_required,
@@ -168,6 +169,7 @@ where
                 "missing served writer projection for required descendant {container_id}"
             ))
         })?;
+        verify_container_writer_projection(served, &[], ctx.signer_public_keys)?;
         let served_leaf = read_projection_leaf(served)?;
         if served_leaf.container_id != container_id {
             return Err(SyncError::Protocol(format!(
@@ -284,7 +286,6 @@ where
                 carried_plans.iter().map(|p| p.head.clone()).collect();
             let ack =
                 parse_and_verify_container_rotation_ack(&primary_plan.head, &carried_heads, &resp)?;
-            let _ = req_str(&primary_plan.request, "expectedManifestHash", "rotation")?;
             Ok(SubmittedContainerRotation { ack, carried_plans })
         }
     }

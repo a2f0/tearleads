@@ -24,7 +24,8 @@ use super::plan_helpers::{
 };
 use super::wire_types::{ContainerMutationPlanHead, MAX_CONTAINER_PATH_LENGTH};
 use super::wraps::{
-    CallerUnwrapKeys, assert_author_access_on_projection, build_container_group_wrap,
+    CallerUnwrapKeys, assert_author_access_on_projection,
+    assert_parent_public_key_matches_held_kek, build_container_group_wrap,
     build_container_parent_wrap, build_container_user_wrap, unwrap_container_kek_path_for_mutation,
 };
 
@@ -91,7 +92,7 @@ pub fn build_child_container_create_plan<R: RngPort + ?Sized>(
     input: &ChildContainerCreateInput<'_>,
 ) -> Result<ContainerCreatePlan, SyncError> {
     let parent = read_projection_leaf(input.parent_projection)?;
-    validate_child_create_parent(input, &parent)?;
+    let unwrapped = validate_child_create_parent(input, &parent)?;
     let container_id = input
         .container_id
         .map_or_else(|| random_uuid_v4(rng), |s| Ok(s.to_owned()))?;
@@ -126,6 +127,7 @@ pub fn build_child_container_create_plan<R: RngPort + ?Sized>(
         &derived.manifest_hash,
         &parent,
         &container_kek,
+        &unwrapped,
         input.initial_group_grants,
     )?;
     let key_epoch = build_container_key_epoch_json(
@@ -183,7 +185,7 @@ pub fn build_child_container_create_plan<R: RngPort + ?Sized>(
 fn validate_child_create_parent(
     input: &ChildContainerCreateInput<'_>,
     parent: &super::plan_helpers::ProjectionLeaf<'_>,
-) -> Result<(), SyncError> {
+) -> Result<BTreeMap<String, Zeroizing<[u8; 32]>>, SyncError> {
     if parent.path.len() >= MAX_CONTAINER_PATH_LENGTH {
         return Err(SyncError::ContainerPathTooDeep);
     }
@@ -201,12 +203,11 @@ fn validate_child_create_parent(
         min_access,
         &all_policies,
     )?;
-    let _ = unwrap_container_kek_path_for_mutation(
+    unwrap_container_kek_path_for_mutation(
         input.parent_projection,
         input.caller_keys,
         input.known_keks,
-    )?;
-    Ok(())
+    )
 }
 
 fn build_child_create_wraps<R: RngPort + ?Sized>(
@@ -215,9 +216,16 @@ fn build_child_create_wraps<R: RngPort + ?Sized>(
     manifest_hash: &str,
     parent: &super::plan_helpers::ProjectionLeaf<'_>,
     container_kek: &[u8; 32],
+    unwrapped_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
     initial_group_grants: &[(&GroupPrincipalPolicyRef, &str)],
 ) -> Result<Vec<Value>, SyncError> {
     let parent_pk = parent_kek_public_key(parent.manifest_bundle, parent.kek)?;
+    assert_parent_public_key_matches_held_kek(
+        parent.container_id,
+        parent.key_epoch_id,
+        parent_pk,
+        unwrapped_keks,
+    )?;
     let parent_ep_hash = req_str(parent.kek, "keyEpochHash", "parent KEK")?;
     let (parent_wrap, _) = build_container_parent_wrap(
         rng,

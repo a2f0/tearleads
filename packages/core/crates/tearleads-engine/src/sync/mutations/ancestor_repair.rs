@@ -8,9 +8,11 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
+use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::workflows::{ContainerMutationContext, rekey_container};
 
@@ -84,6 +86,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    verify_container_writer_projection(&initial_projection, &[], ctx.signer_public_keys)?;
     let mut projection = initial_projection;
     let mut repaired = BTreeSet::new();
 
@@ -100,7 +103,12 @@ where
         let stale_projection = if stale_level_id == container_id {
             projection.clone()
         } else {
-            match fetch_single_container_projection(client, held, &stale_level_id) {
+            match fetch_single_container_projection(
+                client,
+                held,
+                &stale_level_id,
+                ctx.signer_public_keys,
+            ) {
                 Ok(p) => p,
                 Err(err) if is_repair_inaccessible_error(&err) => {
                     if server_decides {
@@ -127,7 +135,12 @@ where
         );
         match rekey_res {
             Ok(_) => {
-                projection = fetch_single_container_projection(client, held, container_id)?;
+                projection = fetch_single_container_projection(
+                    client,
+                    held,
+                    container_id,
+                    ctx.signer_public_keys,
+                )?;
             }
             Err(err) if is_repair_inaccessible_error(&err) => {
                 if server_decides {
@@ -223,7 +236,12 @@ where
         if !visited.insert(container_id.clone()) {
             continue;
         }
-        let proj = match fetch_single_container_projection(client, held, &container_id) {
+        let proj = match fetch_single_container_projection(
+            client,
+            held,
+            &container_id,
+            ctx.signer_public_keys,
+        ) {
             Ok(p) => p,
             Err(err) if is_repair_inaccessible_error(&err) => {
                 return Err(SyncError::ContainerKekRepairInaccessible { container_id });
@@ -294,6 +312,7 @@ pub(super) fn fetch_single_container_projection<H: HttpPort + ?Sized, K: ClockPo
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     container_id: &str,
+    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
 ) -> Result<Value, SyncError> {
     let ids = vec![container_id.to_owned()];
     let batch = query_container_writer_projections(client, &ids, false, held)?;
@@ -303,7 +322,10 @@ pub(super) fn fetch_single_container_projection<H: HttpPort + ?Sized, K: ClockPo
                 container_id: cid,
                 projection,
                 ..
-            } if cid == container_id => return Ok(projection),
+            } if cid == container_id => {
+                verify_container_writer_projection(&projection, &[], signer_public_keys)?;
+                return Ok(projection);
+            }
             DecodedContainerProjectionItem::Failure {
                 container_id: cid,
                 failure,

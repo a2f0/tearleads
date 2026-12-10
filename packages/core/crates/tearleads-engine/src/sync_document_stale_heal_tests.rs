@@ -31,7 +31,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_query_helpers::encode_document_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
-    status_resp,
+    signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -50,7 +50,14 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
     let mut user_targets = BTreeMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
     let group_policies = BTreeMap::new();
-    let ctx = make_ctx(&alice, &caller_keys, &user_targets, &group_policies);
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
     let mut known_keks = BTreeMap::new();
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(6_000);
@@ -94,6 +101,7 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
             &alice.author,
             &caller_keys,
             &known_keks,
+            &signer_keys,
             ctx.now_iso,
         )
         .unwrap()
@@ -284,6 +292,7 @@ fn verify_dek_log_fallback_epoch3(
             &alice.author,
             ctx.caller_keys,
             known_keks,
+            ctx.signer_public_keys,
             ctx.now_iso,
         )
         .unwrap()

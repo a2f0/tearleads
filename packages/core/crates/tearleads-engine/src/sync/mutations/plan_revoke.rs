@@ -115,6 +115,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
             new_parent_id: leaf.parent_id,
             new_parent_manifest_hash: parent_manifest_hash,
             parent_target: leaf.parent_manifest_bundle.zip(leaf.parent_kek),
+            unwrapped_keks: &unwrapped,
             dest_projection: None,
             direct_grants,
             referenced_principal_heads,

@@ -26,8 +26,8 @@ use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::plan_helpers::{ProjectionLeaf, parent_kek_public_key, parent_kek_ref_from_level};
 use super::wraps::{
-    build_container_group_wrap, build_container_parent_wrap, build_container_user_wrap,
-    collect_signed_history_epoch_ids,
+    assert_parent_public_key_matches_held_kek, build_container_group_wrap,
+    build_container_parent_wrap, build_container_user_wrap, collect_signed_history_epoch_ids,
 };
 
 pub(super) struct RotatedKekArtifacts {
@@ -177,6 +177,7 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
     manifest_hash: &str,
     next_kek: &[u8; 32],
     parent_target: Option<(&Value, &Value)>,
+    unwrapped_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
     direct_grants: &[Value],
     user_targets: &BTreeMap<String, UserEncryptionTarget>,
     group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
@@ -190,6 +191,12 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
         let parent_ep_id = req_str(parent_kek, "containerKeyEpochId", "parent KEK")?;
         let parent_ep_hash = req_str(parent_kek, "keyEpochHash", "parent KEK")?;
         let parent_pk = parent_kek_public_key(parent_bundle, parent_kek)?;
+        assert_parent_public_key_matches_held_kek(
+            parent_id,
+            parent_ep_id,
+            parent_pk,
+            unwrapped_keks,
+        )?;
         let (wrap, _) = build_container_parent_wrap(
             rng,
             container_key_epoch_id,

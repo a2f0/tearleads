@@ -1,30 +1,27 @@
 //! Container KEK recipient wrap builders, KEK path unwrapping, author path
 //! access enforcement, and signed-lineage history collection.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::RngPort;
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::keying::container::grants::{
-    ContainerPath, require_container_path_user_access,
-};
-use tearleads_core::keying::enums::ContainerAccessLevel;
-use tearleads_core::keying::{
-    KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode, read_artifacts,
-};
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
+use super::super::SyncError;
 use super::super::crypto_kek::{
-    compute_container_kek_material_id, unwrap_container_kek_parent_wrap,
+    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
+    unwrap_container_kek_parent_wrap,
 };
 use super::super::crypto_kek_wrap::{
     derive_principal_recipient_key_epoch_id, derive_user_recipient_key_epoch_id,
     unwrap_container_kek_from_wrap, wrap_container_kek_for_recipient,
 };
-use super::super::{SyncError, artifact_from_json};
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
+pub use super::wraps_access::{
+    assert_author_access_on_projection, collect_signed_history_epoch_ids,
+};
 
 /// Wraps `container_kek` to a parent container's ML-KEM-1024 public key, returning
 /// `(wrap_json, recipient_target_json)`.
@@ -190,14 +187,39 @@ impl fmt::Debug for CallerUnwrapKeys {
     }
 }
 
+/// Verifies that `parent_public_key_b64` matches the ML-KEM-1024 public key
+/// deterministically derived from `unwrapped_keks[parent_key_epoch_id]` when
+/// the caller holds the parent KEK.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] if a held parent KEK derives a different public key.
+pub fn assert_parent_public_key_matches_held_kek(
+    parent_container_id: &str,
+    parent_key_epoch_id: &str,
+    parent_public_key_b64: &str,
+    unwrapped_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<(), SyncError> {
+    if let Some(parent_kek) = unwrapped_keks.get(parent_key_epoch_id) {
+        let pair = derive_container_kek_wrapping_key_pair(parent_container_id, parent_kek)?;
+        if encode_canonical_base64(&pair.public_key) != parent_public_key_b64 {
+            return Err(SyncError::Crypto(format!(
+                "parent container {parent_container_id} public key disagrees with held KEK"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Walks `projection["containerKeks"]` root-to-leaf, unwrapping each level's
 /// KEK from `known_keks`, parent KEK wraps, or caller user/group secret keys,
-/// proving every recovered KEK matches `compute_container_kek_material_id`.
+/// proving every recovered KEK matches `compute_container_kek_material_id` AND
+/// its derived ML-KEM-1024 public key matches `path[i].state.containerKeyPublicKey`.
 ///
 /// # Errors
 /// Returns [`SyncError::ContainerKekTargetUnreachable`] if the target container's
-/// KEK cannot be unwrapped by any held key or ancestor chain, or [`SyncError::Protocol`]
-/// if the projection is malformed.
+/// KEK cannot be unwrapped, [`SyncError::Crypto`] if a held/unwrapped KEK disagrees
+/// with the served `containerKeyEpochId` or `containerKeyPublicKey`, or
+/// [`SyncError::Protocol`] if the projection is malformed.
 pub fn unwrap_container_kek_path_for_mutation(
     projection: &Value,
     caller_keys: &CallerUnwrapKeys,
@@ -210,10 +232,17 @@ pub fn unwrap_container_kek_path_for_mutation(
         .ok_or_else(|| {
             SyncError::Protocol("projection missing non-empty containerKeks".to_owned())
         })?;
+    let path = projection
+        .get("path")
+        .and_then(Value::as_array)
+        .filter(|arr| arr.len() == keks.len())
+        .ok_or_else(|| {
+            SyncError::Protocol("projection path length must match containerKeks".to_owned())
+        })?;
     let mut unwrapped = known_keks.clone();
     let mut by_epoch_container: BTreeMap<String, String> = BTreeMap::new();
 
-    for level in keks {
+    for (bundle, level) in path.iter().zip(keks.iter()) {
         let container_id = level
             .get("containerId")
             .and_then(Value::as_str)
@@ -237,15 +266,14 @@ pub fn unwrap_container_kek_path_for_mutation(
             .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
         let _ = by_epoch_container.insert(epoch_id.to_owned(), container_id.to_owned());
 
-        if let Some(existing) = unwrapped.get(epoch_id) {
-            if compute_container_kek_material_id(container_id, key_epoch, existing)? != epoch_id {
+        let held_kek = if let Some(existing) = unwrapped.get(epoch_id).cloned() {
+            if compute_container_kek_material_id(container_id, key_epoch, &existing)? != epoch_id {
                 return Err(SyncError::Crypto(format!(
                     "known KEK for {container_id} does not match {epoch_id}"
                 )));
             }
-            continue;
-        }
-        if let Some(recovered) = try_unwrap_level_wraps(
+            Some(existing)
+        } else if let Some(recovered) = try_unwrap_level_wraps(
             level,
             container_id,
             key_epoch,
@@ -254,7 +282,13 @@ pub fn unwrap_container_kek_path_for_mutation(
             &unwrapped,
             &by_epoch_container,
         )? {
-            let _ = unwrapped.insert(epoch_id.to_owned(), recovered);
+            let _ = unwrapped.insert(epoch_id.to_owned(), recovered.clone());
+            Some(recovered)
+        } else {
+            None
+        };
+        if let Some(kek) = held_kek.as_ref() {
+            verify_bundle_public_key_matches_kek(bundle, container_id, epoch_id, kek)?;
         }
     }
 
@@ -275,6 +309,37 @@ pub fn unwrap_container_kek_path_for_mutation(
         });
     }
     Ok(unwrapped)
+}
+
+fn verify_bundle_public_key_matches_kek(
+    bundle: &Value,
+    container_id: &str,
+    epoch_id: &str,
+    kek: &[u8; 32],
+) -> Result<(), SyncError> {
+    let state = bundle
+        .get("state")
+        .ok_or_else(|| SyncError::Protocol("path bundle missing state".to_owned()))?;
+    if state.get("containerId").and_then(Value::as_str) != Some(container_id)
+        || state.get("containerKeyEpochId").and_then(Value::as_str) != Some(epoch_id)
+    {
+        return Err(SyncError::Crypto(format!(
+            "container {container_id} path state disagrees with containerKek {epoch_id}"
+        )));
+    }
+    let claimed_pk = state
+        .get("containerKeyPublicKey")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            SyncError::Protocol("path state missing containerKeyPublicKey".to_owned())
+        })?;
+    let derived = derive_container_kek_wrapping_key_pair(container_id, kek)?;
+    if encode_canonical_base64(&derived.public_key) != claimed_pk {
+        return Err(SyncError::Crypto(format!(
+            "container {container_id} public key disagrees with unwrapped KEK {epoch_id}"
+        )));
+    }
+    Ok(())
 }
 
 fn try_unwrap_level_wraps(
@@ -325,132 +390,4 @@ fn try_unwrap_level_wraps(
         }
     }
     Ok(None)
-}
-
-/// Verifies that `author_user_id` holds at least `minimum_access` (`Write` or
-/// `Admin`) on the verified container path in `projection`, matching
-/// `assertContainerAuthorAccess` (`authorAccess.ts`) via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError::Keying`] (`ObjectMismatch`) on cross-org paths,
-/// [`SyncError::ContainerAuthorAccess`] when access is insufficient, or
-/// [`SyncError::Protocol`] if the projection is malformed.
-pub fn assert_author_access_on_projection(
-    projection: &Value,
-    author_user_id: &str,
-    author_organization_id: &str,
-    minimum_access: ContainerAccessLevel,
-    group_policies: &[GroupPrincipalPolicyRef],
-) -> Result<(), SyncError> {
-    let path = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|arr| !arr.is_empty())
-        .ok_or_else(|| SyncError::Protocol("projection missing non-empty path".to_owned()))?;
-    let mut member_by_group: BTreeMap<&str, bool> = BTreeMap::new();
-    for pol in group_policies {
-        let is_member = pol.member_user_ids.iter().any(|u| u == author_user_id);
-        let _ = member_by_group.insert(pol.principal_id.as_str(), is_member);
-    }
-
-    let mut path_evidence = Vec::with_capacity(path.len());
-    for bundle in path {
-        let state = bundle
-            .get("state")
-            .ok_or_else(|| SyncError::Protocol("path bundle missing state".to_owned()))?;
-        let mh = bundle
-            .get("manifestHash")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::Protocol("path bundle missing manifestHash".to_owned()))?;
-        if state.get("organizationId").and_then(Value::as_str) != Some(author_organization_id) {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::ObjectMismatch,
-                "Container author organization differs from the verified path",
-            )));
-        }
-        let principals: Vec<Value> = state
-            .get("referencedPrincipalHeads")
-            .and_then(Value::as_array)
-            .map(|heads| {
-                heads
-                    .iter()
-                    .filter_map(|h| {
-                        let ptype = h.get("principalType")?.as_str()?;
-                        let pid = h.get("principalId")?.as_str()?;
-                        let is_mem = member_by_group.get(pid).copied().unwrap_or(false);
-                        Some(json!([ptype, pid, is_mem]))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        path_evidence.push(json!({
-            "manifestHash": mh,
-            "state": state,
-            "principals": principals,
-        }));
-    }
-
-    let path_art = artifact_from_json(&Value::Array(path_evidence))?;
-    let user_art = artifact_from_json(&Value::String(author_user_id.to_owned()))?;
-    let res = read_artifacts(
-        [(Some(&path_art), "path"), (Some(&user_art), "userId")],
-        |[path_v, user_v]| {
-            let parsed = ContainerPath::read(path_v)?;
-            require_container_path_user_access(
-                parsed.entries(),
-                "container mutation",
-                minimum_access,
-                user_v,
-                None,
-            )
-        },
-    )?;
-    match res {
-        Ok(()) => Ok(()),
-        Err(refusal)
-            if matches!(
-                refusal.kind,
-                KeyingRefusalKind::Verification(KeyingVerificationCode::Unauthorized)
-            ) =>
-        {
-            Err(SyncError::ContainerAuthorAccess(refusal.message))
-        }
-        Err(refusal) => Err(SyncError::Keying(refusal)),
-    }
-}
-
-/// Collects all distinct historical `containerKeyEpochId` values named by
-/// `containerManifestHistory` across `projection` for `target_container_id`,
-/// excluding `current_epoch_id`.
-#[must_use]
-pub fn collect_signed_history_epoch_ids(
-    projection: &Value,
-    target_container_id: &str,
-    current_epoch_id: &str,
-) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
-    if let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) {
-        for kek in keks {
-            if let Some(hist) = kek
-                .get("containerManifestHistory")
-                .and_then(Value::as_array)
-            {
-                for bundle in hist {
-                    let st = bundle.get("state");
-                    if st
-                        .and_then(|s| s.get("containerId"))
-                        .and_then(Value::as_str)
-                        == Some(target_container_id)
-                        && let Some(ep_id) = st
-                            .and_then(|s| s.get("containerKeyEpochId"))
-                            .and_then(Value::as_str)
-                        && ep_id != current_epoch_id
-                    {
-                        let _ = ids.insert(ep_id.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    ids
 }

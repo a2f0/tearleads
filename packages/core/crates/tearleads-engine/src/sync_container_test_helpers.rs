@@ -16,6 +16,7 @@ use crate::sync::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
     compute_container_key_epoch_hash, derive_principal_recipient_key_epoch_id,
 };
+use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::hex_lower;
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::mutations::{
@@ -374,17 +375,32 @@ fn next_state_fields_for_event(
     }
 }
 
+pub(crate) fn signer_keys_for(actors: &[&UserActor]) -> BTreeMap<WriterKeyIdentity, Vec<u8>> {
+    let mut map = BTreeMap::new();
+    for actor in actors {
+        let id = WriterKeyIdentity::new(
+            &actor.author.signer_user_id,
+            &actor.author.signer_device_id,
+            &actor.author.signer_key_fingerprint(),
+        );
+        let _ = map.insert(id, actor.author.signer_public_key.clone());
+    }
+    map
+}
+
 pub(crate) fn make_ctx<'a>(
     actor: &'a UserActor,
     caller_keys: &'a CallerUnwrapKeys,
     user_targets: &'a BTreeMap<String, UserEncryptionTarget>,
     group_policies: &'a BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
 ) -> ContainerMutationContext<'a> {
     ContainerMutationContext {
         author: &actor.author,
         caller_keys,
         user_targets,
         group_policies,
+        signer_public_keys,
         now_iso: "2026-04-01T00:00:00.000Z",
     }
 }

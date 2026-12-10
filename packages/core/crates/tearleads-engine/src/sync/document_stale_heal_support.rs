@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort};
 use tearleads_core::canonical::compare_canonical_strings;
 use zeroize::Zeroizing;
@@ -21,10 +21,7 @@ use super::crypto_kek::{
 };
 use super::http::SyncHttpClient;
 use super::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
-use super::projections::{
-    fetch_document_dek_log, query_document_writer_projections, recover_document_dek_epochs,
-};
-use super::projections_wire::{DecodedDocumentProjectionItem, HeldProjectionCitations};
+use super::projections::{fetch_document_dek_log, recover_document_dek_epochs};
 
 pub(super) struct VerifiedDocWrapTarget {
     pub(super) id: String,
@@ -33,6 +30,8 @@ pub(super) struct VerifiedDocWrapTarget {
     pub(super) key_epoch: u32,
     pub(super) key_public_key: String,
 }
+
+type VerifiedHeadMap = BTreeMap<String, (String, String, u32, String)>;
 
 pub(super) fn resolve_verified_wrap_targets(
     doc_projection: &Value,
@@ -49,35 +48,7 @@ pub(super) fn resolve_verified_wrap_targets(
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    let mut head_by_container: BTreeMap<String, (String, String, u32, String)> = BTreeMap::new();
-    for field in ["authorizingContainerPaths", "linkedContainerPublicPaths"] {
-        if let Some(paths) = doc_projection.get(field).and_then(Value::as_array) {
-            for p in paths {
-                if let (Some(path_arr), Some(keks_arr)) = (
-                    p.get("path").and_then(Value::as_array),
-                    p.get("containerKeks").and_then(Value::as_array),
-                ) && let (Some(leaf_m), Some(leaf_k)) = (path_arr.last(), keks_arr.last())
-                {
-                    let st = leaf_m.get("state");
-                    if let (Some(cid), Some(mh), Some(ep_id), Some(ep_u64), Some(pk)) = (
-                        st.and_then(|s| s.get("containerId"))
-                            .and_then(Value::as_str),
-                        leaf_m.get("manifestHash").and_then(Value::as_str),
-                        leaf_k.get("containerKeyEpochId").and_then(Value::as_str),
-                        leaf_k.get("containerKeyEpoch").and_then(Value::as_u64),
-                        st.and_then(|s| s.get("containerKeyPublicKey"))
-                            .and_then(Value::as_str),
-                    ) && let Ok(ep) = u32::try_from(ep_u64)
-                    {
-                        let _ = head_by_container.insert(
-                            cid.to_owned(),
-                            (mh.to_owned(), ep_id.to_owned(), ep, pk.to_owned()),
-                        );
-                    }
-                }
-            }
-        }
-    }
+    let head_by_container = collect_verified_container_heads(doc_projection)?;
     let server_targets = kek_targets
         .get("targets")
         .and_then(Value::as_array)
@@ -119,6 +90,90 @@ pub(super) fn resolve_verified_wrap_targets(
     Ok(out)
 }
 
+fn collect_verified_container_heads(doc_projection: &Value) -> Result<VerifiedHeadMap, SyncError> {
+    let mut head_by_container: VerifiedHeadMap = BTreeMap::new();
+    if let Some(paths) = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+    {
+        for p in paths {
+            let (Some(path_arr), Some(keks_arr)) = (
+                p.get("path").and_then(Value::as_array),
+                p.get("containerKeks").and_then(Value::as_array),
+            ) else {
+                continue;
+            };
+            let (Some(leaf_m), Some(leaf_k)) = (path_arr.last(), keks_arr.last()) else {
+                continue;
+            };
+            let st = leaf_m.get("state");
+            if let (Some(cid), Some(mh), Some(ep_id), Some(ep_u64), Some(pk)) = (
+                st.and_then(|s| s.get("containerId"))
+                    .and_then(Value::as_str),
+                leaf_m.get("manifestHash").and_then(Value::as_str),
+                leaf_k.get("containerKeyEpochId").and_then(Value::as_str),
+                leaf_k.get("containerKeyEpoch").and_then(Value::as_u64),
+                st.and_then(|s| s.get("containerKeyPublicKey"))
+                    .and_then(Value::as_str),
+            ) && let Ok(ep) = u32::try_from(ep_u64)
+            {
+                let entry = (mh.to_owned(), ep_id.to_owned(), ep, pk.to_owned());
+                if let Some(prev) = head_by_container.get(cid) {
+                    if *prev != entry {
+                        return Err(SyncError::Crypto(format!(
+                            "conflicting authorizingContainerPaths heads for {cid}"
+                        )));
+                    }
+                } else {
+                    let _ = head_by_container.insert(cid.to_owned(), entry);
+                }
+            }
+        }
+    }
+    if let Some(public_paths) = doc_projection
+        .get("linkedContainerPublicPaths")
+        .and_then(Value::as_array)
+    {
+        for p in public_paths {
+            let cid = req_field(p, "containerId", "linkedContainerPublicPaths entry")?;
+            let ep_u64 = p
+                .get("containerKeyEpoch")
+                .and_then(Value::as_u64)
+                .filter(|&e| e >= 1)
+                .ok_or_else(|| {
+                    SyncError::Protocol(
+                        "linkedContainerPublicPaths missing positive containerKeyEpoch".to_owned(),
+                    )
+                })?;
+            let ep = u32::try_from(ep_u64)
+                .map_err(|_| SyncError::Protocol("containerKeyEpoch exceeds u32".to_owned()))?;
+            let leaf_m = p
+                .get("path")
+                .and_then(Value::as_array)
+                .and_then(|a| a.last())
+                .ok_or_else(|| {
+                    SyncError::Protocol("linkedContainerPublicPaths missing path leaf".to_owned())
+                })?;
+            let st = leaf_m
+                .get("state")
+                .ok_or_else(|| SyncError::Protocol("public path leaf missing state".to_owned()))?;
+            let mh = req_field(leaf_m, "manifestHash", "public path leaf")?;
+            let ep_id = req_field(st, "containerKeyEpochId", "public path leaf")?;
+            let pk = req_field(st, "containerKeyPublicKey", "public path leaf")?;
+            if head_by_container.contains_key(cid) {
+                return Err(SyncError::Crypto(format!(
+                    "linkedContainerPublicPaths duplicates container {cid}"
+                )));
+            }
+            let _ = head_by_container.insert(
+                cid.to_owned(),
+                (mh.to_owned(), ep_id.to_owned(), ep, pk.to_owned()),
+            );
+        }
+    }
+    Ok(head_by_container)
+}
+
 pub(super) fn collect_document_container_keks<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     doc_projection: &Value,
@@ -133,12 +188,14 @@ pub(super) fn collect_document_container_keks<C: BulkCryptoPort + ?Sized>(
             SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
         })?;
     for auth_path in paths {
-        if let Ok(unwrapped) =
-            unwrap_container_kek_path_for_mutation(auth_path, caller_keys, &collected)
-        {
-            for (k, v) in unwrapped {
-                let _ = collected.insert(k, v);
+        match unwrap_container_kek_path_for_mutation(auth_path, caller_keys, &collected) {
+            Ok(unwrapped) => {
+                for (k, v) in unwrapped {
+                    let _ = collected.insert(k, v);
+                }
             }
+            Err(SyncError::ContainerKekTargetUnreachable { .. }) => {}
+            Err(err) => return Err(err),
         }
         if let Some(keks) = auth_path.get("containerKeks").and_then(Value::as_array) {
             for level in keks {
@@ -150,19 +207,24 @@ pub(super) fn collect_document_container_keks<C: BulkCryptoPort + ?Sized>(
                 ) && let Ok(ep) = u32::try_from(ep_u64)
                     && ep >= 2
                     && let Some(cur_kek) = collected.get(ep_id).cloned()
-                    && let Some(wire) = parse_kek_keyring_wire_opt(kr)
-                    && let Ok(hist) = open_container_kek_keyring(crypto, &wire, ep, &cur_kek)
                 {
+                    let wire = parse_kek_keyring_wire_opt(kr).ok_or_else(|| {
+                        SyncError::Protocol(format!("malformed container keyring for {cid}"))
+                    })?;
+                    let hist = open_container_kek_keyring(crypto, &wire, ep, &cur_kek)?;
                     for entry in hist {
                         if compute_container_kek_material_id(
                             cid,
                             entry.key_epoch,
                             &entry.key_material,
-                        )? == entry.container_key_epoch_id
+                        )? != entry.container_key_epoch_id
                         {
-                            let _ =
-                                collected.insert(entry.container_key_epoch_id, entry.key_material);
+                            return Err(SyncError::Crypto(format!(
+                                "container {cid} keyring entry {} failed material ID check",
+                                entry.container_key_epoch_id
+                            )));
                         }
+                        let _ = collected.insert(entry.container_key_epoch_id, entry.key_material);
                     }
                 }
             }
@@ -333,90 +395,6 @@ fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
         key_material: prior_dek.clone(),
     });
     Ok(Some(entries))
-}
-
-pub(super) fn fetch_single_document_projection<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    held: &mut HeldProjectionCitations,
-    document_id: &str,
-) -> Result<Value, SyncError> {
-    let ids = vec![document_id.to_owned()];
-    let batch = query_document_writer_projections(client, &ids, held)?;
-    for item in batch.results {
-        match item {
-            DecodedDocumentProjectionItem::Projection {
-                document_id: did,
-                projection,
-            } if did == document_id => return Ok(projection),
-            DecodedDocumentProjectionItem::Failure {
-                document_id: did,
-                failure,
-            } if did == document_id => {
-                return Err(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                });
-            }
-            _ => {}
-        }
-    }
-    Err(SyncError::Protocol(format!(
-        "document projection query omitted {document_id}"
-    )))
-}
-
-pub(super) fn build_authorizing_path_refs(doc_projection: &Value) -> Result<Value, SyncError> {
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
-        })?;
-    let mut all_refs = Vec::with_capacity(paths.len());
-    for auth in paths {
-        let arr = auth
-            .get("path")
-            .and_then(Value::as_array)
-            .ok_or_else(|| SyncError::Protocol("authorizing path missing path".to_owned()))?;
-        let mut refs = Vec::with_capacity(arr.len());
-        for b in arr {
-            let cid = b
-                .get("state")
-                .and_then(|s| s.get("containerId"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    SyncError::Protocol("auth path bundle missing containerId".to_owned())
-                })?;
-            let mh = req_field(b, "manifestHash", "auth path bundle")?;
-            refs.push(json!({ "containerId": cid, "manifestHash": mh }));
-        }
-        all_refs.push(Value::Array(refs));
-    }
-    Ok(Value::Array(all_refs))
-}
-
-pub(super) fn collect_authorizing_manifest_hashes(
-    doc_projection: &Value,
-) -> Result<Vec<String>, SyncError> {
-    let mut set = BTreeSet::new();
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
-        })?;
-    for auth in paths {
-        if let Some(arr) = auth.get("path").and_then(Value::as_array) {
-            for b in arr {
-                let mh = req_field(b, "manifestHash", "auth path bundle")?;
-                let _ = set.insert(mh.to_owned());
-            }
-        }
-    }
-    Ok(set.into_iter().collect())
 }
 
 fn parse_kek_keyring_wire_opt(val: &Value) -> Option<ContainerKekKeyringWire> {
