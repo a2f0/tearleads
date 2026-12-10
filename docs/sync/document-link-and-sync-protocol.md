@@ -117,8 +117,11 @@ and never a wrong commit.
 
 An unlink [rotates](../glossary/keys.md#rotate) the document content key by
 advancing `contentKeyEpoch` by one and submitting a writer-signed
-`contentKeyBundle` with a write-once `predecessorBridge`, a fixed-width
-`sealedKeyring` covering prior epochs (`1 .. e - 1`), and ML-KEM-1024 wraps for
+`contentKeyBundle` with a write-once
+[predecessor bridge](../glossary/keys.md#document-dek-predecessor-bridge)
+(`predecessorBridge`), a fixed-width
+[sealed keyring](../glossary/keys.md#document-dek-keyring) (`sealedKeyring`)
+covering prior epochs (`1 .. e - 1`), and ML-KEM-1024 wraps for
 every remaining linked container's verified current KEK public key
 ([DocumentKeyringReachability](../../formal/tla/document-sync/DocumentKeyringReachability.md)).
 No rotation baseline or empty-frontier proof is required. A link adds a

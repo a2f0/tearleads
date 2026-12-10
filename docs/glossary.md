@@ -28,6 +28,8 @@ define executable request, response, and verifier behavior.
   - [Content-Key Bundle](./glossary/keys.md#content-key-bundle)
   - [Content-Key Commitment](./glossary/keys.md#content-key-commitment)
   - [DEK](./glossary/keys.md#dek)
+  - [Document DEK Keyring](./glossary/keys.md#document-dek-keyring)
+  - [Document DEK Predecessor Bridge](./glossary/keys.md#document-dek-predecessor-bridge)
   - [Epoch](./glossary/keys.md#epoch)
   - [Key Target](./glossary/keys.md#key-target)
   - [Local Keyring](./glossary/keys.md#local-keyring)
