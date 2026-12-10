@@ -49,7 +49,7 @@
 
   <rect x="16" y="354" width="688" height="106" rx="4" class="box"/>
   <text x="28" y="376" class="name">4. Capacitor mobile · native Rust plugin (TearleadsEngine)</text>
-  <text x="28" y="396" class="mono">iOS:     &lt;Application Support&gt;/tearleads/{sqlite,blobs}/... (iCloud backup excluded)</text>
+  <text x="28" y="396" class="mono">iOS: &lt;Application Support&gt;/tearleads/{sqlite,blobs}/... (iCloud backup excluded)</text>
   <text x="28" y="414" class="mono">Android: &lt;noBackupFilesDir&gt;/tearleads/{sqlite,blobs}/...</text>
   <text x="28" y="432" class="meta">Fail-closed pin in localStorage["tearleads:capacitor:storage-backend"] ("native" | "webview")</text>
   <text x="28" y="449" class="klabel">Keyring: WebView IndexedDB (raw-bytes mode, PIN supported) · StorageBootRecovery on boot error</text>

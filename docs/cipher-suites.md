@@ -99,9 +99,11 @@ Core helpers:
 
 Three implementations produce the same bytes:
 
-1. **WebCrypto (`crypto.subtle`)** handles browser and API JavaScript payload
-   encryption at every size (document updates, R2 blob chunks, keyring and
-   predecessor-key seals, legacy OPFS blobs, and browser `.tbu` backups).
+1. **WebCrypto (`crypto.subtle`)** handles browser, WebView, and API JavaScript
+   payload encryption at every size (document updates, R2 blob chunks, keyring
+   and predecessor-key seals, default OPFS blobs, Electrobun and Capacitor
+   native disk blobs encrypted inside the WebView before writing through the
+   native backing store, and browser `.tbu` backups).
 2. **Native Rust hardware-accelerated `aes-gcm`** (`libtearleads_native` /
    `NativeBulkCrypto` built with `release-native` at `opt-level = 3`, using
    AES-NI / ARMv8 Crypto;
@@ -251,7 +253,7 @@ unencrypted files elsewhere.
 | Library | Provides |
 | --- | --- |
 | `@tearleads/core` (`tearleads-wasm` — `fips203`, `fips204`, RustCrypto `sha2`, `hmac`, `hkdf`, `aes-gcm`, in-crate BIP39) | ML-KEM-1024, ML-DSA-87, synchronous SHA-256 / HMAC-SHA-256 / HKDF-SHA-256 ([`hashClient.ts`](../packages/crypto/src/primitives/hashClient.ts)), AES-256-GCM inside ML-KEM wraps, 24-word mnemonics, and identity fingerprints ([`identity.rs`](../packages/core/crates/tearleads-core/src/identity.rs)) |
-| `@tearleads/core/native` (`libtearleads_native`, `TearleadsNative.xcframework`, `libtearleads_native_jni.so`) | Native C ABI build (`release-native`) for CLI, Electrobun, iOS, and Android: hardware-accelerated bulk AES-256-GCM (`NativeBulkCrypto`), native SQLite3MultipleCiphers (`sqlite3mc-src`), and native OS keychain access (`security-framework` on macOS, `secret-service` on Linux) |
+| `@tearleads/core/native` (`libtearleads_native`, `TearleadsNative.xcframework`, `libtearleads_native_jni.so`) | Native C ABI build (`release-native`): native `SQLite3MultipleCiphers` (`sqlite3mc-src`) for CLI, Electrobun, iOS, and Android, plus hardware-accelerated bulk AES-256-GCM (`NativeBulkCrypto`) and native OS keychain access (`security-framework` on macOS, `secret-service` on Linux) for the CLI |
 | `tearleads-engine` & `tearleads-engine-wasm` | Pure-Rust bulk AES-256-GCM (`PureRustBulkCrypto`), PBKDF2-HMAC-SHA-256, RFC 1321 MD5, blob/record envelope framing, and `.tbu` v19 backup/restore for standalone Rust `tearleads-cli` and the co-located browser engine worker |
 | WebCrypto (`crypto.subtle`) | AES-GCM, HKDF, PBKDF2, HMAC, SHA-256, SHA-1 (client and server JS runtimes) |
 | `node:crypto` | SHA-256, HKDF (`hkdfSync`), HMAC, `randomBytes`, `timingSafeEqual` (server) |

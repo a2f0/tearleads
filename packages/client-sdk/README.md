@@ -56,20 +56,14 @@ Ship `sqlite3-licenses.md` with them. For example, in a build script:
 import { copyFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-for (const file of [
-  "worker.js",
-  "engine-worker.js",
-  "sqlite3.wasm",
-  "tearleads_engine_wasm.wasm",
-  "sqlite3-licenses.md",
-]) {
+for (const file of ["worker.js", "sqlite3.wasm", "sqlite3-licenses.md"]) {
   const source = import.meta.resolve(`@tearleads/client-sdk/sqlite/${file}`);
   await copyFile(fileURLToPath(source), `public/${file}`);
 }
 ```
 
-Hosts using `createBrowserRustEngineCoordinator` serve `engine-worker.js`,
-`tearleads_engine_wasm.wasm`, and `sqlite3.wasm` side by side (see
+Hosts opting into `createBrowserRustEngineCoordinator` also copy
+`engine-worker.js` and `tearleads_engine_wasm.wasm` beside `sqlite3.wasm` (see
 [SQLite setup](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/sqlite-setup.md#co-located-browser-rust-engine-worker)).
 
 SQLite defaults to `persistence: "memory"`, which loses the database on worker

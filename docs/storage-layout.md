@@ -18,10 +18,13 @@ blob files are encrypted under keys from the device's
 derived from the identity's signing key).
 [Cipher suites](./cipher-suites.md#opfs-local-storage) gives the primitives.
 What stays in plaintext is structure and public release artifacts: object keys,
-envelope headers, each OPFS pool slot's 4096-byte header, the device's IndexedDB
-keyring manifests (and raw wrapping keys on desktop/mobile WebViews) plus local
-and session storage preferences, and the public desktop installers, checksums,
-update archives, and release manifests in the downloads bucket.
+envelope headers, each OPFS pool slot's 4096-byte header, unkeyed SHA-256
+filenames on native desktop/mobile shells (confirmable by anyone who knows the
+database name, namespace, or storage key; CLI filenames use a keyed HMAC), the
+device's IndexedDB keyring manifests (and raw wrapping keys on desktop/mobile
+WebViews) plus local and session storage preferences, and the public desktop
+installers, checksums, update archives, and release manifests in the downloads
+bucket.
 
 ## On the device
 
