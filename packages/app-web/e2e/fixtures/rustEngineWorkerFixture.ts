@@ -31,6 +31,10 @@ const coordinator = createBrowserRustEngineCoordinator({
       document
         .querySelector("output")
         ?.replaceChildren(`Rust engine ${next.status}`);
+    } else if (next.status === "failed") {
+      document
+        .querySelector("output")
+        ?.replaceChildren(`Rust engine failed: ${next.reason}`);
     }
   },
   openOptions: {

@@ -15,6 +15,21 @@ android {
         versionCode = configuredVersionCode()
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Match the 64-bit ABIs produced by `packages/core` (`build:mobile:android`)
+        // so transitive dependencies cannot inject 32-bit ABI directories lacking
+        // `libtearleads_native.so` and `libtearleads_native_jni.so`.
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+    }
+    sourceSets {
+        main {
+            // Optional prebuilt Rust Android native libraries produced by
+            // `bun run --cwd packages/core build:mobile:android`. Gradle ignores
+            // absent source dirs, so CI without the NDK build compiles cleanly
+            // while release lanes build and verify the bundled `.so` files.
+            jniLibs.srcDir '../../../core/pkg/mobile/android/jniLibs'
+        }
     }
     androidResources {
         ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'

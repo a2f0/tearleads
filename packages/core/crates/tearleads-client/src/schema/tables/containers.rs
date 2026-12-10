@@ -1,0 +1,292 @@
+//! Canonical SQLite tables for containers, hydration tombstones, metadata revalidations, and container lifecycle holds.
+
+use super::super::{TableCategory, TableDefinition, TableKind};
+
+/// Listing tombstones held back for lack of signed evidence.
+///
+/// A container listing names `(documentId, containerId)` pairs the server says
+/// are no longer linked. The pair is only removed from
+/// `documentContainerProjection` once the document's verified head link-set
+/// manifest omits the container. While that evidence is unavailable (the head
+/// cannot be fetched, or the requester no longer reads the document) the pair
+/// is held here instead: the row stays, the placement is hidden from container
+/// views, and the next discovery of the container retries verification. A
+/// verified head that still links the container clears `hidden`, but retains the
+/// retry because that head may lag the listing. A later head that omits it applies
+/// the removal. All hidden placements remain available through orphan recovery.
+///
+/// Indexes:
+/// - `(documentId, containerId)` is the primary key: one hold per placement.
+///
+/// Columns:
+/// - `document_id`: Server document id the tombstone names.
+/// - `container_id`: Container the tombstone would unlink the document from.
+/// - `tombstoned_at`: Server timestamp carried by the tombstone.
+/// - `attempts`: Verification attempts so far; the retry backoff grows with it.
+/// - `hidden`: False when signed evidence still links this placement.
+/// - `updated_at`: Local timestamp of the last hold or retry.
+const CONTAINER_DOCUMENT_TOMBSTONE_HOLDS: TableDefinition = TableDefinition {
+    name: "container_document_tombstone_holds",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "container_document_tombstone_holds" (
+  "document_id" TEXT NOT NULL,
+  "container_id" TEXT NOT NULL,
+  "tombstoned_at" TEXT NOT NULL,
+  "attempts" INTEGER NOT NULL DEFAULT 1,
+  "hidden" INTEGER NOT NULL DEFAULT 1,
+  "updated_at" TEXT NOT NULL,
+  PRIMARY KEY ("document_id", "container_id")
+)"#,
+    indexes: &[
+        r#"CREATE INDEX IF NOT EXISTS "container_document_tombstone_holds_container_idx" ON "container_document_tombstone_holds" ("container_id", "document_id")"#,
+    ],
+    required_columns: &["hidden"],
+};
+
+/// Latest removal observed for each container. Hydration must observe the same
+/// generation before fetching verified restoration evidence; unsigned clocks
+/// never establish a terminal deletion or bypass a concurrent removal. Cleared
+/// observations retain their generation so remove/restore/remove cannot reuse it.
+///
+/// Columns:
+/// - `container_id`: Removed container; one row per container.
+/// - `generation`: Removal count for the container: 1 at first, raised by each removal.
+/// - `cleared`: Whether a verified hydration that observed this removal has restored
+///   the container. Only uncleared rows fence hydration; the next removal
+///   resets it to false.
+/// - `reason`: `deleted` or `access_revoked`. Once `deleted`, a later
+///   `access_revoked` removal keeps `deleted`.
+/// - `updated_at`: ISO-8601 time of the latest recorded removal; a new removal keeps the
+///   later of the stored and new times.
+const CONTAINER_HYDRATION_TOMBSTONES: TableDefinition = TableDefinition {
+    name: "container_hydration_tombstones",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "container_hydration_tombstones" (
+  "container_id" TEXT NOT NULL PRIMARY KEY,
+  "generation" INTEGER NOT NULL DEFAULT 1,
+  "cleared" INTEGER NOT NULL DEFAULT 0,
+  "reason" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL
+)"#,
+    indexes: &[],
+    required_columns: &["cleared"],
+};
+
+/// Container metadata documents a listing showed may have moved since this
+/// client last read them, and that still owe a read. A hint lost before this
+/// client subscribed, or while it was offline, is otherwise never recovered for
+/// a clean metadata document. Written before the listing's timestamps and lane
+/// watermark advance, so a restart before the read still owes it.
+///
+/// Columns:
+/// - `document_id`: Server id of the container metadata document owed a read.
+/// - `advertised_update_count`: The metadata update count the listing advertised; a read settles the
+///   request only once a processed cursor covers it.
+/// - `revision`: Replaced on every request, so a read settles only the request it saw.
+/// - `requested_at`: ISO-8601 time of the latest request.
+const CONTAINER_METADATA_REVALIDATIONS: TableDefinition = TableDefinition {
+    name: "container_metadata_revalidations",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "container_metadata_revalidations" (
+  "document_id" TEXT NOT NULL PRIMARY KEY,
+  "advertised_update_count" INTEGER NOT NULL,
+  "revision" TEXT NOT NULL,
+  "requested_at" TEXT NOT NULL
+)"#,
+    indexes: &[],
+    required_columns: &["advertised_update_count"],
+};
+
+/// Materialized local container tree.
+///
+/// Container rows describe the tree and its encrypted metadata document;
+/// metadata rows live in `documents`. Lists show a container's server
+/// timestamps once it has synced, and its local timestamps before.
+/// `(parentId) where parentId is not null` serves child-folder listings.
+///
+/// Columns:
+/// - `id`: Container id; the primary key for structural lookups.
+/// - `organization_id`: Organization that owns the container.
+/// - `parent_id`: Parent container id; null for a top-level root.
+/// - `metadata_document_id`: Server id of the container's encrypted metadata document, whose record
+///   is the `documents` row with `appKind` `container-metadata` and the
+///   container id as `localId`. Null until known, such as for a create still
+///   waiting to sync, and cleared by a remote reset.
+/// - `system_slot`: Opaque app-owned slot naming a system folder, such as an organization's
+///   Trash: `sys_v1_` and a base64url SHA-256 digest. Null for ordinary
+///   folders.
+/// - `display_name`: Name decrypted from the metadata document. Null falls back to `/` for a
+///   root and `Untitled` otherwise when the row is read.
+/// - `icon`: Icon decrypted from the metadata document; null when none is set.
+/// - `effective_access_level`: This user's access to the container as the server lists it: `read`,
+///   `write`, or `admin`. Defaults to `read`, and readers treat an unknown
+///   value as `read`; a container created on this device is `admin`.
+/// - `root_lane_member`: Whether the container is listed by the root lane: always true for a
+///   top-level root, and true for a nested container granted to the user
+///   directly. A completed root-lane membership sweep sets and clears it.
+/// - `local_created_at`: ISO-8601 creation time recorded when the row is first inserted; later
+///   saves keep it.
+/// - `local_updated_at`: ISO-8601 time of the last local change. Hydration moves it to the
+///   server's `updatedAt` unless a pending local metadata or structural
+///   change is newer.
+/// - `server_created_at`: ISO-8601 server creation time; null until the container has synced,
+///   and cleared by a remote reset.
+/// - `server_updated_at`: ISO-8601 server update time; null until the container has synced, and
+///   cleared by a remote reset or when the container is re-homed to another
+///   organization or metadata document.
+const CONTAINERS: TableDefinition = TableDefinition {
+    name: "containers",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "containers" (
+  "id" TEXT PRIMARY KEY,
+  "organization_id" TEXT NOT NULL,
+  "parent_id" TEXT,
+  "metadata_document_id" TEXT,
+  "system_slot" TEXT,
+  "display_name" TEXT,
+  "icon" TEXT,
+  "effective_access_level" TEXT NOT NULL DEFAULT 'read',
+  "root_lane_member" INTEGER NOT NULL DEFAULT 0,
+  "local_created_at" TEXT NOT NULL,
+  "local_updated_at" TEXT NOT NULL,
+  "server_created_at" TEXT,
+  "server_updated_at" TEXT
+)"#,
+    indexes: &[
+        r#"CREATE INDEX IF NOT EXISTS "containers_parent_idx" ON "containers" ("parent_id") WHERE "parent_id" IS NOT NULL"#,
+        r#"CREATE INDEX IF NOT EXISTS "containers_metadata_document_idx" ON "containers" ("metadata_document_id") WHERE "metadata_document_id" IS NOT NULL"#,
+    ],
+    required_columns: &["display_name", "icon", "root_lane_member"],
+};
+
+/// Organization attribution for container metadata retained after access loss.
+/// The container row is removed on revocation, so this marker retains the
+/// organization scope needed by a later access-restoration sweep.
+///
+/// Columns:
+/// - `container_id`: Removed container whose metadata document rows are retained.
+/// - `organization_id`: Organization the retained metadata is attributed to; the restoration
+///   sweep runs per organization.
+/// - `retained_at`: ISO-8601 time the container was removed and its metadata retained.
+const DORMANT_CONTAINER_METADATA: TableDefinition = TableDefinition {
+    name: "dormant_container_metadata",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "dormant_container_metadata" (
+  "container_id" TEXT NOT NULL PRIMARY KEY,
+  "organization_id" TEXT NOT NULL,
+  "retained_at" TEXT NOT NULL
+)"#,
+    indexes: &[
+        r#"CREATE INDEX IF NOT EXISTS "dormant_container_metadata_organization_idx" ON "dormant_container_metadata" ("organization_id", "container_id")"#,
+    ],
+    required_columns: &[],
+};
+
+/// Durable request for a post-access-restoration crawl and sweep. Attempt state
+/// enforces exponential backoff and a bounded retry budget across restarts.
+///
+/// Columns:
+/// - `organization_id`: Organization to sweep: one that still has `dormantContainerMetadata`
+///   rows when the request is made.
+/// - `requester_user_id`: Signed-in user who requested the sweep; each user runs their own.
+/// - `generation`: Request counter: 1 at first, raised by each new request, which also
+///   resets the attempts. Claims and completion match it, so a stale run
+///   cannot settle a newer request.
+/// - `attempt_count`: Attempts claimed for this generation. Retries back off exponentially
+///   from one minute up to 15 minutes; at 5 the request is retired and the
+///   metadata stays dormant.
+/// - `last_attempted_at`: ISO-8601 time of the latest claimed attempt; null before the first.
+/// - `requested_at`: ISO-8601 time of the latest request.
+const DORMANT_METADATA_SWEEP_REQUESTS: TableDefinition = TableDefinition {
+    name: "dormant_metadata_sweep_requests",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "dormant_metadata_sweep_requests" (
+  "organization_id" TEXT NOT NULL,
+  "requester_user_id" TEXT NOT NULL,
+  "generation" INTEGER NOT NULL DEFAULT 1,
+  "attempt_count" INTEGER NOT NULL DEFAULT 0,
+  "last_attempted_at" TEXT,
+  "requested_at" TEXT NOT NULL,
+  PRIMARY KEY ("organization_id", "requester_user_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
+/// Organizations a held folder was re-homed away from by its own owner's signed
+/// create (ordinary billing-purge recovery derives fresh replacement ids instead
+/// of reusing old container ids). A superseded organization never returns for
+/// that id, so a later proof binding the folder back to one of these
+/// organizations is rejected as a replay. Retained across remote resets.
+///
+/// Columns:
+/// - `container_id`: Held folder that was re-homed.
+/// - `organization_id`: Organization the folder left; binding back to it is refused.
+/// - `superseded_at`: ISO-8601 time this device recorded the re-home.
+const SUPERSEDED_CONTAINER_BINDINGS: TableDefinition = TableDefinition {
+    name: "superseded_container_bindings",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "superseded_container_bindings" (
+  "container_id" TEXT NOT NULL,
+  "organization_id" TEXT NOT NULL,
+  "superseded_at" TEXT NOT NULL,
+  PRIMARY KEY ("container_id", "organization_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
+/// Durable verified creator roles for the session user's personal roots and
+/// direct system children. Written exclusively after full cryptographic
+/// destination verification or local provisioning acknowledgement (never
+/// backfilled from unverified local rows). Loaded into the durable session
+/// lookup cache on cold start and consulted by local destination lookups and
+/// post-merge same-org system folds until live verification runs (pre-auth
+/// merges and stale-root recovery still require a live in-memory verified
+/// role). An upgraded database whose table is still empty fails closed offline
+/// until the first online root/child-lane verification populates it.
+///
+/// Columns:
+/// - `organization_id`: Organization of the verified container.
+/// - `container_id`: Verified container: a root (no parent, no system slot) or a system
+///   folder directly under its root.
+/// - `create_signer_user_id`: User who signed the container's epoch-1 `container.create`.
+/// - `root_container_id`: Root of the container's path; the container itself for a root.
+/// - `root_create_signer_user_id`: User who signed the root's epoch-1 `container.create`.
+/// - `parent_id`: Null for a root; the root container id for a system folder.
+/// - `system_slot`: System slot of a system folder; null for a root.
+const VERIFIED_SESSION_ROOTS: TableDefinition = TableDefinition {
+    name: "verified_session_roots",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "verified_session_roots" (
+  "organization_id" TEXT NOT NULL,
+  "container_id" TEXT NOT NULL,
+  "create_signer_user_id" TEXT NOT NULL,
+  "root_container_id" TEXT NOT NULL,
+  "root_create_signer_user_id" TEXT NOT NULL,
+  "parent_id" TEXT,
+  "system_slot" TEXT,
+  PRIMARY KEY ("organization_id", "container_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
+pub(super) const TABLES: &[TableDefinition] = &[
+    CONTAINER_DOCUMENT_TOMBSTONE_HOLDS,
+    CONTAINER_HYDRATION_TOMBSTONES,
+    CONTAINER_METADATA_REVALIDATIONS,
+    CONTAINERS,
+    DORMANT_CONTAINER_METADATA,
+    DORMANT_METADATA_SWEEP_REQUESTS,
+    SUPERSEDED_CONTAINER_BINDINGS,
+    VERIFIED_SESSION_ROOTS,
+];

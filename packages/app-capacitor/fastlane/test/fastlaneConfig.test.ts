@@ -89,6 +89,9 @@ const fastlanePathConstantNames = [
   "IOS_PACKAGE_DIR",
   "IOS_DIR",
   "BRAND_IMAGES_SCRIPT",
+  "CORE_PACKAGE_DIR",
+  "IOS_NATIVE_XCFRAMEWORK_PATH",
+  "ANDROID_NATIVE_JNI_LIBS_DIR",
   "NATIVE_SECRETS_DIR",
   "GOOGLE_PLAY_DEFAULT_JSON_KEY_PATH",
   "ANDROID_UPLOAD_KEYSTORE_PATH",
@@ -101,7 +104,7 @@ const fastlanePathConstantsScript = [
   'require "fastlane"',
   "Fastlane.load_actions",
   'Fastlane::FastFile.new("fastlane/Fastfile")',
-  "names = %w[ANDROID_DIR IOS_PACKAGE_DIR IOS_DIR BRAND_IMAGES_SCRIPT GOOGLE_PLAY_DEFAULT_JSON_KEY_PATH ANDROID_UPLOAD_KEYSTORE_PATH]",
+  "names = %w[ANDROID_DIR IOS_PACKAGE_DIR IOS_DIR BRAND_IMAGES_SCRIPT CORE_PACKAGE_DIR IOS_NATIVE_XCFRAMEWORK_PATH ANDROID_NATIVE_JNI_LIBS_DIR GOOGLE_PLAY_DEFAULT_JSON_KEY_PATH ANDROID_UPLOAD_KEYSTORE_PATH]",
   "constants = names.to_h { |name| [name, Fastlane::FastFile.const_get(name)] }",
   'puts JSON.generate(constants.merge("NATIVE_SECRETS_DIR" => NATIVE_SECRETS_DIR))',
 ].join("; ");
@@ -164,6 +167,15 @@ function expectedPathConstants(secretsDir: string) {
     BRAND_IMAGES_SCRIPT: resolve(
       packageRoot,
       "../../scripts/lib/buildBrandImages.sh",
+    ),
+    CORE_PACKAGE_DIR: resolve(packageRoot, "../core"),
+    IOS_NATIVE_XCFRAMEWORK_PATH: resolve(
+      packageRoot,
+      "../core/pkg/mobile/TearleadsNative.xcframework",
+    ),
+    ANDROID_NATIVE_JNI_LIBS_DIR: resolve(
+      packageRoot,
+      "../core/pkg/mobile/android/jniLibs",
     ),
     NATIVE_SECRETS_DIR: secretsDir,
     GOOGLE_PLAY_DEFAULT_JSON_KEY_PATH: resolve(
@@ -302,6 +314,7 @@ test("iOS build flags preserve a keychain path containing whitespace and Unicode
   expect(exitCode, stderr).toBe(0);
 
   const xcargs = JSON.parse(stdout.trim().split("\n").at(-1) ?? "null");
+  expect(xcargs).toContain("TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK=1");
   expect(xcargs).toContain(
     "OTHER_CODE_SIGN_FLAGS=--keychain /tmp/Signing\\ Keys/\\署\\名\\ keychain-db",
   );

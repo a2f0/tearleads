@@ -40,12 +40,16 @@ encrypted disk blobs, and native Rust engine handles (`engineRpc` /
   [`src/index.tsx`](src/index.tsx) also wires `AppHostConfig.createEngineClient`
   through
   [`capacitorNativeEngineClient.ts`](src/native/capacitorNativeEngineClient.ts).
-  Shipped Fastlane store builds do not yet invoke `build:mobile:{ios,android}`
-  or bundle the native libraries, so fresh installs on shipped builds currently
-  detect `nativeSqlite: false` and pin `"webview"`. Boot failures on a pinned
-  `"native"` vault surface
-  [`StorageBootRecovery`](src/native/capacitorStorageBoot.tsx) rather than
-  silently switching backends (see
+  Fastlane store release lanes (`ios build_release` / `ios upload_release` and
+  `android build_release` / `android upload_release`, plus
+  `android build_release_apk`) invoke `build:mobile:{ios,android}`, bundle
+  `TearleadsNative.xcframework` / Android `jniLibs/` (with R8/ProGuard keep
+  rules for the JNI bridge classes and iOS linker roots + `STRIP_STYLE =
+  non-global` so `tearleads_native_*` symbols survive dead-stripping and
+  stripping), and fail closed if the produced IPA, AAB, or APK is missing the
+  native libraries or symbols. Boot failures on a pinned `"native"` vault
+  surface [`StorageBootRecovery`](src/native/capacitorStorageBoot.tsx) rather
+  than silently switching backends (see
   [storage layout](../../docs/storage-layout.md#native-desktop-and-mobile-storage)).
 
 ## Supported OS versions
@@ -226,16 +230,23 @@ merged PR. The iOS app version comes from the Xcode target's
 
 ### iOS releases
 
-`ios build_release` runs a release Capacitor sync, verifies that the generated
-native config is fully bundled, renders the icon and splash images, and builds
-`ios/App/output/Tearleads.ipa` (staging:
-`ios/App/output/staging/Tearleads-Staging.ipa`). It
-installs the App Store certificate and profile read-only from match into a
-throwaway keychain, deleted whether the build succeeds or fails, and signs the
-App target manually. The keychain is the default while the build runs, and the
-previous default comes back afterwards, even when the throwaway keychain is
-already gone. Signing needs a team ID from `team_id:`, `IOS_TEAM_ID`,
-`APPLE_TEAM_ID`, `DEVELOPMENT_TEAM`, `FASTLANE_TEAM_ID`, or `TEAM_ID`.
+`ios build_release` builds and verifies `packages/core`'s
+`TearleadsNative.xcframework` (`build:mobile:ios`), runs a release Capacitor
+sync, verifies that the generated native config is fully bundled, renders the
+icon and splash images, archives with `TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK=1`
+(linking the staticlib via
+[`prepareNativeLdflags.sh`](ios/App/scripts/prepareNativeLdflags.sh) with
+`-force_load`, explicit `-u` dead-strip roots, and `STRIP_STYLE = non-global`),
+and builds `ios/App/output/Tearleads.ipa` (staging:
+`ios/App/output/staging/Tearleads-Staging.ipa`). After export, the lane inspects
+the IPA executable's Mach-O dyld exports and fails closed if any required
+`tearleads_native_*` symbol is missing. It installs the App Store certificate
+and profile read-only from match into a throwaway keychain, deleted whether the
+build succeeds or fails, and signs the App target manually. The keychain is the
+default while the build runs, and the previous default comes back afterwards,
+even when the throwaway keychain is already gone. Signing needs a team ID from
+`team_id:`, `IOS_TEAM_ID`, `APPLE_TEAM_ID`, `DEVELOPMENT_TEAM`,
+`FASTLANE_TEAM_ID`, or `TEAM_ID`.
 
 Every configuration signs with [`App.entitlements`](ios/App/App/App.entitlements),
 which claims `webcredentials:$(WEB_CREDENTIAL_DOMAIN)`: `app.tearleads.com` for
@@ -279,10 +290,17 @@ run that enabled a capability but failed before the profile was made.
 ### Android releases
 
 `android build_release` requires `tearleads-upload.keystore` and both keystore
-passwords, runs a release Capacitor sync, and builds
+passwords, builds and verifies `packages/core`'s Android native Rust `.so`
+libraries (`build:mobile:android`, auto-discovering `ANDROID_NDK_HOME` from
+`ANDROID_HOME/ndk` when unset), runs a release Capacitor sync, and builds
 `android/app/build/outputs/bundle/release/app-release.aab` (staging:
-`bundle/staging/app-staging.aab`). It prints any generated upload companion
-assets, such as `mapping/release/mapping.txt` and
+`bundle/staging/app-staging.aab`) with `jniLibs` packaged from
+`packages/core/pkg/mobile/android/jniLibs`, `abiFilters` pinned to `arm64-v8a`
+and `x86_64`, and R8/ProGuard keep rules for the JNI bridge classes. After the
+Gradle bundle task, the lane inspects the AAB and fails closed unless both
+`libtearleads_native.so` and `libtearleads_native_jni.so` are packaged for
+`arm64-v8a` and `x86_64` (and every packaged ABI). It prints any generated
+upload companion assets, such as `mapping/release/mapping.txt` and
 `native-debug-symbols/release/native-debug-symbols.zip`.
 
 `android upload_release` uploads the AAB and those companion files with
@@ -303,13 +321,14 @@ ANDROID_SERIAL=<device-id> bun run android:install-debug
 ```
 
 Set `ANDROID_SERIAL` when more than one is attached. `bun run
-android:install-release` runs a release Capacitor sync first, which clears any
-live-reload URL from the generated native config; `bun run android:sideload`
-picks either with `build_type:` or `ANDROID_BUILD_TYPE`. Release APKs use the
-tier's upload keystore when it exists and both passwords are set, and otherwise
-the debug signing config, so they can still be sideloaded locally. These lanes
-do not load the secrets folder, so export both passwords to sign with the
-upload key.
+android:install-release` builds and verifies the Android native Rust `.so`
+libraries, runs a release Capacitor sync (which clears any live-reload URL from
+the generated native config), and verifies the packaged APK; `bun run
+android:sideload` picks either with `build_type:` or `ANDROID_BUILD_TYPE`.
+Release APKs use the tier's upload keystore when it exists and both passwords
+are set, and otherwise the debug signing config, so they can still be sideloaded
+locally. These lanes do not load the secrets folder, so export both passwords to
+sign with the upload key.
 
 ### Store build numbers
 

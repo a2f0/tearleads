@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { schemaComments } from "./schemaComments";
-import { tableDocs } from "./tableDocs";
+import { enumDocs, tableDocs } from "./tableDocs";
 
 // A directive the comment reader skips, spelled out of pieces so the
 // source-shape suppression count does not read fixture text as a suppression.
@@ -147,5 +147,47 @@ describe("tableDocs", () => {
       columns: new Map(),
       unknownNames: [],
     });
+  });
+});
+
+describe("enumDocs", () => {
+  const columns = [
+    { key: "operation", name: "operation" },
+    { key: "provenance", name: "provenance" },
+  ];
+
+  test("extracts backticked enum value lists and strips the Enums section", () => {
+    const docs = enumDocs(
+      [
+        "Table summary.",
+        "",
+        "Enums:",
+        "- `operation`: `link`, `unlink`",
+        "- `provenance`: `self`, `link`, `observed`",
+      ].join("\n"),
+      columns,
+    );
+    expect(docs.description).toBe("Table summary.");
+    expect(docs.enums.get("operation")).toEqual(["link", "unlink"]);
+    expect(docs.enums.get("provenance")).toEqual(["self", "link", "observed"]);
+    expect(docs.unknownNames).toEqual([]);
+    expect(docs.invalidItems).toEqual([]);
+  });
+
+  test("reports unknown columns, malformed lists, and duplicate enum values", () => {
+    const docs = enumDocs(
+      [
+        "Summary.",
+        "",
+        "Enums:",
+        "- `missing`: `a`, `b`",
+        "- `operation`: plain, text",
+        "- `provenance`: `self`, `self`",
+      ].join("\n"),
+      columns,
+    );
+    expect(docs.unknownNames).toEqual(["missing"]);
+    expect(docs.invalidItems).toEqual(["`operation`", "`provenance`"]);
+    expect(docs.enums.size).toBe(0);
   });
 });

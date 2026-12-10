@@ -13,9 +13,11 @@ lockfile's `lockfile_version` (format 4 needs mise 2026.11.1 or later), so bump
 those pins before running `mise lock --upgrade`. Keep Bun's `packageManager`
 declaration aligned with its mise pin.
 Ruby keeps `ruby/setup-ruby` for Bundler caching, and npm trusted publishing
-keeps `actions/setup-node`. Windows jobs keep `oven-sh/setup-bun`; their Bun
-pins must match [`.mise.toml`](../.mise.toml), since [`mise.lock`](../mise.lock)
-covers macOS arm64 and Linux x64, not Windows.
+keeps `actions/setup-node`. Windows jobs keep `oven-sh/setup-bun` and `rustup`;
+their Bun and Rust pins, along with the Rust builder stage in
+[`packages/app-electrobun/scripts/linuxRelease.Dockerfile`](../packages/app-electrobun/scripts/linuxRelease.Dockerfile),
+must match [`.mise.toml`](../.mise.toml), since [`mise.lock`](../mise.lock)
+covers macOS arm64 and Linux x64, not Windows or Docker images.
 
 Regenerate TLA+ integrity with `mise lock`, targeting every recorded platform,
 not only the host. For the Linux entries, use:

@@ -14,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.lang.reflect.Modifier
 import java.util.Base64
 
 private class StubSqliteBackend : TearleadsSqliteBackend {
@@ -337,6 +338,46 @@ class TearleadsEnginePluginTest {
                 "storageWipe",
             ),
             methods,
+        )
+    }
+
+    @Test
+    fun nativeJniBridgesExposeStaticExternalEntrypointsExpectedByCShim() {
+        assertEquals(
+            "com.tearleads.app.TearleadsNativeSqliteBridge",
+            TearleadsNativeSqliteBridge::class.java.name,
+        )
+        assertEquals(
+            "com.tearleads.app.TearleadsNativeEngineBridge",
+            TearleadsNativeEngineBridge::class.java.name,
+        )
+        val sqliteNativeMethods = TearleadsNativeSqliteBridge::class.java.declaredMethods
+            .filter { Modifier.isStatic(it.modifiers) && Modifier.isNative(it.modifiers) }
+            .map { it.name }
+            .sorted()
+        assertEquals(
+            listOf(
+                "nativeAbiVersion",
+                "nativeSqliteClose",
+                "nativeSqliteExec",
+                "nativeSqliteOpenMemory",
+                "nativeSqliteOpenPersistent",
+            ),
+            sqliteNativeMethods,
+        )
+        val engineNativeMethods = TearleadsNativeEngineBridge::class.java.declaredMethods
+            .filter { Modifier.isStatic(it.modifiers) && Modifier.isNative(it.modifiers) }
+            .map { it.name }
+            .sorted()
+        assertEquals(
+            listOf(
+                "nativeAbiVersion",
+                "nativeEngineCall",
+                "nativeEngineClose",
+                "nativeEngineOpenMemory",
+                "nativeEngineOpenPersistent",
+            ),
+            engineNativeMethods,
         )
     }
 }

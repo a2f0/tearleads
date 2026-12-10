@@ -28,9 +28,22 @@ export interface TableDocs {
   readonly unknownNames: readonly string[];
 }
 
+export interface EnumDocs {
+  readonly description: string;
+  /** Allowed string values by SQL column name. */
+  readonly enums: ReadonlyMap<string, readonly string[]>;
+  /** Column names an `Enums:` item gives that match no column. */
+  readonly unknownNames: readonly string[];
+  /** Malformed or duplicate `Enums:` items. */
+  readonly invalidItems: readonly string[];
+}
+
 const listHeading = /^Columns(?: \([^)]*\))?:$/;
+const enumHeading = /^Enums:$/;
 const itemHead =
   /^- ((?:`[^`]+`)(?:\s*(?:,|\/|&|\band\b)\s*`[^`]+`)*)\s*:\s*([\s\S]*)$/;
+const enumItemHead = /^- `([^`]+)`\s*:\s*([\s\S]*)$/;
+const enumValueList = /^`[^`]+`(?:\s*,\s*`[^`]+`)*$/;
 
 /** The list items after a heading line, and the index where the list ends. */
 export function listItems(
@@ -146,5 +159,95 @@ export function tableDocs(
       .trim(),
     columns: notes,
     unknownNames,
+  };
+}
+
+type ParsedEnumItem =
+  | {
+      readonly kind: "enum";
+      readonly column: string;
+      readonly values: readonly string[];
+    }
+  | { readonly kind: "unknown"; readonly name: string }
+  | { readonly kind: "invalid"; readonly label: string };
+
+function parseEnumItem(
+  item: string,
+  columns: readonly ColumnName[],
+): ParsedEnumItem {
+  const match = enumItemHead.exec(item);
+  if (match === null) {
+    return { kind: "invalid", label: item.split("\n")[0] ?? item };
+  }
+  const rawName = match[1] ?? "";
+  const resolved = columns.find(
+    (column) => column.key === rawName || column.name === rawName,
+  );
+  if (resolved === undefined) return { kind: "unknown", name: rawName };
+  const rawValues = (match[2] ?? "").replace(/\s+/g, " ").trim();
+  if (!enumValueList.test(rawValues)) {
+    return { kind: "invalid", label: `\`${rawName}\`` };
+  }
+  const values = [...rawValues.matchAll(/`([^`]+)`/g)].map(
+    (entry) => entry[1] ?? "",
+  );
+  if (new Set(values).size !== values.length) {
+    return { kind: "invalid", label: `\`${rawName}\`` };
+  }
+  return { kind: "enum", column: resolved.name, values };
+}
+
+/**
+ * Splits an optional `Enums:` list out of a table's doc comment, mapping each
+ * named column to its allowed backticked string values:
+ *
+ *     Enums:
+ *     - `operation`: `link`, `unlink`
+ */
+export function enumDocs(
+  comment: string,
+  columns: readonly ColumnName[],
+): EnumDocs {
+  const lines = comment.split("\n");
+  const heading = lines.findIndex((line) => enumHeading.test(line.trim()));
+  if (heading === -1) {
+    return {
+      description: comment.trim(),
+      enums: new Map(),
+      unknownNames: [],
+      invalidItems: [],
+    };
+  }
+  const { items, end } = listItems(lines, heading + 1);
+  const enums = new Map<string, readonly string[]>();
+  const unknownNames: string[] = [];
+  const invalidItems: string[] = [];
+  const unmatched: string[] = [];
+
+  for (const item of items) {
+    const parsed = parseEnumItem(item, columns);
+    if (parsed.kind === "enum" && !enums.has(parsed.column)) {
+      enums.set(parsed.column, parsed.values);
+      continue;
+    }
+    unmatched.push(item.replaceAll("\n", "\n  "));
+    if (parsed.kind === "unknown") unknownNames.push(parsed.name);
+    else if (parsed.kind === "invalid") invalidItems.push(parsed.label);
+    else invalidItems.push(`\`${parsed.column}\``);
+  }
+
+  const kept = [
+    ...lines.slice(0, heading),
+    ...(unmatched.length > 0 ? [lines[heading] ?? "", ...unmatched] : []),
+    ...lines.slice(end),
+  ];
+  return {
+    description: kept
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
+    enums,
+    unknownNames,
+    invalidItems,
   };
 }
