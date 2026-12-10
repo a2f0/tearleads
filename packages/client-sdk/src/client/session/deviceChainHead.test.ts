@@ -25,6 +25,7 @@ type Install = Awaited<
 async function enrollCounting(
   install: Install,
   api: DeviceEnrollmentInput["api"],
+  signInHead?: DeviceEnrollmentInput["signInHead"],
 ) {
   const chainReads: number[] = [];
   let keyReads = 0;
@@ -45,6 +46,7 @@ async function enrollCounting(
     onEnrolledKeyEpochSecrets: (secrets) => {
       captured.secrets = secrets;
     },
+    signInHead,
   }).catch((error: unknown) => error);
   return { chainReads, keyReads, outcome, published: captured.secrets };
 }
@@ -196,6 +198,59 @@ test("an enrolled install the chain removed still learns of it", async () => {
       status: "removed",
       deviceId: phoneId,
     });
+  } finally {
+    user.close();
+  }
+});
+
+test("a head the sign-in reported stands in for the first read", async () => {
+  const user = await createUser();
+  const fork = new ChainServer(user.identity);
+  try {
+    const laptop = await user.install("head-reported-a");
+    const phone = await user.install("head-reported-b");
+    await laptop.enroll();
+    const genesis = (await laptop.held())?.checkpoint;
+    await phone.enroll();
+    await laptop.enroll();
+    const held = await laptop.held();
+    if (!genesis || !held?.checkpoint) throw new Error("missing checkpoint");
+
+    // Unchanged: confirmed without a request.
+    const unchanged = await enrollCounting(
+      laptop,
+      user.server.api,
+      held.checkpoint,
+    );
+    expect(unchanged.outcome).toMatchObject({ status: "enrolled" });
+    expect(unchanged).toMatchObject({ chainReads: [], keyReads: 0 });
+    expect(unchanged.published).toEqual(held.keyEpochSecrets);
+
+    // Behind the checkpoint, or another state at it: refused unread.
+    const behind = await enrollCounting(laptop, user.server.api, genesis);
+    expect(behind.outcome).toHaveProperty("code", "rollback");
+    const forked = await enrollCounting(laptop, fork.api, {
+      ...held.checkpoint,
+      stateHash: "0".repeat(64),
+    });
+    expect(forked.outcome).toHaveProperty("code", "equivocation");
+    for (const refused of [behind, forked]) {
+      expect(refused).toMatchObject({ chainReads: [], keyReads: 0 });
+      expect(refused.published).toBeNull();
+    }
+
+    // Past the checkpoint: the chain is read in full, with no probe first.
+    await removeByRoot(user, laptop, (await phone.held())?.deviceId ?? "");
+    const head = user.server.progress;
+    if (!head) throw new Error("missing chain");
+    const moved = await enrollCounting(laptop, user.server.api, {
+      stateHash: head.stateHashes.at(-1) ?? "",
+      userId: head.userId,
+      version: head.head.version,
+    });
+    expect(moved.outcome).toMatchObject({ status: "enrolled" });
+    expect(moved).toMatchObject({ chainReads: [0, 2], keyReads: 1 });
+    expect((await laptop.held())?.keyEpochSecrets).toHaveLength(2);
   } finally {
     user.close();
   }

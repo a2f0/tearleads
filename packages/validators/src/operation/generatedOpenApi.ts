@@ -6415,6 +6415,7 @@ export type components = {
             organizationId?: unknown;
             rootContainerId?: unknown;
             token?: unknown;
+            userDeviceHead?: unknown;
             userId?: unknown;
             wsTicket?: unknown;
         } & {
@@ -6449,6 +6450,16 @@ export type components = {
             token: string;
             /** @description Issued when the sign-in asked to remember this device; send it with later sign-ins. */
             twoFactorDeviceToken?: string;
+            /** @description The newest state of a user's device chain. */
+            userDeviceHead?: {
+                /** @description Hash of the head state. */
+                stateHash: string;
+                userId: string;
+                /** @description Version of the head state. */
+                version: number;
+            } & {
+                [key: string]: unknown;
+            };
             userId: string;
             /** @description Single-use ticket for this session's first WebSocket connection. */
             wsTicket: string;

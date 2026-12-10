@@ -112,6 +112,14 @@ user encryption key epoch than the caller's current device-chain head, it
 refuses fresh requests with `409 user_key_epoch_stale` so the client refreshes
 its chain and rebuilds.
 
+A `POST /auth/verify` that issues a session also reports `userDeviceHead`, the
+version and state hash of the user's device chain head, read in the statement
+that reads the signing key's user and device; a refusal, including
+`two_factor_required`, reports none. An enrolled install compares it with the
+checkpoint it stored: the same head confirms the enrollment without a read, a
+head past it is read and verified, and a head behind it or another state at
+its version is refused as a rollback or a fork.
+
 An identity can add a second factor: a TOTP authenticator (RFC 6238, SHA-1,
 six digits, thirty-second steps, one step of drift) with ten single-use
 recovery codes, managed under `/auth/two-factor`. The server keeps the secret

@@ -4,13 +4,6 @@ import {
 } from "@tearleads/crypto";
 import { type DeviceChainReadInput, Unavailable } from "./deviceChainRead";
 
-/** The head of a user's chain as a server reports it, without its links. */
-export interface ServedChainHead {
-  readonly stateHash: string;
-  readonly userId: string;
-  readonly version: number;
-}
-
 /**
  * Where a served head stands against the state this install last verified:
  * `unchanged` when it is that state, `moved` when the chain has states past
@@ -25,7 +18,8 @@ export interface ServedChainHead {
 export function compareServedChainHead(
   checkpoint: UserDeviceStateCheckpoint,
   served: {
-    readonly head: ServedChainHead | null;
+    /** The chain's head as a server reports it, without its links. */
+    readonly head: UserDeviceStateCheckpoint | null;
     /** Links served after the checkpoint's version, when a page was read. */
     readonly linkCount: number;
   },

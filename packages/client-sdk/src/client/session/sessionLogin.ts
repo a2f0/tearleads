@@ -1,4 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
+import type { UserDeviceStateCheckpoint } from "@tearleads/crypto";
 import { reportKeyingVerificationErrorInCauseChain } from "../../data/shared/securityIncidents";
 import {
   commitDeviceAuthenticatedSession,
@@ -54,7 +55,11 @@ export async function authenticateSession(
 async function enrollAfterSignIn(
   dependencies: SessionDependencies,
   session: Parameters<typeof authenticateSession>[1],
-  authentication: { readonly token: string; readonly userId: string },
+  authentication: {
+    readonly token: string;
+    readonly userDeviceHead?: UserDeviceStateCheckpoint | undefined;
+    readonly userId: string;
+  },
   signIn: {
     readonly identitySnapshot: SessionDependencies["identity"]["snapshot"];
     readonly renewal: boolean;
@@ -96,6 +101,7 @@ async function enrollAfterSignIn(
       rootSigningKeyPair: signingKeyPair,
       isCurrent: () =>
         signedIn() && dependencies.identity.snapshot === identitySnapshot,
+      signInHead: authentication.userDeviceHead,
     });
   } catch (error) {
     // Enrollment never decides a sign-in, whatever an enroller does.

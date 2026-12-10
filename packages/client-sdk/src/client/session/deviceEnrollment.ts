@@ -9,6 +9,7 @@ import {
   recoverUserKeyEpochSecrets,
   type SigningKeyPair,
   type UserDeviceChainProgress,
+  type UserDeviceStateCheckpoint,
   type UserRootIdentity,
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
@@ -21,7 +22,7 @@ import {
   type UserDeviceEnrollment,
   UserDeviceEnrollmentConflictError,
 } from "../../data/trustedUserIdentity";
-import { probeChainHead } from "./deviceChainHead";
+import { compareServedChainHead, probeChainHead } from "./deviceChainHead";
 import { readChain, readVerifiedHead, Unavailable } from "./deviceChainRead";
 import {
   classifyEnrollmentError,
@@ -50,10 +51,11 @@ export {
  * next login's retry. An install the chain has removed erases what it held and
  * is not enrolled again: that would undo a revocation.
  *
- * A sign-in waits for enrollment. An enrolled install asks only for what
- * follows the state it last verified: an unchanged head confirms the
- * enrollment and the key epochs stored with it, and anything else is read
- * and verified in full. Later stages sign in with the device key, so
+ * A sign-in waits for enrollment. An enrolled install compares the head the
+ * sign-in reported, or failing that one page of what follows the state it
+ * last verified, with that state: an unchanged head confirms the enrollment
+ * and the key epochs stored with it, and anything else is read and verified
+ * in full. Later stages sign in with the device key, so
  * enrollment has to be settled before the session is used; the read is
  * bounded and every failure ends as an outcome the sign-in ignores.
  */
@@ -79,6 +81,11 @@ export interface DeviceEnrollmentInput {
   readonly rootRecoveryKeyPair?: EncapsulationKeyPair | null | undefined;
   /** False once the sign-in this enrollment belongs to has ended. */
   readonly isCurrent: () => boolean;
+  /**
+   * The head of the user's chain as the sign-in's response reported it. It
+   * stands in for the first read of the head; a retry reads the head again.
+   */
+  readonly signInHead?: UserDeviceStateCheckpoint | undefined;
   /** How long enrollment may hold a sign-in; defaults to 15 seconds. */
   readonly timeoutMs?: number | undefined;
   /** Internal callback receiving the unwrapped epoch secrets once enrolled. */
@@ -161,6 +168,22 @@ function confirmHeld(
     kind: "done",
     outcome: { status: "enrolled", deviceId: stored.deviceId },
   };
+}
+
+/** Whether the chain's head is still the state `stored` was written with. */
+async function headUnchanged(
+  context: Enrolling,
+  stored: Extract<HeldUserDeviceEnrollment, { status: "enrolled" }>,
+  signInHead: UserDeviceStateCheckpoint | undefined,
+): Promise<boolean> {
+  if (stored.keyEpochSecrets.length === 0) return false;
+  const head = signInHead
+    ? compareServedChainHead(stored.checkpoint, {
+        head: signInHead,
+        linkCount: 0,
+      })
+    : await probeChainHead(context.input, stored.checkpoint);
+  return head === "unchanged";
 }
 
 /** The chain names this install: unwrap every key epoch with its own key. */
@@ -295,11 +318,11 @@ async function add(
 async function attempt(
   context: Enrolling,
   stored: HeldUserDeviceEnrollment | null,
+  signInHead: UserDeviceStateCheckpoint | undefined,
 ): Promise<Step> {
   if (
     stored?.status === "enrolled" &&
-    stored.keyEpochSecrets.length > 0 &&
-    (await probeChainHead(context.input, stored.checkpoint)) === "unchanged"
+    (await headUnchanged(context, stored, signInHead))
   ) {
     return confirmHeld(context, stored);
   }
@@ -371,9 +394,10 @@ async function loadHeld(
 async function attemptOrReload(
   context: Enrolling,
   stored: HeldUserDeviceEnrollment | null,
+  signInHead: UserDeviceStateCheckpoint | undefined,
 ): Promise<Awaited<ReturnType<typeof loadHeld>>> {
   try {
-    const step = await attempt(context, stored);
+    const step = await attempt(context, stored, signInHead);
     return step.kind === "done" ? { outcome: step.outcome } : step.stored;
   } catch (error) {
     if (error instanceof UserDeviceEnrollmentConflictError) {
@@ -454,7 +478,11 @@ async function enroll(
     if (stored && "outcome" in stored) return stored.outcome;
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       if (!input.isCurrent()) return SUPERSEDED;
-      const next = await attemptOrReload(context, stored);
+      const next = await attemptOrReload(
+        context,
+        stored,
+        tries === 0 ? input.signInHead : undefined,
+      );
       if (next && "outcome" in next) return next.outcome;
       stored = next;
     }

@@ -1,5 +1,6 @@
 import {
   containers,
+  userDeviceStates,
   userDevices,
   users,
   userTwoFactor,
@@ -11,7 +12,7 @@ import {
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import type { TwoFactorLoginCode } from "@tearleads/validators/request";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { twoFactorRequiredOrganizationIdsSql } from "../../middleware/userActivity";
 import { readTwoFactorSecretKey } from "../../utils/serverSecrets";
 import { resolveLoginSecondFactor } from "../../workflows/auth/twoFactor/loginSecondFactor";
@@ -47,6 +48,11 @@ interface VerifyChallengeResult {
   token: string;
   /** Issued when a typed code asked to remember this device. */
   twoFactorDeviceToken: string | null;
+  /**
+   * The head of the user's device chain as the sign-in read it, or null for a
+   * user with no chain.
+   */
+  userDeviceHead: { stateHash: string; userId: string; version: number } | null;
   userId: string;
 }
 
@@ -161,9 +167,22 @@ async function openVerifiedSession(
 /**
  * The user a sign-in key belongs to, with what sign-in decides on. The root
  * container joins the user row: `containers_org_root_idx` is a unique partial
- * index, so the join yields at most one row.
+ * index, so the join yields at most one row. The head of the user's device
+ * chain joins it too, read backwards from the primary key in the statement
+ * that reads the signing device, so an enrolled install is told in the
+ * sign-in's response whether the chain moved past what it verified.
  */
 async function loadSignInUser(runtime: ApiServiceRuntime, fingerprint: string) {
+  const deviceHead = runtime.db
+    .select({
+      stateHash: userDeviceStates.stateHash,
+      version: userDeviceStates.version,
+    })
+    .from(userDeviceStates)
+    .where(eq(userDeviceStates.userId, users.id))
+    .orderBy(desc(userDeviceStates.version))
+    .limit(1)
+    .as("user_device_head");
   const [user] = await runtime.db
     .select({
       defaultOrganizationId: users.defaultOrganizationId,
@@ -173,6 +192,8 @@ async function loadSignInUser(runtime: ApiServiceRuntime, fingerprint: string) {
       // Null unless an active device's key is the one signing in.
       deviceId: userDevices.deviceId,
       deviceSigningPublicKey: userDevices.signingPublicKey,
+      deviceHeadStateHash: deviceHead.stateHash,
+      deviceHeadVersion: deviceHead.version,
       fingerprint: users.fingerprint,
       signingPublicKey: users.signingPublicKey,
       suspendedAt: users.suspendedAt,
@@ -201,6 +222,7 @@ async function loadSignInUser(runtime: ApiServiceRuntime, fingerprint: string) {
         isNull(userDevices.removedVersion),
       ),
     )
+    .leftJoinLateral(deviceHead, sql`true`)
     .where(signInKeyOwner(runtime.db, fingerprint))
     .limit(1);
   return user;
@@ -280,6 +302,14 @@ export async function verifyChallenge(
     token: session.token,
     twoFactorDeviceToken:
       secondFactor.status === "verified" ? secondFactor.deviceToken : null,
+    userDeviceHead:
+      user.deviceHeadStateHash === null || user.deviceHeadVersion === null
+        ? null
+        : {
+            stateHash: user.deviceHeadStateHash,
+            userId: user.id,
+            version: user.deviceHeadVersion,
+          },
     userId: user.id,
   };
 }

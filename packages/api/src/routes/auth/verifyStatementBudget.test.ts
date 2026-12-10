@@ -26,6 +26,11 @@ test("login stays within its statement budget", async () => {
   const body = await response.json();
   expect(response.status).toBe(200);
   expect(body.rootContainerId).toBe(user.rootContainerId);
+  // The device chain's head joins the statement that reads the user.
+  expect(body.userDeviceHead).toMatchObject({
+    userId: user.userId,
+    version: 1,
+  });
 
   // Measured with PGlite, SQLite, and Postgres: 4 while the root container
   // was read after the session; 3 once it joins the user row. The suspension
