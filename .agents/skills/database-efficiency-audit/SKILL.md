@@ -258,6 +258,20 @@ most two distinct proposals per default batch; keep the rest pending.
   transaction and dropped before the next write of that row. A value a
   caller hands in can be built by hand or carried from another transaction,
   and a reused head or identity row decides what later statements trust.
+- A proposal that turns per-item reads into a set read says how each item
+  finds its rows and what a miss means. A `uuid` column returns lower case
+  while a request may spell an id in upper case, so a map keyed by the
+  returned id misses the caller's spelling. Where a miss falls back to the
+  single read it costs a statement; where the map's answer is final (no
+  rows means none exist) it changes behavior: on 2026-12-10 such a miss
+  returned no dependency hashes and skipped an unreadable-row error. The
+  same proposal keeps each item's failure its own: a set read that stops at
+  one damaged row must leave the others to their single reads.
+- A proposal that reuses a value read at the start of a loop or pass names
+  where that code is entered. Counts read before an index pass were reused
+  when the pass indexed nothing, but the loop runs only when something is
+  unindexed, so the reuse saved nothing and was stale whenever another
+  writer got there first.
 - Check an auditor's "no site anywhere" or "never" claim with one search
   before it reaches the report, and check a lead's premise before its fix:
   on 2026-11-10 four of 27 handed-over leads were wrong on the facts.

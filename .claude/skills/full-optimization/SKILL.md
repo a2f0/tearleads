@@ -20,8 +20,9 @@ shared baseline when needed, rolls the structured performance ledger to a new
 epoch, and executes the full measure-implement-verify-ship-record loop across
 as many focused PRs as required until the queue is closed.
 
-Keep byte-identical copies of this skill and its
-[`references/lessons.md`](references/lessons.md) under
+Keep byte-identical copies of this skill and its references
+([`references/lessons.md`](references/lessons.md) and
+[`references/implementer-brief.md`](references/implementer-brief.md)) under
 `.agents/skills/full-optimization/` and `.claude/skills/full-optimization/`.
 Read the lessons from earlier passes before Phase 0; they record the traps
 each pass found.
@@ -73,7 +74,10 @@ each pass found.
 
 ## Phase 0: Auto-Discover Open Work & Run Combined Audits
 
-On clean `main` (check `bun run agent-tool repo base-health` first):
+On clean `main` (check `bun run agent-tool repo base-health` first, then
+`mise exec -- bun install --frozen-lockfile`: a pin that moved on `main`
+since the checkout last installed fails `check:fast` late, at
+`agents:check`):
 
 1. **Inspect the active ledger and choose the target epoch.**
    - Read `packages/performance/results/README.md` and the latest
@@ -110,6 +114,14 @@ On clean `main` (check `bun run agent-tool repo base-health` first):
         `no-planetscale` unless PlanetScale access is configured and requested)
         and `protocol-efficiency-audit` (`full`, `draft-only`) against the
         shared baseline captures.
+        A pass that also ships bounds them: read the baseline first (drift
+        since the last epoch, routes by bytes, statements by count), give
+        each audit the three slices that hold the most, and mark the report
+        `Partial` with the slices left. Run the auditors from one detached
+        clone at the audited revision, outside the working checkout, which
+        the orchestrator keeps for measuring and shipping. Launch each
+        implementer (Phase 3) as its audit report lands; do not wait for the
+        last auditor.
      3. Freeze both audit drafts and run each skill's
         `reconcile <other-audit-snapshot>` batch so cross-layer leads follow
         the hand-off rule and `overlap`, `shrinks`, `order`, and `conflict`
@@ -149,7 +161,14 @@ is the baseline; do not run it twice):
    `--suite <name>` and pass its report to the record by flag. Never
    assemble the suites by hand: a `DATABASE_URL` exported for one probe
    leaks into the canaries and scenarios, and probe sizes that differ from
-   the last snapshot cannot be compared with it. Timing rows mean something
+   the last snapshot cannot be compared with it. A suite that fails on
+   clean `main` is the first item of the queue, and usually a probe that
+   went stale against a feature, not a product defect: compare how the probe
+   hosts the SDK (sign-in, `view.updateRuntime` on every runtime change)
+   with how the app's provider does. Repair it in its own PR before the
+   baseline: `perf:epoch record` refuses reports from two revisions, so a
+   baseline cannot mix a sweep on `main` with a rerun on the repair's merge.
+   Timing rows mean something
    only between sweeps run on an idle machine; say so in `--notes` when one
    was not. Run `perf:realtime-contention` (and local `workerd`) separately
    when hub contention or CPU/memory limits are in scope, and pass larger
@@ -201,6 +220,30 @@ queue (honoring the combined audit's `overlap`, `shrinks`, `order`, and
    fields, tighten canary ceilings, refresh `docs/sync/request-budgets.md`).
 
 ## Phase 3: Execute Each Slice (Iterate & Ship)
+
+Implement slices in parallel and ship them one at a time. One implementer
+agent per slice works in its own standalone clone
+(`~/github/tearleads-epoch<N>-<x>`, installed and built once) and delivers a
+local, unpushed branch of one signed commit per proposal. Give every
+implementer the shared [implementer brief](references/implementer-brief.md)
+and a prompt that adds its clone, a branch name the pre-commit hook accepts
+(`perf/<slug>`), its proposals in the order to attempt them, the proof
+expected, and the files the other implementers hold. Its first task is to
+verify the audit's premises: an implementer that drops what does not hold, or
+refutes a proposal with a probe, has done its job. Every PR edits the ledger,
+so the orchestrator ships serially, and overlaps the work it can:
+
+- While PR `n` is on CI, stack slice `n+1` on its branch locally, sweep it,
+  record its checkpoint, and get a first review against PR `n`'s head, so a
+  finding is repaired before the slice's turn.
+- When PR `n` merges, build slice `n+1`'s branch on fresh `main` by
+  cherry-picking its commits and its ledger commit (the tree is the one that
+  was measured), and review that head: `review carry` cannot cross the
+  squash, because the ledger files conflict by construction. Say in the
+  checkpoint's note that it was measured before the squash.
+- Send a review finding back to the agent that wrote the code as one more
+  commit when it needs knowledge of the slice (which invariants every honest
+  input satisfies); repair a local one yourself.
 
 For each planned PR:
 
@@ -264,7 +307,14 @@ For each planned PR:
      whenever a scorecard metric, threshold, or snapshot shape changes).
    - Review every row under **Regressions** and **Tradeoffs Detected**. Either
      eliminate an unintended regression or document the explicit tradeoff in
-     the checkpoint's note and the PR body. Write the note once the analysis
+     the checkpoint's note and the PR body. A sweep taken while implementers
+     build is loaded: batched pulls arrive as single syncs (about 1% more
+     scenario requests) and the canaries take another ordering form (two
+     requests and about 25 KB apart). Before believing a row a slice cannot
+     have moved, rerun that suite alone (`bun run perf:sweep --suite <name>`)
+     or run it on unmodified `main` in a spare clone under the same load, and
+     compare ordering-sensitive rows with the idle baseline, not with a
+     checkpoint taken under another load. Write the note once the analysis
      has been read:
      `bun run perf:epoch annotate --id <seq-slug> --notes '<text>'`.
    - Set the previous checkpoint's pull request number, which did not exist
@@ -301,6 +351,16 @@ For each planned PR:
 
 After the last optimization PR merges:
 
+0. Ship the closing ratchet as its own PR before the final sweep, which
+   counts ceilings that sit above their measurement. Give it to an
+   implementer with the method in the Epoch 3 lessons: each canary file at
+   least 40 times (15 idle, 15 beside four `yes` processes, 10 beside
+   sixteen), each ceiling lowered only to the highest count seen, every
+   request a comment or `docs/sync/request-budgets.md` names for an ordering
+   kept, byte ceilings sized for the orderings the count budget allows, and
+   the statement budgets on both dialects. Start it as soon as the last
+   slice's branch exists; it loads the machine, so the final sweep waits for
+   it.
 1. Run the complete sweep on clean `main` (`bun run perf:sweep`) and record
    the `--kind final` snapshot via
    `perf:epoch record --agent '<agent>' --effort '<effort>' --sweep <manifest>`.

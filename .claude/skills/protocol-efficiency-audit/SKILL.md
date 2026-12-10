@@ -252,14 +252,23 @@ For each verified proposal:
    cannot silently regress.
 3. List the formal models in `formal/tla/models.md` whose assumptions it changes.
    Do not modify models; name the follow-up.
-4. Name the measurement that will show the saving once it ships: the canary
+4. For a proposal that lets a response omit, replace, or reshape a field,
+   say whether the shape can be additive under
+   `bun run lint:openapi:compatibility`: the gate accepts a new optional
+   property and refuses a removed required property and a new `anyOf` member
+   of a response. A proposal that needs one of those needs a flag-day entry
+   in `scripts/checks/openApiCompatibilityErrors.ignore`, with an issue and
+   a removal condition; name it as a prerequisite and rank the proposal with
+   that cost. On 2026-12-10 a held-citation proposal was built down to its
+   validators before the gate refused both shapes it could take.
+5. Name the measurement that will show the saving once it ships: the canary
    phase and ceiling, the statement-budget test, or the `perf:*` command and
    arguments from the
    [performance harness](references/measurement.md#performance-harness). The
    implementation PR reports it before and after and, when the named
    measurement is a `perf:*` command, records the run in
    `packages/performance/results`.
-5. Order proposals by dependency: a table retirement that needs a response
+6. Order proposals by dependency: a table retirement that needs a response
    shape change lists that change as a prerequisite.
 
 ## 5. Report
