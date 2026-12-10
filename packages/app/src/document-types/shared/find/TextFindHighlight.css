@@ -26,3 +26,31 @@
   box-shadow: inset 0 0 0 1px var(--tearleads-accent);
   color: transparent;
 }
+
+/* Non-mutating DOM range highlights for structured documents (CSS Custom
+   Highlight API) with element-level fallback where `::highlight()` is absent. */
+::highlight(document-find) {
+  background-color: color-mix(
+    in srgb,
+    var(--tearleads-accent) 24%,
+    transparent
+  );
+}
+
+::highlight(document-find-active) {
+  background-color: var(--emphasis-surface);
+  color: var(--emphasis-text);
+}
+
+@supports not selector(::highlight(document-find)) {
+  [data-dom-find-match="true"] {
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--tearleads-accent) 18%, transparent);
+  }
+
+  [data-dom-find-active="true"] {
+    border-radius: 2px;
+    background: var(--emphasis-surface);
+    color: var(--emphasis-text);
+  }
+}

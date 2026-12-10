@@ -6,9 +6,11 @@ import {
   type PropsWithChildren,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useReducer,
+  useRef,
 } from "react";
 import {
   CheckIcon,
@@ -19,7 +21,12 @@ import {
   MiniAppRowStack,
   MiniAppRowText,
 } from "../../components/mini-app/rows/MiniAppRow";
-import { useDocumentReadOnly } from "../../stores/documents/DocumentsProvider";
+import {
+  DocumentContext,
+  useDocumentReadOnly,
+} from "../../stores/documents/DocumentsProvider";
+import { DocumentFindBar } from "./find/DocumentFindBar";
+import { useDomDocumentFind } from "./find/useDomDocumentFind";
 import "./StructuredDocument.css";
 import {
   initialStructuredDocumentEditingState,
@@ -30,6 +37,7 @@ interface StructuredDocumentReadFieldDescriptor {
   readonly action?: ReactNode;
   readonly displayValue?: string | undefined;
   readonly label: string;
+  readonly masked?: boolean | undefined;
   readonly title?: string | undefined;
   readonly value: string | null | undefined;
 }
@@ -38,6 +46,9 @@ interface StructuredDocumentProps {
   // Trailing file lists (scans, photos) — rendered below the fields.
   attachments?: ReactNode;
   fields: ReactNode;
+  // Disable generic read-mode DOM find for document types that own their own
+  // specialized Find bar (JSON files, raw Loro view, inline PDFs).
+  findEnabled?: boolean | undefined;
   // Identity media that heads the document, such as a contact's avatar.
   // Distinct from `attachments` so it keeps the leading position the Contacts
   // mini-app's detail panel gives it.
@@ -90,10 +101,34 @@ export function useStructuredDocumentEditing(
 // chrome above it (the Explorer detail header already shows the document title
 // and a durable sync badge), so the document owns only its own body now.
 export function StructuredDocument(params: StructuredDocumentProps) {
-  const { attachments, fields, leading } = params;
+  const { attachments, fields, findEnabled = true, leading } = params;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const activeDocument = useContext(DocumentContext);
+  const find = useDomDocumentFind({
+    containerRef: rootRef,
+    documentKey: activeDocument,
+    enabled: findEnabled,
+    toolbarActionId: "structured-document-find",
+  });
 
   return (
-    <div className="structured-document">
+    <div className="structured-document" ref={rootRef} tabIndex={-1}>
+      {find.isOpen ? (
+        <DocumentFindBar
+          activeIndex={find.activeIndex}
+          className="structured-document-find-bar"
+          focusRevision={find.focusRevision}
+          matchCase={find.matchCase}
+          matchCount={find.matchCount}
+          onClose={find.close}
+          onNext={find.next}
+          onPrevious={find.previous}
+          onQueryChange={find.setQuery}
+          onToggleMatchCase={find.toggleMatchCase}
+          query={find.query}
+          truncated={find.truncated}
+        />
+      ) : null}
       {leading ?? null}
       {fields}
       {attachments ?? null}
@@ -175,7 +210,11 @@ function StructuredDocumentReadField(
           muted
           title={title && title.length > 0 ? title : undefined}
         >
-          {displayValue}
+          {params.masked ? (
+            <span data-find-ignore="true">{displayValue}</span>
+          ) : (
+            displayValue
+          )}
         </MiniAppRowText>
       </MiniAppRowStack>
       {params.action ?? null}
@@ -194,6 +233,7 @@ export function StructuredDocumentReadFields(params: {
           action={field.action}
           displayValue={field.displayValue}
           label={field.label}
+          masked={field.masked}
           title={field.title}
           value={field.value}
         />

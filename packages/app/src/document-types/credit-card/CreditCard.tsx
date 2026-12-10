@@ -119,6 +119,8 @@ function CreditCardReadFields(params: { fields: CreditCardDocumentFields }) {
             ? undefined
             : formatMaskedCardNumber(fields.cardNumber),
           label: "Card Number",
+          masked:
+            hasCreditCardValue(fields.cardNumber) && !isCardNumberRevealed,
           value: fields.cardNumber,
         },
         { label: "Name on Card", value: fields.nameOnCard },
@@ -136,6 +138,7 @@ function CreditCardReadFields(params: { fields: CreditCardDocumentFields }) {
             ? undefined
             : formatMaskedCvv(fields.cvvCode),
           label: "CVV Code",
+          masked: hasCreditCardValue(fields.cvvCode) && !isCvvCodeRevealed,
           value: fields.cvvCode,
         },
       ]}
