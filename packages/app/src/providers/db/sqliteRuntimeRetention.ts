@@ -1,10 +1,21 @@
 import type { SQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 
-const SQLITE_RUNTIME_RESET_TIMEOUT_MS = 1_000;
+const SQLITE_RUNTIME_CLOSE_TIMEOUT_MS = 1_000;
+// Deleting a large persistent OPFS SAHPool database runs prepareDelete +
+// close + wipeFiles (truncating and flushing every pool file) + removeVfs on
+// a worker that may also be serving a sibling pane or tab. A 1s budget meant
+// for close cuts valid deletes short and strands unreadable-DB recovery.
+const SQLITE_RUNTIME_DELETE_TIMEOUT_MS = 10_000;
 
 export type ReusableSQLiteRuntime = SQLiteRuntime & { renewClient(): void };
 export type SQLiteRuntimeResetMode = "close" | "delete";
+
+function defaultResetTimeoutMs(mode: SQLiteRuntimeResetMode): number {
+  return mode === "delete"
+    ? SQLITE_RUNTIME_DELETE_TIMEOUT_MS
+    : SQLITE_RUNTIME_CLOSE_TIMEOUT_MS;
+}
 
 export class SQLiteRuntimeResetError extends Error {
   constructor(
@@ -36,16 +47,10 @@ export function logSQLiteRuntimeReuseUnavailable(
   }
 }
 
-function timeoutError(mode: SQLiteRuntimeResetMode): Error {
-  return new Error(
-    `database ${mode} timed out after ${SQLITE_RUNTIME_RESET_TIMEOUT_MS}ms`,
-  );
-}
-
 export async function resetSQLiteRuntimeDatabase(
   runtime: SQLiteRuntime,
   mode: SQLiteRuntimeResetMode,
-  timeoutMs = SQLITE_RUNTIME_RESET_TIMEOUT_MS,
+  timeoutMs = defaultResetTimeoutMs(mode),
   current?: () => boolean,
 ): Promise<void> {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -60,9 +65,7 @@ export async function resetSQLiteRuntimeDatabase(
         timeoutId = setTimeout(
           () =>
             reject(
-              timeoutMs === SQLITE_RUNTIME_RESET_TIMEOUT_MS
-                ? timeoutError(mode)
-                : new Error(`database ${mode} timed out after ${timeoutMs}ms`),
+              new Error(`database ${mode} timed out after ${timeoutMs}ms`),
             ),
           timeoutMs,
         );
@@ -109,7 +112,7 @@ export function releaseSQLiteRuntime(runtime: SQLiteRuntime): Promise<void> {
       }
     };
 
-    timeoutId = setTimeout(finish, SQLITE_RUNTIME_RESET_TIMEOUT_MS);
+    timeoutId = setTimeout(finish, SQLITE_RUNTIME_CLOSE_TIMEOUT_MS);
     try {
       runtime.client.close().then(finish, finish);
     } catch {

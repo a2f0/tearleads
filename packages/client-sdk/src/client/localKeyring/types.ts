@@ -76,6 +76,15 @@ export interface LocalKeyringManifest {
 
 export interface LocalKeyringManifestStore {
   close?(): void;
+  /**
+   * Atomically persists `manifest` only if no manifest exists for `manifest.scope`.
+   * Returns `{ created: true, manifest }` when inserted, or `{ created: false, manifest }`
+   * carrying the already-stored manifest when another concurrent caller won the race.
+   */
+  createManifestIfAbsent?(manifest: LocalKeyringManifest): Promise<{
+    readonly created: boolean;
+    readonly manifest: LocalKeyringManifest;
+  }>;
   deleteManifest(scope: LocalKeyringScope): Promise<void>;
   loadManifest(scope: LocalKeyringScope): Promise<LocalKeyringManifest | null>;
   saveManifest(manifest: LocalKeyringManifest): Promise<void>;

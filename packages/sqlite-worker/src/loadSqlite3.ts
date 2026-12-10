@@ -371,15 +371,6 @@ export async function initDatabase(
 }
 
 /**
- * Shared teardown for {@link closeDatabase} and {@link deleteDatabase}: close
- * the db, drop its bookkeeping, then run `releaseVfs` against its persistent
- * pool. A normal close retains the VFS stack so this worker can unpause and
- * reuse it; deletion forgets the stack after permanently removing it.
- *
- * Best-effort and never throws: cleanup failure must not mask the close/delete
- * request, and worker termination remains the final handle-release backstop.
- */
-/**
  * The VFS entries a teardown releases: the database's own, none for a database
  * without one, or every entry when no database was opened. `forget` also drops
  * them from the registry.
@@ -464,17 +455,26 @@ export function deleteDatabase(
     async (vfs) => {
       // A prior close leaves the pool paused. Reacquire its handles before
       // wiping so deletion is not silently skipped by a paused-pool failure.
-      if (vfs.poolUtil.isPaused()) {
-        await withSahPoolStepHangTimeout(
-          vfs.poolUtil.unpauseVfs(),
-          SAHPOOL_STEP_HANG_TIMEOUT_MS,
-        );
+      // Always unregister the cipher wrapper and remove the VFS in finally:
+      // `forgetVfs` already dropped this entry from the worker cache, so an
+      // early throw must not leave a stranded WASM VFS in a shared worker.
+      try {
+        if (vfs.poolUtil.isPaused()) {
+          await withSahPoolStepHangTimeout(
+            vfs.poolUtil.unpauseVfs(),
+            SAHPOOL_STEP_HANG_TIMEOUT_MS,
+          );
+        }
+        // Wipe first: wrapper teardown depends on an optional untyped wasm
+        // export, and its failure must never leave encrypted bytes intact.
+        await vfs.poolUtil.wipeFiles();
+      } finally {
+        try {
+          vfs.destroyCipherWrapper();
+        } finally {
+          await vfs.poolUtil.removeVfs();
+        }
       }
-      // Wipe first: wrapper teardown depends on an optional untyped wasm export,
-      // and its failure must never leave an identity's encrypted bytes intact.
-      await vfs.poolUtil.wipeFiles();
-      vfs.destroyCipherWrapper();
-      await vfs.poolUtil.removeVfs();
     },
     true,
   );

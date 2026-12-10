@@ -1,4 +1,5 @@
 import { IndexedDbStoreConnection } from "./indexedDbStoreConnection";
+import { hasErrorName } from "./indexedDbWrappingKeyRecord";
 import {
   parseLocalKeyringManifest,
   serializeLocalKeyringManifest,
@@ -85,6 +86,31 @@ class IndexedDbLocalKeyringManifestStore implements LocalKeyringManifestStore {
 
   close(): void {
     this.connection.close();
+  }
+
+  async createManifestIfAbsent(manifest: LocalKeyringManifest): Promise<{
+    readonly created: boolean;
+    readonly manifest: LocalKeyringManifest;
+  }> {
+    const scopeKey = localKeyringScopeKey(manifest.scope);
+    try {
+      await this.write((store) =>
+        store.add({
+          scopeKey,
+          manifest: serializeLocalKeyringManifest(manifest),
+        }),
+      );
+      return { created: true, manifest };
+    } catch (error) {
+      if (!hasErrorName(error, "ConstraintError")) {
+        throw error;
+      }
+      const existing = await this.loadManifest(manifest.scope);
+      if (!existing) {
+        throw error;
+      }
+      return { created: false, manifest: existing };
+    }
   }
 
   async deleteManifest(scope: LocalKeyringScope): Promise<void> {

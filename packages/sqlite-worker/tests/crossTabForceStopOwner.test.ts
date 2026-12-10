@@ -196,5 +196,120 @@ test("forceStopOwner leaves the owner running while another client is still atta
     const bAgain = waitForMessage(b);
     b.postMessage({ id: 3, method: "init", params: undefined });
     expect(await bAgain).toEqual({ id: 3, result: { ok: true } });
+
+    // Once B also force-stops (e.g. demo dual-pane pagehide), A's earlier
+    // detach must not linger in activeClientIds and block owner.stop().
+    b.forceStopOwner();
+    await waitUntil(() => owner.terminated === true);
+    await waitUntil(() => !locks.heldLockNames.has(OWNER_LOCK_NAME));
+  });
+});
+
+test("forceStopOwner on a non-owner tab broadcasts disconnect so the remote owner drops its port", async () => {
+  const locks = new MockLockManager();
+
+  await withCrossTabGlobals(locks, async () => {
+    const url = uniqueWorkerUrl("force-stop-remote-disconnect");
+    // Hold the owner lock externally so this tab stays a non-owner client.
+    let releaseExternalOwner = () => {};
+    const externalOwnerHeld = new Promise<void>((resolve) => {
+      releaseExternalOwner = resolve;
+    });
+    const externalLock = locks.request(OWNER_LOCK_NAME, async () => {
+      await externalOwnerHeld;
+    });
+
+    const channel = new BroadcastChannel("tearleads-sqlite-worker");
+    const disconnects: string[] = [];
+    const seenClientIds: string[] = [];
+    channel.addEventListener("message", (event) => {
+      const data = event.data as { type?: string; clientId?: string };
+      if (data.type === "request" && typeof data.clientId === "string") {
+        seenClientIds.push(data.clientId);
+      }
+      if (data.type === "disconnect" && typeof data.clientId === "string") {
+        disconnects.push(data.clientId);
+      }
+    });
+
+    try {
+      const client = requireCrossTabWorker(
+        createCrossTabDatabaseWorker(url, PortAwareWorker),
+      );
+      client.postMessage({ id: 1, method: "init", params: undefined });
+      await waitUntil(() => seenClientIds.length === 1);
+
+      client.forceStopOwner();
+      await waitUntil(() => disconnects.length === 1);
+      expect(disconnects).toEqual(seenClientIds);
+    } finally {
+      channel.close();
+      releaseExternalOwner();
+      await externalLock;
+    }
+  });
+});
+
+test("forceStopOwner keeps the owner alive when both local panes tear down while a remote tab is attached", async () => {
+  const locks = new MockLockManager();
+
+  await withCrossTabGlobals(locks, async () => {
+    PortAwareWorker.lastConstructed = null;
+    const url = uniqueWorkerUrl("force-stop-remote-sibling");
+    const channel = new BroadcastChannel("tearleads-sqlite-worker");
+
+    try {
+      const a = requireCrossTabWorker(
+        createCrossTabDatabaseWorker(url, PortAwareWorker),
+      );
+      const aReady = waitForMessage(a);
+      a.postMessage({ id: 1, method: "init", params: undefined });
+      expect(await aReady).toEqual({ id: 1, result: { ok: true } });
+
+      const owner = PortAwareWorker.lastConstructed as PortAwareWorker | null;
+      if (!owner) {
+        throw new Error("Expected an owner worker to be constructed.");
+      }
+
+      const b = requireCrossTabWorker(
+        createCrossTabDatabaseWorker(url, PortAwareWorker),
+      );
+      const bReady = waitForMessage(b);
+      b.postMessage({ id: 2, method: "init", params: undefined });
+      expect(await bReady).toEqual({ id: 2, result: { ok: true } });
+
+      // Simulate a remote tab routing through this owner over BroadcastChannel.
+      const remoteReply = new Promise<unknown>((resolve) => {
+        const onMessage = (event: MessageEvent) => {
+          const data = event.data as {
+            type?: string;
+            clientId?: string;
+            response?: unknown;
+          };
+          if (data.type === "response" && data.clientId === "remote-tab-1") {
+            channel.removeEventListener("message", onMessage);
+            resolve(data.response);
+          }
+        };
+        channel.addEventListener("message", onMessage);
+      });
+      channel.postMessage({
+        type: "request",
+        clientId: "remote-tab-1",
+        hasClientLock: false,
+        request: { id: 10, method: "init", params: undefined },
+      });
+      expect(await remoteReply).toEqual({ id: 10, result: { ok: true } });
+
+      a.forceStopOwner();
+      b.forceStopOwner();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(owner.terminated).toBe(false);
+      expect(locks.heldLockNames.has(OWNER_LOCK_NAME)).toBe(true);
+    } finally {
+      channel.postMessage({ type: "disconnect", clientId: "remote-tab-1" });
+      channel.close();
+    }
   });
 });

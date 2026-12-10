@@ -358,3 +358,78 @@ test("a contending worker can reopen the original rows once the owner releases i
     closeAndPause(reader, reopened.poolUtil);
   }
 });
+
+test("deleteDatabase still destroys the cipher wrapper and removes the VFS when wipeFiles throws", async () => {
+  installOpfsMemoryShim();
+  const s = await loadSqlite3();
+  const dbName = `/app-identity-wipe-throws-${crypto.randomUUID()}.db`;
+  const storage = persistentSahPoolStorageForDbName(dbName);
+  const originalInstall = s.installOpfsSAHPoolVfs;
+  let wipeCalls = 0;
+
+  // Wrap only the first install so wipeFiles throws; subsequent installs use
+  // the real VFS unmodified.
+  s.installOpfsSAHPoolVfs = async (options) => {
+    const poolUtil = await originalInstall.call(s, options);
+    const originalWipeFiles = poolUtil.wipeFiles.bind(poolUtil);
+    return Object.assign(Object.create(Object.getPrototypeOf(poolUtil)), {
+      addCapacity: poolUtil.addCapacity.bind(poolUtil),
+      exportFile: poolUtil.exportFile.bind(poolUtil),
+      getCapacity: poolUtil.getCapacity.bind(poolUtil),
+      getFileCount: poolUtil.getFileCount.bind(poolUtil),
+      getFileNames: poolUtil.getFileNames.bind(poolUtil),
+      importDb: poolUtil.importDb.bind(poolUtil),
+      isPaused: poolUtil.isPaused.bind(poolUtil),
+      pauseVfs: poolUtil.pauseVfs.bind(poolUtil),
+      reduceCapacity: poolUtil.reduceCapacity.bind(poolUtil),
+      removeVfs: poolUtil.removeVfs.bind(poolUtil),
+      reserveMinimumCapacity: poolUtil.reserveMinimumCapacity.bind(poolUtil),
+      unlink: poolUtil.unlink.bind(poolUtil),
+      unpauseVfs: poolUtil.unpauseVfs.bind(poolUtil),
+      vfsName: poolUtil.vfsName,
+      wipeFiles: async () => {
+        wipeCalls += 1;
+        if (wipeCalls === 1) {
+          throw new Error("simulated OPFS wipeFiles failure");
+        }
+        return originalWipeFiles();
+      },
+    }) as SahPoolUtil;
+  };
+
+  let recreated: Database | null = null;
+  try {
+    const db = await initDatabase({
+      dbName,
+      cipher: "chacha20",
+      key: "old-key",
+      persistence: "opfs-sahpool",
+    });
+    db.exec("CREATE TABLE t(x); INSERT INTO t VALUES (42)");
+
+    await deleteDatabase(db);
+    expect(wipeCalls).toBe(1);
+
+    // Both the SAHPool VFS and its multiple-ciphers wrapper must be gone from
+    // WASM so a subsequent boot in the same worker starts clean.
+    const remainingVfs = s.capi
+      .sqlite3_js_vfs_list()
+      .filter((name) => name.includes(storage.vfsName));
+    expect(remainingVfs).toEqual([]);
+
+    // Restore installer and recreate with a brand-new cipher key cleanly.
+    s.installOpfsSAHPoolVfs = originalInstall;
+    recreated = await initDatabase({
+      dbName,
+      cipher: "chacha20",
+      key: "new-key",
+      persistence: "opfs-sahpool",
+    });
+    expect(recreated.selectValue("SELECT count(*) FROM sqlite_master")).toBe(0);
+  } finally {
+    s.installOpfsSAHPoolVfs = originalInstall;
+    if (recreated) {
+      await deleteDatabase(recreated);
+    }
+  }
+});
