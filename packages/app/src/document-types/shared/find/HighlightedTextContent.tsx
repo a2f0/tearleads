@@ -1,4 +1,10 @@
-import { Fragment, useMemo } from "react";
+import {
+  Fragment,
+  type RefObject,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { splitTextWithMatches, type TextMatchRange } from "./textMatchRanges";
 import "./TextFindHighlight.css";
 
@@ -59,6 +65,26 @@ export function HighlightedTextSpans(params: {
 }
 
 /**
+ * Read the current DOM text selection only when both endpoints lie inside
+ * `element` (for read-only `<article>` / `<pre>` find prefill).
+ */
+export function readElementSelectionText(
+  element: HTMLElement | null,
+): string | null {
+  const selection = window.getSelection();
+  if (!element || !selection || selection.isCollapsed) {
+    return null;
+  }
+  const { anchorNode, focusNode } = selection;
+  if (!anchorNode || !focusNode) {
+    return null;
+  }
+  return element.contains(anchorNode) && element.contains(focusNode)
+    ? selection.toString()
+    : null;
+}
+
+/**
  * Scroll `scrollContainer` so the active `<mark data-find-active="true">`
  * inside `matchHost` is centered vertically. Falls back to `scrollIntoView`
  * when an ancestor container owns the scrolling instead.
@@ -96,4 +122,62 @@ export function scrollContainerToActiveFindMatch(
     mirrorContainer.scrollTop = scrollContainer.scrollTop;
   }
   return true;
+}
+
+/**
+ * Keep a scrolling host (and optional textarea mirror) synced to the active
+ * match once per `scrollRevision` increment.
+ */
+export function useScrollToActiveFindMatch(params: {
+  readonly isOpen: boolean;
+  readonly matchHostRef: RefObject<HTMLElement | null>;
+  readonly mirrorContainerRef?: RefObject<HTMLElement | null> | undefined;
+  readonly scrollContainerRef: RefObject<HTMLElement | null>;
+  readonly scrollRevision: number;
+  readonly showHighlights: boolean;
+  readonly syncKey?: string | undefined;
+}): void {
+  const {
+    isOpen,
+    matchHostRef,
+    mirrorContainerRef,
+    scrollContainerRef,
+    scrollRevision,
+    showHighlights,
+    syncKey,
+  } = params;
+  const lastScrolledRevisionRef = useRef(0);
+
+  useLayoutEffect(() => {
+    void syncKey;
+    const scrollContainer = scrollContainerRef.current;
+    const matchHost = matchHostRef.current;
+    const mirror = mirrorContainerRef?.current ?? null;
+    if (!showHighlights || !scrollContainer || !matchHost) {
+      if (!isOpen) {
+        lastScrolledRevisionRef.current = 0;
+      }
+      return;
+    }
+
+    if (mirror) {
+      mirror.scrollTop = scrollContainer.scrollTop;
+      mirror.scrollLeft = scrollContainer.scrollLeft;
+    }
+    if (
+      scrollRevision > 0 &&
+      scrollRevision !== lastScrolledRevisionRef.current
+    ) {
+      scrollContainerToActiveFindMatch(scrollContainer, matchHost, mirror);
+      lastScrolledRevisionRef.current = scrollRevision;
+    }
+  }, [
+    isOpen,
+    matchHostRef,
+    mirrorContainerRef,
+    scrollContainerRef,
+    scrollRevision,
+    showHighlights,
+    syncKey,
+  ]);
 }

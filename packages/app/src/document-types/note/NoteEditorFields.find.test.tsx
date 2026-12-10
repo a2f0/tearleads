@@ -248,3 +248,30 @@ test("pressing Escape inside the editor closes Find without moving the caret or 
   expect(editor.selectionStart).toBe(8);
   expect(editor.selectionEnd).toBe(8);
 });
+
+test("pressing Escape on a Find bar button restores editor focus, and clicking Close preserves caret", () => {
+  const view = render(buildNote({ text: "alpha beta alpha" }));
+  const editor = view.getByLabelText("Notes editor") as HTMLTextAreaElement;
+
+  fireEvent.keyDown(editor, { key: "f", metaKey: true });
+  const input = view.getByLabelText("Find text");
+  fireEvent.change(input, { target: { value: "alpha" } });
+
+  const caseButton = view.getByRole("button", { name: "Match case" });
+  caseButton.focus();
+  fireEvent.keyDown(caseButton, { key: "Escape" });
+
+  expect(view.queryByLabelText("Find text")).toBeNull();
+  expect(document.activeElement).toBe(editor);
+  expect(editor.selectionStart).toBe(0);
+  expect(editor.selectionEnd).toBe(5);
+
+  // Move caret, reopen Find, and close via the X button: restores focus without
+  // overwriting the user's cursor with a match selection.
+  editor.setSelectionRange(7, 7);
+  fireEvent.keyDown(editor, { key: "f", metaKey: true });
+  fireEvent.click(view.getByRole("button", { name: "Close find" }));
+  expect(document.activeElement).toBe(editor);
+  expect(editor.selectionStart).toBe(7);
+  expect(editor.selectionEnd).toBe(7);
+});

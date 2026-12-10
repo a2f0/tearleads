@@ -63,8 +63,13 @@ export const MINI_APP_KEYBOARD_SHORTCUTS = {
         ["Cmd", "F"],
         ["Ctrl", "F"],
       ],
-      description: "Find inside an open note",
+      description: "Find inside an open document",
       id: "explorer-document-find",
+    },
+    {
+      chords: [["Cmd", "G"], ["Shift", "Cmd", "G"], ["F3"]],
+      description: "Jump to next or previous match while Find is open",
+      id: "explorer-document-find-step",
     },
   ],
   notes: [
@@ -80,6 +85,11 @@ export const MINI_APP_KEYBOARD_SHORTCUTS = {
       ],
       description: "Find inside the open note",
       id: "notes-find",
+    },
+    {
+      chords: [["Cmd", "G"], ["Shift", "Cmd", "G"], ["F3"]],
+      description: "Jump to next or previous match while Find is open",
+      id: "notes-find-step",
     },
   ],
   search: [
