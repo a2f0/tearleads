@@ -11,7 +11,6 @@ use tearleads_client::repos::verified_manifests::{
     KEK_LEVEL_OBJECT_KIND, VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use tearleads_core::canonical::compare_canonical_strings;
 
 use super::super::SyncError;
 use super::super::projections_citations::{
@@ -19,6 +18,7 @@ use super::super::projections_citations::{
     to_served_access_manifest_bundle,
 };
 use super::ack_verify::expected_targets_json;
+use super::plan_helpers::sort_container_wraps_canonically;
 use super::wire_types::{
     ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerReciteAck,
@@ -283,26 +283,7 @@ fn build_verified_kek_level_row(
     };
     let targets = expected_targets_json(&plan.wraps)?;
     let mut sorted_wraps = plan.wraps.clone();
-    sorted_wraps.sort_by(|a, b| {
-        let wrap_key = |v: &Value| {
-            format!(
-                "{}:{}:{}:{}",
-                v.get("containerKeyEpochId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                v.get("recipientKind")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                v.get("recipientId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                v.get("recipientKeyEpochId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            )
-        };
-        compare_canonical_strings(&wrap_key(a), &wrap_key(b))
-    });
+    sort_container_wraps_canonically(&mut sorted_wraps);
     let level = json!({
         "containerId": plan.container_id,
         "accessManifestHash": plan.manifest_hash,

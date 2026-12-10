@@ -26,6 +26,7 @@ pub mod plan_rekey;
 pub mod plan_revoke;
 /// Container share (`container.grant`) plan builder.
 pub mod plan_share;
+mod projection_replay;
 /// Cryptographic verification of container and document writer projections.
 pub mod projection_verify;
 mod projection_verify_doc;

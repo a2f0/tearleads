@@ -45,12 +45,13 @@ pub fn verify_document_writer_projection(
         signer_public_keys,
     )?;
 
-    let (seen_containers, history_by_hash) =
+    let (seen_containers, cited_hashes, history_by_hash) =
         verify_authorizing_paths(doc_projection, &doc_org_id, signer_public_keys)?;
     verify_public_paths(
         doc_projection,
         &doc_org_id,
         seen_containers,
+        cited_hashes,
         &history_by_hash,
         signer_public_keys,
     )?;
@@ -62,11 +63,19 @@ pub fn verify_document_writer_projection(
     )
 }
 
+#[allow(clippy::type_complexity)]
 fn verify_authorizing_paths<'a>(
     doc_projection: &'a Value,
     doc_org_id: &str,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-) -> Result<(BTreeSet<String>, BTreeMap<String, &'a Value>), SyncError> {
+) -> Result<
+    (
+        BTreeSet<String>,
+        BTreeMap<String, String>,
+        BTreeMap<String, &'a Value>,
+    ),
+    SyncError,
+> {
     let extra_ctr_history = doc_projection
         .get("documentContainerManifestHistory")
         .and_then(Value::as_array)
@@ -80,13 +89,31 @@ fn verify_authorizing_paths<'a>(
             SyncError::Protocol("document projection missing authorizingContainerPaths".to_owned())
         })?;
     let mut seen_containers = BTreeSet::new();
+    let mut cited_hashes: BTreeMap<String, String> = BTreeMap::new();
     for auth in auth_paths {
         verify_container_writer_projection(auth, extra_ctr_history, signer_public_keys)?;
-        let leaf_state = auth
+        let path_arr = auth
             .get("path")
             .and_then(Value::as_array)
-            .and_then(|a| a.last())
-            .and_then(|b| b.get("state"));
+            .ok_or_else(|| SyncError::Protocol("authorizing path missing path".to_owned()))?;
+        for node in path_arr {
+            if let (Some(cid), Some(mh)) = (
+                node.get("state")
+                    .and_then(|s| s.get("containerId"))
+                    .and_then(Value::as_str),
+                node.get("manifestHash").and_then(Value::as_str),
+            ) {
+                if let Some(prev_mh) = cited_hashes.get(cid)
+                    && prev_mh != mh
+                {
+                    return Err(SyncError::Crypto(format!(
+                        "authorizing paths disagree on manifestHash for container {cid}"
+                    )));
+                }
+                let _ = cited_hashes.insert(cid.to_owned(), mh.to_owned());
+            }
+        }
+        let leaf_state = path_arr.last().and_then(|b| b.get("state"));
         if leaf_state
             .and_then(|s| s.get("organizationId"))
             .and_then(Value::as_str)
@@ -117,13 +144,14 @@ fn verify_authorizing_paths<'a>(
             }
         }
     }
-    Ok((seen_containers, history_by_hash))
+    Ok((seen_containers, cited_hashes, history_by_hash))
 }
 
 fn verify_public_paths(
     doc_projection: &Value,
     doc_org_id: &str,
     mut seen_containers: BTreeSet<String>,
+    mut cited_hashes: BTreeMap<String, String>,
     history_by_hash: &BTreeMap<String, &Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
 ) -> Result<(), SyncError> {
@@ -143,6 +171,7 @@ fn verify_public_paths(
         verify_linked_container_public_path(
             entry,
             doc_org_id,
+            &mut cited_hashes,
             history_by_hash,
             signer_public_keys,
         )?;
@@ -175,11 +204,12 @@ fn verify_document_content_key_bundle_in_projection(
 fn verify_linked_container_public_path(
     entry: &Value,
     expected_org_id: &str,
+    cited_hashes: &mut BTreeMap<String, String>,
     history_by_hash: &BTreeMap<String, &Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
 ) -> Result<(), SyncError> {
     let cid = req_str(entry, "containerId", "linkedContainerPublicPaths entry")?;
-    let _ep = entry
+    let claimed_key_epoch = entry
         .get("containerKeyEpoch")
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
@@ -195,23 +225,39 @@ fn verify_linked_container_public_path(
         .ok_or_else(|| {
             SyncError::Protocol("linkedContainerPublicPaths entry missing valid path".to_owned())
         })?;
-    let path_org = verify_container_manifest_path(path, history_by_hash, signer_public_keys)?;
-    if path_org != expected_org_id {
-        return Err(SyncError::Crypto(format!(
-            "linkedContainerPublicPaths container {cid} organization disagrees with document"
-        )));
+    let verified_path = verify_container_manifest_path(path, history_by_hash, signer_public_keys)?;
+    for node in &verified_path {
+        if node.organization_id != expected_org_id {
+            return Err(SyncError::Crypto(format!(
+                "linkedContainerPublicPaths container {cid} organization disagrees with document"
+            )));
+        }
+        if let Some(prev_mh) = cited_hashes.get(&node.container_id)
+            && prev_mh != &node.manifest_hash
+        {
+            return Err(SyncError::Crypto(format!(
+                "linkedContainerPublicPaths equivocates on shared container {}",
+                node.container_id
+            )));
+        }
+        let _ = cited_hashes.insert(node.container_id.clone(), node.manifest_hash.clone());
     }
-    let leaf_state = path
+    let leaf = verified_path
         .last()
-        .and_then(|b| b.get("state"))
-        .ok_or_else(|| SyncError::Protocol("public path leaf missing state".to_owned()))?;
-    if req_str(leaf_state, "containerId", "public path leaf")? != cid {
+        .ok_or_else(|| SyncError::Protocol("empty verified public path".to_owned()))?;
+    if leaf.container_id != cid {
         return Err(SyncError::Crypto(format!(
             "linkedContainerPublicPaths leaf containerId disagrees with {cid}"
         )));
     }
-    let _ = req_str(leaf_state, "containerKeyEpochId", "public path leaf")?;
-    let _ = req_str(leaf_state, "containerKeyPublicKey", "public path leaf")?;
+    if claimed_key_epoch != u64::from(leaf.key_epoch) {
+        return Err(SyncError::Crypto(format!(
+            "linkedContainerPublicPaths containerKeyEpoch {claimed_key_epoch} disagrees with verified leaf epoch {} for {cid}",
+            leaf.key_epoch
+        )));
+    }
+    let _ = req_str(&leaf.state, "containerKeyEpochId", "public path leaf")?;
+    let _ = req_str(&leaf.state, "containerKeyPublicKey", "public path leaf")?;
     Ok(())
 }
 

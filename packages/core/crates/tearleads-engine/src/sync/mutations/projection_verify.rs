@@ -1,7 +1,6 @@
 //! Cryptographic verification of container writer projections (`path` and
-//! `containerKeks`) and signed access-event manifest bundles against trusted
-//! `WriterKeyIdentity` ML-DSA-87 keys before any mutation trusts a served
-//! `containerKeyPublicKey` or path state.
+//! `containerKeks`) via full genesis-to-leaf signed state replay against
+//! trusted `WriterKeyIdentity` ML-DSA-87 keys.
 
 use std::collections::BTreeMap;
 
@@ -14,18 +13,21 @@ use super::super::crypto_kek_wrap::compute_container_key_epoch_hash;
 use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 use super::ack_verify::req_str;
-use super::author::derive_container_manifest_from_state;
+use super::projection_replay::{
+    ReplayedContainerFacts, replay_container_create, replay_container_transition,
+};
 pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
 pub(super) const MAX_HISTORY_CHAIN_STEPS: usize = 512;
 
 /// Cryptographically verifies every manifest bundle and KEK-epoch binding in a
-/// `ContainerWriterProjection` against `signer_public_keys`.
+/// `ContainerWriterProjection` against `signer_public_keys`, replaying the full
+/// signed event chain from `container.create` to leaf for every level.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`], [`SyncError::Keying`], or [`SyncError::Protocol`]
-/// if any signature, signer identity, history link, or public-key binding fails.
+/// if any signature, signer identity, replayed state field, or KEK level binding fails.
 pub fn verify_container_writer_projection(
     projection: &Value,
     extra_history: &[Value],
@@ -56,24 +58,22 @@ pub fn verify_container_writer_projection(
             }
         }
     }
-    let org_id = verify_container_manifest_path(path, &history_by_hash, signer_public_keys)?;
-    for (bundle, level) in path.iter().zip(keks.iter()) {
-        verify_kek_level_against_bundle(bundle, level)?;
+    let verified_path = verify_container_manifest_path(path, &history_by_hash, signer_public_keys)?;
+    for (verified, level) in verified_path.iter().zip(keks.iter()) {
+        verify_kek_level_against_bundle(verified, level)?;
     }
-    let leaf_state = path
+    let leaf = verified_path
         .last()
-        .and_then(|b| b.get("state"))
-        .ok_or_else(|| SyncError::Protocol("projection leaf missing state".to_owned()))?;
-    let leaf_cid = req_str(leaf_state, "containerId", "projection leaf")?;
+        .ok_or_else(|| SyncError::Protocol("empty verified container path".to_owned()))?;
     if let Some(top_cid) = projection.get("containerId").and_then(Value::as_str)
-        && top_cid != leaf_cid
+        && top_cid != leaf.container_id
     {
         return Err(SyncError::Crypto(
             "projection containerId disagrees with verified leaf state".to_owned(),
         ));
     }
     if let Some(top_org) = projection.get("organizationId").and_then(Value::as_str)
-        && top_org != org_id
+        && top_org != leaf.organization_id
     {
         return Err(SyncError::Crypto(
             "projection organizationId disagrees with verified path".to_owned(),
@@ -86,12 +86,13 @@ pub(super) fn verify_container_manifest_path(
     path: &[Value],
     history_by_hash: &BTreeMap<String, &Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-) -> Result<String, SyncError> {
+) -> Result<Vec<ReplayedContainerFacts>, SyncError> {
+    let mut verified_nodes = Vec::with_capacity(path.len());
     let mut org_id: Option<String> = None;
     let mut prev_cid: Option<String> = None;
     for (idx, bundle) in path.iter().enumerate() {
         let verified =
-            verify_container_bundle_signed_key(bundle, history_by_hash, signer_public_keys, 0)?;
+            verify_container_bundle_chain(bundle, history_by_hash, signer_public_keys, 0)?;
         if let Some(expected_org) = org_id.as_deref() {
             if verified.organization_id != expected_org {
                 return Err(SyncError::Crypto(
@@ -112,25 +113,18 @@ pub(super) fn verify_container_manifest_path(
                 "container path parentContainerId linkage mismatch".to_owned(),
             ));
         }
-        prev_cid = Some(verified.container_id);
+        prev_cid = Some(verified.container_id.clone());
+        verified_nodes.push(verified);
     }
-    org_id.ok_or_else(|| SyncError::Protocol("empty container path".to_owned()))
+    Ok(verified_nodes)
 }
 
-struct VerifiedContainerBundleFacts {
-    container_id: String,
-    organization_id: String,
-    parent_id: Option<String>,
-    key_epoch_id: String,
-    key_public_key: String,
-}
-
-fn verify_container_bundle_signed_key(
+fn verify_container_bundle_chain(
     bundle: &Value,
     history_by_hash: &BTreeMap<String, &Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
     depth: usize,
-) -> Result<VerifiedContainerBundleFacts, SyncError> {
+) -> Result<ReplayedContainerFacts, SyncError> {
     if depth > MAX_HISTORY_CHAIN_STEPS {
         return Err(SyncError::Crypto(
             "container manifest history chain exceeded maximum depth".to_owned(),
@@ -143,131 +137,46 @@ fn verify_container_bundle_signed_key(
             "container bundle event objectKind mismatch".to_owned(),
         ));
     }
-    let container_id = req_str(state, "containerId", "container state")?;
-    let organization_id = req_str(state, "organizationId", "container state")?;
-    if req_str(raw_event, "objectId", "container event")? != container_id {
-        return Err(SyncError::Crypto(
-            "container event objectId disagrees with state".to_owned(),
-        ));
-    }
-    if req_str(state, "eventHash", "container state")? != event_hash {
-        return Err(SyncError::Crypto(
-            "container state eventHash disagrees with signed event".to_owned(),
-        ));
-    }
-    let derived = derive_container_manifest_from_state(state)?;
-    if derived.manifest_hash != claimed_hash || derived.manifest != *raw_manifest {
-        return Err(SyncError::Crypto(
-            "container manifestHash disagrees with derived state".to_owned(),
-        ));
-    }
-    let key_epoch_id = req_str(state, "containerKeyEpochId", "container state")?;
-    let key_public_key = req_str(state, "containerKeyPublicKey", "container state")?;
-    let parent_id = state
-        .get("parentContainerId")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    verify_container_body_key_binding(
-        container_id,
-        organization_id,
-        key_epoch_id,
-        key_public_key,
-        state,
-        raw_body,
-        history_by_hash,
-        signer_public_keys,
-        depth,
-    )?;
-    Ok(VerifiedContainerBundleFacts {
-        container_id: container_id.to_owned(),
-        organization_id: organization_id.to_owned(),
-        parent_id,
-        key_epoch_id: key_epoch_id.to_owned(),
-        key_public_key: key_public_key.to_owned(),
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn verify_container_body_key_binding(
-    container_id: &str,
-    organization_id: &str,
-    key_epoch_id: &str,
-    key_public_key: &str,
-    state: &Value,
-    raw_body: &Value,
-    history_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    depth: usize,
-) -> Result<(), SyncError> {
     let event_type = req_str(raw_body, "eventType", "container event body")?;
-    match event_type {
-        "container.create" | "container.rekey" | "container.revoke" | "container.move"
-        | "container.recite" => {
-            if req_str(raw_body, "containerKeyEpochId", "container body")? != key_epoch_id
-                || req_str(raw_body, "containerKeyPublicKey", "container body")? != key_public_key
-            {
-                return Err(SyncError::Crypto(format!(
-                    "container {container_id} state key disagrees with signed {event_type} body"
-                )));
-            }
-            if event_type == "container.create"
-                && (state.get("epoch").and_then(Value::as_u64) != Some(1)
-                    || state.get("parentContainerId") != raw_body.get("parentContainerId")
-                    || state.get("parentManifestHash") != raw_body.get("parentManifestHash")
-                    || state.get("metadataDocumentId") != raw_body.get("metadataDocumentId"))
-            {
-                return Err(SyncError::Crypto(
-                    "container.create state disagrees with signed body".to_owned(),
-                ));
-            }
-            if event_type == "container.move"
-                && (state.get("parentContainerId") != raw_body.get("parentContainerId")
-                    || state.get("parentManifestHash") != raw_body.get("parentManifestHash"))
-            {
-                return Err(SyncError::Crypto(
-                    "container.move state disagrees with signed body".to_owned(),
-                ));
-            }
-            Ok(())
-        }
-        "container.grant" => {
-            let prev_hash = req_str(state, "previousManifestHash", "container.grant state")?;
-            let prev_bundle = history_by_hash.get(prev_hash).copied().ok_or_else(|| {
-                SyncError::Crypto(format!(
-                    "container.grant for {container_id} missing verified predecessor {prev_hash}"
-                ))
-            })?;
-            let prev = verify_container_bundle_signed_key(
-                prev_bundle,
-                history_by_hash,
-                signer_public_keys,
-                depth + 1,
-            )?;
-            if prev.container_id != container_id
-                || prev.organization_id != organization_id
-                || prev.key_epoch_id != key_epoch_id
-                || prev.key_public_key != key_public_key
-            {
-                return Err(SyncError::Crypto(format!(
-                    "container.grant for {container_id} altered container key without rotation"
-                )));
-            }
-            Ok(())
-        }
-        other => Err(SyncError::Crypto(format!(
-            "unsupported container eventType {other}"
-        ))),
+    if event_type == "container.create" {
+        return replay_container_create(
+            raw_event,
+            raw_body,
+            raw_manifest,
+            claimed_hash,
+            state,
+            &event_hash,
+        );
     }
+    let prev_hash = req_str(raw_event, "previousManifestHash", "container event")?;
+    let prev_bundle = history_by_hash.get(prev_hash).copied().ok_or_else(|| {
+        SyncError::Crypto(format!(
+            "{event_type} missing verified predecessor manifest {prev_hash}"
+        ))
+    })?;
+    let prev =
+        verify_container_bundle_chain(prev_bundle, history_by_hash, signer_public_keys, depth + 1)?;
+    replay_container_transition(
+        &prev,
+        raw_event,
+        raw_body,
+        raw_manifest,
+        claimed_hash,
+        state,
+        &event_hash,
+    )
 }
 
-fn verify_kek_level_against_bundle(bundle: &Value, level: &Value) -> Result<(), SyncError> {
-    let state = bundle
-        .get("state")
-        .ok_or_else(|| SyncError::Protocol("container bundle missing state".to_owned()))?;
-    let cid = req_str(state, "containerId", "container state")?;
-    let ep_id = req_str(state, "containerKeyEpochId", "container state")?;
+fn verify_kek_level_against_bundle(
+    verified: &ReplayedContainerFacts,
+    level: &Value,
+) -> Result<(), SyncError> {
+    let cid = verified.container_id.as_str();
+    let ep_id = req_str(&verified.state, "containerKeyEpochId", "container state")?;
+    let expected_ep = u64::from(verified.key_epoch);
     if req_str(level, "containerId", "containerKek")? != cid
         || req_str(level, "containerKeyEpochId", "containerKek")? != ep_id
+        || level.get("containerKeyEpoch").and_then(Value::as_u64) != Some(expected_ep)
     {
         return Err(SyncError::Crypto(format!(
             "containerKek level for {cid} disagrees with verified manifest state"
@@ -282,12 +191,19 @@ fn verify_kek_level_against_bundle(bundle: &Value, level: &Value) -> Result<(), 
             "containerKek keyEpochHash mismatch for {cid}"
         )));
     }
+    let level_parent = level
+        .get("parentContainerKeyEpochId")
+        .and_then(Value::as_str);
+    let ke_parent = key_epoch
+        .get("parentContainerKeyEpochId")
+        .and_then(Value::as_str);
     if req_str(key_epoch, "containerId", "keyEpoch")? != cid
         || req_str(key_epoch, "id", "keyEpoch")? != ep_id
-        || key_epoch.get("keyEpoch") != level.get("containerKeyEpoch")
+        || key_epoch.get("keyEpoch").and_then(Value::as_u64) != Some(expected_ep)
+        || level_parent != ke_parent
     {
         return Err(SyncError::Crypto(format!(
-            "containerKek keyEpoch identity mismatch for {cid}"
+            "containerKek keyEpoch identity or parentContainerKeyEpochId mismatch for {cid}"
         )));
     }
     Ok(())

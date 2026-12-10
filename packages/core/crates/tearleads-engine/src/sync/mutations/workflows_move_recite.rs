@@ -181,15 +181,20 @@ where
 /// Best-effort descendant re-citation (`reciteHeldDescendants` in `recite.ts`):
 /// sorts candidate descendant projections shallowest-first (ties broken
 /// canonically by `containerId`), caps work at `MAX_RECITES_PER_PASS` (`8`),
-/// and isolates individual failures so a non-admin or stale descendant never
-/// fails the surrounding mutation. Returns the container IDs successfully recited.
+/// and isolates non-security per-descendant failures (access, stale/budget,
+/// HTTP) while propagating cryptographic/keying forgery errors so tampered
+/// projections never fail silently.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] or [`SyncError::Keying`] if any candidate
+/// descendant projection fails cryptographic verification or ack correlation.
 pub fn recite_held_descendants<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     descendant_projections: &[Value],
     ctx: &ContainerMutationContext<'_>,
-) -> Vec<String>
+) -> Result<Vec<String>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -211,9 +216,11 @@ where
 
     let mut recited = Vec::new();
     for (_, cid, proj) in ranked.into_iter().take(MAX_RECITES_PER_PASS) {
-        if recite_container(storage, client, rng, proj, ctx).is_ok() {
-            recited.push(cid.to_owned());
+        match recite_container(storage, client, rng, proj, ctx) {
+            Ok(_) => recited.push(cid.to_owned()),
+            Err(err @ (SyncError::Crypto(_) | SyncError::Keying(_))) => return Err(err),
+            Err(_) => {}
         }
     }
-    recited
+    Ok(recited)
 }

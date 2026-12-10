@@ -311,13 +311,15 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     let mut db = open_chacha_db(&dir, "client.db", 7);
     let mut rng = TestRng(71);
     let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
+    let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root_b = make_root_plan(&mut rng, "org-1", "ctr-root-b", &alice);
+    let bob_root = make_root_plan(&mut rng, "org-1", "ctr-bob-only", &bob);
 
     let caller_keys = alice.caller_keys();
     let mut user_targets = BTreeMap::new();
     user_targets.insert("alice".to_owned(), alice.target.clone());
     let group_policies = BTreeMap::new();
-    let signer_keys = signer_keys_for(&[&alice]);
+    let signer_keys = signer_keys_for(&[&alice, &bob]);
     let ctx = make_ctx(
         &alice,
         &caller_keys,
@@ -341,43 +343,7 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     .unwrap();
 
     let rb_state = root_b.head.state.clone();
-    let mut http_rec = DynamicMockHttp::new(move |req| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let ev = &body["event"];
-        let ev_hash = hex_lower(&keying_domain_hash(
-            KeyingHashDomain::AccessEvent,
-            &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
-        ));
-        let mut st = rb_state.clone();
-        st["epoch"] = json!(2);
-        st["previousManifestHash"] = ev["previousManifestHash"].clone();
-        st["eventHash"] = json!(ev_hash);
-        let derived = derive_container_manifest_from_state(&st).unwrap();
-        let full = json!({
-            "event": { "body": body["body"], "event": ev, "eventHash": ev_hash },
-            "manifest": derived.manifest,
-            "manifestHash": derived.manifest_hash,
-            "state": derived.state,
-        });
-        let digest = compute_access_manifest_bundle_digest(
-            &to_served_access_manifest_bundle(&full).unwrap(),
-        )
-        .unwrap();
-        json_resp(
-            200,
-            &json!({
-                "bundleDigest": digest,
-                "containerId": "ctr-root-b",
-                "organizationId": "org-1",
-                "parentId": Value::Null,
-                "systemSlot": Value::Null,
-                "manifestHead": { "epoch": 2, "manifestHash": derived.manifest_hash },
-                "eventHash": ev_hash,
-                "createdAt": "2026-04-01T00:00:00.000Z",
-                "updatedAt": "2026-04-01T00:00:00.000Z",
-            }),
-        )
-    });
+    let mut http_rec = DynamicMockHttp::new(move |req| respond_recite_request(&rb_state, req));
     let mut c_rec = authed_mock_client(&mut http_rec, &clock);
     let (rec_ack, persisted) = recite_container(
         &mut db,
@@ -401,15 +367,62 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     .unwrap();
     assert!(!persisted_stale);
 
-    // Best-effort recite_held_descendants isolates epoch-512 failure & returns succeeded IDs.
-    let mut exhausted = root_b.writer_projection.clone();
-    exhausted["path"][0]["state"]["epoch"] = json!(512);
+    // Best-effort recite_held_descendants isolates non-admin access error & returns succeeded IDs,
+    // while propagating SyncError::Crypto forgery refusals instead of dropping them silently!
     let recited_ids = recite_held_descendants(
         &mut db,
         &mut c_rec,
         &mut rng,
-        &[exhausted, root_b.writer_projection.clone()],
+        &[bob_root.writer_projection, root_b.writer_projection.clone()],
         &ctx,
-    );
+    )
+    .unwrap();
     assert_eq!(recited_ids, vec!["ctr-root-b".to_owned()]);
+
+    let mut tampered = root_b.writer_projection;
+    tampered["path"][0]["state"]["epoch"] = json!(512);
+    assert!(matches!(
+        recite_held_descendants(&mut db, &mut c_rec, &mut rng, &[tampered], &ctx),
+        Err(SyncError::Crypto(_))
+    ));
+}
+
+fn respond_recite_request(
+    rb_state: &Value,
+    req: &tearleads_client::ports::HttpRequest,
+) -> tearleads_client::ports::HttpResponse {
+    let body: Value = serde_json::from_slice(&req.body).unwrap();
+    let ev = &body["event"];
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
+    ));
+    let mut st = rb_state.clone();
+    st["epoch"] = json!(2);
+    st["previousManifestHash"] = ev["previousManifestHash"].clone();
+    st["eventHash"] = json!(ev_hash);
+    let derived = derive_container_manifest_from_state(&st).unwrap();
+    let full = json!({
+        "event": { "body": body["body"], "event": ev, "eventHash": ev_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    let digest =
+        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
+            .unwrap();
+    json_resp(
+        200,
+        &json!({
+            "bundleDigest": digest,
+            "containerId": "ctr-root-b",
+            "organizationId": "org-1",
+            "parentId": Value::Null,
+            "systemSlot": Value::Null,
+            "manifestHead": { "epoch": 2, "manifestHash": derived.manifest_hash },
+            "eventHash": ev_hash,
+            "createdAt": "2026-04-01T00:00:00.000Z",
+            "updatedAt": "2026-04-01T00:00:00.000Z",
+        }),
+    )
 }

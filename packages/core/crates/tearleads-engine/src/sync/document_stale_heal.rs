@@ -279,13 +279,7 @@ where
             ctx,
             known_keks,
         )?;
-        let doc_org_id = doc_projection
-            .get("documentManifest")
-            .and_then(|m| m.get("state"))
-            .and_then(|s| s.get("organizationId"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::Protocol("doc projection missing organizationId".to_owned()))?
-            .to_owned();
+        let doc_org_id = extract_doc_org_id(&doc_projection)?;
         let auth_refs = build_authorizing_path_refs(&doc_projection)?;
         let dep_hashes = collect_authorizing_manifest_hashes(&doc_projection)?;
         let frontier = build_refreshed_frontier(base_frontier, &doc_projection, active.epoch)?;
@@ -328,13 +322,17 @@ where
             let newly = repair_document_ancestors_standalone(
                 storage, client, crypto, rng, held, &refreshed, None, ctx, known_keks,
             )?;
-            repaired_containers.extend(newly);
-            doc_projection = fetch_single_document_projection(
-                client,
-                held,
-                document_id,
-                ctx.signer_public_keys,
-            )?;
+            if newly.is_empty() {
+                doc_projection = refreshed;
+            } else {
+                repaired_containers.extend(newly);
+                doc_projection = fetch_single_document_projection(
+                    client,
+                    held,
+                    document_id,
+                    ctx.signer_public_keys,
+                )?;
+            }
             continue;
         }
 
@@ -344,6 +342,16 @@ where
             healed_material: active.healed,
         });
     }
+}
+
+fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
+    doc_projection
+        .get("documentManifest")
+        .and_then(|m| m.get("state"))
+        .and_then(|s| s.get("organizationId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| SyncError::Protocol("doc projection missing organizationId".to_owned()))
 }
 
 fn build_refreshed_frontier(

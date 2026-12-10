@@ -24,7 +24,10 @@ use super::super::crypto_kek_wrap::{
 };
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
-use super::plan_helpers::{ProjectionLeaf, parent_kek_public_key, parent_kek_ref_from_level};
+use super::plan_helpers::{
+    ProjectionLeaf, parent_kek_public_key, parent_kek_ref_from_level,
+    sort_container_wraps_canonically,
+};
 use super::wraps::{
     assert_parent_public_key_matches_held_kek, build_container_group_wrap,
     build_container_parent_wrap, build_container_user_wrap, collect_signed_history_epoch_ids,
@@ -256,20 +259,7 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
             b.get("userId").and_then(Value::as_str).unwrap_or_default(),
         )
     });
-    wraps.sort_by(|a, b| {
-        let key = |v: &Value| {
-            format!(
-                "{}:{}",
-                v.get("recipientKind")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                v.get("recipientId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            )
-        };
-        compare_canonical_strings(&key(a), &key(b))
-    });
+    sort_container_wraps_canonically(&mut wraps);
 
     Ok(RotationRecipientWraps {
         wraps,

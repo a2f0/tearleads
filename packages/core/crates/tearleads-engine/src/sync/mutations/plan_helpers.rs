@@ -202,24 +202,12 @@ pub(super) fn collect_policy_refs_for_paths(
     by_key.into_values().collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_speculative_kek_level(
-    container_id: &str,
-    manifest_hash: &str,
-    key_epoch: &Value,
-    key_epoch_num: u32,
-    key_epoch_id: &str,
-    parent_key_epoch_id: Option<&str>,
-    keyring: Option<&Value>,
-    wraps: &[Value],
-    history: &[Value],
-) -> Result<Value, SyncError> {
-    let targets = expected_targets_json(wraps)?;
-    let key_epoch_hash = compute_container_key_epoch_hash(key_epoch)?;
-    let key_target_hash =
-        compute_container_kek_recipient_target_hash(&Value::Array(targets.clone()))?;
-    let mut sorted_wraps = wraps.to_vec();
-    sorted_wraps.sort_by(|a, b| {
+/// Sorts container KEK wrap JSON entries canonically by
+/// `(containerKeyEpochId, recipientKind, recipientId, recipientKeyEpochId)` so
+/// submitted requests, speculative projections, and persisted SQLite levels use
+/// the exact same deterministic ordering.
+pub(super) fn sort_container_wraps_canonically(wraps: &mut [Value]) {
+    wraps.sort_by(|a, b| {
         let key_of = |v: &Value| {
             format!(
                 "{}:{}:{}:{}",
@@ -239,6 +227,26 @@ pub(super) fn build_speculative_kek_level(
         };
         compare_canonical_strings(&key_of(a), &key_of(b))
     });
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_speculative_kek_level(
+    container_id: &str,
+    manifest_hash: &str,
+    key_epoch: &Value,
+    key_epoch_num: u32,
+    key_epoch_id: &str,
+    parent_key_epoch_id: Option<&str>,
+    keyring: Option<&Value>,
+    wraps: &[Value],
+    history: &[Value],
+) -> Result<Value, SyncError> {
+    let targets = expected_targets_json(wraps)?;
+    let key_epoch_hash = compute_container_key_epoch_hash(key_epoch)?;
+    let key_target_hash =
+        compute_container_kek_recipient_target_hash(&Value::Array(targets.clone()))?;
+    let mut sorted_wraps = wraps.to_vec();
+    sort_container_wraps_canonically(&mut sorted_wraps);
     Ok(json!({
         "containerId": container_id,
         "accessManifestHash": manifest_hash,

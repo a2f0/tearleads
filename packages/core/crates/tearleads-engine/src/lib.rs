@@ -63,6 +63,8 @@ mod sync_container_rekey_move_tests;
 #[cfg(test)]
 mod sync_container_repair_tests;
 #[cfg(test)]
+mod sync_container_replay_security_tests;
+#[cfg(test)]
 mod sync_container_security_tests;
 #[cfg(test)]
 mod sync_container_test_helpers;
