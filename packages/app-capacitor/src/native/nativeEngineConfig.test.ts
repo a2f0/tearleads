@@ -169,6 +169,21 @@ test("prepareNativeLdflags.sh handles optional, required, and spaced XCFramework
     expect(await Bun.file(outFile).text()).toContain(
       `"${join(xcfDir, "ios-arm64-simulator/libtearleads_native.a")}"`,
     );
+
+    const simX86Optional = runScript({
+      PLATFORM_NAME: "iphonesimulator",
+      ARCHS: "arm64 x86_64",
+    });
+    expect(simX86Optional.exitCode, simX86Optional.stderr.toString()).toBe(0);
+    expect(await Bun.file(outFile).text()).toBe("");
+
+    const simX86Required = runScript({
+      PLATFORM_NAME: "iphonesimulator",
+      ARCHS: "arm64 x86_64",
+      TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK: "1",
+    });
+    expect(simX86Required.exitCode).toBe(1);
+    expect(simX86Required.stderr.toString()).toContain("arm64 simulator");
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

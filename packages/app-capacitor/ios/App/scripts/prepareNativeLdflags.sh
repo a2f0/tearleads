@@ -4,6 +4,9 @@
 # explicit -u dead-strip roots whenever built, while CI and local simulator
 # builds without the Rust XCFramework still compile cleanly unless
 # TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK=1 is set.
+# Note: Xcode does not track the staticlib as an explicit link input, so clean
+# the target (as `ios build_release` does) if an incremental local build does
+# not relink after rebuilding TearleadsNative.xcframework.
 set -eu
 
 TMP_FILE=""
@@ -34,6 +37,16 @@ case "$TARGET_PLATFORM" in
     SLICE_REL="ios-arm64/libtearleads_native.a"
     ;;
   iphonesimulator)
+    case " ${ARCHS:-} " in
+      *" x86_64 "*)
+        if [ "$REQUIRE_XCFRAMEWORK" = "1" ]; then
+          echo "error: TearleadsNative.xcframework only provides arm64 simulator slices (ARCHS='$ARCHS')." >&2
+          exit 1
+        fi
+        write_empty_ldflags
+        exit 0
+        ;;
+    esac
     SLICE_REL="ios-arm64-simulator/libtearleads_native.a"
     ;;
   *)

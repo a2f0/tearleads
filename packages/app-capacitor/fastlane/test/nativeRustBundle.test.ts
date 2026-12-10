@@ -182,9 +182,12 @@ puts JSON.generate(
   });
 
   if (process.platform === "darwin") {
-    test("verifies a real Mach-O binary via xcrun dyld_info and rejects plain-stripped binaries", async () => {
-      const workDir = join(scratch, "real-macho");
-      await mkdir(workDir, { recursive: true });
+    test("links through prepareNativeLdflags.sh with spaced paths and verifies via xcrun dyld_info", async () => {
+      const workDir = join(scratch, "real macho");
+      const xcfDir = join(workDir, "TearleadsNative.xcframework");
+      const sliceDir = join(xcfDir, "ios-arm64-simulator");
+      const derivedDir = join(workDir, "derived");
+      await mkdir(sliceDir, { recursive: true });
       const libC = join(workDir, "lib.c");
       const mainC = join(workDir, "main.c");
       await Bun.write(
@@ -205,16 +208,16 @@ puts JSON.generate(
       );
       await Bun.write(mainC, "int main(void) { return 0; }\n");
 
+      const scriptPath = resolve(
+        packageRoot,
+        "ios/App/scripts/prepareNativeLdflags.sh",
+      );
       const buildScript = [
         "set -eu",
         `xcrun clang -O2 -c "${libC}" -o "${workDir}/lib.o"`,
-        `ar rcs "${workDir}/libtearleads_native.a" "${workDir}/lib.o"`,
-        `xcrun clang -O2 "${mainC}" -Wl,-dead_strip -Wl,-force_load,"${workDir}/libtearleads_native.a" \\`,
-        "  -Wl,-u,_tearleads_native_abi_version -Wl,-u,_tearleads_native_free \\",
-        "  -Wl,-u,_tearleads_native_sqlite_open_memory -Wl,-u,_tearleads_native_sqlite_open_persistent \\",
-        "  -Wl,-u,_tearleads_native_sqlite_exec -Wl,-u,_tearleads_native_sqlite_close \\",
-        "  -Wl,-u,_tearleads_native_engine_open_memory -Wl,-u,_tearleads_native_engine_open_persistent \\",
-        `  -Wl,-u,_tearleads_native_engine_call -Wl,-u,_tearleads_native_engine_close -o "${workDir}/App"`,
+        `ar rcs "${sliceDir}/libtearleads_native.a" "${workDir}/lib.o"`,
+        `DERIVED_FILE_DIR="${derivedDir}" PLATFORM_NAME=iphonesimulator TEARLEADS_NATIVE_XCFRAMEWORK="${xcfDir}" TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK=1 sh "${scriptPath}"`,
+        `xcrun clang -O2 "${mainC}" -Wl,-dead_strip -Wl,@"${derivedDir}/tearleads-native.ldflags" -o "${workDir}/App"`,
         `cp "${workDir}/App" "${workDir}/AppStrippedAll"`,
         `strip -x "${workDir}/App"`,
         `strip "${workDir}/AppStrippedAll"`,
