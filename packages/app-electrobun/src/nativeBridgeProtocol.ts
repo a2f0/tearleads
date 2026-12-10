@@ -4,6 +4,7 @@ export const ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER =
   "x-electrobun-bridge-token";
 export const ELECTROBUN_NATIVE_BRIDGE_PREFIX = "/__electrobun/native/";
 
+export const ELECTROBUN_NATIVE_ENGINE_PATH = "/__electrobun/native/engine";
 export const ELECTROBUN_NATIVE_SQLITE_PATH = "/__electrobun/native/sqlite";
 export const ELECTROBUN_NATIVE_BLOB_STAT_PATH =
   "/__electrobun/native/blobs/stat";

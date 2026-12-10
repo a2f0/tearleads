@@ -55,6 +55,12 @@ export interface NativeEngineHost
   extends EngineDomainMethods,
     EngineSliceMethods,
     EngineWasmSyncMethods {
+  /**
+   * Executes one raw UTF-8 JSON engine request (`{"method":...,"params":...}`)
+   * directly against `tearleads_native_engine_call` and returns the raw UTF-8
+   * JSON response envelope (`{"ok":true,"result":{...}}` or `{"ok":false,...}`).
+   */
+  callRawJson(requestJson: string): string;
   close(): void;
 }
 
@@ -161,24 +167,21 @@ function wrapEngineHandle(
       ? options.runtimePeerSeed
       : crypto.randomUUID();
 
-  const callJson = (
-    method: string,
-    params: Record<string, unknown> = {},
-  ): Record<string, unknown> => {
+  const callRawJson = (requestJson: string): string => {
     if (closed) {
       throw new NativeEngineError("invalid", "Native engine handle is closed.");
     }
-    const reqBytes = UTF8_ENCODER.encode(JSON.stringify({ method, params }));
-    if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
-      throw new NativeEngineError(
-        "invalid",
-        `Engine command '${method}' exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES} bytes.`,
-      );
-    }
-    outPtr[0] = 0n;
-    outLen[0] = 0n;
-    guard?.clearError();
+    const reqBytes = UTF8_ENCODER.encode(requestJson);
     try {
+      if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
+        throw new NativeEngineError(
+          "invalid",
+          `Engine request exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES} bytes.`,
+        );
+      }
+      outPtr[0] = 0n;
+      outLen[0] = 0n;
+      guard?.clearError();
       const status = library.symbols.tearleads_native_engine_call(
         handle,
         ptr(reqBytes),
@@ -191,7 +194,7 @@ function wrapEngineHandle(
           library,
           outPtr[0] ?? 0n,
           outLen[0] ?? 0n,
-          `Native engine command '${method}' failed.`,
+          "Native engine command failed.",
           guard,
         );
       }
@@ -200,11 +203,23 @@ function wrapEngineHandle(
         outPtr[0] ?? 0n,
         outLen[0] ?? 0n,
       );
-      const parsed: unknown = JSON.parse(decodeNativeUtf8(respBytes));
-      return unwrapWithGuard(parsed, guard);
+      try {
+        return decodeNativeUtf8(respBytes);
+      } finally {
+        respBytes.fill(0);
+      }
     } finally {
       reqBytes.fill(0);
     }
+  };
+
+  const callJson = (
+    method: string,
+    params: Record<string, unknown> = {},
+  ): Record<string, unknown> => {
+    const raw = callRawJson(JSON.stringify({ method, params }));
+    const parsed: unknown = JSON.parse(raw);
+    return unwrapWithGuard(parsed, guard);
   };
 
   const close = (): void => {
@@ -238,6 +253,7 @@ function wrapEngineHandle(
   return {
     ...domain,
     ...sync,
+    callRawJson,
     close,
   };
 }

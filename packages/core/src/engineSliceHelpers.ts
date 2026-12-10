@@ -177,6 +177,39 @@ export function dispatchEngineSliceSnapshot(
   }
 }
 
+export function dispatchAsyncEngineSliceSnapshot(
+  engine: {
+    getSliceSnapshot<K extends EngineSliceId>(
+      slice: K,
+      params?: EngineSliceParamsMap[K],
+    ): Promise<EngineSliceSnapshot<K>>;
+  },
+  input: EngineGetSliceSnapshotInput,
+): Promise<EngineSliceSnapshot> {
+  switch (input.slice) {
+    case "runtime":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "explorer":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "document-session":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "document-history":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "calendar":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "sync-queues":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "org-manager":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "favorites":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "contacts":
+      return engine.getSliceSnapshot(input.slice, input.params);
+    case "system-monitor":
+      return engine.getSliceSnapshot(input.slice, input.params);
+  }
+}
+
 const LEGACY_SLICE_EXPANSIONS: ReadonlyMap<
   string,
   ReadonlyArray<EngineSliceId>

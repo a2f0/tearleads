@@ -30,8 +30,7 @@
     "@tearleads/api-shared": "workspace:*",
     "@tearleads/client-sdk": "workspace:*",
     "@tearleads/core": "workspace:*",
-    "@tearleads/crypto": "workspace:*",
-    "@tearleads/sqlite-worker": "workspace:*"
+    "@tearleads/crypto": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "catalog:"

@@ -4,9 +4,9 @@ import {
   type SqlBind,
 } from "@tearleads/client-sdk/sqlite";
 import {
-  execDatabaseStatement,
-  initDatabase,
-} from "@tearleads/sqlite-worker/load-sqlite3";
+  type NativeSqliteDatabase,
+  openNativeMemoryDatabase,
+} from "@tearleads/core/native";
 import {
   type ClientSqlTopEntry,
   normalizeClientSql,
@@ -31,13 +31,13 @@ function roundMs(value: number): number {
 }
 
 function extractPlanFlags(
-  database: Awaited<ReturnType<typeof initDatabase>>,
+  database: NativeSqliteDatabase,
   rawSql: string,
   bind: SqlBind | undefined,
 ): string[] {
   if (!/^\s*select\b/iu.test(rawSql)) return [];
   try {
-    const rows = execDatabaseStatement(database, {
+    const { rows } = database.exec({
       sql: `EXPLAIN QUERY PLAN ${rawSql}`,
       ...(bind !== undefined ? { bind } : {}),
       rowMode: "object",
@@ -81,19 +81,14 @@ function recordSample(
 }
 
 export async function openLocalDatabase() {
-  const database = await initDatabase({
-    dbName: `/${crypto.randomUUID()}.db`,
-    cipher: "chacha20",
-    key: crypto.randomUUID(),
-    persistence: "memory",
-  });
+  const database = openNativeMemoryDatabase();
   const measurements = { calls: 0, durationMs: 0 };
   const activeWindows = new Set<Map<string, SqlSample>>();
   const client: ExecSqlClientLike = {
     exec: async (options) => {
       const startedAt = performance.now();
       try {
-        return { rows: execDatabaseStatement(database, options) };
+        return database.exec(options);
       } finally {
         const elapsed = performance.now() - startedAt;
         measurements.calls += 1;

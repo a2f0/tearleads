@@ -416,11 +416,14 @@ export {
 } from "./data/documents";
 export {
   type CreateDirectEngineTransportOptions,
+  type CreateRemoteEngineTransportOptions,
   type CreateWorkerEngineTransportOptions,
   createDirectEngineTransport,
   createEngineClient,
+  createRemoteEngineTransport,
   createWorkerEngineTransport,
   type DirectEngineHost,
+  deriveRemoteEngineBlobKey,
   type EngineClient,
   type EngineClientCommand,
   type EngineClientCommandResult,
@@ -433,6 +436,7 @@ export {
   type EngineTransport,
   type EngineTransportPushHandlers,
   type EngineWasmSyncStatus,
+  type RemoteEngineChannel,
 } from "./engine";
 export type {
   ContainerContentsSnapshot,

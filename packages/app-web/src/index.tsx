@@ -1,8 +1,16 @@
 import "./processEnvShim";
-import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
+import {
+  createEngineClient,
+  createWorkerEngineTransport,
+} from "@tearleads/client-sdk";
+import {
+  createBrowserRustEngineCoordinator,
+  createSQLiteRuntime,
+} from "@tearleads/client-sdk/sqlite";
 import { renderApp } from "app/client";
 import {
   browserPasswordKeychainFactory,
+  type CreateEngineClientOptions,
   createAppBuildInfo,
   createAppHostConfig,
   resolveAppHostProfile,
@@ -67,6 +75,25 @@ const hostConfig = createAppHostConfig({
   }),
   continuityAssetsUrl,
   createDirectCheckout: createWebDirectCheckout,
+  createEngineClient: async (options: CreateEngineClientOptions) => {
+    const coordinator = createBrowserRustEngineCoordinator({
+      openOptions: {
+        cipher: "chacha20",
+        dbName: options.dbName,
+        key: options.key,
+        persistence: options.persistence,
+        ...(options.runtimePeerSeed !== undefined
+          ? { runtimePeerSeed: options.runtimePeerSeed }
+          : {}),
+        scopeKey: options.scopeKey,
+      },
+    });
+    return createEngineClient(
+      createWorkerEngineTransport(coordinator, {
+        closeCoordinatorOnClose: true,
+      }),
+    );
+  },
   // A browser runs a dedicated worker beside the page's own for each account
   // a manual seed signs in as, holding its database in memory.
   createSeedAccountSQLiteRuntime: () =>

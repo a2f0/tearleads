@@ -1,6 +1,7 @@
 import type {
   BlobStoreFactory,
   DirectCheckoutCapability,
+  EngineClient,
   FileSaver,
   LocalKeyring,
   NetworkStatusSource,
@@ -39,6 +40,22 @@ export { type Scanner, ScannerPhotoCleanupError } from "./Scanner";
 export { APP_HOST_PROFILES, type AppHostProfile, resolveAppHostProfile };
 
 export type CreateSQLiteRuntimeFn = () => SQLiteRuntime;
+/** @public */
+export interface CreateEngineClientOptions {
+  /** Optional explicit 32-byte AES-256-GCM key for encrypted local blobs. */
+  readonly blobKey?: Uint8Array | undefined;
+  /** Optional blob namespace (defaults to `scopeKey`). */
+  readonly blobNamespace?: string | undefined;
+  readonly dbName: string;
+  readonly key: string;
+  readonly persistence: "memory" | "opfs-sahpool";
+  readonly runtimePeerSeed?: string | undefined;
+  readonly scopeKey: string;
+}
+/** @public */
+export type CreateEngineClientFn = (
+  options: CreateEngineClientOptions,
+) => Promise<EngineClient>;
 /** @public */
 export type CreateLocalKeyringFn = () => LocalKeyring;
 export type CreatePurchasesFn = () => PurchasesCapability;
@@ -136,6 +153,12 @@ export interface AppHostConfigOptions {
    */
   readonly createBackingBlobStore?: BlobStoreFactory | undefined;
   readonly createBlobStore?: BlobStoreFactory | undefined;
+  /**
+   * Opens the host's reactive Rust {@link EngineClient} backed by either the
+   * browser `/engine-worker.js` Dedicated Worker (`app-web`) or the native
+   * `libtearleads_native` C-ABI host (`app-electrobun`, `app-capacitor`).
+   */
+  readonly createEngineClient?: CreateEngineClientFn | undefined;
   readonly createLocalKeyring?: CreateLocalKeyringFn | undefined;
   /**
    * In-app purchases capability (RevenueCat) for org sync billing. Platform

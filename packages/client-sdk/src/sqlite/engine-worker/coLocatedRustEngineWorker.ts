@@ -468,7 +468,7 @@ class CoLocatedRustEngineWorkerHostImpl
         }
         const openState = this.workerState;
         try {
-          fn(openState.engine);
+          await fn(openState.engine);
         } catch (error: unknown) {
           if (error instanceof EngineWasmTrappedError) {
             await this.handleEngineTrap(error, openState);

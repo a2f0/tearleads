@@ -1,0 +1,169 @@
+package com.tearleads.app
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.Base64
+
+private class StubEngineBackend : TearleadsEngineBackend {
+    var nextHandle = 1L
+    val openedMemoryHandles = mutableListOf<Long>()
+    val openedPersistent = mutableListOf<Triple<Long, String, String>>()
+    val closedHandles = mutableListOf<Long>()
+    val calledRequests = mutableListOf<Pair<Long, String>>()
+    var failInstallBlobKey = false
+    var failNextPersistentOpen = false
+
+    override fun openMemory(): Long {
+        val handle = nextHandle++
+        openedMemoryHandles.add(handle)
+        return handle
+    }
+
+    override fun openPersistent(
+        databaseFile: String,
+        key: ByteArray,
+        blobDirectory: String,
+    ): Long {
+        if (failNextPersistentOpen) {
+            failNextPersistentOpen = false
+            throw TearleadsEngineStorageException(false, "Simulated engine open failure")
+        }
+        assertTrue("blobDirectory must exist before openPersistent", File(blobDirectory).isDirectory)
+        val handle = nextHandle++
+        openedPersistent.add(Triple(handle, databaseFile, blobDirectory))
+        File(databaseFile).writeText("encrypted-engine-db")
+        File(blobDirectory, "blob-marker").writeText("ciphertext")
+        return handle
+    }
+
+    override fun call(handle: Long, requestJson: ByteArray): ByteArray {
+        val raw = String(requestJson, Charsets.UTF_8)
+        calledRequests.add(handle to raw)
+        val obj = JSONObject(raw)
+        if (obj.optString("method") == "installBlobKey" && failInstallBlobKey) {
+            return "{\"ok\":false,\"message\":\"blob key rejected\"}".toByteArray(Charsets.UTF_8)
+        }
+        return "{\"ok\":true,\"result\":{\"version\":\"test\"}}".toByteArray(Charsets.UTF_8)
+    }
+
+    override fun close(handle: Long) {
+        closedHandles.add(handle)
+    }
+}
+
+class TearleadsNativeEngineManagerTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun managesPersistentOpenInstallBlobKeyCallReloadDeleteAndWipe() {
+        val engineDir = File(tempFolder.root, "engine")
+        val backend = StubEngineBackend()
+        var siblingWiped = false
+        val manager = TearleadsNativeEngineManager(
+            engineDir = engineDir,
+            backend = backend,
+            onWipeSiblingStorage = { siblingWiped = true },
+        )
+        val dbKey = Base64.getEncoder().encodeToString(ByteArray(32) { 0xAB.toByte() })
+        val blobKey = Base64.getEncoder().encodeToString(ByteArray(32) { 0xCD.toByte() })
+
+        val ping = JSONObject(manager.handleRequest("e1", "ping", null))
+        assertTrue(ping.getBoolean("ok"))
+        assertEquals("pong", ping.getString("message"))
+
+        val openParams = JSONObject()
+            .put("dbName", "vault-android")
+            .put("cipher", "chacha20")
+            .put("key", dbKey)
+            .put("persistence", "opfs-sahpool")
+            .put("blobKeyBase64", blobKey)
+            .put("blobNamespace", "scope-android")
+            .toString()
+        val openRes = JSONObject(manager.handleRequest("e1", "open", openParams))
+        assertTrue(openRes.getBoolean("ok"))
+        assertEquals(1, backend.openedPersistent.size)
+        val dbFile = File(backend.openedPersistent[0].second)
+        val blobDir = File(backend.openedPersistent[0].third)
+        assertTrue(dbFile.exists())
+        assertTrue(blobDir.isDirectory)
+        assertTrue(backend.calledRequests.any { it.second.contains("installBlobKey") })
+
+        val callRes = JSONObject(
+            manager.handleRequest(
+                "e1",
+                "call",
+                JSONObject().put("requestJson", "{\"method\":\"version\",\"params\":{}}").toString(),
+            ),
+        )
+        assertTrue(callRes.getBoolean("ok"))
+        assertTrue(callRes.getString("responseJson").contains("\"version\":\"test\""))
+
+        // Reload on a new connection ID evicts stale handle for the same DB file.
+        assertTrue(JSONObject(manager.handleRequest("e2", "open", openParams)).getBoolean("ok"))
+        assertEquals(listOf(1L), backend.closedHandles)
+
+        // Close followed by delete removes both DB file and blob directory.
+        assertTrue(JSONObject(manager.handleRequest("e2", "close", null)).getBoolean("ok"))
+        assertEquals(listOf(1L, 2L), backend.closedHandles)
+        assertTrue(JSONObject(manager.handleRequest("e2", "delete", null)).getBoolean("ok"))
+        assertFalse(dbFile.exists())
+        assertFalse(blobDir.exists())
+
+        // wipeStorage refuses while persistent engine is open, succeeds after close.
+        assertTrue(JSONObject(manager.handleRequest("e3", "open", openParams)).getBoolean("ok"))
+        val deniedWipe = JSONObject(manager.handleRequest("e3", "wipeStorage", null))
+        assertFalse(deniedWipe.getBoolean("ok"))
+        assertFalse(siblingWiped)
+
+        manager.handleRequest("e3", "close", null)
+        val okWipe = JSONObject(manager.handleRequest("e3", "wipeStorage", null))
+        assertTrue(okWipe.getBoolean("ok"))
+        assertTrue(siblingWiped)
+        assertFalse(engineDir.exists())
+    }
+
+    @Test
+    fun closesHandleWhenInstallBlobKeyFailsAndEnforcesMemoryCap() {
+        val engineDir = File(tempFolder.root, "engine-fail")
+        val backend = StubEngineBackend()
+        val manager = TearleadsNativeEngineManager(engineDir = engineDir, backend = backend)
+
+        backend.failInstallBlobKey = true
+        val failedMem = JSONObject(
+            manager.handleRequest(
+                "m-fail",
+                "open",
+                "{\"dbName\":\"m\",\"cipher\":\"chacha20\",\"key\":\"\",\"persistence\":\"memory\"}",
+            ),
+        )
+        assertFalse(failedMem.getBoolean("ok"))
+        assertEquals(listOf(1L), backend.closedHandles)
+
+        backend.failInstallBlobKey = false
+        for (i in 1..16) {
+            val res = JSONObject(
+                manager.handleRequest(
+                    "mem-$i",
+                    "open",
+                    "{\"dbName\":\"m$i\",\"cipher\":\"chacha20\",\"key\":\"\",\"persistence\":\"memory\"}",
+                ),
+            )
+            assertTrue(res.getBoolean("ok"))
+        }
+        val overflow = JSONObject(
+            manager.handleRequest(
+                "mem-17",
+                "open",
+                "{\"dbName\":\"m17\",\"cipher\":\"chacha20\",\"key\":\"\",\"persistence\":\"memory\"}",
+            ),
+        )
+        assertFalse(overflow.getBoolean("ok"))
+    }
+}

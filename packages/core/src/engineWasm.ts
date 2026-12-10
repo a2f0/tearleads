@@ -30,6 +30,12 @@ import { createEngineWasmSyncMethods } from "./engineWasmSyncDecoders";
 import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
 
 export type {
+  AsyncEngineCallJson,
+  AsyncEngineHost,
+  AsyncEngineSliceMethods,
+} from "./engineAsyncMethods";
+export { createAsyncEngineHost } from "./engineAsyncMethods";
+export type {
   EngineContactSummary,
   EngineContainerTombstoneResult,
   EngineDeleteDocumentResult,
@@ -57,6 +63,7 @@ export {
   createEngineSliceMapTable,
   diffEngineSliceRevisions,
   dirtyEngineSlicesForMethod,
+  dispatchAsyncEngineSliceSnapshot,
   dispatchEngineSliceSnapshot,
   expandEngineSliceInvalidationKeys,
   indexEngineSliceRevisions,
@@ -97,6 +104,7 @@ export type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
 } from "./engineWasmCodec";
+export { unwrapEnvelope as unwrapEngineResponseEnvelope } from "./engineWasmDecoders";
 export type {
   EngineWasmHostEvent,
   EngineWasmHostState,
@@ -105,6 +113,7 @@ export type {
 export {
   EngineWasmTrappedError,
   INITIAL_ENGINE_WASM_HOST_STATE,
+  MAX_ENGINE_WASM_REQUEST_JSON_BYTES,
   transitionEngineWasmHostState,
 } from "./engineWasmState";
 export type {

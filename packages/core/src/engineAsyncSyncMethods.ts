@@ -1,0 +1,114 @@
+import { encodeBase64 } from "./engineWasmCodec";
+import { assertBoundedSyncHttpBody } from "./engineWasmState";
+import { decodeSyncStatus } from "./engineWasmSyncDecoders";
+import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
+
+export type AsyncSyncCallJson = (
+  method: string,
+  params: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+
+export type AsyncEngineSyncMethods = {
+  readonly [K in keyof EngineWasmSyncMethods]: EngineWasmSyncMethods[K] extends (
+    ...args: infer A
+  ) => infer R
+    ? (...args: A) => Promise<R>
+    : EngineWasmSyncMethods[K];
+};
+
+export function createAsyncSyncMethods(
+  callJson: AsyncSyncCallJson,
+): AsyncEngineSyncMethods {
+  return {
+    async syncDeliverHttpError(requestId, message) {
+      return decodeSyncStatus(
+        await callJson("syncDeliverHttpError", { message, requestId }),
+      );
+    },
+    async syncDeliverHttpResponse(requestId, response) {
+      assertBoundedSyncHttpBody(response.body);
+      return decodeSyncStatus(
+        await callJson("syncDeliverHttpResponse", {
+          bodyBase64: encodeBase64(response.body),
+          headers: response.headers,
+          requestId,
+          status: response.status,
+        }),
+      );
+    },
+    async syncFetchPurgeProof(documentId, checkpointManifestHash) {
+      return decodeSyncStatus(
+        await callJson("syncFetchPurgeProof", {
+          documentId,
+          ...(checkpointManifestHash !== undefined
+            ? { checkpointManifestHash }
+            : {}),
+        }),
+      );
+    },
+    async syncInit(config) {
+      return decodeSyncStatus(await callJson("syncInit", { ...config }));
+    },
+    async syncListDocumentAttachments(documentId) {
+      return decodeSyncStatus(
+        await callJson("syncListDocumentAttachments", { documentId }),
+      );
+    },
+    async syncLogout() {
+      return decodeSyncStatus(await callJson("syncLogout", {}));
+    },
+    async syncOnTimer(timerId) {
+      return decodeSyncStatus(await callJson("syncOnTimer", { timerId }));
+    },
+    async syncOnWsClose(code) {
+      return decodeSyncStatus(
+        await callJson("syncOnWsClose", code !== undefined ? { code } : {}),
+      );
+    },
+    async syncOnWsFrame(text) {
+      return decodeSyncStatus(await callJson("syncOnWsFrame", { text }));
+    },
+    async syncOnWsOpen() {
+      return decodeSyncStatus(await callJson("syncOnWsOpen", {}));
+    },
+    async syncPullDocumentPage(frontier) {
+      return decodeSyncStatus(
+        await callJson("syncPullDocumentPage", { ...frontier }),
+      );
+    },
+    async syncQueryContainerProjections(containerIds, includeMetadataDocument) {
+      return decodeSyncStatus(
+        await callJson("syncQueryContainerProjections", {
+          containerIds: [...containerIds],
+          ...(includeMetadataDocument !== undefined
+            ? { includeMetadataDocument }
+            : {}),
+        }),
+      );
+    },
+    async syncRequestAttachmentSync(localId, documentId) {
+      return decodeSyncStatus(
+        await callJson("syncRequestAttachmentSync", { documentId, localId }),
+      );
+    },
+    async syncRequestCrawl(options) {
+      return decodeSyncStatus(
+        await callJson("syncRequestCrawl", options ? { ...options } : {}),
+      );
+    },
+    async syncRequestDocumentSync(localId, documentId) {
+      return decodeSyncStatus(
+        await callJson("syncRequestDocumentSync", { documentId, localId }),
+      );
+    },
+    async syncSetSession(session) {
+      return decodeSyncStatus(await callJson("syncSetSession", { ...session }));
+    },
+    async syncStatus() {
+      return decodeSyncStatus(await callJson("syncStatus", {}));
+    },
+    async syncStep() {
+      return decodeSyncStatus(await callJson("syncStep", {}));
+    },
+  };
+}

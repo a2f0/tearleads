@@ -47,13 +47,25 @@ export interface CoLocatedSyncNetworkOptions {
   readonly onSyncError?: (error: Error) => void;
 }
 
-export type CoLocatedRustSyncEngine = EngineWasmSyncMethods & {
-  readonly listSliceRevisions?: EngineSliceMethods["listSliceRevisions"];
+type MaybePromise<T> = T | Promise<T>;
+
+export type CoLocatedRustSyncEngine = {
+  readonly [K in keyof EngineWasmSyncMethods]: EngineWasmSyncMethods[K] extends (
+    ...args: infer A
+  ) => infer R
+    ? (...args: A) => MaybePromise<R>
+    : EngineWasmSyncMethods[K];
+} & {
+  readonly listSliceRevisions?: () => MaybePromise<
+    ReturnType<EngineSliceMethods["listSliceRevisions"]>
+  >;
 };
 
 export interface CoLocatedRustSyncRunnerHost {
   runSerializedSyncCallback(
-    fn: (engine: CoLocatedRustSyncEngine) => EngineWasmSyncStatus | null,
+    fn: (
+      engine: CoLocatedRustSyncEngine,
+    ) => MaybePromise<EngineWasmSyncStatus | null>,
   ): Promise<void>;
 }
 
@@ -400,19 +412,19 @@ export class CoLocatedRustSyncEffectRunner {
 
   private async deliverCallback(
     gen: number,
-    fn: (engine: CoLocatedRustSyncEngine) => EngineWasmSyncStatus,
+    fn: (engine: CoLocatedRustSyncEngine) => MaybePromise<EngineWasmSyncStatus>,
   ): Promise<void> {
-    await this.host.runSerializedSyncCallback((engine) => {
+    await this.host.runSerializedSyncCallback(async (engine) => {
       if (this.generation !== gen) {
         return null;
       }
       const before = engine.listSliceRevisions
-        ? indexEngineSliceRevisions(engine.listSliceRevisions())
+        ? indexEngineSliceRevisions(await engine.listSliceRevisions())
         : null;
-      const nextStatus = fn(engine);
+      const nextStatus = await fn(engine);
       const dirtyFromRevs =
         before !== null && engine.listSliceRevisions
-          ? diffEngineSliceRevisions(before, engine.listSliceRevisions())
+          ? diffEngineSliceRevisions(before, await engine.listSliceRevisions())
           : [];
       this.applyStatus(nextStatus, dirtyFromRevs);
       return nextStatus;

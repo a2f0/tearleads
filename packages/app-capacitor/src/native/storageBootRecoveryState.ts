@@ -49,7 +49,11 @@ export function transitionStorageBootRecoveryState(
 }
 
 export type CapacitorBootStorageResult =
-  | { readonly ok: true; readonly useNativeStorage: boolean }
+  | {
+      readonly ok: true;
+      readonly useNativeEngine: boolean;
+      readonly useNativeStorage: boolean;
+    }
   | { readonly error: unknown; readonly ok: false };
 
 export async function resolveCapacitorBootStorage(deps: {
@@ -60,14 +64,14 @@ export async function resolveCapacitorBootStorage(deps: {
   readonly readCapabilities?: () => Promise<TearleadsEngineCapabilities>;
 }): Promise<CapacitorBootStorageResult> {
   if (!deps.isNativePlatform) {
-    return { ok: true, useNativeStorage: false };
+    return { ok: true, useNativeEngine: false, useNativeStorage: false };
   }
   try {
     const pinned = deps.pinStore.getItem(CAPACITOR_STORAGE_BACKEND_KEY);
     // Existing WebView installs skip the native plugin and IndexedDB probes
     // completely so a native bridge error can never block them at boot.
     if (pinned === "webview") {
-      return { ok: true, useNativeStorage: false };
+      return { ok: true, useNativeEngine: false, useNativeStorage: false };
     }
     if (pinned !== null && pinned !== "native") {
       throw new Error(
@@ -90,7 +94,14 @@ export async function resolveCapacitorBootStorage(deps: {
       deps.pinStore,
       hasExistingWebViewData,
     );
-    return { ok: true, useNativeStorage: backend === "native" };
+    const useNativeStorage = backend === "native";
+    return {
+      ok: true,
+      useNativeEngine:
+        useNativeStorage &&
+        (capabilities.nativeEngine ?? capabilities.nativeSqlite),
+      useNativeStorage,
+    };
   } catch (error) {
     deps.diagnostics?.captureError(error, {
       area: "root",

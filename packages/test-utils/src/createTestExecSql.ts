@@ -1,7 +1,5 @@
-import {
-  execDatabaseStatement,
-  initDatabase,
-} from "@tearleads/sqlite-worker/load-sqlite3";
+import { openNativeMemoryDatabase } from "@tearleads/core/native";
+import { initDatabase } from "@tearleads/sqlite-worker/load-sqlite3";
 
 let expectedSqliteWarningSuppressionDepth = 0;
 let originalConsoleWarn: typeof console.warn | null = null;
@@ -111,22 +109,16 @@ export async function initTestSqliteDatabase(
   return withExpectedSqliteWarningsSuppressed(() => initDatabase(options));
 }
 
-export async function createTestExecSql(key: string): Promise<{
+export async function createTestExecSql(_key: string): Promise<{
   close: () => void;
   execSql: TestExecSql;
 }> {
-  const db = await initTestSqliteDatabase({
-    dbName: `/${crypto.randomUUID()}.db`,
-    cipher: "chacha20",
-    key,
-  });
+  const db = openNativeMemoryDatabase();
 
   return {
     close: () => db.close(),
     execSql: createTestExecSqlAdapter({
-      exec: async (options) => ({
-        rows: execDatabaseStatement(db, options),
-      }),
+      exec: async (options) => db.exec(options),
     }),
   };
 }

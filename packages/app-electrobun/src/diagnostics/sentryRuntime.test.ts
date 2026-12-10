@@ -20,7 +20,12 @@ const configured = {
 // client is the only thing that opens a transport or registers window
 // listeners, so counting its construction proves whether a build is inert.
 const mocks: Record<string, string> = {
+  "@tearleads/client-sdk": `export function createEngineClient() { return {}; }
+    export function createRemoteEngineTransport() { return {}; }
+    export function createWorkerEngineTransport() { return {}; }
+    export async function deriveRemoteEngineBlobKey() { return new Uint8Array(32); }`,
   "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";
+    export function createBrowserRustEngineCoordinator() { return {}; }
     export function createSQLiteRuntime() { return {}; }`,
   "@tearleads/diagnostics/browser": `export function createBrowserDiagnostics(config, consent) {
     const state = globalThis.fixture; state.created++;
@@ -133,7 +138,7 @@ console.log(JSON.stringify({ renderer, gate }));
             build.onResolve(
               {
                 filter:
-                  /^(?:app\/(?:client|host\/(?:AppHostConfig|telemetryConsent))|react-dom\/client|@tearleads\/(?:client-sdk\/sqlite|diagnostics\/browser))$/u,
+                  /^(?:app\/(?:client|host\/(?:AppHostConfig|telemetryConsent))|react-dom\/client|@tearleads\/(?:client-sdk(?:\/sqlite)?|diagnostics\/browser))$/u,
               },
               (args) => ({ path: args.path, namespace: "electrobun-fixture" }),
             );

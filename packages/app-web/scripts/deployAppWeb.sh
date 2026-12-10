@@ -110,11 +110,15 @@ stage_assets() {
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
+/engine-worker.js
+  Cache-Control: no-cache
 /worker.js
   Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
 /sqlite3.wasm
+  Cache-Control: no-cache
+/tearleads_engine_wasm.wasm
   Cache-Control: no-cache
 /pdfjs/*
   Cache-Control: no-cache

@@ -17,6 +17,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "blobWriteCommit", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "blobWriteAbort", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "blobDelete", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "engineRpc", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sqliteRpc", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "storageWipe", returnType: CAPPluginReturnPromise)
     ]
@@ -24,8 +25,10 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     private let queue = DispatchQueue(label: "com.tearleads.app.tearleads-engine", qos: .userInitiated)
     private let queueKey = DispatchSpecificKey<Void>()
     private let blobsDir: URL
+    private let engineDir: URL
     private let sqliteDir: URL
     private let blobStore: TearleadsNativeBlobStore
+    private let engineManager: TearleadsNativeEngineManager?
     private let sqliteManager: TearleadsNativeSqliteManager?
 
     override init() {
@@ -35,32 +38,68 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         ).first ?? FileManager.default.temporaryDirectory
         let rootDir = baseDir.appendingPathComponent("tearleads", isDirectory: true)
         let blobsDir = rootDir.appendingPathComponent("blobs", isDirectory: true)
+        let engineDir = rootDir.appendingPathComponent("engine", isDirectory: true)
         let sqliteDir = rootDir.appendingPathComponent("sqlite", isDirectory: true)
         let blobStore = TearleadsNativeBlobStore(blobsDir: blobsDir)
-        self.blobsDir = blobsDir
-        self.sqliteDir = sqliteDir
-        self.blobStore = blobStore
-        if let backend = TearleadsNativeDynamicSqliteBackend.resolve() {
-            self.sqliteManager = TearleadsNativeSqliteManager(
+        let engineManager: TearleadsNativeEngineManager?
+        let sqliteManager: TearleadsNativeSqliteManager?
+        var resolvedEngineManager: TearleadsNativeEngineManager?
+        if let sqliteBackend = TearleadsNativeDynamicSqliteBackend.resolve() {
+            sqliteManager = TearleadsNativeSqliteManager(
                 sqliteDir: sqliteDir,
-                backend: backend,
-                onWipeBlobs: { try blobStore.wipeAll() }
+                backend: sqliteBackend,
+                onWipeBlobs: {
+                    if let engine = resolvedEngineManager {
+                        try engine.wipeOwnStorage()
+                    } else if FileManager.default.fileExists(atPath: engineDir.path) {
+                        try FileManager.default.removeItem(at: engineDir)
+                    }
+                    try blobStore.wipeAll()
+                }
             )
         } else {
-            self.sqliteManager = nil
+            sqliteManager = nil
         }
+        if let engineBackend = TearleadsNativeDynamicEngineBackend.resolve() {
+            engineManager = TearleadsNativeEngineManager(
+                engineDir: engineDir,
+                backend: engineBackend,
+                onWipeSiblingStorage: {
+                    if let sqlite = sqliteManager {
+                        try sqlite.wipeAllStorage()
+                    } else {
+                        if FileManager.default.fileExists(atPath: sqliteDir.path) {
+                            try FileManager.default.removeItem(at: sqliteDir)
+                        }
+                        try blobStore.wipeAll()
+                    }
+                }
+            )
+            resolvedEngineManager = engineManager
+        } else {
+            engineManager = nil
+        }
+        self.blobsDir = blobsDir
+        self.engineDir = engineDir
+        self.sqliteDir = sqliteDir
+        self.blobStore = blobStore
+        self.engineManager = engineManager
+        self.sqliteManager = sqliteManager
         super.init()
         queue.setSpecific(key: queueKey, value: ())
     }
 
     deinit {
+        let engine = engineManager
         let manager = sqliteManager
         let store = blobStore
         if DispatchQueue.getSpecific(key: queueKey) != nil {
+            engine?.closeAll()
             manager?.closeAll()
             store.closeAll()
         } else {
             queue.async {
+                engine?.closeAll()
                 manager?.closeAll()
                 store.closeAll()
             }
@@ -84,11 +123,13 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func getCapabilities(_ call: CAPPluginCall) {
         runOnQueue(call) { plugin in
             let hasNativeData =
+                tearleadsDirectoryHasFiles(plugin.engineDir) ||
                 tearleadsDirectoryHasFiles(plugin.sqliteDir) ||
                 tearleadsDirectoryHasFiles(plugin.blobsDir)
             call.resolve([
                 "hasNativeData": hasNativeData,
                 "nativeBlobs": true,
+                "nativeEngine": plugin.engineManager != nil,
                 "nativeSqlite": plugin.sqliteManager != nil
             ])
         }
@@ -224,6 +265,30 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func engineRpc(_ call: CAPPluginCall) {
+        guard let connectionId = call.getString("connectionId"),
+              let method = call.getString("method") else {
+            call.reject("connectionId and method are required.", "INVALID_ARGUMENT")
+            return
+        }
+        let paramsJson = call.getString("paramsJson")
+        runOnQueue(call) { plugin in
+            guard let manager = plugin.engineManager else {
+                call.reject(
+                    "Native Rust engine library is not linked in this iOS build.",
+                    "NATIVE_ENGINE_UNAVAILABLE"
+                )
+                return
+            }
+            let responseJson = manager.handleRequest(
+                connectionId: connectionId,
+                method: method,
+                paramsJson: paramsJson
+            )
+            call.resolve(["responseJson": responseJson])
+        }
+    }
+
     @objc func sqliteRpc(_ call: CAPPluginCall) {
         guard let connectionId = call.getString("connectionId"),
               let method = call.getString("method") else {
@@ -250,6 +315,11 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func storageWipe(_ call: CAPPluginCall) {
         runOnQueue(call) { plugin in
+            if let engine = plugin.engineManager {
+                try engine.wipeOwnStorage()
+            } else if FileManager.default.fileExists(atPath: plugin.engineDir.path) {
+                try FileManager.default.removeItem(at: plugin.engineDir)
+            }
             if let manager = plugin.sqliteManager {
                 try manager.wipeAllStorage()
             } else {

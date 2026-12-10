@@ -14,6 +14,7 @@ import {
   createNativeBridgePreloadScript,
   type ElectrobunNativeBridgeConfig,
 } from "../nativeBridgeProtocol";
+import { NativeEngineManager } from "../nativeEngineManager";
 import { NativeSqliteManager } from "../nativeSqliteManager";
 
 export interface ElectrobunNativeHost {
@@ -71,6 +72,37 @@ function verifyNativeSqliteLoads(
   probe.close();
 }
 
+function createNativeStorageManagers(
+  nativeStorage: boolean,
+  paths: {
+    readonly blobsDir: string;
+    readonly engineDir: string;
+    readonly sqliteDir: string;
+  },
+): {
+  readonly blobManager: NativeBlobManager | null;
+  readonly engineManager: NativeEngineManager | null;
+  readonly sqliteManager: NativeSqliteManager | null;
+} {
+  if (!nativeStorage) {
+    return { blobManager: null, engineManager: null, sqliteManager: null };
+  }
+  const blobManager = new NativeBlobManager(paths.blobsDir);
+  let engineManager: NativeEngineManager | null = null;
+  const sqliteManager = new NativeSqliteManager({
+    onWipeBlobs: async () => {
+      await engineManager?.wipeOwnStorage();
+      await blobManager.wipeAll();
+    },
+    sqliteDir: paths.sqliteDir,
+  });
+  engineManager = new NativeEngineManager({
+    engineDir: paths.engineDir,
+    onWipeSiblingStorage: () => sqliteManager.wipeAllStorage(),
+  });
+  return { blobManager, engineManager, sqliteManager };
+}
+
 /**
  * Greenfield desktop storage host: boots Electrobun directly onto native Rust
  * `SQLite3MultipleCiphers` and atomic disk blobs under `Utils.paths.userData`
@@ -104,10 +136,13 @@ export function createElectrobunNativeHost(
 
   configureNativeLibraryPath(options.packageDir, deps);
 
+  const engineDir = join(options.userDataDir, "native-engine");
   const sqliteDir = join(options.userDataDir, "native-sqlite");
   const blobsDir = join(options.userDataDir, "native-blobs");
   const hasExistingNativeStore =
-    deps.existsSync(sqliteDir) || deps.existsSync(blobsDir);
+    deps.existsSync(engineDir) ||
+    deps.existsSync(sqliteDir) ||
+    deps.existsSync(blobsDir);
   const mustUseNativeStorage =
     options.requireNativeStorage || hasExistingNativeStore;
 
@@ -129,13 +164,12 @@ export function createElectrobunNativeHost(
   }
 
   const token = createNativeBridgeToken();
-  const blobManager = nativeStorage ? new NativeBlobManager(blobsDir) : null;
-  const sqliteManager = nativeStorage
-    ? new NativeSqliteManager({
-        onWipeBlobs: () => blobManager?.wipeAll() ?? Promise.resolve(),
-        sqliteDir,
-      })
-    : null;
+  const { blobManager, engineManager, sqliteManager } =
+    createNativeStorageManagers(nativeStorage, {
+      blobsDir,
+      engineDir,
+      sqliteDir,
+    });
 
   const bridgeConfig: ElectrobunNativeBridgeConfig = {
     nativeStorage,
@@ -152,16 +186,19 @@ export function createElectrobunNativeHost(
       token,
     },
     blobManager,
+    engineManager,
     sqliteManager,
   });
 
   return {
     bridgeConfig,
     async close() {
+      engineManager?.closeAll();
       sqliteManager?.closeAll();
       await blobManager?.closeAll();
     },
     closeSync() {
+      engineManager?.closeAll();
       sqliteManager?.closeAll();
     },
     handleRequest,

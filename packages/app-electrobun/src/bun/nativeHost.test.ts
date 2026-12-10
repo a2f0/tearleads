@@ -72,16 +72,18 @@ describe("createElectrobunNativeHost boot policy", () => {
   });
 
   test("fails closed when native store data already exists on disk even if fallback was requested", () => {
-    const existing = new Set([join(BASE_OPTIONS.userDataDir, "native-sqlite")]);
-    expect(() =>
-      createElectrobunNativeHost(
-        { ...BASE_OPTIONS, requireNativeStorage: false },
-        createDeps({
-          existingPaths: existing,
-          isNativeLibraryAvailable: () => false,
-        }),
-      ),
-    ).toThrow("not found");
+    for (const dirName of ["native-sqlite", "native-engine"]) {
+      const existing = new Set([join(BASE_OPTIONS.userDataDir, dirName)]);
+      expect(() =>
+        createElectrobunNativeHost(
+          { ...BASE_OPTIONS, requireNativeStorage: false },
+          createDeps({
+            existingPaths: existing,
+            isNativeLibraryAvailable: () => false,
+          }),
+        ),
+      ).toThrow("not found");
+    }
   });
 
   test("falls back cleanly when optional and library is absent or fails to load", async () => {

@@ -17,6 +17,12 @@ export type {
   EngineWasmSyncStatus,
 } from "./engineClientTypes";
 export {
+  type CreateRemoteEngineTransportOptions,
+  createRemoteEngineTransport,
+  deriveRemoteEngineBlobKey,
+  type RemoteEngineChannel,
+} from "./remoteEngineTransport";
+export {
   type CreateWorkerEngineTransportOptions,
   createWorkerEngineTransport,
 } from "./workerEngineTransport";
