@@ -414,6 +414,26 @@ export {
   writerByPeerId,
   writeStoredDocumentFields,
 } from "./data/documents";
+export {
+  type CreateDirectEngineTransportOptions,
+  type CreateWorkerEngineTransportOptions,
+  createDirectEngineTransport,
+  createEngineClient,
+  createWorkerEngineTransport,
+  type DirectEngineHost,
+  type EngineClient,
+  type EngineClientCommand,
+  type EngineClientCommandResult,
+  type EngineSliceId,
+  type EngineSliceParamsMap,
+  type EngineSliceRevisionEntry,
+  type EngineSliceSnapshot,
+  type EngineSliceStateMap,
+  type EngineSliceView,
+  type EngineTransport,
+  type EngineTransportPushHandlers,
+  type EngineWasmSyncStatus,
+} from "./engine";
 export type {
   ContainerContentsSnapshot,
   ContainerContentsStoreRuntime,

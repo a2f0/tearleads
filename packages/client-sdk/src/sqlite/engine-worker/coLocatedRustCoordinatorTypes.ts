@@ -4,6 +4,7 @@ import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProt
 import type {
   CoLocatedRustDedicatedWorker,
   CoLocatedRustEngineCommand,
+  CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustWorkerClient";
 import type { EngineWorkerLeaderState } from "./engineWorkerLeaderMachine";
 import type {
@@ -76,6 +77,7 @@ export interface CoLocatedRustEngineCoordinator {
   execute(
     command: CoLocatedRustEngineCommand,
   ): Promise<CoLocatedRustEngineResultPayload>;
+  subscribePushEvents(handlers: CoLocatedRustWorkerPushHandlers): () => void;
   deleteDatabase(): Promise<void>;
   close(): Promise<void>;
 }

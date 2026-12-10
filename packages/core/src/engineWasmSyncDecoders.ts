@@ -327,7 +327,9 @@ function decodeWorkflowResult(raw: unknown): EngineWasmSyncWorkflowResult {
   }
 }
 
-function decodeSyncStatus(obj: Record<string, unknown>): EngineWasmSyncStatus {
+export function decodeSyncStatus(
+  obj: Record<string, unknown>,
+): EngineWasmSyncStatus {
   const rawWorkflow = prop(obj, "lastWorkflowResult");
   return {
     authenticated: reqBoolean(obj, "authenticated", "syncStatus"),

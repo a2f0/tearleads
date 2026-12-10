@@ -1,0 +1,211 @@
+import {
+  dispatchEngineSliceSnapshot,
+  type EngineDomainMethods,
+  type EngineSliceMethods,
+} from "@tearleads/core/engine-wasm";
+import type {
+  CoLocatedRustEngineExtraCommand,
+  CoLocatedRustEngineExtraResultPayload,
+} from "./coLocatedRustEngineExtraProtocol";
+
+type ExtraDispatchResult =
+  | CoLocatedRustEngineExtraResultPayload
+  | {
+      readonly kind: "containers";
+      readonly containers: ReturnType<EngineDomainMethods["listContainers"]>;
+    };
+
+type ContainerDocExtraRequest = Extract<
+  CoLocatedRustEngineExtraCommand,
+  {
+    readonly method:
+      | "getContainer"
+      | "listChildContainers"
+      | "deleteContainers"
+      | "searchContainers"
+      | "recordContainerTombstone"
+      | "deleteDocument"
+      | "setDocumentContainerLinks"
+      | "listDocumentContainerLinks"
+      | "listDocumentHistory"
+      | "listContacts";
+  }
+>;
+
+type OrgSliceExtraRequest = Exclude<
+  CoLocatedRustEngineExtraCommand,
+  ContainerDocExtraRequest
+>;
+
+function dispatchContainerDocExtra(
+  engine: EngineDomainMethods,
+  request: ContainerDocExtraRequest,
+): ExtraDispatchResult {
+  switch (request.method) {
+    case "getContainer":
+      return {
+        container: engine.getContainer(request.containerId),
+        kind: "container",
+      };
+    case "listChildContainers":
+      return {
+        containers: engine.listChildContainers(request.parentId),
+        kind: "containers",
+      };
+    case "deleteContainers":
+      return {
+        deletedCount: engine.deleteContainers(
+          request.ids,
+          request.force !== undefined ? { force: request.force } : undefined,
+        ).deletedCount,
+        kind: "containersDeleted",
+      };
+    case "searchContainers":
+      return {
+        containerIds: engine.searchContainers(request.query, request.limit),
+        kind: "containerSearchResults",
+      };
+    case "recordContainerTombstone":
+      return {
+        kind: "containerTombstone",
+        tombstone: engine.recordContainerTombstone(
+          request.containerId,
+          request.reason,
+          request.updatedAt,
+        ),
+      };
+    case "deleteDocument":
+      return {
+        kind: "documentDeleted",
+        result: engine.deleteDocument(request.localId, {
+          ...(request.force !== undefined ? { force: request.force } : {}),
+          ...(request.purgeBlobs !== undefined
+            ? { purgeBlobs: request.purgeBlobs }
+            : {}),
+        }),
+      };
+    case "setDocumentContainerLinks":
+      return {
+        containerIds: engine.setDocumentContainerLinks(
+          request.localId,
+          request.containerIds,
+        ),
+        kind: "documentContainerLinks",
+      };
+    case "listDocumentContainerLinks":
+      return {
+        containerIds: engine.listDocumentContainerLinks(request.localId),
+        kind: "documentContainerLinks",
+      };
+    case "listDocumentHistory":
+      return {
+        kind: "documentHistory",
+        updates: engine.listDocumentHistory(request.localId, {
+          ...(request.includePayloads !== undefined
+            ? { includePayloads: request.includePayloads }
+            : {}),
+          ...(request.limit !== undefined ? { limit: request.limit } : {}),
+        }),
+      };
+    case "listContacts":
+      return {
+        contacts: engine.listContacts(request.containerId, request.limit),
+        kind: "contacts",
+      };
+  }
+}
+
+function dispatchOrgSliceExtra(
+  engine: EngineDomainMethods & EngineSliceMethods,
+  request: OrgSliceExtraRequest,
+): ExtraDispatchResult {
+  switch (request.method) {
+    case "getOrgReadModel":
+      return {
+        kind: "orgReadModel",
+        readModel: engine.getOrgReadModel(
+          request.organizationId,
+          request.requesterUserId,
+        ),
+      };
+    case "listOrgSyncPauses":
+      return { kind: "orgSyncPauses", pauses: engine.listOrgSyncPauses() };
+    case "setOrgSyncPause": {
+      const updated = engine.setOrgSyncPause(
+        request.organizationId,
+        request.paused,
+        request.resumeNonce,
+      );
+      return {
+        kind: "orgSyncPauseUpdated",
+        organizationId: updated.organizationId,
+        paused: updated.paused,
+        pausedCount: updated.pausedCount,
+      };
+    }
+    case "listLocalIntents":
+      return {
+        intents: engine.listLocalIntents({
+          ...(request.lane !== undefined ? { lane: request.lane } : {}),
+          ...(request.limit !== undefined ? { limit: request.limit } : {}),
+          ...(request.status !== undefined ? { status: request.status } : {}),
+        }),
+        kind: "localIntents",
+      };
+    case "listLocalSyncNotices":
+      return {
+        kind: "localSyncNotices",
+        notices: engine.listLocalSyncNotices(),
+      };
+    case "listSecurityIncidents":
+      return {
+        incidents: engine.listSecurityIncidents(request.limit),
+        kind: "securityIncidents",
+      };
+    case "getDeviceEnrollment":
+      return {
+        enrollment: engine.getDeviceEnrollment(
+          request.identityTrustDomain,
+          request.userId,
+        ),
+        kind: "deviceEnrollment",
+      };
+    case "listSliceRevisions":
+      return {
+        kind: "sliceRevisions",
+        revisions: engine.listSliceRevisions(),
+      };
+    case "getSliceSnapshot":
+      return {
+        kind: "sliceSnapshot",
+        snapshot: dispatchEngineSliceSnapshot(engine, request),
+      };
+    default: {
+      const exhaustive: never = request;
+      throw new Error(
+        `Unsupported Rust engine command: ${String(Reflect.get(exhaustive, "method"))}`,
+      );
+    }
+  }
+}
+
+export function dispatchExtraEngineCommand(
+  engine: EngineDomainMethods & EngineSliceMethods,
+  request: CoLocatedRustEngineExtraCommand,
+): ExtraDispatchResult {
+  switch (request.method) {
+    case "getContainer":
+    case "listChildContainers":
+    case "deleteContainers":
+    case "searchContainers":
+    case "recordContainerTombstone":
+    case "deleteDocument":
+    case "setDocumentContainerLinks":
+    case "listDocumentContainerLinks":
+    case "listDocumentHistory":
+    case "listContacts":
+      return dispatchContainerDocExtra(engine, request);
+    default:
+      return dispatchOrgSliceExtra(engine, request);
+  }
+}

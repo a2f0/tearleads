@@ -16,6 +16,7 @@ mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_documents;
 mod commands_org;
+mod commands_slices;
 mod commands_sync;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
@@ -42,6 +43,8 @@ mod tests_container_cleanup;
 mod tests_delete_cleanup;
 #[cfg(test)]
 mod tests_security;
+#[cfg(test)]
+mod tests_slices;
 #[cfg(test)]
 mod tests_sync;
 #[cfg(test)]

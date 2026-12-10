@@ -30,6 +30,9 @@ use crate::commands_org::{
     cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
     cmd_set_org_sync_pause,
 };
+use crate::commands_slices::{
+    cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command,
+};
 use crate::commands_sync::{
     cmd_clear_session, cmd_install_blob_key, cmd_sync_fetch_purge_proof, cmd_sync_http_error,
     cmd_sync_http_response, cmd_sync_init, cmd_sync_list_document_attachments, cmd_sync_logout,
@@ -45,6 +48,19 @@ use crate::session_state::WasmEngineState;
 pub fn dispatch_engine_command<H: EngineHostCallbacks>(host: &H, req_bytes: &[u8]) -> Vec<u8> {
     let mut state = WasmEngineState::new();
     dispatch_engine_command_with_state(host, &mut state, req_bytes)
+}
+
+fn is_sync_delta_method(method: &str) -> bool {
+    matches!(
+        method,
+        "syncStep"
+            | "syncDeliverHttpResponse"
+            | "syncDeliverHttpError"
+            | "syncOnWsOpen"
+            | "syncOnWsFrame"
+            | "syncOnWsClose"
+            | "syncOnTimer"
+    )
 }
 
 /// Dispatches one JSON command envelope `{ "method": "...", "params": { ... } }`
@@ -64,6 +80,10 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         return err_json("invalid_request", "engine command missing 'method' string");
     };
     let params = root.get("params").unwrap_or(&Value::Null);
+    let track_sync_delta = is_sync_delta_method(method);
+    let prev_sync_fp = track_sync_delta
+        .then(|| state.sync_status_fingerprint())
+        .flatten();
 
     let outcome = match method {
         "version" => Ok(json!({
@@ -99,6 +119,8 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "listLocalSyncNotices" => cmd_list_local_sync_notices(host),
         "listSecurityIncidents" => cmd_list_security_incidents(host, params),
         "getDeviceEnrollment" => cmd_get_device_enrollment(host, params),
+        "listSliceRevisions" => Ok(cmd_list_slice_revisions(state)),
+        "getSliceSnapshot" => cmd_get_slice_snapshot(host, state, params),
         "writeBlob" => cmd_write_blob(host, state, params),
         "readBlob" => cmd_read_blob(host, state, params),
         "deleteBlob" => cmd_delete_blob(host, state, params),
@@ -132,8 +154,15 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
     };
 
     match outcome {
-        Ok(result) => serde_json::to_vec(&json!({ "ok": true, "result": result }))
-            .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response")),
+        Ok(result) => {
+            let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
+            let dirty = dirty_slices_for_command(method, params, &result, sync_changed);
+            if !dirty.is_empty() {
+                state.bump_slices(&dirty);
+            }
+            serde_json::to_vec(&json!({ "ok": true, "result": result }))
+                .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
+        }
         Err((code, message)) => err_json(code, &message),
     }
 }

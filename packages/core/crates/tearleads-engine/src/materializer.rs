@@ -10,7 +10,7 @@ use tearleads_client::repos::calendar::{
 };
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, delete_contact_projection, delete_document_projection,
-    upsert_contact_projection, upsert_document_projection,
+    has_secondary_document_projections, upsert_contact_projection, upsert_document_projection,
 };
 use tearleads_client::repos::search::{
     DocumentSearchEntry, delete_document_search_entry, upsert_document_search_entry,
@@ -48,6 +48,15 @@ pub struct DocumentMaterializationInput<'a> {
     pub updated_at: &'a str,
 }
 
+/// Secondary projection tables touched by a document materialization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ProjectionSliceChanges {
+    /// Whether calendar projection rows were added, updated, or removed.
+    pub calendar: bool,
+    /// Whether a `contact_projection` row was added, updated, or removed.
+    pub contact: bool,
+}
+
 /// Summary returned after atomically materializing all SQLite projections for a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentMaterializationSummary {
@@ -65,6 +74,8 @@ pub struct DocumentMaterializationSummary {
     pub calendar_item_count: usize,
     /// Whether `contact_projection` was populated for this document.
     pub contact_projected: bool,
+    /// Secondary projection slices whose rows were added, updated, or removed.
+    pub slice_changes: ProjectionSliceChanges,
 }
 
 fn sync_calendar_projection<S: StoragePort + ?Sized>(
@@ -187,12 +198,19 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
             false
         };
 
+        let (had_contact, had_calendar) = has_secondary_document_projections(tx, input.local_id)?;
+
         let calendar_item_count = sync_calendar_projection(
             tx,
             input.local_id,
             &snapshot_end_version,
             calendar_projection.as_ref(),
         )?;
+        let calendar_changed = calendar_item_count > 0
+            || calendar_projection
+                .as_ref()
+                .is_some_and(|c| c.source.is_some())
+            || had_calendar;
 
         let contact_projected = if state.document_kind == "contact" {
             let contact_row = extract_contact_projection(
@@ -208,6 +226,7 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
             delete_contact_projection(tx, input.local_id)?;
             false
         };
+        let contact_changed = contact_projected || had_contact;
 
         Ok(DocumentMaterializationSummary {
             document_kind: state.document_kind,
@@ -217,6 +236,10 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
             search_indexed,
             calendar_item_count,
             contact_projected,
+            slice_changes: ProjectionSliceChanges {
+                calendar: calendar_changed,
+                contact: contact_changed,
+            },
         })
     })
 }

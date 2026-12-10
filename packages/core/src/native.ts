@@ -1,3 +1,11 @@
+export type {
+  EngineSliceId,
+  EngineSliceParamsMap,
+  EngineSliceRevisionEntry,
+  EngineSliceSnapshot,
+  EngineSliceStateMap,
+} from "./engineSliceTypes";
+export { ENGINE_SLICE_IDS, isEngineSliceId } from "./engineSliceTypes";
 export {
   createNativeCoreTransport,
   installNativeCoreTransport,

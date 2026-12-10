@@ -1,8 +1,11 @@
 import type {
+  EngineDomainMethods,
+  EngineSliceMethods,
   EngineWasmBlobStore,
-  EngineWasmHost,
   EngineWasmSqliteDatabase,
+  EngineWasmSyncMethods,
 } from "@tearleads/core/engine-wasm";
+import { dispatchExtraEngineCommand } from "./coLocatedRustEngineExtraDispatch";
 import type {
   ClearableEngineBlobStore,
   ClosableEngineBlobStore,
@@ -132,24 +135,27 @@ export function adaptCoLocatedSqliteDatabase(
   };
 }
 
-export type CoLocatedRustEngineCommandRequest = Exclude<
-  CoLocatedRustEngineRequest,
-  { readonly method: "open" | "close" | "delete" }
+type OmitCommandId<T> = T extends { readonly id: number }
+  ? Omit<T, "id">
+  : never;
+
+export type CoLocatedRustEngineCommandRequest = OmitCommandId<
+  Exclude<
+    CoLocatedRustEngineRequest,
+    { readonly method: "open" | "close" | "delete" }
+  >
 >;
 
 export function describeWorkerError(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message;
-  }
-  return String(error);
+  return error instanceof Error && error.message.length > 0
+    ? error.message
+    : String(error);
 }
 
 function collectWorkerTransferables(
   response: CoLocatedRustEngineResponse,
 ): Transferable[] {
-  if (!response.ok) {
-    return [];
-  }
+  if (!response.ok) return [];
   const bytes =
     response.payload.kind === "backupExported"
       ? response.payload.result.bytes
@@ -176,11 +182,8 @@ export function postWorkerResponseSafely(
 ): void {
   try {
     const transfer = collectWorkerTransferables(response);
-    if (transfer.length > 0) {
-      postMessage(response, transfer);
-    } else {
-      postMessage(response);
-    }
+    if (transfer.length > 0) postMessage(response, transfer);
+    else postMessage(response);
   } catch (postError: unknown) {
     try {
       postMessage({
@@ -408,7 +411,7 @@ export async function purgeExternalBlobStore(params: {
 }
 
 export function dispatchRustEngineCommand(
-  engine: EngineWasmHost,
+  engine: EngineDomainMethods & EngineSliceMethods & EngineWasmSyncMethods,
   request: CoLocatedRustEngineCommandRequest,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): CoLocatedRustEngineResultPayload {
@@ -487,5 +490,7 @@ export function dispatchRustEngineCommand(
     case "syncStatus":
     case "syncLogout":
       return dispatchRustSyncCommand(engine, request, syncRunner);
+    default:
+      return dispatchExtraEngineCommand(engine, request);
   }
 }

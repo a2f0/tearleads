@@ -1,5 +1,5 @@
 import { createEngineDomainMethods } from "./engineCommands";
-import type { EngineWasmHost } from "./engineCommandTypes";
+import type { EngineWasmHost } from "./engineSliceTypes";
 import {
   decodeUtf8,
   encodeBase64,
@@ -47,8 +47,52 @@ export type {
   EngineOrgStateSummary,
   EngineOrgSyncPausesResult,
   EngineSecurityIncidentSummary,
-  EngineWasmHost,
 } from "./engineCommandTypes";
+export type {
+  DirtySliceSaveHints,
+  EngineGetSliceSnapshotInput,
+} from "./engineSliceHelpers";
+export {
+  buildEngineSliceSnapshotInput,
+  createEngineSliceMapTable,
+  diffEngineSliceRevisions,
+  dirtyEngineSlicesForMethod,
+  dispatchEngineSliceSnapshot,
+  expandEngineSliceInvalidationKeys,
+  indexEngineSliceRevisions,
+  initialLoadingEngineSliceView,
+  narrowEngineSliceSnapshot,
+} from "./engineSliceHelpers";
+export type {
+  EngineCalendarSliceParams,
+  EngineCalendarSliceState,
+  EngineContactsSliceParams,
+  EngineContactsSliceState,
+  EngineDocumentHistorySliceParams,
+  EngineDocumentHistorySliceState,
+  EngineDocumentSessionSliceParams,
+  EngineDocumentSessionSliceState,
+  EngineExplorerSliceParams,
+  EngineExplorerSliceState,
+  EngineFavoritesSliceParams,
+  EngineFavoritesSliceState,
+  EngineOrgManagerSliceParams,
+  EngineOrgManagerSliceState,
+  EngineRuntimeSliceState,
+  EngineSliceId,
+  EngineSliceMethods,
+  EngineSliceParamsMap,
+  EngineSliceRevisionEntry,
+  EngineSliceSnapshot,
+  EngineSliceStateMap,
+  EngineSliceView,
+  EngineSyncQueuesSliceParams,
+  EngineSyncQueuesSliceState,
+  EngineSystemMonitorSliceParams,
+  EngineSystemMonitorSliceState,
+  EngineWasmHost,
+} from "./engineSliceTypes";
+export { ENGINE_SLICE_IDS, isEngineSliceId } from "./engineSliceTypes";
 export type {
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
@@ -77,6 +121,7 @@ export type {
   EngineWasmSyncHttpResponse,
   EngineWasmSyncLifecycle,
   EngineWasmSyncLoginWsTicket,
+  EngineWasmSyncMethods,
   EngineWasmSyncSessionInput,
   EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,

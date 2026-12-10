@@ -629,4 +629,12 @@ moves. Refusal state surfaces through `PendingWriteQueueItem` (`category`,
 `cancelContainerMove`, `discardBlockedContainerCreate`, and
 `copyDocumentToContainer`).
 
+## Rust Engine Client
+
+The root entry point also exports the host-agnostic reactive
+[`EngineClient`](../engine/engineClientTypes.ts) (`createEngineClient`,
+`createWorkerEngineTransport`, `createDirectEngineTransport`) over the Rust
+engine ViewModel slice protocol, keeping worker and native hosts behind one
+command and slice-subscription contract.
+
 [file-1]: ../../../../formal/tla/local-trust/ContainerMoveReplay.tla

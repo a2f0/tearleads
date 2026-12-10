@@ -1,6 +1,7 @@
 import { FFIType, JSCallback, ptr } from "bun:ffi";
 import { createEngineDomainMethods } from "./engineCommands";
 import type { EngineDomainMethods } from "./engineCommandTypes";
+import type { EngineSliceMethods } from "./engineSliceTypes";
 import { encodeBase64 } from "./engineWasmCodec";
 import { unwrapEnvelope } from "./engineWasmDecoders";
 import {
@@ -52,6 +53,7 @@ export interface NativePersistentEngineOptions {
 
 export interface NativeEngineHost
   extends EngineDomainMethods,
+    EngineSliceMethods,
     EngineWasmSyncMethods {
   close(): void;
 }

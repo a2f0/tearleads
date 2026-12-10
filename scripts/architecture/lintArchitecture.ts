@@ -51,6 +51,7 @@ const clientSdkRootIndexPath = `${sdkSrc}/index.ts`;
 const clientSdkRootAllowedReExports = new Set([
   "./client",
   "./data/documents",
+  "./engine",
   "./stores/container-contents",
   "./stores/documents",
   "./Tearleads",

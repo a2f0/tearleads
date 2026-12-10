@@ -17,6 +17,7 @@ serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client" }
 tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine" }
+tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 zeroize.workspace = true
 
 [dev-dependencies]
