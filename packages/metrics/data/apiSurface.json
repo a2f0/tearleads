@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-08T22:09:42.454Z",
+  "generatedAt": "2026-12-10T11:53:54.288Z",
   "days": [
     {"date":"2026-03-21","revision":"ae9d6cd0c356e8aef1c664766046f77e4d73011d","endpoints":0},
     {"date":"2026-03-22","revision":"6e6203b00b116444b476537db2a66ff8b58f5fb2","endpoints":0},
@@ -244,6 +244,8 @@
     {"date":"2026-12-05","revision":"e5dc1d6438078c03be1052bc4fd9c14f9b16b705","endpoints":101,"removed":["POST /documents/{documentId}/baseline-stages","GET /documents/{documentId}/baseline-stages/{baselineId}","DELETE /documents/{documentId}/baseline-stages/{baselineId}","PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}","PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}/write-header"]},
     {"date":"2026-12-06","revision":"4ef743171e8ee86e3cf7c468484b1513553b23d9","endpoints":104,"added":["GET /documents/{documentId}/attachments/recoverable","GET /documents/{documentId}/attachments/recoverable/{blobId}/bytes","GET /documents/{documentId}/attachments/recoverable/{blobId}/download"]},
     {"date":"2026-12-07","revision":"25cbf378a229525ccc947d0278a94cf5b7844163","endpoints":104},
-    {"date":"2026-12-08","revision":"826372adb1fb75a1596c2de97ceeba851c0e8546","endpoints":104}
+    {"date":"2026-12-08","revision":"22b6ab28212f780b5be1de587c68b7fdd438552e","endpoints":104},
+    {"date":"2026-12-09","revision":"c4a1aa92ab79f9baffcfae4dbaa4b95dae1ce722","endpoints":104},
+    {"date":"2026-12-10","revision":"2cf4029b3ca722eb6b71936386cd2dfe636790bd","endpoints":104}
   ]
 }
