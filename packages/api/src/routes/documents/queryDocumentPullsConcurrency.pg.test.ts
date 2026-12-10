@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
+import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
+import { accessManifestHeads } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import type { QueryDocumentPullsResponse } from "@tearleads/validators/response";
+import { and, eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
@@ -159,6 +161,76 @@ test.skipIf(databaseKind !== "postgres")(
     expect([rForward.status, rReverse.status, wA.status, wB.status]).toEqual([
       200, 200, 200, 200,
     ]);
+  },
+  30_000,
+);
+
+test.skipIf(databaseKind !== "postgres")(
+  "a head that moves while the batch waits for its lock is read again, and only that document is refused",
+  async () => {
+    const owner = createTestUser();
+    await registerUser(owner);
+    await authenticate(owner);
+    const root = await bootstrapRoot(owner);
+    const moved = await createDocument({ owner, root });
+    const steady = await createDocument({ owner, root });
+    const movedHead = and(
+      eq(accessManifestHeads.objectKind, "document"),
+      eq(accessManifestHeads.objectId, moved.id),
+    );
+    // An uncommitted head change: the batch reads the old head and its links
+    // before the lock, then waits for this row.
+    const holder = await holdPostgresLock(async (tx) => {
+      await tx
+        .update(accessManifestHeads)
+        .set({ manifestHash: `moved-${crypto.randomUUID()}` })
+        .where(movedHead);
+    });
+    const batchPromise = postPullBatch(
+      owner.token,
+      [moved, steady].map((document) => ({
+        contentKeyEpoch: document.contentKeyEpoch,
+        documentId: document.id,
+        expectedLinkSetManifestHash: document.manifestHash,
+        expectedTargetHash: document.targetHash,
+      })),
+    );
+    try {
+      await waitForPostgresLockWait({
+        blockerPid: holder.backendPid,
+        queryFragment: "access_manifest_heads",
+      });
+    } finally {
+      await holder.release();
+    }
+    try {
+      const resp = await batchPromise;
+      expect(resp.status).toBe(200);
+      const body = (await resp.json()) as QueryDocumentPullsResponse;
+      // The locked head is not the one read before the lock, so its links are
+      // read again: the moved head has none, and the pull is not served from
+      // the links of the head it replaced.
+      expect(body.results).toEqual([
+        {
+          documentId: moved.id,
+          failure: {
+            body: expect.objectContaining({
+              error: "Document link-set manifest has no linked containers",
+            }),
+            status: 409,
+          },
+        },
+        expect.objectContaining({
+          documentId: steady.id,
+          sync: expect.objectContaining({ documentId: steady.id }),
+        }),
+      ]);
+    } finally {
+      await db
+        .update(accessManifestHeads)
+        .set({ manifestHash: moved.manifestHash })
+        .where(movedHead);
+    }
   },
   30_000,
 );

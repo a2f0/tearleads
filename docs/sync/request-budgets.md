@@ -360,7 +360,10 @@ Read-only pulls batch up to 32 unique documents onto `POST /documents/pulls/quer
 sharing one request-scoped `REPEATABLE READ` snapshot, verified policy cache,
 and batched head/KEK/bundle/page SQL reads while preserving per-document status
 codes and `pullPage` cursors (`hasMore`, `nextCursor`, `throughUpdateCount`,
-`throughUpdateId`). Listing is batched as well:
+`throughUpdateId`). The batch reads each document's head and links once,
+before it locks the heads; the rows the shared lock returns then stand for
+the read that used to follow it, and only a document whose head moved while
+the batch waited is read again. Listing is batched as well:
 `POST /containers/documents/query` lists up to 32
 [container](../glossary/access.md#container) lanes
 ([`MAX_CONTAINER_DOCUMENT_LANES`](../../packages/validators/src/containerReadSchemas.ts))

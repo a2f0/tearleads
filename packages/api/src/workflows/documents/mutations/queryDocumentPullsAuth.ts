@@ -9,9 +9,11 @@ import {
 } from "@tearleads/validators/response";
 import {
   getCurrentAccessManifestHeads,
-  lockAccessManifestHeadsForShare,
+  lockAccessManifestHeadRows,
+  type StoredAccessManifestHead,
 } from "../../../access/read/accessManifestStore";
 import {
+  type DocumentHeadWithLinks,
   type DocumentKekTargetsRead,
   type DocumentLinkSetFrontier,
   getDocumentsWithCurrentHeadsAndLinks,
@@ -60,6 +62,8 @@ interface PrelockAuthorizedPullItem {
   readonly frontier: DocumentLinkSetFrontier;
   readonly item: DocumentPullQueryItem;
   readonly prelockAccess: VerifiedDocumentAccessResult;
+  /** The head and links `frontier` was read from, before any lock. */
+  readonly prelockHead: DocumentHeadWithLinks;
 }
 
 function toDocumentPullBatchFailure(
@@ -156,6 +160,7 @@ async function authorizePrelockPullItems(input: {
   const withFrontiers: Array<{
     readonly frontier: DocumentLinkSetFrontier;
     readonly item: DocumentPullQueryItem;
+    readonly prelockHead: DocumentHeadWithLinks;
   }> = [];
   for (const item of input.items) {
     const stored = docsById.get(item.documentId);
@@ -172,7 +177,10 @@ async function authorizePrelockPullItems(input: {
         input.tx,
         stored,
       );
-      withFrontiers.push({ frontier, item });
+      // The frontier read above refuses a document without a head.
+      if (stored.current) {
+        withFrontiers.push({ frontier, item, prelockHead: stored.current });
+      }
     } catch (error) {
       input.failures.set(
         item.documentId,
@@ -192,7 +200,7 @@ async function authorizePrelockPullItems(input: {
     userId: input.userId,
   });
   const authorized: PrelockAuthorizedPullItem[] = [];
-  for (const { frontier, item } of withFrontiers) {
+  for (const { frontier, item, prelockHead } of withFrontiers) {
     const selected = selectPrelockDocumentAccess(
       frontier.linkedContainerIds,
       accessByContainerId,
@@ -207,9 +215,38 @@ async function authorizePrelockPullItems(input: {
       frontier,
       item,
       prelockAccess: selected.value,
+      prelockHead,
     });
   }
   return authorized;
+}
+
+/**
+ * The head and links of every document whose locked head is still the
+ * manifest read before the lock. The locked row cannot move until this
+ * transaction ends. A manifest's link rows are written from its link set in
+ * the transaction that stores it, a replay rewrites the same rows, and the
+ * only other deletes (a purge of the document or of its organization)
+ * delete this head row in the same transaction, which the shared lock
+ * excludes. So the links read before the lock are the locked head's links,
+ * and reading them again would return the same rows. A document whose head
+ * moved, or has none, is absent and is read again.
+ */
+function lockedLinkSetHeads(
+  prelock: readonly PrelockAuthorizedPullItem[],
+  lockedHeads: readonly StoredAccessManifestHead[],
+): Map<string, DocumentHeadWithLinks> {
+  const lockedByDocumentId = new Map(
+    lockedHeads.map((head) => [head.objectId, head]),
+  );
+  const held = new Map<string, DocumentHeadWithLinks>();
+  for (const { documentId, prelockHead } of prelock) {
+    const head = lockedByDocumentId.get(documentId);
+    if (head?.manifestHash === prelockHead.head.manifestHash) {
+      held.set(documentId, { head, links: prelockHead.links });
+    }
+  }
+  return held;
 }
 
 async function verifyBatchPrelockPathsStillCurrent(
@@ -419,11 +456,17 @@ export async function lockAndAuthorizeDocumentPullBatch(input: {
   const sortedDocIds = uniqueSortedStrings(
     prelock.map((entry) => entry.documentId),
   );
-  await lockAccessManifestHeadsForShare("document", sortedDocIds, input.tx);
+  const lockedHeads = await lockAccessManifestHeadRows(
+    "document",
+    sortedDocIds,
+    input.tx,
+    "share",
+  );
   const targetsByDocId = await resolveCurrentDocumentKekTargetsBatch(
     sortedDocIds,
     input.tx,
     true,
+    lockedLinkSetHeads(prelock, lockedHeads),
   );
   const stillCurrentDocIds = await verifyBatchPrelockPathsStillCurrent(
     input.tx,

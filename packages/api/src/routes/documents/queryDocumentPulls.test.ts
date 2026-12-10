@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { observeDatabaseStatements } from "@tearleads/api-shared/statement-observer";
 import { createTestUser } from "@tearleads/test-utils";
 import type {
   DocumentPullQueryItem,
@@ -272,4 +273,49 @@ test("an unauthorized document in a batch returns 403 before taking any FOR SHAR
   } finally {
     spy.mockRestore();
   }
+});
+
+test("a pull batch resolves KEK targets from the heads it locked, without reading them a third time", async () => {
+  const owner = createTestUser();
+  await registerUser(owner);
+  await authenticate(owner);
+  const root = await bootstrapRoot(owner);
+  const documents = [
+    await createDocument({ owner, root }),
+    await createDocument({ owner, root }),
+  ];
+  const headReads: string[] = [];
+  const stopObserving = observeDatabaseStatements(({ sql }) => {
+    if (sql.includes('"access_manifest_heads"')) headReads.push(sql);
+  });
+  try {
+    const resp = await postPullBatch(owner.token, {
+      items: documents.map((document) => ({
+        contentKeyEpoch: document.contentKeyEpoch,
+        documentId: document.id,
+        expectedLinkSetManifestHash: document.manifestHash,
+        expectedTargetHash: document.targetHash,
+        localVersionVector: null,
+        supportsPullPagination: true,
+      })),
+    });
+    const body = (await resp.json()) as QueryDocumentPullsResponse;
+    expect(body.results.map((result) => "sync" in result)).toEqual([
+      true,
+      true,
+    ]);
+  } finally {
+    stopObserving();
+  }
+  const documentHeadReads = headReads.filter((sql) =>
+    sql.includes('"access_manifest_document_link_projection"'),
+  );
+  const shareLocks = headReads.filter((sql) =>
+    sql.toLowerCase().includes("for share"),
+  );
+  // Before the lock: the documents with their heads and links. Then the
+  // lock, whose rows stand in for the read that used to follow it.
+  expect(documentHeadReads).toHaveLength(1);
+  expect(documentHeadReads[0]).toContain('from "documents"');
+  expect(shareLocks).toHaveLength(1);
 });
