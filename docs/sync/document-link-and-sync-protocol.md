@@ -24,16 +24,20 @@ carry:
 - optional `containerRekeys[]`
 - a document [content-key bundle](../glossary/keys.md#content-key-bundle),
   which declares its epoch's
-  [content-key commitment](../glossary/keys.md#content-key-commitment) and
-  writer-signed `signedBundle`: a new epoch's commitment is stored, and a
-  bundle at a stored epoch must repeat it
+  [content-key commitment](../glossary/keys.md#content-key-commitment) and — on
+  document create or epoch-advancing rotations (omitted on same-epoch additive
+  `document.link` mutations where `contentKeyRotated` is false) — a
+  writer-signed `signedBundle`: a new epoch's commitment is stored, and a bundle
+  at a stored epoch must repeat it
 
 The API verifies the event, verifies
 [container path](../glossary/access.md#authorizing-container-path)
 [heads](../glossary/sync.md#head), loads referenced
 [principal policies](../glossary/principals.md#principal-policy-state), derives
-the document link-set manifest, stores the manifest head, and validates the submitted
-content-key bundle against derived document
+the document link-set manifest, stores the manifest head, enforces the 256
+carried-rekey cap on multi-container `document.link`
+([`mutateDocumentLinkSet.ts`](../../packages/api/src/workflows/documents/mutations/mutateDocumentLinkSet.ts)),
+and validates the submitted content-key bundle against derived document
 [KEK targets](../glossary/keys.md#key-target).
 
 A create may also carry an `initialSync` seed: exactly one outgoing
@@ -218,8 +222,9 @@ request still reauthorizes the document, and both cursor ids must resolve within
 it. Cursor tampering or deployment-key rotation rejects the continuation as
 stale so the client restarts from a fresh bounded snapshot. Every pull serves
 all retained updates missing from the supplied frontier (starting after
-`processedThroughUpdateId` when sent). Each page includes the content-key
-bundle for every epoch represented by its updates. A request's `maxPageUpdates`
+`processedThroughUpdateId` when sent). Each page's `contentKeyBundles` includes
+the content-key bundle (with `sealedKeyring` omitted) for each older epoch
+represented by its updates, never the active epoch. A request's `maxPageUpdates`
 lowers the page's update count below the server's limit; a client isolating
 updates a process death left unattributed sends 1 (see
 [Loro read window](../glossary/sync.md#loro-read-window)).

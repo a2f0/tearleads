@@ -1,0 +1,74 @@
+# Rust sync engine and deterministic simulator
+
+Alongside `@tearleads/client-sdk`'s TypeScript `DomainSyncCoordinator`,
+[`packages/core`](../../packages/core/README.md) provides a pure-Rust sync
+engine (`tearleads-engine`), a step-driven Sans-I/O WASM wrapper
+(`tearleads-engine-wasm`), and a seeded deterministic multi-device and
+adversarial-API simulator (`tearleads-sim`).
+
+## `tearleads-engine::sync::SyncEngine`
+
+[`coordinator.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator.rs)
+and
+[`coordinator_lanes.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs)
+compose the shared Rust lane admission primitives from
+[`tearleads-client/src/sync/lane.rs`](../../packages/core/crates/tearleads-client/src/sync/lane.rs)
+(`select_coordinator_lane`, `transition_sync_lane_run`,
+`transition_sync_lane_request`, modeled in
+[`SyncLaneConcurrency.tla`](../../formal/tla/document-sync/SyncLaneConcurrency.tla)):
+
+- **Three pump-driven phases (`Structural < Document < Blob`):**
+  - `Structural`: container parent-lane crawls (`struct:parent:root`,
+    `struct:parent:{parent_id}`) and container document-listing crawls
+    (`struct:docs:{container_id}`).
+  - `Document`: per-document pull, push, and tail settlement
+    (`doc:{document_id}`).
+  - `Blob`: per-document attachment upload, hydration, and detach
+    (`blob:{document_id}`).
+- **Exponential lane backoff:** failed lanes back off locally starting at
+  `DEFAULT_LANE_BACKOFF_MS = 2,000 ms` up to `MAX_LANE_BACKOFF_MS = 60,000 ms`
+  without stalling unrelated lanes.
+- **Organization sync pauses and citations:** honors fail-closed per-organization
+  sync pause rules, tracks held `knownCitations`, and integrates
+  `RealtimeController` for `/events` WebSocket ticket resolution and
+  invalidation hints.
+
+## Step-driven Sans-I/O `WasmSyncRuntime`
+
+Inside the opt-in browser Dedicated Worker
+([co-located browser Rust engine worker](../developer/client-sdk/co-located-engine-worker.md)),
+[`sync_runtime.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime.rs)
+and
+[`sync_effects.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_effects.rs)
+wrap `SyncEngine` in a step-driven Sans-I/O state machine (`WasmSyncRuntime`):
+
+1. Commands and completions advance `SyncEngine` synchronously against the
+   in-worker `sqlite3.wasm` and `opfsSahPoolBlobStore` handles via the 5
+   `tearleads_host` imports.
+2. Any network or timer work is returned as typed `HostEffect` records (HTTP
+   `fetch`, WebSocket `/events` frames, timers, and slice invalidations).
+3. [`coLocatedRustSyncRunner.ts`](../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts)
+   executes those `HostEffect`s asynchronously on the worker event loop and
+   feeds results back into `WasmSyncRuntime`, keeping local SQLite UI queries
+   non-blocking with zero `SharedArrayBuffer` or COOP/COEP requirement.
+
+## Deterministic simulator (`tearleads-sim`)
+
+[`packages/core/crates/tearleads-sim`](../../packages/core/crates/tearleads-sim/src/lib.rs)
+(`bun run --cwd packages/core test:sim`, also included in `test:rust`) drives
+real `SyncEngine`, `tearleads-sqlite` ChaCha20 databases, and `loro` documents
+in a deterministic seeded multi-device cluster:
+
+- **`SimCluster` & `SimDevice`** (`cluster.rs`, `device.rs`): deterministic
+  `SimClock` and `SimRng` over temporary encrypted stores (`TempSimDir`),
+  exercising concurrent edits, rebases, attachment syncs, restarts, and
+  recoveries.
+- **`SimServer` & `FaultSchedule`** (`server_types.rs`, `server_http*.rs`,
+  `server_ws.rs`): in-process HTTP, R2 blob, and WebSocket server twin with
+  injectable partitions, crashes, clock skew, dropped/reordered WebSocket hints,
+  and dishonest-API faults.
+- **TLA+ safety assertions & Bolero fuzzing** (`invariants.rs`,
+  `bolero_tests.rs`, `adversarial_tests.rs`, `adversarial_realtime_tests.rs`,
+  `convergence_tests.rs`): `assert_all_invariants` and
+  `assert_cluster_converged` check protocol safety invariants and convergence
+  directly against production Rust engine crates across fuzzed schedules.

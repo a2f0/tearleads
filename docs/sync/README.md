@@ -33,6 +33,9 @@ start with the [protocol specification](../protocol-specification.md),
 
 - [Client sync ordering](client-sync-ordering.md): lane scheduling, phases, and
   remote pull eligibility in `@tearleads/client-sdk`.
+- [Rust sync engine and simulator](rust-sync-engine-and-simulator.md):
+  `tearleads-engine`'s 3-phase `SyncEngine`, step-driven `WasmSyncRuntime`, and
+  `tearleads-sim` deterministic adversarial simulation.
 - [Document listing coverage](document-listing-coverage.md): discovering remote
   edits after restart or reconnect without per-document probes.
 - [Edge cases](edge-cases.md): expected failure outcomes and

@@ -4,9 +4,12 @@ The `tearleads.deviceFirst` facade
 ([`client/deviceFirst/`](../../../packages/client-sdk/src/client/deviceFirst/))
 provides one device-first scope for reads, writes, and reconciliation. The
 [container](../../glossary/access.md#container) tree and active container's
-[document](../../glossary/content.md#document) list render synchronously from local
-SQLite/OPFS, ordinary container writes commit locally and queue durable sync,
-and remote reconciliation patches the same state in the background.
+[document](../../glossary/content.md#document) list render synchronously from
+local encrypted SQLite (OPFS in browsers and WebView-pinned mobile/desktop
+builds; native Rust `SQLite3MultipleCiphers` on Electrobun desktop with
+`libtearleads_native`, Capacitor builds linking the native library, and CLI),
+ordinary container writes commit locally and queue durable sync, and remote
+reconciliation patches the same state in the background.
 
 Its public handle joins three parts in `client-sdk`:
 
@@ -30,7 +33,7 @@ the tree nor drive discovery from render effects.
 
 `ready` is a pure function of **local hydration** — never of auth, network, or
 remote sync. First paint renders the full container tree and the active
-container's document list from the local SQLite/OPFS projection. Auth-gain,
+container's document list from the local encrypted SQLite projection. Auth-gain,
 online-regain, and [WS events](../api/realtime-hints.md) are *reconcile-in-place*
 signals, not resets: they patch the already-visible list with fresh data instead
 of blanking and re-fetching it.
