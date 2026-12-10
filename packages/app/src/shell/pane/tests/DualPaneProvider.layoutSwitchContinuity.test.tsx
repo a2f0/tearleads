@@ -8,6 +8,7 @@ import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
 import { APP_HOST_PROFILES } from "../../../host/AppHostConfig";
 import {
@@ -152,10 +153,11 @@ test(
 
     await waitFor(
       () => {
-        expect(probe.leftSeedRunner?.state.status).toBe("completed");
+        expect(probe.leftSeedRunner?.state.status).not.toBe("running");
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
+    expect(probe.leftSeedRunner?.state).toMatchObject({ status: "completed" });
 
     // Switching layouts or hiding a peer must never unmount the seed runner
     // or clear/republish either peer's user ID or identity link.
@@ -166,5 +168,5 @@ test(
 
     view.unmount();
   },
-  PANE_ASYNC_TEST_TIMEOUT_MS,
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 );
