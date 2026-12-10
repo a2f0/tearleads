@@ -187,6 +187,28 @@ describe("NativeEngineManager (stub backend)", () => {
     expect(manager.hasOpenPersistentConnection()).toBe(true);
     expect((await failingOpen).ok).toBe(false);
     expect(manager.hasOpenPersistentConnection()).toBe(false);
+
+    // wipeStorage queued ahead of a persistent open executes first and succeeds,
+    // followed by the persistent open in queue order.
+    const [wipeFirst, openAfter] = await Promise.all([
+      manager.handleRequest({ connectionId: "c-wipe", method: "wipeStorage" }),
+      manager.handleRequest({
+        connectionId: "c-after",
+        method: "open",
+        params: {
+          blobKeyBase64: randomBytes(32).toString("base64"),
+          blobNamespace: "ns",
+          cipher: "chacha20",
+          dbName: "after-wipe-db",
+          key: randomBytes(32).toString("base64"),
+          persistence: "opfs-sahpool",
+        },
+      }),
+    ]);
+    expect(wipeFirst).toEqual({ ok: true });
+    expect(openAfter).toEqual({ ok: true });
+    expect(manager.hasOpenPersistentConnection()).toBe(true);
+    manager.closeAll();
   });
 });
 

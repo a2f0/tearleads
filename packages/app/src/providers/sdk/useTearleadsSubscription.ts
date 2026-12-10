@@ -5,7 +5,7 @@ import type {
   EngineSliceParamsMap,
   EngineSliceView,
 } from "@tearleads/client-sdk";
-import { useCallback, useRef, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 const NOOP_UNSUBSCRIBE = () => {};
 
@@ -80,12 +80,13 @@ export function useEngineSliceSnapshot<K extends EngineSliceId>(
   params?: EngineSliceParamsMap[K],
 ): EngineSliceView<K> | null {
   const paramsKey = serializeEngineSliceParamsKey(params);
-  const stableParamsRef = useRef<{
+  const [cached, setCached] = useState<{
     readonly key: string;
     readonly value: EngineSliceParamsMap[K] | undefined;
-  }>({ key: paramsKey, value: params });
-  if (stableParamsRef.current.key !== paramsKey) {
-    stableParamsRef.current = { key: paramsKey, value: params };
+  }>(() => ({ key: paramsKey, value: params }));
+  const stableParams = cached.key === paramsKey ? cached.value : params;
+  if (cached.key !== paramsKey) {
+    setCached({ key: paramsKey, value: params });
   }
 
   const subscribe = useCallback(
@@ -93,20 +94,17 @@ export function useEngineSliceSnapshot<K extends EngineSliceId>(
       if (!client) {
         return NOOP_UNSUBSCRIBE;
       }
-      // Depend on paramsKey so structurally identical object literals keep one subscription.
-      void paramsKey;
-      return client.subscribe(slice, listener, stableParamsRef.current.value);
+      return client.subscribe(slice, listener, stableParams);
     },
-    [client, paramsKey, slice],
+    [client, slice, stableParams],
   );
 
   const getSnapshot = useCallback((): EngineSliceView<K> | null => {
     if (!client) {
       return null;
     }
-    void paramsKey;
-    return client.getSnapshot(slice, stableParamsRef.current.value);
-  }, [client, paramsKey, slice]);
+    return client.getSnapshot(slice, stableParams);
+  }, [client, slice, stableParams]);
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

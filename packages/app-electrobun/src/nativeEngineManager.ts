@@ -190,16 +190,19 @@ export class NativeEngineManager {
     };
   }
 
-  hasOpenPersistentConnection(): boolean {
-    if (this.pendingPersistentOpens > 0) {
-      return true;
-    }
+  private hasActivePersistentConnection(): boolean {
     for (const active of this.connections.values()) {
       if (active.target !== null) {
         return true;
       }
     }
     return false;
+  }
+
+  hasOpenPersistentConnection(): boolean {
+    return (
+      this.pendingPersistentOpens > 0 || this.hasActivePersistentConnection()
+    );
   }
 
   closeAll(): void {
@@ -441,7 +444,7 @@ export class NativeEngineManager {
 
   private async handleWipeStorage(): Promise<NativeEngineRpcResponse> {
     if (
-      this.hasOpenPersistentConnection() ||
+      this.hasActivePersistentConnection() ||
       this.hasSiblingOpenPersistent?.()
     ) {
       return {
