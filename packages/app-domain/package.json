@@ -68,6 +68,7 @@
     "./providers/seed/seedAccount": "./src/providers/seed/seedAccount.ts",
     "./providers/seed/seedAccountHost": "./src/providers/seed/seedAccountHost.ts",
     "./providers/seed/seedDocument": "./src/providers/seed/seedDocument.ts",
+    "./providers/seed/seedFolderGrants": "./src/providers/seed/seedFolderGrants.ts",
     "./providers/seed/seedFolderTarget": "./src/providers/seed/seedFolderTarget.ts",
     "./providers/seed/seedFolders": "./src/providers/seed/seedFolders.ts",
     "./providers/seed/seedRoster": "./src/providers/seed/seedRoster.ts",

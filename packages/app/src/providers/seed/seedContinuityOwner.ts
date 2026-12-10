@@ -1,7 +1,4 @@
-import {
-  ensureContactsContainer,
-  openReadyContainerTree,
-} from "@tearleads/app-domain/document-types/continuity/contactsContainer";
+import { ensureContactsContainer } from "@tearleads/app-domain/document-types/continuity/contactsContainer";
 import type { ContinuityAssets } from "@tearleads/app-domain/document-types/continuity/continuityAssets";
 import {
   type ContinuityFolder,
@@ -24,6 +21,11 @@ import {
   seedContinuityDocument,
 } from "@tearleads/app-domain/providers/seed/seedDocument";
 import {
+  hasFolderGrants,
+  type SeededFolderGrants,
+  seedFolderGrants,
+} from "@tearleads/app-domain/providers/seed/seedFolderGrants";
+import {
   type SeededFolders,
   type SeedFolderHooks,
   seedFolders,
@@ -36,14 +38,13 @@ import {
   type SeedProgressCallback,
   type SeedSession,
   throwIfSeedAborted,
-  waitForIdleWithAbort,
 } from "@tearleads/app-domain/providers/seed/seedSession";
-import { planRosterAdmission } from "@tearleads/app-domain/stores/org-manager/rosterSeed";
-import { RESERVED_ORGANIZATION_GROUP_NAMES } from "@tearleads/app-domain/utils/organizationGroupNames";
-import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
+import {
+  admitPeerForSharing,
+  desiredPeerAccessLevel,
+  shareFolderWithUser,
+} from "./seedContinuityPeerSharing";
 import type { SeedRunPhase } from "./seedRunTrace";
-
-const SHARE_SYNC_IDLE_TIMEOUT_MS = 60_000;
 
 export interface SeedContinuityOwnerInput {
   readonly assets: ContinuityAssets;
@@ -76,99 +77,20 @@ interface ProgressCounter {
   readonly total: number;
 }
 
+interface PeerShareTracker {
+  shareIfNeeded(
+    folder: ContinuityFolder,
+    folderId: string | null,
+  ): Promise<void>;
+  sharedFolders(): number;
+}
+
 function reportStep(progress: ProgressCounter, step: string): void {
   progress.onProgress?.({
     completed: progress.completed,
     step,
     total: progress.total,
   });
-}
-
-function desiredPeerAccessLevel(
-  folder: ContinuityFolder,
-): "read" | "write" | null {
-  if (folder.grants.length === 0) return null;
-  return folder.grants.some((grant) => grant.access === "write")
-    ? "write"
-    : "read";
-}
-
-async function ensurePeerInMembersGroup(
-  session: SeedSession,
-  targetUserId: string,
-): Promise<boolean> {
-  const { sdk } = session;
-  throwIfSeedAborted(session.signal);
-  const directoryAndGroups = await sdk.organizations.loadDirectoryAndGroups();
-  const directory = directoryAndGroups?.directory ?? null;
-  const memberGroupId = directoryAndGroups?.memberGroupId ?? null;
-  if (!directory || !memberGroupId) {
-    throw new Error(
-      "Could not load the personal organization directory to share folders with peer.",
-    );
-  }
-  const members = await sdk.organizations.loadGroupMembers(memberGroupId);
-  const plan = planRosterAdmission({
-    directory,
-    memberGroupId,
-    members,
-    userId: targetUserId,
-  });
-  if (plan.kind === "add-to-member-group") {
-    throwIfSeedAborted(session.signal);
-    await sdk.organizations.addUserToGroup({
-      expectedGroupName: RESERVED_ORGANIZATION_GROUP_NAMES.members,
-      groupId: plan.memberGroupId,
-      targetUserId: plan.userId,
-    });
-    session.assertNoFailures();
-    return true;
-  }
-  return false;
-}
-
-async function shareFolderWithUser(
-  session: SeedSession,
-  folderId: string,
-  targetUserId: string,
-  access: "read" | "write",
-): Promise<boolean> {
-  const { sdk } = session;
-  throwIfSeedAborted(session.signal);
-  const info = await sdk.containerContents.loadContainerInfo({
-    containerId: folderId,
-    remoteInfoMode: "always",
-  });
-  const alreadyGranted =
-    info.remoteInfo?.grants.some(
-      (grant) =>
-        grant.subjectType === "user" &&
-        grant.subjectId === targetUserId &&
-        (grant.accessLevel === access ||
-          (access === "read" && grant.accessLevel === "write")),
-    ) ?? false;
-  if (alreadyGranted) {
-    return false;
-  }
-  const tree = await openReadyContainerTree(sdk, captureContinuityScope(sdk));
-  const shared = await tree.shareWithUser(folderId, targetUserId, access);
-  if (!shared) {
-    throw new Error("Could not share seeded folder with peer.");
-  }
-  const coordinator = getOrCreateDomainSyncCoordinator(
-    sdk.runtime.input().state.domainScope,
-  );
-  const idle = await waitForIdleWithAbort(
-    (options) => coordinator.waitForIdle(options),
-    SHARE_SYNC_IDLE_TIMEOUT_MS,
-    session.signal,
-  );
-  throwIfSeedAborted(session.signal);
-  session.assertNoFailures();
-  if (!idle) {
-    throw new Error("Timed out waiting for peer folder share to sync.");
-  }
-  return true;
 }
 
 function folderAdditions(folder: ContinuityFolder): number {
@@ -193,12 +115,57 @@ function folderProgressUnits(
   );
 }
 
-function hasGrantedFolder(folders: readonly ContinuityFolder[]): boolean {
-  return folders.some(
-    (folder) =>
-      desiredPeerAccessLevel(folder) !== null ||
-      hasGrantedFolder(folder.folders),
+function foldersProgressUnits(
+  folders: readonly ContinuityFolder[],
+  withRoster: boolean,
+): number {
+  return folders.reduce(
+    (sum, folder) => sum + folderProgressUnits(folder, withRoster),
+    0,
   );
+}
+
+function rosterMemberCount(
+  groups: ReturnType<typeof continuityGroups>,
+): number {
+  return new Set(
+    groups.flatMap((group) => group.members.map((member) => member.contactId)),
+  ).size;
+}
+
+function createPeerShareTracker(
+  session: SeedSession,
+  progress: ProgressCounter,
+  shareFoldersWithUserId: string | null | undefined,
+): PeerShareTracker {
+  let sharedFolders = 0;
+  const sharedFolderIds = new Set<string>();
+  return {
+    async shareIfNeeded(folder, folderId) {
+      const peerAccess = desiredPeerAccessLevel(folder);
+      if (
+        !folderId ||
+        !shareFoldersWithUserId ||
+        !peerAccess ||
+        sharedFolderIds.has(folderId)
+      ) {
+        return;
+      }
+      reportStep(progress, `Sharing ${folder.name} with peer`);
+      if (
+        await shareFolderWithUser(
+          session,
+          folderId,
+          shareFoldersWithUserId,
+          peerAccess,
+        )
+      ) {
+        sharedFolders += 1;
+      }
+      sharedFolderIds.add(folderId);
+    },
+    sharedFolders: () => sharedFolders,
+  };
 }
 
 async function seedDocumentBatch(
@@ -225,20 +192,19 @@ async function seedDocumentBatch(
 }
 
 /**
- * Reports folder progress and shares each granted folder with the peer, if
- * any, as soon as it resolves and before its documents are written.
+ * Reports folder progress and shares any granted folder with the peer that was
+ * not already shared during the upfront grant-provisioning pass.
  */
 function ownerFolderHooks(
   session: SeedSession,
   progress: ProgressCounter,
   input: {
-    readonly shareFoldersWithUserId: string | null | undefined;
+    readonly peerShares: PeerShareTracker;
     readonly withRoster: boolean;
   },
-): { readonly hooks: SeedFolderHooks; readonly sharedFolders: () => number } {
-  let sharedFolders = 0;
+): SeedFolderHooks {
   const folderEnds: number[] = [];
-  const hooks: SeedFolderHooks = {
+  return {
     folderStarted(folder) {
       throwIfSeedAborted(session.signal);
       folderEnds.push(
@@ -248,19 +214,7 @@ function ownerFolderHooks(
     },
     async folderResolved(folder, folderId) {
       progress.completed += 1;
-      const peerAccess = desiredPeerAccessLevel(folder);
-      if (!folderId || !input.shareFoldersWithUserId || !peerAccess) return;
-      reportStep(progress, `Sharing ${folder.name} with peer`);
-      if (
-        await shareFolderWithUser(
-          session,
-          folderId,
-          input.shareFoldersWithUserId,
-          peerAccess,
-        )
-      ) {
-        sharedFolders += 1;
-      }
+      await input.peerShares.shareIfNeeded(folder, folderId);
     },
     // Documents and additions the seed skipped still count as done.
     folderFinished() {
@@ -282,23 +236,37 @@ function ownerFolderHooks(
       progress.completed += 1;
     },
   };
-  return { hooks, sharedFolders: () => sharedFolders };
 }
 
-/** Adds the roster when accounts are given, then seeds the dataset folders. */
-async function seedRosterAndFolders(
+/** Provisions roster members, peer admission, and only granted folders before documents and blobs. */
+async function provisionUpfrontIdentitiesAndGrants(
   run: SeedRun,
   progress: ProgressCounter,
   input: {
     readonly accounts: SeedAccountHost | null;
+    readonly assertCurrent: () => void;
     readonly datasetFolders: readonly ContinuityFolder[];
     readonly groups: ReturnType<typeof continuityGroups>;
-    readonly hooks: SeedFolderHooks;
     readonly onPhase?: ((phase: SeedRunPhase) => void) | undefined;
+    readonly peerShares: PeerShareTracker;
+    readonly shareFoldersWithUserId?: string | null | undefined;
   },
-): Promise<{ readonly folders: SeededFolders; readonly members: number }> {
-  const { accounts } = input;
+): Promise<{
+  readonly admittedPeerToMembers: boolean;
+  readonly folderGrants: SeededFolderGrants | null;
+  readonly members: number;
+}> {
+  const { accounts, datasetFolders } = input;
   const { session, signingPrivateKey } = run;
+  const admittedPeerToMembers = await admitPeerForSharing(
+    session,
+    datasetFolders,
+    {
+      onPhase: input.onPhase,
+      onStep: (step) => reportStep(progress, step),
+      shareFoldersWithUserId: input.shareFoldersWithUserId,
+    },
+  );
   let members = 0;
   if (accounts) {
     const rosterStart = progress.completed;
@@ -316,59 +284,103 @@ async function seedRosterAndFolders(
     progress.completed = rosterStart + rosterMemberCount(input.groups);
     input.onPhase?.("roster-done");
   }
-  const folders = await seedFolders(
+  const shouldProvisionGrants =
+    (accounts !== null || Boolean(input.shareFoldersWithUserId)) &&
+    datasetFolders.some(hasFolderGrants);
+  if (!shouldProvisionGrants) {
+    return { admittedPeerToMembers, folderGrants: null, members };
+  }
+  const folderGrants = await seedFolderGrants(run, datasetFolders, {
+    applyGroupGrants: accounts !== null,
+    folderStarted(folder) {
+      throwIfSeedAborted(session.signal);
+      reportStep(progress, `Creating folder ${folder.name}`);
+    },
+    async folderResolved(folder, folderId) {
+      await input.peerShares.shareIfNeeded(folder, folderId);
+    },
+  });
+  input.assertCurrent();
+  session.assertNoFailures();
+  input.onPhase?.("folder-grants-done");
+  return { admittedPeerToMembers, folderGrants, members };
+}
+
+async function runOwnerSeedStage(
+  run: SeedRun,
+  progress: ProgressCounter,
+  input: {
+    readonly accounts: SeedAccountHost | null;
+    readonly assertCurrent: () => void;
+    readonly datasetFolders: readonly ContinuityFolder[];
+    readonly documents: readonly SeedDocument[];
+    readonly groups: ReturnType<typeof continuityGroups>;
+    readonly hooks: SeedFolderHooks;
+    readonly onPhase?: ((phase: SeedRunPhase) => void) | undefined;
+    readonly peerShares: PeerShareTracker;
+    readonly shareFoldersWithUserId?: string | null | undefined;
+  },
+) {
+  const { accounts, assertCurrent, datasetFolders, documents } = input;
+  const { rootId, session, signingPrivateKey } = run;
+  const { admittedPeerToMembers, folderGrants, members } =
+    await provisionUpfrontIdentitiesAndGrants(run, progress, {
+      accounts,
+      assertCurrent,
+      datasetFolders,
+      groups: input.groups,
+      onPhase: input.onPhase,
+      peerShares: input.peerShares,
+      shareFoldersWithUserId: input.shareFoldersWithUserId,
+    });
+
+  assertCurrent();
+  reportStep(progress, "Preparing Contacts container");
+  const contactsId = await ensureContactsContainer(session.sdk);
+  run.folders.add(contactsId);
+
+  const rootResult = await seedDocumentBatch(
     run,
-    input.datasetFolders,
+    documents,
+    (document) => (document.kind === "contact" ? contactsId : rootId),
+    progress,
+  );
+  assertCurrent();
+  session.assertNoFailures();
+  input.onPhase?.("root-documents-done");
+
+  const seededFolders = await seedFolders(
+    run,
+    datasetFolders,
     accounts && {
       accounts,
       memberRecoveryKey: (contactId) =>
         memberRecoveryKey(signingPrivateKey, contactId),
     },
     input.hooks,
+    folderGrants
+      ? { grantedFolderIds: folderGrants.grantedFolderIds }
+      : undefined,
   );
-  return { folders, members };
-}
-
-function foldersProgressUnits(
-  folders: readonly ContinuityFolder[],
-  withRoster: boolean,
-): number {
-  return folders.reduce(
-    (sum, folder) => sum + folderProgressUnits(folder, withRoster),
-    0,
-  );
-}
-
-/** Admits the peer to the members group when some folder is shared with it. */
-async function admitPeerForSharing(
-  session: SeedSession,
-  progress: ProgressCounter,
-  datasetFolders: readonly ContinuityFolder[],
-  input: Pick<SeedContinuityOwnerInput, "onPhase" | "shareFoldersWithUserId">,
-): Promise<boolean> {
-  const peerUserId = input.shareFoldersWithUserId;
-  if (!peerUserId || !hasGrantedFolder(datasetFolders)) {
-    return false;
-  }
-  reportStep(progress, "Ensuring peer membership in organization");
-  const admitted = await ensurePeerInMembersGroup(session, peerUserId);
-  if (admitted) input.onPhase?.("peer-admitted");
-  return admitted;
-}
-
-function rosterMemberCount(
-  groups: ReturnType<typeof continuityGroups>,
-): number {
-  return new Set(
-    groups.flatMap((group) => group.members.map((member) => member.contactId)),
-  ).size;
+  return {
+    admittedPeerToMembers,
+    folders: folderGrants
+      ? {
+          ...seededFolders,
+          grants: folderGrants.grants + seededFolders.grants,
+        }
+      : seededFolders,
+    members,
+    rootResult,
+  };
 }
 
 /**
- * Seeds the Continuity owner vault (contacts, root notes & structured files,
- * folders with their notes/files/calendars, optional direct peer sharing, and
- * with roster accounts the roster, group grants, and members' additions)
- * against any authenticated `SeedSession`.
+ * Seeds the Continuity owner vault against any authenticated `SeedSession`.
+ * When roster accounts or direct peer sharing are enabled, identities, groups,
+ * and only the folders carrying grants (plus any ancestors needed to reach
+ * them) are provisioned first, before Contacts, root documents, blobs, and
+ * ungranted folders.
  */
 export async function seedContinuityOwner(
   session: SeedSession,
@@ -401,48 +413,39 @@ export async function seedContinuityOwner(
   };
 
   assertCurrent();
-  reportStep(progress, "Preparing Contacts container");
-  const contactsId = await ensureContactsContainer(sdk);
   input.onPhase?.("account-ready");
   const run = createSeedRun(session, {
     rootId,
     signingPrivateKey,
     datasetSha256,
     readAttachment,
-    folders: new Set([...existingFolders.map((node) => node.id), contactsId]),
+    folders: new Set(existingFolders.map((node) => node.id)),
   });
-
-  const rootResult = await seedDocumentBatch(
-    run,
-    documents,
-    (document) => (document.kind === "contact" ? contactsId : rootId),
-    progress,
-  );
-  assertCurrent();
-  session.assertNoFailures();
-  input.onPhase?.("root-documents-done");
-
-  const admittedPeerToMembers = await admitPeerForSharing(
+  const peerShares = createPeerShareTracker(
     session,
     progress,
-    datasetFolders,
-    input,
+    input.shareFoldersWithUserId,
   );
-
-  const { hooks, sharedFolders } = ownerFolderHooks(session, progress, {
-    shareFoldersWithUserId: input.shareFoldersWithUserId,
+  const hooks = ownerFolderHooks(session, progress, {
+    peerShares,
     withRoster,
   });
+
   const seedStage = (accounts: SeedAccountHost | null) =>
-    seedRosterAndFolders(run, progress, {
+    runOwnerSeedStage(run, progress, {
       accounts,
+      assertCurrent,
       datasetFolders,
+      documents,
       groups,
       hooks,
       onPhase: input.onPhase,
+      peerShares,
+      shareFoldersWithUserId: input.shareFoldersWithUserId,
     });
+
   // Each member signs in once, for their identity link and every addition.
-  const { folders, members } = rosterAccounts
+  const { admittedPeerToMembers, folders, members, rootResult } = rosterAccounts
     ? await withPooledSeedSessions(rosterAccounts, seedStage)
     : await seedStage(null);
 
@@ -460,7 +463,7 @@ export async function seedContinuityOwner(
     admittedPeerToMembers,
     purged: rootResult.purged,
     rosterMembers: members,
-    sharedFolders: sharedFolders(),
+    sharedFolders: peerShares.sharedFolders(),
     synced: rootResult.written,
   };
 }
