@@ -148,10 +148,11 @@ error.
 | `check` or `check:affected` | The static-gate prerequisites plus package builds, TypeScript, and the selected test suites; browser E2E also requires the Playwright browsers. |
 | The push gate | Installed dependencies, a prepared Electrobun devkit for Knip, and the pinned oasdiff, ShellCheck, and Ruby (with `bundle install` in [`packages/app-capacitor`](../../packages/app-capacitor/)). It builds nothing and runs no tests. |
 
-`build:runtime` builds the `@tearleads/core` WASM bundle (unless
-`TEARLEADS_CORE_USE_PREBUILT_WASM=1` is set with prebuilt artifacts already on
-disk, as CI's `use-core-wasm` action does), downloads the pinned SQLite WASM
-archive when uncached, and builds the SDK. Building `@tearleads/core` locally
+`build:runtime` builds `@tearleads/core` — both its WASM bundles and native
+library (`buildNative.sh`; skipped when `TEARLEADS_CORE_USE_PREBUILT_WASM=1` is
+set with prebuilt WASM on disk, as CI's `use-core-wasm` action does in WASM-only
+lanes) — downloads the pinned SQLite WASM archive when uncached, and builds the
+SDK. Building `@tearleads/core` locally
 from Rust requires the pinned Rust toolchain plus both WebAssembly targets
 (`rustup target add wasm32-unknown-unknown wasm32-wasip1`) and `binaryen`
 (`wasm-opt`); see [Rust core architecture](rust-architecture.md) and

@@ -60,11 +60,11 @@
   <rect y="144" width="720" height="194" class="band"/>
 
   <!-- Fan-out bar from core-wasm -->
-  <path d="M360 110 V132 H76 V154" class="edge" marker-end="url(#arrow)"/>
-  <path d="M360 132 H260 V154" class="edge" marker-end="url(#arrow)"/>
-  <path d="M360 132 H444 V154" class="edge" marker-end="url(#arrow)"/>
-  <path d="M360 132 H618 V154" class="edge" marker-end="url(#arrow)"/>
-  <text x="360" y="126" text-anchor="middle" class="meta">use-core-wasm (TEARLEADS_CORE_USE_PREBUILT_WASM=1)</text>
+  <path d="M360 110 V136 H76 V154" class="edge" marker-end="url(#arrow)"/>
+  <path d="M360 136 H260 V154" class="edge" marker-end="url(#arrow)"/>
+  <path d="M360 136 H444 V154" class="edge" marker-end="url(#arrow)"/>
+  <path d="M360 136 H618 V154" class="edge" marker-end="url(#arrow)"/>
+  <text x="370" y="128" class="meta">use-core-wasm (TEARLEADS_CORE_USE_PREBUILT_WASM=1)</text>
 
   <!-- Stage 2: Always-on core-wasm consumers -->
 
@@ -101,6 +101,8 @@
   <text x="374" y="268" class="name">Windows CEF persistence *</text>
   <text x="374" y="286" class="meta">electrobun-windows.yml (windows runner)</text>
   <text x="374" y="304" class="meta">Electrobun CEF native storage &amp; persistence probe</text>
+
+  <text x="704" y="332" text-anchor="end" class="meta">All six always-on jobs above consume core-wasm and feed CI gate</text>
 
   <!-- Stage 3: Conditional platform jobs -->
   <text x="16" y="362" class="colhead">Conditional path-filtered jobs (gated by changes)</text>

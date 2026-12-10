@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="680" height="540" viewBox="0 0 680 540" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="592" viewBox="0 0 740 592" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Tearleads formal verification stack</title>
-  <desc>Four assurance layers in Tearleads: bounded TLA+ and TLC state-space models with negative controls, abstraction maps, and implementation trace bridges; unbounded Lean 4 proofs re-checked by leanchecker-paranoid and bound to Rust and TypeScript via committed vector fixtures; Kani bounded Rust CBMC proof harnesses compiled and sampled continuously via Bolero; and runtime fast-check, Bolero, bob-and-alice, and chaos-monkey test suites.</desc>
+  <desc>Four assurance layers in Tearleads: bounded TLA+ and TLC state-space models with negative controls, abstraction maps, and implementation trace bridges; unbounded Lean 4 proofs re-checked by leanchecker-paranoid and bound to Rust and TypeScript via committed vector fixtures; Kani bounded Rust CBMC proof harnesses compiled and sampled via Bolero in path-filtered core CI; and runtime fast-check, Bolero, bob-and-alice, and chaos-monkey test suites.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
@@ -31,39 +31,42 @@
     </style>
   </defs>
 
-  <rect width="680" height="540" class="canvas"/>
+  <rect width="740" height="592" class="canvas"/>
   <text x="16" y="28" class="colhead">Formal verification stack</text>
-  <text x="664" y="28" text-anchor="end" class="meta">Complements schema, crypto, DB, and integration tests</text>
+  <text x="724" y="28" text-anchor="end" class="meta">Complements schema, crypto, DB, and integration tests</text>
 
-  <rect x="16" y="44" width="648" height="100" rx="4" class="band"/>
+  <rect x="16" y="44" width="708" height="100" rx="4" class="band"/>
   <text x="28" y="66" class="name">1 · Bounded protocol state machines — TLA+ / TLC (formal/tla/)</text>
-  <text x="28" y="85" class="meta">Exhaustive finite-bound safety &amp; liveness across sync, keying, local trust, attachments, realtime, restore</text>
-  <text x="28" y="103" class="meta">Single-rule negative controls, lint:formal-maps seam checks, RestartProbeConvergence &amp; NoBrickedDevice bridges</text>
-  <text x="28" y="125" class="klabel">CI: Protocol models (3 TLC shards + negative controls) &amp; Lint (projections, formal maps, harness tests)</text>
+  <text x="28" y="85" class="meta">Exhaustive finite-bound safety &amp; liveness: sync, keying, trust, attachments, realtime</text>
+  <text x="28" y="103" class="meta">Single-rule negative controls, lint:formal-maps, RestartProbeConvergence &amp; NoBrickedDevice</text>
+  <text x="28" y="125" class="klabel">CI: Protocol models (3 TLC shards + negative controls) &amp; Lint (projections, maps, harness)</text>
 
-  <path d="M340 144 V160" class="edge" marker-end="url(#arrow)"/>
+  <path d="M370 144 V160" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="16" y="162" width="648" height="104" rx="4" class="box"/>
+  <rect x="16" y="162" width="708" height="136" rx="4" class="box"/>
   <text x="28" y="184" class="name">2 · Unbounded algebraic proofs — Lean 4 + leanchecker-paranoid (formal/lean/)</text>
-  <text x="28" y="203" class="meta">Zero-dep proofs: F3 Merkle transparency, F4 path-access / checkpoint / KEK lineage, UTF-16 order, .tbu v19 anchors</text>
-  <text x="28" y="221" class="mono">Committed vectors: transparency.json + access.json (Rust + TS) · backup_anchors.json (Rust only)</text>
-  <text x="28" y="245" class="klabel">CI: Lean proofs job (on formal/lean/ changes) · vectors replayed in core (Rust) and Lint (TS)</text>
+  <text x="28" y="203" class="meta">Zero-dep proofs: F3 Merkle transparency, F4 path-access, checkpoints &amp; KEK lineage,</text>
+  <text x="28" y="219" class="meta">canonical UTF-16 order, and .tbu v19 backup security-anchor restore merges</text>
+  <text x="28" y="239" class="mono">Vectors: transparency.json + access.json -&gt; Rust + TS</text>
+  <text x="28" y="255" class="mono">Vectors: backup_anchors.json (24 cases) -&gt; Rust only</text>
+  <text x="28" y="277" class="klabel">CI: Lean proofs (on formal/lean/ changes); vectors in Lint (TS) &amp; path-filtered core (Rust)</text>
 
-  <path d="M340 266 V282" class="edge" marker-end="url(#arrow)"/>
+  <path d="M370 298 V314" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="16" y="284" width="648" height="100" rx="4" class="kbox"/>
-  <text x="28" y="306" class="name">3 · Direct Rust CBMC proof harnesses — Kani (tearleads-fuzz/src/kani_proofs.rs)</text>
-  <text x="28" y="325" class="meta">6 #[kani::proof] harnesses over production Rust: Merkle split, UTF-16 order, .tbu headers/IVs, dates, catch-up</text>
-  <text x="28" y="343" class="mono">Local symbolic check: cargo kani -p tearleads-fuzz --tests (not run in CI)</text>
-  <text x="28" y="365" class="klabel">CI: every proof predicate compiles, passes Clippy, and is continuously sampled by Bolero in core</text>
+  <rect x="16" y="316" width="708" height="116" rx="4" class="kbox"/>
+  <text x="28" y="338" class="name">3 · Direct Rust CBMC proof harnesses — Kani (tearleads-fuzz/src/kani_proofs.rs)</text>
+  <text x="28" y="357" class="meta">6 #[kani::proof] harnesses on production Rust: Merkle split, UTF-16 order,</text>
+  <text x="28" y="373" class="meta">.tbu headers &amp; IV injectivity, Gregorian dates, and sync catch-up guards</text>
+  <text x="28" y="393" class="mono">Local: cargo kani -p tearleads-fuzz --tests (not run in CI)</text>
+  <text x="28" y="415" class="klabel">CI: compiled, Clippy-checked &amp; Bolero-sampled in core (when core or vectors change)</text>
 
-  <path d="M340 384 V400" class="edge" marker-end="url(#arrow)"/>
+  <path d="M370 432 V448" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="16" y="402" width="648" height="96" rx="4" class="band"/>
-  <text x="28" y="424" class="name">4 · Runtime property, fuzz, and multi-party E2E suites</text>
-  <text x="28" y="443" class="meta">fast-check (test:protocol-conformance in Lint) · Bolero fuzzing (test:fuzz / test:rust in core)</text>
-  <text x="28" y="461" class="meta">bob-and-alice multi-party keying oracle · chaos-monkey restore, tampering, and ransomware scenarios</text>
-  <text x="28" y="483" class="klabel">CI: Lint, core (when Rust changes), and Test (...) sharded suites gated by CI gate</text>
+  <rect x="16" y="450" width="708" height="96" rx="4" class="band"/>
+  <text x="28" y="472" class="name">4 · Runtime property, fuzz, and multi-party E2E suites</text>
+  <text x="28" y="491" class="meta">fast-check (test:protocol-conformance in Lint) · Bolero (test:rust in core)</text>
+  <text x="28" y="509" class="meta">bob-and-alice multi-party keying oracle · chaos-monkey restore &amp; tampering</text>
+  <text x="28" y="531" class="klabel">CI: Lint, path-filtered core, and Test (...) sharded suites gated by CI gate</text>
 
-  <text x="16" y="522" class="meta">Local check:fast runs TLA+ inline; CI Lint sets CI_DEFER_PROTOCOL_MODELS=1 to offload TLC to sharded jobs.</text>
+  <text x="16" y="572" class="meta">Local check:fast runs TLA+ inline; CI Lint sets CI_DEFER_PROTOCOL_MODELS=1 to offload TLC.</text>
 </svg>

@@ -17,7 +17,7 @@ concurrency, and Windows CEF persistence to pass. It also waits for native
 purchase bridge compiles, Lean proofs, Rust/WASM core checks, and Terraform
 checks when their paths change.
 
-![Tearleads CI workflow dependency graph: Detect required checks and Build core WASM fan out into Lint, Build and test, 16 sharded Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native, core, Lean proofs, and Terraform jobs alongside Protocol models shards, all feeding CI gate.](../diagrams/ci-workflow-graph.svg)
+![Tearleads CI workflow structure: Detect required checks, Build core WASM (fanning out via use-core-wasm), and Protocol models feed the always-on Lint, Build and test, 16 Test shards, 4 Web E2E shards, Postgres concurrency, and Windows CEF persistence jobs plus conditional core, Lean proofs, native, and Terraform jobs, gated by CI gate.](../diagrams/ci-workflow-graph.svg)
 
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to

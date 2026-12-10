@@ -43,19 +43,20 @@ cryptographic verification, database constraints, or integration tests.
   ([`packages/core/crates/tearleads-fuzz/`](../packages/core/crates/tearleads-fuzz/))**
   verify production Rust trust-kernel, framing, date-math, and sync catch-up
   predicates directly without modeling indirection (`cargo kani` locally;
-  `bun run --cwd packages/core test:fuzz` and `test:rust` continuously in CI's
-  `core` workflow).
+  compiled and sampled under `cargo test` via `test:all` → `test:rust` in CI's
+  `core` workflow whenever [`packages/core/`](../packages/core/) or
+  [`formal/lean/vectors/`](./lean/vectors/) change).
 - **Property tests (`test:protocol-conformance`)** exercise signed manifests,
   policy chains, ancestor paths, and Merkle mutations directly against the
   production Rust and TypeScript verifiers.
 
 ## Running the checks
 
-TLA+ models, negative controls, projections, harness fixtures, and conformance
-property tests use the mise-pinned Java 25 LTS and TLA+ tools; CI runs the pure
-TLC passes in `Protocol models (...)` (setting `CI_DEFER_PROTOCOL_MODELS=1` on
-`Lint`) and runs projections, maps, harness tests, and conformance tests in
-`Lint`:
+TLA+ models, negative controls, projections, and harness fixtures use the
+mise-pinned Java 25 LTS and TLA+ tools; CI runs the pure TLC passes in
+`Protocol models (...)` (setting `CI_DEFER_PROTOCOL_MODELS=1` on `Lint`) and
+runs projections, `lint:formal-maps`, `test:protocol-models`, and
+`test:protocol-conformance` (which needs no Java or TLC) in `Lint`:
 
 ```sh
 mise install java github:tlaplus/tlaplus
@@ -71,9 +72,11 @@ bun run test:protocol-conformance
 Lean 4 proofs use a separate ~2.8 GB toolchain pinned in
 [`.mise.toml`](../.mise.toml) and [`lean/lean-toolchain`](./lean/lean-toolchain),
 so CI runs them in the conditional `Lean proofs` job whenever
-[`lean/`](./lean/README.md) or its tooling changes (while Rust replays all
-three committed vector suites in `core` and TypeScript replays the transparency
-and access suites in `Lint`):
+[`lean/`](./lean/README.md) or its tooling changes (while TypeScript replays
+the transparency and access vector suites in `Lint`, and Rust replays all three
+committed vector suites in `core` whenever
+[`packages/core/`](../packages/core/) or
+[`formal/lean/vectors/`](./lean/vectors/) change):
 
 ```sh
 mise install github:leanprover/lean4

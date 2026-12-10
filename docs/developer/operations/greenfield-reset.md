@@ -224,10 +224,10 @@ including any API base path; see
 Old local principal caches, saved history, pending principal mutations, and
 organization provisioning attempts cannot be resumed under the new format.
 The SDK refuses obsolete tables before changing them. Local backup version 17
-introduced this projection format (current clients require v19) and rejects
-older backups; relabeling an old backup is not a migration. Do not silently
-erase identity pins or checkpoints to bypass a refusal. Clearing local data is
-an explicit security reset
+introduced this projection format; current clients require v19 and reject older
+backups; relabeling an old backup is not a migration. Do not silently erase
+identity pins or checkpoints to bypass a refusal. Clearing local data is an
+explicit security reset
 ([existing client devices](#external-and-operational-state-to-address)).
 
 Merging the format change does not perform or authorize a deployed-data reset.

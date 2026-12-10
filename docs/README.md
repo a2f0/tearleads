@@ -28,7 +28,7 @@ shared terms.
 - [Access plane](access-plane.md): signed
   [access events](./glossary/access.md#access-event), manifests, and
   [effective access](./glossary/access.md#effective-access).
-- [Rust core architecture](developer/rust-architecture.md): the 15-crate Rust
+- [Rust core architecture](developer/rust-architecture.md): the multi-crate Rust
   workspace, WASM and native host topologies, and TS-to-Rust bridge singletons;
   see also [Rust, WASM, and Protobuf standards](developer/rust-standards.md)
   and [`packages/core/README.md`](../packages/core/README.md).
@@ -43,7 +43,7 @@ shared terms.
 - [Storage layout](storage-layout.md): local encrypted SQLite, OPFS/native/CLI
   blob layouts, and R2 object formats.
 - [Backup and restore](backup-and-restore.md): exporting, reading, and restoring
-  a local `.tbu` v19 backup.
+  a local `.tbu` backup.
 - [Headless domain and CLI hosts](../packages/app-domain/README.md): shared
   document definitions and projections (`@tearleads/app-domain`),
   [`@tearleads/cli`](../packages/cli/README.md), and standalone Rust
