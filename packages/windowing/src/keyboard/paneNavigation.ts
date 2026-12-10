@@ -1,6 +1,5 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
-  type ContentFocusTargetRef,
   consumeKeyEvent,
   focusPaneOnEvent,
   handleTabPaneSwitch,
@@ -180,11 +179,12 @@ function handleF6PaneCycle(
 /**
  * Window- and routed-shell-level keyboard navigation:
  * - In tablet routed mode when the left navigation drawer is pinned (expanded),
- *   `Tab` / `Shift+Tab` bounces directly back and forth between the left drawer
- *   and the main right content pane (skipping any internal app sidebar), while
- *   inline `<form>`s, `[data-keyboard-tab-scope="true"]` editors, table/grid
- *   header controls entered via `Alt+ArrowUp`, modals/menus, and surrounding
- *   shell chrome keep normal Tab traversal.
+ *   `Tab` bounces back and forth between the left drawer and the main right
+ *   content pane (skipping any internal app sidebar) while keeping every
+ *   content control, inline `<form>`, `[data-keyboard-tab-scope="true"]`
+ *   editor, and table/grid header entered via `Alt+ArrowUp` reachable, and
+ *   allowing `Shift+Tab` from the left drawer to exit to surrounding shell
+ *   chrome without trapping focus.
  * - Everywhere else (desktop windows, collapsed tablet rail, bottom launcher,
  *   and mobile), `Tab` / `Shift+Tab` glides cleanly between sidebar and content
  *   panes without snagging on resize separators or table/grid header chrome and
@@ -203,7 +203,6 @@ export function handlePaneNavigationKeyDown(
   options: {
     canGoBack?: boolean | undefined;
     canGoForward?: boolean | undefined;
-    lastContentTargetRef?: ContentFocusTargetRef | undefined;
     onGoBack?: (() => void) | undefined;
     onGoForward?: (() => void) | undefined;
     root: HTMLElement | null;
@@ -233,6 +232,6 @@ export function handlePaneNavigationKeyDown(
     return;
   }
   if (event.key === "Tab") {
-    handleTabPaneSwitch(event, options.root, options.lastContentTargetRef);
+    handleTabPaneSwitch(event, options.root);
   }
 }

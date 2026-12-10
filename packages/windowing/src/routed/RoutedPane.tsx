@@ -146,7 +146,7 @@ interface RoutedPaneSurfaceProps
   navigationRailExpanded: boolean;
   onToggleLauncherPlacement: (wasOpen: boolean) => void;
   onToggleNavigationRail: () => void;
-  pendingRailFocusRef: RefObject<boolean>;
+  pendingRailFocusAppIdRef: RefObject<string | null>;
   sheetId: string;
   sidebarId: string;
   tier: RoutedLayoutTier;
@@ -293,7 +293,7 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
   const { handleKeyDown, handleNavigateRail } = useRoutedPaneKeyboard({
     activeAppId,
     closeDrawer: overlays.closeDrawer,
-    pendingRailFocusRef: props.pendingRailFocusRef,
+    pendingRailFocusAppIdRef: props.pendingRailFocusAppIdRef,
     surfaceRef,
   });
 
@@ -402,7 +402,7 @@ export function RoutedPane({
   const launcherPlacement =
     fixedLauncherPlacement ?? storedLauncherPlacement ?? "side";
   const [navigationRailExpanded, setNavigationRailExpanded] = useState(false);
-  const pendingRailFocusRef = useRef(false);
+  const pendingRailFocusAppIdRef = useRef<string | null>(null);
   // The route only ever names one of the launcher's apps, so the root route is
   // the one case that falls back to the home app.
   const activeAppId = appId ?? resolveLauncherHomeAppId(definition);
@@ -412,7 +412,7 @@ export function RoutedPane({
     return preferences ? ids.filter(preferences.isVisible) : ids;
   }, [appIds, definition, preferences]);
   const toggleNavigationRail = useCallback(() => {
-    pendingRailFocusRef.current = false;
+    pendingRailFocusAppIdRef.current = null;
     setNavigationRailExpanded(invertBoolean);
   }, []);
   const toggleLauncherPlacement = useCallback(
@@ -420,7 +420,7 @@ export function RoutedPane({
       if (!allowLauncherPlacementToggle) {
         return;
       }
-      pendingRailFocusRef.current = false;
+      pendingRailFocusAppIdRef.current = null;
       const next =
         (storedLauncherPlacement ?? "side") === "side" ? "bottom" : "side";
       setNavigationRailExpanded(next === "side" && wasOpen);
@@ -451,7 +451,7 @@ export function RoutedPane({
       navigationRailExpanded={navigationRailExpanded}
       onToggleLauncherPlacement={toggleLauncherPlacement}
       onToggleNavigationRail={toggleNavigationRail}
-      pendingRailFocusRef={pendingRailFocusRef}
+      pendingRailFocusAppIdRef={pendingRailFocusAppIdRef}
       sheetId={`${idPrefix}-sheet`}
       sidebarId={`${idPrefix}-sidebar`}
       tier={tier}

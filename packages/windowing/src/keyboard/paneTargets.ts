@@ -166,27 +166,6 @@ function focusNavRailTarget(navRail: HTMLElement): boolean {
 }
 
 /**
- * True when a previously focused control inside `content` is still attached,
- * visible, enabled, tabbable, and outside modals/menus and composite header
- * chrome, so bouncing Tab back from the pinned rail can restore it cleanly.
- */
-export function canRestoreContentFocus(
-  content: HTMLElement,
-  element: HTMLElement,
-): boolean {
-  return (
-    element.isConnected &&
-    element !== content &&
-    content.contains(element) &&
-    element.tabIndex >= 0 &&
-    !isHiddenOrInert(element) &&
-    !element.matches(":disabled") &&
-    !isModalOrMenuTarget(element) &&
-    !isCompositeHeaderChrome(element)
-  );
-}
-
-/**
  * Focus the preferred interactive control inside a pane: its marked primary
  * composite (e.g. a folder's item list or table), else its first tabbable
  * control, else the pane container itself when programmatically focusable.

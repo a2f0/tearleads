@@ -98,15 +98,9 @@ export const WINDOWING_PANE_SHORTCUT_SECTION: KeyboardShortcutSection = {
   shortcuts: [
     {
       chords: [["Tab"], ["Shift", "Tab"]],
-      description: "Move between sidebar and content",
-      id: "pane-tab-windowed",
-      modes: ["windowed"],
-    },
-    {
-      chords: [["Tab"], ["Shift", "Tab"]],
-      description: "Toggle between pinned left drawer and content",
-      id: "pane-tab-routed",
-      modes: ["routed"],
+      description:
+        "Move between panes (or toggle pinned left drawer and content)",
+      id: "pane-tab",
     },
     {
       chords: [["F6"], ["Shift", "F6"]],

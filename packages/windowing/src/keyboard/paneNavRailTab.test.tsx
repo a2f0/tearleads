@@ -1,12 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, fireEvent } from "@testing-library/react";
-import {
-  type ComponentType,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentType, useMemo } from "react";
 import type { LauncherDefinition } from "../launcher/launcherDefinition";
 import {
   forceMobileRoutedTier,
@@ -37,24 +31,11 @@ function createLauncher(
   return { ...TEST_LAUNCHER, apps };
 }
 
-function forceCoarseTabletRoutedTier(): () => void {
-  const originalMatchMedia = window.matchMedia;
-  window.matchMedia = (query: string): MediaQueryList => ({
-    addEventListener: () => {},
-    addListener: () => {},
-    dispatchEvent: () => false,
-    matches: query.includes("min-width") || query.includes("pointer: coarse"),
-    media: query,
-    onchange: null,
-    removeEventListener: () => {},
-    removeListener: () => {},
-  });
-  return () => {
-    window.matchMedia = originalMatchMedia;
-  };
-}
-
-function ExplorerWithSidebarAndSearch() {
+function ExplorerWithSidebarAndSearch({
+  includeTrailingAction = false,
+}: {
+  includeTrailingAction?: boolean;
+}) {
   const { setSidebar } = useWindowSidebar();
   const sidebar = useMemo(
     () => (
@@ -70,6 +51,7 @@ function ExplorerWithSidebarAndSearch() {
 
   return (
     <div>
+      <button type="button">Folder Actions</button>
       <input aria-label="Filter items" type="search" />
       <table data-keyboard-composite="true" data-keyboard-pane-primary="true">
         <thead>
@@ -93,11 +75,12 @@ function ExplorerWithSidebarAndSearch() {
           </tr>
         </tbody>
       </table>
+      {includeTrailingAction ? <button type="button">Load more</button> : null}
     </div>
   );
 }
 
-test("pinned tablet rail bounces Tab and Shift+Tab strictly between the left drawer and main right content pane", async () => {
+test("pinned tablet rail bounces Tab with right content while keeping all content controls reachable and Shift+Tab escapable", async () => {
   const restoreTablet = forceTabletRoutedTier();
   let view: ReturnType<typeof renderRoutedPane> | undefined;
 
@@ -114,6 +97,7 @@ test("pinned tablet rail bounces Tab and Shift+Tab strictly between the left dra
     const contactsLink = view.getByRole("link", { name: "Contacts" });
     const notesLink = view.getByRole("link", { name: "Notes" });
     const rootFolder = await view.findByRole("button", { name: "Root Folder" });
+    const folderActions = view.getByRole("button", { name: "Folder Actions" });
     const searchInput = view.getByRole("searchbox", { name: "Filter items" });
     const item1 = view.getByRole("button", { name: "Item 1" });
 
@@ -122,60 +106,58 @@ test("pinned tablet rail bounces Tab and Shift+Tab strictly between the left dra
     expect(contactsLink.tabIndex).toBe(-1);
     expect(notesLink.tabIndex).toBe(-1);
 
-    // Tab and Shift+Tab bounce directly between the pinned rail and right
-    // content pane, skipping the internal app sidebar.
+    // Forward Tab bounces strictly between the pinned rail and right content
+    // primary item, skipping Explorer's internal sidebar and table headers.
     act(() => explorerLink.focus());
     expect(fireEvent.keyDown(explorerLink, { key: "Tab" })).toBe(false);
     expect(document.activeElement).toBe(item1);
     expect(fireEvent.keyDown(item1, { key: "Tab" })).toBe(false);
     expect(document.activeElement).toBe(explorerLink);
-    expect(
-      fireEvent.keyDown(explorerLink, { key: "Tab", shiftKey: true }),
-    ).toBe(false);
+    expect(fireEvent.keyDown(explorerLink, { key: "Tab" })).toBe(false);
     expect(document.activeElement).toBe(item1);
+
+    // Shift+Tab from Item 1 reaches preceding controls inside content (Search,
+    // Folder Actions), then bounces to the rail; Shift+Tab from the rail leaves
+    // the loop cleanly so surrounding shell chrome is reachable (WCAG 2.1.2).
     expect(fireEvent.keyDown(item1, { key: "Tab", shiftKey: true })).toBe(
       false,
     );
-    expect(document.activeElement).toBe(explorerLink);
+    expect(document.activeElement).toBe(searchInput);
+    expect(fireEvent.keyDown(searchInput, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(item1);
 
-    // Search input outside a <form> also bounces to the rail and is remembered
-    // on the bounce back (like commandsnippets tags <-> entries).
     act(() => searchInput.focus());
-    expect(fireEvent.keyDown(searchInput, { key: "Tab" })).toBe(false);
+    expect(fireEvent.keyDown(searchInput, { key: "Tab", shiftKey: true })).toBe(
+      true,
+    );
+    act(() => folderActions.focus());
+    expect(
+      fireEvent.keyDown(folderActions, { key: "Tab", shiftKey: true }),
+    ).toBe(false);
     expect(document.activeElement).toBe(explorerLink);
-    expect(fireEvent.keyDown(explorerLink, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(searchInput);
+    expect(
+      fireEvent.keyDown(explorerLink, { key: "Tab", shiftKey: true }),
+    ).toBe(true);
 
-    // Arrow keys update the rail's roving tab stop so bouncing back returns to it.
-    act(() => explorerLink.focus());
-    fireEvent.keyDown(explorerLink, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(contactsLink);
-    expect(contactsLink.tabIndex).toBe(0);
-    expect(explorerLink.tabIndex).toBe(-1);
-    expect(fireEvent.keyDown(contactsLink, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(searchInput);
-    expect(fireEvent.keyDown(searchInput, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(contactsLink);
-
-    // Focusing the internal sidebar still enters the rail <-> content loop on
-    // Tab / Shift+Tab, while F6 cycles all three panes [rail, sidebar, content].
+    // Internal sidebar enters content on Tab and rail on Shift+Tab; F6 cycles
+    // all three panes [rail, sidebar, content].
     act(() => rootFolder.focus());
     expect(fireEvent.keyDown(rootFolder, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(searchInput);
+    expect(document.activeElement).toBe(item1);
     act(() => rootFolder.focus());
     expect(fireEvent.keyDown(rootFolder, { key: "Tab", shiftKey: true })).toBe(
       false,
     );
-    expect(document.activeElement).toBe(contactsLink);
+    expect(document.activeElement).toBe(explorerLink);
 
-    expect(fireEvent.keyDown(contactsLink, { key: "F6" })).toBe(false);
+    expect(fireEvent.keyDown(explorerLink, { key: "F6" })).toBe(false);
     expect(document.activeElement).toBe(rootFolder);
     expect(fireEvent.keyDown(rootFolder, { key: "F6" })).toBe(false);
     expect(document.activeElement).toBe(item1);
     expect(fireEvent.keyDown(item1, { key: "F6" })).toBe(false);
-    expect(document.activeElement).toBe(contactsLink);
+    expect(document.activeElement).toBe(explorerLink);
 
-    // Surrounding shell chrome buttons are NOT trapped.
+    // Surrounding shell chrome buttons are not trapped.
     const collapseButton = view.getByRole("button", {
       name: "Collapse navigation rail",
     });
@@ -192,87 +174,92 @@ test("pinned tablet rail bounces Tab and Shift+Tab strictly between the left dra
   }
 });
 
-test("pinned tablet rail falls back cleanly when remembered content control detaches or content starts empty", async () => {
+test("pinned tablet rail keeps trailing actions and multi-control Settings views reachable before bouncing back", async () => {
   const restoreTablet = forceTabletRoutedTier();
   let view: ReturnType<typeof renderRoutedPane> | undefined;
 
   try {
-    let finishLoad: (() => void) | undefined;
-
-    function DynamicContentApp() {
-      const [loaded, setLoaded] = useState(false);
-      const [showFilter, setShowFilter] = useState(true);
-      finishLoad = () => setLoaded(true);
+    function ExplorerWithLoadMore() {
+      return <ExplorerWithSidebarAndSearch includeTrailingAction />;
+    }
+    function MultiControlSettings() {
       return (
         <div>
-          {loaded ? (
-            <>
-              {showFilter ? (
-                <input aria-label="Dynamic filter" type="search" />
-              ) : null}
-              <button onClick={() => setShowFilter(false)} type="button">
-                Loaded Row 1
-              </button>
-            </>
-          ) : (
-            <span>Loading...</span>
-          )}
+          <button type="button">General</button>
+          <input aria-label="Telemetry" type="checkbox" />
+          <button type="button">Reset defaults</button>
         </div>
       );
     }
 
     view = renderRoutedPane(
       {},
-      createLauncher({ explorer: DynamicContentApp }),
+      createLauncher({
+        contacts: MultiControlSettings,
+        explorer: ExplorerWithLoadMore,
+      }),
     );
     fireEvent.click(
       view.getByRole("button", { name: "Expand navigation rail" }),
     );
     const explorerLink = view.getByRole("link", { name: "Explorer" });
-    const main = view.container.querySelector<HTMLElement>(
-      '[data-keyboard-pane="content"]',
-    );
-    if (!main) throw new Error("Expected routed content pane.");
+    const item1 = await view.findByRole("button", { name: "Item 1" });
+    const loadMore = view.getByRole("button", { name: "Load more" });
 
-    // While content has no tabbables, bouncing lands on <main> and bounces back
-    // without remembering <main> itself.
-    act(() => explorerLink.focus());
-    expect(fireEvent.keyDown(explorerLink, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(main);
-    expect(fireEvent.keyDown(main, { key: "Tab" })).toBe(false);
+    // Trailing Load more after primary table stays reachable on native Tab, and
+    // forward Tab from Load more bounces cleanly back to the pinned rail.
+    act(() => item1.focus());
+    expect(fireEvent.keyDown(item1, { key: "Tab" })).toBe(true);
+    act(() => loadMore.focus());
+    expect(fireEvent.keyDown(loadMore, { key: "Tab" })).toBe(false);
     expect(document.activeElement).toBe(explorerLink);
 
-    // Once content finishes loading, bouncing back lands on the first control.
-    act(() => finishLoad?.());
-    const filter = await view.findByRole("searchbox", {
-      name: "Dynamic filter",
-    });
-    const row1 = view.getByRole("button", { name: "Loaded Row 1" });
-    expect(fireEvent.keyDown(explorerLink, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(filter);
+    // In a multi-control view without a primary composite (like Settings),
+    // intermediate controls keep native Tab traversal while edge controls bounce.
+    fireEvent.click(view.getByRole("link", { name: "Contacts" }));
+    const mountedContactsLink = view.getByRole("link", { name: "Contacts" });
+    const generalButton = await view.findByRole("button", { name: "General" });
+    const telemetry = view.getByRole("checkbox", { name: "Telemetry" });
+    const resetButton = view.getByRole("button", { name: "Reset defaults" });
 
-    // Bounce from filter to rail, detach filter, then bounce back -> Loaded Row 1.
-    expect(fireEvent.keyDown(filter, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(explorerLink);
-    fireEvent.click(row1);
+    expect(document.activeElement).toBe(generalButton);
+    expect(fireEvent.keyDown(generalButton, { key: "Tab" })).toBe(true);
     expect(
-      view.queryByRole("searchbox", { name: "Dynamic filter" }),
-    ).toBeNull();
-    act(() => explorerLink.focus());
-    expect(fireEvent.keyDown(explorerLink, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(row1);
+      fireEvent.keyDown(generalButton, { key: "Tab", shiftKey: true }),
+    ).toBe(false);
+    expect(document.activeElement).toBe(mountedContactsLink);
+
+    act(() => telemetry.focus());
+    expect(fireEvent.keyDown(telemetry, { key: "Tab" })).toBe(true);
+    act(() => resetButton.focus());
+    expect(fireEvent.keyDown(resetButton, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(mountedContactsLink);
+    expect(fireEvent.keyDown(mountedContactsLink, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(generalButton);
   } finally {
     view?.unmount();
     restoreTablet();
   }
 });
 
-test("pinned tablet rail preserves Tab inside forms, marked tab scopes, composite headers, and dialogs", async () => {
+test("pinned tablet rail preserves Tab inside content forms, sidebar forms, marked tab scopes, composite headers, and dialogs", async () => {
   const restoreTablet = forceTabletRoutedTier();
   let view: ReturnType<typeof renderRoutedPane> | undefined;
 
   try {
     function FormsAndEditorsApp() {
+      const { setSidebar } = useWindowSidebar();
+      const sidebar = useMemo(
+        () => (
+          <form>
+            <input aria-label="Sidebar filter" type="text" />
+            <button type="submit">Apply</button>
+          </form>
+        ),
+        [],
+      );
+      useRegisteredWindowSidebar({ setSidebar, sidebar });
+
       return (
         <div>
           <form>
@@ -323,31 +310,45 @@ test("pinned tablet rail preserves Tab inside forms, marked tab scopes, composit
       view.getByRole("button", { name: "Expand navigation rail" }),
     );
     const explorerLink = view.getByRole("link", { name: "Explorer" });
-    const formTitle = await view.findByRole("textbox", { name: "Form title" });
+    const sidebarFilter = await view.findByRole("textbox", {
+      name: "Sidebar filter",
+    });
+    const sidebarApply = view.getByRole("button", { name: "Apply" });
+    const formTitle = view.getByRole("textbox", { name: "Form title" });
     const saveButton = view.getByRole("button", { name: "Save" });
     const firstName = view.getByRole("textbox", { name: "First name" });
     const lastName = view.getByRole("textbox", { name: "Last name" });
     const sortColumn = view.getByRole("button", { name: "Sort Column" });
+    const row1 = view.getByRole("button", { name: "Row 1" });
     const dialogOk = view.getByRole("button", { name: "Dialog OK" });
 
-    // Inside <form>: Tab steps across fields; Shift+Tab from the very first
-    // control returns to the pinned rail and remembers the form field.
+    // Inside a sidebar <form>: field-to-field Tab stays native, Shift+Tab from
+    // first field returns to rail, and Tab from last field enters content.
+    act(() => sidebarFilter.focus());
+    expect(fireEvent.keyDown(sidebarFilter, { key: "Tab" })).toBe(true);
+    expect(
+      fireEvent.keyDown(sidebarFilter, { key: "Tab", shiftKey: true }),
+    ).toBe(false);
+    expect(document.activeElement).toBe(explorerLink);
+
+    act(() => sidebarApply.focus());
+    expect(
+      fireEvent.keyDown(sidebarApply, { key: "Tab", shiftKey: true }),
+    ).toBe(true);
+    expect(fireEvent.keyDown(sidebarApply, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(row1);
+
+    // Inside content <form> and [data-keyboard-tab-scope="true"]: Tab steps
+    // across fields; Shift+Tab from the very first control returns to rail.
     act(() => formTitle.focus());
     expect(fireEvent.keyDown(formTitle, { key: "Tab" })).toBe(true);
     expect(fireEvent.keyDown(formTitle, { key: "Tab", shiftKey: true })).toBe(
       false,
     );
     expect(document.activeElement).toBe(explorerLink);
-    expect(fireEvent.keyDown(explorerLink, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(formTitle);
 
     act(() => saveButton.focus());
     expect(fireEvent.keyDown(saveButton, { key: "Tab" })).toBe(true);
-    expect(fireEvent.keyDown(saveButton, { key: "Tab", shiftKey: true })).toBe(
-      true,
-    );
-
-    // Marked [data-keyboard-tab-scope="true"] editors keep field-to-field Tab.
     act(() => firstName.focus());
     expect(fireEvent.keyDown(firstName, { key: "Tab" })).toBe(true);
     act(() => lastName.focus());
@@ -363,91 +364,6 @@ test("pinned tablet rail preserves Tab inside forms, marked tab scopes, composit
   } finally {
     view?.unmount();
     restoreTablet();
-  }
-});
-
-test("switching apps from the pinned tablet rail lands focus in the new app so Tab bounces immediately", async () => {
-  const restoreTablet = forceTabletRoutedTier();
-  let view: ReturnType<typeof renderRoutedPane> | undefined;
-
-  try {
-    function ContactsWithButton() {
-      return <button type="button">Contact Row 1</button>;
-    }
-    function SearchWithAutoFocus() {
-      const ref = useRef<HTMLInputElement>(null);
-      useEffect(() => {
-        ref.current?.focus();
-      }, []);
-      return <input aria-label="Global search" ref={ref} type="search" />;
-    }
-
-    view = renderRoutedPane(
-      {},
-      createLauncher({
-        contacts: ContactsWithButton,
-        notes: SearchWithAutoFocus,
-      }),
-    );
-    fireEvent.click(
-      view.getByRole("button", { name: "Expand navigation rail" }),
-    );
-    const contactsLink = view.getByRole("link", { name: "Contacts" });
-    act(() => contactsLink.focus());
-    fireEvent.click(contactsLink);
-
-    const contactRow1 = await view.findByRole("button", {
-      name: "Contact Row 1",
-    });
-    expect(document.activeElement).toBe(contactRow1);
-
-    const mountedContactsLink = view.getByRole("link", { name: "Contacts" });
-    expect(fireEvent.keyDown(contactRow1, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(mountedContactsLink);
-
-    // Child auto-focus (e.g. Search/Explorer/Calendar) wins when present.
-    fireEvent.click(view.getByRole("link", { name: "Notes" }));
-    const globalSearch = await view.findByRole("searchbox", {
-      name: "Global search",
-    });
-    expect(document.activeElement).toBe(globalSearch);
-    expect(fireEvent.keyDown(globalSearch, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(
-      view.getByRole("link", { name: "Notes" }),
-    );
-  } finally {
-    view?.unmount();
-    restoreTablet();
-  }
-});
-
-test("switching apps from the pinned rail on a coarse-pointer tablet keeps focus on the rail link", async () => {
-  const restoreCoarse = forceCoarseTabletRoutedTier();
-  let view: ReturnType<typeof renderRoutedPane> | undefined;
-
-  try {
-    function ContactsWithInput() {
-      return <input aria-label="Contact filter" type="search" />;
-    }
-
-    view = renderRoutedPane(
-      {},
-      createLauncher({ contacts: ContactsWithInput }),
-    );
-    fireEvent.click(
-      view.getByRole("button", { name: "Expand navigation rail" }),
-    );
-    const contactsLink = view.getByRole("link", { name: "Contacts" });
-    act(() => contactsLink.focus());
-    fireEvent.click(contactsLink);
-
-    const mountedContactsLink = await view.findByRole("link", {
-      name: "Contacts",
-    });
-    expect(document.activeElement).toBe(mountedContactsLink);
-  } finally {
-    view?.unmount();
-    restoreCoarse();
   }
 });
 

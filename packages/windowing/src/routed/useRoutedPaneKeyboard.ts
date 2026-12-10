@@ -3,7 +3,6 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useRef,
 } from "react";
 import { handlePaneNavigationKeyDown } from "../keyboard/paneNavigation";
 import {
@@ -31,35 +30,36 @@ function isCoarsePointer(): boolean {
 /**
  * Keyboard navigation and pinned-rail focus handoff for {@link RoutedPane}.
  *
- * Keeps a per-mount remembered content focus target so bouncing `Tab` from
- * the right content pane to the pinned tablet rail and back returns to the
- * same control (for example a search box or active item). When switching to a
- * different app from the pinned rail, ensures focus does not drop to
- * `document.body` after the active-app subtree remounts, while letting child
- * auto-focus effects (like Explorer/Search/Calendar search boxes) win first
- * and avoiding opening the software keyboard on coarse-pointer hosts.
+ * When switching to a different app from the pinned tablet rail, tags the
+ * pending handoff with the target `appId` so that after the active-app subtree
+ * remounts, focus does not drop to `document.body` while letting child
+ * auto-focus effects (like Explorer/Search/Calendar search boxes) win first,
+ * ignoring stale or redirected remounts, and avoiding opening the software
+ * keyboard on coarse-pointer hosts.
  */
 export function useRoutedPaneKeyboard(params: {
   activeAppId: string;
   closeDrawer: () => void;
-  pendingRailFocusRef: RefObject<boolean>;
+  pendingRailFocusAppIdRef: RefObject<string | null>;
   surfaceRef: RefObject<HTMLElement | null>;
 }) {
-  const { activeAppId, closeDrawer, pendingRailFocusRef, surfaceRef } = params;
+  const { activeAppId, closeDrawer, pendingRailFocusAppIdRef, surfaceRef } =
+    params;
   const { history } = useLauncherNavigationState();
   const { goBack, goForward } = useLauncherNavigationActions();
   const backAction = useWindowBackActionValue();
-  const lastContentTargetRef = useRef<HTMLElement | null>(null);
 
   // Parent effects run after child mount effects, so a newly mounted mini-app
   // that self-focuses (for example via useOpenSearchFocus) keeps focus; when
-  // an app leaves focus on document.body, land it inside the pane so Tab can
-  // immediately bounce back to the pinned left drawer.
+  // an app leaves focus on document.body (including while a lazy/Suspense
+  // child is still loading, since <main tabIndex={-1}> is focusable), land it
+  // inside the pane so Tab can immediately bounce back to the pinned drawer.
   useEffect(() => {
-    if (!pendingRailFocusRef.current) {
+    const pendingAppId = pendingRailFocusAppIdRef.current;
+    pendingRailFocusAppIdRef.current = null;
+    if (pendingAppId !== activeAppId) {
       return;
     }
-    pendingRailFocusRef.current = false;
     const surface = surfaceRef.current;
     if (!surface) {
       return;
@@ -81,16 +81,15 @@ export function useRoutedPaneKeyboard(params: {
     } else {
       focusPaneTarget(content);
     }
-  }, [pendingRailFocusRef, surfaceRef]);
+  }, [activeAppId, pendingRailFocusAppIdRef, surfaceRef]);
 
   const handleNavigateRail = useCallback(
     (targetAppId: string) => {
       closeDrawer();
-      if (targetAppId !== activeAppId) {
-        pendingRailFocusRef.current = true;
-      }
+      pendingRailFocusAppIdRef.current =
+        targetAppId !== activeAppId ? targetAppId : null;
     },
-    [activeAppId, closeDrawer, pendingRailFocusRef],
+    [activeAppId, closeDrawer, pendingRailFocusAppIdRef],
   );
 
   const handleKeyDown = useCallback(
@@ -98,7 +97,6 @@ export function useRoutedPaneKeyboard(params: {
       handlePaneNavigationKeyDown(event, {
         canGoBack: backAction ? !backAction.disabled : history.canGoBack,
         canGoForward: history.canGoForward,
-        lastContentTargetRef,
         onGoBack: backAction?.onClick ?? goBack,
         onGoForward: goForward,
         root: surfaceRef.current,

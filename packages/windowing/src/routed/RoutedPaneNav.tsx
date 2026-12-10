@@ -101,6 +101,14 @@ function RoutedPaneNavPanel({
       aria-label="Apps"
       className="routed-pane-nav-panel"
       id={id}
+      onBlur={(event) => {
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          setFocusedAppId(null);
+        }
+      }}
       onKeyDown={(event) =>
         handleNavListKeyDown(event, "a.routed-pane-nav-link", false)
       }
