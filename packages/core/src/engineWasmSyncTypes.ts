@@ -211,17 +211,34 @@ export interface EngineWasmSyncMethods {
     localId: string,
     documentId: string,
   ): EngineWasmSyncStatus;
+  /**
+   * Starts a step-driven document pull page. Shares the runtime's single
+   * in-flight HTTP slot (`pendingHttpRequestId`) with background lanes and
+   * rejects with `[sync_http_busy]` if occupied; callers retry once idle.
+   */
   syncPullDocumentPage(
     frontier: EngineWasmPullDocumentPageInput,
   ): EngineWasmSyncStatus;
+  /**
+   * Fetches a document purge proof over the shared single in-flight HTTP slot;
+   * rejects with `[sync_http_busy]` while another request is in flight.
+   */
   syncFetchPurgeProof(
     documentId: string,
     checkpointManifestHash?: string,
   ): EngineWasmSyncStatus;
+  /**
+   * Queries container writer projections over the shared single in-flight HTTP
+   * slot; rejects with `[sync_http_busy]` while another request is in flight.
+   */
   syncQueryContainerProjections(
     containerIds: ReadonlyArray<string>,
     includeMetadataDocument?: boolean,
   ): EngineWasmSyncStatus;
+  /**
+   * Lists server attachments for a document over the shared single in-flight
+   * HTTP slot; rejects with `[sync_http_busy]` while another request is in flight.
+   */
   syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
   syncStep(): EngineWasmSyncStatus;
   syncDeliverHttpResponse(

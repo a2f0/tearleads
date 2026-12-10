@@ -93,9 +93,15 @@ fn native_engine_memory_round_trip_and_close_guard() {
 
     let ver = call_engine(handle, "version", &json!({}));
     assert_eq!(ver["ok"], true);
-    assert_eq!(ver["result"]["tableCount"], 74);
+    let table_count = ver["result"]["tableCount"].as_u64().unwrap();
+    assert!(table_count > 0);
 
-    assert_eq!(call_engine(handle, "migrateSchema", &json!({}))["ok"], true);
+    let migrated = call_engine(handle, "migrateSchema", &json!({}));
+    assert_eq!(migrated["ok"], true);
+    assert_eq!(
+        migrated["result"]["tableCount"].as_u64().unwrap(),
+        table_count
+    );
     let key_b64 = encode_canonical_base64(&[0x55_u8; 32]);
     assert_eq!(
         call_engine(

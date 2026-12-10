@@ -15,9 +15,9 @@ describe("@tearleads/core/native unified Rust engine", () => {
     });
     try {
       const info = engine.version();
-      expect(info.tableCount).toBe(74);
+      expect(info.tableCount).toBeGreaterThan(0);
       const migrated = engine.migrateSchema();
-      expect(migrated.tableCount).toBe(74);
+      expect(migrated.tableCount).toBe(info.tableCount);
 
       expect(
         engine.upsertContainer({

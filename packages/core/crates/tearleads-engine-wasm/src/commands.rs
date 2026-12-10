@@ -185,6 +185,22 @@ pub(crate) fn opt_str<'a>(
     Ok(Some(s))
 }
 
+pub(crate) fn opt_bool(
+    params: &Value,
+    field: &str,
+    default: bool,
+) -> Result<bool, (&'static str, String)> {
+    match params.get(field) {
+        None | Some(Value::Null) => Ok(default),
+        Some(raw) => raw.as_bool().ok_or_else(|| {
+            (
+                "invalid_params",
+                format!("optional field '{field}' must be a boolean"),
+            )
+        }),
+    }
+}
+
 fn cmd_migrate_schema<H: EngineHostCallbacks>(host: &H) -> Result<Value, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let now_ms = i64::try_from(host.now_ms()).unwrap_or(i64::MAX);

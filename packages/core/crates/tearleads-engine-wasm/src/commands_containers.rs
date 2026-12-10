@@ -12,7 +12,7 @@ use tearleads_client::repos::search::{
     delete_container_search_entry, search_containers_hybrid, upsert_container_search_entry,
 };
 
-use crate::commands::{opt_str, req_str};
+use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 
 fn encode_container_summary(c: &ContainerRecord) -> Value {
@@ -41,15 +41,7 @@ pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
     let id = req_str(params, "id")?.to_owned();
     let organization_id = req_str(params, "organizationId")?.to_owned();
     let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
-    let root_lane_member = match params.get("rootLaneMember") {
-        None | Some(Value::Null) => parent_id.is_none(),
-        Some(raw) => raw.as_bool().ok_or_else(|| {
-            (
-                "invalid_params",
-                "optional field 'rootLaneMember' must be a boolean".to_owned(),
-            )
-        })?,
-    };
+    let root_lane_member = opt_bool(params, "rootLaneMember", parent_id.is_none())?;
     let display_name = opt_str(params, "displayName")?.map(str::to_owned);
     let record = ContainerRecord {
         id: id.clone(),
@@ -128,7 +120,8 @@ pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
 
 /// Local-only cascade container cleanup (recursively deletes the requested
 /// containers, all descendant child containers, and their FTS5 search entries;
-/// does not queue a server-side container delete intent).
+/// does not queue a server-side container delete intent). `deletedCount` counts
+/// every existing container removed across the deleted subtree(s).
 pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

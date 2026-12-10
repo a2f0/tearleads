@@ -113,7 +113,11 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
         let mut storage = HostStoragePort::new(host);
-        if self.is_document_keys_org_blocked(&mut storage, local_id, document_id)? {
+        if self
+            .engine
+            .is_document_keys_org_blocked(&mut storage, local_id, document_id)
+            .map_err(|e| ("sync_error", e.to_string()))?
+        {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             self.engine

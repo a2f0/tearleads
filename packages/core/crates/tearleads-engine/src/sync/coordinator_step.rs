@@ -1,8 +1,12 @@
 //! Step-driven lifecycle, client-construction, refusal, and lane-parking
 //! helpers for [`super::coordinator::SyncEngine`].
 
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use std::collections::BTreeSet;
+
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_client::sync::attention::SyncRefusalCode;
+use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 
 use super::SyncError;
@@ -65,6 +69,58 @@ impl SyncEngine {
         for (_, kind) in self.pause_gate.take_parked() {
             self.scheduler.request_immediate(kind, None);
         }
+    }
+
+    /// Removes any parked document or attachment sync lanes matching `local_id`
+    /// or `server_doc_id` so a locally deleted document is not replayed on org resume.
+    pub fn drop_parked_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
+        self.pause_gate.retain_parked(|_, kind| match kind {
+            SyncLaneKind::DocumentSync {
+                local_id: lid,
+                document_id: did,
+            }
+            | SyncLaneKind::AttachmentSync {
+                local_id: lid,
+                document_id: did,
+            } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
+            SyncLaneKind::ContainerParent { .. } | SyncLaneKind::ContainerDocuments { .. } => true,
+        });
+    }
+
+    /// Returns `true` when sync for a document identified by `(local_id, document_id)`
+    /// is blocked by organization sync pauses. Unions container links across both keys
+    /// so a paused link on either key always blocks, and fails closed if neither key
+    /// resolves to any container.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on SQLite read failure.
+    pub fn is_document_keys_org_blocked<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        local_id: &str,
+        document_id: &str,
+    ) -> Result<bool, SyncError> {
+        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
+            return Ok(true);
+        }
+        if !self.has_any_paused_organization() {
+            return Ok(false);
+        }
+        let mut linked: BTreeSet<String> = list_document_container_links(storage, local_id)?
+            .into_iter()
+            .collect();
+        if document_id != local_id {
+            linked.extend(list_document_container_links(storage, document_id)?);
+        }
+        if linked.is_empty() {
+            return Ok(true); // Fail closed when neither key resolves to any container.
+        }
+        for cid in &linked {
+            if self.is_container_org_blocked(storage, cid)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Builds a [`SyncHttpClient`] bound to `config().api_origin` and the active

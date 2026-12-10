@@ -5,9 +5,7 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
 };
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::documents::{
-    find_document_by_server_id, list_document_container_links,
-};
+use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::watermarks::get_document_lane_revalidation;
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
@@ -229,7 +227,7 @@ impl SyncEngine {
                 local_id,
                 document_id,
             } => {
-                if self.is_document_org_blocked(deps.storage, document_id)? {
+                if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
                     return Ok(false);
                 }
                 let app_kind = self.config().app_kind.clone();
@@ -251,7 +249,7 @@ impl SyncEngine {
                 local_id,
                 document_id,
             } => {
-                if self.is_document_org_blocked(deps.storage, document_id)? {
+                if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
                     return Ok(false);
                 }
                 let mut client = self.http_client(deps.http, deps.clock)?;
@@ -473,28 +471,5 @@ impl SyncEngine {
             Some(c) => Ok(self.is_organization_sync_blocked(&c.organization_id)),
             None => Ok(true), // Fail closed when org unknown.
         }
-    }
-
-    /// Returns `true` when sync for `document_id` is blocked by org sync pauses.
-    /// # Errors
-    /// Returns [`SyncError`] on storage failure.
-    pub fn is_document_org_blocked<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-        document_id: &str,
-    ) -> Result<bool, SyncError> {
-        if let Some(blocked) = self.pause_gate_fast_path() {
-            return Ok(blocked);
-        }
-        let links = list_document_container_links(storage, document_id)?;
-        if links.is_empty() {
-            return Ok(true); // Fail closed when org unknown.
-        }
-        for cid in &links {
-            if self.is_container_org_blocked(storage, cid)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 }

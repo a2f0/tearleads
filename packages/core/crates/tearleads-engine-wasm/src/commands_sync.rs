@@ -10,7 +10,7 @@ use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
-use crate::commands::{opt_str, req_str};
+use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::{WasmEngineState, decode_blob_key_params};
 use crate::sync_effects::decode_http_response;
@@ -310,15 +310,7 @@ pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
         };
         container_ids.push(cid.to_owned());
     }
-    let include_metadata = match params.get("includeMetadataDocument") {
-        None | Some(Value::Null) => false,
-        Some(raw) => raw.as_bool().ok_or_else(|| {
-            (
-                "invalid_params",
-                "'includeMetadataDocument' must be a boolean".to_owned(),
-            )
-        })?,
-    };
+    let include_metadata = opt_bool(params, "includeMetadataDocument", false)?;
     require_sync(state)?.start_container_projections_query(host, container_ids, include_metadata)
 }
 

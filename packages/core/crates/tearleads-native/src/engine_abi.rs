@@ -337,6 +337,10 @@ pub unsafe extern "C" fn tearleads_native_engine_open_persistent(
 /// Dispatches one JSON engine command envelope (`{"method": "...", "params": ...}`)
 /// against an open native engine handle and writes the UTF-8 JSON response.
 ///
+/// Mirrors `EngineWasmHost`'s fail-closed trap lifecycle: if a command panics,
+/// `ffi_guard` catches the unwind before crossing FFI and the instance mutex
+/// remains poisoned until the caller closes and reopens the handle.
+///
 /// # Safety
 /// `req_ptr`/`req_len` must reference readable memory; `out_ptr` and `out_len`
 /// must be valid writable pointers.

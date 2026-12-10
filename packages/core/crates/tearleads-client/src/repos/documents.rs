@@ -403,25 +403,28 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
         let existing_server_id =
             get_document(tx, app_kind, local_id)?.and_then(|doc| doc.document_id);
         let by_local = vec![SqlValue::Text(local_id.to_owned())];
-        let _ = exec_sql(
-            tx,
+        for sql in [
             r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
-            by_local.clone(),
-        )?;
+            r#"DELETE FROM "document_attachment_blob_projection" WHERE local_id = ?1"#,
+            r#"DELETE FROM "document_pending_attachments" WHERE local_id = ?1"#,
+            r#"DELETE FROM "document_listing_revalidations" WHERE local_id = ?1"#,
+            r#"DELETE FROM "document_discovery_heads" WHERE document_id = ?1"#,
+            r#"DELETE FROM "local_intents" WHERE local_id = ?1 OR subject_id = ?1"#,
+        ] {
+            let _ = exec_sql(tx, sql, by_local.clone())?;
+        }
         if let Some(server_id) = existing_server_id
             && server_id != local_id
         {
-            let _ = exec_sql(
-                tx,
+            let by_server = vec![SqlValue::Text(server_id)];
+            for sql in [
                 r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
-                vec![SqlValue::Text(server_id)],
-            )?;
-        }
-        for sql in [
-            r#"DELETE FROM "document_attachment_blob_projection" WHERE local_id = ?1"#,
-            r#"DELETE FROM "document_pending_attachments" WHERE local_id = ?1"#,
-        ] {
-            let _ = exec_sql(tx, sql, by_local.clone())?;
+                r#"DELETE FROM "document_listing_revalidations" WHERE document_id = ?1"#,
+                r#"DELETE FROM "document_discovery_heads" WHERE document_id = ?1"#,
+                r#"DELETE FROM "local_intents" WHERE subject_id = ?1"#,
+            ] {
+                let _ = exec_sql(tx, sql, by_server.clone())?;
+            }
         }
         let doc_del = exec_sql(
             tx,
@@ -430,4 +433,25 @@ pub fn delete_document_local_records<S: StoragePort + ?Sized>(
         )?;
         Ok(doc_del.rows_affected > 0)
     })
+}
+
+/// Returns `true` if `storage_key` is still referenced by any settled attachment
+/// projection or unsynced pending attachment row.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn is_storage_key_referenced_by_any_attachment<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    storage_key: &str,
+) -> Result<bool, RepoError> {
+    let binds = vec![SqlValue::Text(storage_key.to_owned())];
+    for sql in [
+        r#"SELECT 1 FROM "document_attachment_blob_projection" WHERE storage_key = ?1 LIMIT 1"#,
+        r#"SELECT 1 FROM "document_pending_attachments" WHERE storage_key = ?1 LIMIT 1"#,
+    ] {
+        if !exec_sql(storage, sql, binds.clone())?.rows.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

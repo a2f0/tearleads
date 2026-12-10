@@ -213,6 +213,46 @@ pub fn list_history_tail_updates<S: StoragePort + ?Sized>(
     res.rows.iter().map(decode_history_update).collect()
 }
 
+/// Lists up to `limit` replayable tail rows (`origin <> 'outbox'`) in
+/// deterministic `(created_at, rowid)` order, omitting `update_data` blobs from
+/// the SQL projection when `include_payloads` is `false`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_history_tail_updates_bounded<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    include_payloads: bool,
+    limit: usize,
+) -> Result<Vec<DocumentHistoryUpdate>, RepoError> {
+    let sql = if include_payloads {
+        r#"SELECT id, app_kind, local_id, update_data, origin, created_at,
+                  update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
+           FROM "document_history_updates"
+           WHERE app_kind = ?1 AND local_id = ?2 AND origin <> 'outbox'
+           ORDER BY created_at ASC, rowid ASC
+           LIMIT ?3"#
+    } else {
+        r#"SELECT id, app_kind, local_id, '' AS update_data, origin, created_at,
+                  update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
+           FROM "document_history_updates"
+           WHERE app_kind = ?1 AND local_id = ?2 AND origin <> 'outbox'
+           ORDER BY created_at ASC, rowid ASC
+           LIMIT ?3"#
+    };
+    let res = exec_sql(
+        storage,
+        sql,
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        ],
+    )?;
+    res.rows.iter().map(decode_history_update).collect()
+}
+
 /// Lists currently queued rows (`update_id IS NOT NULL`) for a scope using
 /// `document_history_updates_queued_scope_idx`.
 ///

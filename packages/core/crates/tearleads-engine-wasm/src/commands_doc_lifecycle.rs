@@ -2,47 +2,36 @@
 //! and contact projection query commands for `tearleads-engine-wasm`.
 
 use serde_json::{Value, json};
-use tearleads_client::repos::attachments::{
-    list_attachment_blob_projections, list_attachment_projections_by_storage_key,
-};
+use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, delete_document_local_records, get_document, list_contact_projections,
+    DocumentSyncFailure, delete_document_local_records, get_document,
+    is_storage_key_referenced_by_any_attachment, list_contact_projections,
     list_document_container_links, replace_document_container_links,
     update_document_projection_container,
 };
 use tearleads_client::repos::history::{
-    HistoryUpdateState, list_history_tail_updates, list_queued_history_updates,
+    HistoryUpdateState, list_history_tail_updates_bounded, list_queued_history_updates,
 };
+use tearleads_client::repos::intents::count_document_local_intents;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::materializer::delete_document_projections;
 
-use crate::commands::{opt_str, req_str};
+use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
-fn opt_bool(params: &Value, field: &str) -> Result<bool, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(false),
-        Some(raw) => raw.as_bool().ok_or_else(|| {
-            (
-                "invalid_params",
-                format!("optional field '{field}' must be a boolean"),
-            )
-        }),
-    }
-}
-
-/// Local-only document purge (removes local SQLite document/projection rows and
-/// optionally unreferenced blobs; does not queue a server-side delete mutation).
+/// Local-only document purge (removes local SQLite document, projection,
+/// intent, revalidation, and discovery rows plus unreferenced blobs; does not
+/// queue a server-side delete mutation).
 pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
-    let purge_blobs = opt_bool(params, "purgeBlobs")?;
-    let force = opt_bool(params, "force")?;
+    let purge_blobs = opt_bool(params, "purgeBlobs", false)?;
+    let force = opt_bool(params, "force", false)?;
     let mut blob_store = if purge_blobs {
         Some(state.open_encrypted_blob_store(host, params)?)
     } else {
@@ -50,13 +39,19 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
     };
     let mut storage = HostStoragePort::new(host);
     if !force {
+        let server_id = get_document(&mut storage, "documents", local_id)
+            .map_err(|e| ("repo_error", e.to_string()))?
+            .and_then(|doc| doc.document_id);
         let queued = list_queued_history_updates(&mut storage, "documents", local_id)
             .map_err(|e| ("repo_error", e.to_string()))?;
-        if !queued.is_empty() {
+        let pending_intents =
+            count_document_local_intents(&mut storage, local_id, server_id.as_deref())
+                .map_err(|e| ("repo_error", e.to_string()))?;
+        if !queued.is_empty() || pending_intents > 0 {
             return Err((
                 "pending_local_writes",
                 format!(
-                    "cannot delete document '{local_id}' with {} unsynced local updates; pass force: true to discard",
+                    "cannot delete document '{local_id}' with {} unsynced updates and {pending_intents} pending intents; pass force: true to discard",
                     queued.len()
                 ),
             ));
@@ -80,7 +75,7 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
             let existed = delete_document_local_records(tx, "documents", local_id)?;
             let mut reclaimable = Vec::new();
             for key in &candidate_keys {
-                if list_attachment_projections_by_storage_key(tx, key)?.is_empty() {
+                if !is_storage_key_referenced_by_any_attachment(tx, key)? {
                     reclaimable.push(key.clone());
                 }
             }
@@ -96,6 +91,8 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
             .retain(|item| !matches_doc(item));
         sync.pending_attachment_syncs
             .retain(|item| !matches_doc(item));
+        sync.engine
+            .drop_parked_document_lanes(local_id, server_doc_id.as_deref());
     }
 
     let mut purged_blob_count = 0_u64;
@@ -118,9 +115,10 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
     }))
 }
 
-/// Local-only projection container-link update preserving caller order (first
-/// container ID becomes the primary `document_projection.container_id`; does
-/// not queue a server link-set mutation intent).
+/// Local-only projection container-link update: the first element of
+/// `containerIds` becomes the primary `document_projection.container_id`, while
+/// `listDocumentContainerLinks` returns the linked IDs in canonical sorted order.
+/// Does not queue a server link-set mutation intent.
 pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -190,24 +188,21 @@ pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
-    let include_payloads = match params.get("includePayloads") {
-        None | Some(Value::Null) => false,
-        Some(raw) => raw.as_bool().ok_or_else(|| {
-            (
-                "invalid_params",
-                "optional field 'includePayloads' must be a boolean".to_owned(),
-            )
-        })?,
-    };
+    let include_payloads = opt_bool(params, "includePayloads", false)?;
     let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(500))
         .unwrap_or(500)
         .clamp(1, 5000);
     let mut storage = HostStoragePort::new(host);
-    let updates = list_history_tail_updates(&mut storage, "documents", local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
+    let updates = list_history_tail_updates_bounded(
+        &mut storage,
+        "documents",
+        local_id,
+        include_payloads,
+        limit,
+    )
+    .map_err(|e| ("repo_error", e.to_string()))?;
     let items: Vec<Value> = updates
         .into_iter()
-        .take(limit)
         .map(|u| {
             let (status, origin, update_id, rekey_count) = match u.state {
                 HistoryUpdateState::QueuedLocal {

@@ -208,7 +208,7 @@ export interface EngineDomainMethods {
   listChildContainers(
     parentId: string,
   ): ReadonlyArray<EngineWasmContainerSummary>;
-  /** Local-only recursive container cleanup (does not queue server deletes). */
+  /** Local-only recursive container cleanup (does not queue server deletes). `deletedCount` includes deleted descendant containers. */
   deleteContainers(ids: ReadonlyArray<string>): {
     readonly deletedCount: number;
   };
@@ -222,12 +222,12 @@ export interface EngineDomainMethods {
     params: EngineWasmSaveDocumentInput,
   ): EngineWasmSaveDocumentResult;
   readDocument(localId: string): EngineWasmReadDocumentResult;
-  /** Local-only document purge (refuses unsynced local writes unless `force: true`; does not queue a server delete). */
+  /** Local-only document purge (refuses unsynced local updates or pending intents unless `force: true`; does not queue a server delete). */
   deleteDocument(
     localId: string,
     options?: { readonly force?: boolean; readonly purgeBlobs?: boolean },
   ): EngineDeleteDocumentResult;
-  /** Local-only container-link update preserving caller order (first ID becomes primary container; does not queue a server mutation). */
+  /** Local-only container-link update: first ID becomes primary container; `listDocumentContainerLinks` returns canonical sorted IDs. Does not queue a server mutation. */
   setDocumentContainerLinks(
     localId: string,
     containerIds: ReadonlyArray<string>,
