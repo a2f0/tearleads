@@ -14,6 +14,7 @@ import {
   type TestProcessResult,
 } from "../testProcess";
 import { parseSweepOptions, sweepUsage } from "./options";
+import { recreateScratchDatabase } from "./scratchDatabase";
 import {
   coreScenarios,
   planSweepSuite,
@@ -38,6 +39,8 @@ export interface SweepHost {
     readonly log: string;
     readonly timeoutMs: number;
   }) => Promise<TestProcessResult>;
+  /** Leaves the scratch database `name` on `server` empty for its probe. */
+  readonly prepareDatabase: (server: string, name: string) => Promise<void>;
   readonly source: () => { readonly revision: string; readonly dirty: boolean };
   readonly print: (text: string) => void;
 }
@@ -170,6 +173,7 @@ const defaultHost: SweepHost = {
   reportDirectory,
   env: process.env,
   runSuite: runBunProcessGroup,
+  prepareDatabase: recreateScratchDatabase,
   source: sourceIdentity,
   print: (text) => console.log(text),
 };
@@ -219,6 +223,11 @@ async function runSuite(
   const { host, logs, server } = context;
   const { suite } = plan;
   const log = resolve(logs, `${suite}.log`);
+  if (plan.database !== undefined) {
+    if (server === undefined)
+      throw new Error(`${suite} has no server for ${plan.database}.`);
+    await host.prepareDatabase(server, plan.database);
+  }
   const run = await host.runSuite({
     cwd: host.packageRoot,
     command: [plan.script, ...plan.args],

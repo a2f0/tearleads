@@ -105,6 +105,32 @@ async function allSettled<T>(work: readonly Promise<T>[]): Promise<T[]> {
   });
 }
 
+type DeviceFirstView = ReturnType<Tearleads["deviceFirst"]["open"]>["view"];
+
+const runtimeFollowers = new WeakMap<Tearleads, () => void>();
+
+/**
+ * Keeps the view on the SDK's current runtime from here on, as the app's
+ * provider binds it again whenever the runtime changes. A reloaded device
+ * reads its user encryption keys from its database after startup, and a view
+ * left on the runtime it was last given never has them: its sync lane stays
+ * unready and nothing it creates is sent.
+ */
+function followRuntime(sdk: Tearleads, view: DeviceFirstView): void {
+  runtimeFollowers.set(
+    sdk,
+    sdk.runtime.subscribe(() =>
+      view.updateRuntime(sdk.containerContents.workflowRuntime()),
+    ),
+  );
+}
+
+function disposeSdk(sdk: Tearleads): void {
+  runtimeFollowers.get(sdk)?.();
+  runtimeFollowers.delete(sdk);
+  sdk.dispose();
+}
+
 /** What the app restores from its own storage on a page load. */
 interface Restored {
   readonly rootId: string;
@@ -134,6 +160,7 @@ async function register(
       throw new Error("Login failed.");
     const { containerStore, view } = sdk.deviceFirst.open();
     view.updateRuntime(sdk.containerContents.workflowRuntime());
+    followRuntime(sdk, view);
     await waitUntil(() => containerStore.getSnapshot().ready, "the tree");
     const signedIn = sdk.session.snapshot;
     if (!signedIn.containerId) throw new Error("The session has no root.");
@@ -152,7 +179,7 @@ async function register(
     };
     return { opened, restored };
   } catch (error) {
-    opened?.sdk.dispose();
+    if (opened) disposeSdk(opened.sdk);
     local.close();
     throw error;
   }
@@ -211,6 +238,9 @@ async function start(
   // binds it again when it renders the new state.
   sdk.events.setConnected(true);
   view.updateRuntime(sdk.containerContents.workflowRuntime());
+  // The launch's binds above are in the app's order, which decides what the
+  // startup requests are. Later changes bind as they come.
+  followRuntime(sdk, view);
   const { totals, settled } = waitQuiet(opened, quietMs, started);
   const settledMs = await settled;
   const { total, endpoints } = totals();
@@ -315,11 +345,16 @@ async function runPeerEdits(input: {
     });
     const { sdk } = peerOpened;
     await sdk.identity.importKeyPackage(input.restored.keyPackage);
-    sdk.session.setContext(input.restored.session);
+    // Another device signs in for itself, mounted first as the app is: its
+    // sign-in enrolls the device key its writes are signed with, which the
+    // first device's session cannot stand in for.
     const { view } = sdk.deviceFirst.open();
+    if (!(await sdk.session.login()))
+      throw new Error("The peer device could not sign in.");
     view.updateRuntime(sdk.containerContents.workflowRuntime());
     sdk.events.setConnected(true);
     view.updateRuntime(sdk.containerContents.workflowRuntime());
+    followRuntime(sdk, view);
     await input.waitQuiet(peerOpened, input.quietMs).settled;
     for (let i = 0; i < input.count; i += 1) {
       await createNote(sdk, input.folderId, input.startPosition + i);
@@ -327,7 +362,7 @@ async function runPeerEdits(input: {
     await input.waitIdle(sdk);
     await input.waitQuiet(peerOpened, input.quietMs).settled;
   } finally {
-    peerOpened?.sdk.dispose();
+    if (peerOpened) disposeSdk(peerOpened.sdk);
     peerDb.close();
   }
 }
@@ -422,7 +457,7 @@ export async function openReloadAccount(
     async reload(options?: {
       readonly ackDelayMs?: number;
     }): Promise<ReloadOutcome> {
-      current().sdk.dispose();
+      disposeSdk(current().sdk);
       running = null;
       const started = performance.now();
       const opened = openSdk(profile);
@@ -438,7 +473,7 @@ export async function openReloadAccount(
       );
     },
     close(): void {
-      running?.sdk.dispose();
+      if (running) disposeSdk(running.sdk);
       running = null;
       local.close();
     },

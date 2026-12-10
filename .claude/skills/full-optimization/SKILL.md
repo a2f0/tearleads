@@ -134,14 +134,16 @@ is the baseline; do not run it twice):
 
 1. Ensure runtime artifacts are built
    (`bun run agent:run --label build -- bun run build:runtime`).
-2. Ensure local scratch PostgreSQL databases exist (`tearleads_plans_probe`,
-   `tearleads_reload_probe`, `tearleads_realtime_probe`,
-   `tearleads_rotations_probe`, `tearleads_baselines_probe`,
-   `tearleads_hydration_probe`).
+2. Ensure a local PostgreSQL server accepts `postgres://$USER@localhost:5432`.
+   The sweep drops and creates each probe's scratch database itself
+   (`tearleads_plans_probe`, `tearleads_reload_probe`,
+   `tearleads_realtime_probe`, `tearleads_rotations_probe`,
+   `tearleads_baselines_probe`, `tearleads_hydration_probe`), so no probe
+   starts from rows an earlier sweep left under an older schema.
 3. Run the [measurement sweep](../../../packages/performance/measurement-sweep.md)
    on an otherwise idle machine: `bun run perf:sweep`. It runs the nine
    suites one at a time with the arguments every snapshot uses (canaries,
-   inventory, plans, the twelve core scenarios, and the reload, realtime,
+   inventory, plans, the eleven core scenarios, and the reload, realtime,
    rotations, baselines, and hydration probes), gives each probe its own
    scratch database, and saves `sweep-<run>.json`. Rerun a failed suite with
    `--suite <name>` and pass its report to the record by flag. Never

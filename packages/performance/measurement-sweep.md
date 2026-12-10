@@ -23,7 +23,7 @@ before it:
 | `canaries` | `perf:canaries --statements --param-hash --client-statements --payload-audit` | none (PGlite) |
 | `inventory` | `perf:inventory --canaries <the sweep's canary report>` | none |
 | `plans` | `perf:plans --limit 25` over every canary's API statements | `tearleads_plans_probe` |
-| `scenarios` | `perf:scenarios` with the same four flags, over the twelve core scenarios | none (PGlite) |
+| `scenarios` | `perf:scenarios` with the same four flags, over the eleven core scenarios | none (PGlite) |
 | `reload` | `perf:reload --documents 10,100 --samples 2 --peer-edits 3` | `tearleads_reload_probe` |
 | `realtime` | `perf:realtime --sizes 100 --samples 3` | `tearleads_realtime_probe` |
 | `rotations` | `perf:rotations --rotations 1,4 --depth 3 --samples 1` | `tearleads_rotations_probe` |
@@ -38,12 +38,18 @@ The core scenarios are `attachmentAccess`, `billingPurgeRecovery`,
 sizes only when starting a new epoch: a snapshot taken with other arguments
 does not compare with the ones before it. `perf:scenarios` keeps every
 scenario whose name contains a filter's text, so the sweep fails the suite
-unless exactly these twelve ran: a new scenario named after one of them
+unless exactly these eleven ran: a new scenario named after one of them
 would otherwise join the sum unnoticed.
 
-Create the six scratch databases once with `createdb <name>`. They are on
-`postgres://$USER@localhost:5432` unless `--postgres` names another local
-server, without a database name. Each probe gets its own `DATABASE_URL`, and
+The sweep drops and creates each probe's scratch database just before the
+probe runs, on `postgres://$USER@localhost:5432` unless `--postgres` names
+another local server, without a database name. A probe starts the API, which
+applies every migration, and a migration that adds a required column cannot
+apply to the rows an earlier sweep left; an empty database also keeps one
+run's rows out of the next run's plans. Only the six names in the table are
+ever dropped, through the server's `postgres` database. A probe run on its
+own, outside a sweep, keeps the database it is given: recreate that one by
+hand when its migrations fail. Each probe gets its own `DATABASE_URL`, and
 a `DATABASE_URL` exported in the calling shell reaches no suite: the canaries
 and scenarios measure PGlite and would otherwise measure that database
 instead.
