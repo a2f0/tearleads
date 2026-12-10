@@ -145,6 +145,71 @@ describe("NativeEngineManager (stub backend)", () => {
     expect(events[2]?.startsWith("open:")).toBe(true);
     manager.closeAll();
   });
+
+  test("counts queued persistent opens as active so sibling wipeStorage refuses the race", async () => {
+    const manager = new NativeEngineManager({
+      backend: {
+        openMemory: () => ({ callRawJson: () => "{}", close() {} }),
+        openPersistent: () => ({ callRawJson: () => "{}", close() {} }),
+      },
+      engineDir: join(rootDir, "native-engine-queued"),
+    });
+    const openPromise = manager.handleRequest({
+      connectionId: "c-queued",
+      method: "open",
+      params: {
+        blobKeyBase64: randomBytes(32).toString("base64"),
+        blobNamespace: "ns",
+        cipher: "chacha20",
+        dbName: "queued-db",
+        key: randomBytes(32).toString("base64"),
+        persistence: "opfs-sahpool",
+      },
+    });
+    // Synchronously right after queueing, before the microtask opens the handle:
+    expect(manager.hasOpenPersistentConnection()).toBe(true);
+    expect(await openPromise).toEqual({ ok: true });
+    expect(manager.hasOpenPersistentConnection()).toBe(true);
+    manager.closeAll();
+    expect(manager.hasOpenPersistentConnection()).toBe(false);
+
+    // Failed persistent open must never leak the pending-open count.
+    const failingOpen = manager.handleRequest({
+      connectionId: "c-bad",
+      method: "open",
+      params: {
+        cipher: "chacha20",
+        dbName: "queued-db",
+        key: "not-a-valid-key",
+        persistence: "opfs-sahpool",
+      },
+    });
+    expect(manager.hasOpenPersistentConnection()).toBe(true);
+    expect((await failingOpen).ok).toBe(false);
+    expect(manager.hasOpenPersistentConnection()).toBe(false);
+
+    // wipeStorage queued ahead of a persistent open executes first and succeeds,
+    // followed by the persistent open in queue order.
+    const [wipeFirst, openAfter] = await Promise.all([
+      manager.handleRequest({ connectionId: "c-wipe", method: "wipeStorage" }),
+      manager.handleRequest({
+        connectionId: "c-after",
+        method: "open",
+        params: {
+          blobKeyBase64: randomBytes(32).toString("base64"),
+          blobNamespace: "ns",
+          cipher: "chacha20",
+          dbName: "after-wipe-db",
+          key: randomBytes(32).toString("base64"),
+          persistence: "opfs-sahpool",
+        },
+      }),
+    ]);
+    expect(wipeFirst).toEqual({ ok: true });
+    expect(openAfter).toEqual({ ok: true });
+    expect(manager.hasOpenPersistentConnection()).toBe(true);
+    manager.closeAll();
+  });
 });
 
 describe.if(hasNativeLibrary)(

@@ -1,5 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { fireEvent } from "@testing-library/react";
+import {
+  createEngineClient,
+  type EngineSliceSnapshot,
+  type EngineTransport,
+} from "@tearleads/client-sdk";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { openSystemMonitor } from "../../../../test/helpers/openSystemMonitor";
 import {
@@ -8,7 +13,15 @@ import {
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
 import { createAppBuildInfo } from "../../../host/AppHostConfig";
-import { ENVIRONMENT_LABELS } from "./useSystemEnvironment";
+import { AppRuntimeProvider } from "../../../providers/AppRuntimeProvider";
+import {
+  type EngineHostContextValue,
+  useOptionalEngineHost,
+} from "../../../providers/engine/EngineProvider";
+import {
+  ENVIRONMENT_LABELS,
+  useSystemEnvironment,
+} from "./useSystemEnvironment";
 
 afterEach(async () => {
   await cleanupPaneTestEnvironment();
@@ -213,6 +226,80 @@ test("copy report omits feature flags while developer mode is off", async () => 
   );
 
   expect(copied[0] ?? "").not.toContain("## Feature Flags");
+
+  view.unmount();
+});
+
+test("useSystemEnvironment surfaces live Rust engine version and schema once ready", async () => {
+  const runtimeSnapshot: EngineSliceSnapshot<"runtime"> = {
+    revision: 1,
+    slice: "runtime",
+    state: {
+      authenticated: false,
+      lifecycle: "active",
+      pausedOrganizationCount: 0,
+      realtimeState: null,
+      schemaVersion: 25,
+      syncInitialized: true,
+      tableCount: 74,
+      treeReady: false,
+      version: "0.4.2",
+    },
+  };
+  const transport: EngineTransport = {
+    async close() {},
+    async execute(command) {
+      if (
+        command.method === "getSliceSnapshot" &&
+        command.slice === "runtime"
+      ) {
+        return { kind: "sliceSnapshot", snapshot: runtimeSnapshot };
+      }
+      return { kind: "closed" };
+    },
+  };
+  const captured: {
+    host: EngineHostContextValue | null;
+    rustEngineValue: string;
+  } = {
+    host: null,
+    rustEngineValue: "",
+  };
+
+  function Probe() {
+    captured.host = useOptionalEngineHost();
+    const rows = useSystemEnvironment();
+    captured.rustEngineValue =
+      rows.find((row) => row.label === ENVIRONMENT_LABELS.rustEngine)?.value ??
+      "";
+    return null;
+  }
+
+  const hostConfig = createTestHostConfig().withOverrides({
+    createEngineClient: async () => createEngineClient(transport),
+  });
+  const view = render(
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
+      <Probe />
+    </AppRuntimeProvider>,
+  );
+
+  expect(captured.rustEngineValue).toBe("Available");
+
+  await act(async () => {
+    await captured.host?.open({
+      dbName: "env-db",
+      key: "k",
+      persistence: "memory",
+      scopeKey: "scope-env",
+    });
+  });
+
+  await waitFor(() => {
+    expect(captured.rustEngineValue).toBe(
+      "Ready (v0.4.2 · schema v25 · 74 tables · sync active)",
+    );
+  });
 
   view.unmount();
 });

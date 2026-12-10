@@ -2,6 +2,10 @@ import { useOptionalTheme } from "@tearleads/windowing";
 import { useMemo } from "react";
 import { useApiVersion } from "../../../providers/api/useApiVersion";
 import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import {
+  useEngineSyncStatus,
+  useOptionalEngineSlice,
+} from "../../../providers/engine/useEngineSlice";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import {
   applyHighEntropyHints,
@@ -58,8 +62,23 @@ export const ENVIRONMENT_LABELS = {
   userAgent: "User Agent",
 } as const;
 
+function formatReadyRustEngineLabel(
+  runtimeSlice: ReturnType<typeof useOptionalEngineSlice<"runtime">>,
+  syncStatus: ReturnType<typeof useEngineSyncStatus>,
+): string {
+  if (runtimeSlice?.status !== "ready") {
+    return "Ready";
+  }
+  const { schemaVersion, tableCount, version } = runtimeSlice.state;
+  const syncLifecycle = syncStatus?.lifecycle ?? runtimeSlice.state.lifecycle;
+  const syncSegment = syncLifecycle ? ` · sync ${syncLifecycle}` : "";
+  return `Ready (v${version} · schema v${schemaVersion} · ${tableCount} tables${syncSegment})`;
+}
+
 function formatRustEngineLabel(
   engineHost: ReturnType<typeof useOptionalEngineHost>,
+  runtimeSlice: ReturnType<typeof useOptionalEngineSlice<"runtime">>,
+  syncStatus: ReturnType<typeof useEngineSyncStatus>,
   hasFactory: boolean,
 ): string {
   if (engineHost === null) {
@@ -67,7 +86,7 @@ function formatRustEngineLabel(
   }
   switch (engineHost.state.status) {
     case "ready":
-      return "Ready";
+      return formatReadyRustEngineLabel(runtimeSlice, syncStatus);
     case "opening":
       return "Opening";
     case "error":
@@ -87,6 +106,8 @@ function formatRustEngineLabel(
 export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
   const hostConfig = useAppHostConfig();
   const engineHost = useOptionalEngineHost();
+  const runtimeSlice = useOptionalEngineSlice("runtime");
+  const syncStatus = useEngineSyncStatus();
   const theme = useOptionalTheme();
   const osColorScheme = useOsColorScheme();
   const reducedMotion = useReducedMotion();
@@ -102,6 +123,8 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
   const { platformVersion } = highEntropyHints;
   const rustEngineLabel = formatRustEngineLabel(
     engineHost,
+    runtimeSlice,
+    syncStatus,
     hostConfig.createEngineClient !== undefined,
   );
 
