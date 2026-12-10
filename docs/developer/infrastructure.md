@@ -263,20 +263,25 @@ Each tier is five Cloudflare Workers plus independent Terraform stacks:
 
 - [`packages/api`](../../packages/api/) deploys `tearleads-platform-api-<tier>`:
   the Hono API, two SQLite Durable Objects (`KeyValueStore`, which holds
-  sessions and tickets, and
+  sessions, login challenges, WebSocket tickets, remembered two-factor devices,
+  short-lived device-pairing rendezvous records, and rate-limit counters, and
   [`RealtimeHub`](../../packages/api/src/worker/realtimeHubObject.ts), which
-  owns every WebSocket), and the Cron Triggers that run [blob garbage
-  collection](../sync/attachment-retention.md#operations) hourly and [billing
+  owns every WebSocket), and the Cron Triggers that run hourly storage
+  maintenance ([blob garbage
+  collection](../sync/attachment-retention.md#operations) and `job_runs`
+  retention) and [billing
   maintenance](billing/revenuecat-billing.md#billing-maintenance-worker) every
   minute. A placement hint keeps it near PlanetScale Postgres in `us-east-1`,
   because registration performs many sequential database queries inside one
   transaction and cross-region round trips exceed Cloudflare's response timeout
   even though the write commits.
 - [`packages/app-web`](../../packages/app-web/) deploys `tearleads-app-<tier>`
-  and `tearleads-demo-<tier>` as Workers Static Assets,
-  [`packages/website`](../../packages/website/) deploys the marketing site, and
-  [`packages/metrics`](../../packages/metrics/) deploys
-  `tearleads-metrics-<tier>`.
+  and `tearleads-demo-<tier>` as Workers Static Assets backed by a thin
+  [`missingAssetWorker.ts`](../../packages/app-web/src/worker/missingAssetWorker.ts)
+  script (so missing non-navigation assets answer 404 instead of `index.html`),
+  while [`packages/website`](../../packages/website/) and
+  [`packages/metrics`](../../packages/metrics/) deploy `tearleads-website-<tier>`
+  and `tearleads-metrics-<tier>` as scriptless static asset Workers.
 - `terraform/stacks/<tier>/postgres` owns the tier's PlanetScale Postgres and
   Hyperdrive configuration, `terraform/stacks/<tier>/storage` its R2 blob
   bucket and API credentials, and `terraform/stacks/<tier>/edge` the custom

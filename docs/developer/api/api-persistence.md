@@ -64,7 +64,7 @@ The local client database has its own
 A database older than the client baseline still fails with a "reset the local
 database" error. Local backups carry the client ledger; restore refuses a
 backup from a newer client and migrates an older one. Backup imports require
-format version 18. Request validation and signed-history verification enforce
+format version 19. Request validation and signed-history verification enforce
 the active protocol throughout normal operation.
 
 ### Signed-shape invariants

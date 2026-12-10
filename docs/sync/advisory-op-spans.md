@@ -159,9 +159,10 @@ exclusive process lock
 ([`storageLock.ts`](../../packages/cli/src/storage/storageLock.ts) in
 `@tearleads/cli`, `StoreLock` in
 [`store_lock.rs`](../../packages/core/crates/tearleads-host/src/store_lock.rs)
-for `tearleads-host`), and without Web Locks do not open read windows. Any other
-host whose database outlives its process must hold a lifetime lock or mark its
-clean exits.
+for `tearleads-host`), and neither CLI supplies a `navigator.locks` lock
+manager (`loroLifetime.ts`), so CLI runs open no read windows regardless of the
+process store lock. Any other host whose database outlives its process must hold
+a lifetime lock or mark its clean exits.
 
 Five residuals remain. An honest update that fails the runtime, or ends the
 process while the app is visible, in three separate process lifetimes on one

@@ -23,9 +23,9 @@ test("topic pages publish under their document", () => {
     const parent = docForSlug(page.parent ?? "");
     expect(parent.parent).toBeUndefined();
     expect(page.slug.startsWith(`${parent.slug}/`)).toBe(true);
-    expect(page.source.startsWith(parent.source.replace(/\.md$/, "/"))).toBe(
-      true,
-    );
+    expect(
+      page.source.startsWith(parent.source.replace(/(?:\/README)?\.md$/, "/")),
+    ).toBe(true);
   }
 });
 

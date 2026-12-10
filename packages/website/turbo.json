@@ -16,7 +16,9 @@
         "$TURBO_ROOT$/docs/security-guarantees/*.md",
         "$TURBO_ROOT$/docs/openapi.json",
         "$TURBO_ROOT$/docs/database/*.json",
-        "$TURBO_ROOT$/formal/*.md"
+        "$TURBO_ROOT$/formal/*.md",
+        "$TURBO_ROOT$/formal/lean/*.md",
+        "$TURBO_ROOT$/formal/tla/*.md"
       ]
     },
     "build": {
@@ -36,7 +38,9 @@
         "$TURBO_ROOT$/docs/security-guarantees/*.md",
         "$TURBO_ROOT$/docs/openapi.json",
         "$TURBO_ROOT$/docs/database/*.json",
-        "$TURBO_ROOT$/formal/*.md"
+        "$TURBO_ROOT$/formal/*.md",
+        "$TURBO_ROOT$/formal/lean/*.md",
+        "$TURBO_ROOT$/formal/tla/*.md"
       ]
     }
   }

@@ -148,9 +148,16 @@ error.
 | `check` or `check:affected` | The static-gate prerequisites plus package builds, TypeScript, and the selected test suites; browser E2E also requires the Playwright browsers. |
 | The push gate | Installed dependencies, a prepared Electrobun devkit for Knip, and the pinned oasdiff, ShellCheck, and Ruby (with `bundle install` in [`packages/app-capacitor`](../../packages/app-capacitor/)). It builds nothing and runs no tests. |
 
-`build:runtime` downloads the pinned SQLite WASM archive when uncached and
-builds the SDK. Have `curl`, `unzip`, a SHA-256 utility, and network access for
-uncached downloads. `build:packages` also prepares the Electrobun devkit; see the
+`build:runtime` builds the `@tearleads/core` WASM bundle (unless
+`TEARLEADS_CORE_USE_PREBUILT_WASM=1` is set with prebuilt artifacts already on
+disk, as CI's `use-core-wasm` action does), downloads the pinned SQLite WASM
+archive when uncached, and builds the SDK. Building `@tearleads/core` locally
+from Rust requires the pinned Rust toolchain plus both WebAssembly targets
+(`rustup target add wasm32-unknown-unknown wasm32-wasip1`) and `binaryen`
+(`wasm-opt`); see [Rust core architecture](rust-architecture.md) and
+[`packages/core/README.md`](../../packages/core/README.md). Have `curl`,
+`unzip`, a SHA-256 utility, and network access for uncached downloads.
+`build:packages` also prepares the Electrobun devkit; see the
 [desktop setup guide](../../packages/app-electrobun/README.md) for supported
 platforms and devkit cache/offline behavior. The separate SDK `package:smoke`
 command installs a consumer's dependencies from npm. The SDK test suite's
@@ -174,16 +181,25 @@ state.
 
 ### Pinned tools
 
-OpenAPI compatibility, protocol-model, and infrastructure checks use mise-pinned
-tooling. After cloning, run:
+[`.mise.toml`](../../.mise.toml) pins every repository runtime and check tool
+(with checksums in [`mise.lock`](../../mise.lock)):
+
+- **Core runtimes & Rust/WASM:** `rust`, `bun`, `binaryen`, `buf`, `cargo-deny`
+- **Verification & static analysis:** `java`, `github:tlaplus/tlaplus`,
+  `github:leanprover/lean4`, `github:oasdiff/oasdiff`, `shellcheck`, `jq`
+- **Mobile & infrastructure:** `ruby`, `gradle`, `terraform`, `tflint`
+
+Node is pinned separately in [`.nvmrc`](../../.nvmrc). After cloning, install
+the common check tools (or run `mise install` for the full set):
 
 ```sh
 mise install java github:oasdiff/oasdiff github:tlaplus/tlaplus
 ```
 
 When local mise configuration cannot be trusted, the check scripts accept
-`OASDIFF_BIN`, `JAVA_BIN`, and `TLA_TOOLS_ROOT` as explicit paths; point them at
-the versions pinned in [`.mise.toml`](../../.mise.toml). For native Ruby gems on
+`OASDIFF_BIN`, `JAVA_BIN`, `TLA_TOOLS_ROOT`, and `LEAN_TOOLCHAIN_ROOT` as
+explicit paths; point them at the versions pinned in
+[`.mise.toml`](../../.mise.toml). For native Ruby gems on
 macOS, also verify `command -v clang`: Lean's tool directory can shadow Xcode's
 compiler. Select the compiler returned by `xcrun --find clang` and set `SDKROOT`
 from `xcrun --sdk macosx --show-sdk-path` in the child environment. A scratch

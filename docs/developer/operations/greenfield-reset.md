@@ -13,7 +13,7 @@ versions, credentials, build numbers, or Terraform plans from a previous run.
 | Production database | Replace the independent PlanetScale database and its runtime/migration roles. |
 | Staging database | Replace the staging PlanetScale database and its roles, then apply the current migrations. |
 | Encrypted blobs | Empty and replace only the selected application bucket and its bucket-scoped R2 credentials. |
-| Worker state | Publish the API maintenance Worker, whose `exports` tombstones delete both Durable Object namespaces (sessions, tickets, and hibernated socket state), then redeploy the API, which recreates them empty. A plain redeploy keeps that state. Never delete the API Worker. |
+| Worker state | Publish the API maintenance Worker, whose `exports` tombstones delete both Durable Object namespaces (sessions, tickets, remembered 2FA devices, pairing records, rate limits, and hibernated socket state), then redeploy the API, which recreates them empty. A plain redeploy keeps that state. Never delete the API Worker. |
 | Hostnames | Retain. The API, app, and demo hostnames stay attached throughout; a reset changes no edge stack resource. |
 | Website, web app, demos | Redeploy in place; retain their domain/account identities. |
 | Desktop/mobile releases | Build and publish selected tiers using the release matrix. |
@@ -224,10 +224,11 @@ including any API base path; see
 Old local principal caches, saved history, pending principal mutations, and
 organization provisioning attempts cannot be resumed under the new format.
 The SDK refuses obsolete tables before changing them. Local backup version 17
-requires the new projection format and rejects older backups; relabeling an old
-backup is not a migration. Do not silently erase identity pins or checkpoints
-to bypass a refusal. Clearing local data is an explicit security reset, as
-described under [existing client devices](#external-and-operational-state-to-address).
+introduced this projection format (current clients require v19) and rejects
+older backups; relabeling an old backup is not a migration. Do not silently
+erase identity pins or checkpoints to bypass a refusal. Clearing local data is
+an explicit security reset
+([existing client devices](#external-and-operational-state-to-address)).
 
 Merging the format change does not perform or authorize a deployed-data reset.
 
@@ -337,11 +338,11 @@ deploy:
 - every API request answers 503 with `Retry-After` and
   `x-tearleads-maintenance: reset`; CORS preflights still succeed, so browsers
   read the refusal instead of reporting a network error;
-- the billing and blob garbage-collection Cron Triggers are removed;
-- its `exports` `deleted` tombstones delete the `KeyValueStore` and
-  [`RealtimeHub`](../../../packages/api/src/worker/realtimeHubObject.ts) Durable
-  Object namespaces with all their storage: every session, login challenge,
-  WebSocket ticket, and hibernated socket.
+- the billing and hourly storage-maintenance (blob GC and `job_runs` retention)
+  Cron Triggers are removed;
+- its `exports` `deleted` tombstones wipe `KeyValueStore` and
+  [`RealtimeHub`](../../../packages/api/src/worker/realtimeHubObject.ts)
+  (sessions, challenges, tickets, 2FA devices, pairing, rate limits, sockets).
 
 Wrangler prints `Deleted: KeyValueStore` and `Deleted: RealtimeHub` under
 "Durable Object exports reconciliation"; a rerun reports stale tombstones and

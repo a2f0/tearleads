@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="986" viewBox="0 0 600 986" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1040" viewBox="0 0 600 1040" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Tearleads infrastructure</title>
   <defs>
     <marker id="infrastructure-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -21,20 +21,29 @@
       .band { fill: #f8fafc; }
       .rule { stroke: #d1d5db; stroke-width: 1; }
       .arrowhead { fill: #4b5563; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box { fill: #18181b; }
+        .band { fill: #242427; }
+        .rule { stroke: #3f3f46; }
+        .colhead,.lane,.name,.foothead { fill: #fafafa; }
+        .sub,.lanesub,.meta,.elabel,.foot,.arrowhead { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+        .box,.edge { stroke: #d4d4d8; }
+      }
     </style>
   </defs>
 
-  <rect x="0" y="0" width="600" height="986" class="canvas"/>
+  <rect x="0" y="0" width="600" height="1040" class="canvas"/>
 
   <!-- Lane bands: each lane is named at its top left -->
-  <rect x="0" y="36" width="600" height="170" class="band"/>
-  <rect x="0" y="206" width="600" height="316" class="canvas"/>
-  <rect x="0" y="522" width="600" height="182" class="band"/>
+  <rect x="0" y="36" width="600" height="174" class="band"/>
+  <rect x="0" y="210" width="600" height="346" class="canvas"/>
+  <rect x="0" y="556" width="600" height="182" class="band"/>
   <g class="rule">
     <line x1="0" y1="36" x2="600" y2="36"/>
-    <line x1="0" y1="206" x2="600" y2="206"/>
-    <line x1="0" y1="522" x2="600" y2="522"/>
-    <line x1="0" y1="704" x2="600" y2="704"/>
+    <line x1="0" y1="210" x2="600" y2="210"/>
+    <line x1="0" y1="556" x2="600" y2="556"/>
+    <line x1="0" y1="738" x2="600" y2="738"/>
   </g>
 
   <!-- Heading -->
@@ -44,113 +53,115 @@
   <!-- Lane labels -->
   <text x="16" y="58" class="lane">Clients</text>
   <text x="16" y="76" class="lanesub">keys and plaintext stay on the device</text>
-  <text x="16" y="228" class="lane">Cloudflare</text>
-  <text x="16" y="246" class="lanesub">Workers and</text>
-  <text x="16" y="261" class="lanesub">Durable Objects</text>
-  <text x="16" y="544" class="lane">Storage</text>
-  <text x="16" y="562" class="lanesub">Cloudflare R2</text>
-  <text x="16" y="577" class="lanesub">and PlanetScale</text>
+  <text x="16" y="232" class="lane">Cloudflare</text>
+  <text x="16" y="250" class="lanesub">Workers and</text>
+  <text x="16" y="265" class="lanesub">Durable Objects</text>
+  <text x="16" y="578" class="lane">Storage</text>
+  <text x="16" y="596" class="lanesub">Cloudflare R2</text>
+  <text x="16" y="611" class="lanesub">and PlanetScale</text>
 
   <!-- ============ CLIENTS ============ -->
-  <rect x="16" y="88" width="172" height="80" rx="4" class="box"/>
+  <rect x="16" y="88" width="172" height="84" rx="4" class="box"/>
   <text x="28" y="108" class="name">Web app</text>
   <text x="28" y="126" class="meta">in the browser at</text>
   <text x="28" y="142" class="mono">app.tearleads.com</text>
   <text x="28" y="158" class="mono">demo.tearleads.com</text>
 
-  <rect x="200" y="88" width="172" height="80" rx="4" class="box"/>
+  <rect x="200" y="88" width="172" height="84" rx="4" class="box"/>
   <text x="212" y="108" class="name">iOS and Android</text>
   <text x="212" y="126" class="meta">Capacitor shell,</text>
   <text x="212" y="142" class="meta">installed from the App</text>
   <text x="212" y="158" class="meta">Store and Google Play</text>
 
-  <rect x="384" y="88" width="200" height="80" rx="4" class="box"/>
-  <text x="396" y="108" class="name">Desktop</text>
-  <text x="396" y="126" class="meta">Electrobun shell,</text>
-  <text x="396" y="142" class="meta">installed from</text>
-  <text x="396" y="158" class="mono">downloads.tearleads.com</text>
+  <rect x="384" y="88" width="200" height="84" rx="4" class="box"/>
+  <text x="396" y="108" class="name">Desktop &amp; CLI</text>
+  <text x="396" y="126" class="meta">Electrobun shell from</text>
+  <text x="396" y="142" class="mono">downloads.tearleads.com</text>
+  <text x="396" y="158" class="meta">and tearleads CLI hosts</text>
 
   <!-- Web app loads its bundle from the static Workers -->
-  <path d="M140,168 V268" class="edge" marker-end="url(#infrastructure-arrow)"/>
-  <text x="150" y="252" class="elabel">static assets</text>
+  <path d="M140,172 V272" class="edge" marker-end="url(#infrastructure-arrow)"/>
+  <text x="150" y="256" class="elabel">static assets</text>
 
   <!-- Every client reaches the API, and blob storage through presigned URLs -->
-  <path d="M176,168 V188 H568 V588" class="edge" marker-end="url(#infrastructure-arrow)"/>
-  <path d="M290,168 V268" class="edge" marker-end="url(#infrastructure-arrow)"/>
-  <path d="M484,168 V188" class="edge"/>
-  <text x="300" y="182" class="elabel">HTTPS and WebSocket</text>
-  <text x="580" y="390" class="elabel" text-anchor="middle" transform="rotate(90 580 390)">presigned URLs: encrypted blob bytes</text>
+  <path d="M176,172 V192 H568 V622" class="edge" marker-end="url(#infrastructure-arrow)"/>
+  <path d="M290,172 V272" class="edge" marker-end="url(#infrastructure-arrow)"/>
+  <path d="M484,172 V192" class="edge"/>
+  <text x="300" y="186" class="elabel">HTTPS and WebSocket</text>
+  <text x="580" y="418" class="elabel" text-anchor="middle" transform="rotate(90 580 418)">presigned URLs: encrypted blob bytes</text>
 
   <!-- ============ CLOUDFLARE ============ -->
-  <rect x="16" y="272" width="190" height="100" rx="4" class="box"/>
-  <text x="28" y="292" class="name">Static asset Workers</text>
-  <text x="28" y="310" class="mono">tearleads.com</text>
-  <text x="28" y="326" class="mono">app.tearleads.com</text>
-  <text x="28" y="342" class="mono">demo.tearleads.com</text>
-  <text x="28" y="360" class="meta">no server runtime</text>
+  <rect x="16" y="276" width="194" height="132" rx="4" class="box"/>
+  <text x="28" y="296" class="name">Static &amp; SPA Workers</text>
+  <text x="28" y="314" class="mono">tearleads.com</text>
+  <text x="28" y="330" class="mono">metrics.tearleads.com</text>
+  <text x="28" y="346" class="mono">app.tearleads.com</text>
+  <text x="28" y="362" class="mono">demo.tearleads.com</text>
+  <text x="28" y="380" class="meta">site/metrics: static only;</text>
+  <text x="28" y="396" class="meta">app/demo: missing-asset 404</text>
 
-  <rect x="218" y="272" width="180" height="120" rx="4" class="box"/>
-  <text x="230" y="292" class="name">API Worker</text>
-  <text x="230" y="310" class="mono">api.tearleads.com</text>
-  <text x="230" y="328" class="meta">Hono routes and /events</text>
-  <text x="230" y="344" class="meta">cron: billing every minute,</text>
-  <text x="230" y="360" class="meta">blob cleanup hourly</text>
-  <text x="230" y="378" class="meta">placed in us-east-1</text>
+  <rect x="222" y="276" width="182" height="124" rx="4" class="box"/>
+  <text x="234" y="296" class="name">API Worker</text>
+  <text x="234" y="314" class="mono">api.tearleads.com</text>
+  <text x="234" y="332" class="meta">Hono routes and /events</text>
+  <text x="234" y="348" class="meta">cron: billing every minute,</text>
+  <text x="234" y="364" class="meta">storage maint. hourly</text>
+  <text x="234" y="382" class="meta">placed in us-east-1</text>
 
-  <rect x="16" y="388" width="156" height="118" rx="4" class="box"/>
-  <text x="28" y="408" class="name">Durable Objects</text>
-  <text x="28" y="426" class="mono">KeyValueStore</text>
-  <text x="28" y="442" class="meta">sessions and tickets</text>
-  <text x="28" y="462" class="mono">RealtimeHub</text>
-  <text x="28" y="478" class="meta">every WebSocket</text>
-  <text x="28" y="494" class="meta">SQLite storage</text>
+  <rect x="16" y="422" width="170" height="120" rx="4" class="box"/>
+  <text x="28" y="442" class="name">Durable Objects</text>
+  <text x="28" y="460" class="mono">KeyValueStore</text>
+  <text x="28" y="476" class="meta">sessions, pairing, limits</text>
+  <text x="28" y="496" class="mono">RealtimeHub</text>
+  <text x="28" y="512" class="meta">every WebSocket</text>
+  <text x="28" y="528" class="meta">SQLite storage (enam)</text>
 
-  <path d="M232,392 V447 H176" class="edge" marker-end="url(#infrastructure-arrow)"/>
-  <text x="204" y="441" class="elabel" text-anchor="middle">binding</text>
+  <path d="M240,400 V482 H190" class="edge" marker-end="url(#infrastructure-arrow)"/>
+  <text x="215" y="476" class="elabel" text-anchor="middle">binding</text>
 
   <!-- API to Postgres through Hyperdrive -->
-  <path d="M290,392 V588" class="edge" marker-end="url(#infrastructure-arrow)"/>
-  <text x="300" y="416" class="elabel">Hyperdrive</text>
-  <text x="300" y="432" class="elabel">pooled, TLS</text>
+  <path d="M300,400 V622" class="edge" marker-end="url(#infrastructure-arrow)"/>
+  <text x="310" y="428" class="elabel">Hyperdrive</text>
+  <text x="310" y="444" class="elabel">pooled, TLS</text>
 
   <!-- API to R2 through the S3 API -->
-  <path d="M398,380 H460 V588" class="edge" marker-end="url(#infrastructure-arrow)"/>
-  <text x="450" y="480" class="elabel" text-anchor="end">S3 API: presign, delete</text>
+  <path d="M404,384 H466 V622" class="edge" marker-end="url(#infrastructure-arrow)"/>
+  <text x="456" y="494" class="elabel" text-anchor="end">S3 API: presign, delete</text>
 
   <!-- ============ STORAGE ============ -->
-  <rect x="16" y="592" width="190" height="84" rx="4" class="box"/>
-  <text x="28" y="612" class="name">R2 downloads bucket</text>
-  <text x="28" y="630" class="mono">downloads.tearleads.com</text>
-  <text x="28" y="646" class="meta">desktop installers and</text>
-  <text x="28" y="662" class="meta">update files</text>
+  <rect x="16" y="626" width="190" height="84" rx="4" class="box"/>
+  <text x="28" y="646" class="name">R2 downloads bucket</text>
+  <text x="28" y="664" class="mono">downloads.tearleads.com</text>
+  <text x="28" y="680" class="meta">desktop installers and</text>
+  <text x="28" y="696" class="meta">update files</text>
 
-  <rect x="218" y="592" width="174" height="96" rx="4" class="box"/>
-  <text x="230" y="612" class="name">PlanetScale Postgres</text>
-  <text x="230" y="630" class="meta">us-east-1: accounts,</text>
-  <text x="230" y="646" class="meta">signed records, encrypted</text>
-  <text x="230" y="662" class="meta">updates, wrapped keys,</text>
-  <text x="230" y="678" class="meta">billing state</text>
+  <rect x="218" y="626" width="174" height="96" rx="4" class="box"/>
+  <text x="230" y="646" class="name">PlanetScale Postgres</text>
+  <text x="230" y="664" class="meta">us-east-1: accounts,</text>
+  <text x="230" y="680" class="meta">signed records, encrypted</text>
+  <text x="230" y="696" class="meta">updates, wrapped keys,</text>
+  <text x="230" y="712" class="meta">billing state</text>
 
-  <rect x="404" y="592" width="180" height="84" rx="4" class="box"/>
-  <text x="416" y="612" class="name">R2 blob bucket</text>
-  <text x="416" y="630" class="mono">tearleads-blobs-prod</text>
-  <text x="416" y="646" class="meta">encrypted attachment bytes</text>
-  <text x="416" y="662" class="meta">S3 API, presigned URLs</text>
+  <rect x="404" y="626" width="180" height="84" rx="4" class="box"/>
+  <text x="416" y="646" class="name">R2 blob bucket</text>
+  <text x="416" y="664" class="mono">tearleads-blobs-prod</text>
+  <text x="416" y="680" class="meta">encrypted attachment bytes</text>
+  <text x="416" y="696" class="meta">S3 API, presigned URLs</text>
 
   <!-- ============ FOOTER ============ -->
-  <text x="16" y="736" class="foothead">Notes</text>
+  <text x="16" y="770" class="foothead">Notes</text>
   <g class="foot">
-    <text x="16" y="760">Workers, Durable Objects, Postgres, and R2 hold ciphertext, wrapped keys, signed</text>
-    <text x="16" y="778">records, and service-visible metadata.</text>
-    <text x="16" y="802">Blob bytes move between clients and R2 directly; the API signs short-lived upload</text>
-    <text x="16" y="820">and download URLs instead of relaying them.</text>
-    <text x="16" y="844">Terraform owns the buckets, Postgres, Hyperdrive, and custom domains; Wrangler</text>
-    <text x="16" y="862">owns the Workers and their assets.</text>
+    <text x="16" y="794">Workers, Durable Objects, Postgres, and R2 hold ciphertext, wrapped keys, signed</text>
+    <text x="16" y="812">records, and service-visible metadata.</text>
+    <text x="16" y="836">Blob bytes move between clients and R2 directly; the API signs short-lived upload</text>
+    <text x="16" y="854">and download URLs instead of relaying them.</text>
+    <text x="16" y="878">Terraform owns the buckets, Postgres, Hyperdrive, and custom domains (including</text>
+    <text x="16" y="896">prod continuity.tearleads.com); Wrangler owns the Workers and their assets.</text>
   </g>
 
-  <text x="16" y="902" class="foothead">Legend</text>
-  <rect x="16" y="916" width="44" height="20" rx="3" class="box"/>
-  <text x="72" y="930" class="foot">run in Tearleads' Cloudflare and PlanetScale accounts</text>
-  <path d="M16,958 H60" class="edge" marker-end="url(#infrastructure-arrow)"/>
-  <text x="72" y="962" class="foot">request direction</text>
+  <text x="16" y="938" class="foothead">Legend</text>
+  <rect x="16" y="954" width="44" height="20" rx="3" class="box"/>
+  <text x="72" y="968" class="foot">run in Tearleads' Cloudflare and PlanetScale accounts</text>
+  <path d="M16,996 H60" class="edge" marker-end="url(#infrastructure-arrow)"/>
+  <text x="72" y="1000" class="foot">request direction</text>
 </svg>

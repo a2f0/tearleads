@@ -39,7 +39,8 @@ For protocol specifications and security guarantees, see the
   consumers.
 - [`billing/`](billing/README.md): RevenueCat, Stripe checkout, plan changes,
   billing history, lapse and purge recovery, and payment provider operations.
-- [`operations/`](operations/README.md): greenfield resets, soft-reset drift,
-  root operator API, Sentry diagnostics, and click analytics.
+- [`operations/`](operations/README.md): disaster recovery, greenfield resets,
+  soft-reset drift, root operator API, Sentry diagnostics, error-text privacy,
+  and click analytics.
 - [`audits/`](audits/README.md): efficiency and security audit procedures,
   usage receipts, dependency audits, and test optimization.

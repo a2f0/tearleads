@@ -3,9 +3,11 @@
 The API keeps bytes in its Postgres database and in an S3-compatible object
 store beside it (Cloudflare R2 in production). Each device keeps an encrypted
 SQLite database and encrypted local attachment files — in the browser's origin
-private file system (OPFS) for web and legacy WebView fallback installs, in
-native OS app-data directories on Electrobun desktop and Capacitor mobile, or in
-a per-target directory on the CLI — alongside either a WebView IndexedDB keyring
+private file system (OPFS) for web, shipped Capacitor mobile builds (which do
+not yet link the mobile native library), and Electrobun WebView fallback
+installs, in native OS app-data directories on Electrobun desktop and Capacitor
+builds that link `libtearleads_native`, or in a per-target directory on the CLI
+— alongside either a WebView IndexedDB keyring
 and preferences or the CLI's native OS keychain. Every table in the two
 databases is in the [Postgres](database/postgres.json) and
 [SQLite](database/sqlite.json) schema references. This page covers the rest:
@@ -35,11 +37,11 @@ encrypted blob store. Where those files live depends on the host shell:
 
 | Host topology | SQLite location | Blob location | Key custody |
 | --- | --- | --- | --- |
-| Browser (default web app / WebView fallback) | OPFS `/tearleads-sqlite/app-identity-<fingerprint>.db/` | OPFS `/tearleads/<fingerprint>/<uri-encoded-key>.blob` | IndexedDB local keyring (`CryptoKey` on web) |
+| Browser (default web app / WebView fallback / shipped Capacitor builds) | OPFS `/tearleads-sqlite/app-identity-<fingerprint>.db/` | OPFS `/tearleads/<fingerprint>/<uri-encoded-key>.blob` | IndexedDB local keyring (`CryptoKey` on web; `raw-bytes` on WebView shells) |
 | Browser (SDK opt-in co-located Rust engine worker; not used by shipped shells yet) | OPFS `/tearleads-sqlite/<segment>/` | OPFS `/tearleads-blobs/scope-<sha256-40hex>/{blobs.active,blobs-{0,1}.pack}` | IndexedDB local keyring + HKDF scope blob key |
 | Electrobun desktop (native Rust host) | `<userData>/native-sqlite/<sha256(dbName)>.sqlite3` | `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
-| Capacitor iOS (native Rust plugin) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
-| Capacitor Android (native Rust plugin) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
+| Capacitor iOS (when `TearleadsNative.xcframework` is linked) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
+| Capacitor Android (when native `jniLibs/` are linked) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
 | CLI (`@tearleads/cli` & Rust `tearleads-cli`) | `<dataDir>/<target>/<fingerprint>/state.db` (+ `lock`) | `<dataDir>/<target>/<fingerprint>/blobs/<hmacSha256>.blob` | Native OS keychain (`com.tearleads.cli.{recovery-key,identities}`) |
 
 ### Browser OPFS storage
@@ -157,13 +159,17 @@ on-disk encrypted v2 blob files:
   [`nativeBlobManager.ts`](../packages/app-electrobun/src/nativeBlobManager.ts)).
   When native storage is required or native directories already exist on disk, a
   load failure aborts startup rather than silently opening an empty OPFS copy.
-- **Capacitor iOS and Android:** the `TearleadsEngine` plugin writes encrypted
-  SQLite and blobs under `<Application Support>/tearleads/{sqlite,blobs}/` on
-  iOS (excluded from iCloud backup, with
-  `completeUntilFirstUserAuthentication`) and
+- **Capacitor iOS and Android:** when a mobile build compiles and links the
+  Rust native library (`TearleadsNative.xcframework` via `build:mobile:ios` or
+  Android `jniLibs/` via `build:mobile:android`), the `TearleadsEngine` plugin
+  writes encrypted SQLite and blobs under
+  `<Application Support>/tearleads/{sqlite,blobs}/` on iOS (excluded from
+  iCloud backup, with `completeUntilFirstUserAuthentication`) and
   `<noBackupFilesDir>/tearleads/{sqlite,blobs}/` on Android
   ([`TearleadsEnginePlugin.swift`](../packages/app-capacitor/ios/App/App/TearleadsEnginePlugin.swift),
   [`TearleadsEnginePlugin.kt`](../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)).
+  Shipped mobile store releases do not yet link those native libraries, so
+  `nativeSqlite` probes `false` and fresh installs pin `"webview"` (OPFS).
   Boot pins the chosen backend fail-closed in
   `localStorage["tearleads:capacitor:storage-backend"]` (`"native"` or
   `"webview"`, keeping pre-existing WebView installs on `"webview"`), and

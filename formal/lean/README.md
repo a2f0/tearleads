@@ -188,6 +188,18 @@ verification (`ok`, `object_mismatch`, `rollback`, `equivocation`,
   `allowHistoricalParentEpoch: true`). It runs in `test:protocol-conformance`
   and the crypto package tests.
 
+`lake exe backup-anchor-vectors` prints
+[`vectors/backup_anchors.json`](vectors/backup_anchors.json), containing 24
+cases across five sections: 4 `accessCheckpoints`, 6 `identityPins`, 4
+`purgeCheckpoints`, 4 `founders`, and 6 `canonicalOrdering`:
+
+- [`lean_backup_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs)
+  replays all 24 cases directly against `tearleads-client`'s monotonic `.tbu`
+  v19 restore merges and `tearleads-core`'s `compare_canonical_strings` under
+  `cargo test` (`bun run --cwd packages/core test:fuzz` / `test:rust`). This
+  fixture is replayed in Rust only and is not part of TypeScript's
+  `test:protocol-conformance`.
+
 ## Running
 
 The toolchain is pinned in [`.mise.toml`](../../.mise.toml) and
@@ -273,7 +285,9 @@ and
   `current.epoch == None` are likewise outside the symbolic model.
 - The theorems hold for the models at every size, not directly for compiled
   Rust native/WASM code. The committed vector fixtures bind the Lean models to
-  Rust and TypeScript on bounded inputs: sizes through 32 leaves plus
-  mutations through 16 leaves for transparency, and 11 path-access, 11
-  checkpoint, and 7 KEK lineage cases for Gate F4 access algebra. A production
-  divergence that shows only outside those bounds is not caught by the replay.
+  production code on bounded inputs: sizes through 32 leaves plus mutations
+  through 16 leaves for transparency (Rust and TypeScript), 11 path-access, 11
+  checkpoint, and 7 KEK lineage cases for Gate F4 access algebra (Rust and
+  TypeScript), and 24 canonical-ordering and `.tbu` v19 backup security-anchor
+  cases (Rust only). A production divergence that shows only outside those
+  bounds is not caught by the replay.

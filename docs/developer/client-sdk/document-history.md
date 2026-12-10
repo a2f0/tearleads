@@ -40,13 +40,17 @@ external hosts call `documents.openHistory`.
 ## Restoring a version
 
 `DocumentStore.restoreContent(content, options?)` writes a past version's
-`text`, `structuredFields`, and `rows` back into the live document, and when
-`content.attachments` is provided, runs best-effort attachment recovery. Pass a
+`text`, `structuredFields`, and `rows` back into the live document, and once
+that content restore has persisted, runs best-effort attachment recovery when
+`content.attachments` is provided. Pass a
 [`DocumentHistoryView`](../../../packages/client-sdk/src/workflows/documents/history/documentHistory.ts),
 or any
 [`DocumentRestoreContent`](../../../packages/client-sdk/src/data/documents/documentRestore.ts).
-It resolves `true` when the document durably holds that content, including when
-it already matched, and `false` when the restore was refused or did not persist.
+It resolves `true` when the document durably holds that restored content
+(including when it already matched), and `false` when the content restore was
+refused or did not persist; the returned boolean does not reflect attachment
+recovery, whose results arrive via `options.onAttachmentsRestored` only when
+attachments were missing.
 
 - Nothing is rewound. The restore is one ordinary local write made of new
   operations, so it syncs, merges with concurrent edits, and appears in the

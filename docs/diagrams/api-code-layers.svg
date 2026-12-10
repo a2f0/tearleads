@@ -35,9 +35,9 @@
 
   <rect x="16" y="152" width="360" height="88" rx="4" class="box"/>
   <text x="28" y="173" class="name">2 · Transport</text>
-  <text x="28" y="192" class="meta">routes/, request validators, session middleware</text>
+  <text x="28" y="192" class="meta">routes/, validators, session &amp; read-model middleware</text>
   <text x="28" y="210" class="meta">Validate, call a service, shape the response</text>
-  <text x="28" y="228" class="meta">Publish realtime hints after a committed write</text>
+  <text x="28" y="228" class="meta">Publish document &amp; read-model hints after commit</text>
   <path d="M196 240 V262" class="edge" marker-end="url(#arrow)"/>
 
   <rect x="16" y="264" width="360" height="70" rx="4" class="box"/>
@@ -70,16 +70,17 @@
   <text x="412" y="116" class="meta">createRouteApp</text>
   <path d="M400 111 H378" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="400" y="264" width="184" height="106" rx="4" class="box"/>
+  <rect x="400" y="264" width="184" height="124" rx="4" class="box"/>
   <text x="412" y="285" class="name">ApiServiceRuntime</text>
   <text x="412" y="304" class="meta">Injects the database,</text>
   <text x="412" y="322" class="meta">blob store, key-value,</text>
   <text x="412" y="340" class="meta">events, session tokens,</text>
-  <text x="412" y="358" class="meta">and the cursor HMAC key</text>
+  <text x="412" y="358" class="meta">cursor HMAC key, and</text>
+  <text x="412" y="376" class="meta">identityTrustDomain</text>
   <path d="M400 299 H378" class="edge" marker-end="url(#arrow)"/>
-  <path d="M492 370 V544" class="edge" marker-end="url(#arrow)"/>
-  <text x="504" y="453" class="meta">holds these</text>
-  <text x="504" y="471" class="meta">adapters</text>
+  <path d="M492 388 V544" class="edge" marker-end="url(#arrow)"/>
+  <text x="504" y="463" class="meta">holds these</text>
+  <text x="504" y="481" class="meta">adapters</text>
 
   <text x="16" y="642" class="meta">Calls point down; bun run lint:architecture enforces the layering.</text>
   <text x="16" y="660" class="meta">Routes never import workflows or access modules.</text>

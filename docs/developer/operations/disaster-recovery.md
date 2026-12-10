@@ -31,7 +31,7 @@ edits that do not sync.
 | Store | Holds | Owned by |
 | --- | --- | --- |
 | PlanetScale Postgres | Users, organizations, containers, documents, signed policy and access state, update history, and the discovery publication counter and cursor key (`drizzle` schema) | [`terraform/stacks/<tier>/postgres`](../../../terraform/stacks/prod/postgres/README.md) |
-| `KeyValueStore` Durable Object | Sessions, WebSocket tickets, and remembered two-factor devices | API Worker |
+| `KeyValueStore` Durable Object | Sessions, login challenges, WebSocket tickets, remembered two-factor devices, short-lived device-pairing rendezvous records, and auth/device rate-limit counters | API Worker |
 | `RealtimeHub` Durable Object | Open WebSockets and their interest state | API Worker |
 | R2 blob bucket | Encrypted attachment bytes | `terraform/stacks/<tier>/storage` |
 | Worker secrets | Document sync cursor HMAC key and `TWO_FACTOR_SECRET_KEY`, generated once per tier into `.secrets/<tier>/worker.env` | [Deploy](../infrastructure.md#infrastructure-lifecycle) |

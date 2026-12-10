@@ -1,9 +1,12 @@
 # Formal Verification
 
+![Tearleads formal verification stack: bounded TLA+ models, unbounded Lean 4 proofs with vector replays, Kani Rust proof harnesses, and fast-check plus Bolero property and fuzz suites.](../docs/diagrams/formal-verification-stack.svg)
+
 This directory holds Tearleads' executable formal-verification suites. They
 complement the runtime grammar in
 [`docs/protocol-specification.md`](../docs/protocol-specification.md) and the
-property tests in `@tearleads/crypto`; they do not replace schema validation,
+property and fuzz tests in [`packages/crypto`](../packages/crypto/) and
+[`packages/core`](../packages/core/); they do not replace schema validation,
 cryptographic verification, database constraints, or integration tests.
 
 ## Layout
@@ -11,7 +14,8 @@ cryptographic verification, database constraints, or integration tests.
 | Suite | Tool | What it checks | Guide |
 | --- | --- | --- | --- |
 | [`tla/`](./tla/README.md) | TLA+ / TLC | Bounded state-space safety and liveness models across concurrency, keying, sync, attachments, local trust, realtime, and backup restore, plus fault-injected implementation trace bridges and negative controls | [TLA+ guide](./tla/README.md) and [model index](./tla/models.md) |
-| [`lean/`](./lean/README.md) | Lean 4 + `leanchecker-paranoid` | Unbounded machine-checked proofs for the keying transparency log (Gate F3 of #2192) and container path-access, checkpoint, and KEK lineage algebra (Gate F4 of #2682), bound to Rust and TypeScript via committed vector fixtures | [Lean proofs guide](./lean/README.md) |
+| [`lean/`](./lean/README.md) | Lean 4 + `leanchecker-paranoid` | Unbounded machine-checked proofs for the keying transparency log (Gate F3 of #2192), container path-access, checkpoint, and KEK lineage algebra (Gate F4 of #2682), canonical UTF-16 ordering, and `.tbu` v19 backup security-anchor merges, bound to production code via committed vector fixtures | [Lean proofs guide](./lean/README.md) |
+| [`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs) | Kani (local) + Bolero (`cargo test`) | Six direct `#[kani::proof]` harnesses over production Rust functions (Merkle split, canonical UTF-16 order, `.tbu` file/chunk headers and IV injectivity, Gregorian date bijection, and catch-up wait/generation guards); continuously compiled and sampled by Bolero in `cargo test` | [Lean Charon/Kani decision](./lean/README.md#charon-and-aeneas-rust-to-lean-extraction-evaluation) |
 | [`verification-gates.md`](./verification-gates.md) | Cross-layer matrix | Maps the no-bricked-device requirement, keying verifier properties, and member identity admission rules to the TLA+ models, `fast-check` property suites, and Lean proofs that enforce them | [Verification gates](./verification-gates.md) |
 
 ## How the layers fit together
@@ -25,40 +29,65 @@ cryptographic verification, database constraints, or integration tests.
   projections.
 - **Lean 4 proofs ([`lean/`](./lean/README.md))** prove properties over
   arbitrary sizes and histories—every Merkle tree size for transparency
-  inclusion and consistency, and arbitrary container path lengths, checkpoint
-  chains, and KEK epoch histories—with zero Lake dependencies, zero proof
-  escapes, and an independent `leanchecker-paranoid` kernel check. Committed
-  JSON fixtures under [`lean/vectors/`](./lean/vectors/) replay those models
-  through both `cargo test` in `@tearleads/core` and `test:protocol-conformance`
-  in `@tearleads/crypto`.
+  inclusion and consistency, arbitrary container path lengths, checkpoint
+  chains, and KEK epoch histories, canonical UTF-16 ordering across all Unicode
+  scalars, and monotonic `.tbu` v19 security-anchor restore merges—with zero
+  Lake dependencies, zero proof escapes, and an independent
+  `leanchecker-paranoid` kernel check. Committed JSON fixtures under
+  [`lean/vectors/`](./lean/vectors/) replay `transparency.json` and
+  `access.json` through both `cargo test` in `@tearleads/core` and
+  `test:protocol-conformance` in `@tearleads/crypto`, and replay
+  `backup_anchors.json` (24 cases) directly through Rust in
+  [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs).
+- **Kani harnesses and Bolero fuzzing
+  ([`packages/core/crates/tearleads-fuzz/`](../packages/core/crates/tearleads-fuzz/))**
+  verify production Rust trust-kernel, framing, date-math, and sync catch-up
+  predicates directly without modeling indirection (`cargo kani` locally;
+  `bun run --cwd packages/core test:fuzz` and `test:rust` continuously in CI's
+  `core` workflow).
 - **Property tests (`test:protocol-conformance`)** exercise signed manifests,
   policy chains, ancestor paths, and Merkle mutations directly against the
   production Rust and TypeScript verifiers.
 
 ## Running the checks
 
-TLA+ models and negative controls use the mise-pinned Java 25 LTS and TLA+
-tools; CI runs them in `Protocol models (...)` and `Lint`:
+TLA+ models, negative controls, projections, harness fixtures, and conformance
+property tests use the mise-pinned Java 25 LTS and TLA+ tools; CI runs the pure
+TLC passes in `Protocol models (...)` (setting `CI_DEFER_PROTOCOL_MODELS=1` on
+`Lint`) and runs projections, maps, harness tests, and conformance tests in
+`Lint`:
 
 ```sh
 mise install java github:tlaplus/tlaplus
+bun run test:protocol-models
 bun run check:protocol-models
 bun run check:protocol-negative-controls
 bun run check:protocol-projection
 bun run check:no-brick-projection
 bun run lint:formal-maps
+bun run test:protocol-conformance
 ```
 
 Lean 4 proofs use a separate ~2.8 GB toolchain pinned in
 [`.mise.toml`](../.mise.toml) and [`lean/lean-toolchain`](./lean/lean-toolchain),
-so CI runs them in the `Lean proofs` job whenever [`lean/`](./lean/README.md) or
-its tooling changes (while Rust and TypeScript replay the committed vectors on
-every matching change):
+so CI runs them in the conditional `Lean proofs` job whenever
+[`lean/`](./lean/README.md) or its tooling changes (while Rust replays all
+three committed vector suites in `core` and TypeScript replays the transparency
+and access suites in `Lint`):
 
 ```sh
 mise install github:leanprover/lean4
 bun run check:protocol-proofs
 bun run generate:protocol-proof-vectors
+```
+
+Bolero fuzz tests and Kani proof predicates run under Cargo (`cargo kani` is
+optional and local-only):
+
+```sh
+bun run --cwd packages/core test:fuzz
+bun run --cwd packages/core test:rust
+cargo kani -p tearleads-fuzz --tests
 ```
 
 See the [TLA+ guide](./tla/README.md) for sharding, duration ordering, negative

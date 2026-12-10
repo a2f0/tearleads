@@ -56,6 +56,9 @@ Write surfaces:
 | Turn two-factor off | `POST /auth/two-factor/disable` | [`TwoFactorConfirmationRequest`](../packages/validators/src/request/auth/twoFactor.ts) |
 | Replace two-factor recovery codes | `POST /auth/two-factor/recovery-codes` | `TwoFactorConfirmationRequest` |
 | Commit the next [user device state](./developer/user-device-state.md#api) | `PUT /auth/device-state` | [`CommitUserDeviceStateRequest`](../packages/validators/src/request/auth/userDeviceState.ts) |
+| Open a [device pairing](./developer/user-device-pairing.md) rendezvous | `POST /auth/device-pairing` | [`CreateDevicePairingRequest`](../packages/validators/src/request/auth/devicePairing.ts) |
+| Complete a device pairing rendezvous | `POST /auth/device-pairing/:pairingId/complete` | [`CompleteDevicePairingRequest`](../packages/validators/src/request/auth/devicePairing.ts) |
+| Cancel a device pairing rendezvous | `DELETE /auth/device-pairing/:pairingId` | n/a |
 | Create an organization | `POST /organizations` | [`CreateOrganizationRequest`](../packages/validators/src/request/organizationProvisioning.ts) |
 | Update the organization profile | `PUT /organizations/:organizationId/profile` | [`UpdateOrganizationProfileRequest`](../packages/validators/src/request/organization.ts) |
 | Atomically advance a group policy and its signed organization-directory head | `PUT /organizations/:organizationId/groups/:groupId/policy-commit` | [`CommitOrganizationGroupPolicyRequest`](../packages/validators/src/request/principal.ts) |
@@ -90,16 +93,22 @@ Read surfaces:
 | Get complete user identity | `GET /auth/user-identity/:userId` |
 | Read a user's device chain | `GET /auth/device-states/:userId` |
 | Read the caller's device key envelopes | `GET /auth/device-state/keys` |
+| Read a pending device pairing rendezvous | `GET /auth/device-pairing/:pairingId` |
+| Poll a device pairing rendezvous status | `GET /auth/device-pairing/:pairingId/status` |
 | List containers by parent lane | `POST /containers/parent-lanes/query` |
 | List container documents by lane | `POST /containers/documents/query` |
 | Query container writer projections | `POST /containers/writer-projections/query` |
 | Page a container's KEK rotation log | `GET /containers/:containerId/kek-log` |
 | Query document writer projections | `POST /documents/writer-projections/query` |
+| Query read-only document pulls in batch | `POST /documents/pulls/query` |
 | Page a document's DEK rotation log | `GET /documents/:documentId/dek-log` |
 | Get a document purge proof | `GET /documents/:documentId/purge` |
 | Get document edit attribution | `GET /documents/:documentId/attribution` |
 | List document attribution ranges | `GET /documents/:documentId/attribution/ranges` |
 | List active document attachments | `GET /documents/:documentId/attachments` |
+| List recoverable detached document attachments | `GET /documents/:documentId/attachments/recoverable` |
+| Get a recoverable detached attachment download source | `GET /documents/:documentId/attachments/recoverable/:blobId/download` |
+| Get recoverable detached attachment bytes | `GET /documents/:documentId/attachments/recoverable/:blobId/bytes` |
 | Get a blob download source (API or signed URL) | `GET /blobs/:blobId/download` |
 | Get committed blob bytes | `GET /blobs/:blobId/bytes` |
 | Get multipart blob stage status | `GET /blobs/stages/multipart/:stageId` |
@@ -186,12 +195,15 @@ For service-backed routes, this layer:
 - publishes best-effort [realtime hints](./developer/api/realtime-hints.md) after
   successful document mutations
 
-Document routes own that last step: `respondWithDocumentCreate` in
+Document routes own document hint publication: `respondWithDocumentCreate` in
 [`routes/documents/mutations.ts`](../packages/api/src/routes/documents/mutations.ts)
 calls
 [`publishDocumentUpdateCreatedEvent`](../packages/api/src/routes/documents/mutationEvents.ts)
-after the service returns. A publication failure does not roll back a committed
-mutation; realtime hints prompt clients to fetch verified state.
+after the service returns, while `createReadModelHintMiddleware` in
+[`routeApp.ts`](../packages/api/src/routeApp.ts) verifies and publishes
+organization read-model hints after authenticated mutations. A publication
+failure does not roll back a committed mutation; realtime hints prompt clients
+to fetch verified state.
 
 Routes do not import workflows or access modules. Route-local logic is limited
 to thin adapters and simple endpoints that need no service orchestration.
@@ -205,7 +217,8 @@ This is the route-facing use-case facade:
   [`packages/api/src/services/blobs/`](../packages/api/src/services/blobs/),
   [`packages/api/src/services/containers/`](../packages/api/src/services/containers/),
   [`packages/api/src/services/documents/`](../packages/api/src/services/documents/)
-- [`packages/api/src/services/organizations/`](../packages/api/src/services/organizations/),
+- [`packages/api/src/services/jobs/`](../packages/api/src/services/jobs/),
+  [`packages/api/src/services/organizations/`](../packages/api/src/services/organizations/),
   [`packages/api/src/services/principals/`](../packages/api/src/services/principals/),
   [`packages/api/src/services/root/`](../packages/api/src/services/root/)
 - [`packages/api/src/services/runtime.ts`](../packages/api/src/services/runtime.ts)
@@ -298,17 +311,19 @@ service module, not only in a route body.
 
 The service layer covers these route-backed capabilities:
 
-- auth challenge, verify, register, two-factor setup/management, and
-  user-identity lookup
+- auth challenge, verify, register, two-factor setup/management, user-identity
+  lookup, user device-state chain commits/reads, and device-pairing rendezvous
 - multipart [blob staging](./glossary/content.md#blob-stage), blob downloads,
   raw blob byte reads, pending blob deletion listings, attachment binding, and
   detach mutations
 - container creation, metadata-document creation, listing, sharing,
   [rekey](./glossary/keys.md#rekey), movement, re-citation, deletion, KEK-log reads,
   replacement lineage, and document listing
-- document creation, sync storage, DEK-log reads, purge,
+- document creation, sync storage, batched read-only pulls (`/documents/pulls/query`),
+  DEK-log reads, purge,
   [writer projection](./glossary/sync.md#writer-projection), and edit attribution
-- document attachment listing
+- active document attachment listing and 24-hour recoverable detached attachment
+  listing, download sources, and byte streams
 - document link and unlink mutations
 - principal policy reads and writes, and projection policy history
 - organization creation, profile, roster, group-authoring, data-usage, policy
@@ -317,6 +332,7 @@ The service layer covers these route-backed capabilities:
   reachability; grant and user-detail presentation derive from the local
   projection and have no HTTP routes of their own
 - organization billing and the billing webhooks
+- scheduled job-run tracking and retention (`services/jobs/`)
 - root operator lookups, reports, and account suspension
 
 The session routes are route-local. `logout` composes `requireAuth` and
