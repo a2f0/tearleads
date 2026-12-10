@@ -171,15 +171,36 @@ async function writeOwnedRows(
 }
 
 /**
+ * The row a transaction read for a principal before this write, with no write
+ * since; undefined when it stored none.
+ */
+type StoredOwnedRow = (row: {
+  readonly principalId: string;
+  readonly principalType: PrincipalStateResponse["principalType"];
+}) =>
+  | {
+      readonly organizationId?: string;
+      readonly version: number | null;
+      readonly stateHash: string | null;
+    }
+  | undefined;
+
+/**
  * Resolves each input's owner in order, writes the rows before the first
  * input that fails to resolve, and only then throws that failure: an earlier
  * input owned by another organization refuses first, as a per-row loop did.
+ *
+ * With `stored`, a pin the stored row already holds under the same owner is
+ * not written: its upsert would pass both guards and change only the update
+ * time. Every other row, including one with another owner or another pin,
+ * still goes through the guarded upsert.
  */
 async function writeResolvedRows(
   tx: ClientSQLiteTransactionScope,
   inputs: readonly (PrincipalPolicyOrganizationInput &
     PrincipalPolicyPinColumns)[],
   pinned: boolean,
+  stored?: StoredOwnedRow,
 ) {
   // A repeated principal keeps its last pin, as sequential upserts would.
   const rows = new Map<string, PrincipalPolicyOwnedRow>();
@@ -201,7 +222,16 @@ async function writeResolvedRows(
       updatedAt: input.updatedAt,
     });
   }
-  const written = await writeOwnedRows(tx, [...rows.values()], pinned);
+  const changed = [...rows.values()].filter((row) => {
+    const held = stored?.(row);
+    return (
+      held === undefined ||
+      held.organizationId !== row.organizationId ||
+      held.version !== row.version ||
+      held.stateHash !== row.stateHash
+    );
+  });
+  const written = await writeOwnedRows(tx, changed, pinned);
   if (failure) throw failure.error;
   return written;
 }
@@ -234,7 +264,9 @@ export function recordPrincipalPolicyBundleOrganizationInTransaction(
 /**
  * Records each checkpoint's owner and pin in one upsert per batch: a principal
  * owned by another organization is refused, and the first input that cannot
- * name its owner fails once the inputs before it were checked.
+ * name its owner fails once the inputs before it were checked. `stored`
+ * answers from rows the same transaction read, with no write since; a
+ * checkpoint its row already holds is skipped.
  */
 export async function writePrincipalPolicyCheckpointRowsInTransaction(
   tx: ClientSQLiteTransactionScope,
@@ -246,6 +278,7 @@ export async function writePrincipalPolicyCheckpointRowsInTransaction(
   }[],
   updatedAt: string,
   organizationId: string | undefined,
+  stored?: StoredOwnedRow,
 ): Promise<void> {
   if (checkpoints.length === 0) return;
   await writeResolvedRows(
@@ -259,6 +292,7 @@ export async function writePrincipalPolicyCheckpointRowsInTransaction(
       updatedAt,
     })),
     true,
+    stored,
   );
 }
 

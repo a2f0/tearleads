@@ -6761,7 +6761,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "ISO-8601 time the pin was last written; null when not pinned."
+          "description": "ISO-8601 time the pin was last written; null when not pinned. A\ncheckpoint advance that finds the pin unchanged does not write it."
         }
       ],
       "primaryKeys": [

@@ -183,7 +183,18 @@ export async function loadAccessManifestCheckpointRows(
 type PrincipalPolicyCheckpointRow = PrincipalPolicyCheckpointIdentity & {
   readonly version: number | null;
   readonly stateHash: string | null;
+  /** The row's owner, read only for a load that asked for it. */
+  readonly organizationId?: string;
 };
+
+/** The pin columns every load reads, with the owner for a writer's load. */
+const pinColumns = (withOwner: boolean) => ({
+  version: principalPolicyCheckpoints.version,
+  stateHash: principalPolicyCheckpoints.stateHash,
+  ...(withOwner
+    ? { organizationId: principalPolicyCheckpoints.organizationId }
+    : {}),
+});
 
 /** Uninterpreted rows keyed by `principalPolicyKey`. */
 type PrincipalPolicyCheckpointRows = ReadonlyMap<
@@ -195,11 +206,13 @@ type PrincipalPolicyCheckpointRows = ReadonlyMap<
  * Load without interpreting pins, so callers retain ordered guard failures.
  * Every principal type is read in one statement, each type an `IN` over the
  * primary key, while one bind per type and per id fits the budget; a larger
- * set falls back to batched statements per type.
+ * set falls back to batched statements per type. `withOwner` also reads each
+ * row's owner, for the one caller that decides a write from the rows.
  */
 export async function loadPrincipalPolicyCheckpointRows(
   handle: CheckpointHandle,
   identities: readonly PrincipalPolicyCheckpointIdentity[],
+  withOwner = false,
 ): Promise<Map<string, PrincipalPolicyCheckpointRow>> {
   const stored = new Map<string, PrincipalPolicyCheckpointRow>();
   const groups = groupIds(
@@ -214,8 +227,7 @@ export async function loadPrincipalPolicyCheckpointRows(
       .select({
         principalType: principalPolicyCheckpoints.principalType,
         principalId: principalPolicyCheckpoints.principalId,
-        version: principalPolicyCheckpoints.version,
-        stateHash: principalPolicyCheckpoints.stateHash,
+        ...pinColumns(withOwner),
       })
       .from(principalPolicyCheckpoints)
       .where(
@@ -241,8 +253,7 @@ export async function loadPrincipalPolicyCheckpointRows(
       const rows = await handle
         .select({
           principalId: principalPolicyCheckpoints.principalId,
-          version: principalPolicyCheckpoints.version,
-          stateHash: principalPolicyCheckpoints.stateHash,
+          ...pinColumns(withOwner),
         })
         .from(principalPolicyCheckpoints)
         .where(
@@ -274,9 +285,14 @@ export interface LoadedPrincipalPolicyCheckpoints {
 export async function loadPrincipalPolicyCheckpointSet(
   handle: CheckpointHandle,
   identities: readonly PrincipalPolicyCheckpointIdentity[],
+  withOwner = false,
 ): Promise<LoadedPrincipalPolicyCheckpoints> {
   return {
-    rows: await loadPrincipalPolicyCheckpointRows(handle, identities),
+    rows: await loadPrincipalPolicyCheckpointRows(
+      handle,
+      identities,
+      withOwner,
+    ),
     loadedKeys: new Set(identities.map(principalPolicyKey)),
   };
 }
@@ -432,19 +448,23 @@ export async function upsertAccessManifestCheckpointsInTransaction(
  * Records every checkpoint's cache ownership with its pin, failing on the
  * first conflict in order as `upsertPrincipalPolicyCheckpointInTransaction`
  * would, in multi-row statements; a repeated identity keeps its last
- * checkpoint.
+ * checkpoint. `stored` is the rows this transaction loaded with their owners,
+ * with no write since: a checkpoint the stored row already holds is not
+ * written again.
  */
 export async function upsertPrincipalPolicyCheckpointsInTransaction(
   tx: ClientSQLiteTransactionScope,
   checkpoints: readonly PrincipalPolicyCheckpoint[],
   updatedAt: string,
   organizationId?: string | undefined,
+  stored?: LoadedPrincipalPolicyCheckpoints | undefined,
 ): Promise<void> {
   await writePrincipalPolicyCheckpointRowsInTransaction(
     tx,
     checkpoints,
     updatedAt,
     organizationId,
+    stored && ((row) => stored.rows.get(principalPolicyKey(row))),
   );
 }
 

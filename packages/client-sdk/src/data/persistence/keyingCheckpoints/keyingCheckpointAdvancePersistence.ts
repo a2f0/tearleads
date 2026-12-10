@@ -252,18 +252,24 @@ async function writeAccessCheckpoints(
   );
 }
 
-/** Pins the heads `validatePrincipalPolicyCheckpointAdvances` returned. */
+/**
+ * Pins the heads `validatePrincipalPolicyCheckpointAdvances` returned.
+ * `stored` is the rows this transaction read with their owners, with no write
+ * since; a head its row already pins under the same owner is not rewritten.
+ */
 export async function writePrincipalPolicyCheckpoints(
   tx: ClientSQLiteTransactionScope,
   pending: ReadonlyMap<string, CheckpointPolicy>,
   updatedAt: string,
   organizationId?: string | undefined,
+  stored?: LoadedPrincipalPolicyCheckpoints | undefined,
 ): Promise<void> {
   await upsertPrincipalPolicyCheckpointsInTransaction(
     tx,
     [...pending.values()].map((policy) => policy.checkpoint),
     updatedAt,
     organizationId,
+    stored,
   );
 }
 
@@ -285,16 +291,19 @@ export function keyingCheckpointBatchTables(
 /**
  * One read of the policy pins both validators of a batch compare. They run
  * back to back in one immediate transaction with no write between them, so
- * each interprets the same rows it would have loaded itself.
+ * each interprets the same rows it would have loaded itself. An advance also
+ * reads each row's owner, to skip the pins it would rewrite unchanged.
  */
 function loadBatchPrincipalPolicyRows(
   tx: ClientSQLiteTransactionScope,
   batch: KeyingCheckpointBatch,
+  withOwner = false,
 ): Promise<LoadedPrincipalPolicyCheckpoints> {
-  return loadPrincipalPolicyCheckpointSet(tx, [
-    ...batch.policies,
-    ...(batch.authorizationPolicies ?? []),
-  ]);
+  return loadPrincipalPolicyCheckpointSet(
+    tx,
+    [...batch.policies, ...(batch.authorizationPolicies ?? [])],
+    withOwner,
+  );
 }
 
 /**
@@ -335,7 +344,7 @@ export async function advanceKeyingCheckpointsInTransaction(
   updatedAt: string,
 ): Promise<void> {
   const access = await validateAccessAdvances(tx, batch.access);
-  const policyRows = await loadBatchPrincipalPolicyRows(tx, batch);
+  const policyRows = await loadBatchPrincipalPolicyRows(tx, batch, true);
   const policies = await validatePrincipalPolicyCheckpointAdvances(
     tx,
     batch.policies,
@@ -347,13 +356,16 @@ export async function advanceKeyingCheckpointsInTransaction(
     policyRows,
   );
 
-  await writeAccessCheckpoints(tx, access, updatedAt);
+  // The policy pins are the first write after their read, so the rows the
+  // skip compares are the rows the transaction still holds.
   await writePrincipalPolicyCheckpoints(
     tx,
     policies,
     updatedAt,
     batch.organizationId,
+    policyRows,
   );
+  await writeAccessCheckpoints(tx, access, updatedAt);
   if (batch.documentPurgeCheckpoint) {
     await storeDocumentPurgeCheckpointInTransaction(
       tx,
