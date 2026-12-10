@@ -8,9 +8,7 @@ use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
-use crate::cmd_backup::{
-    MAX_ARCHIVE_BYTES, check_archive_size, read_regular_archive_file_with_limit,
-};
+use crate::cmd_backup_io::open_regular_archive_source;
 use crate::cmd_fs::MAX_NOTE_STDIN_BYTES;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, format_bytes, printable};
@@ -348,25 +346,34 @@ fn whoami_key_stdin_with_production_http_factory_uses_no_keychain_or_disk() -> R
 }
 
 #[test]
-fn symmetric_archive_and_stdin_size_caps_enforce_limits_before_locking() -> Result<(), CliError> {
+fn archive_regular_file_guard_and_stdin_size_cap_enforce_limits_before_locking()
+-> Result<(), CliError> {
     let id = make_identity(0x66)?;
     let tmp = TempDirGuard::new("size-caps")?;
-    let over_file = tmp.path().join("oversized.tbu");
-    std::fs::write(&over_file, vec![0xAB_u8; 65])?;
-
-    let read_err = read_regular_archive_file_with_limit(&over_file, 64).err();
-    assert!(
-        matches!(read_err, Some(CliError::Runtime(ref m)) if m.contains("exceeds maximum supported size")),
-        "expected restore size-cap refusal, got {read_err:?}"
+    let real_file = tmp.path().join("valid.tbu");
+    std::fs::write(&real_file, vec![0xAB_u8; 65])?;
+    let src = open_regular_archive_source(&real_file)?;
+    assert_eq!(
+        tearleads_engine::blobs::BlobByteSource::byte_length(&src),
+        65
     );
-    assert!(read_regular_archive_file_with_limit(&over_file, 65).is_ok());
 
-    let export_err = check_archive_size(MAX_ARCHIVE_BYTES + 1, MAX_ARCHIVE_BYTES).err();
+    // Non-regular paths (directory and symlink) must be refused cleanly.
+    let dir_err = open_regular_archive_source(tmp.path()).err();
     assert!(
-        matches!(export_err, Some(CliError::Runtime(ref m)) if m.contains("exceeds maximum supported size")),
-        "expected backup export size-cap refusal, got {export_err:?}"
+        matches!(dir_err, Some(CliError::Runtime(ref m)) if m.contains("non-regular")),
+        "expected non-regular refusal on directory, got {dir_err:?}"
     );
-    assert!(check_archive_size(MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES).is_ok());
+    #[cfg(unix)]
+    {
+        let link = tmp.path().join("link.tbu");
+        std::os::unix::fs::symlink(&real_file, &link)?;
+        let link_err = open_regular_archive_source(&link).err();
+        assert!(
+            matches!(link_err, Some(CliError::Runtime(ref m)) if m.contains("non-regular")),
+            "expected symlink refusal, got {link_err:?}"
+        );
+    }
 
     // Prove `fs update-note` enforces stdin cap BEFORE acquiring StoreLock.
     let data_dir = tmp.path().join("data");

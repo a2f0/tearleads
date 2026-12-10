@@ -2,98 +2,46 @@
 //! `packages/client-sdk/src/data/backup/backupStreamDecoder.ts`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 
-use flate2::read::GzDecoder;
 use tearleads_client::backup::header::{
-    BACKUP_CHUNK_HEADER_SIZE, BACKUP_HEADER_SIZE, ParsedBackupFileHeader, build_backup_chunk_aad,
-    derive_backup_chunk_iv, parse_backup_chunk_header, parse_backup_file_header,
+    BACKUP_HEADER_SIZE, ParsedBackupFileHeader, parse_backup_file_header,
 };
 use tearleads_client::ports::BulkCryptoPort;
 use zeroize::Zeroizing;
 
-use crate::blobs::derive_pbkdf2_sha256_key;
+use crate::blobs::{
+    BlobByteSource, SliceBlobSource, derive_pbkdf2_sha256_key, read_all_blob_source,
+};
 
 use super::decoder_chunks::{
     DecodeState, apply_blob_part_chunk, apply_table_rows_chunk, finalize_active_blob,
     parse_manifest, parse_schema_chunk, verify_end_chunk,
 };
+use super::decoder_stream::read_chunk_from_source;
+pub use super::decoder_stream::{
+    DecodedBackupStreamArchive, IndexedBackupBlob, IndexedBlobByteSource, IndexedBlobPart,
+};
 use super::{
     BACKUP_CHUNK_BLOB_PART, BACKUP_CHUNK_END, BACKUP_CHUNK_MANIFEST, BACKUP_CHUNK_SCHEMA,
-    BACKUP_CHUNK_TABLE_ROWS, BackupManifest, DecodedBackupArchive, EngineBackupError,
-    MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES,
+    BACKUP_CHUNK_TABLE_ROWS, BackupArchiveBlob, BackupManifest, DecodedBackupArchive,
+    EngineBackupError,
 };
 
-fn gzip_decompress_bounded(compressed: &[u8]) -> Result<Vec<u8>, EngineBackupError> {
-    let decoder = GzDecoder::new(compressed);
-    let limit = u64::try_from(MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    let mut out = Vec::new();
-    decoder
-        .take(limit)
-        .read_to_end(&mut out)
-        .map_err(|e| EngineBackupError::InvalidArchive(format!("gzip decompress failed: {e}")))?;
-    if out.len() > MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES {
-        return Err(EngineBackupError::InvalidArchive(format!(
-            "Backup chunk exceeds the {MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES}-byte limit."
-        )));
+const BACKUP_HEADER_SIZE_U64: u64 = BACKUP_HEADER_SIZE as u64;
+
+/// Reads and validates the 56-byte `.tbu` v19 binary file header from `source`
+/// without reading any following chunks.
+///
+/// # Errors
+/// Returns [`EngineBackupError`] if the header is missing, truncated, or invalid.
+pub fn read_backup_file_header_from_source<S: BlobByteSource + ?Sized>(
+    source: &S,
+) -> Result<ParsedBackupFileHeader, EngineBackupError> {
+    if source.byte_length() < BACKUP_HEADER_SIZE_U64 {
+        return Ok(parse_backup_file_header(&[])?);
     }
-    Ok(out)
-}
-
-fn read_chunk<C: BulkCryptoPort + ?Sized>(
-    crypto: &C,
-    header: &ParsedBackupFileHeader,
-    key: Option<&Zeroizing<[u8; 32]>>,
-    archive: &[u8],
-    offset: &mut usize,
-    chunk_index: u32,
-) -> Result<(u8, Vec<u8>), EngineBackupError> {
-    let hdr_end = offset
-        .checked_add(BACKUP_CHUNK_HEADER_SIZE)
-        .ok_or_else(|| {
-            EngineBackupError::InvalidArchive("Backup chunk header truncated.".to_owned())
-        })?;
-    let hdr_slice = archive.get(*offset..hdr_end).ok_or_else(|| {
-        EngineBackupError::InvalidArchive("Backup chunk header truncated.".to_owned())
-    })?;
-    let parsed_hdr = parse_backup_chunk_header(hdr_slice, f64::from(chunk_index))?;
-    let payload_len = usize::try_from(parsed_hdr.payload_length).unwrap_or(usize::MAX);
-    let payload_end = hdr_end.checked_add(payload_len).ok_or_else(|| {
-        EngineBackupError::InvalidArchive("Backup chunk payload truncated.".to_owned())
-    })?;
-    let payload_slice = archive.get(hdr_end..payload_end).ok_or_else(|| {
-        EngineBackupError::InvalidArchive("Backup chunk payload truncated.".to_owned())
-    })?;
-    *offset = payload_end;
-
-    let body = if let Some(k) = key {
-        let iv = derive_backup_chunk_iv(&header.base_iv, f64::from(chunk_index))?;
-        let aad =
-            build_backup_chunk_aad(&header.raw_header_bytes, &parsed_hdr.raw_chunk_header_bytes)?;
-        crypto
-            .aes_256_gcm_open(&**k, &iv, &aad, payload_slice)
-            .map_err(|_| {
-                EngineBackupError::Authentication(
-                    "Backup password is incorrect or the file is corrupt.".to_owned(),
-                )
-            })?
-    } else {
-        payload_slice.to_vec()
-    };
-
-    let plaintext = if parsed_hdr.compressed {
-        gzip_decompress_bounded(&body)?
-    } else {
-        if body.len() > MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES {
-            return Err(EngineBackupError::InvalidArchive(format!(
-                "Backup chunk exceeds the {MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES}-byte limit."
-            )));
-        }
-        body
-    };
-    Ok((parsed_hdr.chunk_type, plaintext))
+    let header_bytes = source.read_range(0, BACKUP_HEADER_SIZE)?;
+    Ok(parse_backup_file_header(&header_bytes)?)
 }
 
 fn resolve_decode_key(
@@ -113,21 +61,25 @@ fn resolve_decode_key(
     )?))
 }
 
-/// Inspects only the file header and opening `MANIFEST` chunk (`chunk_index = 0`).
+/// Inspects only the 56-byte file header and opening `MANIFEST` chunk
+/// (`chunk_index = 0`) from `source`, never reading the remainder of the archive.
 ///
 /// # Errors
 /// Returns [`EngineBackupError`] if the header, password, or manifest is invalid.
-pub fn inspect_backup_manifest<C: BulkCryptoPort + ?Sized>(
+pub fn inspect_backup_manifest_from_source<
+    C: BulkCryptoPort + ?Sized,
+    S: BlobByteSource + ?Sized,
+>(
     crypto: &C,
-    archive: &[u8],
+    source: &S,
     password: Option<&str>,
 ) -> Result<(ParsedBackupFileHeader, BackupManifest), EngineBackupError> {
-    let header = parse_backup_file_header(archive)?;
+    let header = read_backup_file_header_from_source(source)?;
     let key = resolve_decode_key(&header, password)?;
-    let mut offset = BACKUP_HEADER_SIZE;
-    let (chunk_type, plaintext) =
-        read_chunk(crypto, &header, key.as_ref(), archive, &mut offset, 0)?;
-    if chunk_type != BACKUP_CHUNK_MANIFEST {
+    let mut offset = BACKUP_HEADER_SIZE_U64;
+    let (chunk_hdr, _, plaintext) =
+        read_chunk_from_source(crypto, source, &header, key.as_deref(), &mut offset, 0)?;
+    if chunk_hdr.chunk_type != BACKUP_CHUNK_MANIFEST {
         return Err(EngineBackupError::InvalidArchive(
             "Backup file must begin with a manifest chunk.".to_owned(),
         ));
@@ -136,32 +88,54 @@ pub fn inspect_backup_manifest<C: BulkCryptoPort + ?Sized>(
     Ok((header, manifest))
 }
 
-/// Decodes and authenticates every chunk of a `.tbu` v19 archive, verifying
-/// chunk sequence numbers, chunk ordering, attachment completeness, trailing
-/// bytes, and the final `END` commitment chunk before returning.
+/// Inspects only the file header and opening `MANIFEST` chunk (`chunk_index = 0`)
+/// from an in-memory archive slice (thin wrapper over
+/// [`inspect_backup_manifest_from_source`]).
+///
+/// # Errors
+/// Returns [`EngineBackupError`] if the header, password, or manifest is invalid.
+pub fn inspect_backup_manifest<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    archive: &[u8],
+    password: Option<&str>,
+) -> Result<(ParsedBackupFileHeader, BackupManifest), EngineBackupError> {
+    inspect_backup_manifest_from_source(crypto, &SliceBlobSource(archive), password)
+}
+
+/// Pass-1 authenticates every chunk of a streamed `.tbu` v19 archive from
+/// `source`, verifying chunk sequence numbers, chunk ordering, attachment
+/// completeness, trailing bytes, and the final `END` commitment chunk while
+/// discarding blob plaintext and keeping only lightweight part offsets for lazy
+/// pass-2 reads via [`DecodedBackupStreamArchive::open_blob_source`].
 ///
 /// # Errors
 /// Returns [`EngineBackupError`] on wrong password, tampered ciphertext/AAD,
 /// decompression bomb, missing `END` chunk, trailing bytes, or count mismatch.
-pub fn decode_backup_archive<C: BulkCryptoPort + ?Sized>(
-    crypto: &C,
-    archive: &[u8],
+pub fn decode_backup_archive_from_source<
+    'a,
+    C: BulkCryptoPort + ?Sized,
+    S: BlobByteSource + ?Sized,
+>(
+    crypto: &'a C,
+    source: &'a S,
     password: Option<&str>,
-) -> Result<DecodedBackupArchive, EngineBackupError> {
-    let header = parse_backup_file_header(archive)?;
+) -> Result<DecodedBackupStreamArchive<'a, C, S>, EngineBackupError> {
+    let header = read_backup_file_header_from_source(source)?;
     let key = resolve_decode_key(&header, password)?;
-    let mut offset = BACKUP_HEADER_SIZE;
+    let mut offset = BACKUP_HEADER_SIZE_U64;
 
-    let (t0, p0) = read_chunk(crypto, &header, key.as_ref(), archive, &mut offset, 0)?;
-    if t0 != BACKUP_CHUNK_MANIFEST {
+    let (h0, _, p0) =
+        read_chunk_from_source(crypto, source, &header, key.as_deref(), &mut offset, 0)?;
+    if h0.chunk_type != BACKUP_CHUNK_MANIFEST {
         return Err(EngineBackupError::InvalidArchive(
             "Backup file must begin with a manifest chunk.".to_owned(),
         ));
     }
     let manifest = parse_manifest(&p0)?;
 
-    let (t1, p1) = read_chunk(crypto, &header, key.as_ref(), archive, &mut offset, 1)?;
-    if t1 != BACKUP_CHUNK_SCHEMA {
+    let (h1, _, p1) =
+        read_chunk_from_source(crypto, source, &header, key.as_deref(), &mut offset, 1)?;
+    if h1.chunk_type != BACKUP_CHUNK_SCHEMA {
         return Err(EngineBackupError::InvalidArchive(
             "Backup file is missing its database schema chunk.".to_owned(),
         ));
@@ -192,25 +166,28 @@ pub fn decode_backup_archive<C: BulkCryptoPort + ?Sized>(
     };
     let mut chunk_index: u32 = 2;
     let mut saw_end = false;
+    let total_length = source.byte_length();
 
-    while offset < archive.len() {
-        let (ctype, plaintext) = read_chunk(
+    while offset < total_length {
+        let (chunk_hdr, payload_file_offset, plaintext) = read_chunk_from_source(
             crypto,
+            source,
             &header,
-            key.as_ref(),
-            archive,
+            key.as_deref(),
             &mut offset,
             chunk_index,
         )?;
         chunk_index = chunk_index.checked_add(1).ok_or_else(|| {
             EngineBackupError::InvalidArchive("Backup chunk sequence overflow.".to_owned())
         })?;
-        match ctype {
+        match chunk_hdr.chunk_type {
             BACKUP_CHUNK_TABLE_ROWS => apply_table_rows_chunk(&plaintext, &mut state)?,
-            BACKUP_CHUNK_BLOB_PART => apply_blob_part_chunk(&plaintext, &mut state)?,
+            BACKUP_CHUNK_BLOB_PART => {
+                apply_blob_part_chunk(chunk_hdr, payload_file_offset, &plaintext, &mut state)?;
+            }
             BACKUP_CHUNK_END => {
                 finalize_active_blob(&mut state)?;
-                if offset != archive.len() {
+                if offset != total_length {
                     return Err(EngineBackupError::InvalidArchive(
                         "Backup file contains unexpected trailing bytes.".to_owned(),
                     ));
@@ -232,11 +209,46 @@ pub fn decode_backup_archive<C: BulkCryptoPort + ?Sized>(
         ));
     }
 
-    Ok(DecodedBackupArchive {
+    Ok(DecodedBackupStreamArchive {
         manifest,
-        encrypted: header.encrypted,
+        header,
         tables: state.tables,
         indexes,
         blobs: state.blobs,
+        crypto,
+        source,
+        key,
+    })
+}
+
+/// Decodes and authenticates every chunk of an in-memory `.tbu` v19 archive
+/// slice and materializes all blobs into memory (thin compatibility wrapper
+/// over [`decode_backup_archive_from_source`]).
+///
+/// # Errors
+/// Returns [`EngineBackupError`] on wrong password, tampered ciphertext/AAD,
+/// decompression bomb, missing `END` chunk, trailing bytes, or count mismatch.
+pub fn decode_backup_archive<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    archive: &[u8],
+    password: Option<&str>,
+) -> Result<DecodedBackupArchive, EngineBackupError> {
+    let source = SliceBlobSource(archive);
+    let decoded = decode_backup_archive_from_source(crypto, &source, password)?;
+    let mut blobs = Vec::with_capacity(decoded.blobs.len());
+    for blob in &decoded.blobs {
+        let blob_src = decoded.open_blob_source(blob);
+        let bytes = read_all_blob_source(&blob_src)?;
+        blobs.push(BackupArchiveBlob {
+            storage_key: blob.storage_key.clone(),
+            bytes,
+        });
+    }
+    Ok(DecodedBackupArchive {
+        manifest: decoded.manifest,
+        encrypted: decoded.header.encrypted,
+        tables: decoded.tables,
+        indexes: decoded.indexes,
+        blobs,
     })
 }

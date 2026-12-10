@@ -16,6 +16,7 @@ pub mod account_store;
 pub mod clock_rng;
 /// Crash-safe POSIX HMAC-named disk [`tearleads_engine::blobs::BlobStorePort`].
 pub mod disk_blobs;
+mod disk_blobs_source;
 /// Platform data-directory resolution, `0700` directories, inventory, and cleanup.
 pub mod disk_paths;
 /// Structured native host runtime errors.
@@ -41,6 +42,8 @@ pub mod vfs_write;
 /// Native WebSocket transport port (`tungstenite` + OS-native TLS + non-blocking poll).
 pub mod ws_port;
 
+#[cfg(test)]
+mod disk_blobs_stream_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]

@@ -1,29 +1,32 @@
 //! Encrypted Blob Store v2 runtime, pure-Rust PBKDF2-HMAC-SHA256 key
-//! derivation, standalone `PureRustBulkCrypto` (`BulkCryptoPort`), and chunked
-//! byte-source/store traits (in-memory buffer API; incremental streaming host
-//! I/O follows in Stage 4B).
+//! derivation, standalone `PureRustBulkCrypto` (`BulkCryptoPort`), and
+//! streaming chunked byte-source/store traits.
 
+/// Pure-Rust PBKDF2-HMAC-SHA256 and `PureRustBulkCrypto`.
+mod crypto;
 /// Encrypted v2 wire envelope framing and header codec.
 pub mod envelope;
+/// Concrete byte sources and streaming AES-256-GCM encrypting/decrypting sources.
+pub mod sources;
 /// Chunked AES-256-GCM encryption and random-access range decryption.
 pub mod stream;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
-use hmac::{Hmac, Mac};
-use sha2::{Digest, Sha256};
-use tearleads_client::ports::{BulkCryptoBackend, BulkCryptoPort, PortError, RngPort};
+use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+pub use self::crypto::{PureRustBulkCrypto, derive_pbkdf2_sha256_key};
 use self::envelope::{
-    AES_GCM_IV_BYTES, DEFAULT_BLOB_KDF_ITERATIONS, KeyDerivationEnvelope, decrypt_blob_range,
-    encrypt_blob_bytes, read_encrypted_blob_envelope,
+    AES_GCM_IV_BYTES, DEFAULT_BLOB_KDF_ITERATIONS, KeyDerivationEnvelope,
+    read_encrypted_blob_envelope,
 };
-
-type HmacSha256 = Hmac<Sha256>;
+pub use self::sources::{
+    DecryptedBlobByteSource, EncryptedBlobByteSource, OwnedBlobSource, SharedBlobSource,
+    SliceBlobSource, encrypt_blob_from_source, read_all_blob_source,
+};
 
 /// Errors produced by encrypted blob storage and streaming codecs.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -55,28 +58,6 @@ pub trait BlobByteSource {
     fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, BlobError>;
 }
 
-/// In-memory [`BlobByteSource`] backed by a byte slice.
-#[derive(Debug, Clone, Copy)]
-pub struct SliceBlobSource<'a>(pub &'a [u8]);
-
-impl BlobByteSource for SliceBlobSource<'_> {
-    fn byte_length(&self) -> u64 {
-        u64::try_from(self.0.len()).unwrap_or(u64::MAX)
-    }
-
-    fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, BlobError> {
-        let start = usize::try_from(offset)
-            .map_err(|_| BlobError::InvalidInput("Blob offset exceeds usize.".to_owned()))?;
-        let end = start
-            .checked_add(len)
-            .ok_or_else(|| BlobError::InvalidInput("Blob read range overflow.".to_owned()))?;
-        let slice = self.0.get(start..end).ok_or_else(|| {
-            BlobError::InvalidInput("Blob read range exceeds source length.".to_owned())
-        })?;
-        Ok(slice.to_vec())
-    }
-}
-
 /// Target-neutral key-value attachment blob store trait (`MemoryBlobStore`,
 /// OPFS worker store, or POSIX file store).
 pub trait BlobStorePort {
@@ -97,13 +78,46 @@ pub trait BlobStorePort {
     /// # Errors
     /// Returns [`BlobError`] on I/O failure.
     fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError>;
+
+    /// Opens a random-access [`BlobByteSource`] for `storage_key`, or `Ok(None)` when absent.
+    ///
+    /// Defaults to reading full bytes via [`Self::read_blob`] into an [`OwnedBlobSource`];
+    /// streaming backends override this to avoid materializing large blobs in RAM.
+    ///
+    /// # Errors
+    /// Returns [`BlobError`] on I/O, envelope, or key-derivation failure.
+    fn open_byte_source(
+        &mut self,
+        storage_key: &str,
+    ) -> Result<Option<Box<dyn BlobByteSource>>, BlobError> {
+        Ok(self
+            .read_blob(storage_key)?
+            .map(|bytes| Box::new(OwnedBlobSource(bytes)) as Box<dyn BlobByteSource>))
+    }
+
+    /// Streams `source` into `storage_key`, replacing any prior value.
+    ///
+    /// Defaults to reading `source` via [`read_all_blob_source`] and calling
+    /// [`Self::write_blob`]; streaming backends override this to stream chunks
+    /// with bounded memory.
+    ///
+    /// # Errors
+    /// Returns [`BlobError`] on I/O, encryption, or source read failure.
+    fn write_byte_source(
+        &mut self,
+        storage_key: &str,
+        source: &dyn BlobByteSource,
+    ) -> Result<(), BlobError> {
+        let bytes = read_all_blob_source(source)?;
+        self.write_blob(storage_key, &bytes)
+    }
 }
 
 /// Simple in-memory [`BlobStorePort`] for tests, deterministic simulators, and
 /// wrapping inside [`EncryptedBlobStore`].
 #[derive(Debug, Default, Clone)]
 pub struct MemoryBlobStore {
-    entries: BTreeMap<String, Vec<u8>>,
+    entries: BTreeMap<String, Arc<[u8]>>,
 }
 
 impl MemoryBlobStore {
@@ -116,12 +130,12 @@ impl MemoryBlobStore {
     /// Returns an immutable reference to raw stored bytes (encrypted if wrapped).
     #[must_use]
     pub fn raw_bytes(&self, storage_key: &str) -> Option<&[u8]> {
-        self.entries.get(storage_key).map(Vec::as_slice)
+        self.entries.get(storage_key).map(|bytes| &**bytes)
     }
 
     /// Inserts raw bytes directly (for testing tamper/interop vectors).
     pub fn insert_raw(&mut self, storage_key: impl Into<String>, bytes: Vec<u8>) {
-        self.entries.insert(storage_key.into(), bytes);
+        self.entries.insert(storage_key.into(), Arc::from(bytes));
     }
 
     /// Number of stored keys.
@@ -139,11 +153,12 @@ impl MemoryBlobStore {
 
 impl BlobStorePort for MemoryBlobStore {
     fn read_blob(&mut self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
-        Ok(self.entries.get(storage_key).cloned())
+        Ok(self.entries.get(storage_key).map(|bytes| bytes.to_vec()))
     }
 
     fn write_blob(&mut self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
-        self.entries.insert(storage_key.to_owned(), bytes.to_vec());
+        self.entries
+            .insert(storage_key.to_owned(), Arc::from(bytes));
         Ok(())
     }
 
@@ -151,113 +166,27 @@ impl BlobStorePort for MemoryBlobStore {
         self.entries.remove(storage_key);
         Ok(())
     }
-}
 
-/// Pure-Rust RFC 2898 PBKDF2-HMAC-SHA256 deriving a 32-byte key wrapped in
-/// [`Zeroizing`] (one 32-byte SHA-256 block `INT_32_BE(1)`).
-///
-/// # Errors
-/// Returns [`BlobError::InvalidInput`] if `iterations == 0`.
-pub fn derive_pbkdf2_sha256_key(
-    password: &[u8],
-    salt: &[u8],
-    iterations: u32,
-) -> Result<Zeroizing<[u8; 32]>, BlobError> {
-    if iterations == 0 {
-        return Err(BlobError::InvalidInput(
-            "PBKDF2 iteration count must be >= 1.".to_owned(),
-        ));
-    }
-    let base_mac = HmacSha256::new_from_slice(password)
-        .map_err(|_| BlobError::Crypto("HMAC-SHA256 key setup failed.".to_owned()))?;
-    let mut prf = base_mac.clone();
-    prf.update(salt);
-    prf.update(&1_u32.to_be_bytes());
-    let mut u: Zeroizing<[u8; 32]> = Zeroizing::new(prf.finalize().into_bytes().into());
-    let mut out: Zeroizing<[u8; 32]> = Zeroizing::new(*u);
-    for _ in 1..iterations {
-        let mut round = base_mac.clone();
-        round.update(&*u);
-        *u = round.finalize().into_bytes().into();
-        for (dst, src) in out.iter_mut().zip(u.iter()) {
-            *dst ^= *src;
-        }
-    }
-    Ok(out)
-}
-
-/// Pure-Rust AES-256-GCM + SHA-256 [`BulkCryptoPort`] usable identically on
-/// native hosts and `wasm32` targets.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct PureRustBulkCrypto;
-
-impl BulkCryptoPort for PureRustBulkCrypto {
-    fn backend(&self) -> BulkCryptoBackend {
-        BulkCryptoBackend::NativeRust
+    fn open_byte_source(
+        &mut self,
+        storage_key: &str,
+    ) -> Result<Option<Box<dyn BlobByteSource>>, BlobError> {
+        Ok(self
+            .entries
+            .get(storage_key)
+            .cloned()
+            .map(|bytes| Box::new(SharedBlobSource(bytes)) as Box<dyn BlobByteSource>))
     }
 
-    fn aes_256_gcm_seal(
-        &self,
-        key: &[u8],
-        iv: &[u8],
-        aad: &[u8],
-        plaintext: &[u8],
-    ) -> Result<Vec<u8>, PortError> {
-        let Ok(key_arr) = <[u8; 32]>::try_from(key) else {
-            return Err(PortError::InvalidInput(
-                "AES-256-GCM key must be 32 bytes".to_owned(),
-            ));
-        };
-        let Ok(iv_arr) = <[u8; 12]>::try_from(iv) else {
-            return Err(PortError::InvalidInput(
-                "AES-256-GCM IV must be 12 bytes".to_owned(),
-            ));
-        };
-        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(key_arr));
-        let nonce = Nonce::from(iv_arr);
-        cipher
-            .encrypt(
-                &nonce,
-                Payload {
-                    msg: plaintext,
-                    aad,
-                },
-            )
-            .map_err(|_| PortError::CryptoFailed("AES-256-GCM seal failed".to_owned()))
-    }
-
-    fn aes_256_gcm_open(
-        &self,
-        key: &[u8],
-        iv: &[u8],
-        aad: &[u8],
-        ciphertext: &[u8],
-    ) -> Result<Vec<u8>, PortError> {
-        let Ok(key_arr) = <[u8; 32]>::try_from(key) else {
-            return Err(PortError::InvalidInput(
-                "AES-256-GCM key must be 32 bytes".to_owned(),
-            ));
-        };
-        let Ok(iv_arr) = <[u8; 12]>::try_from(iv) else {
-            return Err(PortError::InvalidInput(
-                "AES-256-GCM IV must be 12 bytes".to_owned(),
-            ));
-        };
-        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(key_arr));
-        let nonce = Nonce::from(iv_arr);
-        cipher
-            .decrypt(
-                &nonce,
-                Payload {
-                    msg: ciphertext,
-                    aad,
-                },
-            )
-            .map_err(|_| PortError::CryptoFailed("AES-256-GCM authentication failed".to_owned()))
-    }
-
-    fn sha256(&self, data: &[u8]) -> [u8; 32] {
-        Sha256::digest(data).into()
+    fn write_byte_source(
+        &mut self,
+        storage_key: &str,
+        source: &dyn BlobByteSource,
+    ) -> Result<(), BlobError> {
+        let bytes = read_all_blob_source(source)?;
+        self.entries
+            .insert(storage_key.to_owned(), Arc::from(bytes));
+        Ok(())
     }
 }
 
@@ -404,51 +333,62 @@ impl<Inner, Crypto, Rng> EncryptedBlobStore<Inner, Crypto, Rng> {
 impl<Inner, Crypto, Rng> BlobStorePort for EncryptedBlobStore<Inner, Crypto, Rng>
 where
     Inner: BlobStorePort,
-    Crypto: BulkCryptoPort,
+    Crypto: BulkCryptoPort + Clone + 'static,
     Rng: RngPort,
 {
     fn read_blob(&mut self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
-        let Some(raw) = self.inner.read_blob(storage_key)? else {
+        let Some(source) = self.open_byte_source(storage_key)? else {
             return Ok(None);
         };
-        let source = SliceBlobSource(&raw);
-        let parsed = read_encrypted_blob_envelope(&source)?;
-        let key = self.resolve_read_key(parsed.envelope.key_derivation.as_ref())?;
-        let plain_len = usize::try_from(parsed.envelope.plaintext_byte_length).map_err(|_| {
-            BlobError::Integrity("Encrypted blob plaintext length exceeds memory.".to_owned())
-        })?;
-        let plain = decrypt_blob_range(
-            &source,
-            &parsed,
-            &self.crypto,
-            &key,
-            &self.namespace,
-            storage_key,
-            0,
-            plain_len,
-        )?;
-        Ok(Some(plain))
+        read_all_blob_source(&*source).map(Some)
     }
 
     fn write_blob(&mut self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        self.write_byte_source(storage_key, &SliceBlobSource(bytes))
+    }
+
+    fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError> {
+        self.inner.delete_blob(storage_key)
+    }
+
+    fn open_byte_source(
+        &mut self,
+        storage_key: &str,
+    ) -> Result<Option<Box<dyn BlobByteSource>>, BlobError> {
+        let Some(encrypted_source) = self.inner.open_byte_source(storage_key)? else {
+            return Ok(None);
+        };
+        let parsed = read_encrypted_blob_envelope(&*encrypted_source)?;
+        let key = self.resolve_read_key(parsed.envelope.key_derivation.as_ref())?;
+        Ok(Some(Box::new(DecryptedBlobByteSource::new(
+            encrypted_source,
+            parsed,
+            self.crypto.clone(),
+            key,
+            self.namespace.clone(),
+            storage_key.to_owned(),
+        ))))
+    }
+
+    fn write_byte_source(
+        &mut self,
+        storage_key: &str,
+        source: &dyn BlobByteSource,
+    ) -> Result<(), BlobError> {
         let (key, kdf) = self.resolve_write_key()?;
         let mut base_iv = [0_u8; AES_GCM_IV_BYTES];
         self.rng
             .fill_bytes(&mut base_iv)
             .map_err(|e| BlobError::Crypto(e.to_string()))?;
-        let encrypted = encrypt_blob_bytes(
+        let encrypted_source = encrypt_blob_from_source(
             &self.crypto,
             &key,
             &base_iv,
             &self.namespace,
             storage_key,
             kdf,
-            bytes,
+            source,
         )?;
-        self.inner.write_blob(storage_key, &encrypted)
-    }
-
-    fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError> {
-        self.inner.delete_blob(storage_key)
+        self.inner.write_byte_source(storage_key, &encrypted_source)
     }
 }
