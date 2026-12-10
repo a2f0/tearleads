@@ -1,9 +1,4 @@
 import {
-  createEngineClient,
-  createWorkerEngineTransport,
-} from "@tearleads/client-sdk";
-import {
-  createBrowserRustEngineCoordinator,
   createSQLiteRuntime,
   PERSISTENT_STORAGE_POLICY,
 } from "@tearleads/client-sdk/sqlite";
@@ -22,6 +17,7 @@ import { createElectrobunFileSaver } from "./electrobunFileSaver";
 import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
 import { createElectrobunNativeEngineClient } from "./electrobunNativeEngineClient";
 import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
+import { createFallbackWorkerEngineClient } from "./electrobunWorkerEngineClient";
 import { shareTelemetryConsentWithMainProcess } from "./mainProcessTelemetryConsent";
 import {
   createElectrobunNativeBridgeClient,
@@ -41,33 +37,6 @@ function createFallbackWorkerSQLiteRuntime() {
     sharedWorkerConstructor: null,
     workerUrl,
   });
-}
-
-function createFallbackWorkerEngineClient(options: CreateEngineClientOptions) {
-  const workerUrl =
-    location.protocol === "http:"
-      ? "/engine-worker.js"
-      : new URL("./engine-worker.js", import.meta.url);
-  const coordinator = createBrowserRustEngineCoordinator({
-    openOptions: {
-      cipher: "chacha20",
-      dbName: options.dbName,
-      key: options.key,
-      persistence: options.persistence,
-      ...(options.runtimePeerSeed !== undefined
-        ? { runtimePeerSeed: options.runtimePeerSeed }
-        : {}),
-      scopeKey: options.scopeKey,
-    },
-    workerUrl,
-  });
-  return Promise.resolve(
-    createEngineClient(
-      createWorkerEngineTransport(coordinator, {
-        closeCoordinatorOnClose: true,
-      }),
-    ),
-  );
 }
 
 const requireNativeStorage =
