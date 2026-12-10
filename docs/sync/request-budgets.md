@@ -98,40 +98,9 @@ for that security tradeoff.
 
 ## Organization creation retries
 
-An ordinary create persists its signed request before sending `POST /organizations`.
-After a lost response, identical user and creation inputs resume that request,
-including after SQLite reopens. A matching server receipt adopts the original
-organization instead of creating another. Local acknowledgement completes the
-attempt atomically with bootstrap; a later identical create is then a new operation.
-
-Discovery can expose the root before acknowledgement. That does not complete
-or abandon the attempt: the next identical create is still a retry and must
-preserve newer local state. A later HTTP rejection cannot disprove an earlier
-commit, so attempts do not expire automatically. Generic 400/409 failures,
-disabled or removed membership, missing billing and scheduled deletion retain
-the attempt: those states do not prove irreversible loss.
-
-Only a validated `410 organization_creation_purged` or a post-replay
-`409 user_key_epoch_stale` releases the exact pending attempt. For `410`, the
-server first verifies the current signer and the stored user and full-request
-hash, then certifies irreversible purge; the SDK returns failure without sending
-another POST so the next deliberate create can start a fresh operation. For
-`409 user_key_epoch_stale`, replay checks run first so an already-committed
-create still replays; when no replay exists, the server certifies non-commit
-and the SDK refreshes its device chain and rebuilds the request with the new
-user key epoch. Purge discards the retained bootstrap response, keeping its
-binding metadata for that refusal. See the
-[terminal-replay regression](../../packages/api/src/routes/organizations/createOrganization.terminalReplay.test.ts).
-
-The intent includes identity keys, names and system-container specifications.
-Changed inputs start a different intent, not a retry; a host upgrade changing
-those inputs can leave the previous attempt pending. Other permanently unusable
-artifacts can also remain pending; no public cancellation or expiry is provided.
-Prechange local tables and API databases require the greenfield reset; the
-`.tbu` backup format (version 19, rejecting all pre-v19 archives) refuses
-backups that could restore the obsolete provisioning table.
-See the
-[lost-response regression](../../packages/api/src/routes/organizations/createOrganization.lostResponse.test.ts).
+How a retried organization creation is counted, and what each retry may
+send, is in
+[organization creation retries](request-budgets/organization-creation-retries.md).
 
 ## Restart and reconnect
 
@@ -448,30 +417,10 @@ whole budget on every load: 40 requests over ten seconds.
 
 ### Device chain reads
 
-An enrolled install's sign-in reads nothing about its device chain while the
-head `POST /auth/verify` reports is its checkpoint. An install that is not
-enrolled and signs in with the root keys needs the whole chain, to extend it,
-and the head's key envelopes, to recover the key epochs, before it can commit
-the state that adds it. It sends `GET /auth/device-states/:userId` and
-`GET /auth/device-state/keys` together, so a new device's sign-in is five
-requests in four round trips: challenge, verify, the two reads, and
-`PUT /auth/device-state`. The envelopes are judged only after the chain is
-verified, and a head that moved between the two answers reads both again
-([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)).
-The cold-pull probe (`bun run perf:hydration`) counts the round trips as its
-serial requests.
-
-The first time a process needs a user's chain it reads the server, and so
-does every `refresh`. What that read costs depends on what the device holds.
-A database that has verified the chain before keeps it
-[beside its checkpoint](../developer/client-sdk/trusted-user-identity.md#stored-device-chains),
-so the read asks for the links after the stored version: one page with no
-links (about 160 bytes) while the head is unchanged, and only the new links
-when it moved. A database that has not verified the chain reads all of it,
-about 13 KB for each device the chain has enrolled. The request count is the
-same either way; the saving is in bytes and in signatures verified. The
-session's own readers of the user's chain (a moved head at sign-in, device
-management, pairing, and the key self-refresh) still read from genesis.
+A new install's sign-in reads its chain and its key envelopes together, and a
+database that has verified a chain before reads only the links after it. The
+round trips and what each read costs are in
+[device chain reads](request-budgets/device-chain-reads.md).
 
 ### Current policy before signed mutations
 
