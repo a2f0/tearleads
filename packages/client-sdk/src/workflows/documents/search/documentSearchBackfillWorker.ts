@@ -4,13 +4,13 @@ import { DOCUMENT_SEARCH_INDEX_VERSION } from "../../../data/documents/documentS
 import { HIDDEN_DOCUMENT_SUMMARY_KINDS } from "../../../data/documents/documentSummary";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import {
-  deleteDocumentSearchIndexInTransaction,
-  upsertDocumentSearchIndexInTransaction,
+  readDocumentSearchIndexEntryState,
+  removeDocumentSearchIndexEntryInTransaction,
+  writeDocumentSearchIndexEntryInTransaction,
 } from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
 import {
   readRowNonEmptyString,
   readRowNumber,
-  readRowString,
 } from "../../../data/sqlite/rows/sqlRowReaders";
 import { DOCUMENT_SEARCH_CONTENT_TABLE } from "../../../data/sqlite/schema/documentSearchSchema";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
@@ -48,6 +48,45 @@ const HYDRATED_INDEXABLE_DOCUMENTS_WHERE = `
   AND NOT (doc.document_id IS NOT NULL AND doc.snapshot_end_version = '')
 `;
 
+// Scalar subquery: the live version of one hydrated, indexable document.
+const LIVE_VERSION_SQL = `
+  SELECT doc.snapshot_end_version
+  ${HYDRATED_INDEXABLE_DOCUMENTS_FROM}
+  WHERE d.local_id = ?
+    AND ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}
+  LIMIT 1`;
+
+function readEntryState(lockedExecSql: ExecSql, localId: string) {
+  return readDocumentSearchIndexEntryState({
+    execSql: lockedExecSql,
+    liveVersionBind: [localId],
+    liveVersionSql: LIVE_VERSION_SQL,
+    localId,
+  });
+}
+
+/** Removes a document's entry unless the document is indexable again. */
+async function removeEntryUnlessIndexable(
+  execSql: ExecSql,
+  localId: string,
+): Promise<void> {
+  await runSerializedSqlMutation(execSql, async (lockedExecSql) =>
+    getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
+      async () => {
+        const state = await readEntryState(lockedExecSql, localId);
+        if (state.liveVersion === null) {
+          await removeDocumentSearchIndexEntryInTransaction(
+            lockedExecSql,
+            localId,
+            state,
+          );
+        }
+      },
+      { behavior: "immediate" },
+    ),
+  );
+}
+
 export async function readSearchIndexCounts(
   execSql: ExecSql,
 ): Promise<DocumentSearchBackfillProgress> {
@@ -77,6 +116,55 @@ export async function readSearchIndexCounts(
   };
 }
 
+export interface DocumentSearchIndexPassState
+  extends DocumentSearchBackfillProgress {
+  /** Stored entries whose document is no longer indexable. */
+  readonly orphanCount: number;
+}
+
+/**
+ * What a pass starts from, in one scan: the progress counts and how many
+ * stored entries no indexable document claims. Every stored entry joins at
+ * most one indexable document, so the entries the scan did not reach are the
+ * orphans.
+ */
+export async function readSearchIndexPassState(
+  execSql: ExecSql,
+): Promise<DocumentSearchIndexPassState> {
+  const rows = await execSql(
+    `SELECT
+       COUNT(*) AS total_count,
+       COALESCE(
+         SUM(
+           CASE
+             WHEN s.index_version = ?
+               AND s.snapshot_end_version = doc.snapshot_end_version
+             THEN 1
+             ELSE 0
+           END
+         ),
+         0
+       ) AS indexed_count,
+       (SELECT COUNT(*) FROM "${DOCUMENT_SEARCH_CONTENT_TABLE}")
+         - COUNT(s.local_id) AS orphan_count
+     ${HYDRATED_INDEXABLE_DOCUMENTS_FROM}
+     LEFT JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" s
+       ON s.local_id = d.local_id
+     WHERE ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}`,
+    [DOCUMENT_SEARCH_INDEX_VERSION],
+  );
+  return {
+    indexedCount: readRowNumber(rows[0], "indexed_count"),
+    orphanCount: readRowNumber(rows[0], "orphan_count"),
+    totalCount: readRowNumber(rows[0], "total_count"),
+  };
+}
+
+/**
+ * Removes the stored entries whose document is no longer indexable. Returns
+ * true when the run was aborted first. Call it only when
+ * `readSearchIndexPassState` counted orphans: it scans every stored entry.
+ */
 export async function pruneOrphanedSearchEntries(
   execSql: ExecSql,
   shouldAbort: () => boolean,
@@ -105,27 +193,7 @@ export async function pruneOrphanedSearchEntries(
     if (shouldAbort()) {
       return true;
     }
-    await runSerializedSqlMutation(execSql, async (lockedExecSql) =>
-      getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
-        async () => {
-          const stillIndexable = await lockedExecSql(
-            `SELECT 1 AS present
-             ${HYDRATED_INDEXABLE_DOCUMENTS_FROM}
-             WHERE d.local_id = ?
-               AND ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}
-             LIMIT 1`,
-            [localId],
-          );
-          if (stillIndexable.length === 0) {
-            await deleteDocumentSearchIndexInTransaction(
-              lockedExecSql,
-              localId,
-            );
-          }
-        },
-        { behavior: "immediate" },
-      ),
-    );
+    await removeEntryUnlessIndexable(execSql, localId);
   }
   return false;
 }
@@ -179,27 +247,7 @@ async function attemptIndexPersistedDocument(input: {
       localId,
     );
   if (!document || !historyRestoreState) {
-    await runSerializedSqlMutation(execSql, async (lockedExecSql) =>
-      getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
-        async () => {
-          const stillIndexable = await lockedExecSql(
-            `SELECT 1 AS present
-             ${HYDRATED_INDEXABLE_DOCUMENTS_FROM}
-             WHERE d.local_id = ?
-               AND ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}
-             LIMIT 1`,
-            [localId],
-          );
-          if (stillIndexable.length === 0) {
-            await deleteDocumentSearchIndexInTransaction(
-              lockedExecSql,
-              localId,
-            );
-          }
-        },
-        { behavior: "immediate" },
-      ),
-    );
+    await removeEntryUnlessIndexable(execSql, localId);
     return "skipped";
   }
 
@@ -221,50 +269,43 @@ async function attemptIndexPersistedDocument(input: {
   return runSerializedSqlMutation(execSql, async (lockedExecSql) =>
     getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
       async (): Promise<IndexDocumentAttemptOutcome> => {
-        const liveRows = await lockedExecSql(
-          `SELECT doc.snapshot_end_version AS snapshot_end_version
-           ${HYDRATED_INDEXABLE_DOCUMENTS_FROM}
-           WHERE d.local_id = ?
-             AND ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}
-           LIMIT 1`,
-          [localId],
-        );
-        const liveRow = liveRows[0];
-        if (!liveRow) {
-          await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
+        // One read under the lock: the live version, the stored entry, and
+        // the FTS5 tables to keep in step.
+        const state = await readEntryState(lockedExecSql, localId);
+        if (state.liveVersion === null) {
+          await removeDocumentSearchIndexEntryInTransaction(
+            lockedExecSql,
+            localId,
+            state,
+          );
           return "skipped";
         }
-        const liveVersion = readRowString(liveRow, "snapshot_end_version");
         // A newer edit committed while we were restoring history: retry against
         // the latest snapshot instead of stamping stale text with a newer version.
-        if (liveVersion !== capturedVersion) {
+        if (state.liveVersion !== capturedVersion) {
           return "retry";
         }
-        const current = await lockedExecSql(
-          `SELECT index_version, snapshot_end_version
-           FROM "${DOCUMENT_SEARCH_CONTENT_TABLE}"
-           WHERE local_id = ?
-           LIMIT 1`,
-          [localId],
-        );
         if (
-          current[0] &&
-          readRowNumber(current[0], "index_version") ===
-            DOCUMENT_SEARCH_INDEX_VERSION &&
-          readRowString(current[0], "snapshot_end_version") === capturedVersion
+          state.entry?.indexVersion === DOCUMENT_SEARCH_INDEX_VERSION &&
+          state.entry.snapshotEndVersion === capturedVersion
         ) {
           return "skipped";
         }
         if (projection === null) {
-          await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
+          await removeDocumentSearchIndexEntryInTransaction(
+            lockedExecSql,
+            localId,
+            state,
+          );
           return "skipped";
         }
-        await upsertDocumentSearchIndexInTransaction({
+        await writeDocumentSearchIndexEntryInTransaction({
           execSql: lockedExecSql,
           indexVersion: DOCUMENT_SEARCH_INDEX_VERSION,
           localId,
           projection,
           snapshotEndVersion: capturedVersion,
+          state,
         });
         return "indexed";
       },

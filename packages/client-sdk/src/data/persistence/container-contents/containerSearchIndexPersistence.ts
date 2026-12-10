@@ -37,8 +37,16 @@ interface StoredContainerSearchRow {
 
 interface ContainerSearchDiffRow {
   readonly containerId: string;
+  /** The stored row the change replaces or removes; null for a new container. */
+  readonly existing: StoredContainerSearchRow | null;
   readonly op: "delete" | "upsert";
   readonly sourceName: string;
+}
+
+/** The changes to apply, with the FTS5 tables that exist to receive them. */
+interface ContainerSearchLiveDiff {
+  readonly changes: ReadonlyArray<ContainerSearchDiffRow>;
+  readonly ftsTables: ReadonlyArray<ContainerSearchFtsTableName>;
 }
 
 type ContainerSearchFtsTableName = (typeof CONTAINER_SEARCH_FTS_TABLES)[number];
@@ -59,18 +67,28 @@ const CONTAINER_SEARCH_FTS_SPECS: ReadonlyArray<{
 
 const RESOLVED_CONTAINER_NAME_SQL = getContainerDisplayNameSql("c");
 
-const CONTAINER_SEARCH_DIFF_SQL = `
+// The table names are constants of this build, so they are inlined: the
+// subquery then folds into the diff without shifting its binds.
+const EXISTING_CONTAINER_FTS_TABLES_SQL = `(
+  SELECT group_concat(name) FROM sqlite_master
+   WHERE type = 'table'
+     AND name IN ('${CONTAINER_SEARCH_FTS_WORD_TABLE}', '${CONTAINER_SEARCH_FTS_TRIGRAM_TABLE}')
+)`;
+
+/** The containers out of step with their search rows, plus `extraColumns`. */
+function containerSearchDiffSql(extraColumns = ""): string {
+  return `
   SELECT
     'delete' AS op,
     cs.container_id AS container_id,
-    '' AS source_name
+    '' AS source_name${extraColumns}
   FROM "${CONTAINER_SEARCH_CONTENT_TABLE}" cs
   WHERE NOT EXISTS (SELECT 1 FROM containers c WHERE c.id = cs.container_id)
   UNION ALL
   SELECT
     'upsert' AS op,
     c.id AS container_id,
-    ${RESOLVED_CONTAINER_NAME_SQL} AS source_name
+    ${RESOLVED_CONTAINER_NAME_SQL} AS source_name${extraColumns}
   FROM containers c
   LEFT JOIN "${CONTAINER_SEARCH_CONTENT_TABLE}" cs
     ON cs.container_id = c.id
@@ -78,40 +96,45 @@ const CONTAINER_SEARCH_DIFF_SQL = `
      OR cs.source_name != ${RESOLVED_CONTAINER_NAME_SQL}
      OR cs.type_text != ?
 `;
+}
+
+// Read outside the mutation lock on every pass, only to learn whether any
+// container changed, so it selects nothing more.
+const CONTAINER_SEARCH_DIFF_SQL = containerSearchDiffSql();
+
+// The same diff for the transaction that applies it: each change carries the
+// stored row it replaces and the FTS5 tables that exist, so applying one
+// change reads nothing more.
+const CONTAINER_SEARCH_LIVE_DIFF_SQL = containerSearchDiffSql(`,
+    cs.search_rowid AS search_rowid,
+    cs.name AS name,
+    cs.type_text AS type_text,
+    ${EXISTING_CONTAINER_FTS_TABLES_SQL} AS fts_tables`);
 
 function readNumber(row: SqlRow, key: string): number | null {
   const value = row[key];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+function readContainerFtsTables(
+  row: SqlRow | undefined,
+): ContainerSearchFtsTableName[] {
+  const found = new Set(readRowString(row, "fts_tables").split(","));
+  return CONTAINER_SEARCH_FTS_TABLES.filter((table) => found.has(table));
+}
+
 async function listExistingContainerFtsTables(
   execSql: ExecSql,
 ): Promise<ContainerSearchFtsTableName[]> {
   const rows = await execSql(
-    `SELECT name FROM sqlite_master
-      WHERE type = 'table'
-        AND name IN (?, ?)`,
-    [CONTAINER_SEARCH_FTS_WORD_TABLE, CONTAINER_SEARCH_FTS_TRIGRAM_TABLE],
+    `SELECT ${EXISTING_CONTAINER_FTS_TABLES_SQL} AS fts_tables`,
   );
-  const found = new Set(rows.map((row) => readRowString(row, "name")));
-  return CONTAINER_SEARCH_FTS_TABLES.filter((table) => found.has(table));
+  return readContainerFtsTables(rows[0]);
 }
 
-async function loadExistingContainerSearchRow(
-  execSql: ExecSql,
-  containerId: string,
-): Promise<StoredContainerSearchRow | null> {
-  const rows = await execSql(
-    `SELECT search_rowid, name, type_text
-      FROM "${CONTAINER_SEARCH_CONTENT_TABLE}"
-      WHERE container_id = ?
-      LIMIT 1`,
-    [containerId],
-  );
-  const row = rows[0];
-  if (!row) {
-    return null;
-  }
+function readStoredContainerSearchRow(
+  row: SqlRow,
+): StoredContainerSearchRow | null {
   const rowid = readNumber(row, "search_rowid");
   if (rowid === null) {
     return null;
@@ -198,43 +221,47 @@ async function ensureMissingContainerFtsTablesInTransaction(
   }
 }
 
-async function readContainerSearchDiff(
-  execSql: ExecSql,
-): Promise<ContainerSearchDiffRow[]> {
+async function hasContainerSearchDiff(execSql: ExecSql): Promise<boolean> {
   const rows = await execSql(CONTAINER_SEARCH_DIFF_SQL, [
     CONTAINER_SEARCH_TYPE_TEXT,
   ]);
-  const diff: ContainerSearchDiffRow[] = [];
+  return rows.length > 0;
+}
+
+async function readContainerSearchLiveDiff(
+  lockedExecSql: ExecSql,
+): Promise<ContainerSearchLiveDiff> {
+  const rows = await lockedExecSql(CONTAINER_SEARCH_LIVE_DIFF_SQL, [
+    CONTAINER_SEARCH_TYPE_TEXT,
+  ]);
+  const changes: ContainerSearchDiffRow[] = [];
   for (const row of rows) {
     const containerId = readRowString(row, "container_id");
     if (containerId.length === 0) {
       continue;
     }
-    const op = readRowString(row, "op") === "delete" ? "delete" : "upsert";
-    diff.push({
+    changes.push({
       containerId,
-      op,
+      existing: readStoredContainerSearchRow(row),
+      op: readRowString(row, "op") === "delete" ? "delete" : "upsert",
       sourceName: readRowString(row, "source_name"),
     });
   }
-  return diff;
+  return { changes, ftsTables: readContainerFtsTables(rows[0]) };
 }
 
 async function applyContainerSearchDeleteInTransaction(
   execSql: ExecSql,
   ftsTables: ReadonlyArray<ContainerSearchFtsTableName>,
-  containerId: string,
+  change: ContainerSearchDiffRow,
 ): Promise<void> {
-  const existing = await loadExistingContainerSearchRow(execSql, containerId);
-  if (!existing) {
+  if (!change.existing) {
     return;
   }
-  if (ftsTables.length > 0) {
-    await deleteContainerFtsEntries(execSql, ftsTables, existing);
-  }
+  await deleteContainerFtsEntries(execSql, ftsTables, change.existing);
   await execSql(
     `DELETE FROM "${CONTAINER_SEARCH_CONTENT_TABLE}" WHERE container_id = ?`,
-    [containerId],
+    [change.containerId],
   );
 }
 
@@ -257,23 +284,20 @@ function selectContainerFtsTablesToUpdate(
 async function applyContainerSearchUpsertInTransaction(
   execSql: ExecSql,
   ftsTables: ReadonlyArray<ContainerSearchFtsTableName>,
-  containerId: string,
-  sourceName: string,
+  change: ContainerSearchDiffRow,
 ): Promise<void> {
+  const { containerId, existing, sourceName } = change;
   const normalizedName = normalizeDocumentSearchText(
     sourceName,
     DOCUMENT_SEARCH_MAX_TITLE_CHARS,
   );
-  const existing = await loadExistingContainerSearchRow(execSql, containerId);
   if (existing) {
     const ftsTablesToUpdate = selectContainerFtsTablesToUpdate(
       ftsTables,
       existing.name !== normalizedName,
       existing.typeText !== CONTAINER_SEARCH_TYPE_TEXT,
     );
-    if (ftsTablesToUpdate.length > 0) {
-      await deleteContainerFtsEntries(execSql, ftsTablesToUpdate, existing);
-    }
+    await deleteContainerFtsEntries(execSql, ftsTablesToUpdate, existing);
     await execSql(
       `UPDATE "${CONTAINER_SEARCH_CONTENT_TABLE}"
           SET source_name = ?,
@@ -282,37 +306,34 @@ async function applyContainerSearchUpsertInTransaction(
         WHERE container_id = ?`,
       [sourceName, normalizedName, CONTAINER_SEARCH_TYPE_TEXT, containerId],
     );
-    if (ftsTablesToUpdate.length > 0) {
-      await insertContainerFtsEntries(
-        execSql,
-        ftsTablesToUpdate,
-        existing.rowid,
-        normalizedName,
-        CONTAINER_SEARCH_TYPE_TEXT,
-      );
-    }
-    return;
-  }
-
-  await execSql(
-    `INSERT INTO "${CONTAINER_SEARCH_CONTENT_TABLE}"
-       (container_id, source_name, name, type_text)
-     VALUES (?, ?, ?, ?)`,
-    [containerId, sourceName, normalizedName, CONTAINER_SEARCH_TYPE_TEXT],
-  );
-  if (ftsTables.length === 0) {
-    return;
-  }
-  const inserted = await loadExistingContainerSearchRow(execSql, containerId);
-  if (inserted) {
     await insertContainerFtsEntries(
       execSql,
-      ftsTables,
-      inserted.rowid,
+      ftsTablesToUpdate,
+      existing.rowid,
       normalizedName,
       CONTAINER_SEARCH_TYPE_TEXT,
     );
+    return;
   }
+
+  const inserted = await execSql(
+    `INSERT INTO "${CONTAINER_SEARCH_CONTENT_TABLE}"
+       (container_id, source_name, name, type_text)
+     VALUES (?, ?, ?, ?)
+     RETURNING search_rowid`,
+    [containerId, sourceName, normalizedName, CONTAINER_SEARCH_TYPE_TEXT],
+  );
+  const rowid = inserted[0] ? readNumber(inserted[0], "search_rowid") : null;
+  if (rowid === null) {
+    throw new Error("Search: the inserted container row returned no rowid.");
+  }
+  await insertContainerFtsEntries(
+    execSql,
+    ftsTables,
+    rowid,
+    normalizedName,
+    CONTAINER_SEARCH_TYPE_TEXT,
+  );
 }
 
 /**
@@ -381,32 +402,29 @@ function getOrCreateContainerSearchSync(
 async function runContainerSearchSyncOnce(execSql: ExecSql): Promise<void> {
   await ensureContainerTables(execSql);
   await ensureContainerSearchSchema(execSql);
-  const initialDiff = await readContainerSearchDiff(execSql);
-  if (initialDiff.length === 0) {
+  if (!(await hasContainerSearchDiff(execSql))) {
     return;
   }
 
   await runSerializedSqlMutation(execSql, async (lockedExecSql) =>
     getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
       async () => {
-        const liveDiff = await readContainerSearchDiff(lockedExecSql);
-        if (liveDiff.length === 0) {
-          return;
-        }
-        const ftsTables = await listExistingContainerFtsTables(lockedExecSql);
-        for (const change of liveDiff) {
+        // Read again under the lock; this read also carries what each change
+        // needs, so applying one issues only its writes.
+        const { changes, ftsTables } =
+          await readContainerSearchLiveDiff(lockedExecSql);
+        for (const change of changes) {
           if (change.op === "delete") {
             await applyContainerSearchDeleteInTransaction(
               lockedExecSql,
               ftsTables,
-              change.containerId,
+              change,
             );
           } else {
             await applyContainerSearchUpsertInTransaction(
               lockedExecSql,
               ftsTables,
-              change.containerId,
-              change.sourceName,
+              change,
             );
           }
         }

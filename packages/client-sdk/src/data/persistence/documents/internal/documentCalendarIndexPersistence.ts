@@ -1,10 +1,14 @@
 import {
-  DOCUMENT_CALENDAR_INDEX_VERSION,
   type NormalizedDocumentCalendarItem,
   type NormalizedDocumentCalendarProjection,
   serializeCalendarExdates,
 } from "../../../documents/documentCalendarProjection";
-import { readRowString } from "../../../sqlite/rows/sqlRowReaders";
+import {
+  readRowNonEmptyString,
+  readRowNullableString,
+  readRowNumber,
+  readRowString,
+} from "../../../sqlite/rows/sqlRowReaders";
 import {
   DOCUMENT_CALENDAR_INDEX_TABLE,
   DOCUMENT_CALENDAR_ITEMS_FTS_TABLES,
@@ -22,6 +26,7 @@ import {
   ensureSqlTables,
   runOncePerConnection,
   runSerializedSqlMutation,
+  type SqlRow,
 } from "../../../sqlite/sqlSchema";
 
 const CALENDAR_ITEM_COLUMN_COUNT = 17;
@@ -49,32 +54,111 @@ const CALENDAR_FTS_TABLE_SPECS: ReadonlyArray<{
   },
 ];
 
-async function hasCalendarIndexTables(execSql: ExecSql): Promise<boolean> {
-  const rows = await execSql(
-    `SELECT COUNT(*) AS table_count
-       FROM sqlite_master
-      WHERE type = 'table'
-        AND name IN (?, ?)`,
-    [DOCUMENT_CALENDAR_INDEX_TABLE, DOCUMENT_CALENDAR_ITEMS_TABLE],
-  );
-  const { table_count: tableCount } = rows[0] ?? {};
-  return Number(tableCount) === 2;
+/**
+ * What one write to a document's calendar entry needs, read in one statement
+ * inside the transaction that writes it.
+ */
+export interface DocumentCalendarIndexEntryState {
+  /** The versions the stored entry was indexed at, or null without one. */
+  readonly entry: {
+    readonly indexVersion: number;
+    readonly snapshotEndVersion: string;
+  } | null;
+  /**
+   * The FTS5 tables that exist now. A local backup restore drops them until
+   * the next schema ensure rebuilds them from the items table, so a write
+   * reads the list under its own transaction instead of trusting an earlier
+   * one.
+   */
+  readonly ftsTables: ReadonlyArray<CalendarFtsTableName>;
+  /** Whether the document has projected items, and so FTS5 entries. */
+  readonly hasItems: boolean;
+  /**
+   * The `snapshot_end_version` of the hydrated, indexable document, or null
+   * when the document is not one.
+   */
+  readonly liveVersion: string | null;
+}
+
+// The table names are constants of this build, so they are inlined: the
+// subquery then folds into any statement without shifting its binds.
+const EXISTING_CALENDAR_FTS_TABLES_SQL = `(
+  SELECT group_concat(name) FROM sqlite_master
+   WHERE type = 'table'
+     AND name IN ('${DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE}', '${DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE}')
+)`;
+
+function readCalendarFtsTables(
+  row: SqlRow | undefined,
+): CalendarFtsTableName[] {
+  const found = new Set(readRowString(row, "fts_tables").split(","));
+  return DOCUMENT_CALENDAR_ITEMS_FTS_TABLES.filter((table) => found.has(table));
 }
 
 async function listExistingCalendarFtsTables(
   execSql: ExecSql,
 ): Promise<CalendarFtsTableName[]> {
   const rows = await execSql(
-    `SELECT name FROM sqlite_master
-      WHERE type = 'table'
-        AND name IN (?, ?)`,
-    [
-      DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE,
-      DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
-    ],
+    `SELECT ${EXISTING_CALENDAR_FTS_TABLES_SQL} AS fts_tables`,
   );
-  const found = new Set(rows.map((row) => readRowString(row, "name")));
-  return DOCUMENT_CALENDAR_ITEMS_FTS_TABLES.filter((table) => found.has(table));
+  return readCalendarFtsTables(rows[0]);
+}
+
+/**
+ * Reads a document's calendar entry state inside an already-open write
+ * transaction: whether the document is still indexable and at which version,
+ * its stored entry, whether it has items, and the FTS5 tables to keep in
+ * step. `liveVersionSql` is a scalar subquery selecting the document's live
+ * `snapshot_end_version`, and no row when the document is not indexable.
+ */
+export async function readDocumentCalendarIndexEntryState(input: {
+  readonly execSql: ExecSql;
+  readonly liveVersionBind: ReadonlyArray<string | number>;
+  readonly liveVersionSql: string;
+  readonly localId: string;
+}): Promise<DocumentCalendarIndexEntryState> {
+  const rows = await input.execSql(
+    `SELECT
+       (${input.liveVersionSql}) AS live_version,
+       ${EXISTING_CALENDAR_FTS_TABLES_SQL} AS fts_tables,
+       EXISTS (
+         SELECT 1 FROM "${DOCUMENT_CALENDAR_ITEMS_TABLE}" i
+          WHERE i.local_id = ?
+       ) AS has_items,
+       ci.local_id AS entry_local_id,
+       ci.index_version AS index_version,
+       ci.snapshot_end_version AS snapshot_end_version
+     FROM (SELECT 1) AS one
+     LEFT JOIN "${DOCUMENT_CALENDAR_INDEX_TABLE}" ci
+       ON ci.local_id = ?`,
+    [...input.liveVersionBind, input.localId, input.localId],
+  );
+  const row = rows[0];
+  return {
+    entry:
+      readRowNonEmptyString(row, "entry_local_id") === null
+        ? null
+        : {
+            indexVersion: readRowNumber(row, "index_version"),
+            snapshotEndVersion: readRowString(row, "snapshot_end_version"),
+          },
+    ftsTables: readCalendarFtsTables(row),
+    hasItems: readRowNumber(row, "has_items") === 1,
+    liveVersion: readRowNullableString(row, "live_version"),
+  };
+}
+
+/** Removes a document's items with their FTS5 entries. */
+async function deleteCalendarItemsForDocument(
+  execSql: ExecSql,
+  ftsTables: ReadonlyArray<CalendarFtsTableName>,
+  localId: string,
+): Promise<void> {
+  await deleteCalendarFtsEntriesForDocument(execSql, ftsTables, localId);
+  await execSql(
+    `DELETE FROM "${DOCUMENT_CALENDAR_ITEMS_TABLE}" WHERE local_id = ?`,
+    [localId],
+  );
 }
 
 async function ensureMissingCalendarFtsTablesInTransaction(
@@ -192,24 +276,22 @@ export async function ensureDocumentCalendarSchema(
 
 /**
  * Atomically replace a document's calendar index metadata, projected items,
- * and any present FTS5 virtual indexes inside an already-open write
- * transaction.
+ * and the FTS5 indexes `state` lists, inside the write transaction that read
+ * `state`.
  */
-export async function upsertDocumentCalendarIndexInTransaction(input: {
+export async function writeDocumentCalendarIndexEntryInTransaction(input: {
   readonly execSql: ExecSql;
-  readonly indexVersion?: number | undefined;
+  readonly indexVersion: number;
   readonly localId: string;
   readonly projection: NormalizedDocumentCalendarProjection;
-  readonly snapshotEndVersion?: string | undefined;
+  readonly snapshotEndVersion: string;
+  readonly state: Pick<
+    DocumentCalendarIndexEntryState,
+    "ftsTables" | "hasItems"
+  >;
 }): Promise<void> {
   const { execSql, localId, projection } = input;
-  const indexVersion = input.indexVersion ?? DOCUMENT_CALENDAR_INDEX_VERSION;
-  const snapshotEndVersion = input.snapshotEndVersion ?? "";
-  if (!(await hasCalendarIndexTables(execSql))) {
-    return;
-  }
-
-  const ftsTables = await listExistingCalendarFtsTables(execSql);
+  const { ftsTables, hasItems } = input.state;
   const isCalendarSource = projection.source !== null ? 1 : 0;
   await execSql(
     `INSERT INTO "${DOCUMENT_CALENDAR_INDEX_TABLE}"
@@ -225,8 +307,8 @@ export async function upsertDocumentCalendarIndexInTransaction(input: {
        calendar_time_zone = excluded.calendar_time_zone`,
     [
       localId,
-      indexVersion,
-      snapshotEndVersion,
+      input.indexVersion,
+      input.snapshotEndVersion,
       isCalendarSource,
       projection.source?.color ?? null,
       projection.source?.description ?? null,
@@ -234,14 +316,10 @@ export async function upsertDocumentCalendarIndexInTransaction(input: {
     ],
   );
 
-  if (ftsTables.length > 0) {
-    await deleteCalendarFtsEntriesForDocument(execSql, ftsTables, localId);
+  // A document without items has no rows and no FTS5 entries to replace.
+  if (hasItems) {
+    await deleteCalendarItemsForDocument(execSql, ftsTables, localId);
   }
-
-  await execSql(
-    `DELETE FROM "${DOCUMENT_CALENDAR_ITEMS_TABLE}" WHERE local_id = ?`,
-    [localId],
-  );
 
   for (
     let offset = 0;
@@ -265,8 +343,31 @@ export async function upsertDocumentCalendarIndexInTransaction(input: {
     );
   }
 
-  if (ftsTables.length > 0 && projection.items.length > 0) {
+  if (projection.items.length > 0) {
     await insertCalendarFtsEntriesForDocument(execSql, ftsTables, localId);
+  }
+}
+
+/**
+ * Atomically remove the calendar entry `state` describes, with its items and
+ * FTS5 entries, inside the write transaction that read `state`.
+ */
+export async function removeDocumentCalendarIndexEntryInTransaction(
+  execSql: ExecSql,
+  localId: string,
+  state: Pick<
+    DocumentCalendarIndexEntryState,
+    "entry" | "ftsTables" | "hasItems"
+  >,
+): Promise<void> {
+  if (state.hasItems) {
+    await deleteCalendarItemsForDocument(execSql, state.ftsTables, localId);
+  }
+  if (state.entry) {
+    await execSql(
+      `DELETE FROM "${DOCUMENT_CALENDAR_INDEX_TABLE}" WHERE local_id = ?`,
+      [localId],
+    );
   }
 }
 
@@ -279,17 +380,29 @@ export async function deleteDocumentCalendarIndexInTransaction(
   execSql: ExecSql,
   localId: string,
 ): Promise<void> {
-  if (!(await hasCalendarIndexTables(execSql))) {
+  // One probe answers for both regular tables and both FTS5 tables.
+  const tables = await execSql(
+    `SELECT name FROM sqlite_master
+      WHERE type = 'table'
+        AND name IN (?, ?, ?, ?)`,
+    [
+      DOCUMENT_CALENDAR_INDEX_TABLE,
+      DOCUMENT_CALENDAR_ITEMS_TABLE,
+      DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE,
+      DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
+    ],
+  );
+  const found = new Set(tables.map((row) => readRowString(row, "name")));
+  if (
+    !found.has(DOCUMENT_CALENDAR_INDEX_TABLE) ||
+    !found.has(DOCUMENT_CALENDAR_ITEMS_TABLE)
+  ) {
     return;
   }
-
-  const ftsTables = await listExistingCalendarFtsTables(execSql);
-  if (ftsTables.length > 0) {
-    await deleteCalendarFtsEntriesForDocument(execSql, ftsTables, localId);
-  }
-  await execSql(
-    `DELETE FROM "${DOCUMENT_CALENDAR_ITEMS_TABLE}" WHERE local_id = ?`,
-    [localId],
+  await deleteCalendarItemsForDocument(
+    execSql,
+    DOCUMENT_CALENDAR_ITEMS_FTS_TABLES.filter((table) => found.has(table)),
+    localId,
   );
   await execSql(
     `DELETE FROM "${DOCUMENT_CALENDAR_INDEX_TABLE}" WHERE local_id = ?`,

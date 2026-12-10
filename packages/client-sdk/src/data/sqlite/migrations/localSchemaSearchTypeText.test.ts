@@ -4,7 +4,8 @@ import { ensureContainerTables } from "../../persistence/container-contents/cont
 import { syncContainerSearchIndex } from "../../persistence/container-contents/containerSearchIndexPersistence";
 import {
   ensureDocumentSearchSchema,
-  upsertDocumentSearchIndexInTransaction,
+  readDocumentSearchIndexEntryState,
+  writeDocumentSearchIndexEntryInTransaction,
 } from "../../persistence/documents/internal/documentSearchIndexPersistence";
 import {
   CONTAINER_SEARCH_FTS_TRIGRAM_TABLE,
@@ -94,7 +95,7 @@ test("step 26 adds type_text and rebuilds pre-existing word FTS5 tables in place
        VALUES ('folder-1', 'org-1', 'Work', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
     );
     await syncContainerSearchIndex(execSql, { fresh: true });
-    await upsertDocumentSearchIndexInTransaction({
+    await writeDocumentSearchIndexEntryInTransaction({
       execSql,
       indexVersion: 2,
       localId: "legacy-todo",
@@ -106,6 +107,12 @@ test("step 26 adds type_text and rebuilds pre-existing word FTS5 tables in place
         typeText: "to-do list todo list todos lists",
       },
       snapshotEndVersion: "vv-legacy",
+      state: await readDocumentSearchIndexEntryState({
+        execSql,
+        liveVersionBind: [],
+        liveVersionSql: "SELECT NULL",
+        localId: "legacy-todo",
+      }),
     });
 
     const docMatches = await execSql(
