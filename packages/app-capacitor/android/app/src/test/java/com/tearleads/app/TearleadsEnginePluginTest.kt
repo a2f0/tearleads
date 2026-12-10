@@ -200,12 +200,12 @@ class TearleadsEnginePluginTest {
     }
 
     @Test
-    fun sqliteManagerEvictsOldestMemoryHandleAtCap() {
+    fun sqliteManagerRejectsMemoryHandlesOverCapAndPreservesOpenHandleOnInvalidInit() {
         val sqliteDir = File(tempFolder.root, "sqlite")
         val backend = StubSqliteBackend()
         val manager = TearleadsNativeSqliteManager(sqliteDir = sqliteDir, backend = backend)
 
-        for (i in 1..17) {
+        for (i in 1..16) {
             val res = JSONObject(
                 manager.handleRequest(
                     "mem-$i",
@@ -215,7 +215,27 @@ class TearleadsEnginePluginTest {
             )
             assertTrue(res.getBoolean("ok"))
         }
-        assertEquals(listOf(1L), backend.closedHandles)
+        val overflow = JSONObject(
+            manager.handleRequest(
+                "mem-17",
+                "init",
+                "{\"dbName\":\"m17\",\"cipher\":\"chacha20\",\"key\":\"\",\"persistence\":\"memory\"}",
+            ),
+        )
+        assertFalse(overflow.getBoolean("ok"))
+        assertEquals(emptyList<Long>(), backend.closedHandles)
+
+        val badInit = JSONObject(
+            manager.handleRequest(
+                "mem-1",
+                "init",
+                "{\"dbName\":\"bad\",\"cipher\":\"aes\",\"key\":\"bad\",\"persistence\":\"opfs-sahpool\"}",
+            ),
+        )
+        assertFalse(badInit.getBoolean("ok"))
+        assertEquals(emptyList<Long>(), backend.closedHandles)
+        val stillWorks = JSONObject(manager.handleRequest("mem-1", "exec", "{\"sql\":\"SELECT 1\"}"))
+        assertTrue(stillWorks.getBoolean("ok"))
     }
 
     @Test

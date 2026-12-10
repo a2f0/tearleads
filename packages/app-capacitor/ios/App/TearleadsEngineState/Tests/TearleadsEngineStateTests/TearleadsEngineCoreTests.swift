@@ -214,12 +214,12 @@ final class TearleadsEngineCoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: sqliteDir.path))
     }
 
-    func testSqliteManagerEvictsOldestMemoryHandleAtCap() throws {
+    func testSqliteManagerRejectsMemoryHandlesOverCapAndPreservesOpenHandleOnInvalidInit() throws {
         let sqliteDir = tempRoot.appendingPathComponent("sqlite", isDirectory: true)
         let backend = StubSqliteBackend()
         let manager = TearleadsNativeSqliteManager(sqliteDir: sqliteDir, backend: backend)
 
-        for i in 1...17 {
+        for i in 1...16 {
             let res = try parseResponse(
                 manager.handleRequest(
                     connectionId: "mem-\(i)",
@@ -229,8 +229,35 @@ final class TearleadsEngineCoreTests: XCTestCase {
             )
             XCTAssertEqual(res["ok"] as? Bool, true)
         }
-        // The 17th memory handle must have evicted the 1st.
-        XCTAssertEqual(backend.closedHandles, [1])
+        // The 17th memory handle is rejected rather than closing an active handle.
+        let overflow = try parseResponse(
+            manager.handleRequest(
+                connectionId: "mem-17",
+                method: "init",
+                paramsJson: "{\"dbName\":\"m17\",\"cipher\":\"chacha20\",\"key\":\"\",\"persistence\":\"memory\"}"
+            )
+        )
+        XCTAssertEqual(overflow["ok"] as? Bool, false)
+        XCTAssertEqual(backend.closedHandles, [])
+
+        // Rejected persistent init must not close the connection's existing handle.
+        let badInit = try parseResponse(
+            manager.handleRequest(
+                connectionId: "mem-1",
+                method: "init",
+                paramsJson: "{\"dbName\":\"bad\",\"cipher\":\"aes\",\"key\":\"bad\",\"persistence\":\"opfs-sahpool\"}"
+            )
+        )
+        XCTAssertEqual(badInit["ok"] as? Bool, false)
+        XCTAssertEqual(backend.closedHandles, [])
+        let stillWorks = try parseResponse(
+            manager.handleRequest(
+                connectionId: "mem-1",
+                method: "exec",
+                paramsJson: "{\"sql\":\"SELECT 1\"}"
+            )
+        )
+        XCTAssertEqual(stillWorks["ok"] as? Bool, true)
     }
 
     func testSqliteManagerTreatsExplicitNullPersistenceAndRowModeAsOmitted() throws {
@@ -291,7 +318,7 @@ final class TearleadsEngineCoreTests: XCTestCase {
             .deletingLastPathComponent()
         let dylibUrl = packagesDir.appendingPathComponent("core/pkg/native/libtearleads_native.dylib")
         guard FileManager.default.fileExists(atPath: dylibUrl.path) else {
-            return
+            throw XCTSkip("libtearleads_native.dylib not built; run bun run --cwd packages/core build:native")
         }
         guard let dlHandle = dlopen(dylibUrl.path, RTLD_NOW | RTLD_LOCAL) else {
             XCTFail("Failed to dlopen \(dylibUrl.path)")

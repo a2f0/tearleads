@@ -7,7 +7,12 @@ import {
   transitionCapacitorNativeSqliteRuntimeState,
 } from "./capacitorNativeSqliteRuntimeState";
 import {
+  CAPACITOR_STORAGE_BACKEND_KEY,
+  clearPinnedCapacitorStorageBackend,
   resolveCapacitorNativeEngineCapabilities,
+  resolveCapacitorStorageBackend,
+  type StoragePinStore,
+  selectAndPinCapacitorStorageBackend,
   type TearleadsEnginePlugin,
 } from "./tearleadsEnginePlugin";
 
@@ -139,6 +144,62 @@ test("resolveCapacitorNativeEngineCapabilities validates capability flags", asyn
   await expect(
     resolveCapacitorNativeEngineCapabilities(malformedPlugin),
   ).rejects.toThrow("malformed flags");
+});
+
+test("selectAndPinCapacitorStorageBackend pins first launch, keeps webview installs intact, and fails closed if native disappears", () => {
+  const map = new Map<string, string>();
+  const store: StoragePinStore = {
+    getItem: (key) => map.get(key) ?? null,
+    removeItem: (key) => {
+      map.delete(key);
+    },
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+  };
+
+  // Fresh install without native SQLite pins to webview.
+  expect(
+    selectAndPinCapacitorStorageBackend(
+      { nativeBlobs: true, nativeSqlite: false },
+      store,
+    ),
+  ).toBe("webview");
+  expect(map.get(CAPACITOR_STORAGE_BACKEND_KEY)).toBe("webview");
+
+  // Later upgrade with native SQLite enabled stays on webview instead of stranding data.
+  expect(
+    selectAndPinCapacitorStorageBackend(
+      { nativeBlobs: true, nativeSqlite: true },
+      store,
+    ),
+  ).toBe("webview");
+
+  // Device reset clears the pin; fresh launch now pins to native.
+  clearPinnedCapacitorStorageBackend(store);
+  expect(
+    selectAndPinCapacitorStorageBackend(
+      { nativeBlobs: true, nativeSqlite: true },
+      store,
+    ),
+  ).toBe("native");
+  expect(map.get(CAPACITOR_STORAGE_BACKEND_KEY)).toBe("native");
+
+  // Missing native SQLite on a previously native vault fails closed.
+  expect(() =>
+    selectAndPinCapacitorStorageBackend(
+      { nativeBlobs: true, nativeSqlite: false },
+      store,
+    ),
+  ).toThrow("refusing to fall back to WebView storage");
+
+  // Unknown marker fails closed.
+  expect(() =>
+    resolveCapacitorStorageBackend(
+      { nativeBlobs: true, nativeSqlite: true },
+      "corrupt",
+    ),
+  ).toThrow("Unknown persisted Capacitor storage backend marker");
 });
 
 test("createCapacitorNativeBlobStore supports single-shot, streaming, chunked reads, abort, and delete", async () => {

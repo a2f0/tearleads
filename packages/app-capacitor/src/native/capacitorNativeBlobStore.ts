@@ -121,24 +121,6 @@ async function readNativeSliceChunked(
   if (byteLength === 0) {
     return new Uint8Array(0);
   }
-  if (byteLength <= STREAM_CHUNK_SIZE) {
-    const parsed = parseReadResponse(
-      await plugin.blobRead({ byteLength, namespace, offset, storageKey }),
-    );
-    if (!parsed.exists) {
-      throw new Error("Native blob store returned missing file during read.");
-    }
-    if (parsed.totalByteLength !== expectedTotalByteLength) {
-      throw new Error(
-        "Native blob size changed concurrently during byte source read.",
-      );
-    }
-    const bytes = decodeBase64ToArrayBufferBytes(parsed.base64);
-    if (bytes.byteLength !== byteLength) {
-      throw new Error("Native blob store returned an incomplete read.");
-    }
-    return bytes;
-  }
   const output = new Uint8Array(byteLength);
   for (let cursor = 0; cursor < byteLength; ) {
     const chunkLength = Math.min(STREAM_CHUNK_SIZE, byteLength - cursor);

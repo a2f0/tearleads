@@ -26,7 +26,9 @@ import { clearNativeAppCache } from "./files/clearNativeAppCache";
 import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
 import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
 import {
+  clearPinnedCapacitorStorageBackend,
   resolveCapacitorNativeEngineCapabilities,
+  selectAndPinCapacitorStorageBackend,
   TearleadsEngine,
 } from "./native/tearleadsEnginePlugin";
 
@@ -54,15 +56,17 @@ const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
 
 // Error reports follow the user's anonymous-telemetry opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
-// TearleadsEnginePlugin is compiled into every native iOS and Android build, so
-// capability discovery fails closed rather than silently falling back across
-// storage backends between launches.
-const nativeCapabilities = Capacitor.isNativePlatform()
-  ? await resolveCapacitorNativeEngineCapabilities()
-  : null;
-const useNativeStorage =
-  nativeCapabilities?.nativeBlobs === true &&
-  nativeCapabilities.nativeSqlite === true;
+// TearleadsEnginePlugin is compiled into every native iOS and Android build.
+// Persist the chosen backend on first launch so an existing native vault fails
+// closed if a build ever loses libtearleads_native, and an existing WebView
+// vault never silently switches to an empty native database until reset.
+const storageBackend = Capacitor.isNativePlatform()
+  ? selectAndPinCapacitorStorageBackend(
+      await resolveCapacitorNativeEngineCapabilities(),
+      window.localStorage,
+    )
+  : "webview";
+const useNativeStorage = storageBackend === "native";
 const hostConfig = createAppHostConfig({
   apiBaseUrl,
   diagnostics: await configureNativeSentry(telemetryConsent),
@@ -84,7 +88,10 @@ const hostConfig = createAppHostConfig({
           // `createCapacitorPurchases()` returns the process-wide cached
           // singleton shared with `createPurchases` below.
           resetPurchases: () => createCapacitorPurchases().reset(),
-          wipeNativeStorage: () => TearleadsEngine.storageWipe(),
+          wipeNativeStorage: async () => {
+            await TearleadsEngine.storageWipe();
+            clearPinnedCapacitorStorageBackend(window.localStorage);
+          },
         })
     : undefined,
   // Native disk blobs and native Rust `SQLite3MultipleCiphers` activate

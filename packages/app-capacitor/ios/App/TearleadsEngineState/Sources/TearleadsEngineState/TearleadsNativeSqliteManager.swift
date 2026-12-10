@@ -351,10 +351,14 @@ final class TearleadsNativeSqliteManager {
         }
     }
 
-    private func evictOldestMemoryConnectionIfFull() {
-        let memoryIds = connectionOrder.filter { connections[$0]?.filePath == nil }
-        if memoryIds.count >= maxMemoryConnections, let oldest = memoryIds.first {
-            closeConnection(oldest)
+    private func ensureMemoryCapacity(excluding connectionId: String) throws {
+        let memoryCount = connectionOrder.filter {
+            $0 != connectionId && connections[$0]?.filePath == nil
+        }.count
+        if memoryCount >= maxMemoryConnections {
+            throw TearleadsEngineStorageError.validation(
+                "Too many open in-memory SQLite connections."
+            )
         }
     }
 
@@ -383,11 +387,10 @@ final class TearleadsNativeSqliteManager {
             persistence = "memory"
         }
 
-        closeConnection(connectionId)
-
         if persistence == "memory" {
+            try ensureMemoryCapacity(excluding: connectionId)
+            closeConnection(connectionId)
             lastPersistentFileByConnection.removeValue(forKey: connectionId)
-            evictOldestMemoryConnectionIfFull()
             let handle = try backend.openMemory()
             connections[connectionId] = ActiveSqliteConnection(handle: handle, filePath: nil)
             connectionOrder.append(connectionId)
@@ -400,6 +403,12 @@ final class TearleadsNativeSqliteManager {
         guard !key.isEmpty else {
             return encodeJsonError("Persistent native SQLite requires a non-empty cipher key.")
         }
+        var keyBytes = try deriveNativeSqliteKey(key)
+        defer {
+            for index in keyBytes.indices {
+                keyBytes[index] = 0
+            }
+        }
 
         try tearleadsEnsurePrivateDirectory(sqliteDir)
         let fileUrl = sqliteDir.appendingPathComponent(
@@ -407,15 +416,11 @@ final class TearleadsNativeSqliteManager {
             isDirectory: false
         )
         let filePath = fileUrl.path
+        // Validate cipher/key before closing any active handle on this connection.
+        closeConnection(connectionId)
         // Release any stale handle for the same file before reopening on reload.
         closeConnectionsForFile(filePath)
 
-        var keyBytes = try deriveNativeSqliteKey(key)
-        defer {
-            for index in keyBytes.indices {
-                keyBytes[index] = 0
-            }
-        }
         let handle = try backend.openPersistent(databaseFile: filePath, key: keyBytes)
         tearleadsExcludeFromBackup(fileUrl)
         connections[connectionId] = ActiveSqliteConnection(handle: handle, filePath: filePath)

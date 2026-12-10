@@ -10,6 +10,7 @@ import java.io.File
 import java.util.Base64
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.floor
 
 /**
@@ -43,11 +44,15 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
-        executor.execute {
-            sqliteManager?.closeAll()
-            if (::blobStore.isInitialized) {
-                blobStore.closeAll()
+        try {
+            executor.execute {
+                sqliteManager?.closeAll()
+                if (::blobStore.isInitialized) {
+                    blobStore.closeAll()
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            // Already shutting down.
         }
         executor.shutdown()
     }
@@ -240,12 +245,16 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     private fun runOnIo(call: PluginCall, block: () -> Unit) {
-        executor.execute {
-            try {
-                block()
-            } catch (error: Throwable) {
-                rejectError(call, error)
+        try {
+            executor.execute {
+                try {
+                    block()
+                } catch (error: Throwable) {
+                    rejectError(call, error)
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            call.reject("TearleadsEngine plugin has been destroyed.", "PLUGIN_DESTROYED")
         }
     }
 

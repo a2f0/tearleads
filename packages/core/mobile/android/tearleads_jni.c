@@ -31,10 +31,15 @@ static void throw_native_error(JNIEnv *env, uint64_t err_ptr, uint64_t err_len,
                           : (size_t)err_len;
     char *msg = (char *)malloc(copy_len + 1u);
     if (msg != NULL) {
-      memcpy(msg, (const void *)(uintptr_t)err_ptr, copy_len);
+      const uint8_t *src = (const uint8_t *)(uintptr_t)err_ptr;
       for (size_t i = 0; i < copy_len; i++) {
-        if (msg[i] == '\0') {
-          msg[i] = ' ';
+        uint8_t b = src[i];
+        // Sanitize to printable ASCII / whitespace so ThrowNew always receives
+        // valid Modified UTF-8 with no truncated multi-byte sequences.
+        if ((b >= 0x20u && b <= 0x7eu) || b == '\n' || b == '\r' || b == '\t') {
+          msg[i] = (char)b;
+        } else {
+          msg[i] = '?';
         }
       }
       msg[copy_len] = '\0';

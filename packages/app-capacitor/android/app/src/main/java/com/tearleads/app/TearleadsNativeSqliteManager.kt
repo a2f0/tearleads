@@ -205,10 +205,15 @@ internal class TearleadsNativeSqliteManager(
         }
     }
 
-    private fun evictOldestMemoryConnectionIfFull() {
-        val memoryIds = connections.entries.filter { it.value.filePath == null }.map { it.key }
-        if (memoryIds.size >= MAX_MEMORY_CONNECTIONS) {
-            closeConnection(memoryIds.first())
+    private fun ensureMemoryCapacity(excludingConnectionId: String) {
+        val memoryCount = connections.entries.count {
+            it.key != excludingConnectionId && it.value.filePath == null
+        }
+        if (memoryCount >= MAX_MEMORY_CONNECTIONS) {
+            throw TearleadsEngineStorageException(
+                true,
+                "Too many open in-memory SQLite connections.",
+            )
         }
     }
 
@@ -245,11 +250,10 @@ internal class TearleadsNativeSqliteManager(
             )
         }
 
-        closeConnection(connectionId)
-
         if (persistence == "memory") {
+            ensureMemoryCapacity(connectionId)
+            closeConnection(connectionId)
             lastPersistentFileByConnection.remove(connectionId)
-            evictOldestMemoryConnectionIfFull()
             val handle = backend.openMemory()
             connections[connectionId] = ActiveSqliteConnection(handle, null)
             return "{\"ok\":true}"
@@ -262,13 +266,15 @@ internal class TearleadsNativeSqliteManager(
             return encodeJsonError("Persistent native SQLite requires a non-empty cipher key.")
         }
 
-        tearleadsEnsurePrivateDirectory(sqliteDir)
-        val filePath = File(sqliteDir, "${tearleadsSha256Hex(dbName)}.sqlite3").absolutePath
-        // Release any stale handle for the same file before reopening on reload.
-        closeConnectionsForFile(filePath)
-
         val keyBytes = deriveNativeSqliteKey(key)
         try {
+            tearleadsEnsurePrivateDirectory(sqliteDir)
+            val filePath = File(sqliteDir, "${tearleadsSha256Hex(dbName)}.sqlite3").absolutePath
+            // Validate cipher/key before closing any active handle on this connection.
+            closeConnection(connectionId)
+            // Release any stale handle for the same file before reopening on reload.
+            closeConnectionsForFile(filePath)
+
             val handle = backend.openPersistent(filePath, keyBytes)
             connections[connectionId] = ActiveSqliteConnection(handle, filePath)
             lastPersistentFileByConnection[connectionId] = filePath

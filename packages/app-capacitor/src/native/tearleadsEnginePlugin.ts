@@ -66,6 +66,59 @@ export interface TearleadsEnginePlugin {
 export const TearleadsEngine: TearleadsEnginePlugin =
   registerPlugin<TearleadsEnginePlugin>("TearleadsEngine");
 
+export type CapacitorStorageBackend = "native" | "webview";
+
+export interface StoragePinStore {
+  getItem(key: string): string | null;
+  removeItem(key: string): void;
+  setItem(key: string, value: string): void;
+}
+
+export const CAPACITOR_STORAGE_BACKEND_KEY =
+  "tearleads:capacitor:storage-backend";
+
+export function resolveCapacitorStorageBackend(
+  capabilities: TearleadsEngineCapabilities,
+  pinnedBackend: string | null,
+): CapacitorStorageBackend {
+  const nativeReady = capabilities.nativeBlobs && capabilities.nativeSqlite;
+  if (pinnedBackend === "native") {
+    if (!nativeReady) {
+      throw new Error(
+        "Native storage engine is unavailable for an existing native vault; refusing to fall back to WebView storage.",
+      );
+    }
+    return "native";
+  }
+  if (pinnedBackend === "webview") {
+    return "webview";
+  }
+  if (pinnedBackend !== null) {
+    throw new Error(
+      `Unknown persisted Capacitor storage backend marker: ${pinnedBackend}`,
+    );
+  }
+  return nativeReady ? "native" : "webview";
+}
+
+export function selectAndPinCapacitorStorageBackend(
+  capabilities: TearleadsEngineCapabilities,
+  store: StoragePinStore,
+): CapacitorStorageBackend {
+  const pinned = store.getItem(CAPACITOR_STORAGE_BACKEND_KEY);
+  const selected = resolveCapacitorStorageBackend(capabilities, pinned);
+  if (pinned === null) {
+    store.setItem(CAPACITOR_STORAGE_BACKEND_KEY, selected);
+  }
+  return selected;
+}
+
+export function clearPinnedCapacitorStorageBackend(
+  store: StoragePinStore,
+): void {
+  store.removeItem(CAPACITOR_STORAGE_BACKEND_KEY);
+}
+
 export async function resolveCapacitorNativeEngineCapabilities(
   plugin: TearleadsEnginePlugin = TearleadsEngine,
 ): Promise<TearleadsEngineCapabilities> {
