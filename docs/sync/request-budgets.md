@@ -401,10 +401,11 @@ contract](../principals/projection-policy-evidence.md#cost-and-retained-history-
 
 Both routes read each kind of row once for the whole batch: the key epochs,
 wraps and retained lineage of every verified path, the documents' heads with
-the requester's observations of them, those heads' manifest bundles, the
-current KEK targets, the latest content-key bundles and the content-write
-dependencies. Newly served heads are recorded by one insert. A batch of 32
-targets therefore issues the statements of a batch of one
+their links and the requester's observations of them (one read, so a served
+manifest and its KEK targets describe the same head), those heads' manifest
+bundles, the current KEK targets, the latest content-key bundles and the
+content-write dependencies. Newly served heads are recorded by one insert. A
+batch of 32 targets therefore issues the statements of a batch of one
 ([`batchProjectionStatementSlope.test.ts`](../../packages/api/src/workflows/containers/batchProjectionStatementSlope.test.ts)).
 Each target's own walk still verifies everything it serves and takes a row the
 batch read only where that read found one, so a target that cannot be served

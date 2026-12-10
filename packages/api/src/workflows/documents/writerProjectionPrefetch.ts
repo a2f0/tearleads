@@ -5,7 +5,10 @@ import {
 } from "../../access/read/accessManifestStore";
 import { listDocumentContentWriteDependencyHashesByDocumentId } from "../../access/read/contentWriteDependencies";
 import { getLatestDocumentContentKeyBundles } from "../../access/read/documentContentKeyStore";
-import { resolveCurrentDocumentKekTargetsBatch } from "../../access/read/documentKekTargets";
+import {
+  type DocumentHeadWithLinks,
+  resolveCurrentDocumentKekTargetsBatch,
+} from "../../access/read/documentKekTargets";
 import type { ContainerWriterProjectionContext } from "../containers/writerProjection";
 
 /*
@@ -20,9 +23,9 @@ import type { ContainerWriterProjectionContext } from "../containers/writerProje
  */
 
 /**
- * Every document's current head, with the requester's observation of it, in
- * one statement, and those heads' manifest bundles in a second, kept in the
- * transaction's bundle memo. An unreadable bundle is not kept: the walk that
+ * Every document's current head, with its links and the requester's
+ * observation of it, in one statement, and those heads' manifest bundles in
+ * a second, kept in the transaction's bundle memo. An unreadable bundle is not kept: the walk that
  * reaches it reads it, and fails, as it always has. Returns the documents
  * that have a head.
  */
@@ -49,21 +52,31 @@ export async function prefetchDocumentProjectionHeads(
 }
 
 /**
- * Current KEK targets of every document in one head read and one container
- * resolution over the union of their linked containers. When that union
- * fails, each document is resolved alone, so a damaged container refuses only
- * the documents linked to it; each result is the one the single resolution
- * reaches, kept for the point where the document's walk asks for it.
+ * Current KEK targets of every document, from the head and links
+ * `prefetchDocumentProjectionHeads` holds for it (one head read per document
+ * in all) and one container resolution over the union of their linked
+ * containers. When that union fails, each document is resolved alone, so a
+ * damaged container refuses only the documents linked to it; each result is
+ * the one the single resolution reaches, kept for the point where the
+ * document's walk asks for it.
  */
 export async function prefetchDocumentKekTargets(
   context: ContainerWriterProjectionContext,
   tx: DatabaseTransaction,
   documentIds: readonly string[],
 ): Promise<void> {
+  const heldHeads = new Map<string, DocumentHeadWithLinks>();
+  for (const documentId of documentIds) {
+    const held = context.documentReads.headByDocumentId.get(documentId);
+    if (held?.links) {
+      heldHeads.set(documentId, { head: held.head, links: [...held.links] });
+    }
+  }
   const results = await resolveCurrentDocumentKekTargetsBatch(
     documentIds,
     tx,
     true,
+    heldHeads,
   );
   for (const [documentId, result] of results) {
     context.documentReads.kekTargetsByDocumentId.set(documentId, result);

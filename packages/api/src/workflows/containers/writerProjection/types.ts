@@ -15,7 +15,10 @@ import type {
   listContainerKeyWraps,
 } from "../../../access/read/containerKekStore";
 import type { StoredDocumentContentKeyBundle } from "../../../access/read/documentContentKeyStore";
-import type { ResolvedDocumentKekTargetsResult } from "../../../access/read/documentKekTargets";
+import type {
+  DocumentHeadWithLinks,
+  ResolvedDocumentKekTargetsResult,
+} from "../../../access/read/documentKekTargets";
 import type { SignerCache } from "../../signerPublicKey";
 import type { StoredManifestLineage } from "./storedManifestLineage";
 import type { AccessManifestVerificationMarkerStore } from "./verificationMarkers";
@@ -72,9 +75,14 @@ export type DocumentFloorsByHash = Map<
   Map<string, VerifiedContainerAccessManifest>
 >;
 
-/** A document's current head and whether the requester already observed it. */
+/**
+ * A document's current head, with whether the requester already observed it.
+ * `links` are the head's link projection rows when the same statement read
+ * them, for the KEK target resolution that would otherwise read the head again.
+ */
 export interface DocumentHeadRead {
   readonly head: StoredAccessManifestHead;
+  readonly links?: DocumentHeadWithLinks["links"] | undefined;
   readonly observed: boolean;
 }
 

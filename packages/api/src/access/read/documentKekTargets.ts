@@ -1,4 +1,5 @@
 export {
+  type DocumentHeadWithLinks,
   getDocumentsWithCurrentHeadsAndLinks,
   getDocumentWithCurrentHeadAndLinks,
 } from "../shared/internal/accessManifestHeadReads";

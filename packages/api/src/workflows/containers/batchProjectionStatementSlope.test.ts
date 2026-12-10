@@ -1,12 +1,18 @@
 import { expect, test } from "bun:test";
 import {
   db,
+  getDefaultApiDatabaseKind,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
 import { documentManifestObservations } from "@tearleads/api-shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import { getCurrentDocumentHeadsWithObservations } from "../../access/read/accessManifestStore";
+import {
+  getDocumentWithCurrentHeadAndLinks,
+  resolveCurrentDocumentKekTargetsBatch,
+} from "../../access/read/documentKekTargets";
 import { runQueryDocumentWriterProjectionsWorkflow } from "../documents/queryWriterProjections";
 import { runQueryContainerWriterProjectionsWorkflow } from "./queryWriterProjections";
 
@@ -63,10 +69,14 @@ test("batch writer projections read each kind of row once, however many items th
       containers: [oneContainer.statements, allContainers.statements],
       documents: [oneDocument.statements, allDocuments.statements],
     });
-    // Measured on PGlite and PostgreSQL: 19 statements for one container or
-    // eight (21 with PostgreSQL's transaction controls), and the same for
+    // Measured on PGlite and PostgreSQL: 18 statements for one container or
+    // eight (20 with PostgreSQL's transaction controls), and the same for
     // documents. Before the set reads each further container cost 11
-    // statements and each further document 14: 96 and 117 for eight.
+    // statements and each further document 14: 96 and 117 for eight. A
+    // batch of one cost 19 while each document's head was read twice.
+    const txControls = getDefaultApiDatabaseKind() === "postgres" ? 2 : 0;
+    expect(oneContainer.statements).toBeLessThanOrEqual(18 + txControls);
+    expect(oneDocument.statements).toBeLessThanOrEqual(18 + txControls);
     expect(allContainers.statements - oneContainer.statements).toBeLessThan(2);
     expect(allDocuments.statements - oneDocument.statements).toBeLessThan(2);
 
@@ -104,6 +114,45 @@ test("batch writer projections read each kind of row once, however many items th
         .from(documentManifestObservations)
         .where(observed),
     ).toHaveLength(ITEMS);
+
+    // One statement reads what the head-and-links read and the observation
+    // check each read alone, and the KEK targets resolve from it unread.
+    const heads = await getCurrentDocumentHeadsWithObservations(
+      documentIds,
+      userId,
+      db,
+    );
+    for (const documentId of documentIds) {
+      const { observed, ...held } = heads.get(documentId) ?? {};
+      expect(observed).toBe(true);
+      expect<unknown>(held).toEqual(
+        (await getDocumentWithCurrentHeadAndLinks(documentId, db)).current,
+      );
+    }
+    const strangerHeads = await getCurrentDocumentHeadsWithObservations(
+      documentIds,
+      crypto.randomUUID(),
+      db,
+    );
+    expect([...strangerHeads.values()].map((head) => head.observed)).toEqual(
+      documentIds.map(() => false),
+    );
+    const resolveTargets = (
+      held?: Parameters<typeof resolveCurrentDocumentKekTargetsBatch>[3],
+    ) =>
+      counted(() =>
+        resolveCurrentDocumentKekTargetsBatch(documentIds, db, true, held),
+      );
+    const read = await resolveTargets();
+    const held = await resolveTargets(heads);
+    const [firstId] = documentIds;
+    const firstHead = firstId === undefined ? undefined : heads.get(firstId);
+    if (firstId === undefined || !firstHead) throw new Error("Expected a head");
+    const partlyHeld = await resolveTargets(new Map([[firstId, firstHead]]));
+    expect(held.result).toEqual(read.result);
+    expect(partlyHeld.result).toEqual(read.result);
+    expect(read.statements - held.statements).toBe(1);
+    expect(partlyHeld.statements).toBe(read.statements);
   } finally {
     tree.close();
   }
