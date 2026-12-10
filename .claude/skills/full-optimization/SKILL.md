@@ -335,8 +335,10 @@ For each planned PR:
      clean up with `reset` + `sh scripts/git/install-hooks.sh` (which also
      prunes any ephemeral `~/github/tearleads-issue<N>` clone or linked
      worktree dedicated to that PR when `reset`'s safety gates pass, leaving
-     standing, numbered, and pre-existing checkouts intact), and confirm
-     `main` base health is green.
+     standing, numbered, and pre-existing checkouts intact; a pass's
+     `~/github/tearleads-epoch<N>-<x>` implementer clones serve several
+     slices and stay until Phase 4), and confirm `main` base health is
+     green.
    - **Publish the schema reference**: when the merged PR changed
      `docs/database/*.json` and deployment is authorized, deploy the
      production website from the clean, reset `main` with
@@ -378,7 +380,8 @@ After the last optimization PR merges:
    `CLOSED`. File deferred bugs via `open-issue` when the user has asked for
    issues; otherwise list them in the final snapshot's `--notes` and in the
    final report. Prune any remaining ephemeral `~/github/tearleads-issue<N>`
-   clones or linked worktrees created by this session for the pass once
+   or `~/github/tearleads-epoch<N>-<x>` clones (the audit clone included)
+   and linked worktrees created by this session for the pass once
    shipping succeeds (following `reset` safety gates; preserve and report any
    pre-existing clones, and leave standing and numbered checkouts intact).
    Append the pass's lessons learned to both byte-identical copies of
