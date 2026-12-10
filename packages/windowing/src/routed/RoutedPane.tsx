@@ -1,6 +1,5 @@
 import {
   type ReactNode,
-  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -44,7 +43,11 @@ import {
   type SubscribeKeyboardVisibility,
   useMobileKeyboardVisible,
 } from "./useMobileKeyboardVisible";
-import { useRoutedPaneKeyboard } from "./useRoutedPaneKeyboard";
+import {
+  type RoutedPanePendingFocusController,
+  useRoutedPaneKeyboard,
+  useRoutedPanePendingFocus,
+} from "./useRoutedPaneKeyboard";
 import { invertBoolean, useRoutedPaneOverlays } from "./useRoutedPaneOverlays";
 
 const DEFAULT_LAUNCHER_PLACEMENT_STORAGE_KEY = "windowing.launcherPlacement";
@@ -146,7 +149,7 @@ interface RoutedPaneSurfaceProps
   navigationRailExpanded: boolean;
   onToggleLauncherPlacement: (wasOpen: boolean) => void;
   onToggleNavigationRail: () => void;
-  pendingRailFocusAppIdRef: RefObject<string | null>;
+  pendingFocus: RoutedPanePendingFocusController;
   sheetId: string;
   sidebarId: string;
   tier: RoutedLayoutTier;
@@ -293,7 +296,7 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
   const { handleKeyDown, handleNavigateRail } = useRoutedPaneKeyboard({
     activeAppId,
     closeDrawer: overlays.closeDrawer,
-    pendingRailFocusAppIdRef: props.pendingRailFocusAppIdRef,
+    pendingFocus: props.pendingFocus,
     surfaceRef,
   });
 
@@ -402,7 +405,7 @@ export function RoutedPane({
   const launcherPlacement =
     fixedLauncherPlacement ?? storedLauncherPlacement ?? "side";
   const [navigationRailExpanded, setNavigationRailExpanded] = useState(false);
-  const pendingRailFocusAppIdRef = useRef<string | null>(null);
+  const pendingFocus = useRoutedPanePendingFocus();
   // The route only ever names one of the launcher's apps, so the root route is
   // the one case that falls back to the home app.
   const activeAppId = appId ?? resolveLauncherHomeAppId(definition);
@@ -412,15 +415,15 @@ export function RoutedPane({
     return preferences ? ids.filter(preferences.isVisible) : ids;
   }, [appIds, definition, preferences]);
   const toggleNavigationRail = useCallback(() => {
-    pendingRailFocusAppIdRef.current = null;
+    pendingFocus.reset();
     setNavigationRailExpanded(invertBoolean);
-  }, []);
+  }, [pendingFocus]);
   const toggleLauncherPlacement = useCallback(
     (wasOpen: boolean) => {
       if (!allowLauncherPlacementToggle) {
         return;
       }
-      pendingRailFocusAppIdRef.current = null;
+      pendingFocus.reset();
       const next =
         (storedLauncherPlacement ?? "side") === "side" ? "bottom" : "side";
       setNavigationRailExpanded(next === "side" && wasOpen);
@@ -430,6 +433,7 @@ export function RoutedPane({
     [
       allowLauncherPlacementToggle,
       launcherPlacementStorageKey,
+      pendingFocus,
       storedLauncherPlacement,
     ],
   );
@@ -451,7 +455,7 @@ export function RoutedPane({
       navigationRailExpanded={navigationRailExpanded}
       onToggleLauncherPlacement={toggleLauncherPlacement}
       onToggleNavigationRail={toggleNavigationRail}
-      pendingRailFocusAppIdRef={pendingRailFocusAppIdRef}
+      pendingFocus={pendingFocus}
       sheetId={`${idPrefix}-sheet`}
       sidebarId={`${idPrefix}-sidebar`}
       tier={tier}

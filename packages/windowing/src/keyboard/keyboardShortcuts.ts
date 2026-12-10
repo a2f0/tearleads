@@ -108,13 +108,15 @@ export const WINDOWING_PANE_SHORTCUT_SECTION: KeyboardShortcutSection = {
       id: "pane-cycle",
     },
     {
-      chords: [["Alt", "ArrowLeft"]],
+      chords: [["ArrowLeft"], ["Alt", "ArrowLeft"]],
       description: "Go back",
       id: "pane-back-windowed",
       modes: ["windowed"],
     },
     {
       chords: [
+        ["ArrowLeft"],
+        ["ArrowRight"],
         ["Alt", "ArrowLeft"],
         ["Alt", "ArrowRight"],
       ],
