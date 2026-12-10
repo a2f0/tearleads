@@ -1,4 +1,5 @@
 import { expect, test } from "./appTest";
+import { enableTrayApps } from "./trayApps";
 import {
   openWindowedDesktop,
   switchToWindowedDesktop,
@@ -110,6 +111,7 @@ test("keyboard shortcuts tray opens via click and ?, fits the viewport, and rest
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  await enableTrayApps(page, ["keyboard-shortcuts"]);
   await page.goto("/");
   await switchToWindowedDesktop(page);
 

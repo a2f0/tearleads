@@ -9,7 +9,7 @@ async function openSettingsFromTray(page: Page) {
   const pane = page.locator(".pane:not(.pane-hidden)").first();
   await pane
     .getByRole("list", { name: "System tray" })
-    .getByRole("button", { name: /Switch to .* theme/ })
+    .getByRole("button", { name: "Switch to iPad / mobile layout" })
     .click({ button: "right" });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = pane.getByRole("region", { name: "Settings", exact: true });
@@ -118,7 +118,10 @@ test("the initial window fits every wallpaper, theme, and tray switch without sc
   await expect(tray.getByRole("switch")).toHaveCount(6);
   await expect(
     tray.getByRole("switch", { name: "Keyboard Shortcuts" }),
-  ).toBeChecked();
+  ).not.toBeChecked();
+  await expect(
+    tray.getByRole("switch", { name: "Theme Switch" }),
+  ).not.toBeChecked();
   await expect(tray.getByRole("switch", { name: "Pair Device" })).toBeChecked();
   await expect(
     tray.getByRole("switch", { name: "Network Control" }),

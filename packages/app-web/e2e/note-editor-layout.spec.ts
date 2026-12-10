@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { contrastRatio } from "./colorContrast";
+import { enableTrayApps } from "./trayApps";
 import { openWindowedDesktop } from "./windowedDesktop";
 
 /*
@@ -242,6 +243,7 @@ test("the note editor's focus ring is subdued but visible in every theme", async
   page,
 }) => {
   test.setTimeout(90_000);
+  await enableTrayApps(page, ["theme"]);
   const editor = await openNewNote(page, "routed");
 
   const measured: string[] = [];

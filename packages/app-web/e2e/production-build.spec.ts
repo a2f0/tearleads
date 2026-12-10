@@ -27,10 +27,7 @@ const contentTypes: Record<string, string> = {
 async function assertDemoLayout(page: Page): Promise<void> {
   const originalViewport = page.viewportSize();
   await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
-  // Both peers' trays are up, including the runtime layout switch.
-  await expect(
-    page.getByRole("button", { name: "Keyboard shortcuts" }),
-  ).toHaveCount(2);
+  // Both peers' trays are up, each with the runtime layout switch.
   const toRoutedButtons = page.getByRole("button", {
     name: "Switch to iPad / mobile layout",
   });

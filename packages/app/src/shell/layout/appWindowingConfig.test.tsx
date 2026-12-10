@@ -66,6 +66,15 @@ test("both the demo and app start with the layout switch on in the tray", () => 
   );
 });
 
+test("both the demo and app start with the theme switch and keyboard shortcuts off", () => {
+  for (const profile of [APP_HOST_PROFILES.demo, APP_HOST_PROFILES.app]) {
+    const tray = renderTray(profile);
+    expect(tray?.isEnabled("theme")).toBe(false);
+    expect(tray?.isEnabled("keyboard-shortcuts")).toBe(false);
+    cleanup();
+  }
+});
+
 test("a profile's trayDefaults can disable a tray app while honoring a stored user override", () => {
   const profileWithSwitchOff: AppHostProfile = {
     ...APP_HOST_PROFILES.demo,
