@@ -3,6 +3,11 @@ import type { ContainerNode } from "@tearleads/client-sdk";
 const NAMES_PENDING =
   "Some folder names have not reached this device yet; run the export again.";
 
+/** A path in an export, `/`-separated, from its parent's and its name. */
+export function childPath(parent: string, name: string): string {
+  return parent ? `${parent}/${name}` : name;
+}
+
 /** The personal organization's folders and its root, as an export sees them. */
 interface ExportFolders {
   readonly folders: readonly ContainerNode[];
@@ -12,7 +17,7 @@ interface ExportFolders {
 /**
  * The folder `--name` picks: any folder with that ID, else the one directly
  * under the root with that name, as a restore names it. Neither the root nor
- * a system folder such as Trash is a matrix-secrets folder.
+ * a system folder such as Trash can be exported.
  * `apiLabel` names the target in the error for a name that matches nothing.
  */
 export function selectExportFolder(

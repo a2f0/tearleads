@@ -44,6 +44,7 @@ test("--ephemeral applies only to commands that keep local data", async () => {
     ["switch", "aaaa"],
     ["verify-seed"],
     ["seed-sync-refusals"],
+    ["export-keepass", "out.kdbx"],
     ["export-matrix-secrets", "out"],
     ["storage", "status"],
   ]) {
@@ -220,7 +221,7 @@ test("restore commands take one path, and only they take --name and --key-file",
     ],
     [
       ["ls", "--name", "Vault"],
-      "--name applies to restore-keepass, restore-matrix-secrets, and export-matrix-secrets.",
+      "--name applies to restore-keepass, restore-matrix-secrets, export-keepass, and export-matrix-secrets.",
     ],
     [
       ["whoami", "--key-file", "vault.keyx"],

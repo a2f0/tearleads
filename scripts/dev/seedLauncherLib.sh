@@ -1,7 +1,7 @@
 #!/bin/sh
-# Shared POSIX shell helpers for the scripts/dev/seed*.sh launchers and
-# exportMatrixSecrets.sh. Sourced by launchers; not intended to be executed
-# directly.
+# Shared POSIX shell helpers for the scripts/dev/seed*.sh launchers,
+# exportKeepass.sh, and exportMatrixSecrets.sh. Sourced by launchers; not
+# intended to be executed directly.
 
 SEED_TARGET=""
 SEED_IDENTITY_ARG=""

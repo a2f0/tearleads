@@ -5,6 +5,8 @@ export type {
   KeepassDatabase,
   KeepassEntry,
   KeepassGroup,
+  KeepassOutputEntry,
+  KeepassOutputGroup,
   KeepassSkipped,
 } from "./keepassModel";
 export {
@@ -13,3 +15,7 @@ export {
   type KeepassReadErrorCode,
   readKeepassDatabase,
 } from "./readKeepassDatabase";
+export {
+  KEEPASS_WRITE_KDF,
+  writeKeepassDatabase,
+} from "./writeKeepassDatabase";
