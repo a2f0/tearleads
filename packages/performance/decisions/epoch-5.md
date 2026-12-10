@@ -96,13 +96,14 @@ client-principal-and-keying, `DA` api-access-and-projections.
     write drops the FTS5 tables, a list read earlier would be stale, the
     insert would throw, and the index machine does not rerun a failed pass.
   - The counts scan also counts the stored entries it joined, so the
-    per-entry orphan scan runs only when stored entries outnumber them, and a
-    pass that lists no candidate ends on the counts it began with. An idle
-    pass is one statement per index. A pass that listed a candidate counts
-    again even when it indexed none: the candidate was deleted, shelved, or
-    indexed by another tab meanwhile, and each of those moves a count (found
-    in review; the first cut reused the counts whenever nothing was
-    indexed).
+    per-entry orphan scan runs only when stored entries outnumber them. A
+    pass with nothing to index returns on that one statement per index.
+  - A pass that began with something to index always counts again at the
+    end, whatever it indexed: a candidate it did not index was deleted,
+    shelved, or indexed by another tab before or after it was listed, and
+    each of those moves a count. The first cut reused the starting counts
+    when nothing was indexed; review found both races, and since a pass with
+    nothing to index never reaches the batch loop, the reuse saved nothing.
 - **Measured**: index statements in the four indexing canaries
   `4,738 -> 2,878`; canary client SQLite statements `82,151 -> 78,665`.
   Transaction controls do not move: every indexing pass in the canaries lists

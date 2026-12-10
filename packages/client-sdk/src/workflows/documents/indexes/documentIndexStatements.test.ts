@@ -291,11 +291,12 @@ test("indexing one container reads the diff once under the lock and nothing per 
 });
 
 /**
- * Runs `raced` once, just after the pass lists its candidates: what another
- * tab on the same database does between a pass's list and its writes.
+ * Runs `raced` once around the pass's candidate list: what another tab on the
+ * same database does before the pass lists, or between its list and writes.
  */
-function racingAfterCandidateList(
+function racingAtCandidateList(
   execSql: ExecSql,
+  when: "before" | "after",
   raced: () => Promise<unknown>,
 ): ExecSql {
   let ran = false;
@@ -304,77 +305,76 @@ function racingAfterCandidateList(
     bind?: Parameters<ExecSql>[1],
     options?: { rowMode?: "object" | "array" },
   ) => {
+    const lists = !ran && /ORDER BY d\.local_id ASC\s+LIMIT \?/u.test(sql);
+    if (lists) ran = true;
+    if (lists && when === "before") await raced();
     const result = await execSql(sql, bind, options);
-    if (!ran && /ORDER BY d\.local_id ASC\s+LIMIT \?/u.test(sql)) {
-      ran = true;
-      await raced();
-    }
+    if (lists && when === "after") await raced();
     return result;
   }) as ExecSql;
 }
 
-test("a pass whose candidate another writer indexed first reports the counts as they are", async () => {
-  const search = await createTestExecSql("index-statements-raced-search");
-  const calendar = await createTestExecSql("index-statements-raced-calendar");
-  const documentProjectors = createDocumentProjectorRegistry(
-    CALENDAR_TEST_PROJECTORS,
-  );
-  const note = await createNoteDoc({ title: "note-raced" });
-  const calendarDoc = await createCalendarTestDoc({
-    calendarName: "cal-raced",
-    events: [],
-  });
-  try {
-    await saveIndexTestRoot(search.execSql);
-    await backfillDocumentSearchIndex(search.execSql);
-    await saveIndexTestDocument(search.execSql, "note-raced", note);
-    const searchProgress: Array<{ indexedCount: number; totalCount: number }> =
-      [];
-    // The other writer indexes the candidate after this pass listed it, so
-    // this pass indexes nothing; its result and last progress must still say
-    // one of one, not the zero of one it started from.
-    const racedSearch = await backfillDocumentSearchIndex(
-      racingAfterCandidateList(search.execSql, () =>
-        backfillDocumentSearchIndex(search.execSql),
-      ),
-      { onProgress: (progress) => searchProgress.push(progress) },
+for (const when of ["before", "after"] as const) {
+  test(`a pass whose candidate another writer indexed ${when} it listed reports the counts as they are`, async () => {
+    const search = await createTestExecSql(`index-raced-search-${when}`);
+    const calendar = await createTestExecSql(`index-raced-calendar-${when}`);
+    const documentProjectors = createDocumentProjectorRegistry(
+      CALENDAR_TEST_PROJECTORS,
     );
-    expect(racedSearch).toEqual({
+    const note = await createNoteDoc({ title: "note-raced" });
+    const calendarDoc = await createCalendarTestDoc({
+      calendarName: "cal-raced",
+      events: [],
+    });
+    // This pass began with one document to index and indexed none: its
+    // result and last progress must say one of one, not the zero of one it
+    // started from.
+    const caughtUp = {
       aborted: false,
       indexedCount: 1,
       indexedThisRun: 0,
       totalCount: 1,
-    });
-    expect(searchProgress.at(-1)).toEqual({ indexedCount: 1, totalCount: 1 });
+    };
+    try {
+      await saveIndexTestRoot(search.execSql);
+      await backfillDocumentSearchIndex(search.execSql);
+      await saveIndexTestDocument(search.execSql, "note-raced", note);
+      const progress: Array<{ indexedCount: number; totalCount: number }> = [];
+      expect(
+        await backfillDocumentSearchIndex(
+          racingAtCandidateList(search.execSql, when, () =>
+            backfillDocumentSearchIndex(search.execSql),
+          ),
+          { onProgress: (counts) => progress.push(counts) },
+        ),
+      ).toEqual(caughtUp);
+      expect(progress.at(-1)).toEqual({ indexedCount: 1, totalCount: 1 });
 
-    await saveIndexTestRoot(calendar.execSql);
-    await backfillDocumentCalendarIndex(calendar.execSql, {
-      documentProjectors,
-    });
-    await saveIndexTestDocument(
-      calendar.execSql,
-      "cal-raced",
-      calendarDoc,
-      "calendar",
-    );
-    const racedCalendar = await backfillDocumentCalendarIndex(
-      racingAfterCandidateList(calendar.execSql, () =>
-        backfillDocumentCalendarIndex(calendar.execSql, {
-          documentProjectors,
-        }),
-      ),
-      { documentProjectors },
-    );
-    expect(racedCalendar).toEqual({
-      aborted: false,
-      indexedCount: 1,
-      indexedThisRun: 0,
-      totalCount: 1,
-    });
-  } finally {
-    note.free();
-    calendarDoc.free();
-    search.close();
-    calendar.close();
-  }
-});
+      await saveIndexTestRoot(calendar.execSql);
+      await backfillDocumentCalendarIndex(calendar.execSql, {
+        documentProjectors,
+      });
+      await saveIndexTestDocument(
+        calendar.execSql,
+        "cal-raced",
+        calendarDoc,
+        "calendar",
+      );
+      expect(
+        await backfillDocumentCalendarIndex(
+          racingAtCandidateList(calendar.execSql, when, () =>
+            backfillDocumentCalendarIndex(calendar.execSql, {
+              documentProjectors,
+            }),
+          ),
+          { documentProjectors },
+        ),
+      ).toEqual(caughtUp);
+    } finally {
+      note.free();
+      calendarDoc.free();
+      search.close();
+      calendar.close();
+    }
+  });
+}

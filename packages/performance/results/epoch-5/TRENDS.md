@@ -76,9 +76,9 @@ are batched pulls arriving as single syncs (+36 sync, -16 pulls/query):
 unmodified main measured 4,108 requests and 100,280 statements under the same
 load against 4,072 and 99,731 idle. Canary requests -7, response bytes and API
 statements moved with the same orderings. Client SQLite duration and lock hold
-follow the load. A review repair after this sweep makes a pass that listed a
-candidate and indexed none count again (one statement on that pass); a pass
-with no candidate is unchanged.
+follow the load. Two review repairs after this sweep make a pass that began
+with something to index and indexed nothing count again at its end (one
+statement on that pass); a pass with nothing to index is unchanged.
 
 | Dimension | Metric | Before | After | Delta | Verdict |
 | --- | --- | ---: | ---: | ---: | --- |

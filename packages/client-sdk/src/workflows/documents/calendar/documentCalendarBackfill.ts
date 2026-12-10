@@ -145,7 +145,6 @@ async function processCalendarBackfillBatches(input: {
   } = input;
   let afterLocalId: string | null = null;
   let indexedThisRun = 0;
-  let listedCandidates = 0;
   let indexedCount = initialCounts.indexedCount;
   const totalCount = initialCounts.totalCount;
 
@@ -161,7 +160,6 @@ async function processCalendarBackfillBatches(input: {
     if (candidates.length === 0) {
       break;
     }
-    listedCandidates += candidates.length;
     const batchResult = await indexCalendarBackfillBatch({
       candidates,
       documentProjectors,
@@ -185,13 +183,10 @@ async function processCalendarBackfillBatches(input: {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
-  // Only a pass that listed no candidate ends on the counts it started
-  // from. A candidate that was listed and not indexed was deleted, shelved,
-  // or indexed by another writer meanwhile, and each of those moves a count.
-  const finalCounts =
-    listedCandidates === 0
-      ? initialCounts
-      : await readCalendarIndexCounts(execSql, indexableKinds);
+  // Counted again whatever was indexed: this pass began with something to
+  // index, and a candidate it did not index was deleted, shelved, or indexed
+  // by another writer meanwhile. Each of those moves a count.
+  const finalCounts = await readCalendarIndexCounts(execSql, indexableKinds);
   emitProgress(finalCounts);
   return { ...finalCounts, aborted: false, indexedThisRun };
 }
