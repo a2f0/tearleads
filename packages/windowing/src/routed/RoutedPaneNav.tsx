@@ -68,6 +68,23 @@ function RoutedPaneNavLink({
   );
 }
 
+function resolveRailTabStop(
+  items: ReadonlyArray<{ readonly appId: string }>,
+  focusedAppId: string | null,
+  activeAppId: string,
+): string | null {
+  if (
+    focusedAppId !== null &&
+    items.some((item) => item.appId === focusedAppId)
+  ) {
+    return focusedAppId;
+  }
+  if (items.some((item) => item.appId === activeAppId)) {
+    return activeAppId;
+  }
+  return items[0]?.appId ?? null;
+}
+
 /**
  * The tablet rail's navigation surface: an icon-and-label link per routed
  * mini-app. System commands and per-app file/view actions belong to the app bar
@@ -86,14 +103,11 @@ function RoutedPaneNavPanel({
 }) {
   const visibleNavItems = useRoutedPaneNavItems(appIds);
   const [focusedAppId, setFocusedAppId] = useState<string | null>(null);
-  const activeTabStopAppId =
-    (focusedAppId !== null &&
-    visibleNavItems.some((item) => item.appId === focusedAppId)
-      ? focusedAppId
-      : null) ??
-    (visibleNavItems.some((item) => item.appId === activeAppId)
-      ? activeAppId
-      : (visibleNavItems[0]?.appId ?? null));
+  const activeTabStopAppId = resolveRailTabStop(
+    visibleNavItems,
+    focusedAppId,
+    activeAppId,
+  );
 
   return (
     <nav

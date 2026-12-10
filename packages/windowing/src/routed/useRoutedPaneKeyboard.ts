@@ -86,8 +86,18 @@ export function useRoutedPaneKeyboard(params: {
   const handleNavigateRail = useCallback(
     (targetAppId: string) => {
       closeDrawer();
-      pendingRailFocusAppIdRef.current =
-        targetAppId !== activeAppId ? targetAppId : null;
+      if (targetAppId === activeAppId) {
+        pendingRailFocusAppIdRef.current = null;
+        return;
+      }
+      pendingRailFocusAppIdRef.current = targetAppId;
+      // Clear if navigation is blocked or settles without remounting the target
+      // app so a later unrelated switch (e.g. browser Back) never consumes it.
+      setTimeout(() => {
+        if (pendingRailFocusAppIdRef.current === targetAppId) {
+          pendingRailFocusAppIdRef.current = null;
+        }
+      }, 0);
     },
     [activeAppId, closeDrawer, pendingRailFocusAppIdRef],
   );

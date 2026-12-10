@@ -367,6 +367,50 @@ test("pinned tablet rail preserves Tab inside content forms, sidebar forms, mark
   }
 });
 
+test("pinned tablet rail leaves forward Tab native from the last field of a trailing scoped editor", async () => {
+  const restoreTablet = forceTabletRoutedTier();
+  let view: ReturnType<typeof renderRoutedPane> | undefined;
+
+  try {
+    function TrailingScopedEditorApp() {
+      return (
+        <div {...{ [KEYBOARD_TAB_SCOPE_ATTR]: "true" }}>
+          <input aria-label="Editor first" type="text" />
+          <input aria-label="Editor last" type="text" />
+        </div>
+      );
+    }
+
+    view = renderRoutedPane(
+      {},
+      createLauncher({ explorer: TrailingScopedEditorApp }),
+    );
+    fireEvent.click(
+      view.getByRole("button", { name: "Expand navigation rail" }),
+    );
+    const explorerLink = view.getByRole("link", { name: "Explorer" });
+    const firstField = await view.findByRole("textbox", {
+      name: "Editor first",
+    });
+    const lastField = view.getByRole("textbox", { name: "Editor last" });
+
+    // Shift+Tab from the first scoped field returns to the pinned rail, while
+    // forward Tab from the last scoped field stays native (non-trapping).
+    act(() => firstField.focus());
+    expect(fireEvent.keyDown(firstField, { key: "Tab", shiftKey: true })).toBe(
+      false,
+    );
+    expect(document.activeElement).toBe(explorerLink);
+
+    act(() => lastField.focus());
+    expect(fireEvent.keyDown(lastField, { key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(lastField);
+  } finally {
+    view?.unmount();
+    restoreTablet();
+  }
+});
+
 test("collapsed tablet rail, bottom launcher, and mobile tier do not bounce Tab into the drawer", async () => {
   function SinglePaneApp() {
     return <button type="button">Primary Button</button>;
