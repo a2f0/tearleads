@@ -24,9 +24,10 @@ The release binary is emitted at
 
 ## Commands
 
-Global flags (`--env production|staging|development`, `--identity <id>`,
-`--org <id>`, `--key-stdin`, `--api-url <origin>`) are defined in
-[`args_types.rs`](src/args_types.rs):
+Global flags (`--env production|staging|development`, `--identity <id>`) and
+command-scoped flags (`--key-stdin` and `--api-url <origin>` on `whoami` and
+`orgs` only; `--org <id>` on `ls` only) are parsed and validated in
+[`args.rs`](src/args.rs) (types in [`args_types.rs`](src/args_types.rs)):
 
 | Command | Role |
 | --- | --- |
@@ -68,8 +69,10 @@ Both CLIs share:
   note update (`tearleads-host` VFS seam).
 - **Only in TypeScript `@tearleads/cli`:** `register`, `seed`, `verify-seed`,
   `seed-sync-refusals`, `restore-keepass`, `restore-matrix-secrets`,
-  `export-matrix-secrets`, `--ephemeral`, `--trace`, and online-syncing
-  `backup` (Rust `backup` always exports from the local encrypted store).
+  `export-matrix-secrets`, `--ephemeral`, `--trace`, `--key-stdin` on `ls` and
+  `backup` (Rust `args.rs` allows `--key-stdin` only on `whoami` and `orgs`),
+  and online-syncing `backup` (Rust `backup` always exports from the local
+  encrypted store).
 - **Backup archive size cap:** Rust `backup` and `restore` currently hold the
   `.tbu` archive in memory and enforce a symmetric 256 MiB ceiling
   (`MAX_ARCHIVE_BYTES` in [`cmd_backup.rs`](src/cmd_backup.rs)), whereas

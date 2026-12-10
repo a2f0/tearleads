@@ -9,24 +9,31 @@ or emulator.
 
 ## Native Rust storage (`TearleadsEngine`)
 
-Both platforms ship a first-party `TearleadsEngine` Capacitor plugin backed by
-`tearleads-native` (`SQLite3MultipleCiphers` ChaCha20 + atomic encrypted disk
-blobs; built via `packages/core`'s `build:mobile:ios` into
-`TearleadsNative.xcframework` and `build:mobile:android` into
-`libtearleads_native.so` + `libtearleads_native_jni.so`):
+Both platforms include a first-party `TearleadsEngine` Capacitor plugin that
+probes for `tearleads-native` at runtime (`dlsym` on iOS, `System.loadLibrary`
+on Android) to host native `SQLite3MultipleCiphers` (ChaCha20) + atomic
+encrypted disk blobs when the mobile native library is built and linked
+(`packages/core`'s `build:mobile:ios` -> `TearleadsNative.xcframework`;
+`build:mobile:android` -> `libtearleads_native.so` +
+`libtearleads_native_jni.so`):
 
 - **iOS:** [`TearleadsEnginePlugin.swift`](ios/App/App/TearleadsEnginePlugin.swift)
   stores databases and blobs under
   `<Application Support>/tearleads/{sqlite,blobs}/` (excluded from iCloud
-  backup).
+  backup) when `TearleadsNative.xcframework` is linked.
 - **Android:**
   [`TearleadsEnginePlugin.kt`](android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)
-  stores databases and blobs under `<noBackupFilesDir>/tearleads/{sqlite,blobs}/`.
+  stores databases and blobs under `<noBackupFilesDir>/tearleads/{sqlite,blobs}/`
+  when the native `.so` libraries are packaged in `jniLibs/`.
 - **Fail-closed backend pinning & recovery:**
-  [`storageBootRecoveryState.ts`](src/native/storageBootRecoveryState.ts) pins
+  [`storageBootRecoveryState.ts`](src/native/storageBootRecoveryState.ts) and
+  [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts) pin
   `localStorage["tearleads:capacitor:storage-backend"]` to `"native"` on fresh
-  or already-native installs and preserves `"webview"` on existing WebView
-  installs; boot failures surface
+  installs only when `nativeSqlite && nativeBlobs` are available (and preserve
+  `"webview"` on existing WebView installs). Shipped Fastlane store builds do
+  not yet invoke `build:mobile:{ios,android}` or bundle the native libraries, so
+  fresh installs on shipped builds currently detect `nativeSqlite: false` and
+  pin `"webview"`. Boot failures on a pinned `"native"` vault surface
   [`StorageBootRecovery`](src/native/capacitorStorageBoot.tsx) rather than
   silently switching backends (see
   [storage layout](../../docs/storage-layout.md#native-desktop-and-mobile-storage)).

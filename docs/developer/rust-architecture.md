@@ -22,7 +22,7 @@ rules, see [Rust standards](rust-standards.md).
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` composition |
 | Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC module (`0` host imports, ≤ 600 KB gzip) |
 | Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports + 5 synchronous `tearleads_host` imports (≤ 1.35 MB gzip) |
-| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) for Bun CLI, Electrobun, Capacitor iOS, and Capacitor Android |
+| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) for Bun CLI, Electrobun, and optional mobile builds (Capacitor iOS/Android) |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
 | Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants |
@@ -56,15 +56,17 @@ rules, see [Rust standards](rust-standards.md).
      `tearleads_native.dll` in the Bun main process for native SQLite alongside
      atomic disk blobs
      ([`nativeHost.ts`](../../packages/app-electrobun/src/bun/nativeHost.ts)).
-   - **Capacitor iOS**: links `TearleadsNative.xcframework` (staticlib +
-     `tearleads_native.h`, built via `build:mobile:ios`) into
-     `TearleadsEnginePlugin`
-     ([`TearleadsEnginePlugin.swift`](../../packages/app-capacitor/ios/App/App/TearleadsEnginePlugin.swift)).
-   - **Capacitor Android**: links `libtearleads_native.so` plus the C JNI shim
-     [`tearleads_jni.c`](../../packages/core/mobile/android/tearleads_jni.c)
-     (`libtearleads_native_jni.so`, built via `build:mobile:android`) into
-     `TearleadsEnginePlugin`
-     ([`TearleadsEnginePlugin.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)).
+   - **Capacitor iOS & Android (opt-in mobile native build):**
+     `build:mobile:ios` builds `TearleadsNative.xcframework` (staticlib +
+     `tearleads_native.h`) for
+     [`TearleadsEnginePlugin.swift`](../../packages/app-capacitor/ios/App/App/TearleadsEnginePlugin.swift),
+     and `build:mobile:android` builds `libtearleads_native.so` plus the C JNI
+     shim [`tearleads_jni.c`](../../packages/core/mobile/android/tearleads_jni.c)
+     (`libtearleads_native_jni.so`) for
+     [`TearleadsEnginePlugin.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt).
+     Shipped Fastlane mobile releases do not yet link these artifacts, so
+     `TearleadsEngine` falls back to WebView storage until mobile builds bundle
+     them.
 4. **Standalone native Rust host (`tearleads-host` + `tearleads-cli`)**:
    compiles a zero-Bun native binary sharing the same on-disk store and OS
    keychain format as `@tearleads/cli`, plus a Virtual Filesystem (`fs`) seam.

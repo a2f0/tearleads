@@ -6,10 +6,12 @@ synchronous OPFS `FileSystemSyncAccessHandle` dual-pack blob store inside one
 worker per database
 ([`engine-worker/README.md`](../../../packages/client-sdk/src/sqlite/engine-worker/README.md)).
 
-> **Status:** Shipped web, desktop, and mobile shells still default to
-> `createSQLiteRuntime()` (web/fallback) or native Rust storage
-> (Electrobun/Capacitor). `createBrowserRustEngineCoordinator` is currently an
-> opt-in SDK runtime exercised by browser E2E fixtures
+> **Status:** Shipped shells still default to `createSQLiteRuntime()` (web,
+> shipped Capacitor mobile releases, and Linux Docker / Windows Electrobun
+> builds) or native Rust storage (Electrobun builds with `libtearleads_native`,
+> and Capacitor builds that link the mobile native library).
+> `createBrowserRustEngineCoordinator` is currently an opt-in SDK runtime
+> exercised by browser E2E fixtures
 > ([`rustEngineWorkerFixture.ts`](../../../packages/app-web/e2e/fixtures/rustEngineWorkerFixture.ts)).
 
 ![Multi-tab browser pages elect one leader via Web Locks and BroadcastChannel keyed by dbName; only the leader spawns /engine-worker.js, which co-locates tearleads_engine_wasm.wasm with synchronous sqlite3.wasm and TLB2 dual-pack OPFS blob storage alongside an async fetch and WebSocket sync effect runner.](../../diagrams/co-located-engine-worker.svg)
@@ -53,9 +55,12 @@ glue.
 
 ## Multi-tab leader election and failover
 
-[`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts)
+[`coLocatedRustEngineCoordinator.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineCoordinator.ts),
+[`coLocatedRustCrossTab.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustCrossTab.ts),
 and
 [`engineWorkerLeaderMachine.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerLeaderMachine.ts)
+(exposed to browser hosts through
+[`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts))
 coordinate tabs on the same origin:
 
 - Tabs contend for a Web Lock named after `dbName` (matching `opfs-sahpool`

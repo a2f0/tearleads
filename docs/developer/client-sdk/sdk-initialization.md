@@ -29,10 +29,12 @@ exists but is still initializing (`"idle"`) or a failed initialization
 (`"error"`). Publish a destroyed runtime with
 `tearleads.database.clear("terminated")`.
 
-Browser hosts (and desktop/mobile installs running in WebView fallback mode)
-create worker-backed SQLite runtimes with `createSQLiteRuntime()` from
-`@tearleads/client-sdk/sqlite`. Native Electrobun desktop and Capacitor mobile
-builds instead boot native Rust `SQLite3MultipleCiphers` + atomic disk blobs
+Browser hosts (as well as shipped Capacitor builds without a linked mobile
+native library, and Electrobun fallback builds) create worker-backed SQLite
+runtimes with `createSQLiteRuntime()` from `@tearleads/client-sdk/sqlite`.
+Electrobun builds with `libtearleads_native` (and Capacitor builds that link the
+mobile native library) instead boot native Rust `SQLite3MultipleCiphers` +
+atomic disk blobs
 ([storage layout](../../storage-layout.md#native-desktop-and-mobile-storage)).
 [`SQLiteRuntime`](../../../packages/client-sdk/src/sqlite/index.ts) is the host
 lifecycle object with required `id`, `client`, `destroy()`, `deleteData()`, and
