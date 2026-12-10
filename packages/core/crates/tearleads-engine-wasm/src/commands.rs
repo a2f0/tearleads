@@ -4,7 +4,6 @@
 //! browser Dedicated Worker.
 
 use serde_json::{Value, json};
-use tearleads_client::repos::containers::{ContainerRecord, list_all_containers, upsert_container};
 use tearleads_client::schema::{
     LOCAL_SCHEMA_LATEST_VERSION, all_tables, ensure_full_database_schema,
 };
@@ -14,16 +13,31 @@ use crate::commands_backup::{
     cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
     cmd_write_blob,
 };
+use crate::commands_containers::{
+    cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
+    cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
+};
+use crate::commands_doc_lifecycle::{
+    cmd_delete_document, cmd_list_contacts, cmd_list_document_container_links,
+    cmd_list_document_history, cmd_set_document_container_links,
+};
 use crate::commands_documents::{
     cmd_list_documents, cmd_query_calendar, cmd_read_document, cmd_save_document,
     cmd_search_documents,
 };
+use crate::commands_org::{
+    cmd_get_device_enrollment, cmd_get_org_read_model, cmd_list_local_intents,
+    cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
+    cmd_set_org_sync_pause,
+};
 use crate::commands_sync::{
-    cmd_clear_session, cmd_install_blob_key, cmd_sync_http_error, cmd_sync_http_response,
-    cmd_sync_init, cmd_sync_logout, cmd_sync_request_crawl, cmd_sync_set_session, cmd_sync_status,
+    cmd_clear_session, cmd_install_blob_key, cmd_sync_fetch_purge_proof, cmd_sync_http_error,
+    cmd_sync_http_response, cmd_sync_init, cmd_sync_list_document_attachments, cmd_sync_logout,
+    cmd_sync_pull_document_page, cmd_sync_query_container_projections, cmd_sync_request_attachment,
+    cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_session, cmd_sync_status,
     cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
 };
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
 /// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`].
@@ -62,12 +76,29 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "clearSession" => Ok(cmd_clear_session(state)),
         "migrateSchema" => cmd_migrate_schema(host),
         "upsertContainer" => cmd_upsert_container(host, params),
+        "getContainer" => cmd_get_container(host, params),
         "listContainers" => cmd_list_containers(host, params),
+        "listChildContainers" => cmd_list_child_containers(host, params),
+        "deleteContainers" => cmd_delete_containers(host, state, params),
+        "searchContainers" => cmd_search_containers(host, params),
+        "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
         "saveDocument" => cmd_save_document(host, state, params),
         "readDocument" => cmd_read_document(host, params),
+        "deleteDocument" => cmd_delete_document(host, state, params),
+        "setDocumentContainerLinks" => cmd_set_document_container_links(host, params),
+        "listDocumentContainerLinks" => cmd_list_document_container_links(host, params),
+        "listDocumentHistory" => cmd_list_document_history(host, params),
         "listDocuments" => cmd_list_documents(host, params),
         "searchDocuments" => cmd_search_documents(host, params),
         "queryCalendar" => cmd_query_calendar(host, params),
+        "listContacts" => cmd_list_contacts(host, params),
+        "getOrgReadModel" => cmd_get_org_read_model(host, params),
+        "listOrgSyncPauses" => cmd_list_org_sync_pauses(host),
+        "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
+        "listLocalIntents" => cmd_list_local_intents(host, params),
+        "listLocalSyncNotices" => cmd_list_local_sync_notices(host),
+        "listSecurityIncidents" => cmd_list_security_incidents(host, params),
+        "getDeviceEnrollment" => cmd_get_device_enrollment(host, params),
         "writeBlob" => cmd_write_blob(host, state, params),
         "readBlob" => cmd_read_blob(host, state, params),
         "deleteBlob" => cmd_delete_blob(host, state, params),
@@ -77,6 +108,14 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "syncInit" => cmd_sync_init(state, params),
         "syncSetSession" => cmd_sync_set_session(state, params),
         "syncRequestCrawl" => cmd_sync_request_crawl(state, params),
+        "syncRequestDocumentSync" => cmd_sync_request_document(state, params),
+        "syncRequestAttachmentSync" => cmd_sync_request_attachment(state, params),
+        "syncPullDocumentPage" => cmd_sync_pull_document_page(host, state, params),
+        "syncFetchPurgeProof" => cmd_sync_fetch_purge_proof(host, state, params),
+        "syncQueryContainerProjections" => {
+            cmd_sync_query_container_projections(host, state, params)
+        }
+        "syncListDocumentAttachments" => cmd_sync_list_document_attachments(host, state, params),
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
         "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),
@@ -146,6 +185,49 @@ pub(crate) fn opt_str<'a>(
     Ok(Some(s))
 }
 
+pub(crate) fn opt_bool(
+    params: &Value,
+    field: &str,
+    default: bool,
+) -> Result<bool, (&'static str, String)> {
+    match params.get(field) {
+        None | Some(Value::Null) => Ok(default),
+        Some(raw) => raw.as_bool().ok_or_else(|| {
+            (
+                "invalid_params",
+                format!("optional field '{field}' must be a boolean"),
+            )
+        }),
+    }
+}
+
+pub(crate) fn opt_limit(
+    params: &Value,
+    field: &str,
+    default: usize,
+    max: usize,
+) -> Result<usize, (&'static str, String)> {
+    match params.get(field) {
+        None | Some(Value::Null) => Ok(default),
+        Some(raw) => {
+            let n = raw.as_u64().ok_or_else(|| {
+                (
+                    "invalid_params",
+                    format!("optional field '{field}' must be a positive integer"),
+                )
+            })?;
+            let val = usize::try_from(n).unwrap_or(max);
+            if val == 0 {
+                return Err((
+                    "invalid_params",
+                    format!("optional field '{field}' must be at least 1"),
+                ));
+            }
+            Ok(val.min(max))
+        }
+    }
+}
+
 fn cmd_migrate_schema<H: EngineHostCallbacks>(host: &H) -> Result<Value, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
     let now_ms = i64::try_from(host.now_ms()).unwrap_or(i64::MAX);
@@ -155,84 +237,4 @@ fn cmd_migrate_schema<H: EngineHostCallbacks>(host: &H) -> Result<Value, (&'stat
         "schemaVersion": LOCAL_SCHEMA_LATEST_VERSION,
         "tableCount": all_tables().len(),
     }))
-}
-
-fn cmd_upsert_container<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let id = req_str(params, "id")?.to_owned();
-    let organization_id = req_str(params, "organizationId")?.to_owned();
-    let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
-    let root_lane_member = match params.get("rootLaneMember") {
-        None | Some(Value::Null) => parent_id.is_none(),
-        Some(raw) => raw.as_bool().ok_or_else(|| {
-            (
-                "invalid_params",
-                "optional field 'rootLaneMember' must be a boolean".to_owned(),
-            )
-        })?,
-    };
-    let record = ContainerRecord {
-        id: id.clone(),
-        organization_id,
-        parent_id,
-        metadata_document_id: opt_str(params, "metadataDocumentId")?.map(str::to_owned),
-        system_slot: opt_str(params, "systemSlot")?.map(str::to_owned),
-        display_name: opt_str(params, "displayName")?.map(str::to_owned),
-        icon: opt_str(params, "icon")?.map(str::to_owned),
-        effective_access_level: opt_str(params, "effectiveAccessLevel")?
-            .unwrap_or("admin")
-            .to_owned(),
-        root_lane_member,
-        local_created_at: opt_str(params, "localCreatedAt")?
-            .unwrap_or(&now_iso)
-            .to_owned(),
-        local_updated_at: opt_str(params, "localUpdatedAt")?
-            .unwrap_or(&now_iso)
-            .to_owned(),
-        server_created_at: opt_str(params, "serverCreatedAt")?.map(str::to_owned),
-        server_updated_at: opt_str(params, "serverUpdatedAt")?.map(str::to_owned),
-    };
-    let mut storage = HostStoragePort::new(host);
-    upsert_container(&mut storage, &record).map_err(|e| ("repo_error", e.to_string()))?;
-    Ok(json!({ "id": id }))
-}
-
-fn cmd_list_containers<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let org_filter = match params.get("organizationId") {
-        None | Some(Value::Null) => None,
-        Some(raw) => match raw.as_str() {
-            Some(s) if !s.is_empty() => Some(s),
-            _ => {
-                return Err((
-                    "invalid_params",
-                    "listContainers 'organizationId' must be a non-empty string".to_owned(),
-                ));
-            }
-        },
-    };
-    let mut storage = HostStoragePort::new(host);
-    let all = list_all_containers(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
-    let items: Vec<Value> = all
-        .into_iter()
-        .filter(|c| org_filter.is_none_or(|org| c.organization_id == org))
-        .map(|c| {
-            json!({
-                "id": c.id,
-                "organizationId": c.organization_id,
-                "parentId": c.parent_id,
-                "displayName": c.display_name,
-                "systemSlot": c.system_slot,
-                "effectiveAccessLevel": c.effective_access_level,
-                "rootLaneMember": c.root_lane_member,
-                "localUpdatedAt": c.local_updated_at,
-            })
-        })
-        .collect();
-    Ok(json!({ "containers": items }))
 }

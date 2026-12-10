@@ -5,9 +5,7 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
 };
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::documents::{
-    find_document_by_server_id, list_document_container_links,
-};
+use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::watermarks::get_document_lane_revalidation;
 use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
@@ -229,7 +227,7 @@ impl SyncEngine {
                 local_id,
                 document_id,
             } => {
-                if self.is_document_org_blocked(deps.storage, document_id)? {
+                if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
                     return Ok(false);
                 }
                 let app_kind = self.config().app_kind.clone();
@@ -251,7 +249,7 @@ impl SyncEngine {
                 local_id,
                 document_id,
             } => {
-                if self.is_document_org_blocked(deps.storage, document_id)? {
+                if self.is_document_keys_org_blocked(deps.storage, local_id, document_id)? {
                     return Ok(false);
                 }
                 let mut client = self.http_client(deps.http, deps.clock)?;
@@ -452,6 +450,12 @@ impl SyncEngine {
         Ok(())
     }
 
+    pub(super) fn pause_gate_fast_path(&self) -> Option<bool> {
+        (!matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read))
+            .then_some(true)
+            .or_else(|| (!self.has_any_paused_organization()).then_some(false))
+    }
+
     /// Returns `true` when sync for `container_id` is blocked by org sync pauses.
     /// # Errors
     /// Returns [`SyncError`] on SQLite read failure.
@@ -460,40 +464,12 @@ impl SyncEngine {
         storage: &mut S,
         container_id: &str,
     ) -> Result<bool, SyncError> {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(true);
-        }
-        if !self.has_any_paused_organization() {
-            return Ok(false);
+        if let Some(blocked) = self.pause_gate_fast_path() {
+            return Ok(blocked);
         }
         match get_container(storage, container_id)? {
             Some(c) => Ok(self.is_organization_sync_blocked(&c.organization_id)),
-            // Fail closed when at least one org is paused and container's org is unknown.
-            None => Ok(true),
+            None => Ok(true), // Fail closed when org unknown.
         }
-    }
-
-    fn is_document_org_blocked<S: StoragePort + ?Sized>(
-        &self,
-        storage: &mut S,
-        document_id: &str,
-    ) -> Result<bool, SyncError> {
-        if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
-            return Ok(true);
-        }
-        if !self.has_any_paused_organization() {
-            return Ok(false);
-        }
-        let links = list_document_container_links(storage, document_id)?;
-        if links.is_empty() {
-            // Fail closed when at least one org is paused and document's org is unresolved.
-            return Ok(true);
-        }
-        for cid in links {
-            if self.is_container_org_blocked(storage, &cid)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 }

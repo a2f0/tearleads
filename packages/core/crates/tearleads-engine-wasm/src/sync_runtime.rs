@@ -5,10 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, WebSocketFrame, WebSocketState};
-use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::auth::logout_session;
@@ -23,10 +22,10 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
 use crate::sync_effects::{
-    EffectWebSocketPort, PendingHttpOp, StepHttpPort, encode_host_effects,
-    load_org_pauses_from_storage,
+    EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
 };
 use crate::sync_state::{DriverEvent, WasmSyncDriverState};
+use crate::sync_workflow_codec::encode_logout_cancelled_workflow;
 
 const fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     match (a, b) {
@@ -74,6 +73,14 @@ impl WasmSyncRuntime {
 
     pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
         self.engine.request_document_lane_crawl(container_id);
+    }
+
+    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
+        self.engine.request_document_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
+        self.engine.request_attachment_sync(local_id, document_id);
     }
 
     pub(crate) fn step<H: EngineHostCallbacks>(&mut self, host: &H) -> Value {
@@ -218,6 +225,10 @@ impl WasmSyncRuntime {
         if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
             return self.status_json(&[]);
         }
+        let cancelled_workflow = self
+            .driver
+            .take_any_http()
+            .and_then(encode_logout_cancelled_workflow);
         let mut effects = Vec::new();
         self.driver
             .transition(DriverEvent::ResetForLogout, &mut effects);
@@ -248,7 +259,7 @@ impl WasmSyncRuntime {
             }
         }
         self.engine.enter_logged_out();
-        self.status_json(&effects)
+        self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
     }
 
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(
@@ -261,22 +272,37 @@ impl WasmSyncRuntime {
             return self.status_json(&[]);
         };
         let mut effects = Vec::new();
-        match op {
+        let workflow_result = match op {
             PendingHttpOp::MintWsTicket { .. } => {
                 self.finish_mint_ws_ticket(host, response, &mut effects);
+                None
             }
             PendingHttpOp::ParentLanePage(page) => {
                 self.finish_parent_lane_page(host, *page, response, &mut effects);
+                None
             }
             PendingHttpOp::DocumentLanePage(page) => {
                 self.finish_document_lane_page(host, *page, response, &mut effects);
+                None
             }
-            PendingHttpOp::Logout { .. } => {}
-        }
+            PendingHttpOp::DocumentPullPage(op) => {
+                Some(self.finish_document_pull_page(host, &op, response))
+            }
+            PendingHttpOp::PurgeProofFetch(op) => {
+                Some(self.finish_purge_proof_fetch(host, &op, response))
+            }
+            PendingHttpOp::ContainerProjectionsQuery(op) => {
+                Some(self.finish_container_projections_query(host, &op, response))
+            }
+            PendingHttpOp::DocumentAttachmentsList(op) => {
+                Some(self.finish_document_attachments_list(host, &op, response))
+            }
+            PendingHttpOp::Logout { .. } => None,
+        };
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
             self.pump_effects(host, &mut effects);
         }
-        self.status_json(&effects)
+        self.status_json_with_workflow(&effects, workflow_result.as_ref())
     }
 
     fn compute_next_wakeup_ms(&self, now_ms: u64) -> Option<u64> {
@@ -447,45 +473,5 @@ impl WasmSyncRuntime {
                     .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
             }
         }
-    }
-
-    pub(crate) fn status_json(&self, effects: &[HostEffect]) -> Value {
-        let lifecycle = match self.engine.lifecycle() {
-            SyncEngineLifecycle::Active => "active",
-            SyncEngineLifecycle::LoggedOut => "logged_out",
-        };
-        let realtime_state = match self.engine.realtime().connection_state() {
-            RealtimeConnectionState::Disconnected { .. } => "disconnected",
-            RealtimeConnectionState::Connecting { .. } => "connecting",
-            RealtimeConnectionState::AwaitingTree { .. } => "awaiting_tree",
-            RealtimeConnectionState::DeclaringInitial { .. } => "declaring_initial",
-            RealtimeConnectionState::Acknowledged { .. } => "acknowledged",
-            RealtimeConnectionState::Closed => "closed",
-        };
-        let pending_docs: Vec<Value> = self
-            .pending_document_syncs
-            .iter()
-            .map(
-                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
-            )
-            .collect();
-        let pending_atts: Vec<Value> = self
-            .pending_attachment_syncs
-            .iter()
-            .map(
-                |(local_id, document_id)| json!({ "localId": local_id, "documentId": document_id }),
-            )
-            .collect();
-        json!({
-            "lifecycle": lifecycle,
-            "authenticated": self.engine.session().is_some(),
-            "realtimeState": realtime_state,
-            "treeReady": self.engine.is_tree_ready(),
-            "pendingHttpRequestId": self.driver.pending_http_request_id(),
-            "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
-            "pendingDocumentSyncs": pending_docs,
-            "pendingAttachmentSyncs": pending_atts,
-            "effects": encode_host_effects(effects),
-        })
     }
 }

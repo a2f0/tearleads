@@ -2,7 +2,9 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
+};
 
 /// Maximum `local_sync_notices` rows retained locally.
 pub const MAX_LOCAL_SYNC_NOTICES: usize = 200;
@@ -268,6 +270,30 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Lists all rows in `local_intents` in FIFO `created_at ASC, id ASC` order.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_all_local_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    limit: usize,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+    let res = exec_sql(
+        storage,
+        &format!(
+            r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
+               ORDER BY created_at ASC, id ASC
+               LIMIT ?1"#
+        ),
+        vec![SqlValue::Integer(lim)],
+    )?;
+    res.rows.iter().map(decode_local_intent).collect()
+}
+
 /// Lists intents for `(lane, sync_status)` in FIFO `created_at` order.
 ///
 /// # Errors
@@ -277,16 +303,29 @@ pub fn list_local_intents_by_lane_status<S: StoragePort + ?Sized>(
     lane: LocalIntentLane,
     sync_status: LocalIntentSyncStatus,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
+    list_local_intents_by_lane_status_bounded(storage, lane, sync_status, usize::MAX)
+}
+
+/// Lists up to `limit` intents for `(lane, sync_status)` in FIFO `created_at` order.
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_local_intents_by_lane_status_bounded<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lane: LocalIntentLane,
+    sync_status: LocalIntentSyncStatus,
+    limit: usize,
+) -> Result<Vec<LocalIntentRecord>, RepoError> {
     let res = exec_sql(
         storage,
         &format!(
             r#"SELECT {SELECT_INTENT_COLS} FROM "local_intents"
                WHERE lane = ?1 AND sync_status = ?2
-               ORDER BY created_at ASC, id ASC"#
+               ORDER BY created_at ASC, id ASC LIMIT ?3"#
         ),
         vec![
             SqlValue::Text(lane.as_str().to_owned()),
             SqlValue::Text(sync_status.as_str().to_owned()),
+            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
         ],
     )?;
     res.rows.iter().map(decode_local_intent).collect()
@@ -312,6 +351,43 @@ pub fn settle_local_intent_cas<S: StoragePort + ?Sized>(
         ],
     )?;
     Ok(res.rows_affected > 0)
+}
+
+/// Counts replayable (`sync_status = 'pending'`) `local_intents` rows
+/// referencing `local_id` (or optional `server_doc_id`).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn count_document_local_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    server_doc_id: Option<&str>,
+) -> Result<u64, RepoError> {
+    let res = if let Some(sid) = server_doc_id.filter(|sid| *sid != local_id) {
+        exec_sql(
+            storage,
+            r#"SELECT COUNT(*) AS cnt FROM "local_intents"
+               WHERE sync_status = 'pending'
+                 AND (local_id = ?1 OR subject_id = ?1 OR subject_id = ?2)"#,
+            vec![
+                SqlValue::Text(local_id.to_owned()),
+                SqlValue::Text(sid.to_owned()),
+            ],
+        )?
+    } else {
+        exec_sql(
+            storage,
+            r#"SELECT COUNT(*) AS cnt FROM "local_intents"
+               WHERE sync_status = 'pending'
+                 AND (local_id = ?1 OR subject_id = ?1)"#,
+            vec![SqlValue::Text(local_id.to_owned())],
+        )?
+    };
+    let count = res
+        .rows
+        .first()
+        .map_or(Ok(0_i64), |row| req_i64(row, "local_intents", "cnt"))?;
+    Ok(u64::try_from(count).unwrap_or(0))
 }
 
 /// Device-local sync notice row in `local_sync_notices`.

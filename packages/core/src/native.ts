@@ -17,6 +17,14 @@ export {
   uninstallNativeCoreTransport,
 } from "./nativeCore";
 export {
+  NativeEngineError,
+  type NativeEngineHost,
+  type NativeEngineOpenOptions,
+  type NativePersistentEngineOptions,
+  openNativeMemoryEngine,
+  openNativePersistentEngine,
+} from "./nativeEngine";
+export {
   createNativeKeychainBackend,
   type NativeKeychainBackend,
   NativeKeychainError,

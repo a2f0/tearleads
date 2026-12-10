@@ -137,6 +137,51 @@ impl SyncLaneScheduler {
         }
     }
 
+    /// Removes any queued non-running document or attachment sync lanes matching
+    /// `local_id` or `server_doc_id` so a locally deleted document is not admitted
+    /// on a subsequent step.
+    pub fn cancel_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
+        self.lanes.retain(|_, lane| {
+            if lane.is_running() {
+                return true;
+            }
+            match &lane.kind {
+                SyncLaneKind::DocumentSync {
+                    local_id: lid,
+                    document_id: did,
+                }
+                | SyncLaneKind::AttachmentSync {
+                    local_id: lid,
+                    document_id: did,
+                } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
+                SyncLaneKind::ContainerParent { .. } | SyncLaneKind::ContainerDocuments { .. } => {
+                    true
+                }
+            }
+        });
+    }
+
+    /// Removes any queued non-running `ContainerParent` or `ContainerDocuments`
+    /// lanes targeting a container ID in `deleted_ids`.
+    pub fn cancel_container_lanes(&mut self, deleted_ids: &std::collections::BTreeSet<String>) {
+        self.lanes.retain(|_, lane| {
+            if lane.is_running() {
+                return true;
+            }
+            match &lane.kind {
+                SyncLaneKind::ContainerParent {
+                    parent_id: Some(id),
+                }
+                | SyncLaneKind::ContainerDocuments { container_id: id } => {
+                    !deleted_ids.contains(id)
+                }
+                SyncLaneKind::ContainerParent { parent_id: None }
+                | SyncLaneKind::DocumentSync { .. }
+                | SyncLaneKind::AttachmentSync { .. } => true,
+            }
+        });
+    }
+
     /// Marks the scheduler disposed (refuses new admissions).
     pub fn dispose(&mut self) {
         self.disposed = true;

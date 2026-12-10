@@ -80,6 +80,109 @@ export interface EngineWasmPendingDocumentSync {
   readonly documentId: string;
 }
 
+export interface EngineWasmPullDocumentPageInput {
+  readonly documentId: string;
+  readonly contentKeyEpoch: number;
+  readonly expectedLinkSetManifestHash: string;
+  readonly expectedTargetHash: string;
+  readonly localVersionVector?: string;
+  readonly maxPageUpdates?: number;
+  readonly minLsn?: string;
+  readonly processedThroughUpdateId?: string;
+  readonly pullCursor?: string;
+}
+
+export interface EngineWasmPullPageSummary {
+  readonly hasMore: boolean;
+  readonly nextCursor: string | null;
+  readonly throughUpdateCount: number;
+  readonly throughUpdateId: string | null;
+}
+
+export interface EngineWasmDocumentPullResponse {
+  readonly documentId: string;
+  readonly acceptedOutgoingUpdateIds: ReadonlyArray<string>;
+  readonly commitLsn: string | null;
+  readonly commitLsnTracked: boolean;
+  readonly contentKeyBundles: ReadonlyArray<unknown>;
+  readonly pullPage: EngineWasmPullPageSummary;
+  readonly updates: ReadonlyArray<Readonly<Record<string, unknown>>>;
+}
+
+export interface EngineWasmProjectionFailure {
+  readonly status: number;
+  readonly code: string;
+  readonly error: string;
+}
+
+export type EngineWasmContainerProjectionItem =
+  | {
+      readonly kind: "projection";
+      readonly containerId: string;
+      readonly projection: Readonly<Record<string, unknown>>;
+      readonly metadataDocument: Readonly<Record<string, unknown>> | null;
+      readonly metadataDocumentFailure: EngineWasmProjectionFailure | null;
+    }
+  | {
+      readonly kind: "failure";
+      readonly containerId: string;
+      readonly failure: EngineWasmProjectionFailure;
+    };
+
+export type EngineWasmSyncWorkflowResult =
+  | {
+      readonly kind: "documentPullPage";
+      readonly requestId: number;
+      readonly ok: true;
+      readonly response: EngineWasmDocumentPullResponse;
+    }
+  | {
+      readonly kind: "documentPullPage";
+      readonly requestId: number;
+      readonly ok: false;
+      readonly error: string;
+    }
+  | {
+      readonly kind: "purgeProofFetch";
+      readonly requestId: number;
+      readonly ok: true;
+      readonly documentId: string;
+      readonly proof: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly kind: "purgeProofFetch";
+      readonly requestId: number;
+      readonly ok: false;
+      readonly documentId: string;
+      readonly error: string;
+    }
+  | {
+      readonly kind: "containerProjectionsQuery";
+      readonly requestId: number;
+      readonly ok: true;
+      readonly results: ReadonlyArray<EngineWasmContainerProjectionItem>;
+    }
+  | {
+      readonly kind: "containerProjectionsQuery";
+      readonly requestId: number;
+      readonly ok: false;
+      readonly error: string;
+    }
+  | {
+      readonly kind: "documentAttachmentsList";
+      readonly requestId: number;
+      readonly ok: true;
+      readonly documentId: string;
+      readonly attachments: ReadonlyArray<Readonly<Record<string, unknown>>>;
+    }
+  | {
+      readonly kind: "documentAttachmentsList";
+      readonly requestId: number;
+      readonly ok: false;
+      readonly documentId: string;
+      readonly error: string;
+    };
+
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
   readonly authenticated: boolean;
@@ -89,5 +192,67 @@ export interface EngineWasmSyncStatus {
   readonly primaryAttention: string | null;
   readonly pendingDocumentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
   readonly pendingAttachmentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
+  readonly lastWorkflowResult: EngineWasmSyncWorkflowResult | null;
   readonly effects: ReadonlyArray<EngineWasmHostEffect>;
+}
+
+export interface EngineWasmSyncMethods {
+  syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
+  syncSetSession(session: EngineWasmSyncSessionInput): EngineWasmSyncStatus;
+  syncRequestCrawl(options?: {
+    readonly parentId?: string;
+    readonly containerId?: string;
+  }): EngineWasmSyncStatus;
+  syncRequestDocumentSync(
+    localId: string,
+    documentId: string,
+  ): EngineWasmSyncStatus;
+  syncRequestAttachmentSync(
+    localId: string,
+    documentId: string,
+  ): EngineWasmSyncStatus;
+  /**
+   * Starts a step-driven document pull page. Shares the runtime's single
+   * in-flight HTTP slot (`pendingHttpRequestId`) with background lanes and
+   * rejects with `[sync_http_busy]` if occupied; callers retry once idle.
+   */
+  syncPullDocumentPage(
+    frontier: EngineWasmPullDocumentPageInput,
+  ): EngineWasmSyncStatus;
+  /**
+   * Fetches a document purge proof over the shared single in-flight HTTP slot;
+   * rejects with `[sync_http_busy]` while another request is in flight.
+   */
+  syncFetchPurgeProof(
+    documentId: string,
+    checkpointManifestHash?: string,
+  ): EngineWasmSyncStatus;
+  /**
+   * Queries container writer projections over the shared single in-flight HTTP
+   * slot; rejects with `[sync_http_busy]` while another request is in flight.
+   */
+  syncQueryContainerProjections(
+    containerIds: ReadonlyArray<string>,
+    includeMetadataDocument?: boolean,
+  ): EngineWasmSyncStatus;
+  /**
+   * Lists server attachments for a document over the shared single in-flight
+   * HTTP slot; rejects with `[sync_http_busy]` while another request is in flight.
+   */
+  syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
+  syncStep(): EngineWasmSyncStatus;
+  syncDeliverHttpResponse(
+    requestId: number,
+    response: EngineWasmSyncHttpResponse,
+  ): EngineWasmSyncStatus;
+  syncDeliverHttpError(
+    requestId: number,
+    message: string,
+  ): EngineWasmSyncStatus;
+  syncOnWsOpen(): EngineWasmSyncStatus;
+  syncOnWsFrame(text: string): EngineWasmSyncStatus;
+  syncOnWsClose(code?: number): EngineWasmSyncStatus;
+  syncOnTimer(timerId: number): EngineWasmSyncStatus;
+  syncLogout(): EngineWasmSyncStatus;
+  syncStatus(): EngineWasmSyncStatus;
 }
