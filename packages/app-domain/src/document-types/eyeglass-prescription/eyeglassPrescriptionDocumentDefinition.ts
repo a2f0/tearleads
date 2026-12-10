@@ -71,5 +71,6 @@ export const eyeglassPrescriptionDocumentProjectorDefinition: AppDocumentProject
         return detail ? `Eyeglass Prescription ${detail}` : untitledTitle;
       },
     ),
+    searchAliases: ["eyeglasses", "prescriptions"],
     untitledTitle,
   };

@@ -7,6 +7,7 @@ import type {
 } from "./documentCalendarProjection";
 import type { DocumentRowSummary } from "./documentRowList";
 import type {
+  DocumentSearchContentProjection,
   DocumentSearchProjection,
   DocumentSearchProjectionInput,
 } from "./documentSearchProjection";
@@ -95,6 +96,8 @@ export interface DocumentClientProjectionDefinition {
 export interface DocumentProjectorDefinition {
   kind: StoredDocumentKind;
   label?: string | undefined;
+  /** Additional searchable type terms/aliases indexed alongside `label`. */
+  searchAliases?: ReadonlyArray<string> | undefined;
   schemaVersion?: number | undefined;
   untitledTitle?: string | undefined;
   clientProjection?: DocumentClientProjectionDefinition | undefined;
@@ -104,7 +107,9 @@ export interface DocumentProjectorDefinition {
       ) => DocumentCalendarProjection | null)
     | undefined;
   extractSearchText?:
-    | ((input: DocumentSearchProjectionInput) => DocumentSearchProjection)
+    | ((
+        input: DocumentSearchProjectionInput,
+      ) => DocumentSearchContentProjection)
     | undefined;
   initialize?: ((doc: StructuredDocumentShape) => void) | undefined;
   project?: ((input: DocumentProjectorInput) => DocumentProjection) | undefined;

@@ -76,5 +76,6 @@ export const birthCertificateDocumentProjectorDefinition: AppDocumentProjectorDe
       readBirthCertificateFieldsFromRecord,
       deriveBirthCertificateTitle,
     ),
+    searchAliases: ["certificates"],
     untitledTitle: "Untitled birth certificate",
   };

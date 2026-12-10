@@ -163,7 +163,8 @@ pub fn join_search_parts<S: AsRef<str>>(parts: &[S], max_chars: usize) -> String
     normalize_document_search_text(&joined, max_chars)
 }
 
-/// Applies the four canonical search projection caps.
+/// Applies the four canonical content search projection caps (callers stamp
+/// `type_text` from [`super::get_document_search_type_text`]).
 #[must_use]
 pub fn cap_search_projection(
     title: &str,
@@ -182,6 +183,7 @@ pub fn cap_search_projection(
             attachment_text,
             DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
         ),
+        type_text: String::new(),
     }
 }
 

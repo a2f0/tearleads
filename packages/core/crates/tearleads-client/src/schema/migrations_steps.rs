@@ -1,10 +1,10 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
-//! through v25).
+//! through v26).
 //!
 //! Note: steps routed through `add_column_if_missing` and
 //! `drop_column_if_present` inspect `pragma_table_info` before issuing
 //! `ALTER TABLE`, making them defensively idempotent on partially migrated
-//! schemas while preserving exact behavior on v1–v24 databases.
+//! schemas while preserving exact behavior on v1–v25 databases.
 
 use crate::ports::{SqlQuery, StoragePort};
 
@@ -19,7 +19,7 @@ const CALENDAR_ITEMS_COLUMNS: &str = "local_id, item_key, category, title, all_d
     end_date, end_time, time_zone, location, notes, repeat, repeat_interval, \
     repeat_until, exdates, row_id";
 
-/// Runs one canonical migration step by version number (`2..=25`).
+/// Runs one canonical migration step by version number (`2..=26`).
 pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
     storage: &mut S,
     version: u32,
@@ -79,6 +79,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
             "restored_from_backup",
             "INTEGER NOT NULL DEFAULT 0",
         ),
+        26 => step_26_add_search_type_text(storage),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }
@@ -420,5 +421,30 @@ fn step_24_add_local_sync_notices<S: StoragePort + ?Sized>(
     exec_plain(
         storage,
         r#"CREATE INDEX IF NOT EXISTS "local_sync_notices_created_at_idx" ON "local_sync_notices" ("created_at")"#,
+    )
+}
+
+fn step_26_add_search_type_text<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    exec_plain(
+        storage,
+        r#"DROP TABLE IF EXISTS "document_search_fts_word""#,
+    )?;
+    exec_plain(
+        storage,
+        r#"DROP TABLE IF EXISTS "container_search_fts_word""#,
+    )?;
+    add_column_if_missing(
+        storage,
+        "document_search_content",
+        "type_text",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    add_column_if_missing(
+        storage,
+        "container_search_content",
+        "type_text",
+        "TEXT NOT NULL DEFAULT ''",
     )
 }

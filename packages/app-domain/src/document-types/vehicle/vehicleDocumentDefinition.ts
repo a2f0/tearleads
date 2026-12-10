@@ -186,5 +186,6 @@ export const vehicleDocumentProjectorDefinition = {
   label: "vehicle",
   photos: VEHICLE_PHOTOS,
   project: projectVehicle,
+  searchAliases: ["vehicles"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

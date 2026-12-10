@@ -2,7 +2,7 @@ import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   type DocumentFieldValidationIssue,
-  type DocumentSearchProjection,
+  type DocumentSearchContentProjection,
   type DocumentSearchProjectionInput,
   joinDocumentSearchParts,
   readStringDocumentField,
@@ -73,7 +73,7 @@ export function readContactFieldsFromRecord(
 
 function extractContactSearchText(
   input: DocumentSearchProjectionInput,
-): DocumentSearchProjection {
+): DocumentSearchContentProjection {
   const { fields } = readContactFieldsFromRecord(input.structuredFields);
   // Exclude internal cryptographic and identity metadata (`encapsulationPublicKey`,
   // `userId`, `isSelf`) so snippets stay human-readable and avoid noisy key text.
@@ -123,5 +123,6 @@ export const contactDocumentProjectorDefinition: AppDocumentProjectorDefinition 
       deriveContactTitle,
       CONTACT_PHOTOS,
     ),
+    searchAliases: ["contacts"],
     untitledTitle: "Untitled contact",
   };

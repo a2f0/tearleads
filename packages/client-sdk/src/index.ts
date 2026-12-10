@@ -353,6 +353,7 @@ export type {
   DocumentRow,
   DocumentRowSummary,
   DocumentSearchAttachmentSummary,
+  DocumentSearchContentProjection,
   DocumentSearchProjection,
   DocumentSearchProjectionInput,
   DocumentSummary,

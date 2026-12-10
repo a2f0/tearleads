@@ -30,14 +30,15 @@ fn temp_dir(prefix: &str) -> PathBuf {
     dir
 }
 
-fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
+fn exercise_document_search(conn: &mut NativeSqliteConnection) {
     let doc1 = DocumentSearchEntry {
         local_id: "doc-1".to_owned(),
         title: "Résumé Roadmap".to_owned(),
         structured_text: "cryptography post-quantum".to_owned(),
         attachment_text: "architecture.pdf".to_owned(),
         body_text: "Co-located worker design".to_owned(),
-        index_version: 1,
+        type_text: "note notes".to_owned(),
+        index_version: 2,
         snapshot_end_version: "vv-1".to_owned(),
     };
     let doc2 = DocumentSearchEntry {
@@ -46,7 +47,8 @@ fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
         structured_text: String::new(),
         attachment_text: String::new(),
         body_text: "Espresso beans".to_owned(),
-        index_version: 1,
+        type_text: "to-do list todo list todos lists".to_owned(),
+        index_version: 2,
         snapshot_end_version: "vv-1".to_owned(),
     };
     let r1 = upsert_document_search_entry(conn, &doc1).unwrap();
@@ -60,6 +62,16 @@ fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
         search_documents_hybrid(conn, "graph", 10).unwrap(),
         vec!["doc-1"]
     );
+    assert_eq!(
+        search_documents_hybrid(conn, "todo", 10).unwrap(),
+        vec!["doc-2"]
+    );
+    assert_eq!(
+        search_documents_hybrid(conn, "todo espresso", 10).unwrap(),
+        vec!["doc-2"]
+    );
+    // Trigram substring inside `type_text` ("odo" in "todo") must not match.
+    assert_eq!(search_documents_hybrid(conn, "odo", 10).unwrap().len(), 0);
 
     let r1_updated = upsert_document_search_entry(
         conn,
@@ -86,7 +98,8 @@ fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
         structured_text: String::new(),
         attachment_text: String::new(),
         body_text: "Secondary blueprint draft".to_owned(),
-        index_version: 1,
+        type_text: "note notes".to_owned(),
+        index_version: 2,
         snapshot_end_version: "vv-1".to_owned(),
     };
     let _ = upsert_document_search_entry(conn, &doc3).unwrap();
@@ -107,7 +120,9 @@ fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
         search_documents_hybrid(conn, "espresso", 10).unwrap().len(),
         0
     );
+}
 
+fn exercise_container_search(conn: &mut NativeSqliteConnection) {
     upsert_container_search_entry(conn, "ctr-1", "Taxes 2026", "Taxes 2026").unwrap();
     upsert_container_search_entry(conn, "ctr-2", "Temporary", "Temporary").unwrap();
     assert_eq!(
@@ -123,6 +138,16 @@ fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
         search_containers_hybrid(conn, "ceipt", 10).unwrap(),
         vec!["ctr-1"]
     );
+    assert_eq!(
+        search_containers_hybrid(conn, "folder", 10).unwrap(),
+        vec!["ctr-1", "ctr-2"]
+    );
+    assert_eq!(
+        search_containers_hybrid(conn, "folder receipts", 10).unwrap(),
+        vec!["ctr-1"]
+    );
+    // Trigram substring inside `type_text` ("old" in "folder") must not match.
+    assert_eq!(search_containers_hybrid(conn, "old", 10).unwrap().len(), 0);
     assert!(delete_container_search_entry(conn, "ctr-2").unwrap());
     assert_eq!(search_containers_hybrid(conn, "temp", 10).unwrap().len(), 0);
 }
@@ -291,7 +316,8 @@ fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacu
     {
         let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
         ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-        exercise_document_and_container_search(&mut conn);
+        exercise_document_search(&mut conn);
+        exercise_container_search(&mut conn);
         exercise_calendar_and_vacuum_integrity(&mut conn);
     }
 

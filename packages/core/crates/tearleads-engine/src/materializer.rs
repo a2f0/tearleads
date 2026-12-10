@@ -27,7 +27,7 @@ use crate::projectors::{
 };
 
 /// Current document search index schema version (`DOCUMENT_SEARCH_INDEX_VERSION`).
-pub const DOCUMENT_SEARCH_INDEX_VERSION: i64 = 1;
+pub const DOCUMENT_SEARCH_INDEX_VERSION: i64 = 2;
 /// Current document calendar index schema version (`DOCUMENT_CALENDAR_INDEX_VERSION`).
 pub const DOCUMENT_CALENDAR_INDEX_VERSION: i64 = 1;
 
@@ -176,6 +176,7 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
                     structured_text: proj.structured_text.clone(),
                     attachment_text: proj.attachment_text.clone(),
                     body_text: proj.body_text.clone(),
+                    type_text: proj.type_text.clone(),
                     index_version: DOCUMENT_SEARCH_INDEX_VERSION,
                     snapshot_end_version: snapshot_end_version.clone(),
                 },

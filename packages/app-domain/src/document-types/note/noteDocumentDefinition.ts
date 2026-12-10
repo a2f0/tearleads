@@ -32,5 +32,6 @@ export const noteDocumentProjectorDefinition: AppDocumentProjectorDefinition = {
     structuredFields: {},
     title: deriveNoteTitle(text),
   }),
+  searchAliases: ["notes"],
   untitledTitle: "Untitled note",
 };

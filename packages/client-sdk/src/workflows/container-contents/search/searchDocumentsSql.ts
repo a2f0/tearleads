@@ -31,25 +31,28 @@ export {
  * the rowid alias their matches carry, and the `bm25` column weights.
  */
 export interface HybridFtsIndex {
-  readonly bm25Weights: string;
   readonly ctePrefix?: string | undefined;
   readonly rowidColumn: string;
+  readonly trigramBm25Weights: string;
   readonly trigramTable: string;
+  readonly wordBm25Weights: string;
   readonly wordTable: string;
 }
 
 const DOCUMENT_SEARCH_FTS_INDEX: HybridFtsIndex = {
-  bm25Weights: "10.0, 4.0, 3.0, 2.0",
   rowidColumn: "search_rowid",
+  trigramBm25Weights: "10.0, 4.0, 3.0, 2.0",
   trigramTable: DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
+  wordBm25Weights: "10.0, 4.0, 3.0, 2.0, 1.0",
   wordTable: DOCUMENT_SEARCH_FTS_WORD_TABLE,
 };
 
 const CONTAINER_SEARCH_FTS_INDEX: HybridFtsIndex = {
-  bm25Weights: "10.0",
   ctePrefix: "container_",
   rowidColumn: "search_rowid",
+  trigramBm25Weights: "10.0",
   trigramTable: CONTAINER_SEARCH_FTS_TRIGRAM_TABLE,
+  wordBm25Weights: "10.0, 1.0",
   wordTable: CONTAINER_SEARCH_FTS_WORD_TABLE,
 };
 
@@ -71,25 +74,30 @@ export function buildHybridMatchesCte(
   const bind: (string | number)[] = [];
   const tiers = [
     {
+      bm25Weights: index.wordBm25Weights,
       cte: `${prefix}word_matches`,
       expr: parsed.wordMatchExpr,
       table: index.wordTable,
     },
     {
+      bm25Weights: index.trigramBm25Weights,
       cte: `${prefix}trigram_matches`,
       expr: parsed.trigramMatchExpr,
       table: index.trigramTable,
     },
   ];
 
-  for (const [matchTier, { cte, expr, table }] of tiers.entries()) {
+  for (const [
+    matchTier,
+    { bm25Weights, cte, expr, table },
+  ] of tiers.entries()) {
     if (expr === null) continue;
     cteParts.push(`
       ${cte} AS MATERIALIZED (
         SELECT
           rowid AS ${rowidColumn},
           ${matchTier} AS match_tier,
-          bm25("${table}", ${index.bm25Weights}) AS rank_score
+          bm25("${table}", ${bm25Weights}) AS rank_score
         FROM "${table}"
         WHERE "${table}" MATCH ?
       )

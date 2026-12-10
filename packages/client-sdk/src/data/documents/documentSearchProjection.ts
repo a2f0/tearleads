@@ -1,11 +1,12 @@
 import { getRustPersistenceClient } from "../shared/rustClient";
 import type { DocumentRowSummary } from "./documentRowList";
 
-export const DOCUMENT_SEARCH_INDEX_VERSION = 1;
+export const DOCUMENT_SEARCH_INDEX_VERSION = 2;
 export const DOCUMENT_SEARCH_MAX_BODY_CHARS = 65_536;
 export const DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS = 32_768;
 export const DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS = 8_192;
 export const DOCUMENT_SEARCH_MAX_TITLE_CHARS = 1_024;
+export const DOCUMENT_SEARCH_MAX_TYPE_CHARS = 256;
 
 export interface DocumentSearchAttachmentSummary {
   readonly mimeType: string | null;
@@ -21,11 +22,16 @@ export interface DocumentSearchProjectionInput {
   readonly title: string;
 }
 
-export interface DocumentSearchProjection {
+export interface DocumentSearchContentProjection {
   readonly attachmentText: string;
   readonly bodyText: string;
   readonly structuredText: string;
   readonly title: string;
+}
+
+export interface DocumentSearchProjection
+  extends DocumentSearchContentProjection {
+  readonly typeText: string;
 }
 
 const MAX_INT32 = 0x7fff_ffff;
@@ -88,12 +94,16 @@ export function capDocumentSearchProjection(
       projection.title,
       DOCUMENT_SEARCH_MAX_TITLE_CHARS,
     ),
+    typeText: normalizeDocumentSearchText(
+      projection.typeText,
+      DOCUMENT_SEARCH_MAX_TYPE_CHARS,
+    ),
   };
 }
 
 export function extractDefaultDocumentSearchProjection(
   input: DocumentSearchProjectionInput,
-): DocumentSearchProjection {
+): DocumentSearchContentProjection {
   const structuredFields: Array<{ key: string; value: string }> = [];
   for (const [key, value] of Object.entries(input.structuredFields)) {
     if (typeof value === "string") {

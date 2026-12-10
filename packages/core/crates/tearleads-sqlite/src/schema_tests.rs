@@ -147,7 +147,7 @@ fn full_canonical_schema_boots_on_persistent_chacha20_sqlite_with_fts5_and_vacuu
         );
     }
 
-    // Reopen encrypted database from disk: ledger must already be Current(25).
+    // Reopen encrypted database from disk: ledger must already be Current(26).
     {
         let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
         let state = migrate_local_schema(&mut reopened, now_ms + 1000).unwrap();
@@ -224,7 +224,7 @@ fn step_15_refusal_and_obsolete_columns_roll_back_cleanly() {
 
 #[test]
 fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
-    // 3. Behind -> incremental upgrade from v14 -> v25.
+    // 3. Behind -> incremental upgrade from v14 -> v26.
     {
         let mut conn = NativeSqliteConnection::open_memory().unwrap();
         let prefix = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..13];
@@ -237,7 +237,7 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         ));
         assert_eq!(
             migrate_local_schema(&mut conn, 3000).unwrap(),
-            LocalSchemaState::Current { version: 25 }
+            LocalSchemaState::Current { version: 26 }
         );
     }
 
@@ -258,13 +258,13 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         assert!(cols.contains(&"restored_from_backup".to_owned()));
     }
 
-    // 5. Ahead (v26) refusal and Diverged (renamed step) refusal.
+    // 5. Ahead (latest + 1) refusal and Diverged (renamed step) refusal.
     {
         let mut conn = NativeSqliteConnection::open_memory().unwrap();
         ensure_all_client_tables(&mut conn, 1000).unwrap();
         conn.exec(&SqlQuery {
-            sql: r#"INSERT INTO "local_schema_migrations" (version, name, applied_at) VALUES (26, 'future', 2000)"#.to_owned(),
-            bindings: Vec::new(),
+            sql: r#"INSERT INTO "local_schema_migrations" (version, name, applied_at) VALUES (?1, 'future', 2000)"#.to_owned(),
+            bindings: vec![SqlValue::Integer(i64::from(LOCAL_SCHEMA_LATEST_VERSION) + 1)],
         })
         .unwrap();
         let err = migrate_local_schema(&mut conn, 3000).unwrap_err();

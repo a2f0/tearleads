@@ -10,6 +10,8 @@ pub const DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS: usize = 32_768;
 pub const DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS: usize = 8_192;
 /// Maximum UTF-16 code units kept for indexed titles.
 pub const DOCUMENT_SEARCH_MAX_TITLE_CHARS: usize = 1_024;
+/// Maximum UTF-16 code units kept for indexed document type labels and aliases.
+pub const DOCUMENT_SEARCH_MAX_TYPE_CHARS: usize = 256;
 
 /// Normalized search projection produced for local FTS5 indexing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub struct NormalizedDocumentSearchProjection {
     pub structured_text: String,
     /// Normalized attachment names.
     pub attachment_text: String,
+    /// Normalized searchable document type labels and aliases.
+    pub type_text: String,
 }
 
 /// Caps `text` to at most `max_utf16` UTF-16 code units without splitting
@@ -115,6 +119,21 @@ fn should_skip_default_row_field(document_kind: &str, row: &[(String, String)], 
     false
 }
 
+fn humanize_default_document_kind(kind: &str) -> String {
+    let label = kind
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == '_' || c == '-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if label.is_empty() {
+        "document".to_owned()
+    } else {
+        label
+    }
+}
+
 /// Extracts and caps the default secret-filtered search projection for a
 /// structured document.
 #[must_use]
@@ -160,6 +179,7 @@ pub fn extract_default_document_search_projection(
     } else {
         text
     };
+    let type_raw = humanize_default_document_kind(document_kind);
 
     NormalizedDocumentSearchProjection {
         title: normalize_document_search_text(title, DOCUMENT_SEARCH_MAX_TITLE_CHARS),
@@ -172,5 +192,6 @@ pub fn extract_default_document_search_projection(
             &attachment_joined,
             DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
         ),
+        type_text: normalize_document_search_text(&type_raw, DOCUMENT_SEARCH_MAX_TYPE_CHARS),
     }
 }

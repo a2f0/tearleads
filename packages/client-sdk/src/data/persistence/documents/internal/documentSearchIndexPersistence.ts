@@ -27,6 +27,7 @@ interface StoredSearchContentRow {
   readonly rowid: number;
   readonly structuredText: string;
   readonly title: string;
+  readonly typeText: string;
 }
 
 type SearchFtsTableName = (typeof DOCUMENT_SEARCH_FTS_TABLES)[number];
@@ -65,7 +66,7 @@ async function loadExistingSearchContentRow(
   localId: string,
 ): Promise<StoredSearchContentRow | null> {
   const rows = await execSql(
-    `SELECT search_rowid, title, structured_text, attachment_text, body_text
+    `SELECT search_rowid, title, structured_text, attachment_text, body_text, type_text
       FROM "${DOCUMENT_SEARCH_CONTENT_TABLE}"
       WHERE local_id = ?
       LIMIT 1`,
@@ -85,6 +86,7 @@ async function loadExistingSearchContentRow(
     rowid,
     structuredText: readRowString(row, "structured_text"),
     title: readRowString(row, "title"),
+    typeText: readRowString(row, "type_text"),
   };
 }
 
@@ -94,6 +96,21 @@ async function deleteFtsEntries(
   row: StoredSearchContentRow,
 ): Promise<void> {
   for (const table of ftsTables) {
+    if (table === DOCUMENT_SEARCH_FTS_WORD_TABLE) {
+      await execSql(
+        `INSERT INTO "${table}"("${table}", rowid, title, structured_text, attachment_text, body_text, type_text)
+         VALUES('delete', ?, ?, ?, ?, ?, ?)`,
+        [
+          row.rowid,
+          row.title,
+          row.structuredText,
+          row.attachmentText,
+          row.bodyText,
+          row.typeText,
+        ],
+      );
+      continue;
+    }
     await execSql(
       `INSERT INTO "${table}"("${table}", rowid, title, structured_text, attachment_text, body_text)
        VALUES('delete', ?, ?, ?, ?, ?)`,
@@ -115,6 +132,21 @@ async function insertFtsEntries(
   projection: DocumentSearchProjection,
 ): Promise<void> {
   for (const table of ftsTables) {
+    if (table === DOCUMENT_SEARCH_FTS_WORD_TABLE) {
+      await execSql(
+        `INSERT INTO "${table}"(rowid, title, structured_text, attachment_text, body_text, type_text)
+         VALUES(?, ?, ?, ?, ?, ?)`,
+        [
+          rowid,
+          projection.title,
+          projection.structuredText,
+          projection.attachmentText,
+          projection.bodyText,
+          projection.typeText,
+        ],
+      );
+      continue;
+    }
     await execSql(
       `INSERT INTO "${table}"(rowid, title, structured_text, attachment_text, body_text)
        VALUES(?, ?, ?, ?, ?)`,
@@ -223,6 +255,7 @@ export async function upsertDocumentSearchIndexInTransaction(input: {
               structured_text = ?,
               attachment_text = ?,
               body_text = ?,
+              type_text = ?,
               index_version = ?,
               snapshot_end_version = ?
         WHERE local_id = ?`,
@@ -231,6 +264,7 @@ export async function upsertDocumentSearchIndexInTransaction(input: {
         projection.structuredText,
         projection.attachmentText,
         projection.bodyText,
+        projection.typeText,
         indexVersion,
         snapshotEndVersion,
         localId,
@@ -244,14 +278,15 @@ export async function upsertDocumentSearchIndexInTransaction(input: {
 
   await execSql(
     `INSERT INTO "${DOCUMENT_SEARCH_CONTENT_TABLE}"
-       (local_id, title, structured_text, attachment_text, body_text, index_version, snapshot_end_version)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       (local_id, title, structured_text, attachment_text, body_text, type_text, index_version, snapshot_end_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       localId,
       projection.title,
       projection.structuredText,
       projection.attachmentText,
       projection.bodyText,
+      projection.typeText,
       indexVersion,
       snapshotEndVersion,
     ],

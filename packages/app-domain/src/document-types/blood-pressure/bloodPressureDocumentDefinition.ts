@@ -115,5 +115,6 @@ export const bloodPressureDocumentProjectorDefinition: AppDocumentProjectorDefin
         title: deriveBloodPressureTitle(trackerName),
       };
     },
+    searchAliases: ["trackers"],
     untitledTitle: BLOOD_PRESSURE_DEFAULT_TITLE,
   };

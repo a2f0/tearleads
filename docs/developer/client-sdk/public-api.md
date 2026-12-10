@@ -653,8 +653,13 @@ in scope when `allowEmptyQuery: true` is paired with a blank `query` (non-blank
 punctuation-only queries still return no matches), and excluding hidden
 document kinds, hidden tombstone holds, and unhydrated remote discovery shells
 (reported in `unhydratedDocumentCount`). Document projector definitions may
-supply `extractSearchText` to exclude sensitive fields from indexed text and
-snippets.
+supply `extractSearchText` returning
+[`DocumentSearchContentProjection`](../../../packages/client-sdk/src/data/documents/documentSearchProjection.ts)
+to exclude sensitive fields from indexed text and snippets, and optional
+`searchAliases` indexed alongside `label` in `document_search_content.type_text`
+(with `"folder folders"` in `container_search_content.type_text`, local SQLite
+migration v26) in the `unicode61` word FTS5 indexes only so typing a type
+string matches matching kinds without substring trigram false positives.
 
 ### Local calendar index
 

@@ -189,5 +189,6 @@ export const insurancePolicyDocumentProjectorDefinition: AppDocumentProjectorDef
       readInsurancePolicyFields,
       deriveInsurancePolicyTitle,
     ),
+    searchAliases: ["policies"],
     untitledTitle,
   };

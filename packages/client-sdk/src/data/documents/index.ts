@@ -68,6 +68,7 @@ export {
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   DOCUMENT_SEARCH_MAX_TITLE_CHARS,
   type DocumentSearchAttachmentSummary,
+  type DocumentSearchContentProjection,
   type DocumentSearchProjection,
   type DocumentSearchProjectionInput,
   joinDocumentSearchParts,

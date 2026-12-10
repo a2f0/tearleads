@@ -48,6 +48,7 @@ export function createFileDocumentType<
   readFields: (
     source: Readonly<Record<string, unknown>>,
   ) => ValidatedDocumentFields<TFields>;
+  searchAliases?: ReadonlyArray<string> | undefined;
   untitledTitle: string;
 }): AppDocumentProjectorDefinition {
   return {
@@ -62,6 +63,7 @@ export function createFileDocumentType<
         title: deriveFileDocumentTitle(validated.fields, config.untitledTitle),
       };
     },
+    ...(config.searchAliases ? { searchAliases: config.searchAliases } : {}),
     untitledTitle: config.untitledTitle,
   };
 }

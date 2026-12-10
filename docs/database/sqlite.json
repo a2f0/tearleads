@@ -26,7 +26,8 @@
     "drop_document_rotation_baseline_tables",
     "add_sync_refusal_codes",
     "add_local_sync_notices",
-    "add_document_restored_from_backup"
+    "add_document_restored_from_backup",
+    "add_search_type_text"
   ],
   "tables": [
     {
@@ -534,6 +535,16 @@
           "unique": false,
           "enumValues": null,
           "description": "The container's normalized display name, at most 1,024 characters."
+        },
+        {
+          "name": "type_text",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Searchable container type terms (e.g. `\"folder folders\"`). Indexed in the\nword FTS5 table only so typing `\"folder\"` matches visible folders without\nsubstring trigram false positives."
         }
       ],
       "primaryKeys": [
@@ -550,7 +561,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"container_search_content\" (\n  \"search_rowid\" INTEGER PRIMARY KEY,\n  \"container_id\" TEXT NOT NULL UNIQUE,\n  \"source_name\" TEXT NOT NULL DEFAULT '',\n  \"name\" TEXT NOT NULL DEFAULT ''\n)"
+        "CREATE TABLE IF NOT EXISTS \"container_search_content\" (\n  \"search_rowid\" INTEGER PRIMARY KEY,\n  \"container_id\" TEXT NOT NULL UNIQUE,\n  \"source_name\" TEXT NOT NULL DEFAULT '',\n  \"name\" TEXT NOT NULL DEFAULT '',\n  \"type_text\" TEXT NOT NULL DEFAULT ''\n)"
       ]
     },
     {
@@ -593,7 +604,17 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Word index of the same-named `container_search_content` column. A\nmatch reads the text back from that table's row."
+          "description": "Word index of the same-named\n`container_search_content` columns. A match reads the text back from that\ntable's row."
+        },
+        {
+          "name": "type_text",
+          "type": "",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Word index of the same-named\n`container_search_content` columns. A match reads the text back from that\ntable's row."
         }
       ],
       "primaryKeys": [],
@@ -602,7 +623,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE VIRTUAL TABLE IF NOT EXISTS \"container_search_fts_word\" USING fts5(\n  name,\n  content='container_search_content',\n  content_rowid='search_rowid',\n  tokenize='unicode61 remove_diacritics 2'\n)"
+        "CREATE VIRTUAL TABLE IF NOT EXISTS \"container_search_fts_word\" USING fts5(\n  name,\n  type_text,\n  content='container_search_content',\n  content_rowid='search_rowid',\n  tokenize='unicode61 remove_diacritics 2'\n)"
       ]
     },
     {
@@ -3011,6 +3032,16 @@
           "description": "The document's body text, at most 65,536 characters. The default\nextraction leaves it empty for `env_file` documents."
         },
         {
+          "name": "type_text",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Searchable document type labels and aliases (e.g. `\"to-do list todo list\ntodos lists\"`), at most 256 characters. Indexed in the word FTS5 table\nonly so typing a document type matches matching kinds without substring\ntrigram false positives."
+        },
+        {
           "name": "index_version",
           "type": "integer",
           "notNull": true,
@@ -3056,7 +3087,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"document_search_content\" (\n  \"search_rowid\" INTEGER PRIMARY KEY,\n  \"local_id\" TEXT NOT NULL UNIQUE,\n  \"title\" TEXT NOT NULL DEFAULT '',\n  \"structured_text\" TEXT NOT NULL DEFAULT '',\n  \"attachment_text\" TEXT NOT NULL DEFAULT '',\n  \"body_text\" TEXT NOT NULL DEFAULT '',\n  \"index_version\" INTEGER NOT NULL DEFAULT 1,\n  \"snapshot_end_version\" TEXT NOT NULL DEFAULT ''\n)",
+        "CREATE TABLE IF NOT EXISTS \"document_search_content\" (\n  \"search_rowid\" INTEGER PRIMARY KEY,\n  \"local_id\" TEXT NOT NULL UNIQUE,\n  \"title\" TEXT NOT NULL DEFAULT '',\n  \"structured_text\" TEXT NOT NULL DEFAULT '',\n  \"attachment_text\" TEXT NOT NULL DEFAULT '',\n  \"body_text\" TEXT NOT NULL DEFAULT '',\n  \"type_text\" TEXT NOT NULL DEFAULT '',\n  \"index_version\" INTEGER NOT NULL DEFAULT 1,\n  \"snapshot_end_version\" TEXT NOT NULL DEFAULT ''\n)",
         "CREATE INDEX IF NOT EXISTS \"document_search_content_version_idx\" ON \"document_search_content\" (\"index_version\")"
       ]
     },
@@ -3064,7 +3095,7 @@
       "name": "document_search_fts_trigram",
       "kind": "virtual",
       "source": "packages/client-sdk/src/data/sqlite/schema/documentSearchSchema.ts",
-      "description": "Substring index over `document_search_content`: the word index's shape with\nthe `trigram` tokenizer, so a query can match inside words.",
+      "description": "Substring index over `document_search_content`: the content columns with the\n`trigram` tokenizer, so a query can match inside words. Excludes `type_text`\nso short substrings never match unrelated document type names.",
       "columns": [
         {
           "name": "title",
@@ -3130,7 +3161,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Word index\nof the same-named `document_search_content` column. A match reads the\ntext back from that table's row."
+          "description": "Word index of the same-named `document_search_content`\ncolumn. A match reads the text back from that table's row."
         },
         {
           "name": "structured_text",
@@ -3140,7 +3171,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Word index\nof the same-named `document_search_content` column. A match reads the\ntext back from that table's row."
+          "description": "Word index of the same-named `document_search_content`\ncolumn. A match reads the text back from that table's row."
         },
         {
           "name": "attachment_text",
@@ -3150,7 +3181,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Word index\nof the same-named `document_search_content` column. A match reads the\ntext back from that table's row."
+          "description": "Word index of the same-named `document_search_content`\ncolumn. A match reads the text back from that table's row."
         },
         {
           "name": "body_text",
@@ -3160,7 +3191,17 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Word index\nof the same-named `document_search_content` column. A match reads the\ntext back from that table's row."
+          "description": "Word index of the same-named `document_search_content`\ncolumn. A match reads the text back from that table's row."
+        },
+        {
+          "name": "type_text",
+          "type": "",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Word index of the same-named `document_search_content`\ncolumn. A match reads the text back from that table's row."
         }
       ],
       "primaryKeys": [],
@@ -3169,7 +3210,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE VIRTUAL TABLE IF NOT EXISTS \"document_search_fts_word\" USING fts5(\n  title,\n  structured_text,\n  attachment_text,\n  body_text,\n  content='document_search_content',\n  content_rowid='search_rowid',\n  tokenize='unicode61 remove_diacritics 2'\n)"
+        "CREATE VIRTUAL TABLE IF NOT EXISTS \"document_search_fts_word\" USING fts5(\n  title,\n  structured_text,\n  attachment_text,\n  body_text,\n  type_text,\n  content='document_search_content',\n  content_rowid='search_rowid',\n  tokenize='unicode61 remove_diacritics 2'\n)"
       ]
     },
     {

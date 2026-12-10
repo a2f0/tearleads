@@ -4,7 +4,7 @@ import {
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   type DocumentFieldValidationIssue,
   type DocumentRowSummary,
-  type DocumentSearchProjection,
+  type DocumentSearchContentProjection,
   type DocumentSearchProjectionInput,
   ENV_FILE_NAME_FIELD,
   ENV_FILE_VARIABLE_KEY_FIELD,
@@ -50,7 +50,7 @@ function validateEnvFileRows(
 
 function extractEnvFileSearchText(
   input: DocumentSearchProjectionInput,
-): DocumentSearchProjection {
+): DocumentSearchContentProjection {
   const issues: DocumentFieldValidationIssue[] = [];
   const fileName = readStringDocumentField(
     input.structuredFields,
@@ -96,5 +96,6 @@ export const envFileDocumentProjectorDefinition: AppDocumentProjectorDefinition 
         title: deriveEnvFileTitle(fileName),
       };
     },
+    searchAliases: ["files", "dotenv"],
     untitledTitle: ENV_FILE_UNTITLED_TITLE,
   };

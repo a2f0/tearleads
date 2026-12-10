@@ -380,11 +380,11 @@ fn legacy_database_migrates_through_every_step_v2_to_v25() {
         .unwrap();
     assert_eq!(
         ledger_count.rows[0].columns.get("n"),
-        Some(&SqlValue::Integer(25))
+        Some(&SqlValue::Integer(26))
     );
     assert_eq!(
         migrate_local_schema(&mut conn, 1_765_000_001_000).unwrap(),
-        LocalSchemaState::Current { version: 25 }
+        LocalSchemaState::Current { version: 26 }
     );
 }
 
@@ -425,4 +425,71 @@ fn step_22_deletes_rotation_windows_while_preserving_read_windows() {
         remaining.rows[0].columns.get("id"),
         Some(&SqlValue::Text("w-read".to_owned()))
     );
+}
+
+#[test]
+fn step_26_adds_search_type_text_and_drops_stale_word_fts_tables() {
+    use tearleads_client::schema::{
+        CANONICAL_LOCAL_SCHEMA_MIGRATIONS, migrate_local_schema_subset,
+    };
+
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    // Bootstrap ledger at v25 (versions 2..=25 = first 24 entries).
+    let prefix_v25 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..24];
+    migrate_local_schema_subset(&mut conn, prefix_v25, 1000, |_| Ok(())).unwrap();
+
+    exec_plain(
+        &mut conn,
+        r#"CREATE TABLE "document_search_content" (
+            "search_rowid" INTEGER PRIMARY KEY,
+            "local_id" TEXT NOT NULL UNIQUE,
+            "title" TEXT NOT NULL DEFAULT '',
+            "structured_text" TEXT NOT NULL DEFAULT '',
+            "attachment_text" TEXT NOT NULL DEFAULT '',
+            "body_text" TEXT NOT NULL DEFAULT '',
+            "index_version" INTEGER NOT NULL DEFAULT 1,
+            "snapshot_end_version" TEXT NOT NULL DEFAULT ''
+        )"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"CREATE VIRTUAL TABLE "document_search_fts_word" USING fts5(
+            title, structured_text, attachment_text, body_text,
+            content='document_search_content', content_rowid='search_rowid',
+            tokenize='unicode61 remove_diacritics 2'
+        )"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"CREATE TABLE "container_search_content" (
+            "search_rowid" INTEGER PRIMARY KEY,
+            "container_id" TEXT NOT NULL UNIQUE,
+            "source_name" TEXT NOT NULL DEFAULT '',
+            "name" TEXT NOT NULL DEFAULT ''
+        )"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"CREATE VIRTUAL TABLE "container_search_fts_word" USING fts5(
+            name,
+            content='container_search_content', content_rowid='search_rowid',
+            tokenize='unicode61 remove_diacritics 2'
+        )"#,
+    );
+
+    let state = migrate_local_schema(&mut conn, 2000).unwrap();
+    assert!(matches!(
+        state,
+        LocalSchemaState::Behind { version: 25, .. }
+    ));
+    assert!(table_columns(&mut conn, "document_search_content").contains(&"type_text".to_owned()));
+    assert!(table_columns(&mut conn, "container_search_content").contains(&"type_text".to_owned()));
+
+    let stale_fts = conn
+        .exec(&SqlQuery {
+            sql: "SELECT name FROM sqlite_master WHERE name IN ('document_search_fts_word', 'container_search_fts_word')".to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(stale_fts.rows.len(), 0);
 }

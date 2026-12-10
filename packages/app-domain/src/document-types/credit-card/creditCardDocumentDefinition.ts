@@ -2,7 +2,7 @@ import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   type DocumentFieldValidationIssue,
-  type DocumentSearchProjection,
+  type DocumentSearchContentProjection,
   type DocumentSearchProjectionInput,
   joinDocumentSearchParts,
   readStringDocumentField,
@@ -91,7 +91,7 @@ export function readCreditCardFieldsFromRecord(
 
 function extractCreditCardSearchText(
   input: DocumentSearchProjectionInput,
-): DocumentSearchProjection {
+): DocumentSearchContentProjection {
   const { fields } = readCreditCardFieldsFromRecord(input.structuredFields);
   // Exclude full cardNumber and cvvCode; last 4 digits remain searchable via title.
   return {
@@ -122,5 +122,6 @@ export const creditCardDocumentProjectorDefinition: AppDocumentProjectorDefiniti
       readCreditCardFieldsFromRecord,
       deriveCreditCardTitle,
     ),
+    searchAliases: ["cards"],
     untitledTitle: "Untitled credit card",
   };

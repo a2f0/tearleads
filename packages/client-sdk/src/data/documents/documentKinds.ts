@@ -24,7 +24,9 @@ import type {
 import { listDocumentRows } from "./documentRowList";
 import {
   capDocumentSearchProjection,
+  DOCUMENT_SEARCH_MAX_TYPE_CHARS,
   extractDefaultDocumentSearchProjection,
+  joinDocumentSearchParts,
 } from "./documentSearchProjection";
 
 export type {
@@ -179,6 +181,33 @@ function createStoredDocumentState(
   };
 }
 
+function extractDocumentSearchProjectionForRegistry(
+  input: Parameters<
+    DocumentProjectorRegistry["extractStoredDocumentSearchProjection"]
+  >[0],
+  definition: DocumentProjectorDefinition | undefined,
+  registry: DocumentProjectorRegistry,
+) {
+  const typeText = joinDocumentSearchParts(
+    [
+      registry.getStoredDocumentTypeLabel(input.documentKind),
+      ...(definition?.searchAliases ?? []),
+    ],
+    DOCUMENT_SEARCH_MAX_TYPE_CHARS,
+  );
+  if (definition?.extractSearchText) {
+    return capDocumentSearchProjection({
+      ...definition.extractSearchText(input),
+      typeText,
+    });
+  }
+
+  return {
+    ...extractDefaultDocumentSearchProjection(input),
+    typeText,
+  };
+}
+
 export function createDocumentProjectorRegistry(
   definitions: ReadonlyArray<DocumentProjectorDefinition> = [],
 ): DocumentProjectorRegistry {
@@ -261,12 +290,11 @@ export function createDocumentProjectorRegistry(
       return normalizeDocumentCalendarProjection(extracted);
     },
     extractStoredDocumentSearchProjection(input) {
-      const definition = definitionsByKind.get(input.documentKind);
-      if (definition?.extractSearchText) {
-        return capDocumentSearchProjection(definition.extractSearchText(input));
-      }
-
-      return extractDefaultDocumentSearchProjection(input);
+      return extractDocumentSearchProjectionForRegistry(
+        input,
+        definitionsByKind.get(input.documentKind),
+        registry,
+      );
     },
     projectStoredDocumentState(input) {
       const definition = definitionsByKind.get(input.documentKind);

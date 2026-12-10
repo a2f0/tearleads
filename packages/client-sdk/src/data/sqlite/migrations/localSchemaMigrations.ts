@@ -11,6 +11,7 @@ import {
 import { migrateAddDocumentProjectionIcon } from "./migrateAddDocumentProjectionIcon";
 import { migrateAddDocumentRestoredFromBackup } from "./migrateAddDocumentRestoredFromBackup";
 import { migrateAddLocalSyncNotices } from "./migrateAddLocalSyncNotices";
+import { migrateAddSearchTypeText } from "./migrateAddSearchTypeText";
 import { migrateAddSyncRefusalCodes } from "./migrateAddSyncRefusalCodes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 import { migrateDropDocumentSyncKeyColumns } from "./migrateDropDocumentSyncKeyColumns";
@@ -438,6 +439,11 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     name: "add_document_restored_from_backup",
     up: migrateAddDocumentRestoredFromBackup,
     version: 25,
+  },
+  {
+    name: "add_search_type_text",
+    up: migrateAddSearchTypeText,
+    version: 26,
   },
 ];
 

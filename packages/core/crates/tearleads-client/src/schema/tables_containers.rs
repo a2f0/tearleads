@@ -56,10 +56,11 @@ pub(super) const CONTAINER_TABLES: &[TableDefinition] = &[
   "search_rowid" INTEGER PRIMARY KEY,
   "container_id" TEXT NOT NULL UNIQUE,
   "source_name" TEXT NOT NULL DEFAULT '',
-  "name" TEXT NOT NULL DEFAULT ''
+  "name" TEXT NOT NULL DEFAULT '',
+  "type_text" TEXT NOT NULL DEFAULT ''
 )"#,
         indexes: &[],
-        required_columns: &[],
+        required_columns: &["type_text"],
     },
     TableDefinition {
         name: "container_search_fts_trigram",
@@ -80,6 +81,7 @@ pub(super) const CONTAINER_TABLES: &[TableDefinition] = &[
         category: TableCategory::Fts5Virtual,
         create_sql: r#"CREATE VIRTUAL TABLE IF NOT EXISTS "container_search_fts_word" USING fts5(
   name,
+  type_text,
   content='container_search_content',
   content_rowid='search_rowid',
   tokenize='unicode61 remove_diacritics 2'

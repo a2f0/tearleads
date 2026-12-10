@@ -230,13 +230,14 @@ pub(super) const DOCUMENT_PROJECTION_TABLES: &[TableDefinition] = &[
   "structured_text" TEXT NOT NULL DEFAULT '',
   "attachment_text" TEXT NOT NULL DEFAULT '',
   "body_text" TEXT NOT NULL DEFAULT '',
+  "type_text" TEXT NOT NULL DEFAULT '',
   "index_version" INTEGER NOT NULL DEFAULT 1,
   "snapshot_end_version" TEXT NOT NULL DEFAULT ''
 )"#,
         indexes: &[
             r#"CREATE INDEX IF NOT EXISTS "document_search_content_version_idx" ON "document_search_content" ("index_version")"#,
         ],
-        required_columns: &[],
+        required_columns: &["type_text"],
     },
     TableDefinition {
         name: "document_search_fts_trigram",
@@ -263,6 +264,7 @@ pub(super) const DOCUMENT_PROJECTION_TABLES: &[TableDefinition] = &[
   structured_text,
   attachment_text,
   body_text,
+  type_text,
   content='document_search_content',
   content_rowid='search_rowid',
   tokenize='unicode61 remove_diacritics 2'

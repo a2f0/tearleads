@@ -11,5 +11,6 @@ export const imageDocumentProjectorDefinition = createFileDocumentType({
   kind: IMAGE_DOCUMENT_KIND,
   label: "image",
   readFields: readImageDocumentFieldsFromRecord,
+  searchAliases: ["images"],
   untitledTitle: IMAGE_DOCUMENT_UNTITLED_TITLE,
 });

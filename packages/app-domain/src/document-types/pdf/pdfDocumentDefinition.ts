@@ -11,5 +11,6 @@ export const pdfDocumentProjectorDefinition = createFileDocumentType({
   kind: PDF_DOCUMENT_KIND,
   label: "PDF",
   readFields: readPdfDocumentFieldsFromRecord,
+  searchAliases: ["pdfs"],
   untitledTitle: PDF_DOCUMENT_UNTITLED_TITLE,
 });

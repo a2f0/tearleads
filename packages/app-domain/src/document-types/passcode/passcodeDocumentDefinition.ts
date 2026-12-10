@@ -5,7 +5,7 @@ import {
   type DocumentProjection,
   type DocumentProjectorInput,
   type DocumentRowSummary,
-  type DocumentSearchProjection,
+  type DocumentSearchContentProjection,
   type DocumentSearchProjectionInput,
   joinDocumentSearchParts,
   readStringDocumentField,
@@ -134,7 +134,7 @@ function projectPasscode(input: DocumentProjectorInput): DocumentProjection {
 
 function extractPasscodeSearchText(
   input: DocumentSearchProjectionInput,
-): DocumentSearchProjection {
+): DocumentSearchContentProjection {
   const fields = readPasscodeFieldValues(input.structuredFields);
   // Exclude password, otp, and any protected additional attribute value so
   // secrets are never indexed or exposed in search snippets.
@@ -180,5 +180,6 @@ export const passcodeDocumentProjectorDefinition = {
   kind: PASSCODE_DOCUMENT_KIND,
   label: "passcode",
   project: projectPasscode,
+  searchAliases: ["passcodes"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

@@ -329,7 +329,7 @@ fn restore_upgrades_behind_v24_ledger() {
     let dir = TempTestDir::new("backup-behind-v24");
     let mut src = open_chacha_db(&dir, "src.db", 0x61);
     src.exec(&SqlQuery {
-        sql: r#"DELETE FROM "local_schema_migrations" WHERE version = 25"#.to_owned(),
+        sql: r#"DELETE FROM "local_schema_migrations" WHERE version >= 25"#.to_owned(),
         bindings: Vec::new(),
     })
     .unwrap();
@@ -375,7 +375,7 @@ fn restore_upgrades_behind_v24_ledger() {
         .unwrap();
     assert_eq!(
         max_ver.rows[0].columns.get("v"),
-        Some(&SqlValue::Integer(25))
+        Some(&SqlValue::Integer(26))
     );
 }
 

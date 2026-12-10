@@ -50,5 +50,6 @@ export const driverLicenseDocumentProjectorDefinition: AppDocumentProjectorDefin
       readDriverLicenseFieldsFromRecord,
       deriveDriverLicenseTitle,
     ),
+    searchAliases: ["drivers license", "licenses"],
     untitledTitle: "Untitled driver's license",
   };

@@ -191,5 +191,6 @@ export const licenseDocumentProjectorDefinition = {
   kind: LICENSE_DOCUMENT_KIND,
   label: "license",
   project: structuredFieldsProjector(readLicenseFields, deriveLicenseTitle),
+  searchAliases: ["licenses", "permit", "permits"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

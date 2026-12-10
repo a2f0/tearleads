@@ -90,6 +90,7 @@ interface EquipmentDocumentTypeConfig {
   createLabel: string;
   kind: StoredDocumentKind;
   label: string;
+  searchAliases?: ReadonlyArray<string> | undefined;
   typeOptions: ReadonlyArray<DocumentFieldOption>;
   untitledTitle: string;
 }
