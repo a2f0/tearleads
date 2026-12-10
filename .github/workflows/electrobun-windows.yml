@@ -45,7 +45,7 @@ jobs:
     needs: core-wasm
     if: "!cancelled() && (needs.core-wasm.result == 'success' || needs.core-wasm.result == 'skipped')"
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Preserve shell script line endings
@@ -59,9 +59,26 @@ jobs:
         with:
           bun-version: 1.4.3
 
+      - name: Set up Rust
+        shell: bash
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
+          rustup default 1.99.1
+          echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: electrobun-windows-native
+          cache-bin: false
+          cache-on-failure: true
+
       - name: Key the Turbo cache to this runtime
         shell: bash
-        run: echo "CI_TOOLCHAIN=bun-$(bun --version)-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
+        run: echo "CI_TOOLCHAIN=bun-$(bun --version)-rust-$(rustc --version | awk '{print $2}')-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"
 
       - name: Serve the Turbo remote cache from the Actions cache
         uses: rharkor/caching-for-turbo@760158c05c47e7a764f78e9a22ca3b5a6ed8c52e # v2.5.2
@@ -78,6 +95,13 @@ jobs:
         with:
           artifact: ${{ inputs.core_wasm_artifact || 'tearleads-core-wasm' }}
 
+      - name: Build native @tearleads/core library
+        shell: bash
+        run: |
+          rm -f packages/core/pkg/native/libtearleads_native.so
+          env -u TEARLEADS_CORE_USE_PREBUILT_WASM bash packages/core/scripts/buildNative.sh
+          echo "TEARLEADS_CORE_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"
+
       - name: Build and reopen CEF with a port conflict
         run: bun scripts/testing/runVerifiedTurbo.ts test:windows-ci
 
@@ -86,7 +110,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.tier != ''
     needs: persistence
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -108,6 +132,22 @@ jobs:
         with:
           bun-version: 1.4.3
 
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
+          rustup default 1.99.1
+          echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: electrobun-windows-native
+          cache-bin: false
+          save-if: false
+
       # Like the Linux container, build a source archive without .git or upload
       # credentials. Source maps are staged separately for the local publisher.
       - name: Export committed source
@@ -121,6 +161,15 @@ jobs:
         with:
           artifact: ${{ inputs.core_wasm_artifact || 'tearleads-core-wasm' }}
           path: ${{ runner.temp }}/windows-release/packages/core/pkg
+
+      - name: Build native @tearleads/core library in source export
+        run: |
+          release_root="$(cygpath -u "$RUNNER_TEMP")/windows-release"
+          rm -f "$release_root/packages/core/pkg/native/libtearleads_native.so"
+          CARGO_TARGET_DIR="$(cygpath -m "$GITHUB_WORKSPACE/packages/core/target")" \
+            env -u TEARLEADS_CORE_USE_PREBUILT_WASM \
+            bash "$release_root/packages/core/scripts/buildNative.sh"
+          echo "TEARLEADS_CORE_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"
 
       - name: Build and verify installer
         env:

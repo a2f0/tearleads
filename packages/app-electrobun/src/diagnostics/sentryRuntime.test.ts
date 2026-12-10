@@ -81,6 +81,10 @@ function mount(state) {
 }
 mount({ ...base, ...JSON.parse(process.env.ELECTROBUN_FIXTURE) });
 globalThis.location = { protocol: "http:" };
+globalThis.__TEARLEADS_ELECTROBUN_BRIDGE__ = {
+  nativeStorage: true,
+  token: "${"0".repeat(64)}",
+};
 globalThis.document = { getElementById: () => ({}) };
 globalThis.fetch = async (_url, init) => {
   globalThis.fixture.posted = init?.headers?.["x-electrobun-telemetry-consent"];

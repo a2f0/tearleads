@@ -42,7 +42,7 @@ function createFallbackWorkerSQLiteRuntime() {
 const requireNativeStorage =
   typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED === "boolean"
     ? TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED
-    : false;
+    : true;
 const nativeStorageConfig = resolveElectrobunNativeStorageConfig(
   readElectrobunNativeBridgeConfig(),
   requireNativeStorage,

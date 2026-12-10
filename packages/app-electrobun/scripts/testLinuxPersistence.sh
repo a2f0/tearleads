@@ -175,6 +175,11 @@ fi
 stop_app
 assert_cef_launch
 
+if [ -z "$(find "$smoke_root/data" -path '*/native-sqlite/*.sqlite3' -size +0c)" ]; then
+  echo "Expected a populated native SQLite database under $smoke_root/data." >&2
+  exit 1
+fi
+
 start_app reopen
 if ! bun "$script_dir/probeCefPersistence.ts" reopen "$first_state"; then
   cat "$round_log" >&2

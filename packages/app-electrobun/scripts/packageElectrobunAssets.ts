@@ -91,20 +91,15 @@ async function packageMainView(mainViewDir: string, sourceMapDir?: string) {
   console.log(`Packaged Electrobun renderer assets: ${mainViewDir}`);
 }
 
-const prebuiltWasmEnvName = "TEARLEADS_CORE_USE_PREBUILT_WASM";
-
-async function stageNativeLibrary(appDir: string): Promise<void> {
+export async function stageNativeLibrary(
+  appDir: string,
+  rootDir = repoRoot,
+): Promise<void> {
   const libName = nativeLibraryFileName();
-  const sourcePath = join(repoRoot, "packages/core/pkg/native", libName);
+  const sourcePath = join(rootDir, "packages/core/pkg/native", libName);
   if (!existsSync(sourcePath)) {
-    if (process.env[prebuiltWasmEnvName]) {
-      console.log(
-        `Skipping native Rust library staging under TEARLEADS_CORE_USE_PREBUILT_WASM (${libName} absent).`,
-      );
-      return;
-    }
     throw new Error(
-      `Missing native Rust library at ${sourcePath}. Run \`bun run --filter=@tearleads/core build:native\` or set TEARLEADS_CORE_USE_PREBUILT_WASM=1 for a worker-fallback build.`,
+      `Missing native Rust library at ${sourcePath}. Run \`bun run --filter=@tearleads/core build:native\` before packaging Electrobun.`,
     );
   }
   const targetDir = join(appDir, "pkg/native");
@@ -151,11 +146,13 @@ async function packageElectrobunAssets(buildDir: string): Promise<void> {
   }
 }
 
-const buildDir = process.argv[2];
-if (!buildDir) {
-  throw new Error(
-    "Usage: bun scripts/packageElectrobunAssets.ts <build-directory>",
-  );
-}
+if (import.meta.main) {
+  const buildDir = process.argv[2];
+  if (!buildDir) {
+    throw new Error(
+      "Usage: bun scripts/packageElectrobunAssets.ts <build-directory>",
+    );
+  }
 
-await packageElectrobunAssets(buildDir);
+  await packageElectrobunAssets(buildDir);
+}

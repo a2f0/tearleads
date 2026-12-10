@@ -3,6 +3,18 @@ import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+function createElf64X64SharedObjectFixture(
+  size: number,
+  machine = 0x3e,
+): Uint8Array {
+  const bytes = new Uint8Array(size);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(16, 3, true); // ET_DYN
+  view.setUint16(18, machine, true); // EM_X86_64
+  return bytes;
+}
+
 export async function checkLinuxFixture(
   tier: "staging" | "production",
   failure = "",
@@ -32,6 +44,15 @@ export async function checkLinuxFixture(
       ...(failure === "installer-map" ? ["installer.map"] : []),
     ]);
     const view = `payload/${app}/Resources/app/views/mainview`;
+    if (failure !== "libtearleads_native.so") {
+      await write(
+        `payload/${app}/Resources/app/pkg/native/libtearleads_native.so`,
+        createElf64X64SharedObjectFixture(
+          failure === "libtearleads_native.so-truncated" ? 64 : 1_000_001,
+          failure === "libtearleads_native.so-header" ? 0xb7 : 0x3e,
+        ),
+      );
+    }
     for (const name of [
       "index.html",
       "engine-worker.js",

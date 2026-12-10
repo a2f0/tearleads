@@ -180,6 +180,20 @@ try {
     await mkdir(environment.LOCALAPPDATA);
   }
   await runRound("first", launcherPath);
+  const nativeDbs = Array.from(
+    new Bun.Glob("**/native-sqlite/*.sqlite3").scanSync({
+      cwd: environment.LOCALAPPDATA,
+      absolute: true,
+    }),
+  );
+  if (
+    nativeDbs.length === 0 ||
+    nativeDbs.every((file) => Bun.file(file).size === 0)
+  ) {
+    throw new Error(
+      `Expected a populated native SQLite database under ${environment.LOCALAPPDATA}.`,
+    );
+  }
   await runRound("reopen", launcherPath);
   console.log("Electrobun Windows CEF persistence smoke test passed.");
 } catch (error) {

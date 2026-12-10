@@ -22,6 +22,69 @@ function listArchive(path: string) {
   ).split(/\r?\n/);
 }
 
+const MIN_NATIVE_LIBRARY_BYTES = 1_000_000;
+
+async function verifyWindowsNativeLibrary(
+  resources: string,
+  verifyNativeLoad: boolean,
+): Promise<void> {
+  const nativeLib = join(resources, "app/pkg/native/tearleads_native.dll");
+  const file = Bun.file(nativeLib);
+  assert.ok(
+    await file.exists(),
+    "Missing native Windows library tearleads_native.dll",
+  );
+  assert.ok(
+    file.size > MIN_NATIVE_LIBRARY_BYTES,
+    "Native Windows library tearleads_native.dll is truncated",
+  );
+  const dosBuffer = await file.slice(0, 64).arrayBuffer();
+  const dosBytes = new Uint8Array(dosBuffer);
+  assert.deepEqual(
+    Array.from(dosBytes.slice(0, 2)),
+    [0x4d, 0x5a],
+    "Native Windows library must have a DOS MZ header",
+  );
+  const peOffset = new DataView(dosBuffer).getUint32(0x3c, true);
+  assert.ok(
+    peOffset >= 0x40 && peOffset + 24 <= file.size,
+    "Native Windows library has an invalid PE header offset",
+  );
+  const peBuffer = await file.slice(peOffset, peOffset + 24).arrayBuffer();
+  const peBytes = new Uint8Array(peBuffer);
+  assert.deepEqual(
+    Array.from(peBytes.slice(0, 4)),
+    [0x50, 0x45, 0x00, 0x00],
+    "Native Windows library must have a PE signature",
+  );
+  const peView = new DataView(peBuffer);
+  assert.equal(
+    peView.getUint16(4, true),
+    0x8664,
+    "Native Windows library must target AMD64 (x64)",
+  );
+  assert.ok(
+    (peView.getUint16(22, true) & 0x2000) !== 0,
+    "Native Windows library must have IMAGE_FILE_DLL characteristic",
+  );
+  if (verifyNativeLoad) {
+    // Load the DLL in a short-lived child process so Windows releases its file
+    // handle before the caller cleans up the extracted temp directory.
+    const abi = execFileSync(
+      process.execPath,
+      [
+        "-e",
+        'import { dlopen, FFIType } from "bun:ffi"; const lib = dlopen(process.env.TEARLEADS_VERIFY_NATIVE_LIB!, { tearleads_native_abi_version: { args: [], returns: FFIType.u32 } }); const v = lib.symbols.tearleads_native_abi_version(); lib.close(); console.log(String(v));',
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, TEARLEADS_VERIFY_NATIVE_LIB: nativeLib },
+      },
+    ).trim();
+    assert.match(abi, /^[1-9]\d*$/u, "Unexpected tearleads_native ABI");
+  }
+}
+
 async function verifyRendererAssets(resources: string, tier: string) {
   const view = join(resources, "app/views/mainview");
   assert.ok(await Bun.file(join(view, "index.html")).exists());
@@ -111,6 +174,7 @@ export async function verifyWindowsArtifacts(
   tier: string,
   packageRoot: string,
   commit: string,
+  options?: { readonly verifyNativeLoad?: boolean | undefined },
 ): Promise<void> {
   const names = windowsReleaseNames(tier);
   assert.match(commit ?? "", /^[a-f0-9]{40}$/);
@@ -177,13 +241,18 @@ export async function verifyWindowsArtifacts(
       installerMetadata.hash,
     );
     execFileSync(tar, ["-xf", updateTar, "-C", temp]);
-    await verifyRendererAssets(join(temp, names.appName, "Resources"), tier);
+    const resources = join(temp, names.appName, "Resources");
+    await verifyWindowsNativeLibrary(
+      resources,
+      options?.verifyNativeLoad ?? false,
+    );
+    await verifyRendererAssets(resources, tier);
     await writeReleaseManifest(artifacts, tier, commit);
     console.log(
-      `Verified Windows ${tier} installer, updater hash, CEF, renderer, and SQLite assets.`,
+      `Verified Windows ${tier} installer, updater hash, CEF, native Rust library, renderer, and SQLite assets.`,
     );
   } finally {
-    await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 
@@ -193,5 +262,8 @@ if (import.meta.main) {
     process.argv[2] ?? "",
     resolve(import.meta.dirname, ".."),
     commit ?? "",
+    {
+      verifyNativeLoad: process.platform === "win32" && process.arch === "x64",
+    },
   );
 }
