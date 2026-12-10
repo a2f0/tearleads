@@ -181,7 +181,7 @@ The standalone Rust `tearleads-cli`
 ([`cmd_backup.rs`](../packages/core/crates/tearleads-cli/src/cmd_backup.rs))
 also exports and restores `.tbu` v19 archives over the same on-disk store using
 `backup [output-file] [--no-blobs] [--no-password] [--force]` (always exporting
-from the local store) and `restore <file.tbu> [--inspect] [--force]`. Unlike the
-streaming TypeScript CLI, both standalone Rust `tearleads-cli` and
-`tearleads-engine-wasm` currently hold the archive in memory with a symmetric
-256 MiB archive ceiling ([hard limits](./limits-hard.md#local-backups)).
+from the local store) and `restore <file.tbu> [--inspect] [--force]`, streaming
+archives chunk by chunk like the TypeScript CLI with no 256 MiB ceiling. Only
+`tearleads-engine-wasm` retains the 256 MiB in-memory archive ceiling
+([hard limits](./limits-hard.md#local-backups)).

@@ -58,6 +58,30 @@ pub fn chunk_additional_data(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn encrypt_one_chunk<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    key: &[u8; 32],
+    base_iv: &[u8; AES_GCM_IV_BYTES],
+    namespace: &str,
+    storage_key: &str,
+    header_bytes: &[u8],
+    chunk_index: u32,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, BlobError> {
+    let iv = derive_chunk_iv(base_iv, chunk_index);
+    let aad = chunk_additional_data(namespace, storage_key, chunk_index, header_bytes)?;
+    let ciphertext = crypto
+        .aes_256_gcm_seal(key, &iv, &aad, plaintext)
+        .map_err(|e| BlobError::Crypto(e.to_string()))?;
+    if ciphertext.len() != plaintext.len() + AES_GCM_TAG_BYTES {
+        return Err(BlobError::Crypto(
+            "Unexpected ciphertext length.".to_owned(),
+        ));
+    }
+    Ok(ciphertext)
+}
+
 /// Encrypts `plaintext` into the complete v2 wire payload using `crypto` (`BulkCryptoPort`).
 ///
 /// # Errors
@@ -99,22 +123,22 @@ pub fn encrypt_blob_bytes<C: BulkCryptoPort + ?Sized>(
         let start = usize::try_from(chunk_index).unwrap_or(0) * ENCRYPTED_BLOB_CHUNK_SIZE;
         let len = get_chunk_plaintext_byte_length(plaintext_len, chunk_index)?;
         let slice = plaintext.get(start..start + len).unwrap_or(&[]);
-        let iv = derive_chunk_iv(base_iv, chunk_index);
-        let aad = chunk_additional_data(namespace, storage_key, chunk_index, &header_bytes)?;
-        let ciphertext = crypto
-            .aes_256_gcm_seal(key, &iv, &aad, slice)
-            .map_err(|e| BlobError::Crypto(e.to_string()))?;
-        if ciphertext.len() != len + AES_GCM_TAG_BYTES {
-            return Err(BlobError::Crypto(
-                "Unexpected ciphertext length.".to_owned(),
-            ));
-        }
+        let ciphertext = encrypt_one_chunk(
+            crypto,
+            key,
+            base_iv,
+            namespace,
+            storage_key,
+            &header_bytes,
+            chunk_index,
+            slice,
+        )?;
         out.extend_from_slice(&ciphertext);
     }
     Ok(out)
 }
 
-fn decrypt_one_chunk<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized>(
+pub(super) fn decrypt_one_chunk<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized>(
     source: &S,
     parsed: &ParsedEncryptedBlobEnvelope,
     crypto: &C,

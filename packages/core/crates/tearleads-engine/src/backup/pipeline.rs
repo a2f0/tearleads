@@ -1,46 +1,53 @@
-//! End-to-end `.tbu` v19 local backup export and verified restore pipelines
-//! uniting [`super::codec`], [`super::decoder`], [`super::database`],
+//! End-to-end streaming `.tbu` v19 local backup export and verified restore
+//! pipelines uniting [`super::codec`], [`super::decoder`], [`super::database`],
 //! [`crate::blobs::BlobStorePort`], and `tearleads_client::repos::incidents`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, RngPort, SqlQuery, StoragePort};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 
-use crate::blobs::BlobStorePort;
+use crate::blobs::{BlobByteSource, BlobError, BlobStorePort, SliceBlobSource};
+use crate::sync::hex_lower;
 
-use super::codec::{create_backup_file_name, encode_backup_archive};
+use super::codec::{
+    BackupByteSink, BlobSourceRef, VecBackupSink, create_backup_file_name,
+    encode_backup_to_sink_with_blobs,
+};
 use super::database::{
     preflight_security_anchors, read_backup_database, restore_backup_database,
     validate_backup_schema,
 };
-use super::decoder::decode_backup_archive;
+use super::decoder::decode_backup_archive_from_source;
 use super::{
-    BackupArchiveBlob, BackupPurgeConflictReport, EngineBackupError, ExportLocalBackupOptions,
-    ExportLocalBackupResult, IncidentRecordingOutcome, RestoreLocalBackupOptions,
-    RestoreLocalBackupResult,
+    BackupPurgeConflictReport, EngineBackupError, ExportLocalBackupOptions,
+    ExportLocalBackupResult, ExportLocalBackupStreamResult, IncidentRecordingOutcome,
+    RestoreLocalBackupOptions, RestoreLocalBackupResult,
 };
 
-/// Exports a live SQLite database (excluding device-local and virtual/FTS5
-/// tables) plus referenced attachment blobs into an optionally password-encrypted
-/// `.tbu` v19 archive.
+/// Streams a live SQLite database (excluding device-local and virtual/FTS5
+/// tables) plus referenced attachment blobs directly into `sink` as an
+/// optionally password-encrypted `.tbu` v19 archive without buffering all
+/// attachments or the output archive in RAM.
 ///
 /// # Errors
-/// Returns [`EngineBackupError`] if reading SQLite, reading blobs, or encoding
-/// the `.tbu` archive fails.
-pub fn export_local_backup<S, B, C, R>(
+/// Returns [`EngineBackupError`] if reading SQLite, opening/streaming blobs,
+/// encoding the `.tbu` archive, or writing to `sink` fails.
+pub fn export_local_backup_to_sink<S, B, C, R, W>(
     storage: &mut S,
     blob_store: &mut B,
     crypto: &C,
     rng: &mut R,
     options: &ExportLocalBackupOptions<'_>,
-) -> Result<ExportLocalBackupResult, EngineBackupError>
+    sink: &mut W,
+) -> Result<ExportLocalBackupStreamResult, EngineBackupError>
 where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
+    W: BackupByteSink + ?Sized,
 {
     let _ = storage.exec(&SqlQuery {
         sql: "BEGIN".to_owned(),
@@ -72,15 +79,14 @@ where
     let indexes = snapshot.indexes;
     let storage_keys = snapshot.storage_keys;
 
-    let mut blobs = Vec::new();
+    // Probe presence and committed lengths first, dropping each source immediately
+    // so only one attachment byte source is ever open during streaming export.
+    let mut present_blobs: Vec<(String, u64)> = Vec::new();
     let mut missing_keys = Vec::new();
     if options.include_blobs {
         for key in storage_keys {
-            match blob_store.read_blob(&key)? {
-                Some(bytes) => blobs.push(BackupArchiveBlob {
-                    storage_key: key,
-                    bytes,
-                }),
+            match blob_store.open_byte_source(&key)? {
+                Some(source) => present_blobs.push((key, source.byte_length())),
                 None => missing_keys.push(key),
             }
         }
@@ -88,29 +94,116 @@ where
         missing_keys = storage_keys;
     }
 
-    let (manifest, bytes) = encode_backup_archive(
+    let descriptors: Vec<(&str, u64)> = present_blobs
+        .iter()
+        .map(|(key, len)| (key.as_str(), *len))
+        .collect();
+
+    let (manifest, bytes_written) = encode_backup_to_sink_with_blobs(
         crypto,
         rng,
         &tables,
         &indexes,
-        &blobs,
+        &descriptors,
         &missing_keys,
         options.source.clone(),
         options.created_at,
         options.password,
         options.kdf_iterations,
+        sink,
+        |_, key| {
+            let source = blob_store.open_byte_source(key)?.ok_or_else(|| {
+                EngineBackupError::Blob(BlobError::Io(format!(
+                    "Backup blob \"{key}\" disappeared while exporting."
+                )))
+            })?;
+            Ok(BlobSourceRef::Owned(source))
+        },
     )?;
     let file_name = create_backup_file_name(&manifest);
-    Ok(ExportLocalBackupResult {
+    Ok(ExportLocalBackupStreamResult {
         file_name,
         manifest,
-        bytes,
+        bytes_written,
     })
 }
 
-struct BlobUndoEntry {
-    storage_key: String,
-    previous_bytes: Option<Vec<u8>>,
+/// Exports a live SQLite database plus referenced attachment blobs into an
+/// in-memory `.tbu` v19 byte buffer (thin wrapper over
+/// [`export_local_backup_to_sink`]).
+///
+/// # Errors
+/// Returns [`EngineBackupError`] if reading SQLite, reading blobs, or encoding
+/// the `.tbu` archive fails.
+pub fn export_local_backup<S, B, C, R>(
+    storage: &mut S,
+    blob_store: &mut B,
+    crypto: &C,
+    rng: &mut R,
+    options: &ExportLocalBackupOptions<'_>,
+) -> Result<ExportLocalBackupResult, EngineBackupError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut sink = VecBackupSink::new();
+    let streamed =
+        export_local_backup_to_sink(storage, blob_store, crypto, rng, options, &mut sink)?;
+    Ok(ExportLocalBackupResult {
+        file_name: streamed.file_name,
+        manifest: streamed.manifest,
+        bytes: sink.into_bytes(),
+    })
+}
+
+enum BlobUndoEntry {
+    DeleteKey(String),
+    RestoreFromStaged {
+        storage_key: String,
+        staged_key: String,
+    },
+}
+
+// Overwritten blobs are staged under a unique `tearleads-restore-undo-<hash>`
+// key during restore so rollback streams in bounded chunks instead of buffering
+// gigabytes in RAM. Normal commit and rollback always delete every staged key;
+// an abrupt process kill (`SIGKILL`) mid-restore may leave unreferenced staged
+// blob(s) on disk (opaque HMAC-named disk stores cannot enumerate by prefix).
+fn allocate_undo_storage_key<B: BlobStorePort + ?Sized, C: BulkCryptoPort + ?Sized>(
+    blob_store: &mut B,
+    crypto: &C,
+    now_ms: u64,
+    index: usize,
+    storage_key: &str,
+    reserved_keys: &BTreeSet<&str>,
+) -> Result<String, EngineBackupError> {
+    for attempt in 0_u32..16 {
+        let seed = format!("tearleads-restore-undo:{now_ms}:{index}:{attempt}:{storage_key}");
+        let digest = hex_lower(&crypto.sha256(seed.as_bytes()));
+        let candidate = format!("tearleads-restore-undo-{digest}");
+        if reserved_keys.contains(candidate.as_str()) {
+            continue;
+        }
+        if blob_store.open_byte_source(&candidate)?.is_none() {
+            return Ok(candidate);
+        }
+    }
+    Err(EngineBackupError::InvalidArchive(
+        "Could not allocate unique restore undo blob key.".to_owned(),
+    ))
+}
+
+fn cleanup_staged_undo_blobs<B: BlobStorePort + ?Sized>(
+    blob_store: &mut B,
+    undo: &[BlobUndoEntry],
+) {
+    for entry in undo {
+        if let BlobUndoEntry::RestoreFromStaged { staged_key, .. } = entry {
+            let _ = blob_store.delete_blob(staged_key);
+        }
+    }
 }
 
 fn rollback_blob_writes<B: BlobStorePort + ?Sized>(
@@ -119,12 +212,38 @@ fn rollback_blob_writes<B: BlobStorePort + ?Sized>(
 ) -> Vec<String> {
     let mut errors = Vec::new();
     for entry in undo.iter().rev() {
-        let res = match &entry.previous_bytes {
-            Some(bytes) => blob_store.write_blob(&entry.storage_key, bytes),
-            None => blob_store.delete_blob(&entry.storage_key),
-        };
-        if let Err(err) = res {
-            errors.push(format!("{}: {err}", entry.storage_key));
+        match entry {
+            BlobUndoEntry::DeleteKey(storage_key) => {
+                if let Err(err) = blob_store.delete_blob(storage_key) {
+                    errors.push(format!("{storage_key}: {err}"));
+                }
+            }
+            BlobUndoEntry::RestoreFromStaged {
+                storage_key,
+                staged_key,
+            } => {
+                let restored = match blob_store.open_byte_source(staged_key) {
+                    Ok(Some(staged_source)) => {
+                        let write_res = blob_store.write_byte_source(storage_key, &*staged_source);
+                        drop(staged_source);
+                        write_res
+                    }
+                    Ok(None) => Err(crate::blobs::BlobError::Io(format!(
+                        "staged undo blob '{staged_key}' missing during rollback"
+                    ))),
+                    Err(err) => Err(err),
+                };
+                match restored {
+                    Ok(()) => {
+                        if let Err(del_err) = blob_store.delete_blob(staged_key) {
+                            errors.push(format!("{staged_key}: {del_err}"));
+                        }
+                    }
+                    Err(err) => {
+                        errors.push(format!("{storage_key}: {err}"));
+                    }
+                }
+            }
         }
     }
     errors
@@ -174,24 +293,26 @@ fn record_purge_conflict_incident<S: StoragePort + ?Sized>(
     }
 }
 
-/// Authenticates and validates a `.tbu` v19 archive, preflights all 7 monotonic
-/// security anchors before touching storage, writes restored attachment blobs
-/// (rolling them back on any failure), atomically restores SQLite + migrates
-/// schema + reconciles purged documents + rebuilds all FTS5 virtual tables, and
-/// records a `security_incidents` entry if a `document_purge_checkpoints`
-/// conflict stops the restore.
+/// Streams, authenticates, and validates a `.tbu` v19 archive from
+/// `archive_source`, preflights all 7 monotonic security anchors before
+/// touching storage, streams restored attachment blobs via
+/// [`BlobStorePort::write_byte_source`] with streaming staged-key rollback on
+/// any failure, atomically restores SQLite + migrates schema + reconciles
+/// purged documents + rebuilds all FTS5 virtual tables, and records a
+/// `security_incidents` entry if a `document_purge_checkpoints` conflict stops
+/// the restore.
 ///
 /// # Errors
 /// Returns [`EngineBackupError::PurgeConflict`] on purge-pin conflict (after
 /// recording the security incident), or another [`EngineBackupError`] variant
 /// leaving both SQLite and `blob_store` rolled back.
 #[allow(clippy::cast_precision_loss)]
-pub fn restore_local_backup<S, B, C, K>(
+pub fn restore_local_backup_from_source<S, B, C, K, Src>(
     storage: &mut S,
     blob_store: &mut B,
     crypto: &C,
     clock: &K,
-    archive_bytes: &[u8],
+    archive_source: &Src,
     options: &RestoreLocalBackupOptions<'_>,
 ) -> Result<RestoreLocalBackupResult, EngineBackupError>
 where
@@ -199,8 +320,9 @@ where
     B: BlobStorePort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     K: ClockPort + ?Sized,
+    Src: BlobByteSource + ?Sized,
 {
-    let decoded = decode_backup_archive(crypto, archive_bytes, options.password)?;
+    let decoded = decode_backup_archive_from_source(crypto, archive_source, options.password)?;
     validate_backup_schema(&decoded.tables, &decoded.indexes)?;
     let now_ms = clock.now_ms();
 
@@ -223,15 +345,38 @@ where
         return Err(err);
     }
 
+    let reserved_keys: BTreeSet<&str> = decoded
+        .blobs
+        .iter()
+        .map(|blob| blob.storage_key.as_str())
+        .collect();
     let mut undo = Vec::with_capacity(decoded.blobs.len());
     let restore_outcome: Result<usize, EngineBackupError> = (|| {
-        for blob in &decoded.blobs {
-            let previous_bytes = blob_store.read_blob(&blob.storage_key)?;
-            undo.push(BlobUndoEntry {
-                storage_key: blob.storage_key.clone(),
-                previous_bytes,
-            });
-            blob_store.write_blob(&blob.storage_key, &blob.bytes)?;
+        for (idx, blob) in decoded.blobs.iter().enumerate() {
+            if let Some(existing_source) = blob_store.open_byte_source(&blob.storage_key)? {
+                let staged_key = allocate_undo_storage_key(
+                    blob_store,
+                    crypto,
+                    now_ms,
+                    idx,
+                    &blob.storage_key,
+                    &reserved_keys,
+                )?;
+                let stage_res = blob_store.write_byte_source(&staged_key, &*existing_source);
+                drop(existing_source);
+                if let Err(stage_err) = stage_res {
+                    let _ = blob_store.delete_blob(&staged_key);
+                    return Err(stage_err.into());
+                }
+                undo.push(BlobUndoEntry::RestoreFromStaged {
+                    storage_key: blob.storage_key.clone(),
+                    staged_key,
+                });
+            } else {
+                undo.push(BlobUndoEntry::DeleteKey(blob.storage_key.clone()));
+            }
+            let blob_source = decoded.open_blob_source(blob);
+            blob_store.write_byte_source(&blob.storage_key, &blob_source)?;
         }
         restore_backup_database(
             storage,
@@ -243,11 +388,14 @@ where
     })();
 
     match restore_outcome {
-        Ok(rebuilt_fts_tables) => Ok(RestoreLocalBackupResult {
-            manifest: decoded.manifest,
-            restored_blob_count: decoded.blobs.len(),
-            rebuilt_fts_tables,
-        }),
+        Ok(rebuilt_fts_tables) => {
+            cleanup_staged_undo_blobs(blob_store, &undo);
+            Ok(RestoreLocalBackupResult {
+                manifest: decoded.manifest,
+                restored_blob_count: decoded.blobs.len(),
+                rebuilt_fts_tables,
+            })
+        }
         Err(err) => {
             let blob_rollback_errors = rollback_blob_writes(blob_store, &undo);
             if let EngineBackupError::Validation(BackupError::PurgeConflict(conflict)) = err {
@@ -274,4 +422,28 @@ where
             Err(err)
         }
     }
+}
+
+/// Restores an in-memory `.tbu` v19 archive slice (thin compatibility wrapper
+/// over [`restore_local_backup_from_source`]).
+///
+/// # Errors
+/// Returns [`EngineBackupError::PurgeConflict`] on purge-pin conflict, or
+/// another [`EngineBackupError`] leaving both SQLite and `blob_store` rolled back.
+pub fn restore_local_backup<S, B, C, K>(
+    storage: &mut S,
+    blob_store: &mut B,
+    crypto: &C,
+    clock: &K,
+    archive_bytes: &[u8],
+    options: &RestoreLocalBackupOptions<'_>,
+) -> Result<RestoreLocalBackupResult, EngineBackupError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let source = SliceBlobSource(archive_bytes);
+    restore_local_backup_from_source(storage, blob_store, crypto, clock, &source, options)
 }

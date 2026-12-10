@@ -5,19 +5,23 @@
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use tearleads_client::ports::RngPort;
 use tearleads_core::hash::hmac_sha256;
+use tearleads_engine::blobs::envelope::ENCRYPTED_BLOB_CHUNK_SIZE;
 use tearleads_engine::blobs::{
-    BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto,
+    BlobByteSource, BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore,
+    PureRustBulkCrypto, SliceBlobSource, read_all_blob_source,
 };
 use tearleads_engine::sync::hex_lower;
 use tearleads_sqlite::WriteGuard;
 use zeroize::Zeroizing;
 
 use crate::clock_rng::NativeRng;
+use crate::disk_blobs_source::DiskBlobSource;
+pub use crate::disk_blobs_source::FileBlobSource;
 use crate::error::HostError;
 
 /// Suffix for finalized blob files on disk (matching `fileBlobStore.ts`).
@@ -132,36 +136,48 @@ impl DiskBlobStore {
 
 impl BlobStorePort for DiskBlobStore {
     fn read_blob(&mut self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
-        let path = self.path_for(storage_key)?;
-        let pre_meta = match fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(BlobError::Io(err.to_string())),
+        let Some(source) = self.open_byte_source(storage_key)? else {
+            return Ok(None);
         };
-        if pre_meta.file_type().is_symlink() || !pre_meta.is_file() {
-            return Err(BlobError::Io(format!(
-                "refusing to read non-regular blob path {}",
-                path.display()
-            )));
-        }
-        let mut file = match open_regular_readonly_nofollow(&path) {
-            Ok(f) => f,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(BlobError::Io(err.to_string())),
-        };
-        let opened_meta = file.metadata().map_err(|e| BlobError::Io(e.to_string()))?;
-        if !opened_meta.is_file() {
-            return Err(BlobError::Io(
-                "blob handle is not a regular file".to_owned(),
-            ));
-        }
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)
-            .map_err(|e| BlobError::Io(e.to_string()))?;
-        Ok(Some(buf))
+        read_all_blob_source(&*source).map(Some)
     }
 
     fn write_blob(&mut self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        self.write_byte_source(storage_key, &SliceBlobSource(bytes))
+    }
+
+    fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError> {
+        self.assert_writable()?;
+        let path = self.path_for(storage_key)?;
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(BlobError::Io(err.to_string())),
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(BlobError::Io(format!(
+                "refusing to remove non-regular blob path {}",
+                path.display()
+            )));
+        }
+        fs::remove_file(&path).map_err(|e| BlobError::Io(e.to_string()))?;
+        sync_directory_best_effort(&self.directory);
+        Ok(())
+    }
+
+    fn open_byte_source(
+        &mut self,
+        storage_key: &str,
+    ) -> Result<Option<Box<dyn BlobByteSource>>, BlobError> {
+        let path = self.path_for(storage_key)?;
+        Ok(DiskBlobSource::open(path)?.map(|src| Box::new(src) as Box<dyn BlobByteSource>))
+    }
+
+    fn write_byte_source(
+        &mut self,
+        storage_key: &str,
+        source: &dyn BlobByteSource,
+    ) -> Result<(), BlobError> {
         self.assert_writable()?;
         let dest = self.path_for(storage_key)?;
         if let Ok(existing) = fs::symlink_metadata(&dest)
@@ -188,8 +204,26 @@ impl BlobStorePort for DiskBlobStore {
         let write_result = (|| -> Result<(), BlobError> {
             let mut file =
                 create_private_new_file(&temp_path).map_err(|e| BlobError::Io(e.to_string()))?;
-            file.write_all(bytes)
-                .map_err(|e| BlobError::Io(e.to_string()))?;
+            let total = source.byte_length();
+            if total == 0 {
+                let _ = source.read_range(0, 0)?;
+            } else {
+                let chunk_cap = u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE).unwrap_or(1);
+                let mut offset = 0_u64;
+                while offset < total {
+                    let remaining = total - offset;
+                    let chunk_len = usize::try_from(remaining.min(chunk_cap)).unwrap_or(0);
+                    let chunk = source.read_range(offset, chunk_len)?;
+                    if chunk.len() != chunk_len {
+                        return Err(BlobError::Io(
+                            "blob byte source returned fewer bytes than requested".to_owned(),
+                        ));
+                    }
+                    file.write_all(&chunk)
+                        .map_err(|e| BlobError::Io(e.to_string()))?;
+                    offset = offset.saturating_add(u64::try_from(chunk_len).unwrap_or(0));
+                }
+            }
             file.sync_all().map_err(|e| BlobError::Io(e.to_string()))?;
             drop(file);
             self.assert_writable()?;
@@ -201,25 +235,6 @@ impl BlobStorePort for DiskBlobStore {
             let _ = fs::remove_file(&temp_path);
             return Err(err);
         }
-        sync_directory_best_effort(&self.directory);
-        Ok(())
-    }
-
-    fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError> {
-        self.assert_writable()?;
-        let path = self.path_for(storage_key)?;
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(BlobError::Io(err.to_string())),
-        };
-        if meta.file_type().is_symlink() || !meta.is_file() {
-            return Err(BlobError::Io(format!(
-                "refusing to remove non-regular blob path {}",
-                path.display()
-            )));
-        }
-        fs::remove_file(&path).map_err(|e| BlobError::Io(e.to_string()))?;
         sync_directory_best_effort(&self.directory);
         Ok(())
     }
@@ -290,27 +305,6 @@ fn create_private_new_file(path: &Path) -> Result<File, std::io::Error> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
-    }
-    opts.open(path)
-}
-
-fn open_regular_readonly_nofollow(path: &Path) -> Result<File, std::io::Error> {
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(not(unix))]
-    {
-        let meta = fs::symlink_metadata(path)?;
-        if meta.file_type().is_symlink() {
-            return Err(std::io::Error::new(
-                ErrorKind::PermissionDenied,
-                "refusing symbolic link blob path",
-            ));
-        }
     }
     opts.open(path)
 }

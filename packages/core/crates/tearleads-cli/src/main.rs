@@ -4,6 +4,7 @@ mod args;
 mod args_types;
 mod cmd_account;
 mod cmd_backup;
+mod cmd_backup_io;
 mod cmd_fs;
 mod cmd_identity;
 mod cmd_storage;
@@ -15,6 +16,8 @@ mod runner;
 mod args_tests;
 #[cfg(test)]
 mod cli_backup_fs_tests;
+#[cfg(test)]
+mod cli_backup_stream_tests;
 #[cfg(test)]
 mod cli_fs_tests;
 #[cfg(test)]
