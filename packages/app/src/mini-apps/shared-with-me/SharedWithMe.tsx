@@ -19,6 +19,15 @@ import "./SharedWithMe.css";
 
 const EMPTY_ICON = <FolderUserIcon size={40} weight="light" />;
 
+function RefreshErrorStatus({ message }: { readonly message: string | null }) {
+  if (!message) return null;
+  return (
+    <MiniAppStatus role="alert" tone="error">
+      {message}
+    </MiniAppStatus>
+  );
+}
+
 /**
  * Every folder this user can reach, with the organization it came from and
  * their permission on it, independent of which organization is the active
@@ -83,11 +92,9 @@ export function SharedWithMe() {
   if (surfaceState) {
     return (
       <MiniAppRoot className="shared-with-me">
-        {!surfaceState.busy && refreshError ? (
-          <MiniAppStatus role="alert" tone="error">
-            {refreshError}
-          </MiniAppStatus>
-        ) : null}
+        {surfaceState.busy ? null : (
+          <RefreshErrorStatus message={refreshError} />
+        )}
         <MiniAppStatePanel
           busy={surfaceState.busy}
           description={surfaceState.description}
@@ -100,11 +107,7 @@ export function SharedWithMe() {
 
   return (
     <MiniAppRoot className="shared-with-me">
-      {refreshError ? (
-        <MiniAppStatus role="alert" tone="error">
-          {refreshError}
-        </MiniAppStatus>
-      ) : null}
+      <RefreshErrorStatus message={refreshError} />
       {syncChoices.error ? (
         <MiniAppStatus role="alert" tone="error">
           {syncChoices.error}

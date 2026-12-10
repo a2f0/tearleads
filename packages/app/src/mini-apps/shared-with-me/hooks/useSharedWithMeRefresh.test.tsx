@@ -288,3 +288,41 @@ test("reports null memberships as a failure only while online and ignores databa
   expect(result.current.refreshError).toBeNull();
   expect(logError).toHaveBeenCalledTimes(0);
 });
+
+test("unmounting during a refresh aborts the signal and ignores late settlement", async () => {
+  const reconcileGate = deferred<void>();
+  let capturedSignal: AbortSignal | undefined;
+  const logError = mock(() => undefined);
+
+  const view = renderHook(() =>
+    useSharedWithMeRefresh({
+      canReachServer: true,
+      logError,
+      reconciler: {
+        reconcileRootContainersNow: (options?: ReconcileRootOptions) => {
+          capturedSignal = options?.signal;
+          return reconcileGate.promise;
+        },
+      },
+      refreshMemberships: async () => [],
+      scopeKey: "scope-a",
+    }),
+  );
+
+  let run: Promise<void> = Promise.resolve();
+  await act(async () => {
+    run = view.result.current.refresh();
+    await Promise.resolve();
+  });
+  expect(capturedSignal?.aborted).toBe(false);
+
+  view.unmount();
+  expect(capturedSignal?.aborted).toBe(true);
+
+  await act(async () => {
+    reconcileGate.reject(new Error("late failure after unmount"));
+    await run;
+  });
+
+  expect(logError).toHaveBeenCalledTimes(0);
+});

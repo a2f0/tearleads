@@ -1,8 +1,6 @@
-import {
-  isDatabaseUnavailableError,
-  isProjectionVerificationCancelledError,
-  type OrganizationMembership,
-  type ReconciliationService,
+import type {
+  OrganizationMembership,
+  ReconciliationService,
 } from "@tearleads/client-sdk";
 import {
   type Dispatch,
@@ -18,20 +16,15 @@ import {
   type SharedWithMeRefreshEvent,
   transitionSharedWithMeRefresh,
 } from "../model/sharedWithMeRefreshMachine";
+import {
+  executeSharedWithMeRefresh,
+  type SharedWithMeRefreshRunOutcome,
+} from "../model/sharedWithMeRefreshRun";
 
 interface ActiveRefreshRun {
   readonly controller: AbortController;
   readonly request: object;
 }
-
-interface CapturedError {
-  readonly error: unknown;
-}
-
-type RefreshRunOutcome =
-  | { readonly status: "succeeded" }
-  | { readonly status: "interrupted" }
-  | { readonly error?: unknown; readonly status: "failed" };
 
 export interface SharedWithMeRefreshParams {
   readonly canReachServer: boolean;
@@ -52,113 +45,13 @@ export interface SharedWithMeRefreshControls {
   readonly refreshError: string | null;
 }
 
-function isIgnorableRefreshError(error: unknown): boolean {
-  return (
-    isDatabaseUnavailableError(error) ||
-    isProjectionVerificationCancelledError(error)
-  );
-}
-
-function classifyRefreshOutcome(input: {
-  readonly aborted: boolean;
-  readonly membershipsError: CapturedError | null;
-  readonly membershipsFailed: boolean;
-  readonly reconcileError: CapturedError | null;
-  readonly sameScope: boolean;
-}): RefreshRunOutcome {
-  if (input.aborted || !input.sameScope) {
-    return { status: "interrupted" };
-  }
-  const realError =
-    (input.reconcileError &&
-      !isIgnorableRefreshError(input.reconcileError.error) &&
-      input.reconcileError) ||
-    (input.membershipsError &&
-      !isIgnorableRefreshError(input.membershipsError.error) &&
-      input.membershipsError);
-  if (realError) {
-    return { error: realError.error, status: "failed" };
-  }
-  if (input.reconcileError || input.membershipsError) {
-    return { status: "interrupted" };
-  }
-  return input.membershipsFailed
-    ? { status: "failed" }
-    : { status: "succeeded" };
-}
-
-async function runMembershipsStep(input: {
-  readonly canReachServerAtEnd: () => boolean;
-  readonly canReachServerAtStart: boolean;
-  readonly refreshMemberships: () => Promise<OrganizationMembership[] | null>;
-  readonly signal: AbortSignal;
-}): Promise<{
-  readonly error: CapturedError | null;
-  readonly failed: boolean;
-}> {
-  try {
-    const memberships = await input.refreshMemberships();
-    const failed =
-      memberships === null &&
-      input.canReachServerAtStart &&
-      input.canReachServerAtEnd() &&
-      !input.signal.aborted;
-    return { error: null, failed };
-  } catch (error: unknown) {
-    return { error: { error }, failed: false };
-  }
-}
-
-async function runRootReconcileStep(input: {
-  readonly isSameScope: () => boolean;
-  readonly reconciler: Pick<
-    ReconciliationService,
-    "reconcileRootContainersNow"
-  >;
-  readonly signal: AbortSignal;
-}): Promise<CapturedError | null> {
-  if (input.signal.aborted || !input.isSameScope()) {
-    return null;
-  }
-  try {
-    await input.reconciler.reconcileRootContainersNow({
-      freshListing: true,
-      signal: input.signal,
-    });
-    return null;
-  } catch (error: unknown) {
-    return { error };
-  }
-}
-
-async function executeSharedWithMeRefresh(input: {
-  readonly canReachServerAtEnd: () => boolean;
-  readonly canReachServerAtStart: boolean;
-  readonly isSameScope: () => boolean;
-  readonly reconciler: Pick<
-    ReconciliationService,
-    "reconcileRootContainersNow"
-  >;
-  readonly refreshMemberships: () => Promise<OrganizationMembership[] | null>;
-  readonly signal: AbortSignal;
-}): Promise<RefreshRunOutcome> {
-  // Refresh memberships first so any cross-device pause or resume takes effect
-  // before the root container sweep lists shared folders and org roots.
-  const memberships = await runMembershipsStep(input);
-  const reconcileError = await runRootReconcileStep(input);
-  return classifyRefreshOutcome({
-    aborted: input.signal.aborted,
-    membershipsError: memberships.error,
-    membershipsFailed: memberships.failed,
-    reconcileError,
-    sameScope: input.isSameScope(),
-  });
-}
-
 function dispatchRefreshOutcome(input: {
   readonly dispatch: Dispatch<SharedWithMeRefreshEvent>;
   readonly logError: (message: string, error?: unknown) => void;
-  readonly outcome: RefreshRunOutcome;
+  readonly outcome: Exclude<
+    SharedWithMeRefreshRunOutcome,
+    { readonly status: "aborted" }
+  >;
   readonly request: object;
 }): void {
   if (input.outcome.status === "failed") {
@@ -199,36 +92,33 @@ export function useSharedWithMeRefresh(
   const paramsRef = useRef(params);
   paramsRef.current = params;
 
+  const abortActiveRun = useCallback((reason: string): object | null => {
+    const active = activeRunRef.current;
+    if (!active) return null;
+    activeRunRef.current = null;
+    active.controller.abort(new DOMException(reason, "AbortError"));
+    return active.request;
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      activeRunRef.current = null;
+      abortActiveRun("Shared with Me unmounted");
     };
-  }, []);
+  }, [abortActiveRun]);
 
   useEffect(() => {
     if (scopeRef.current === scopeKey) return;
     scopeRef.current = scopeKey;
-    const active = activeRunRef.current;
-    if (active) {
-      activeRunRef.current = null;
-      active.controller.abort(
-        new DOMException("Shared with Me scope changed", "AbortError"),
-      );
-    }
+    abortActiveRun("Shared with Me scope changed");
     dispatch({ type: "reset" });
-  }, [scopeKey]);
+  }, [abortActiveRun, scopeKey]);
 
   const cancelRefresh = useCallback(() => {
-    const active = activeRunRef.current;
-    if (!active) return;
-    activeRunRef.current = null;
-    active.controller.abort(
-      new DOMException("Shared with Me refresh cancelled", "AbortError"),
-    );
-    dispatch({ request: active.request, type: "cancelled" });
-  }, []);
+    const request = abortActiveRun("Shared with Me refresh cancelled");
+    if (request) dispatch({ request, type: "cancelled" });
+  }, [abortActiveRun]);
 
   const refresh = useCallback(async () => {
     if (activeRunRef.current !== null) return;
@@ -251,14 +141,12 @@ export function useSharedWithMeRefresh(
     if (activeRunRef.current?.request === request) {
       activeRunRef.current = null;
     }
-    if (
-      controller.signal.aborted ||
-      !mountedRef.current ||
-      scopeRef.current !== startedScope
-    ) {
+    if (!mountedRef.current || outcome.status === "aborted") {
       return;
     }
-    setNamesRefreshRevision((current) => current + 1);
+    if (outcome.status !== "interrupted") {
+      setNamesRefreshRevision((current) => current + 1);
+    }
     dispatchRefreshOutcome({
       dispatch,
       logError: paramsRef.current.logError,
