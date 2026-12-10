@@ -12,11 +12,13 @@ import { join } from "node:path";
 
 const MAX_ACTIVE_UPLOADS = 16;
 export const MAX_NATIVE_BLOB_READ_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const IS_WINDOWS = process.platform === "win32";
 const OPEN_NOFOLLOW_FLAG = IS_WINDOWS ? 0 : fsConstants.O_NOFOLLOW;
 
 interface ActiveBlobUpload {
+  bytesWritten: number;
   readonly dirPath: string;
   readonly filePath: string;
   readonly handle: FileHandle;
@@ -25,6 +27,7 @@ interface ActiveBlobUpload {
 }
 
 export interface NativeBlobManagerOptions {
+  readonly maxUploadBytes?: number | undefined;
   readonly now?: (() => number) | undefined;
   readonly uploadIdleTimeoutMs?: number | undefined;
 }
@@ -140,12 +143,14 @@ function assertRangeBounds(
 
 export class NativeBlobManager {
   private readonly blobsDir: string;
+  private readonly maxUploadBytes: number;
   private readonly now: () => number;
   private readonly uploadIdleTimeoutMs: number;
   private readonly uploads = new Map<string, ActiveBlobUpload>();
 
   constructor(blobsDir: string, options: NativeBlobManagerOptions = {}) {
     this.blobsDir = blobsDir;
+    this.maxUploadBytes = options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
     this.now = options.now ?? Date.now;
     this.uploadIdleTimeoutMs =
       options.uploadIdleTimeoutMs ?? DEFAULT_UPLOAD_IDLE_TIMEOUT_MS;
@@ -264,6 +269,7 @@ export class NativeBlobManager {
       OPEN_NOFOLLOW_FLAG;
     const handle = await open(tmpPath, flags, 0o600);
     this.uploads.set(uploadId, {
+      bytesWritten: 0,
       dirPath,
       filePath,
       handle,
@@ -279,6 +285,12 @@ export class NativeBlobManager {
     if (!upload) {
       throw new Error("Unknown or closed native blob upload.");
     }
+    if (upload.bytesWritten + chunk.byteLength > this.maxUploadBytes) {
+      await this.abortWrite(uploadId);
+      throw new Error(
+        `Native blob upload exceeds maximum size (${this.maxUploadBytes} bytes).`,
+      );
+    }
     upload.lastActivityMs = this.now();
     let written = 0;
     while (written < chunk.byteLength) {
@@ -291,6 +303,7 @@ export class NativeBlobManager {
         throw new Error("Short write while writing native blob chunk.");
       }
       written += bytesWritten;
+      upload.bytesWritten += bytesWritten;
     }
   }
 

@@ -190,3 +190,13 @@ test("Windows x64 releases define their own renderer and main-process target", (
     environment: "staging",
   });
 });
+
+test("renderer environment defines native storage requirement from TEARLEADS_CORE_USE_PREBUILT_WASM", () => {
+  const key = "TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED";
+  expect(createRendererEnvironmentDefines({})[key]).toBe("true");
+  expect(
+    createRendererEnvironmentDefines({ TEARLEADS_CORE_USE_PREBUILT_WASM: "1" })[
+      key
+    ],
+  ).toBe("false");
+});

@@ -131,6 +131,24 @@ describe("NativeBlobManager", () => {
     expect(chunk?.totalByteLength).toBe(MAX_NATIVE_BLOB_READ_BYTES + 1);
   });
 
+  test("aborts streaming upload when maxUploadBytes cap is exceeded", async () => {
+    const capped = new NativeBlobManager(join(rootDir, "capped"), {
+      maxUploadBytes: 10,
+    });
+    try {
+      const uploadId = await capped.beginWrite("ns", "cap-test");
+      await capped.appendChunk(uploadId, ENCODER.encode("123456"));
+      await expect(
+        capped.appendChunk(uploadId, ENCODER.encode("78901")),
+      ).rejects.toThrow("exceeds maximum size");
+      await expect(capped.commitWrite(uploadId)).rejects.toThrow(
+        "Unknown or closed",
+      );
+    } finally {
+      await capped.closeAll();
+    }
+  });
+
   test("hashes namespaces and keys to prevent path traversal and supports wipeAll", async () => {
     const payload = ENCODER.encode("contained-secret");
     await manager.writeBytes("../escape", "../../etc/passwd", payload);

@@ -26,6 +26,7 @@ import { transitionNativeSqliteRuntimeState } from "./renderer/electrobunNativeS
 import {
   createElectrobunNativeBridgeClient,
   readElectrobunNativeBridgeConfig,
+  resolveElectrobunNativeStorageConfig,
 } from "./renderer/nativeBridgeClient";
 
 const ENCODER = new TextEncoder();
@@ -247,5 +248,51 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
         type: "close",
       }).effect,
     ).toEqual({ type: "none" });
+  });
+
+  test("fails closed when native storage is required and preload config is missing or disabled", () => {
+    expect(() => resolveElectrobunNativeStorageConfig(null, true)).toThrow(
+      "was not injected by the host preload",
+    );
+    expect(() =>
+      resolveElectrobunNativeStorageConfig(
+        { nativeStorage: false, token },
+        true,
+      ),
+    ).toThrow("was not injected by the host preload");
+    expect(resolveElectrobunNativeStorageConfig(null, false)).toBeNull();
+    expect(
+      resolveElectrobunNativeStorageConfig(
+        { nativeStorage: true, token },
+        true,
+      ),
+    ).toEqual({ nativeStorage: true, token });
+  });
+
+  test("routes oversized writeBytes payloads through chunked streaming", async () => {
+    const requestedPaths: string[] = [];
+    const bridgeClient = createElectrobunNativeBridgeClient(
+      token,
+      async (path, init) => {
+        requestedPaths.push(path);
+        const headers = new Headers(init?.headers);
+        headers.set("host", "127.0.0.1:3002");
+        headers.set("origin", "http://127.0.0.1:3002");
+        const res = await handler(
+          new Request(`http://127.0.0.1:3002${path}`, { ...init, headers }),
+        );
+        if (!res) throw new Error(`Unhandled ${path}`);
+        return res;
+      },
+    );
+    const store = createElectrobunNativeBlobStore(bridgeClient, "stream-write");
+    const payload = new Uint8Array(4 * 1024 * 1024 + 64);
+    payload.fill(7);
+    await store.writeBytes("oversized-direct", payload);
+    expect(requestedPaths).toContain("/__electrobun/native/blobs/write-begin");
+    expect(requestedPaths).toContain("/__electrobun/native/blobs/write-commit");
+    expect((await store.readBytes("oversized-direct"))?.byteLength).toBe(
+      payload.byteLength,
+    );
   });
 });

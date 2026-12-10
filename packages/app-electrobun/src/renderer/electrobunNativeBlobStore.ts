@@ -229,11 +229,27 @@ export function createElectrobunNativeBlobStore(
       );
     },
     async writeBytes(storageKey, bytes, assertCurrent) {
-      await writeSingleShot(
+      if (bytes.byteLength <= SINGLE_SHOT_WRITE_LIMIT) {
+        await writeSingleShot(
+          bridge,
+          namespace,
+          storageKey,
+          bytes,
+          assertCurrent,
+        );
+        return;
+      }
+      await writeStreaming(
         bridge,
         namespace,
         storageKey,
-        bytes,
+        {
+          byteLength: bytes.byteLength,
+          async read(offset, byteLength) {
+            assertReadRange(bytes.byteLength, offset, byteLength);
+            return bytes.slice(offset, offset + byteLength);
+          },
+        },
         assertCurrent,
       );
     },

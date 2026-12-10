@@ -24,8 +24,26 @@ export interface ElectrobunNativeHost {
   readonly preloadScript: string;
 }
 
-function configureNativeLibraryPath(packageDir: string | undefined): void {
-  if (existsSync(resolveNativeLibraryPath())) {
+export interface ElectrobunNativeHostDeps {
+  readonly existsSync?: typeof existsSync | undefined;
+  readonly isNativeLibraryAvailable?:
+    | typeof isNativeLibraryAvailable
+    | undefined;
+  readonly nativeLibraryFileName?: typeof nativeLibraryFileName | undefined;
+  readonly openNativeMemoryDatabase?:
+    | typeof openNativeMemoryDatabase
+    | undefined;
+  readonly resolveNativeLibraryPath?:
+    | typeof resolveNativeLibraryPath
+    | undefined;
+  readonly setNativeLibraryPath?: typeof setNativeLibraryPath | undefined;
+}
+
+function configureNativeLibraryPath(
+  packageDir: string | undefined,
+  deps: Required<ElectrobunNativeHostDeps>,
+): void {
+  if (deps.existsSync(deps.resolveNativeLibraryPath())) {
     return;
   }
   if (!packageDir) {
@@ -34,46 +52,80 @@ function configureNativeLibraryPath(packageDir: string | undefined): void {
   const workspaceLibraryPath = resolve(
     packageDir,
     "../core/pkg/native",
-    nativeLibraryFileName(),
+    deps.nativeLibraryFileName(),
   );
-  if (existsSync(workspaceLibraryPath)) {
-    setNativeLibraryPath(workspaceLibraryPath);
+  if (deps.existsSync(workspaceLibraryPath)) {
+    deps.setNativeLibraryPath(workspaceLibraryPath);
   }
 }
 
-function verifyNativeSqliteLoads(): void {
-  if (!isNativeLibraryAvailable()) {
+function verifyNativeSqliteLoads(
+  deps: Required<ElectrobunNativeHostDeps>,
+): void {
+  if (!deps.isNativeLibraryAvailable()) {
     throw new Error(
-      `Native Tearleads Rust library not found at ${resolveNativeLibraryPath()}.`,
+      `Native Tearleads Rust library not found at ${deps.resolveNativeLibraryPath()}.`,
     );
   }
-  const probe = openNativeMemoryDatabase();
+  const probe = deps.openNativeMemoryDatabase();
   probe.close();
 }
 
-export function createElectrobunNativeHost(options: {
-  readonly allowedHost: string;
-  readonly allowedOrigin: string;
-  readonly packageDir: string | undefined;
-  readonly requireNativeStorage: boolean;
-  readonly userDataDir: string;
-}): ElectrobunNativeHost {
-  configureNativeLibraryPath(options.packageDir);
+/**
+ * Greenfield desktop storage host: boots Electrobun directly onto native Rust
+ * `SQLite3MultipleCiphers` and atomic disk blobs under `Utils.paths.userData`
+ * (no legacy OPFS migration). When `requireNativeStorage` is true or native
+ * store directories already exist on disk, any native load failure aborts
+ * startup instead of silently opening a separate OPFS copy.
+ */
+export function createElectrobunNativeHost(
+  options: {
+    readonly allowedHost: string;
+    readonly allowedOrigin: string;
+    readonly packageDir: string | undefined;
+    readonly requireNativeStorage: boolean;
+    readonly userDataDir: string;
+  },
+  overrides: ElectrobunNativeHostDeps = {},
+): ElectrobunNativeHost {
+  const deps: Required<ElectrobunNativeHostDeps> = {
+    existsSync: overrides.existsSync ?? existsSync,
+    isNativeLibraryAvailable:
+      overrides.isNativeLibraryAvailable ?? isNativeLibraryAvailable,
+    nativeLibraryFileName:
+      overrides.nativeLibraryFileName ?? nativeLibraryFileName,
+    openNativeMemoryDatabase:
+      overrides.openNativeMemoryDatabase ?? openNativeMemoryDatabase,
+    resolveNativeLibraryPath:
+      overrides.resolveNativeLibraryPath ?? resolveNativeLibraryPath,
+    setNativeLibraryPath:
+      overrides.setNativeLibraryPath ?? setNativeLibraryPath,
+  };
+
+  configureNativeLibraryPath(options.packageDir, deps);
 
   const sqliteDir = join(options.userDataDir, "native-sqlite");
   const blobsDir = join(options.userDataDir, "native-blobs");
-  const hasExistingNativeStore = existsSync(sqliteDir) || existsSync(blobsDir);
+  const hasExistingNativeStore =
+    deps.existsSync(sqliteDir) || deps.existsSync(blobsDir);
   const mustUseNativeStorage =
     options.requireNativeStorage || hasExistingNativeStore;
 
   let nativeStorage = false;
   if (mustUseNativeStorage) {
-    // Fail closed rather than silently booting into a separate OPFS copy.
-    verifyNativeSqliteLoads();
+    verifyNativeSqliteLoads(deps);
     nativeStorage = true;
-  } else if (isNativeLibraryAvailable()) {
-    verifyNativeSqliteLoads();
-    nativeStorage = true;
+  } else if (deps.isNativeLibraryAvailable()) {
+    try {
+      verifyNativeSqliteLoads(deps);
+      nativeStorage = true;
+    } catch (error) {
+      console.warn(
+        "electrobun: optional native Rust library failed probe; falling back to SQLite worker",
+        error,
+      );
+      nativeStorage = false;
+    }
   }
 
   const token = createNativeBridgeToken();

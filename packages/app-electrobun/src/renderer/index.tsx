@@ -19,6 +19,7 @@ import { shareTelemetryConsentWithMainProcess } from "./mainProcessTelemetryCons
 import {
   createElectrobunNativeBridgeClient,
   readElectrobunNativeBridgeConfig,
+  resolveElectrobunNativeStorageConfig,
 } from "./nativeBridgeClient";
 
 function createFallbackWorkerSQLiteRuntime() {
@@ -35,13 +36,18 @@ function createFallbackWorkerSQLiteRuntime() {
   });
 }
 
-const bridgeConfig = readElectrobunNativeBridgeConfig();
-const nativeBridgeClient = bridgeConfig
-  ? createElectrobunNativeBridgeClient(bridgeConfig.token)
-  : null;
-const useNativeStorage = Boolean(
-  bridgeConfig?.nativeStorage && nativeBridgeClient,
+const requireNativeStorage =
+  typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED === "boolean"
+    ? TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED
+    : false;
+const nativeStorageConfig = resolveElectrobunNativeStorageConfig(
+  readElectrobunNativeBridgeConfig(),
+  requireNativeStorage,
 );
+const nativeBridgeClient = nativeStorageConfig
+  ? createElectrobunNativeBridgeClient(nativeStorageConfig.token)
+  : null;
+const useNativeStorage = nativeBridgeClient !== null;
 
 const elem = document.getElementById("root");
 if (!elem) {

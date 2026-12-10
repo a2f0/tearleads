@@ -3,10 +3,12 @@
   "extends": ["//"],
   "tasks": {
     "build": {
+      "env": ["TEARLEADS_CORE_USE_PREBUILT_WASM"],
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/core/pkg/native/*",
         "$TURBO_ROOT$/scripts/lib/withBuildInfoEnv.sh",
         "$TURBO_ROOT$/scripts/lib/packageVersions.ts"
       ]
@@ -15,6 +17,7 @@
       "description": "Release suites read repository scripts and the downloads Terraform stacks by path. Explicit globs bypass .gitignore, so the negations keep local state out of the hash.",
       "inputs": [
         "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/packages/core/pkg/native/*",
         "$TURBO_ROOT$/scripts/**",
         "!$TURBO_ROOT$/scripts/localstack/data/**",
         "$TURBO_ROOT$/terraform/scripts/**",

@@ -61,6 +61,27 @@ export function readElectrobunNativeBridgeConfig(
   );
 }
 
+/**
+ * Resolves whether this renderer uses the native Rust host bridge or the
+ * explicit worker fallback. When the build requires native storage, a missing
+ * or disabled preload config fails closed instead of silently opening a
+ * separate OPFS database.
+ */
+export function resolveElectrobunNativeStorageConfig(
+  config: ElectrobunNativeBridgeConfig | null,
+  requireNativeStorage: boolean,
+): ElectrobunNativeBridgeConfig | null {
+  if (config?.nativeStorage) {
+    return config;
+  }
+  if (requireNativeStorage) {
+    throw new Error(
+      "Electrobun native storage bridge config was not injected by the host preload.",
+    );
+  }
+  return null;
+}
+
 export function createElectrobunNativeBridgeClient(
   token: string,
   fetchImpl: FetchLike = globalThis.fetch,
