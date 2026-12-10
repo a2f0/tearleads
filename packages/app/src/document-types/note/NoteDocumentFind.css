@@ -44,7 +44,13 @@
 }
 
 /* Position relative so active `<mark>` offsetTop is measured against the
-   scrolling `<article>` box when stepping matches in read-only notes. */
+   scrolling `<article>` box when stepping matches in read-only notes, and
+   match `.mini-app-editor`'s subdued inset ring when Find restores focus. */
 .note-document-editor--read-only {
   position: relative;
+}
+
+.note-document-editor.note-document-editor--read-only:focus-visible {
+  outline: 2px solid var(--app-editor-focus-ring);
+  outline-offset: -2px;
 }

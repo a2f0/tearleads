@@ -1,5 +1,6 @@
 import { KEYBOARD_PANE_HOST_ATTR } from "@tearleads/windowing";
 import { type RefObject, useEffect, useRef } from "react";
+import type { DocumentFindCloseReason } from "./DocumentFindBar";
 import { extractInlineSelectionQuery } from "./textMatchRanges";
 
 const PANE_HOST_SELECTOR = `[${KEYBOARD_PANE_HOST_ATTR}="true"]`;
@@ -25,20 +26,44 @@ function readZIndex(element: HTMLElement): number {
   return Number.isNaN(computed) ? 0 : computed;
 }
 
-function findTopmostVisiblePaneHost(): HTMLElement | null {
-  const hosts = Array.from(
-    document.querySelectorAll<HTMLElement>(PANE_HOST_SELECTOR),
-  ).filter(isVisibleElement);
+function findTopmostElementByZIndex(
+  elements: ReadonlyArray<HTMLElement>,
+): HTMLElement | null {
   let winner: HTMLElement | null = null;
   let winnerZ = Number.NEGATIVE_INFINITY;
-  for (const host of hosts) {
-    const z = readZIndex(host);
+  for (const element of elements) {
+    const z = readZIndex(element);
     if (z >= winnerZ) {
-      winner = host;
+      winner = element;
       winnerZ = z;
     }
   }
   return winner;
+}
+
+function findTopmostVisiblePaneHost(): HTMLElement | null {
+  const hosts = Array.from(
+    document.querySelectorAll<HTMLElement>(PANE_HOST_SELECTOR),
+  ).filter(isVisibleElement);
+  return findTopmostElementByZIndex(hosts);
+}
+
+// Only modals scoped to this container's pane host or global root modals (not
+// inside any pane host) cover this container; a dialog open in another window
+// must not block Find in this window.
+function findCoveringModal(
+  containerHost: HTMLElement | null,
+): HTMLElement | null {
+  const modals = Array.from(
+    document.querySelectorAll<HTMLElement>(MODAL_OVERLAY_SELECTOR),
+  ).filter((modal) => {
+    if (!isVisibleElement(modal)) {
+      return false;
+    }
+    const modalHost = modal.closest<HTMLElement>(PANE_HOST_SELECTOR);
+    return modalHost === null || modalHost === containerHost;
+  });
+  return findTopmostElementByZIndex(modals);
 }
 
 /**
@@ -52,17 +77,12 @@ function isContainerEligibleForFindShortcut(
     return false;
   }
 
-  const modals = Array.from(
-    document.querySelectorAll<HTMLElement>(MODAL_OVERLAY_SELECTOR),
-  ).filter(isVisibleElement);
-  if (modals.length > 0) {
-    const topmostModal = modals[modals.length - 1];
-    if (!topmostModal?.contains(container)) {
-      return false;
-    }
+  const containerHost = container.closest<HTMLElement>(PANE_HOST_SELECTOR);
+  const coveringModal = findCoveringModal(containerHost);
+  if (coveringModal && !coveringModal.contains(container)) {
+    return false;
   }
 
-  const containerHost = container.closest<HTMLElement>(PANE_HOST_SELECTOR);
   const targetElement = target instanceof Element ? target : null;
   const targetNode = target instanceof Node ? target : null;
 
@@ -134,7 +154,7 @@ function isPlainEscape(event: KeyboardEvent): boolean {
 interface FindShortcutCallbacks {
   readonly getSelectedText?: (() => string | null) | undefined;
   readonly isOpen: boolean;
-  readonly onClose: () => void;
+  readonly onClose: (reason?: DocumentFindCloseReason) => void;
   readonly onNext: () => void;
   readonly onOpen: (initialQuery?: string) => void;
   readonly onPrevious: () => void;
@@ -185,7 +205,7 @@ function dispatchFindShortcutEvent(
   ) {
     event.preventDefault();
     event.stopPropagation();
-    callbacks.onClose();
+    callbacks.onClose("editor-escape");
   }
 }
 
@@ -194,7 +214,7 @@ export function useDocumentFindShortcut(params: {
   readonly enabled?: boolean | undefined;
   readonly getSelectedText?: (() => string | null) | undefined;
   readonly isOpen: boolean;
-  readonly onClose: () => void;
+  readonly onClose: (reason?: DocumentFindCloseReason) => void;
   readonly onNext: () => void;
   readonly onOpen: (initialQuery?: string) => void;
   readonly onPrevious: () => void;

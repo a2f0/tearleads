@@ -220,3 +220,23 @@ test("targets only the focused note when two enabled editors share one pane host
   fireEvent.keyDown(secondEditor, { key: "f", metaKey: true });
   expect(view.getAllByLabelText("Find text")).toHaveLength(1);
 });
+
+test("pressing Escape inside the editor closes Find without moving the caret or selecting the match", () => {
+  const view = render(buildNote({ text: "alpha beta gamma alpha" }));
+  const editor = view.getByLabelText("Notes editor") as HTMLTextAreaElement;
+
+  fireEvent.keyDown(editor, { key: "f", metaKey: true });
+  const input = view.getByLabelText("Find text");
+  fireEvent.change(input, { target: { value: "alpha" } });
+  expect(view.getByText("1 of 2")).toBeTruthy();
+
+  // User returns to the editor to keep typing at offset 8, then dismisses Find.
+  editor.focus();
+  editor.setSelectionRange(8, 8);
+  fireEvent.keyDown(editor, { key: "Escape" });
+
+  expect(view.queryByLabelText("Find text")).toBeNull();
+  expect(document.activeElement).toBe(editor);
+  expect(editor.selectionStart).toBe(8);
+  expect(editor.selectionEnd).toBe(8);
+});

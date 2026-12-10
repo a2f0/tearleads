@@ -2,12 +2,13 @@ import {
   type Dispatch,
   type RefObject,
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
   useState,
 } from "react";
+import type { DocumentFindCloseReason } from "./DocumentFindBar";
 import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
@@ -28,7 +29,7 @@ import { useDocumentFindToolbarAction } from "./useDocumentFindToolbarAction";
 export interface TextDocumentFindModel {
   readonly activeIndex: number;
   readonly activeMatch: TextMatchRange | null;
-  readonly close: () => void;
+  readonly close: (reason?: DocumentFindCloseReason) => void;
   readonly focusRevision: number;
   readonly isOpen: boolean;
   readonly matchCase: boolean;
@@ -76,7 +77,9 @@ function usePreserveTextFindOnExternalEdit(params: {
     text,
   });
 
-  useEffect(() => {
+  // Sync before paint so live edits and remote CRDT merges never flash a stale
+  // active match index for a frame.
+  useLayoutEffect(() => {
     const previous = previousRef.current;
     if (
       previous.isOpen &&
@@ -121,7 +124,11 @@ function useTextFindActions(params: {
   readonly dispatch: Dispatch<DocumentFindEvent>;
   readonly matchCountRef: RefObject<number>;
   readonly onCloseRef: RefObject<
-    ((activeMatch: TextMatchRange | null) => void) | undefined
+    | ((
+        activeMatch: TextMatchRange | null,
+        reason: DocumentFindCloseReason,
+      ) => void)
+    | undefined
   >;
   readonly stateRef: RefObject<DocumentFindState>;
   readonly textRef: RefObject<string>;
@@ -162,15 +169,18 @@ function useTextFindActions(params: {
     [dispatch, stateRef, textRef],
   );
 
-  const close = useCallback(() => {
-    const closingMatch = activeMatchRef.current;
-    dispatch({ type: "closed" });
-    onCloseRef.current?.(closingMatch);
-  }, [activeMatchRef, dispatch, onCloseRef]);
+  const close = useCallback(
+    (reason: DocumentFindCloseReason = "bar-close") => {
+      const closingMatch = activeMatchRef.current;
+      dispatch({ type: "closed" });
+      onCloseRef.current?.(closingMatch, reason);
+    },
+    [activeMatchRef, dispatch, onCloseRef],
+  );
 
   const toggle = useCallback(() => {
     if (stateRef.current.status === "open") {
-      close();
+      close("toolbar-toggle");
     } else {
       open();
     }
@@ -228,7 +238,12 @@ interface UseTextDocumentFindParams {
   readonly documentKey?: unknown;
   readonly enabled?: boolean | undefined;
   readonly getSelectedText?: (() => string | null) | undefined;
-  readonly onClose?: ((activeMatch: TextMatchRange | null) => void) | undefined;
+  readonly onClose?:
+    | ((
+        activeMatch: TextMatchRange | null,
+        reason: DocumentFindCloseReason,
+      ) => void)
+    | undefined;
   readonly registerToolbarAction?: boolean | undefined;
   readonly text: string;
   readonly toolbarActionId?: string | undefined;

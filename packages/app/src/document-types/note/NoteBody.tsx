@@ -235,6 +235,60 @@ function useAutoFocusEditorOnReady(
   }, [note, ready, ref, suppressAutoFocus]);
 }
 
+function useScrollToActiveFindMatch(params: {
+  readonly isOpen: boolean;
+  readonly matchHostRef: RefObject<HTMLElement | null>;
+  readonly mirrorContainerRef?: RefObject<HTMLElement | null> | undefined;
+  readonly scrollContainerRef: RefObject<HTMLElement | null>;
+  readonly scrollRevision: number;
+  readonly showHighlights: boolean;
+  readonly syncKey?: string | undefined;
+}): void {
+  const {
+    isOpen,
+    matchHostRef,
+    mirrorContainerRef,
+    scrollContainerRef,
+    scrollRevision,
+    showHighlights,
+    syncKey,
+  } = params;
+  const lastScrolledRevisionRef = useRef(0);
+
+  useLayoutEffect(() => {
+    void syncKey;
+    const scrollContainer = scrollContainerRef.current;
+    const matchHost = matchHostRef.current;
+    const mirror = mirrorContainerRef?.current ?? null;
+    if (!showHighlights || !scrollContainer || !matchHost) {
+      if (!isOpen) {
+        lastScrolledRevisionRef.current = 0;
+      }
+      return;
+    }
+
+    if (mirror) {
+      mirror.scrollTop = scrollContainer.scrollTop;
+      mirror.scrollLeft = scrollContainer.scrollLeft;
+    }
+    if (
+      scrollRevision > 0 &&
+      scrollRevision !== lastScrolledRevisionRef.current
+    ) {
+      scrollContainerToActiveFindMatch(scrollContainer, matchHost, mirror);
+      lastScrolledRevisionRef.current = scrollRevision;
+    }
+  }, [
+    isOpen,
+    matchHostRef,
+    mirrorContainerRef,
+    scrollContainerRef,
+    scrollRevision,
+    showHighlights,
+    syncKey,
+  ]);
+}
+
 // The editable note body: a caret-preserving textarea that fills its pane. Owns
 // its editor hook so NoteBody only threads the text/state props through.
 function NoteEditorTextarea({
@@ -261,9 +315,7 @@ function NoteEditorTextarea({
     handleCompositionEnd,
   } = useNoteEditorTextarea(text, setText, ready, editorRef, find?.isOpen);
   const backdropRef = useRef<HTMLDivElement>(null);
-  const lastScrolledRevisionRef = useRef(0);
   const showBackdrop = Boolean(find?.isOpen && find.matches.length > 0);
-  const scrollRevision = find?.scrollRevision ?? 0;
 
   const handleScroll = useCallback((event: UIEvent<HTMLTextAreaElement>) => {
     const backdrop = backdropRef.current;
@@ -274,26 +326,15 @@ function NoteEditorTextarea({
     backdrop.scrollLeft = event.currentTarget.scrollLeft;
   }, []);
 
-  useLayoutEffect(() => {
-    const editor = ref.current;
-    const backdrop = backdropRef.current;
-    if (!showBackdrop || !editor || !backdrop) {
-      if (!find?.isOpen) {
-        lastScrolledRevisionRef.current = 0;
-      }
-      return;
-    }
-
-    backdrop.scrollTop = editor.scrollTop;
-    backdrop.scrollLeft = editor.scrollLeft;
-    if (
-      scrollRevision > 0 &&
-      scrollRevision !== lastScrolledRevisionRef.current
-    ) {
-      scrollContainerToActiveFindMatch(editor, backdrop, backdrop);
-      lastScrolledRevisionRef.current = scrollRevision;
-    }
-  }, [find?.isOpen, ref, scrollRevision, showBackdrop, text]);
+  useScrollToActiveFindMatch({
+    isOpen: find?.isOpen ?? false,
+    matchHostRef: backdropRef,
+    mirrorContainerRef: backdropRef,
+    scrollContainerRef: ref,
+    scrollRevision: find?.scrollRevision ?? 0,
+    showHighlights: showBackdrop,
+    syncKey: text,
+  });
 
   return (
     <div className="note-document-editor-stage">
@@ -356,26 +397,15 @@ function NoteReadOnlyBody({
 }) {
   const internalRef = useRef<HTMLElement>(null);
   const articleRef = readOnlyBodyRef ?? internalRef;
-  const lastScrolledRevisionRef = useRef(0);
   const showHighlights = Boolean(find?.isOpen && find.matches.length > 0);
-  const scrollRevision = find?.scrollRevision ?? 0;
 
-  useLayoutEffect(() => {
-    const article = articleRef.current;
-    if (!showHighlights || !article) {
-      if (!find?.isOpen) {
-        lastScrolledRevisionRef.current = 0;
-      }
-      return;
-    }
-    if (
-      scrollRevision > 0 &&
-      scrollRevision !== lastScrolledRevisionRef.current
-    ) {
-      scrollContainerToActiveFindMatch(article, article);
-      lastScrolledRevisionRef.current = scrollRevision;
-    }
-  }, [articleRef, find?.isOpen, scrollRevision, showHighlights]);
+  useScrollToActiveFindMatch({
+    isOpen: find?.isOpen ?? false,
+    matchHostRef: articleRef,
+    scrollContainerRef: articleRef,
+    scrollRevision: find?.scrollRevision ?? 0,
+    showHighlights,
+  });
 
   const placeholder = ready
     ? text.length === 0

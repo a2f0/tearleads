@@ -14,7 +14,10 @@ import {
 import { classNames } from "../../components/shared/classNames";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import type { AttachmentPreviewNoticeSource } from "../shared/AttachmentPreviewNotice";
-import { DocumentFindBar } from "../shared/find/DocumentFindBar";
+import {
+  DocumentFindBar,
+  type DocumentFindCloseReason,
+} from "../shared/find/DocumentFindBar";
 import type { TextMatchRange } from "../shared/find/textMatchRanges";
 import { useTextDocumentFind } from "../shared/find/useTextDocumentFind";
 import { NoteAttachmentOverlay } from "./NoteAttachmentPreview";
@@ -94,7 +97,6 @@ function NoteAttachmentFileInput({
   canAttach: boolean;
   fileInputId: string;
   fileInputRef: RefObject<HTMLInputElement | null>;
-  findEnabled?: boolean | undefined;
   handleSelectedFiles: NoteHandleSelectedFiles;
   ready: boolean;
   readOnly: boolean;
@@ -138,22 +140,14 @@ function readReadOnlySelectionText(article: HTMLElement | null): string | null {
 
 function useNoteFindController(params: {
   readonly editorRef: RefObject<HTMLTextAreaElement | null>;
-  readonly findEnabled: boolean;
   readonly readOnly: boolean;
   readonly readOnlyBodyRef: RefObject<HTMLElement | null>;
   readonly ready: boolean;
   readonly surfaceRef: RefObject<HTMLDivElement | null>;
   readonly text: string;
 }) {
-  const {
-    editorRef,
-    findEnabled,
-    readOnly,
-    readOnlyBodyRef,
-    ready,
-    surfaceRef,
-    text,
-  } = params;
+  const { editorRef, readOnly, readOnlyBodyRef, ready, surfaceRef, text } =
+    params;
   const activeDocument = useContext(DocumentContext);
 
   const getSelectedNoteText = useCallback((): string | null => {
@@ -170,7 +164,12 @@ function useNoteFindController(params: {
   }, [editorRef, readOnly, readOnlyBodyRef]);
 
   const handleFindClose = useCallback(
-    (closingMatch: TextMatchRange | null) => {
+    (closingMatch: TextMatchRange | null, reason: DocumentFindCloseReason) => {
+      // Closing from inside the editor or via the toolbar toggle leaves the
+      // user's existing cursor and selection untouched.
+      if (reason === "editor-escape" || reason === "toolbar-toggle") {
+        return;
+      }
       if (readOnly) {
         readOnlyBodyRef.current?.focus();
         return;
@@ -181,6 +180,7 @@ function useNoteFindController(params: {
       }
       editor.focus();
       if (
+        reason === "bar-escape" &&
         closingMatch &&
         closingMatch.start >= 0 &&
         closingMatch.end <= editor.value.length
@@ -195,7 +195,6 @@ function useNoteFindController(params: {
     containerRef: surfaceRef,
     disabled: !ready,
     documentKey: activeDocument,
-    enabled: findEnabled,
     getSelectedText: getSelectedNoteText,
     onClose: handleFindClose,
     text,
@@ -222,7 +221,6 @@ interface NoteEditorFieldsProps {
   dragActive: boolean;
   fileInputId: string;
   fileInputRef: RefObject<HTMLInputElement | null>;
-  findEnabled?: boolean | undefined;
   handleDownloadAttachment: (slotId: string) => void;
   handleDragEnter: (event: DragEvent<NoteDropzoneElement>) => void;
   handleDragLeave: (event: DragEvent<NoteDropzoneElement>) => void;
@@ -359,7 +357,6 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
   );
   const { bodyFind, find } = useNoteFindController({
     editorRef,
-    findEnabled: props.findEnabled ?? true,
     readOnly: props.readOnly,
     readOnlyBodyRef,
     ready: props.ready,

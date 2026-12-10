@@ -12,6 +12,12 @@ import {
 } from "./documentFindLabels";
 import "./DocumentFindBar.css";
 
+export type DocumentFindCloseReason =
+  | "bar-close"
+  | "bar-escape"
+  | "editor-escape"
+  | "toolbar-toggle";
+
 export interface DocumentFindBarProps {
   readonly activeIndex: number;
   readonly ariaLabel?: string | undefined;
@@ -19,7 +25,7 @@ export interface DocumentFindBarProps {
   readonly focusRevision: number;
   readonly matchCase: boolean;
   readonly matchCount: number;
-  readonly onClose: () => void;
+  readonly onClose: (reason?: DocumentFindCloseReason) => void;
   readonly onNext: () => void;
   readonly onPrevious: () => void;
   readonly onQueryChange: (query: string) => void;
@@ -32,7 +38,7 @@ export interface DocumentFindBarProps {
 function handleFindInputKeyDown(
   event: KeyboardEvent<HTMLInputElement>,
   handlers: {
-    readonly onClose: () => void;
+    readonly onClose: (reason?: DocumentFindCloseReason) => void;
     readonly onNext: () => void;
     readonly onPrevious: () => void;
   },
@@ -63,14 +69,14 @@ function handleFindInputKeyDown(
   ) {
     event.preventDefault();
     event.stopPropagation();
-    handlers.onClose();
+    handlers.onClose("bar-escape");
   }
 }
 
 function DocumentFindBarActions(params: {
   readonly hasMatches: boolean;
   readonly matchCase: boolean;
-  readonly onClose: () => void;
+  readonly onClose: (reason?: DocumentFindCloseReason) => void;
   readonly onNext: () => void;
   readonly onPrevious: () => void;
   readonly onToggleMatchCase: () => void;
@@ -127,7 +133,7 @@ function DocumentFindBarActions(params: {
       <button
         aria-label={DOCUMENT_FIND_LABELS.closeAction}
         className="document-find-button"
-        onClick={onClose}
+        onClick={() => onClose("bar-close")}
         title={DOCUMENT_FIND_LABELS.closeAction}
         type="button"
       >

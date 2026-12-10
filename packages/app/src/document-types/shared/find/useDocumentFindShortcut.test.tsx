@@ -59,7 +59,7 @@ test("scopes Cmd+F to the focused pane host when multiple windows are mounted", 
   expect(log).toEqual(["left:open:picked", "right:open:"]);
 });
 
-test("blocks document find behind an open modal dialog", () => {
+test("blocks document find behind a global or same-window modal, but not a modal in another window", () => {
   const log: string[] = [];
   const view = render(
     <div>
@@ -78,6 +78,28 @@ test("blocks document find behind an open modal dialog", () => {
   });
   fireEvent.keyDown(view.getByTestId("btn-note"), { key: "Escape" });
   expect(log).toEqual([]);
+
+  cleanup();
+  const multiWindowLog: string[] = [];
+  const multiView = render(
+    <div>
+      <section
+        style={{ zIndex: 10 }}
+        {...{ [KEYBOARD_PANE_HOST_ATTR]: "true" }}
+      >
+        <div aria-modal="true" role="dialog">
+          Other window modal
+        </div>
+      </section>
+      <ShortcutPane id="active" log={multiWindowLog} zIndex={20} />
+    </div>,
+  );
+
+  fireEvent.keyDown(multiView.getByTestId("btn-active"), {
+    key: "f",
+    metaKey: true,
+  });
+  expect(multiWindowLog).toEqual(["active:open:"]);
 });
 
 test("supports Cmd+G, Shift+Cmd+G, F3, and Escape while find is open", () => {
