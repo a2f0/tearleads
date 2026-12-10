@@ -1,4 +1,7 @@
-import { useContextMenuState } from "@tearleads/windowing";
+import {
+  useContextMenuState,
+  useWindowRefreshMenuItem,
+} from "@tearleads/windowing";
 import { useCallback, useEffect } from "react";
 import { FolderUserIcon } from "../../components/icons/themedIcons";
 import {
@@ -16,6 +19,15 @@ import "./SharedWithMe.css";
 
 const EMPTY_ICON = <FolderUserIcon size={40} weight="light" />;
 
+function RefreshErrorStatus({ message }: { readonly message: string | null }) {
+  if (!message) return null;
+  return (
+    <MiniAppStatus role="alert" tone="error">
+      {message}
+    </MiniAppStatus>
+  );
+}
+
 /**
  * Every folder this user can reach, with the organization it came from and
  * their permission on it, independent of which organization is the active
@@ -23,7 +35,15 @@ const EMPTY_ICON = <FolderUserIcon size={40} weight="light" />;
  * sync and leave choices stay reachable.
  */
 export function SharedWithMe() {
-  const { ready, rows, syncChoices } = useSharedWithMe();
+  const {
+    cancelRefresh,
+    isRefreshing,
+    ready,
+    refresh,
+    refreshError,
+    rows,
+    syncChoices,
+  } = useSharedWithMe();
   const { openMiniApp } = useMiniAppBusActions();
   const openFolder = useCallback(
     (folderId: string) =>
@@ -57,9 +77,24 @@ export function SharedWithMe() {
     rowCount: rows.length,
   });
 
+  useWindowRefreshMenuItem({
+    disabled:
+      !ready ||
+      Boolean(surfaceState?.busy) ||
+      syncChoices.changingOrganizationId !== null ||
+      isRefreshing,
+    onCancel: cancelRefresh,
+    onRefresh: refresh,
+    priority: 100,
+    refreshing: isRefreshing,
+  });
+
   if (surfaceState) {
     return (
       <MiniAppRoot className="shared-with-me">
+        {surfaceState.busy ? null : (
+          <RefreshErrorStatus message={refreshError} />
+        )}
         <MiniAppStatePanel
           busy={surfaceState.busy}
           description={surfaceState.description}
@@ -72,8 +107,11 @@ export function SharedWithMe() {
 
   return (
     <MiniAppRoot className="shared-with-me">
+      <RefreshErrorStatus message={refreshError} />
       {syncChoices.error ? (
-        <MiniAppStatus tone="error">{syncChoices.error}</MiniAppStatus>
+        <MiniAppStatus role="alert" tone="error">
+          {syncChoices.error}
+        </MiniAppStatus>
       ) : null}
       <SharedWithMeTable
         changingOrganizationId={syncChoices.changingOrganizationId}

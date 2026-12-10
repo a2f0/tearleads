@@ -341,3 +341,52 @@ test("re-resolves a pending name after its profile syncs, without a container ch
     },
   );
 }, 10_000);
+
+test("re-queries renamed organizations and supersedes stale lookups when refreshRevision advances", async () => {
+  let resolveFirst:
+    | ((summaries: LocalOrganizationSummary[]) => void)
+    | undefined;
+  let call = 0;
+  const load = mock(() => {
+    call += 1;
+    if (call === 1) {
+      return Promise.resolve([summary("org-acme", "Acme")]);
+    }
+    if (call === 2) {
+      return new Promise<LocalOrganizationSummary[]>((resolve) => {
+        resolveFirst = resolve;
+      });
+    }
+    return Promise.resolve([summary("org-acme", "Acme Global")]);
+  });
+  const nodes = [rootNode("org-primary"), rootNode("org-acme")];
+
+  const { result, rerender } = renderHook(
+    ({ refreshRevision }: { refreshRevision: number }) =>
+      useOrganizationNames({
+        excludedOrganizationId: "org-primary",
+        listLocalOrganizations: load,
+        nodes,
+        ready: true,
+        refreshRevision,
+      }),
+    { initialProps: { refreshRevision: 0 } },
+  );
+
+  await waitFor(() => expect(result.current.get("org-acme")).toBe("Acme"));
+  expect(load).toHaveBeenCalledTimes(1);
+
+  // Explicit refresh starts a new lookup even though every org is already named.
+  rerender({ refreshRevision: 1 });
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+
+  // A second refresh supersedes the in-flight lookup; the stale result is ignored.
+  rerender({ refreshRevision: 2 });
+  await waitFor(() =>
+    expect(result.current.get("org-acme")).toBe("Acme Global"),
+  );
+  resolveFirst?.([summary("org-acme", "Acme Stale")]);
+  await waitFor(() =>
+    expect(result.current.get("org-acme")).toBe("Acme Global"),
+  );
+});
