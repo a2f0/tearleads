@@ -57,9 +57,24 @@
       "recordedAt": "2026-12-10T16:18:19.854Z",
       "revision": "464f440a2e8d0b61a0e8778f13af40dc0646fa4b",
       "dirty": false,
+      "pr": 3841,
       "issues": [],
       "snapshotFile": "snapshots/003-device-chain-reads.json",
       "notes": "Not an idle sweep (three implementer agents were working); timing rows follow the load. Canary requests 212 to 201: the eleven requests device chains added since Epoch 4 are gone (sign-in's chain and keys reads, and the same-operation refresh of an added member's chain); canary response bytes 1,471,917 to 1,386,664; exact-head re-reads 11 to 8. Scenario requests 4,072 to 3,942 under load, where batched pulls arrive as single syncs (about +20 to +40 at checkpoints 001 and 002). The cold pull's sign-in is unchanged at 18 serial requests: a new install adding itself has no checkpoint to probe from. Measured on the API set-load branch (#3839) plus the five device-chain commits, before #3839 was squashed.",
+      "agent": "Claude Fable 5.2",
+      "effort": "low"
+    },
+    {
+      "id": "004-client-read-models",
+      "seq": 4,
+      "label": "Client read models and keying reads in one statement",
+      "kind": "checkpoint",
+      "recordedAt": "2026-12-10T16:46:55.970Z",
+      "revision": "f29be1079b696557e20293aba2b22baeb6666fa7",
+      "dirty": false,
+      "issues": [],
+      "snapshotFile": "snapshots/004-client-read-models.json",
+      "notes": "Not an idle sweep (two implementer agents were working); timing rows follow the load. The change is client SQLite only: canary statements 78,978 to 73,750 and transaction controls 9,744 to 9,028 against checkpoint 003; scenario client statements 229,534 to 218,665; settled reload 99 to 95; cold pull 6,684 to 6,404. The rows that moved against it are orderings: canary requests +1 and one more exact-head re-read; and the cold pull's 23.5 requests and 410.5 PostgreSQL statements, where one of the two samples took an extra request (two reruns of the hydration suite on this tree measured 23 requests and 18 serial). Measured on the device-chain branch (#3841) plus the five client commits, before #3841 was squashed.",
       "agent": "Claude Fable 5.2",
       "effort": "low"
     }
