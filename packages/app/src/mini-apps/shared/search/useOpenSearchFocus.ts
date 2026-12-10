@@ -1,4 +1,7 @@
-import { KEYBOARD_PANE_HOST_ATTR } from "@tearleads/windowing";
+import {
+  KEYBOARD_PANE_ATTR,
+  KEYBOARD_PANE_HOST_ATTR,
+} from "@tearleads/windowing";
 import {
   type RefObject,
   useCallback,
@@ -16,6 +19,7 @@ import { focusSearchQueryInput } from "./focusSearchQueryInput";
 
 // A window, or the routed shell's pane: whatever holds one app's focus.
 const PANE_HOST_SELECTOR = `[${KEYBOARD_PANE_HOST_ATTR}="true"]`;
+const CONTENT_PANE_SELECTOR = `[${KEYBOARD_PANE_ATTR}="content"]`;
 
 // A new window stays hidden until it is laid out, a frame or two after it
 // mounts. Past this, a window that never took focus is not the front one.
@@ -51,7 +55,12 @@ function decideOpenSearchFocus(
     return "on-window-focus";
   }
   const active = doc.activeElement;
-  if (active === null || active === doc.body || active === host) {
+  if (
+    active === null ||
+    active === doc.body ||
+    active === host ||
+    active === input.closest(CONTENT_PANE_SELECTOR)
+  ) {
     return "now";
   }
   const activeHost = active.closest(PANE_HOST_SELECTOR);

@@ -165,3 +165,95 @@ test("keyboard shortcuts tray opens via click and ?, fits the viewport, and rest
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });
+
+test("pinned tablet left drawer bounces Tab back and forth with the main right content pane", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/explorer");
+
+  const pane = page.locator(".routed-pane--tablet");
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  const main = pane.locator(".routed-pane-main");
+  const searchBox = main.getByRole("searchbox", { name: "Search this folder" });
+  await expect(searchBox).toBeVisible({ timeout: 30_000 });
+
+  // Show Explorer's internal sidebar and pin the left navigation drawer.
+  await page.getByRole("button", { name: "Show Sidebar" }).click();
+  await expect(pane.locator(".routed-pane-sidebar")).toBeVisible();
+  await page.getByRole("button", { name: "Expand navigation rail" }).click();
+
+  const navRail = pane.locator('.routed-pane-nav-panel[aria-label="Apps"]');
+  await expect(navRail).toBeVisible();
+  const explorerLink = navRail.getByRole("link", { name: "Explorer" });
+  await expect(explorerLink).toHaveAttribute("aria-current", "page");
+
+  // Forward Tab bounces strictly between the pinned left drawer and Explorer's
+  // primary item list in the right content pane (skipping the internal sidebar).
+  const firstPrimaryItem = main
+    .locator('[data-keyboard-pane-primary="true"] [data-keyboard-item-key]')
+    .first();
+  await expect(firstPrimaryItem).toBeVisible({ timeout: 30_000 });
+
+  await explorerLink.focus();
+  await expect(explorerLink).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(firstPrimaryItem).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(explorerLink).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(firstPrimaryItem).toBeFocused();
+
+  // Preceding content controls (header actions button and folder search) remain
+  // reachable via Shift+Tab, Shift+Tab from the first control bounces to the
+  // rail, and Shift+Tab from the rail exits to surrounding shell chrome.
+  const headerActionsButton = main.locator(
+    ".mini-app-header .mini-app-row-actions-button",
+  );
+  await page.keyboard.press("Shift+Tab");
+  await expect(headerActionsButton).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(searchBox).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(explorerLink).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(
+    page.getByRole("button", { name: "Collapse navigation rail" }),
+  ).toBeFocused();
+
+  // Switch to Settings from the pinned left drawer with Enter: focus lands in
+  // Settings' content pane, intermediate settings controls remain Tab-reachable,
+  // and Shift+Tab from the first control bounces back to Settings in the rail.
+  const settingsLink = navRail.getByRole("link", { name: "Settings" });
+  await settingsLink.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/app\/display-properties/);
+
+  const mountedSettingsLink = pane
+    .locator('.routed-pane-nav-panel[aria-label="Apps"]')
+    .getByRole("link", { name: "Settings" });
+  await expect(mountedSettingsLink).toHaveAttribute("aria-current", "page");
+  const generalTab = pane
+    .locator(".routed-pane-main")
+    .getByRole("tab", { name: "General" });
+  await expect(generalTab).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(generalTab).not.toBeFocused();
+  await expect
+    .poll(() =>
+      pane
+        .locator(".routed-pane-main")
+        .evaluate((element) => element.contains(document.activeElement)),
+    )
+    .toBe(true);
+
+  await generalTab.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(mountedSettingsLink).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(generalTab).toBeFocused();
+});

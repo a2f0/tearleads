@@ -1,5 +1,4 @@
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -9,11 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { handlePaneNavigationKeyDown } from "../keyboard/paneNavigation";
-import {
-  useLauncherNavigationActions,
-  useLauncherNavigationState,
-} from "../launcher/LauncherNavigationProvider";
+import { useLauncherNavigationState } from "../launcher/LauncherNavigationProvider";
 import {
   type LauncherDefinition,
   resolveLauncherHomeAppId,
@@ -25,10 +20,7 @@ import {
   useRoutedLayoutTier,
 } from "../launcher/useRoutedLayoutTier";
 import { useOptionalStartMenuPreferences } from "../menu/StartMenuPreferencesProvider";
-import {
-  useWindowBackActionValue,
-  WindowMenuProvider,
-} from "../window/WindowMenuContext";
+import { WindowMenuProvider } from "../window/WindowMenuContext";
 import {
   hasWindowSidebar,
   useWindowSidebar,
@@ -52,6 +44,7 @@ import {
   type SubscribeKeyboardVisibility,
   useMobileKeyboardVisible,
 } from "./useMobileKeyboardVisible";
+import { useRoutedPaneKeyboard } from "./useRoutedPaneKeyboard";
 import { invertBoolean, useRoutedPaneOverlays } from "./useRoutedPaneOverlays";
 
 const DEFAULT_LAUNCHER_PLACEMENT_STORAGE_KEY = "windowing.launcherPlacement";
@@ -153,34 +146,10 @@ interface RoutedPaneSurfaceProps
   navigationRailExpanded: boolean;
   onToggleLauncherPlacement: (wasOpen: boolean) => void;
   onToggleNavigationRail: () => void;
+  pendingRailFocusAppIdRef: RefObject<string | null>;
   sheetId: string;
   sidebarId: string;
   tier: RoutedLayoutTier;
-}
-
-function useRoutedPaneKeyDown(surfaceRef: RefObject<HTMLElement | null>) {
-  const { history } = useLauncherNavigationState();
-  const { goBack, goForward } = useLauncherNavigationActions();
-  const backAction = useWindowBackActionValue();
-  return useCallback(
-    (event: ReactKeyboardEvent<HTMLElement>) => {
-      handlePaneNavigationKeyDown(event, {
-        canGoBack: backAction ? !backAction.disabled : history.canGoBack,
-        canGoForward: history.canGoForward,
-        onGoBack: backAction?.onClick ?? goBack,
-        onGoForward: goForward,
-        root: surfaceRef.current,
-      });
-    },
-    [
-      backAction,
-      goBack,
-      goForward,
-      history.canGoBack,
-      history.canGoForward,
-      surfaceRef,
-    ],
-  );
 }
 
 function RoutedPaneFooter({
@@ -230,6 +199,7 @@ function RoutedPaneChrome({
   hasSidebar,
   keyboardResizesViewport,
   keyboardVisible,
+  onNavigateRail,
   overlays,
   props,
   sidebar,
@@ -238,6 +208,7 @@ function RoutedPaneChrome({
   hasSidebar: boolean;
   keyboardResizesViewport: boolean;
   keyboardVisible: boolean;
+  onNavigateRail: (appId: string) => void;
   overlays: ReturnType<typeof useRoutedPaneOverlays>;
   props: RoutedPaneSurfaceProps;
   sidebar: ReactNode;
@@ -266,7 +237,7 @@ function RoutedPaneChrome({
         launcherPlacement={launcherPlacement}
         navPanelId={props.navPanelId}
         onCloseDrawer={overlays.dismissDrawer}
-        onNavigateRail={overlays.closeDrawer}
+        onNavigateRail={onNavigateRail}
         onToggleLauncherPlacement={overlays.moveLauncher}
         onToggleRail={props.onToggleNavigationRail}
         railExpanded={navigationRailExpanded}
@@ -319,7 +290,12 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
     props.subscribeKeyboardVisibility !== undefined;
   const mobileKeyboardVisible = tier === "mobile" && keyboardVisible;
   const sidebarVisible = hasSidebar && overlays.sidebarExpanded;
-  const handleKeyDown = useRoutedPaneKeyDown(surfaceRef);
+  const { handleKeyDown, handleNavigateRail } = useRoutedPaneKeyboard({
+    activeAppId,
+    closeDrawer: overlays.closeDrawer,
+    pendingRailFocusAppIdRef: props.pendingRailFocusAppIdRef,
+    surfaceRef,
+  });
 
   return (
     <section
@@ -341,6 +317,7 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
         hasSidebar={hasSidebar}
         keyboardResizesViewport={keyboardResizesViewport}
         keyboardVisible={keyboardVisible}
+        onNavigateRail={handleNavigateRail}
         overlays={overlays}
         props={props}
         sidebar={sidebar}
@@ -425,6 +402,7 @@ export function RoutedPane({
   const launcherPlacement =
     fixedLauncherPlacement ?? storedLauncherPlacement ?? "side";
   const [navigationRailExpanded, setNavigationRailExpanded] = useState(false);
+  const pendingRailFocusAppIdRef = useRef<string | null>(null);
   // The route only ever names one of the launcher's apps, so the root route is
   // the one case that falls back to the home app.
   const activeAppId = appId ?? resolveLauncherHomeAppId(definition);
@@ -433,15 +411,16 @@ export function RoutedPane({
     const ids = appIds ?? resolveLauncherOrder(definition);
     return preferences ? ids.filter(preferences.isVisible) : ids;
   }, [appIds, definition, preferences]);
-  const toggleNavigationRail = useCallback(
-    () => setNavigationRailExpanded(invertBoolean),
-    [],
-  );
+  const toggleNavigationRail = useCallback(() => {
+    pendingRailFocusAppIdRef.current = null;
+    setNavigationRailExpanded(invertBoolean);
+  }, []);
   const toggleLauncherPlacement = useCallback(
     (wasOpen: boolean) => {
       if (!allowLauncherPlacementToggle) {
         return;
       }
+      pendingRailFocusAppIdRef.current = null;
       const next =
         (storedLauncherPlacement ?? "side") === "side" ? "bottom" : "side";
       setNavigationRailExpanded(next === "side" && wasOpen);
@@ -472,6 +451,7 @@ export function RoutedPane({
       navigationRailExpanded={navigationRailExpanded}
       onToggleLauncherPlacement={toggleLauncherPlacement}
       onToggleNavigationRail={toggleNavigationRail}
+      pendingRailFocusAppIdRef={pendingRailFocusAppIdRef}
       sheetId={`${idPrefix}-sheet`}
       sidebarId={`${idPrefix}-sidebar`}
       tier={tier}

@@ -1,4 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import {
+  KEYBOARD_PANE_ATTR,
+  KEYBOARD_PANE_HOST_ATTR,
+} from "@tearleads/windowing";
 import { act, cleanup, render } from "@testing-library/react";
 import { useRef } from "react";
 import {
@@ -69,4 +73,32 @@ test("content remounted after the request settles leaves focus where it is", () 
   } finally {
     remove();
   }
+});
+
+test("routed content pane fallback focus hands off to the search box once the gate opens", () => {
+  const view = render(
+    <section {...{ [KEYBOARD_PANE_HOST_ATTR]: "true" }}>
+      <main {...{ [KEYBOARD_PANE_ATTR]: "content" }} tabIndex={-1}>
+        <OpeningApp ready={false} scope="home" />
+      </main>
+    </section>,
+  );
+
+  const main = view.container.querySelector("main");
+  if (!(main instanceof HTMLElement)) {
+    throw new Error("Expected routed content main element.");
+  }
+  act(() => main.focus());
+  expect(document.activeElement).toBe(main);
+
+  view.rerender(
+    <section {...{ [KEYBOARD_PANE_HOST_ATTR]: "true" }}>
+      <main {...{ [KEYBOARD_PANE_ATTR]: "content" }} tabIndex={-1}>
+        <OpeningApp ready scope="home" />
+      </main>
+    </section>,
+  );
+  expect(document.activeElement).toBe(
+    view.getByRole("searchbox", { name: "Search" }),
+  );
 });

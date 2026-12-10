@@ -294,7 +294,7 @@ test("clicking a subfolder row or grid tile triggers onOpenContainer", () => {
   expect(gridOpened).toEqual(["archive-container"]);
 });
 
-test("clicking into a folder with the mouse in Explorer activates arrow-key navigation and Tab toggles panes", async () => {
+test("clicking into a folder with the mouse in Explorer activates arrow-key navigation and Shift+Tab/Tab pane glides", async () => {
   function ExplorerWindowHost() {
     const { create } = useWindowActions();
     useEffect(() => {
@@ -339,7 +339,11 @@ test("clicking into a folder with the mouse in Explorer activates arrow-key navi
   const sidebarArchive = view.container.querySelector<HTMLElement>(
     '[data-keyboard-pane="sidebar"] [data-keyboard-item-key="container:archive-container"]',
   );
-  expect(fireEvent.keyDown(alphaNote, { key: "Tab" })).toBe(false);
+  // Windowed mode glides without wrapping forward Tab back into sidebar.
+  expect(fireEvent.keyDown(alphaNote, { key: "Tab" })).toBe(true);
+  expect(fireEvent.keyDown(alphaNote, { key: "Tab", shiftKey: true })).toBe(
+    false,
+  );
   expect(document.activeElement).toBe(sidebarArchive);
   expect(fireEvent.keyDown(sidebarArchive as HTMLElement, { key: "Tab" })).toBe(
     false,
