@@ -2,14 +2,13 @@
 //! `HostEffect` JSON encoding, HTTP response decoding, and organization sync
 //! pause loading for `tearleads-engine-wasm`.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{
-    HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, SqlQuery, SqlValue,
-    StoragePort, WebSocketFrame, WebSocketPort, WebSocketState,
+    HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, StoragePort,
+    WebSocketFrame, WebSocketPort, WebSocketState,
 };
+use tearleads_client::repos::org_ops::read_org_sync_pause_state;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::containers::{
     DocumentLaneCrawlOutcome, ParentLaneCrawlOutcome, SyncWatermarkWire,
@@ -171,34 +170,10 @@ pub(crate) fn load_org_pauses_from_storage<S: StoragePort + ?Sized>(
     storage: &mut S,
     engine: &mut SyncEngine,
 ) {
-    let paused_res = storage.exec(&SqlQuery {
-        sql: "SELECT organization_id FROM organization_sync_pauses".to_owned(),
-        bindings: Vec::new(),
-    });
-    let resets_res = storage.exec(&SqlQuery {
-        sql: "SELECT organization_id, resume_nonce FROM organization_sync_resume_resets".to_owned(),
-        bindings: Vec::new(),
-    });
-    let (Ok(paused_rows), Ok(reset_rows)) = (paused_res, resets_res) else {
-        engine.mark_organization_pauses_read_failed();
-        return;
-    };
-    let mut paused = BTreeSet::new();
-    for row in paused_rows.rows {
-        if let Some(SqlValue::Text(org_id)) = row.columns.get("organization_id") {
-            paused.insert(org_id.clone());
-        }
+    match read_org_sync_pause_state(storage) {
+        Ok(state) => engine.load_organization_pauses(state.paused, state.resume_resets),
+        Err(_) => engine.mark_organization_pauses_read_failed(),
     }
-    let mut resets = BTreeMap::new();
-    for row in reset_rows.rows {
-        if let (Some(SqlValue::Text(org_id)), Some(SqlValue::Text(nonce))) = (
-            row.columns.get("organization_id"),
-            row.columns.get("resume_nonce"),
-        ) {
-            resets.insert(org_id.clone(), nonce.clone());
-        }
-    }
-    engine.load_organization_pauses(paused, resets);
 }
 
 const fn http_method_str(method: HttpMethod) -> &'static str {
