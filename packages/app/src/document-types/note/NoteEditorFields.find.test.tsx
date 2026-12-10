@@ -87,9 +87,10 @@ test("opens Find on Cmd+F, highlights matches in textarea backdrop, steps matche
   expect(editor.selectionEnd).toBe(28);
 });
 
-test("prefills Find from selected editor text on Ctrl+F", () => {
+test("prefills Find from selected editor text on Ctrl+F and keeps typed query on repeat Cmd+F", () => {
   const view = render(buildNote({ text: "hello world hello" }));
   const editor = view.getByLabelText("Notes editor") as HTMLTextAreaElement;
+  editor.focus();
   editor.setSelectionRange(6, 11);
 
   fireEvent.keyDown(editor, { ctrlKey: true, key: "f" });
@@ -97,6 +98,13 @@ test("prefills Find from selected editor text on Ctrl+F", () => {
   const input = view.getByLabelText("Find text") as HTMLInputElement;
   expect(input.value).toBe("world");
   expect(view.getByText("1 of 1")).toBeTruthy();
+
+  // Pressing Cmd+F again from the find bar keeps the user's new query instead
+  // of re-reading the unfocused textarea's stale selection.
+  fireEvent.change(input, { target: { value: "hello" } });
+  fireEvent.keyDown(input, { key: "f", metaKey: true });
+  expect(input.value).toBe("hello");
+  expect(view.getByText("1 of 2")).toBeTruthy();
 });
 
 test("highlights matches directly in read-only notes", () => {

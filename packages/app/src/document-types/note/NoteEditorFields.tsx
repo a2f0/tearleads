@@ -155,7 +155,7 @@ function useNoteFindController(params: {
       return readReadOnlySelectionText(readOnlyBodyRef.current);
     }
     const editor = editorRef.current;
-    if (!editor) {
+    if (!editor || document.activeElement !== editor) {
       return null;
     }
     const start = editor.selectionStart ?? 0;
@@ -373,47 +373,49 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
   );
 
   return (
-    <div className="note-document-surface" ref={surfaceRef}>
-      {props.toolbar}
-      <NoteFindBar find={find} />
-      <div className="note-document-scroll">
-        <NoteBody
-          editorRef={editorRef}
-          find={bodyFind}
-          readOnly={props.readOnly}
-          readOnlyBodyRef={readOnlyBodyRef}
-          ready={props.ready}
-          setText={props.setText}
-          syncing={props.syncing}
-          text={props.text}
-        />
-        <NoteAttachmentsPanel
-          attachments={props.attachments}
-          attachmentStatusBySlotId={props.attachmentStatusBySlotId}
+    <>
+      <div className="note-document-surface" ref={surfaceRef}>
+        {props.toolbar}
+        <NoteFindBar find={find} />
+        <div className="note-document-scroll">
+          <NoteBody
+            editorRef={editorRef}
+            find={bodyFind}
+            readOnly={props.readOnly}
+            readOnlyBodyRef={readOnlyBodyRef}
+            ready={props.ready}
+            setText={props.setText}
+            syncing={props.syncing}
+            text={props.text}
+          />
+          <NoteAttachmentsPanel
+            attachments={props.attachments}
+            attachmentStatusBySlotId={props.attachmentStatusBySlotId}
+            canAttach={props.canAttach}
+            dropzoneClassName={dropzoneClassName}
+            handleDragEnter={props.handleDragEnter}
+            handleDragLeave={props.handleDragLeave}
+            handleDragOver={props.handleDragOver}
+            handleDrop={props.handleDrop}
+            handleDownloadAttachment={props.handleDownloadAttachment}
+            handleRemoveAttachment={removal.requestRemoveAttachment}
+            imageUrlBySlotId={props.imageUrlBySlotId}
+            interactive={interactive}
+            onOpenAttachment={preview.openPreview}
+            onSelectBlob={props.handleSelectBlob}
+            onUploadAttachment={handleUploadAttachment}
+            previewNotice={props.previewNotice}
+          />
+        </div>
+        <NoteAttachmentFileInput
           canAttach={props.canAttach}
-          dropzoneClassName={dropzoneClassName}
-          handleDragEnter={props.handleDragEnter}
-          handleDragLeave={props.handleDragLeave}
-          handleDragOver={props.handleDragOver}
-          handleDrop={props.handleDrop}
-          handleDownloadAttachment={props.handleDownloadAttachment}
-          handleRemoveAttachment={removal.requestRemoveAttachment}
-          imageUrlBySlotId={props.imageUrlBySlotId}
-          interactive={interactive}
-          onOpenAttachment={preview.openPreview}
-          onSelectBlob={props.handleSelectBlob}
-          onUploadAttachment={handleUploadAttachment}
-          previewNotice={props.previewNotice}
+          fileInputId={props.fileInputId}
+          fileInputRef={props.fileInputRef}
+          handleSelectedFiles={props.handleSelectedFiles}
+          ready={props.ready}
+          readOnly={props.readOnly}
         />
       </div>
-      <NoteAttachmentFileInput
-        canAttach={props.canAttach}
-        fileInputId={props.fileInputId}
-        fileInputRef={props.fileInputRef}
-        handleSelectedFiles={props.handleSelectedFiles}
-        ready={props.ready}
-        readOnly={props.readOnly}
-      />
       <NoteEditorOverlays
         attachmentStorageKeyBySlotId={props.attachmentStorageKeyBySlotId}
         cancelRemoveAttachment={removal.cancelRemoveAttachment}
@@ -426,6 +428,6 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
         previewAttachment={preview.previewAttachment}
         requestRemoveAttachment={removal.requestRemoveAttachment}
       />
-    </div>
+    </>
   );
 }
