@@ -218,3 +218,81 @@ test("pressing Enter on a folder search result sends Explorer a focus-container-
     history.restore();
   }
 });
+
+test("opening a document search result sends Explorer an open-document-find bus message with the query", async () => {
+  const history = installBrowserHistoryHarness("/app/search");
+  const { database, sdk } = await createSearchShellFixture(
+    "search-keyboard-document-find-bus",
+    activeSpies,
+  );
+  const receivedFindMessages: Array<{ localId: string; query: string }> = [];
+
+  function ExplorerFindReceiver() {
+    useMiniAppMessage("explorer", (message) => {
+      if (message.type === "open-document-find") {
+        receivedFindMessages.push({
+          localId: message.localId,
+          query: message.query,
+        });
+      }
+    });
+    return <div>Explorer Find Receiver</div>;
+  }
+
+  let view: ReturnType<typeof render> | null = null;
+  try {
+    const apps = {
+      ...createMiniApps(EmptyMiniApp),
+      explorer: {
+        createComponent: () => ExplorerFindReceiver,
+        title: "Explorer",
+      },
+      search: {
+        createComponent: () => Search,
+        title: "Search",
+      },
+    };
+    view = render(
+      <WindowStateProvider>
+        <AppNavigationTestProvider
+          launcher={{ apps, homeAppId: "search" }}
+          mode="routed"
+        >
+          <MiniAppBusProvider>
+            <RoutedPane menuIcon={<span>M</span>} />
+          </MiniAppBusProvider>
+        </AppNavigationTestProvider>
+      </WindowStateProvider>,
+    );
+
+    const input = view.getByRole("searchbox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Roadmap" } });
+
+    const docButton = await waitFor(() => {
+      const button = view?.container.querySelector<HTMLButtonElement>(
+        "[data-document-local-id]",
+      );
+      if (!button) {
+        throw new Error("Expected matching document result.");
+      }
+      return button;
+    });
+    const expectedLocalId =
+      docButton.getAttribute("data-document-local-id") ?? "";
+    expect(expectedLocalId.length).toBeGreaterThan(0);
+
+    fireEvent.click(docButton);
+
+    await waitFor(() => {
+      expect(view?.getByText("Explorer Find Receiver")).toBeTruthy();
+      expect(receivedFindMessages).toEqual([
+        { localId: expectedLocalId, query: "Roadmap" },
+      ]);
+    });
+  } finally {
+    view?.unmount();
+    sdk.dispose();
+    database.close();
+    history.restore();
+  }
+});

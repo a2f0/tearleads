@@ -18,9 +18,15 @@ not depend on React, DOM components, icon packs, or deployment shells:
   `SeedAccountHost`, so the CLI and the browser seed the same way.
 - **Passcode domain contract**: `./passcode` constants and field definitions
   shared by KeePass and Matrix Secrets importers.
-- **System containers and org roster helpers**: `./provisionedSystemContainers`,
-  `stores/systemContainers`, `stores/org-manager/`, and Rust view-model
-  helpers.
+- **System containers, org roster, and Rust ViewModel bridge**:
+  `./provisionedSystemContainers`, `stores/systemContainers`,
+  `stores/org-manager/`, and
+  [`utils/rustViewModels.ts`](src/utils/rustViewModels.ts) (synchronous
+  `@tearleads/core` `tearleads-viewmodels` clients, `VersionedSliceSnapshot`,
+  and `RustViewModelSliceHub` keyed by `SliceId`, backing `app-domain` and
+  `packages/app` while the 26 document projectors under `document-projectors/`
+  stay in parity with
+  [`crates/tearleads-engine/src/projectors/`](../core/crates/tearleads-engine/src/projectors/)).
 
 ## Boundary Rules
 

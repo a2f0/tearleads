@@ -280,7 +280,10 @@ For each planned PR:
      push with `agent-tool branch push <sha> --remote origin`, open the PR
      referencing `Fixes #<issue>` when completely resolved, wait for CI,
      squash-merge via `node_modules/.bin/agent-tool pr merge '' "<sha>" main`,
-     clean up with `reset` + `sh scripts/git/install-hooks.sh`, and confirm
+     clean up with `reset` + `sh scripts/git/install-hooks.sh` (which also
+     prunes any ephemeral `~/github/tearleads-issue<N>` clone or linked
+     worktree dedicated to that PR when `reset`'s safety gates pass, leaving
+     standing, numbered, and pre-existing checkouts intact), and confirm
      `main` base health is green.
    - **Publish the schema reference**: when the merged PR changed
      `docs/database/*.json` and deployment is authorized, deploy the
@@ -312,8 +315,12 @@ After the last optimization PR merges:
 4. Verify every targeted, discovered, and audit-created GitHub issue is
    `CLOSED`. File deferred bugs via `open-issue` when the user has asked for
    issues; otherwise list them in the final snapshot's `--notes` and in the
-   final report. Append the pass's lessons learned to both byte-identical
-   copies of [`references/lessons.md`](references/lessons.md), and run
+   final report. Prune any remaining ephemeral `~/github/tearleads-issue<N>`
+   clones or linked worktrees created by this session for the pass once
+   shipping succeeds (following `reset` safety gates; preserve and report any
+   pre-existing clones, and leave standing and numbered checkouts intact).
+   Append the pass's lessons learned to both byte-identical copies of
+   [`references/lessons.md`](references/lessons.md), and run
    `bun run agent-tool teardown`.
 5. Refresh the metrics site inputs, verify its build, and deploy when
    authorized:

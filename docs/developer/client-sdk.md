@@ -34,6 +34,9 @@ protocol-level sync internals, see [`docs/sync/`](../sync/README.md).
   bootstrap, SDK configuration, and identity creation or restore.
 - [SQLite setup for SDK hosts](./client-sdk/sqlite-setup.md): worker assets,
   cipher keys, OPFS persistence, and host database ownership.
+- [Co-located browser Rust engine worker](./client-sdk/co-located-engine-worker.md):
+  opt-in Dedicated Worker runtime co-locating `tearleads_engine_wasm.wasm`,
+  `sqlite3.wasm`, `TLB2` dual-pack OPFS blobs, and multi-tab leader election.
 - [Hosting browser SDK clients](./client-sdk/sdk-hosting.md): CORS, API base
   URLs, and browser deployment considerations.
 - [Custom document persistence](./client-sdk/custom-document-persistence.md):

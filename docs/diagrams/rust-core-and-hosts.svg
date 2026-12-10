@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="540" viewBox="0 0 720 540" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Tearleads Rust core crate hierarchy and host topologies</title>
+  <desc>Three-tier map of the 15 Rust workspace crates under packages/core and their four delivery topologies. Tier 1 holds pure Sans-I/O contracts and core crates: tearleads-proto, tearleads-core, tearleads-client, and tearleads-viewmodels. Tier 2 holds tearleads-engine (Loro CRDT, 26 projectors, sync, blobs, backup), tearleads-sqlite (native SQLite3MultipleCiphers), tearleads-ffi, plus verification and benchmark crates (tearleads-sim, tearleads-fuzz, tearleads-bench). Tier 3 shows the four host boundaries: tearleads-wasm (wasm32-unknown-unknown, zero host imports, for JS/SDK/API Workers), tearleads-engine-wasm (wasm32-wasip1, five tearleads_host imports, for the opt-in browser Dedicated Worker), tearleads-native (C ABI header tearleads_native.h for Bun CLI, Electrobun desktop, Capacitor iOS XCFramework, and Capacitor Android JNI), and tearleads-host plus tearleads-cli (standalone zero-Bun native Rust CLI and VFS).</desc>
+  <defs>
+    <marker id="rust-arch-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
+    </marker>
+    <style>
+      .canvas,.box,.kbox { fill: #ffffff; }
+      .band { fill: #f8fafc; }
+      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
+      .kbox { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
+      .edge { fill: none; }
+      .arrowhead { fill: #4b5563; }
+      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { font-size: 14px; font-weight: 600; fill: #111827; }
+      .meta { font-size: 12px; fill: #4b5563; }
+      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .klabel { font-size: 12px; fill: #92400e; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox { stroke: #fbbf24; }
+        .arrowhead,.meta { fill: #d4d4d8; }
+        .colhead,.name { fill: #fafafa; }
+        .mono { fill: #e4e4e7; }
+        .klabel { fill: #fbbf24; }
+      }
+    </style>
+  </defs>
+
+  <rect width="720" height="540" class="canvas"/>
+
+  <rect x="16" y="14" width="688" height="114" rx="4" class="band"/>
+  <text x="28" y="36" class="colhead">1. Pure Sans-I/O crates (unsafe_code = forbid)</text>
+  <rect x="28" y="48" width="154" height="68" rx="4" class="box"/>
+  <text x="38" y="68" class="name">tearleads-proto</text>
+  <text x="38" y="86" class="meta">Protobuf types, traits,</text>
+  <text x="38" y="102" class="meta">zeroize-on-Drop</text>
+
+  <rect x="198" y="48" width="154" height="68" rx="4" class="box"/>
+  <text x="208" y="68" class="name">tearleads-core</text>
+  <text x="208" y="86" class="meta">PQC, canonical JSON,</text>
+  <text x="208" y="102" class="meta">keying verifiers, BIP39</text>
+
+  <rect x="368" y="48" width="154" height="68" rx="4" class="box"/>
+  <text x="378" y="68" class="name">tearleads-client</text>
+  <text x="378" y="86" class="meta">74-table schema, ports,</text>
+  <text x="378" y="102" class="meta">repos, state machines</text>
+
+  <rect x="538" y="48" width="154" height="68" rx="4" class="box"/>
+  <text x="546" y="68" class="name">viewmodels</text>
+  <text x="546" y="86" class="meta">SliceId, revisions,</text>
+  <text x="546" y="102" class="meta">headless UI slices</text>
+
+  <path d="M360 128 V148" class="edge" marker-end="url(#rust-arch-arrow)"/>
+
+  <rect x="16" y="150" width="688" height="118" rx="4" class="band"/>
+  <text x="28" y="172" class="colhead">2. Runtime engines, native SQLite, &amp; verification crates</text>
+  <rect x="28" y="184" width="212" height="72" rx="4" class="box"/>
+  <text x="38" y="204" class="name">tearleads-engine</text>
+  <text x="38" y="222" class="meta">Loro CRDT, 26 projectors, FTS5,</text>
+  <text x="38" y="238" class="meta">blobs v2, .tbu v19, SyncEngine</text>
+
+  <rect x="254" y="184" width="144" height="72" rx="4" class="box"/>
+  <text x="264" y="204" class="name">tearleads-sqlite</text>
+  <text x="264" y="222" class="meta">sqlite3mc-src 207.1</text>
+  <text x="264" y="238" class="meta">ChaCha20 + POSIX VFS</text>
+
+  <rect x="412" y="184" width="114" height="72" rx="4" class="box"/>
+  <text x="422" y="204" class="name">tearleads-ffi</text>
+  <text x="422" y="222" class="meta">NativeHostRuntime</text>
+  <text x="422" y="238" class="meta">NativeBulkCrypto</text>
+
+  <rect x="540" y="184" width="152" height="72" rx="4" class="kbox"/>
+  <text x="550" y="204" class="name">Test &amp; bench crates</text>
+  <text x="550" y="222" class="mono">sim · fuzz · bench</text>
+  <text x="550" y="238" class="klabel">TLA+/Bolero/Kani/perf</text>
+
+  <path d="M360 268 V294" class="edge" marker-end="url(#rust-arch-arrow)"/>
+
+  <rect x="16" y="296" width="688" height="228" rx="4" class="band"/>
+  <text x="28" y="318" class="colhead">3. Four delivery &amp; host topologies</text>
+
+  <rect x="28" y="330" width="156" height="180" rx="4" class="box"/>
+  <text x="38" y="352" class="name">tearleads-wasm</text>
+  <text x="38" y="370" class="mono">wasm32-unknown</text>
+  <text x="38" y="388" class="meta">0 host imports (no engine)</text>
+  <text x="38" y="404" class="meta">≤ 600 KB gzip</text>
+  <text x="38" y="424" class="meta">6 tearleads_wasm_*</text>
+  <text x="38" y="440" class="meta">exports (Protobuf)</text>
+  <text x="38" y="464" class="klabel">JS SDK, browser,</text>
+  <text x="38" y="480" class="klabel">Bun, API Workers</text>
+
+  <rect x="196" y="330" width="156" height="180" rx="4" class="box"/>
+  <text x="206" y="352" class="name">engine-wasm</text>
+  <text x="206" y="370" class="mono">wasm32-wasip1</text>
+  <text x="206" y="388" class="meta">5 tearleads_host</text>
+  <text x="206" y="404" class="meta">imports, ≤ 1.35 MB gz</text>
+  <text x="206" y="424" class="meta">6 tearleads_engine_*</text>
+  <text x="206" y="440" class="meta">exports (JSON cmds)</text>
+  <text x="206" y="464" class="klabel">Opt-in browser</text>
+  <text x="206" y="480" class="klabel">/engine-worker.js</text>
+
+  <rect x="364" y="330" width="156" height="180" rx="4" class="box"/>
+  <text x="374" y="352" class="name">tearleads-native</text>
+  <text x="374" y="370" class="mono">tearleads_native.h</text>
+  <text x="374" y="388" class="meta">C ABI cdylib (+iOS .a)</text>
+  <text x="374" y="404" class="meta">native-abi.json</text>
+  <text x="374" y="424" class="meta">SQLite, RPC, AEAD,</text>
+  <text x="374" y="440" class="meta">OS keychain</text>
+  <text x="374" y="464" class="klabel">Bun CLI, Electrobun,</text>
+  <text x="374" y="480" class="klabel">iOS XCFwk, Android JNI</text>
+
+  <rect x="532" y="330" width="160" height="180" rx="4" class="box"/>
+  <text x="542" y="352" class="name">host + cli</text>
+  <text x="542" y="370" class="mono">tearleads-host</text>
+  <text x="542" y="388" class="mono">tearleads-cli</text>
+  <text x="542" y="408" class="meta">ureq TLS, tungstenite</text>
+  <text x="542" y="424" class="meta">WS, StoreLock, VFS,</text>
+  <text x="542" y="440" class="meta">OS keychain</text>
+  <text x="542" y="464" class="klabel">Standalone zero-Bun</text>
+  <text x="542" y="480" class="klabel">Rust CLI &amp; VFS</text>
+</svg>

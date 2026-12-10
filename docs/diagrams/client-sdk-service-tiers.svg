@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="506" viewBox="0 0 600 506" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="608" viewBox="0 0 600 608" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>Client SDK service tiers</title>
-  <desc>A facade calls one service class, which calls repositories, which use the SQLite database. The composition root, a scoped singleton, or a test builds the service, passing in the collaborators that stay fixed for its lifetime.</desc>
+  <desc>A facade in client/&lt;name&gt;/ delegates directly to services or through background reconciliation (sync/) and headless stores (stores/) into workflow services (workflows/&lt;name&gt;/), which call repositories (data/persistence/&lt;name&gt;/ and data/sync/) over ExecSql SQLite runtimes (data/sqlite/) and synchronous Rust core RPCs (data/shared/rustClient.ts over @tearleads/core). The composition root, a scoped singleton, or a test builds the service, passing in fixed collaborators.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
-      .canvas,.box { fill: #fff; }
+      .canvas,.box,.kbox { fill: #fff; }
       .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
+      .kbox { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
       .edge { fill: none; }
       .arrowhead { fill: #4b5563; }
       .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
@@ -14,66 +15,85 @@
       .meta { fill: #4b5563; font-size: 13px; }
       .mono { fill: #374151; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box { fill: #18181b; }
+        .canvas,.box,.kbox { fill: #18181b; }
         .colhead,.name { fill: #fafafa; }
         .meta,.arrowhead { fill: #d4d4d8; }
         .mono { fill: #e4e4e7; }
         .box,.edge { stroke: #d4d4d8; }
+        .kbox { stroke: #fbbf24; }
       }
     </style>
   </defs>
-  <rect width="600" height="506" class="canvas"/>
+  <rect width="600" height="608" class="canvas"/>
   <text x="16" y="24" class="colhead">SERVICE TIERS</text>
   <text x="400" y="24" class="colhead">WHO BUILDS A SERVICE</text>
 
-  <rect x="16" y="40" width="360" height="88" rx="4" class="box"/>
-  <text x="28" y="61" class="name">Facade</text>
-  <text x="28" y="80" class="mono">client/&lt;name&gt;/</text>
-  <text x="28" y="98" class="meta">The entry point that hosts and the</text>
-  <text x="28" y="116" class="meta">app call for a subsystem</text>
-  <path d="M196 128 V150" class="edge" marker-end="url(#arrow)"/>
+  <rect x="24" y="40" width="352" height="84" rx="4" class="box"/>
+  <text x="36" y="61" class="name">Facade</text>
+  <text x="36" y="80" class="mono">client/&lt;name&gt;/</text>
+  <text x="36" y="98" class="meta">The entry point that hosts and the app</text>
+  <text x="36" y="115" class="meta">call for a subsystem</text>
+  <path d="M200 124 V144" class="edge" marker-end="url(#arrow)"/>
+  <path d="M24 82 H12 V290 H22" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="16" y="152" width="360" height="106" rx="4" class="box"/>
-  <text x="28" y="173" class="name">Service</text>
-  <text x="28" y="192" class="mono">workflows/&lt;name&gt;/</text>
-  <text x="28" y="210" class="meta">One class per subsystem: the constructor takes</text>
-  <text x="28" y="228" class="meta">what is fixed for its lifetime, and methods take</text>
-  <text x="28" y="246" class="meta">per-call ids, signals, and expected heads</text>
-  <path d="M196 258 V280" class="edge" marker-end="url(#arrow)"/>
+  <rect x="24" y="146" width="352" height="72" rx="4" class="box"/>
+  <text x="36" y="167" class="name">Reconciliation &amp; stores</text>
+  <text x="36" y="186" class="mono">sync/ → stores/</text>
+  <text x="36" y="204" class="meta">Background sync &amp; headless stores</text>
+  <path d="M200 218 V238" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="16" y="282" width="360" height="88" rx="4" class="box"/>
-  <text x="28" y="303" class="name">Repository</text>
-  <text x="28" y="322" class="mono">data/persistence/&lt;name&gt;/</text>
-  <text x="28" y="340" class="meta">A class over the caller's executor and clock,</text>
-  <text x="28" y="358" class="meta">built where the caller reads that executor</text>
-  <path d="M196 370 V392" class="edge" marker-end="url(#arrow)"/>
+  <rect x="24" y="240" width="352" height="102" rx="4" class="box"/>
+  <text x="36" y="261" class="name">Service</text>
+  <text x="36" y="280" class="mono">workflows/&lt;name&gt;/</text>
+  <text x="36" y="298" class="meta">One class per subsystem: constructor takes</text>
+  <text x="36" y="315" class="meta">lifetime collaborators; methods take</text>
+  <text x="36" y="332" class="meta">per-call ids, signals, and expected heads</text>
+  <path d="M200 342 V362" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="16" y="394" width="360" height="52" rx="4" class="box"/>
-  <text x="28" y="415" class="name">Database</text>
-  <text x="28" y="434" class="mono">data/sqlite/</text>
+  <rect x="24" y="364" width="352" height="84" rx="4" class="box"/>
+  <text x="36" y="385" class="name">Repository</text>
+  <text x="36" y="404" class="mono">data/persistence/ · data/sync/</text>
+  <text x="36" y="422" class="meta">Built over the caller's executor &amp; clock</text>
+  <text x="36" y="439" class="meta">(e.g. OrganizationSyncPauseRepository)</text>
+  <path d="M200 448 V468" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="400" y="40" width="184" height="88" rx="4" class="box"/>
-  <text x="412" y="61" class="name">Composition root</text>
-  <text x="412" y="80" class="meta">Tearleads.ts or a</text>
-  <text x="412" y="98" class="meta">runtime factory, with</text>
-  <text x="412" y="116" class="meta">production adapters</text>
-  <path d="M400 84 H388 V180 H378" class="edge" marker-end="url(#arrow)"/>
+  <rect x="24" y="470" width="352" height="72" rx="4" class="box"/>
+  <text x="36" y="491" class="name">Database (ExecSql)</text>
+  <text x="36" y="510" class="mono">data/sqlite/</text>
+  <text x="36" y="528" class="meta">SQLite worker or native Rust SQLite host</text>
 
-  <rect x="400" y="152" width="184" height="106" rx="4" class="box"/>
-  <text x="412" y="173" class="name">Scoped singleton</text>
-  <text x="412" y="192" class="mono">getOrCreate…(scope)</text>
-  <text x="412" y="210" class="meta">One per database or</text>
-  <text x="412" y="228" class="meta">domain scope, held in</text>
-  <text x="412" y="246" class="meta">a module-private WeakMap</text>
-  <path d="M400 205 H378" class="edge" marker-end="url(#arrow)"/>
+  <rect x="404" y="40" width="180" height="84" rx="4" class="box"/>
+  <text x="416" y="61" class="name">Composition root</text>
+  <text x="416" y="80" class="meta">Tearleads.ts or a</text>
+  <text x="416" y="97" class="meta">runtime factory, with</text>
+  <text x="416" y="114" class="meta">production adapters</text>
+  <path d="M404 82 H384 V264 H378" class="edge" marker-end="url(#arrow)"/>
 
-  <rect x="400" y="282" width="184" height="88" rx="4" class="box"/>
-  <text x="412" y="303" class="name">Tests</text>
-  <text x="412" y="322" class="meta">The real service over</text>
-  <text x="412" y="340" class="meta">fakes: a fake API or</text>
-  <text x="412" y="358" class="meta">a manual clock</text>
-  <path d="M400 326 H388 V230 H378" class="edge" marker-end="url(#arrow)"/>
+  <rect x="404" y="146" width="180" height="98" rx="4" class="box"/>
+  <text x="416" y="167" class="name">Scoped singleton</text>
+  <text x="416" y="186" class="mono">getOrCreate…(scope)</text>
+  <text x="416" y="204" class="meta">One per database or</text>
+  <text x="416" y="221" class="meta">domain scope, held in</text>
+  <text x="416" y="238" class="meta">a private WeakMap</text>
+  <path d="M404 205 H392 V290 H378" class="edge" marker-end="url(#arrow)"/>
 
-  <text x="16" y="472" class="meta">A host interface hands a component its ports, never an import. Pure</text>
-  <text x="16" y="490" class="meta">functions, such as verifiers and canonical encoders, stay functions.</text>
+  <rect x="404" y="264" width="180" height="84" rx="4" class="box"/>
+  <text x="416" y="285" class="name">Tests</text>
+  <text x="416" y="304" class="meta">The real service over</text>
+  <text x="416" y="321" class="meta">fakes: a fake API or</text>
+  <text x="416" y="338" class="meta">a manual clock</text>
+  <path d="M404 316 H378" class="edge" marker-end="url(#arrow)"/>
+
+  <rect x="404" y="364" width="180" height="178" rx="4" class="kbox"/>
+  <text x="416" y="385" class="name">Rust core RPCs</text>
+  <text x="416" y="404" class="mono">rustClient.ts</text>
+  <text x="416" y="422" class="mono">@tearleads/core</text>
+  <text x="416" y="444" class="meta">Sync verifiers, keying,</text>
+  <text x="416" y="461" class="meta">backup framing, and</text>
+  <text x="416" y="478" class="meta">state machines over</text>
+  <text x="416" y="495" class="meta">WASM or native FFI</text>
+  <text x="416" y="518" class="meta">Called from any tier</text>
+
+  <text x="16" y="568" class="meta">A host interface hands a component its ports, never an import. Pure</text>
+  <text x="16" y="586" class="meta">functions, such as verifiers and canonical encoders, stay functions.</text>
 </svg>

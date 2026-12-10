@@ -141,8 +141,8 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "Identity & Session Client",
     package: "client-sdk",
     responsibility:
-      "The tearleads.identity/session/twoFactor/userIdentities facades: identity keypairs, sessions, two-factor sign-in, and auth context for the host.",
-    seam: "tearleads.identity/session/twoFactor/userIdentities facades",
+      "The tearleads.identity/session/devices/twoFactor/userIdentities facades: identity keypairs, sessions, device pairing/management/recovery, two-factor sign-in, and auth context for the host.",
+    seam: "tearleads.identity/session/devices/twoFactor/userIdentities facades",
     paths: [
       `${sdk}/client/identity/`,
       `${sdk}/client/session/`,
@@ -301,7 +301,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "SQLite Runtime",
     package: "client-sdk",
     responsibility:
-      "The local SQLite executor, Drizzle schema, transaction serialization, and the @tearleads/client-sdk/sqlite public worker-runtime entry point.",
+      "The local SQLite executor, Drizzle schema, transaction serialization, the @tearleads/client-sdk/sqlite public worker-runtime entry point, and the opt-in co-located Rust engine Dedicated Worker and dual-pack OPFS blob store.",
     seam: "@tearleads/client-sdk/sqlite subpath; data/sqlite",
     paths: [`${sdk}/data/sqlite/`, `${sdk}/sqlite/`],
   },
@@ -366,7 +366,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     name: "SDK Shared Utilities",
     package: "client-sdk",
     responsibility:
-      "Helpers every layer uses with no subsystem of their own: error messages, record readers, User Timing measures, the listener-set subscription primitive, per-key work queues, timestamp selection, and the workflow runtime input contract.",
+      "Helpers every layer uses with no subsystem of their own: error messages, record readers, synchronous @tearleads/core RPC clients, User Timing measures, the listener-set subscription primitive, per-key work queues, cancellable reads, timestamp selection, and the workflow runtime input contract.",
     seam: "direct import",
     paths: [
       `${sdk}/data/shared/dependencyUnavailable.ts`,

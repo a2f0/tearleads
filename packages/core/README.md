@@ -9,25 +9,27 @@ Protobuf-generated TypeScript bindings.
 | --- | --- |
 | `proto/tearleads/core/v1/` | Core trust-kernel Protobuf v3 schemas (`rpc.proto` + one file per service) |
 | `proto/tearleads/client/v1/` | Client-engine Protobuf v3 schemas (`engine.proto`, `sync.proto`, `backup.proto`, `persistence.proto`, `storage_session.proto`, `subsystems.proto`, `subsystems_identity.proto`) |
-| `proto/tearleads/viewmodels/v1/` | Headless slice-scoped ViewModel Protobuf v3 schemas (`viewmodel.proto` session and slice revision registry) |
+| `proto/tearleads/viewmodels/v1/` | Headless slice-scoped ViewModel Protobuf v3 schemas (`documents.proto`, `runtime.proto`, `slices.proto`, `slices_history.proto`, `viewmodel.proto`) |
 | `crates/tearleads-proto/` | Generated Rust message types, service handler traits, and RPC dispatchers (`protox` + `prost-build`), plus `Drop` zeroization for secret-bearing messages |
 | `crates/tearleads-core/` | Pure, Sans-I/O Rust crypto and protocol trust kernel (no WASM/JS/I/O) |
 | `crates/tearleads-client/` | Pure, Sans-I/O Rust client engine, core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`, `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`), canonical 74-table SQLite schema catalog + append-only v1–v25 migrations runner (`schema`, drift-checked against `docs/database/sqlite.json`), typed SQLite repositories (`repos`: security checkpoints, identity pins, organization founders & grant retirements, containers, watermarks, intents, notices, security incidents, documents, history/compaction, attachments, FTS5 search, and calendar), co-located `StorageSession` driver (`storage`), and domain state machines (no WASM/UI) |
-| `crates/tearleads-viewmodels/` | UI-framework-agnostic, slice-scoped ViewModel layer (`SliceId`, `SliceRevision`, `ViewModelSession`, zero WASM/DOM/UI) |
+| `crates/tearleads-viewmodels/` | UI-framework-agnostic, slice-scoped ViewModel layer (`documents`, `runtime`, `slice`, `slices`, `store`: `SliceId`, `SliceRevision`, `ViewModelSession`, zero WASM/DOM/UI) |
 | `crates/tearleads-engine/` | Native + `wasm32` Rust client engine runtime uniting Loro CRDT documents (`crdt`: deterministic peer IDs, full-history snapshots, version vectors, structured document shape), all 26 document projectors (`projectors`: titles, field/row validation, secret-filtered search, calendar extraction, `contact_projection`), single-savepoint SQLite projection materialization (`materializer`), encrypted blob store v2 (`blobs`: chunked AES-256-GCM + RFC 2898 PBKDF2-HMAC-SHA256 + random-access range reads over an in-memory buffer `BlobStorePort`), end-to-end `.tbu` v19 backup export/restore (`backup`: chunked codec, principal-identity & DDL validation, all-7 security-anchor merge, purge-conflict `security_incidents` recording, blob rollback undo, FTS5 rebuild), and imperative sync primitives (`sync`: actor-bound HTTP transport with `202` prep-retry, `/events` WebSocket codec & ticket resolver, PQC/AEAD/HKDF signer & opener, ML-DSA-87 challenge auth, user identity pinning, user device-chain verification & key-epoch recovery, and principal policy sync). Kept outside `tearleads-wasm` so `tearleads-wasm` preserves `0` host imports and zero `wasm-bindgen` |
 | `crates/tearleads-engine-wasm/` | Co-located browser Dedicated Worker WASM runtime (`build:engine-wasm`, `@tearleads/core/engine-wasm`) compiling `tearleads-engine` (Loro CRDT, 26 projectors, 74-table SQLite migrations/repos, FTS5 hybrid search, calendar queries, `.tbu` v19 backup/restore, once-per-instance encrypted blob keys, and step-driven Sans-I/O sync commands) to `wasm32-wasip1` with zero `wasm-bindgen` glue, a 6-symbol `extern "C"` export boundary, and 5 synchronous `tearleads_host` imports wired directly to in-worker `sqlite3.wasm` (`opfs-sahpool`) and synchronous blob storage |
 | `crates/tearleads-wasm/` | Thin `wasm32-unknown-unknown` 6-symbol `extern "C"` FFI boundary routing core, client, and ViewModel namespaces (zero `wasm-bindgen`, zero host imports) |
-| `crates/tearleads-ffi/` | Native-target host FFI boundary and non-`wasm32` `NativeHostRuntime` / `NativeBulkCrypto` composition (zero `wasm-bindgen`, zero `unsafe`) for native mobile (`UniFFI` Swift/Kotlin), desktop, and CLI hosts |
+| `crates/tearleads-ffi/` | Native-target host FFI boundary and non-`wasm32` `NativeHostRuntime` / `NativeBulkCrypto` composition (zero `wasm-bindgen`, zero `unsafe`) backing `tearleads-native` for CLI, desktop, and mobile hosts |
 | `crates/tearleads-sqlite/` | Native `SQLite3MultipleCiphers` driver (`StoragePort` + JSON query executor + POSIX VFS enforcing `0600` mode, symlink refusal, and temp-file refusal) for non-`wasm32` hosts |
-| `crates/tearleads-native/` | Native C ABI shared library (`cdylib` / `rlib`) exposing `tearleads-sqlite`, `tearleads-ffi` RPC dispatch, `NativeBulkCrypto` AEAD, and native OS keychain storage (macOS Security.framework + Linux pure-Rust D-Bus Secret Service) to Bun CLI (`@tearleads/core/native`); exports are compile-time checked against [`native-abi.json`](native-abi.json) |
+| `crates/tearleads-native/` | Native C ABI library (`cdylib` / `rlib`, plus `--crate-type staticlib` via `buildMobileNative.sh` for iOS) exposing `tearleads-sqlite`, `tearleads-ffi` RPC dispatch, `NativeBulkCrypto` AEAD, and native OS keychain storage (macOS Security.framework + Linux pure-Rust D-Bus Secret Service) to Bun CLI (`@tearleads/core/native`), Electrobun desktop, and optional Capacitor iOS (`TearleadsNative.xcframework`) / Android (`libtearleads_native_jni.so`) builds; exports are compile-time checked against [`native-abi.json`](native-abi.json) |
 | `crates/tearleads-host/` | Reusable native Rust host runtime (`test:host`) providing production `NativeHttpPort` (`ureq` + OS-native TLS + cross-origin Bearer refusal), `NativeWebSocketPort` (`tungstenite` + non-blocking frame polling), `NativeClock`/`NativeRng`, OS Keychain/Secret Service multi-identity `RecoveryKeyStore`, cross-process `StoreLock` + HKDF-derived `NativeAccountStore` (`ChaCha20` SQLite + HMAC-named encrypted `DiskBlobStore`), and a mountable Virtual Filesystem seam (`vfs` read projection + `vfs_write` in-place sync-ready note updates and safe tree export) for CLI, desktop, and FUSE/`FileProvider` hosts |
-| `crates/tearleads-cli/` | Standalone zero-Bun native Rust `tearleads` CLI binary (`test:cli-rust`, `build:cli-rust`) over `tearleads-host`, `tearleads-engine`, `tearleads-client`, and `tearleads-core`, implementing OS Keychain identity lifecycle (`login`/`identities`/`switch`/`logout`), ML-DSA-87 authenticated account queries (`whoami`/`orgs` with mandatory `POST /auth/logout` revocation and `--key-stdin`/`--api-url`), local encrypted folder listing (`ls`), `.tbu` v19 backup/inspect/restore (`backup`/`restore`), lock-guarded storage inspection/cleanup (`storage`), and VFS inspection/export/in-place note updates (`fs`) |
+| [`crates/tearleads-cli/`](crates/tearleads-cli/README.md) | Standalone zero-Bun native Rust `tearleads` CLI binary (`test:cli-rust`, `build:cli-rust`) over `tearleads-host`, `tearleads-engine`, `tearleads-client`, and `tearleads-core`, implementing OS Keychain identity lifecycle (`login`/`identities`/`switch`/`logout`), ML-DSA-87 authenticated account queries (`whoami`/`orgs` with mandatory `POST /auth/logout` revocation and `--key-stdin`/`--api-url`), local encrypted folder listing (`ls`), `.tbu` v19 backup/inspect/restore (`backup`/`restore`), lock-guarded storage inspection/cleanup (`storage`), and VFS inspection/export/in-place note updates (`fs`) |
 | `crates/tearleads-bench/` | Native Rust microbenchmark and counting-allocator heap/peak-memory profiler (`bench:rust`, `profile:rust`, root `perf:rust-native`) covering `tearleads-core`, `tearleads-ffi`, `tearleads-client`, `tearleads-viewmodels`, and `tearleads-sqlite` |
 | `crates/tearleads-fuzz/` | Bolero property/fuzz harnesses (`test:fuzz`, also runnable under `cargo bolero test --engine libfuzzer`), Lean 4 backup-anchor/UTF-16 vector replay (`lean_backup_vectors.rs`), and optional local Kani proof harnesses (`kani_proofs.rs`, sharing compiled predicates sampled by Bolero in `cargo test`; `cargo kani` is not yet run in CI) without adding bytes to `tearleads-wasm` |
 | `crates/tearleads-sim/` | Pure-Rust seeded deterministic multi-device and adversarial-API sync simulator (`test:sim`, also run in `test:rust` with Bolero schedule fuzzing) driving real `SyncEngine`, `tearleads-sqlite` ChaCha20 databases, and `loro` documents under partitions, crashes, clock skew, and dishonest-API faults while asserting TLA+ safety invariants |
-| `native-abi.json` | Single-source-of-truth C ABI manifest checked by `tearleads-native/build.rs` and rendered to [`src/generatedNativeAbi.ts`](src/generatedNativeAbi.ts) |
+| `native-abi.json` | Single-source-of-truth C ABI manifest checked by `tearleads-native/build.rs` and rendered to [`src/generatedNativeAbi.ts`](src/generatedNativeAbi.ts) and [`include/tearleads_native.h`](include/tearleads_native.h) |
+| `include/tearleads_native.h` | Generated C ABI header consumed by iOS `TearleadsNative.xcframework` and Android `tearleads_jni.c` |
+| `mobile/android/tearleads_jni.c` | C JNI shim compiled into `libtearleads_native_jni.so` for Capacitor Android (`build:mobile:android`) |
 | `src/` | Generated Protobuf TypeScript codecs + synchronous service clients, minimal RPC transport, and `bun:ffi` native bridge (`@tearleads/core/native`) |
-| `scripts/` | Direct `cargo` WASM build with gzip size budget (`TEARLEADS_WASM_MAX_GZIP_BYTES`), native `cdylib` build (`buildNative.sh`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
+| `scripts/` | Direct `cargo` WASM builds (`buildWasm.sh`, `buildEngineWasm.sh`), native `cdylib` (`buildNative.sh`), mobile native (`buildMobileNative.sh`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
 
 ## Adding a service
 
@@ -304,7 +306,11 @@ bun run --cwd packages/core lint:native-abi:fresh
 bun run --cwd packages/core lint:rust
 bun run --cwd packages/core lint:rust:deny
 bun run --cwd packages/core build
+bun run --cwd packages/core build:wasm
 bun run --cwd packages/core build:engine-wasm
+bun run --cwd packages/core build:native
+bun run --cwd packages/core build:mobile:ios
+bun run --cwd packages/core build:mobile:android
 bun run --cwd packages/core bench:rust
 bun run --cwd packages/core profile:rust -- --filter pqc --duration-ms 5000
 bun run --cwd packages/core profile:wasm-size -- --symbols
@@ -326,5 +332,7 @@ sampling (`profile:rust -- --filter <op> --duration-ms 5000` under `sample`,
 measures the shipped `pkg/tearleads_wasm_bg.wasm` gate, while `--symbols`
 reports crate/function attribution).
 
-See [Rust repository standards](../../docs/developer/rust-standards.md) for the
-lint policy, WASM binary hygiene rules, and Protobuf canonicalization rule.
+See [Rust core architecture](../../docs/developer/rust-architecture.md) for the
+workspace topology and
+[Rust repository standards](../../docs/developer/rust-standards.md) for the lint
+policy, WASM binary hygiene rules, and Protobuf canonicalization rule.

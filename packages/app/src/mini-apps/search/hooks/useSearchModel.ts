@@ -10,6 +10,7 @@ import {
   type DocumentAvatarSource,
   useDocumentAvatarSource,
 } from "../../../document-types/shared/avatar/documentAvatarSource";
+import { normalizeSearchQueryForDocumentFind } from "../../../document-types/shared/find/DocumentFindInitialQuery";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
@@ -53,18 +54,32 @@ export interface SearchModel {
   readonly toggleSort: (key: DocumentSearchSortKey) => void;
 }
 
-function useSearchExplorerNavigation(persistNow: () => void) {
+function useSearchExplorerNavigation(
+  persistNow: () => void,
+  effectiveQuery: string,
+) {
   const { openMiniApp } = useMiniAppBusActions();
 
   const openDocument = useCallback(
     (row: DocumentSearchDocumentRow) => {
       persistNow();
+      const findQuery = normalizeSearchQueryForDocumentFind(effectiveQuery);
       openMiniApp({
         appId: "explorer",
+        ...(findQuery.length > 0
+          ? {
+              message: {
+                appId: "explorer",
+                localId: row.localId,
+                query: findQuery,
+                type: "open-document-find",
+              },
+            }
+          : {}),
         pathSegments: ["containers", row.containerId, "documents", row.localId],
       });
     },
-    [openMiniApp, persistNow],
+    [effectiveQuery, openMiniApp, persistNow],
   );
 
   const openContainingFolder = useCallback(
@@ -127,8 +142,10 @@ export function useSearchModel(params: {
     scope,
     scrollTop: params.scrollTop,
   });
-  const { openContainingFolder, openDocument } =
-    useSearchExplorerNavigation(persistNow);
+  const { openContainingFolder, openDocument } = useSearchExplorerNavigation(
+    persistNow,
+    scope.effectiveQuery,
+  );
 
   return {
     backfillState,

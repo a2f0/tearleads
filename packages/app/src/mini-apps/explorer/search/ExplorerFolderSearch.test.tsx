@@ -63,6 +63,7 @@ async function renderHomeFolder(
   activeSpies.push(...fixture.spies);
   const autoFocusedFolders: string[] = [];
   const openedDocuments: Array<[string, string]> = [];
+  const requestedFindHandoffs: Array<[string, string]> = [];
   const openedFolders: Array<string | null> = [];
   // The folder's own listing never settles, so "Loading..." marks it on screen.
   const { documentQueries, pending } = createDeferredDocumentQueries();
@@ -74,6 +75,9 @@ async function renderHomeFolder(
       ...renderContainerDetail({ documentQueries, selectedNode }),
       onOpenContainer: (id) => {
         autoFocusedFolders.push(id);
+      },
+      onRequestDocumentFind: (documentId, query) => {
+        requestedFindHandoffs.push([documentId, query]);
       },
       uploadManager,
       visibleSystemSlots: systemContainers?.visibleSystemSlots,
@@ -103,6 +107,7 @@ async function renderHomeFolder(
     openedDocuments,
     openedFolders,
     pending,
+    requestedFindHandoffs,
     view,
   };
 }
@@ -118,8 +123,14 @@ function waitForMatch(container: HTMLElement): Promise<HTMLElement> {
 }
 
 test("the folder header searches in place and opens a match in Explorer", async () => {
-  const { dispose, fixture, input, openedDocuments, view } =
-    await renderHomeFolder("explorer-folder-search-open");
+  const {
+    dispose,
+    fixture,
+    input,
+    openedDocuments,
+    requestedFindHandoffs,
+    view,
+  } = await renderHomeFolder("explorer-folder-search-open");
   try {
     expect(view.getByText("Loading...")).toBeTruthy();
 
@@ -143,6 +154,7 @@ test("the folder header searches in place and opens a match in Explorer", async 
 
     fireEvent.click(match);
     expect(openedDocuments).toEqual([["doc-roadmap", "folder-root"]]);
+    expect(requestedFindHandoffs).toEqual([["doc-roadmap", "994411"]]);
 
     // Escape empties the box and brings the listing back.
     fireEvent.keyDown(input, { key: "Escape" });

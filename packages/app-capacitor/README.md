@@ -2,10 +2,41 @@
 
 The iOS and Android deployment target. It wraps the [shared app](../app/README.md)
 in a [Capacitor](https://capacitorjs.com) WebView with native adapters for
-purchases, device services, files, and diagnostics ([`src`](src/README.md) lists
-them), and owns the App Store and Google Play releases.
-[Maestro flows](maestro/README.md) drive the real app on a simulator or
-emulator.
+storage (`TearleadsEngine`), purchases, device services, files, and diagnostics
+([`src`](src/README.md) lists them), and owns the App Store and Google Play
+releases. [Maestro flows](maestro/README.md) drive the real app on a simulator
+or emulator.
+
+## Native Rust storage (`TearleadsEngine`)
+
+Both platforms include a first-party `TearleadsEngine` Capacitor plugin that
+probes for `tearleads-native` at runtime (`dlsym` on iOS, `System.loadLibrary`
+on Android) to host native `SQLite3MultipleCiphers` (ChaCha20) + atomic
+encrypted disk blobs when the mobile native library is built and linked
+(`packages/core`'s `build:mobile:ios` -> `TearleadsNative.xcframework`;
+`build:mobile:android` -> `libtearleads_native.so` +
+`libtearleads_native_jni.so`):
+
+- **iOS:** [`TearleadsEnginePlugin.swift`](ios/App/App/TearleadsEnginePlugin.swift)
+  stores databases and blobs under
+  `<Application Support>/tearleads/{sqlite,blobs}/` (excluded from iCloud
+  backup) when `TearleadsNative.xcframework` is linked.
+- **Android:**
+  [`TearleadsEnginePlugin.kt`](android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)
+  stores databases and blobs under `<noBackupFilesDir>/tearleads/{sqlite,blobs}/`
+  when the native `.so` libraries are packaged in `jniLibs/`.
+- **Fail-closed backend pinning & recovery:**
+  [`storageBootRecoveryState.ts`](src/native/storageBootRecoveryState.ts) and
+  [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts) pin
+  `localStorage["tearleads:capacitor:storage-backend"]` to `"native"` on fresh
+  installs only when `nativeSqlite && nativeBlobs` are available (and preserve
+  `"webview"` on existing WebView installs). Shipped Fastlane store builds do
+  not yet invoke `build:mobile:{ios,android}` or bundle the native libraries, so
+  fresh installs on shipped builds currently detect `nativeSqlite: false` and
+  pin `"webview"`. Boot failures on a pinned `"native"` vault surface
+  [`StorageBootRecovery`](src/native/capacitorStorageBoot.tsx) rather than
+  silently switching backends (see
+  [storage layout](../../docs/storage-layout.md#native-desktop-and-mobile-storage)).
 
 ## Supported OS versions
 
@@ -126,10 +157,11 @@ All of them delegate to
 [`scripts/release/nativeRelease.sh`](../../scripts/release/nativeRelease.sh).
 Before Fastlane starts, they run
 [`scripts/lib/prepareWorkspace.sh`](../../scripts/lib/prepareWorkspace.sh),
-which installs the locked dependencies and builds the `@tearleads/core` WASM
-bundle, so a release after a pull needs no manual `bun install`. They default
-`VITE_API_BASE_URL` to the tier's API (`https://api.tearleads.com` or
-`https://api-staging.tearleads.com`), reject a dev-only or cross-tier API or
+which installs the locked dependencies and runs `turbo run build` for
+`@tearleads/core` (`tearleads-wasm`, `tearleads-engine-wasm`, and host
+`tearleads-native`), so a release after a pull needs no manual `bun install`.
+They default `VITE_API_BASE_URL` to the tier's API (`https://api.tearleads.com`
+or `https://api-staging.tearleads.com`), reject a dev-only or cross-tier API or
 WebSocket URL and a RevenueCat Test Store or wrong-store key, and let upload
 wrappers default to the store's next build number. Pass `--help` for their
 options.
