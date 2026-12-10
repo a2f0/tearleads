@@ -167,6 +167,8 @@ async function preparePersistedDocumentSync(
       if (persisted.staleProjection) {
         reusableWriterProjection = null;
         evictStaleProjectionForRetry(input);
+      } else if (persisted.writerProjection) {
+        reusableWriterProjection = persisted.writerProjection;
       }
       if (input.historyVerification !== true) {
         pullContinuation = await invalidatePullCursor(input, pullContinuation);

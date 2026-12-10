@@ -199,8 +199,9 @@ A changed seed manifest can produce a new set of documents.
 
 ### Roster and groups
 
-`seed --roster` also seeds the dataset's organization groups (today a Family
-group of four relatives). Each member gets an account whose recovery key is
+`seed --roster` provisions the dataset's organization groups (today a Family
+group of four relatives) and granted folders before seeding documents and
+attachments. Each member gets an account whose recovery key is
 derived from yours and the member's Continuity ID, so no one else can derive
 it and every run reaches the same accounts. The command signs in as each
 member to make their identity link, verifies the link as an Org Manager admin
@@ -210,9 +211,12 @@ A rerun finds the same members and changes nothing. Like the document import,
 the roster step fails when one of your session's requests fails or the SDK
 logs an error, because a read it waited on may then be partial.
 
-With the roster in place, the command then shares each dataset folder with the
-groups the dataset names (the Family folder gets a write grant to the Family
-group), skipping a grant your organization already holds. A grant you removed
+With the roster in place and before documents or blobs are uploaded, the
+command creates only the dataset folders that carry group grants (and any
+ancestor folders needed to reach them) and shares each with its named groups
+(today the Family and Family Photos folders get write grants to the Family
+group), skipping grants your organization already holds. Ungranted folders and
+child folders are created during the folder step afterward. A grant you removed
 from the seed's folder is given back on the next `--roster` run, along with
 anything you have put in that folder since. Reusing the session that made
 their link, each member adds a line to the folder's note, giving it several

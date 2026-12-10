@@ -15,6 +15,7 @@ import {
   type SeededFolders,
   type SeedRun,
   seedContinuityDocument,
+  seedFolderGrants,
   seedFolders,
   seedRoster,
   withPooledSeedSessions,
@@ -29,15 +30,22 @@ import { apiBaseUrl, apiLabel, withSavedSession } from "./account";
 type ContinuitySpec = Awaited<ReturnType<typeof loadContinuityAssets>>["spec"];
 
 /**
- * Seeds the roster when `members` is given, then the dataset's folders, with
- * the members' grants and additions when there is a roster.
+ * Seeds the dataset. When `members` is given (`--roster`), member identities,
+ * groups, and only the folders that carry group grants are provisioned first,
+ * before any Continuity documents or blobs are uploaded; each member signs in
+ * once for both their identity link and their later additions.
  */
-async function seedMembersAndFolders(
+async function seedDataset(
   run: SeedRun<CliSession>,
   spec: ContinuitySpec,
   members: SeedAccountHost | null,
+  assertCurrent: () => void,
 ) {
-  const { session, signingPrivateKey } = run;
+  const { session, signingPrivateKey, rootId } = run;
+  const { sdk } = session;
+  const datasetFolders = continuityFolders(spec);
+  const documents = continuityDocuments(spec);
+
   const roster = members
     ? await session.tracer.span("seed roster", () =>
         seedRoster(session, {
@@ -47,38 +55,50 @@ async function seedMembersAndFolders(
         }),
       )
     : null;
-  const folders = await session.tracer.span("seed folders", () =>
+  const folderGrants = members
+    ? await session.tracer.span("seed folder grants", () =>
+        seedFolderGrants(run, datasetFolders),
+      )
+    : null;
+  if (members) {
+    assertCurrent();
+    session.assertNoFailures();
+  }
+
+  const contactsId = await ensureContactsContainer(sdk);
+  run.folders.add(contactsId);
+  let purged = 0;
+  for (const document of documents) {
+    const containerId = document.kind === "contact" ? contactsId : rootId;
+    const seeded = await seedContinuityDocument(run, document, containerId);
+    if (seeded === "purged") purged++;
+  }
+  assertCurrent();
+  session.assertNoFailures();
+
+  const seededFolders = await session.tracer.span("seed folders", () =>
     seedFolders(
       run,
-      continuityFolders(spec),
+      datasetFolders,
       members && {
         accounts: members,
         memberRecoveryKey: (contactId) =>
           memberRecoveryKey(signingPrivateKey, contactId),
       },
+      {},
+      folderGrants ?? {},
     ),
   );
-  return { folders, roster };
-}
-
-/**
- * Runs `--roster` after the documents synced, each member signed in once for
- * both their identity link and their additions; without it, only the folders.
- */
-function seedRequestedRosterAndFolders(
-  input: CommandInput,
-  run: SeedRun<CliSession>,
-  spec: ContinuitySpec,
-) {
-  if (!input.roster) return seedMembersAndFolders(run, spec, null);
-  const accounts = cliSeedAccounts({
-    agreeToLegalTerms: legalTermsAgreement(input),
-    apiBaseUrl: apiBaseUrl(input),
-    tracer: run.session.tracer,
-  });
-  return withPooledSeedSessions(accounts, (members) =>
-    seedMembersAndFolders(run, spec, members),
-  );
+  assertCurrent();
+  session.assertNoFailures();
+  return {
+    synced: documents.length - purged,
+    purged,
+    roster,
+    folders: folderGrants
+      ? { ...seededFolders, grants: folderGrants.grants + seededFolders.grants }
+      : seededFolders,
+  };
 }
 
 function reportSeed(
@@ -155,34 +175,23 @@ export async function seed(input: CommandInput): Promise<void> {
       );
       const { spec, datasetSha256, readAttachment } =
         await loadContinuityAssets();
-      const documents = continuityDocuments(spec);
       assertCurrent();
-      const contactsId = await ensureContactsContainer(sdk);
       const run = createSeedRun(session, {
         rootId,
         signingPrivateKey,
         datasetSha256,
         readAttachment,
-        folders: new Set([...folders.map((node) => node.id), contactsId]),
+        folders: new Set(folders.map((node) => node.id)),
       });
-      let purged = 0;
-      for (const document of documents) {
-        const containerId = document.kind === "contact" ? contactsId : rootId;
-        const seeded = await seedContinuityDocument(run, document, containerId);
-        if (seeded === "purged") purged++;
-      }
-      assertCurrent();
-      session.assertNoFailures();
-      const { folders: seededFolders, roster } =
-        await seedRequestedRosterAndFolders(input, run, spec);
-      assertCurrent();
-      session.assertNoFailures();
-      return {
-        synced: documents.length - purged,
-        purged,
-        roster,
-        folders: seededFolders,
-      };
+      if (!input.roster) return seedDataset(run, spec, null, assertCurrent);
+      const accounts = cliSeedAccounts({
+        agreeToLegalTerms: legalTermsAgreement(input),
+        apiBaseUrl: apiBaseUrl(input),
+        tracer: session.tracer,
+      });
+      return withPooledSeedSessions(accounts, (members) =>
+        seedDataset(run, spec, members, assertCurrent),
+      );
     },
     {
       documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,

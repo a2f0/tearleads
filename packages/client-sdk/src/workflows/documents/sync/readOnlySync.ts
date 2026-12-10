@@ -60,6 +60,8 @@ import { settleEmptyReadOnlyPage } from "./readOnlyEmptyPage";
 import {
   handleReadOnlyProjectionCompletionError,
   REFRESH_CACHED_PROJECTION,
+  responseDependsOnStaleSubmittedPlan,
+  SUBMITTED_PLAN_MISMATCH,
 } from "./readOnlyProjectionFailure";
 import type { RemoteDocumentSyncPass } from "./remoteDocumentSyncPass";
 import { syncRemoteDocumentResultFromResponse } from "./syncResponseResult";
@@ -69,7 +71,7 @@ async function completeReadOnlyRemoteDocumentSyncWithProjection(
   input: Omit<ReadOnlyDocumentSyncCompletionInput, "writerProjection"> & {
     writerProjection: DocumentWriterProjectionResponse;
   },
-): Promise<SyncRemoteDocumentResult> {
+): Promise<SyncRemoteDocumentResult | typeof SUBMITTED_PLAN_MISMATCH> {
   const materializedPlan = await buildMaterializedDocumentSyncPlan({
     author: input.author,
     dekLogApi: extractDocumentDekLogApi(input.apiClient),
@@ -87,6 +89,15 @@ async function completeReadOnlyRemoteDocumentSyncWithProjection(
     writerProjection: input.writerProjection,
     ...projectionVerificationOptions(input),
   });
+  if (
+    responseDependsOnStaleSubmittedPlan(
+      input.submittedPlan,
+      materializedPlan.plan,
+      input.response,
+    )
+  ) {
+    return SUBMITTED_PLAN_MISMATCH;
+  }
 
   const result = await syncRemoteDocumentResultFromResponse({
     ...projectionVerificationOptions(input),
@@ -206,6 +217,7 @@ type PersistedReadOnlyDocumentSyncResult =
   | {
       kind: "not_completed";
       staleProjection?: true | undefined;
+      writerProjection?: DocumentWriterProjectionResponse | undefined;
     };
 
 interface ReadOnlyDocumentSyncCompletionInput {
@@ -228,22 +240,39 @@ interface ReadOnlyDocumentSyncCompletionInput {
   response: DocumentSyncResponse;
   signedAt?: string | undefined;
   stillCurrent?: (() => boolean) | undefined;
+  submittedPlan: DocumentSyncPlan;
   targetSecretKey: UnwrapSecretKey;
   validateIncomingUpdates: IncomingDocumentSyncUpdateValidator;
   warmReferencedPrincipalPolicies?: ReferencedPrincipalPolicyWarmer | undefined;
   writerProjection?: DocumentWriterProjectionResponse | undefined;
 }
 
-async function tryCompleteReadOnlyRemoteDocumentSyncWithProjection(input: {
-  allowCachedProjectionRefresh: boolean;
-  completion: ReadOnlyDocumentSyncCompletionInput;
-  writerProjection: DocumentWriterProjectionResponse;
-}): Promise<
+type ReadOnlyCompletionOutcome =
   | DocumentRawHistoryUnavailableError
   | SyncRemoteDocumentResult
   | null
   | typeof REFRESH_CACHED_PROJECTION
-> {
+  | typeof SUBMITTED_PLAN_MISMATCH;
+
+function notCompletedAfterPlanMismatch(
+  input: Pick<
+    ReadOnlyDocumentSyncCompletionInput,
+    "historyVerification" | "pullContinuation"
+  >,
+  writerProjection: DocumentWriterProjectionResponse,
+): PersistedReadOnlyDocumentSyncResult {
+  assertRawContinuationCanRetry(
+    input.historyVerification,
+    input.pullContinuation,
+  );
+  return { kind: "not_completed", writerProjection };
+}
+
+async function tryCompleteReadOnlyRemoteDocumentSyncWithProjection(input: {
+  allowCachedProjectionRefresh: boolean;
+  completion: ReadOnlyDocumentSyncCompletionInput;
+  writerProjection: DocumentWriterProjectionResponse;
+}): Promise<ReadOnlyCompletionOutcome> {
   try {
     return await completeReadOnlyRemoteDocumentSyncWithProjection({
       ...input.completion,
@@ -256,6 +285,42 @@ async function tryCompleteReadOnlyRemoteDocumentSyncWithProjection(input: {
     });
   }
 }
+
+async function retryReadOnlyCompletionWithFreshProjection(
+  input: ReadOnlyDocumentSyncCompletionInput,
+  unavailableError: DocumentRawHistoryUnavailableError | undefined,
+): Promise<PersistedReadOnlyDocumentSyncResult> {
+  const freshWriterProjection = await refreshSyncAttemptWriterProjection({
+    apiClient: input.apiClient,
+    documentId: input.documentId,
+    onRemoteDocumentDeleted: input.onRemoteDocumentDeleted,
+    onSyncTrace: input.onSyncTrace,
+    onTerminalFailure: input.onReadOnlyProjectionFailure,
+    stillCurrent: input.stillCurrent,
+    unavailableError,
+  });
+  if (!freshWriterProjection) return { kind: "completed", result: null };
+  const freshResult = await tryCompleteReadOnlyRemoteDocumentSyncWithProjection(
+    {
+      allowCachedProjectionRefresh: false,
+      completion: input,
+      writerProjection: freshWriterProjection,
+    },
+  );
+  if (freshResult === SUBMITTED_PLAN_MISMATCH) {
+    return notCompletedAfterPlanMismatch(input, freshWriterProjection);
+  }
+  if (
+    freshResult === REFRESH_CACHED_PROJECTION ||
+    freshResult instanceof DocumentRawHistoryUnavailableError
+  ) {
+    throw new Error("Fresh document projection unexpectedly requested refresh");
+  }
+  return freshResult
+    ? { kind: "completed", result: freshResult }
+    : { kind: "not_completed" };
+}
+
 async function completeReadOnlyRemoteDocumentSyncWithUpdates(
   input: ReadOnlyDocumentSyncCompletionInput,
 ): Promise<PersistedReadOnlyDocumentSyncResult> {
@@ -274,72 +339,42 @@ async function completeReadOnlyRemoteDocumentSyncWithUpdates(
       reusableWriterProjection: null,
       stillCurrent: input.stillCurrent,
     }));
-  if (!writerProjection) {
-    return { kind: "completed", result: null };
-  }
-  const canRefreshProjection =
-    input.historyVerification === true || Boolean(reusableWriterProjection);
-  let result:
-    | DocumentRawHistoryUnavailableError
-    | SyncRemoteDocumentResult
-    | null
-    | typeof REFRESH_CACHED_PROJECTION = null;
+  if (!writerProjection) return { kind: "completed", result: null };
+  let result: ReadOnlyCompletionOutcome = null;
   let retryAfterRollback = false;
   try {
     result = await tryCompleteReadOnlyRemoteDocumentSyncWithProjection({
-      allowCachedProjectionRefresh: canRefreshProjection,
+      allowCachedProjectionRefresh:
+        input.historyVerification === true || Boolean(reusableWriterProjection),
       completion: input,
       writerProjection,
     });
   } catch (error) {
-    if (projectionIntegrityErrorCode(error) !== "rollback") {
-      throw error;
-    }
+    if (projectionIntegrityErrorCode(error) !== "rollback") throw error;
     retryAfterRollback = true;
+  }
+  if (result === SUBMITTED_PLAN_MISMATCH && !reusableWriterProjection) {
+    return notCompletedAfterPlanMismatch(input, writerProjection);
   }
   if (
     !retryAfterRollback &&
     result !== REFRESH_CACHED_PROJECTION &&
+    result !== SUBMITTED_PLAN_MISMATCH &&
     !(result instanceof DocumentRawHistoryUnavailableError) &&
     (result || !reusableWriterProjection)
   ) {
     return { kind: "completed", result };
   }
-  const freshWriterProjection = await refreshSyncAttemptWriterProjection({
-    apiClient: input.apiClient,
-    documentId: input.documentId,
-    onRemoteDocumentDeleted: input.onRemoteDocumentDeleted,
-    onSyncTrace: input.onSyncTrace,
-    onTerminalFailure: input.onReadOnlyProjectionFailure,
-    stillCurrent: input.stillCurrent,
-    unavailableError:
-      result instanceof DocumentRawHistoryUnavailableError ? result : undefined,
-  });
-  if (!freshWriterProjection) {
-    return { kind: "completed", result: null };
-  }
-  const freshResult = await tryCompleteReadOnlyRemoteDocumentSyncWithProjection(
-    {
-      allowCachedProjectionRefresh: false,
-      completion: input,
-      writerProjection: freshWriterProjection,
-    },
+  return retryReadOnlyCompletionWithFreshProjection(
+    input,
+    result instanceof DocumentRawHistoryUnavailableError ? result : undefined,
   );
-  if (
-    freshResult === REFRESH_CACHED_PROJECTION ||
-    freshResult instanceof DocumentRawHistoryUnavailableError
-  ) {
-    throw new Error("Fresh document projection unexpectedly requested refresh");
-  }
-  return freshResult
-    ? { kind: "completed", result: freshResult }
-    : { kind: "not_completed" };
 }
 
 async function syncReadOnlyRemoteDocumentFromPersistedState(
   input: Omit<
     ReadOnlyDocumentSyncCompletionInput,
-    "pullComplete" | "response"
+    "pullComplete" | "response" | "submittedPlan"
   > &
     Pick<
       RemoteDocumentSyncPass,
@@ -419,6 +454,7 @@ async function syncReadOnlyRemoteDocumentFromPersistedState(
       ...input,
       pullComplete: submitted.pullComplete,
       response: submitted.response,
+      submittedPlan: plan,
     });
   }
 
