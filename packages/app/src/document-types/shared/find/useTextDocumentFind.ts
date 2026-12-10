@@ -2,6 +2,7 @@ import {
   type Dispatch,
   type RefObject,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -9,6 +10,7 @@ import {
   useState,
 } from "react";
 import type { DocumentFindCloseReason } from "./DocumentFindBar";
+import { useDocumentFindInitialQuery } from "./DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
@@ -95,6 +97,10 @@ function usePreserveTextFindOnExternalEdit(params: {
           matches,
         ),
         matchCount: matches.length,
+        scroll:
+          previous.text.length === 0 &&
+          previous.matches.length === 0 &&
+          matches.length > 0,
         truncated,
         type: "matches-synced",
       });
@@ -262,6 +268,44 @@ function useResetFindOnDocumentSwitch(
   }
 }
 
+function useApplyInitialTextFindQuery(params: {
+  readonly dispatch: Dispatch<DocumentFindEvent>;
+  readonly findActive: boolean;
+  readonly matchCase: boolean;
+  readonly text: string;
+}): void {
+  const { dispatch, findActive, matchCase, text } = params;
+  const initialFind = useDocumentFindInitialQuery();
+  const [appliedRequestId, setAppliedRequestId] = useState<number | null>(null);
+  const pendingRequest =
+    findActive &&
+    initialFind?.request &&
+    initialFind.request.query.length > 0 &&
+    initialFind.request.requestId !== appliedRequestId
+      ? initialFind.request
+      : null;
+
+  if (pendingRequest) {
+    setAppliedRequestId(pendingRequest.requestId);
+    const computed = findTextMatches(text, pendingRequest.query, { matchCase });
+    dispatch({
+      initialQuery: pendingRequest.query,
+      matchCount: computed.matches.length,
+      truncated: computed.truncated,
+      type: "opened",
+    });
+  }
+
+  useEffect(() => {
+    if (
+      initialFind?.request &&
+      initialFind.request.requestId === appliedRequestId
+    ) {
+      initialFind.consume(appliedRequestId);
+    }
+  }, [appliedRequestId, initialFind]);
+}
+
 function useTextFindHostBindings(params: {
   readonly actions: ReturnType<typeof useTextFindActions>;
   readonly containerRef: RefObject<HTMLElement | null>;
@@ -352,6 +396,12 @@ export function useTextDocumentFind(
     truncated,
   });
   useResetFindOnDocumentSwitch(params.documentKey, dispatch);
+  useApplyInitialTextFindQuery({
+    dispatch,
+    findActive,
+    matchCase,
+    text: params.text,
+  });
 
   const actions = useTextFindActions({
     activeMatchRef,

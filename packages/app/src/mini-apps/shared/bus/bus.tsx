@@ -150,6 +150,7 @@ function useClaimMiniAppMessages<AppId extends MiniAppId>(
   appId: AppId,
   store: MiniAppBusStore | null,
   onMessage: (message: Extract<MiniAppMessage, { appId: AppId }>) => void,
+  predicate?: (message: Extract<MiniAppMessage, { appId: AppId }>) => boolean,
 ) {
   const pendingMessages = usePendingMiniAppMessages(store, appId);
   const hostWindowId = useMiniAppWindowRouteSegments(appId)?.windowId ?? null;
@@ -162,12 +163,13 @@ function useClaimMiniAppMessages<AppId extends MiniAppId>(
       if (
         isMiniAppMessageFor(message, appId) &&
         (windowId === null || windowId === hostWindowId) &&
+        (!predicate || predicate(message)) &&
         store.claim(appId, sequence)
       ) {
         onMessage(message);
       }
     }
-  }, [appId, hostWindowId, onMessage, pendingMessages, store]);
+  }, [appId, hostWindowId, onMessage, pendingMessages, predicate, store]);
 }
 
 export function useMiniAppMessage<AppId extends MiniAppId>(
@@ -183,14 +185,17 @@ export function useMiniAppMessage<AppId extends MiniAppId>(
 
 /**
  * Like `useMiniAppMessage`, but silently no-ops when rendered outside a
- * `MiniAppBusProvider` (for example in isolated unit tests).
+ * `MiniAppBusProvider` (for example in isolated unit tests). Passing a
+ * `predicate` claims only matching messages so sibling subscribers for the same
+ * app do not consume each other's messages.
  */
 export function useOptionalMiniAppMessage<AppId extends MiniAppId>(
   appId: AppId,
   onMessage: (message: Extract<MiniAppMessage, { appId: AppId }>) => void,
+  predicate?: (message: Extract<MiniAppMessage, { appId: AppId }>) => boolean,
 ) {
   const store = useContext(MiniAppBusStoreContext);
-  useClaimMiniAppMessages(appId, store, onMessage);
+  useClaimMiniAppMessages(appId, store, onMessage, predicate);
 }
 
 /**

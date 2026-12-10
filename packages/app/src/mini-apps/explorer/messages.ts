@@ -6,4 +6,13 @@ export interface ExplorerFocusContainerContentsMessage {
   readonly type: "focus-container-contents";
 }
 
-export type ExplorerMiniAppMessage = ExplorerFocusContainerContentsMessage;
+export interface ExplorerOpenDocumentFindMessage {
+  readonly appId: "explorer";
+  readonly localId: string;
+  readonly query: string;
+  readonly type: "open-document-find";
+}
+
+export type ExplorerMiniAppMessage =
+  | ExplorerFocusContainerContentsMessage
+  | ExplorerOpenDocumentFindMessage;

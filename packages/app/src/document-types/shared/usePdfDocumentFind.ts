@@ -2,11 +2,13 @@ import {
   type Dispatch,
   type RefObject,
   useCallback,
+  useEffect,
   useReducer,
   useRef,
   useState,
 } from "react";
 import type { DocumentFindCloseReason } from "./find/DocumentFindBar";
+import { useDocumentFindInitialQuery } from "./find/DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./find/DocumentFindScope";
 import {
   type DocumentFindEvent,
@@ -169,6 +171,31 @@ function usePdfFindActions(params: {
   return { ...navigation, close, open, toggle };
 }
 
+function useApplyInitialPdfFindQuery(params: {
+  readonly eventBusRef: RefObject<PdfFindEventBus | null>;
+  readonly findEnabled: boolean;
+  readonly open: (initialQuery?: string) => void;
+}): void {
+  const { eventBusRef, findEnabled, open } = params;
+  const initialFind = useDocumentFindInitialQuery();
+  const appliedRequestIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (
+      !findEnabled ||
+      !initialFind?.request ||
+      initialFind.request.query.length === 0 ||
+      initialFind.request.requestId === appliedRequestIdRef.current ||
+      eventBusRef.current === null
+    ) {
+      return;
+    }
+    appliedRequestIdRef.current = initialFind.request.requestId;
+    open(initialFind.request.query);
+    initialFind.consume(initialFind.request.requestId);
+  }, [eventBusRef, findEnabled, initialFind, open]);
+}
+
 /**
  * Connects `documentFindMachine` and `useDocumentFindShortcut` to pdfjs-dist's
  * `PDFFindController` via the viewer's `EventBus`.
@@ -224,6 +251,11 @@ export function usePdfDocumentFind(params: {
     eventBusRef,
     onCloseRestoreFocus,
     stateRef,
+  });
+  useApplyInitialPdfFindQuery({
+    eventBusRef,
+    findEnabled,
+    open: actions.open,
   });
 
   const handleFindMatchesUpdate = useCallback(

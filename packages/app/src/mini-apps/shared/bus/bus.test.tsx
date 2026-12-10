@@ -333,7 +333,9 @@ test("useOptionalMiniAppMessage and useHasPendingMiniAppMessage work safely outs
   function StandaloneProbe() {
     standalonePending = useHasPendingMiniAppMessage("explorer");
     useOptionalMiniAppMessage("explorer", (message) => {
-      standaloneReceived.push(message.containerId);
+      if (message.type === "focus-container-contents") {
+        standaloneReceived.push(message.containerId);
+      }
     });
     return <div>Standalone</div>;
   }

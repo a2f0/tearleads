@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { DocumentFindCloseReason } from "./DocumentFindBar";
+import { useDocumentFindInitialQuery } from "./DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
@@ -141,6 +142,91 @@ function useDomFindMutationRevision(
   return domRevision;
 }
 
+interface DomFindScrollState {
+  readonly hasScrolledMatch: boolean;
+  readonly matchCase: boolean;
+  readonly query: string;
+  readonly scrollRevision: number;
+}
+
+const INITIAL_DOM_FIND_SCROLL_STATE: DomFindScrollState = {
+  hasScrolledMatch: false,
+  matchCase: false,
+  query: "",
+  scrollRevision: 0,
+};
+
+function runDomFindScanPass(params: {
+  readonly activeIndex: number;
+  readonly container: HTMLElement;
+  readonly dispatch: Dispatch<DocumentFindEvent>;
+  readonly lastScrolledRef: RefObject<DomFindScrollState>;
+  readonly matchCase: boolean;
+  readonly matchesRef: RefObject<ReadonlyArray<DomFindMatch>>;
+  readonly ownerId: symbol;
+  readonly query: string;
+  readonly scrollRevision: number;
+  readonly stampedElements: Set<HTMLElement>;
+}): void {
+  const {
+    activeIndex,
+    container,
+    dispatch,
+    lastScrolledRef,
+    matchCase,
+    matchesRef,
+    ownerId,
+    query,
+    scrollRevision,
+    stampedElements,
+  } = params;
+  const previousMatches = matchesRef.current;
+  const previousScroll = lastScrolledRef.current;
+  const isDomOnlyRescan =
+    previousScroll.query === query &&
+    previousScroll.matchCase === matchCase &&
+    previousScroll.scrollRevision === scrollRevision;
+
+  const { matches, truncated } = scanDomTextMatches(container, query, {
+    matchCase,
+  });
+  matchesRef.current = matches;
+  const nextIndex = isDomOnlyRescan
+    ? pickPreservedDomMatchIndex(previousMatches, activeIndex, matches)
+    : clampFindMatchIndex(activeIndex, matches.length);
+
+  applyDomFindHighlights({
+    activeIndex: nextIndex,
+    matches,
+    ownerId,
+    stampedElements,
+  });
+  dispatch({
+    activeIndex: nextIndex,
+    matchCount: matches.length,
+    truncated,
+    type: "matches-synced",
+  });
+
+  const scrollRequested = !isDomOnlyRescan || !previousScroll.hasScrolledMatch;
+  if (nextIndex >= 0 && scrollRequested) {
+    scrollDomFindMatchIntoView(matches[nextIndex]);
+    lastScrolledRef.current = {
+      hasScrolledMatch: true,
+      matchCase,
+      query,
+      scrollRevision,
+    };
+  } else if (nextIndex < 0) {
+    lastScrolledRef.current = {
+      hasScrolledMatch: false,
+      matchCase,
+      query,
+      scrollRevision,
+    };
+  }
+}
+
 function useApplyDomFindScan(params: {
   readonly activeIndex: number;
   readonly containerRef: RefObject<HTMLElement | null>;
@@ -167,62 +253,31 @@ function useApplyDomFindScan(params: {
     scrollRevision,
     stampedElementsRef,
   } = params;
-  const lastScrolledRef = useRef({
-    matchCase: false,
-    query: "",
-    scrollRevision: 0,
-  });
+  const lastScrolledRef = useRef<DomFindScrollState>(
+    INITIAL_DOM_FIND_SCROLL_STATE,
+  );
 
   useLayoutEffect(() => {
     void domRevision;
     const container = containerRef.current;
     if (!isOpen || !container) {
       matchesRef.current = [];
-      lastScrolledRef.current = {
-        matchCase: false,
-        query: "",
-        scrollRevision: 0,
-      };
+      lastScrolledRef.current = INITIAL_DOM_FIND_SCROLL_STATE;
       clearDomFindHighlights(ownerId, stampedElementsRef.current);
       return;
     }
-
-    const previousMatches = matchesRef.current;
-    const previousScroll = lastScrolledRef.current;
-    const isDomOnlyRescan =
-      previousScroll.query === query &&
-      previousScroll.matchCase === matchCase &&
-      previousScroll.scrollRevision === scrollRevision;
-
-    const { matches, truncated } = scanDomTextMatches(container, query, {
+    runDomFindScanPass({
+      activeIndex,
+      container,
+      dispatch,
+      lastScrolledRef,
       matchCase,
-    });
-    matchesRef.current = matches;
-    const nextIndex = isDomOnlyRescan
-      ? pickPreservedDomMatchIndex(previousMatches, activeIndex, matches)
-      : clampFindMatchIndex(activeIndex, matches.length);
-
-    applyDomFindHighlights({
-      activeIndex: nextIndex,
-      matches,
+      matchesRef,
       ownerId,
+      query,
+      scrollRevision,
       stampedElements: stampedElementsRef.current,
     });
-
-    dispatch({
-      activeIndex: nextIndex,
-      matchCount: matches.length,
-      truncated,
-      type: "matches-synced",
-    });
-
-    const scrollRequested = !isDomOnlyRescan;
-    if (nextIndex >= 0 && scrollRequested) {
-      scrollDomFindMatchIntoView(matches[nextIndex]);
-      lastScrolledRef.current = { matchCase, query, scrollRevision };
-    } else if (nextIndex < 0) {
-      lastScrolledRef.current = { matchCase, query, scrollRevision };
-    }
   }, [
     activeIndex,
     containerRef,
@@ -243,6 +298,39 @@ function useApplyDomFindScan(params: {
     },
     [ownerId, stampedElementsRef],
   );
+}
+
+function useApplyInitialDomFindQuery(params: {
+  readonly dispatch: Dispatch<DocumentFindEvent>;
+  readonly findActive: boolean;
+}): void {
+  const { dispatch, findActive } = params;
+  const initialFind = useDocumentFindInitialQuery();
+  const [appliedRequestId, setAppliedRequestId] = useState<number | null>(null);
+  const pendingRequest =
+    findActive &&
+    initialFind?.request &&
+    initialFind.request.query.length > 0 &&
+    initialFind.request.requestId !== appliedRequestId
+      ? initialFind.request
+      : null;
+
+  if (pendingRequest) {
+    setAppliedRequestId(pendingRequest.requestId);
+    dispatch({
+      initialQuery: pendingRequest.query,
+      type: "opened",
+    });
+  }
+
+  useEffect(() => {
+    if (
+      initialFind?.request &&
+      initialFind.request.requestId === appliedRequestId
+    ) {
+      initialFind.consume(appliedRequestId);
+    }
+  }, [appliedRequestId, initialFind]);
 }
 
 function useDomFindChrome(params: {
@@ -318,6 +406,7 @@ export function useDomDocumentFind(params: {
   if (!findActive && state.status === "open") {
     dispatch({ type: "closed" });
   }
+  useApplyInitialDomFindQuery({ dispatch, findActive });
   const stateRef = useRef(state);
   stateRef.current = state;
   const matchesRef = useRef<ReadonlyArray<DomFindMatch>>([]);

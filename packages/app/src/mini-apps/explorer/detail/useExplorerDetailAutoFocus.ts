@@ -102,7 +102,11 @@ export function useExplorerDetailAutoFocus(params: {
     });
   }, []);
 
-  useOptionalMiniAppMessage("explorer", handleBusMessage);
+  useOptionalMiniAppMessage(
+    "explorer",
+    handleBusMessage,
+    isFocusContainerContentsMessage,
+  );
 
   const onOpenContainer = useCallback(
     (targetId: string) => {

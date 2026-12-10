@@ -96,6 +96,9 @@ export function containerDetailElement(props: {
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
     | undefined;
   onOpenContainer?: ((containerId: string) => void) | undefined;
+  onRequestDocumentFind?:
+    | ((localId: string, query: string) => void)
+    | undefined;
   selectDocumentProjection?:
     | ((documentId: string, containerId: string) => void)
     | undefined;
@@ -125,6 +128,7 @@ export function containerDetailElement(props: {
       onContainerContextMenu={props.onContainerContextMenu ?? (() => undefined)}
       onItemContextMenu={() => undefined}
       onOpenContainer={props.onOpenContainer}
+      onRequestDocumentFind={props.onRequestDocumentFind}
       refreshError={null}
       selectDocumentProjection={
         props.selectDocumentProjection ?? (() => undefined)
