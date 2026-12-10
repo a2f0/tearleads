@@ -54,6 +54,9 @@ test("claims open-document-find without interfering with sibling focus-container
             ? `${initialFindQuery.request.requestId}:${initialFindQuery.request.query}`
             : "none"}
         </span>
+        <button onClick={() => setSelectedDocId(null)} type="button">
+          Select folder
+        </button>
         <button onClick={() => setSelectedDocId("doc-b")} type="button">
           Select doc-b
         </button>
@@ -158,6 +161,17 @@ test("claims open-document-find without interfering with sibling focus-container
 
   // Navigating away to another document before consuming drops the stale request.
   fireEvent.click(view.getByRole("button", { name: "Select doc-b" }));
+  expect(view.getByTestId("handoff-state").textContent).toBe("none");
+  fireEvent.click(view.getByRole("button", { name: "Select doc-c" }));
+  expect(view.getByTestId("handoff-state").textContent).toBe("none");
+
+  // Leaving a delivering document back to a folder (null) also drops an
+  // unconsumed handoff so reopening the document later starts clean.
+  fireEvent.click(
+    view.getByRole("button", { name: "Request folder search handoff" }),
+  );
+  expect(view.getByTestId("handoff-state").textContent).toBe("3:budget plan");
+  fireEvent.click(view.getByRole("button", { name: "Select folder" }));
   expect(view.getByTestId("handoff-state").textContent).toBe("none");
   fireEvent.click(view.getByRole("button", { name: "Select doc-c" }));
   expect(view.getByTestId("handoff-state").textContent).toBe("none");

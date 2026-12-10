@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import type { DocumentFindCloseReason } from "./DocumentFindBar";
-import { useDocumentFindInitialQuery } from "./DocumentFindInitialQuery";
+import { usePendingInitialFindQuery } from "./DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
@@ -305,32 +305,13 @@ function useApplyInitialDomFindQuery(params: {
   readonly findActive: boolean;
 }): void {
   const { dispatch, findActive } = params;
-  const initialFind = useDocumentFindInitialQuery();
-  const [appliedRequestId, setAppliedRequestId] = useState<number | null>(null);
-  const pendingRequest =
-    findActive &&
-    initialFind?.request &&
-    initialFind.request.query.length > 0 &&
-    initialFind.request.requestId !== appliedRequestId
-      ? initialFind.request
-      : null;
-
-  if (pendingRequest) {
-    setAppliedRequestId(pendingRequest.requestId);
+  const pendingQuery = usePendingInitialFindQuery(findActive);
+  if (pendingQuery !== null) {
     dispatch({
-      initialQuery: pendingRequest.query,
+      initialQuery: pendingQuery,
       type: "opened",
     });
   }
-
-  useEffect(() => {
-    if (
-      initialFind?.request &&
-      initialFind.request.requestId === appliedRequestId
-    ) {
-      initialFind.consume(appliedRequestId);
-    }
-  }, [appliedRequestId, initialFind]);
 }
 
 function useDomFindChrome(params: {

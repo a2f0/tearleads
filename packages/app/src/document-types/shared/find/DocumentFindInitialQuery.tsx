@@ -1,4 +1,10 @@
-import { createContext, type PropsWithChildren, useContext } from "react";
+import {
+  createContext,
+  type PropsWithChildren,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 
 export interface DocumentFindInitialQueryRequest {
   readonly query: string;
@@ -57,4 +63,36 @@ export function DocumentFindInitialQueryProvider({
 
 export function useDocumentFindInitialQuery(): DocumentFindInitialQueryContextValue | null {
   return useContext(DocumentFindInitialQueryContext);
+}
+
+/**
+ * Consumes a one-shot initial Find query during render so the Find bar is open
+ * on the first commit (before child editor auto-focus effects run), then
+ * notifies the provider after commit.
+ */
+export function usePendingInitialFindQuery(findActive: boolean): string | null {
+  const initialFind = useDocumentFindInitialQuery();
+  const [appliedRequestId, setAppliedRequestId] = useState<number | null>(null);
+  const pendingRequest =
+    findActive &&
+    initialFind?.request &&
+    initialFind.request.query.length > 0 &&
+    initialFind.request.requestId !== appliedRequestId
+      ? initialFind.request
+      : null;
+
+  if (pendingRequest) {
+    setAppliedRequestId(pendingRequest.requestId);
+  }
+
+  useEffect(() => {
+    if (
+      initialFind?.request &&
+      initialFind.request.requestId === appliedRequestId
+    ) {
+      initialFind.consume(appliedRequestId);
+    }
+  }, [appliedRequestId, initialFind]);
+
+  return pendingRequest?.query ?? null;
 }

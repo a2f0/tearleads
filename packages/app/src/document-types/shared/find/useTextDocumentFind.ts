@@ -2,7 +2,6 @@ import {
   type Dispatch,
   type RefObject,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -10,7 +9,7 @@ import {
   useState,
 } from "react";
 import type { DocumentFindCloseReason } from "./DocumentFindBar";
-import { useDocumentFindInitialQuery } from "./DocumentFindInitialQuery";
+import { usePendingInitialFindQuery } from "./DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
@@ -275,35 +274,16 @@ function useApplyInitialTextFindQuery(params: {
   readonly text: string;
 }): void {
   const { dispatch, findActive, matchCase, text } = params;
-  const initialFind = useDocumentFindInitialQuery();
-  const [appliedRequestId, setAppliedRequestId] = useState<number | null>(null);
-  const pendingRequest =
-    findActive &&
-    initialFind?.request &&
-    initialFind.request.query.length > 0 &&
-    initialFind.request.requestId !== appliedRequestId
-      ? initialFind.request
-      : null;
-
-  if (pendingRequest) {
-    setAppliedRequestId(pendingRequest.requestId);
-    const computed = findTextMatches(text, pendingRequest.query, { matchCase });
+  const pendingQuery = usePendingInitialFindQuery(findActive);
+  if (pendingQuery !== null) {
+    const computed = findTextMatches(text, pendingQuery, { matchCase });
     dispatch({
-      initialQuery: pendingRequest.query,
+      initialQuery: pendingQuery,
       matchCount: computed.matches.length,
       truncated: computed.truncated,
       type: "opened",
     });
   }
-
-  useEffect(() => {
-    if (
-      initialFind?.request &&
-      initialFind.request.requestId === appliedRequestId
-    ) {
-      initialFind.consume(appliedRequestId);
-    }
-  }, [appliedRequestId, initialFind]);
 }
 
 function useTextFindHostBindings(params: {
