@@ -6,9 +6,8 @@ import {
   resolveUserDeviceSigner,
   resolveUserEncryptionKey,
   type UserDeviceChainProgress,
-  type UserDeviceStateLink,
+  type UserDeviceStateCheckpoint,
   userDeviceChainMatchesReference,
-  verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
 import {
@@ -20,6 +19,13 @@ import {
   heldProgressSatisfiesRequest,
   type UserDeviceChainMemoryCache,
 } from "./deviceChainCache";
+import {
+  type ChainRead,
+  equivocation,
+  readChainPast,
+  rollback,
+  type UserDeviceChainSource,
+} from "./deviceChainExtension";
 import type {
   DeviceSignerResolver,
   TrustedUserIdentity,
@@ -34,152 +40,11 @@ import {
   type UserDeviceChainCheckpointStore,
 } from "./userDeviceChainCheckpointStore";
 
-/** One served page of a user's device chain, oldest link first. */
-export interface UserDeviceChainPage {
-  readonly head: {
-    readonly version: number;
-    readonly stateHash: string;
-  } | null;
-  readonly links: readonly UserDeviceStateLink[];
-}
-
-/**
- * Reads a user's device chain from the server. A transport or HTTP failure
- * throws `ProjectionDependencyUnavailableError`: it says nothing about the
- * chain.
- */
-export interface UserDeviceChainSource {
-  loadPage(userId: string, afterVersion: number): Promise<UserDeviceChainPage>;
-}
-
-/** A chain is capped at 8192 states and a page serves many; this bounds a read. */
-const MAX_CHAIN_PAGES = 256;
-
 export interface UserDeviceChainResolverOptions {
   readonly checkpointStore?: UserDeviceChainCheckpointStore | undefined;
   readonly maxCachedChains?: number | undefined;
   readonly negativeTtlMs?: number | undefined;
   readonly now?: (() => number) | undefined;
-}
-
-function rollback(userId: string): KeyingVerificationError {
-  return new KeyingVerificationError(
-    "rollback",
-    `the served device chain of ${userId} is behind the one verified`,
-  );
-}
-
-function equivocation(userId: string): KeyingVerificationError {
-  return new KeyingVerificationError(
-    "equivocation",
-    `the served device chain of ${userId} conflicts with the one verified`,
-  );
-}
-
-type ChainHead = NonNullable<UserDeviceChainPage["head"]>;
-
-/**
- * The head a served page asks this reader to reach, or null when the chain
- * already verified is all the server holds. The head must agree with what was
- * verified: a shorter chain, or a different state at a version already held,
- * is a conflicting history.
- */
-function servedHead(
-  userId: string,
-  page: UserDeviceChainPage,
-  progress: UserDeviceChainProgress | null,
-): ChainHead | null {
-  const held = progress?.stateHashes.length ?? 0;
-  if (!page.head) {
-    if (held > 0 || page.links.length > 0) throw equivocation(userId);
-    return null;
-  }
-  if (page.head.version < held) throw rollback(userId);
-  if (page.head.version > held) return page.head;
-  if (
-    progress?.stateHashes[held - 1] !== page.head.stateHash ||
-    page.links.length > 0
-  ) {
-    throw equivocation(userId);
-  }
-  return null;
-}
-
-/**
- * Checks a page's head against the one an earlier page of the same read
- * announced. A chain may grow during a read; it may not shrink, to nothing
- * more to add or to a smaller head, or announce another state at that head.
- */
-function assertHeadFollows(
-  userId: string,
-  earlier: ChainHead | null,
-  head: ChainHead | null,
-): void {
-  if (!earlier) return;
-  if (!head || head.version < earlier.version) throw rollback(userId);
-  if (
-    head.version === earlier.version &&
-    head.stateHash !== earlier.stateHash
-  ) {
-    throw equivocation(userId);
-  }
-}
-
-/** Whether `progress` holds every head a read's pages announced. */
-function reachedHeads(
-  userId: string,
-  progress: UserDeviceChainProgress,
-  heads: readonly ChainHead[],
-): boolean {
-  for (const head of heads) {
-    const hash = progress.stateHashes[head.version - 1];
-    if (hash !== undefined && hash !== head.stateHash) {
-      throw equivocation(userId);
-    }
-  }
-  const last = heads.at(-1);
-  if (!last || progress.stateHashes.length < last.version) return false;
-  // Links past the head a page announced with them are not that page's.
-  if (progress.stateHashes.length > last.version) throw equivocation(userId);
-  return true;
-}
-
-/** Extends `verified` with the links the server holds past it. */
-async function extendChain(
-  source: UserDeviceChainSource,
-  identity: ValidatedUserIdentityCandidate,
-  verified: UserDeviceChainProgress | null,
-): Promise<UserDeviceChainProgress | null> {
-  const { userId } = identity;
-  const root = {
-    userId,
-    rootSigningPublicKey: identity.signingPublicKey,
-    rootRecoveryPublicKey: identity.encapsulationPublicKey,
-  };
-  let progress = verified;
-  const heads: ChainHead[] = [];
-  for (let pages = 0; pages < MAX_CHAIN_PAGES; pages += 1) {
-    const page = await source.loadPage(
-      userId,
-      progress?.stateHashes.length ?? 0,
-    );
-    const head = servedHead(userId, page, progress);
-    assertHeadFollows(userId, heads.at(-1) ?? null, head);
-    if (!head) return progress;
-    heads.push(head);
-    if (page.links.length === 0) break;
-    const advanced = await verifyUserDeviceChain({
-      identity: root,
-      links: page.links,
-      progress,
-    });
-    if (!advanced.ok) throw advanced.error;
-    progress = advanced.value;
-    if (reachedHeads(userId, progress, heads)) return progress;
-  }
-  throw new ProjectionDependencyUnavailableError(
-    `the served device chain of ${userId} does not reach its head`,
-  );
 }
 
 function assertSeedMatchesIdentity(
@@ -228,6 +93,16 @@ function chainKey(identity: ValidatedUserIdentityCandidate): string {
   ].join("\n");
 }
 
+/** A server with no chain for a user contradicts any chain verified before. */
+function assertNoChainWasVerified(
+  userId: string,
+  held: UserDeviceChainProgress | null,
+  checkpoint: UserDeviceStateCheckpoint | null,
+): void {
+  if (held) throw equivocation(userId);
+  if (checkpoint) throw rollback(userId);
+}
+
 async function readAndPersistChain(input: {
   readonly cache: UserDeviceChainMemoryCache;
   readonly identity: ValidatedUserIdentityCandidate;
@@ -245,23 +120,34 @@ async function readAndPersistChain(input: {
   const held = heldEntry?.progress ?? null;
   const scopedCheckpoints = input.scopedCheckpoints;
   const checkpointScope = checkpointScopeForIdentity(input.identity);
-  const checkpoint = scopedCheckpoints
-    ? await scopedCheckpoints.load(checkpointScope)
+  // The stored chain is read only when this process holds none to extend.
+  const stored = scopedCheckpoints
+    ? await scopedCheckpoints.loadStored(checkpointScope, {
+        withProgress: held === null,
+      })
     : null;
+  const checkpoint = stored?.checkpoint ?? null;
   const canReuseHeld = heldProgressSatisfiesRequest({
     checkpoint,
     held,
     refresh: input.refresh(),
     requestedStateHash: input.requestedStateHash,
   });
-  const extended =
+  // A chain restored from the store is where the read starts, never its
+  // answer: the server is still asked for what follows it.
+  const read: ChainRead =
     canReuseHeld && held
-      ? held
-      : await extendChain(input.source, input.identity, held);
+      ? { progress: held, refused: false }
+      : await readChainPast(
+          input.source,
+          input.identity,
+          held,
+          stored?.progress ?? null,
+        );
+  const extended = read.progress;
   const latestHeld = input.cache.get(input.key);
   if (!extended) {
-    if (latestHeld) throw equivocation(input.identity.userId);
-    if (checkpoint) throw rollback(input.identity.userId);
+    assertNoChainWasVerified(input.identity.userId, latestHeld, checkpoint);
     return null;
   }
   if (checkpoint) assertUserDeviceChainExtendsCheckpoint(extended, checkpoint);
@@ -284,11 +170,11 @@ async function readAndPersistChain(input: {
   };
   if (!scopedCheckpoints) return cacheRead(null);
   const saved = await persistVerifiedChainCheckpoint({
-    checkpoint,
-    headHash: merged.stateHashes[merged.head.version - 1],
-    headVersion: merged.head.version,
+    progress: merged,
+    replaceStoredProgress: read.refused,
     scope: checkpointScope,
     scopedCheckpoints,
+    stored,
   });
   return saved ? cacheRead(scopedCheckpoints.scopeToken) : merged;
 }
@@ -299,6 +185,8 @@ async function readAndPersistChain(input: {
  * Verified head checkpoints persist via `options.checkpointStore` so rollback
  * and equivocation are caught across restarts and cache evictions, and unknown
  * `(userId, stateHash)` misses are negative-cached per fetched head version.
+ * The store keeps the verified chain beside each checkpoint, so a chain this
+ * process does not hold is extended from there instead of read from genesis.
  *
  * Reads of one user's chain run one at a time, each extending what the last
  * verified, so two requests arriving together cannot verify two histories.

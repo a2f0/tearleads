@@ -8,6 +8,7 @@ import {
   type LocalSchemaMigrationContext,
   type LocalSchemaStep,
 } from "./localSchemaMigrationTypes";
+import { migrateAddDeviceChainProgress } from "./migrateAddDeviceChainProgress";
 import { migrateAddDocumentProjectionIcon } from "./migrateAddDocumentProjectionIcon";
 import { migrateAddDocumentRestoredFromBackup } from "./migrateAddDocumentRestoredFromBackup";
 import { migrateAddLocalSyncNotices } from "./migrateAddLocalSyncNotices";
@@ -444,6 +445,11 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     name: "add_search_type_text",
     up: migrateAddSearchTypeText,
     version: 26,
+  },
+  {
+    name: "add_device_chain_progress",
+    up: migrateAddDeviceChainProgress,
+    version: 27,
   },
 ];
 

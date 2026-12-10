@@ -109,14 +109,14 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
     try {
       expect(host.state.status).toBe("ready");
       const ver = host.version();
-      expect(ver.schemaVersion).toBe(26);
+      expect(ver.schemaVersion).toBe(27);
       expect(ver.tableCount).toBe(74);
       expect(ver.registeredKinds).toContain("note");
       expect(ver.registeredKinds).toContain("env_file");
       expect(ver.registeredKinds).toContain("calendar");
 
       const mig = host.migrateSchema();
-      expect(mig.schemaVersion).toBe(26);
+      expect(mig.schemaVersion).toBe(27);
       expect(mig.tableCount).toBe(74);
 
       host.upsertContainer({

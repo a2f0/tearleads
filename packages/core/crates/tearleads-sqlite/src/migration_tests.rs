@@ -331,7 +331,7 @@ fn assert_migrated_watermarks_windows_and_projections(conn: &mut NativeSqliteCon
 }
 
 #[test]
-fn legacy_database_migrates_through_every_step_v2_to_v26() {
+fn legacy_database_migrates_through_every_step_v2_to_v27() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     seed_legacy_directory_documents_and_watermarks(&mut conn);
     seed_legacy_revalidations_intents_containers_and_calendar(&mut conn);
@@ -380,11 +380,11 @@ fn legacy_database_migrates_through_every_step_v2_to_v26() {
         .unwrap();
     assert_eq!(
         ledger_count.rows[0].columns.get("n"),
-        Some(&SqlValue::Integer(26))
+        Some(&SqlValue::Integer(27))
     );
     assert_eq!(
         migrate_local_schema(&mut conn, 1_765_000_001_000).unwrap(),
-        LocalSchemaState::Current { version: 26 }
+        LocalSchemaState::Current { version: 27 }
     );
 }
 

@@ -1,4 +1,4 @@
-//! Canonical local SQLite migration registry (v2 through v26) and shared SQL
+//! Canonical local SQLite migration registry (v2 through v27) and shared SQL
 //! introspection helpers for migration steps and schema verification.
 
 use std::collections::BTreeSet;
@@ -16,7 +16,7 @@ pub struct LocalMigrationSpec {
     pub name: &'static str,
 }
 
-/// Canonical append-only migration registry (v2 through v26).
+/// Canonical append-only migration registry (v2 through v27).
 pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
     LocalMigrationSpec {
         version: 2,
@@ -118,10 +118,14 @@ pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
         version: 26,
         name: "add_search_type_text",
     },
+    LocalMigrationSpec {
+        version: 27,
+        name: "add_device_chain_progress",
+    },
 ];
 
-/// Highest local SQLite schema version supported by this build (`26`).
-pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 26;
+/// Highest local SQLite schema version supported by this build (`27`).
+pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 27;
 
 pub(super) fn exec_plain<S: StoragePort + ?Sized>(
     storage: &mut S,

@@ -432,7 +432,7 @@ Trash. An organization registered without Trash (by the CLI's `register`,
 before it provisioned the app's system containers) used to spend the poll's
 whole budget on every load: 40 requests over ten seconds.
 
-### Device chain reads at sign-in
+### Device chain reads
 
 An enrolled install's sign-in reads nothing about its device chain while the
 head `POST /auth/verify` reports is its checkpoint. An install that is not
@@ -446,6 +446,18 @@ verified, and a head that moved between the two answers reads both again
 ([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)).
 The cold-pull probe (`bun run perf:hydration`) counts the round trips as its
 serial requests.
+
+The first time a process needs a user's chain it reads the server, and so
+does every `refresh`. What that read costs depends on what the device holds.
+A database that has verified the chain before keeps it
+[beside its checkpoint](../developer/client-sdk/trusted-user-identity.md#stored-device-chains),
+so the read asks for the links after the stored version: one page with no
+links (about 160 bytes) while the head is unchanged, and only the new links
+when it moved. A database that has not verified the chain reads all of it,
+about 13 KB for each device the chain has enrolled. The request count is the
+same either way; the saving is in bytes and in signatures verified. The
+session's own readers of the user's chain (a moved head at sign-in, device
+management, pairing, and the key self-refresh) still read from genesis.
 
 ### Current policy before signed mutations
 

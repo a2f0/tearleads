@@ -375,7 +375,7 @@ fn restore_upgrades_behind_v24_ledger() {
         .unwrap();
     assert_eq!(
         max_ver.rows[0].columns.get("v"),
-        Some(&SqlValue::Integer(26))
+        Some(&SqlValue::Integer(27))
     );
 }
 

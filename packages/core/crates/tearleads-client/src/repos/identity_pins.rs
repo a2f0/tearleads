@@ -286,6 +286,10 @@ pub fn get_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
 /// Monotonically advances a `user_device_chain_checkpoints` pin, rejecting
 /// rollbacks and same-version equivocation.
 ///
+/// An advance clears `verified_progress`, the chain the TypeScript resolver
+/// stores for the checkpoint it replaces: a stored chain must be the chain of
+/// the checkpoint beside it, and this writer holds none to store.
+///
 /// # Errors
 /// Returns [`RepoError::RollbackDetected`], [`RepoError::EquivocationDetected`],
 /// [`RepoError::InvalidInput`], or [`RepoError::Storage`].
@@ -338,7 +342,8 @@ pub fn advance_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
                DO UPDATE SET
                  version = excluded.version,
                  state_hash = excluded.state_hash,
-                 updated_at = excluded.updated_at"#,
+                 updated_at = excluded.updated_at,
+                 verified_progress = NULL"#,
             vec![
                 SqlValue::Text(candidate.identity_trust_domain.clone()),
                 SqlValue::Text(candidate.user_id.clone()),

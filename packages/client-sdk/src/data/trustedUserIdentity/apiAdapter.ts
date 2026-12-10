@@ -1,7 +1,7 @@
 import type { ApiClient } from "@tearleads/api-client";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
-import type { UserDeviceChainSource } from "./deviceSigners";
+import type { UserDeviceChainSource } from "./deviceChainExtension";
 import type { RemoteUserIdentitySource } from "./types";
 
 /**

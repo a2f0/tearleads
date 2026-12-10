@@ -24,7 +24,8 @@ which user encryption key epoch currently receives wraps for it, are governed by
 a separate signed [device chain](../user-device-state.md) verified against that
 pin via
 [`runtimeIdentityResolution.ts`](../../../packages/client-sdk/src/client/runtime/runtimeIdentityResolution.ts)
-with durable checkpoints in `user_device_chain_checkpoints`
+with durable checkpoints, and [the chain each pins](#stored-device-chains), in
+`user_device_chain_checkpoints`
 ([`userDeviceChainCheckpointStore.ts`](../../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts)).
 Recipient admission, container projection verification, container sharing and
 rotation wraps, and principal policy verification all consult peers' verified
@@ -40,6 +41,58 @@ target's head once. A retry is a new operation and reads again. The API refuses
 an envelope wrapped to anything but the recipient's current head, so the read
 spares a refused commit; it does not decide whether a stale wrap is accepted.
 Rotation and revocation paths, which read to detect staleness, are not scoped.
+
+## Stored Device Chains
+
+A checkpoint row also holds the chain it pins. `verified_progress` is the
+verified [`UserDeviceChainProgress`](../../../packages/crypto/src/keying/userDeviceState/userDeviceStateTypes.ts)
+as JSON: the head state, every version's state hash, every device the chain
+has held with its public keys, and every key epoch's public key. The resolver
+writes it in the statement that writes the checkpoint, only for a chain it
+has verified to that head
+([`persistVerifiedChainCheckpoint`](../../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts)).
+
+A process that does not hold a user's chain in memory (a new session, or a
+chain the LRU cache evicted) restores the stored one and asks the server for
+the links after its version. An unchanged head answers with one page and no
+links, about 160 bytes where the whole chain is about 13 KB for each device it
+has enrolled, and a head that moved is verified from the links past the stored
+chain. The server is always asked: a stored chain is where a read starts,
+never its answer, so a first read is as fresh as it was. A process that holds
+the chain reads only the checkpoint's version and hash, as before.
+
+A restored chain is not verified again, so
+[`restoreStoredChain`](../../../packages/client-sdk/src/data/trustedUserIdentity/storedDeviceChainProgress.ts)
+takes one only when it is the chain its checkpoint pins:
+
+- It has exactly the fields of the type, for the row's user and root
+  fingerprints, at the checkpoint's version.
+- Its head hashes to the checkpoint's state hash. The hash is recomputed, so
+  the head's signed fields cannot differ from the state the checkpoint pins.
+- Its active devices and current key epoch are the ones that head names, and
+  every public key hashes to its recorded fingerprint.
+
+What decides who may sign the next state is therefore covered by the
+checkpoint's hash, and a stored chain authorizes nothing the checkpoint does
+not already pin. Devices the chain removed, earlier key epochs, and earlier
+versions' hashes are not covered by the head's hash. They rest on the local
+database, as the pins and checkpoints beside them do.
+
+A stored chain can only spare work. A value that is absent, unparsable, or
+not its checkpoint's is ignored, and one that refuses the links it is asked
+to extend (for anything but an unreachable server) is set aside. Either way
+the chain is read from genesis and verified from the pinned root, as on a
+device that stored nothing; that read's verdict stands and its chain replaces
+the stored one. Rollback and equivocation are refused against the checkpoint
+exactly as before, and a refused read stores nothing.
+
+The table is device-local, so a [backup](../../backup-and-restore.md) does
+not carry stored chains and a restore keeps the install's own. A stored chain
+is only usable beside the checkpoint that pins it, which a backup does not
+carry either, so a device restored onto a new database reads each chain once
+from genesis. The Rust engine's checkpoint writer stores no chain and clears
+the column when it advances a checkpoint
+([`identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)).
 
 ## Pinning
 

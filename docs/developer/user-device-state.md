@@ -45,10 +45,10 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
   durable pending marker on failure), and online admins of shared organizations
   automatically detect stale member envelopes and rotate those shared groups in
   `Admins -> Members -> custom` order without user prompts.
-- Verified peer device-chain checkpoints persist in SQLite
-  (`user_device_chain_checkpoints`) with a bounded in-memory LRU cache and
-  head-version-keyed negative cache, so rollbacks and equivocations are caught
-  across restarts and cache evictions.
+- Verified peer device-chain checkpoints, and the chain each pins, persist in
+  SQLite (`user_device_chain_checkpoints`) with a bounded in-memory LRU cache
+  and head-version-keyed negative cache: rollbacks and equivocations are caught
+  across restarts and evictions, and a later session verifies only new links.
 
 | Stage | State |
 | --- | --- |
@@ -59,7 +59,7 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
 | Wraps targeting the recipient's active user encryption key epoch | Shipped |
 | Public-key pairing rendezvous, `pair-device` tray app, Devices UI, and device removal (see [Managing devices](#managing-devices)) | Shipped |
 | Automatic admin-side shared-group rotation after member device removal | Shipped |
-| Persisted peer device-chain checkpoints, bounded LRU cache, and negative cache | Shipped |
+| Persisted peer device-chain checkpoints and verified chains, bounded LRU cache, and negative cache | Shipped |
 | Protocol model ([`UserDeviceChain`](../../formal/tla/local-trust/UserDeviceChain.md)) and multi-device scenarios in [`packages/bob-and-alice`](../../packages/bob-and-alice/) | Shipped |
 
 ## Two tiers of keys
@@ -358,15 +358,17 @@ was active in the cited state
 ([`deviceSigners.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/deviceSigners.ts)).
 Verified chains are held in a bounded in-memory LRU cache (with a
 head-version-keyed, TTL-bounded negative cache for unknown citations) and
-extended when a citation names a state not yet held, with durable SQLite
+extended when a citation names a state not yet held. Durable SQLite
 checkpoints (`user_device_chain_checkpoints`, device-local and excluded from
 backup export/restore;
 [`userDeviceChainCheckpointStore.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts))
-keyed by the full root identity (`identityTrustDomain`, `userId`,
-`rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`). A served chain that
-is shorter than or diverges from the checkpoint is refused as rollback or
-equivocation across restarts and evictions without letting an unpinned identity
-poison an honest user's checkpoint.
+are keyed by the full root identity (`identityTrustDomain`, `userId`,
+`rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`), so a served chain
+shorter than or diverging from one is refused as rollback or equivocation
+across restarts and evictions, and an unpinned identity cannot poison an
+honest user's checkpoint. Each row also keeps
+[the chain it pins](client-sdk/trusted-user-identity.md#stored-device-chains),
+which a later session extends instead of reading the chain from genesis.
 
 A client cannot tell when a device signed: an artifact that cites a state the
 device was active in verifies even if the device was removed afterwards.
@@ -447,18 +449,17 @@ finds the pending keys and either confirms them against the chain or sends the
 same keys again.
 
 A sign-in waits for enrollment, which costs an enrolled install no request
-while its chain is unchanged (a retry, which has no sign-in response, reads
-one empty page after its checkpoint), since each `enrolled` row is written
-with the key epochs unwrapped at its checkpoint, and is cut off after 15
-seconds. An install joining a chain asks for the chain and the head's
-envelopes together, judges the envelopes only against the verified chain, and
-reads both again when they name different heads. Enrollment never decides the
-sign-in: it is skipped without a local database or a stable trust domain, an
-unreachable server or a transient local database lock defers it to the next
-sign-in, and a lost commit is read again and retried. The chain read is
-bounded: each page must continue where the last stopped. A chain that fails
-verification, or is older than the install's checkpoint, is recorded as a
-security incident and stores nothing.
+while its chain is unchanged (a retry, which has no sign-in response, reads one
+empty page after its checkpoint), since each `enrolled` row is written with the
+key epochs unwrapped at its checkpoint, and is cut off after 15 seconds. An
+install joining a chain asks for the chain and the head's envelopes together,
+judges the envelopes only against the verified chain, and reads both again when
+they name different heads. Enrollment never decides the sign-in: it is skipped
+without a local database or a stable trust domain, an unreachable server or a
+transient local database lock defers it to the next sign-in, and a lost commit
+is read again and retried. The chain read is bounded: each page must continue
+where the last stopped. A chain that fails verification, or is older than the
+install's checkpoint, is recorded as a security incident and stores nothing.
 
 The stored enrollment is one closed state with a single transition rule,
 [`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts),
@@ -473,10 +474,9 @@ an install.
 
 The install's device private keys, the key epoch secrets it has unwrapped, and
 its checkpoint live in the `user_device_enrollments` table of the SDK's
-encrypted local database. They exist nowhere else. A
-[local backup](../backup-and-restore.md) neither exports that table nor
-replaces it on restore, so a backup carried to another device never carries
-this one's keys.
+encrypted local database. They exist nowhere else. A [local
+backup](../backup-and-restore.md) neither exports that table nor replaces it on
+restore, so a backup carried to another device never carries this one's keys.
 
 ## Limits
 
