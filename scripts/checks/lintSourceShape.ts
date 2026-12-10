@@ -125,6 +125,8 @@ const ignoredPathPatterns = [
   /^packages\/performance\/results\/epoch-\d+\//,
   // `bun run perf:rust-core --record` generates Rust/WASM vs JS crypto benchmark history.
   /^packages\/performance\/results\/rust-core\/benchmarks\.json$/,
+  // `bun run perf:engine-worker` generates cross-browser engine-worker benchmark reports.
+  /^packages\/performance\/results\/engine-worker\/.+\.json$/,
   // `bun run metrics:lines` generates historic daily codebase line counts via tokei.
   /^packages\/metrics\/data\/codebaseLines\.json$/,
   // `bun run metrics:lines` (or `metrics:api`) records daily API endpoints.

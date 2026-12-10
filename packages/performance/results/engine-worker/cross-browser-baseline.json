@@ -1,0 +1,610 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-10T22:45:04.517Z",
+  "revision": "1544fc89d",
+  "environment": {
+    "bunVersion": "1.4.3",
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2 Pro"
+  },
+  "config": {
+    "browsers": ["chromium", "firefox", "webkit"],
+    "coldRuns": 5,
+    "queryOps": 100,
+    "txOps": 30,
+    "seedDocuments": 20,
+    "warmupOps": 5
+  },
+  "bundleSizes": {
+    "assets": [
+      {
+        "label": "engine-worker.js",
+        "path": "packages/client-sdk/dist/sqlite/engine-worker.js",
+        "rawBytes": 317692,
+        "gzipBytes": 94375
+      },
+      {
+        "label": "tearleads_engine_wasm.wasm",
+        "path": "packages/client-sdk/dist/sqlite/tearleads_engine_wasm.wasm",
+        "rawBytes": 3640466,
+        "gzipBytes": 1316339
+      },
+      {
+        "label": "worker.js",
+        "path": "packages/client-sdk/dist/sqlite/worker.js",
+        "rawBytes": 248243,
+        "gzipBytes": 76216
+      },
+      {
+        "label": "sqlite3.wasm",
+        "path": "packages/client-sdk/dist/sqlite/sqlite3.wasm",
+        "rawBytes": 1072003,
+        "gzipBytes": 484288
+      },
+      {
+        "label": "tearleads_wasm_bg.wasm",
+        "path": "packages/core/pkg/tearleads_wasm_bg.wasm",
+        "rawBytes": 1594121,
+        "gzipBytes": 572169
+      },
+      {
+        "label": "loro_wasm_bg.wasm",
+        "path": "node_modules/.bun/loro-crdt@1.19.1/node_modules/loro-crdt/web/loro_wasm_bg.wasm",
+        "rawBytes": 4201224,
+        "gzipBytes": 1430934
+      }
+    ],
+    "totals": {
+      "engineWorkerBundle": {
+        "rawBytes": 5030161,
+        "gzipBytes": 1895002
+      },
+      "sqliteWorkerOnly": {
+        "rawBytes": 1320246,
+        "gzipBytes": 560504
+      },
+      "sqliteWorkerPlusCoreWasm": {
+        "rawBytes": 2914367,
+        "gzipBytes": 1132673
+      },
+      "sqliteWorkerPlusCoreAndLoroWasm": {
+        "rawBytes": 7115591,
+        "gzipBytes": 2563607
+      }
+    }
+  },
+  "browsers": [
+    {
+      "browser": "chromium",
+      "browserVersion": "156.0.8078.4",
+      "persistence": "opfs-sahpool",
+      "engineWorker": {
+        "candidate": "engine-worker",
+        "coldInit": {
+          "open": {
+            "count": 5,
+            "minMs": 146.8,
+            "medianMs": 159.2,
+            "meanMs": 157.84,
+            "p95Ms": 165.94,
+            "maxMs": 166.9
+          },
+          "migrate": {
+            "count": 5,
+            "minMs": 15.5,
+            "medianMs": 16.7,
+            "meanMs": 16.74,
+            "p95Ms": 18.24,
+            "maxMs": 18.6
+          },
+          "total": {
+            "count": 5,
+            "minMs": 163.5,
+            "medianMs": 175.3,
+            "meanMs": 174.58,
+            "p95Ms": 183.92,
+            "maxMs": 185.5
+          },
+          "tableCount": 74
+        },
+        "queries": {
+          "indexedLookup": {
+            "count": 20,
+            "minMs": 0.34,
+            "medianMs": 0.36,
+            "meanMs": 0.372,
+            "p95Ms": 0.422,
+            "maxMs": 0.46
+          },
+          "listDocuments": {
+            "count": 20,
+            "minMs": 0.56,
+            "medianMs": 0.61,
+            "meanMs": 0.61,
+            "p95Ms": 0.661,
+            "maxMs": 0.68
+          },
+          "readDocument": {
+            "count": 20,
+            "minMs": 1.06,
+            "medianMs": 1.11,
+            "meanMs": 1.19,
+            "p95Ms": 1.332,
+            "maxMs": 2.32
+          },
+          "searchDocuments": {
+            "count": 20,
+            "minMs": 1.2,
+            "medianMs": 1.26,
+            "meanMs": 1.281,
+            "p95Ms": 1.423,
+            "maxMs": 1.48
+          }
+        },
+        "transactions": {
+          "saveDocumentTx": {
+            "count": 30,
+            "minMs": 14.5,
+            "medianMs": 17.9,
+            "meanMs": 17.47,
+            "p95Ms": 19.155,
+            "maxMs": 20.6
+          }
+        },
+        "memory": {
+          "workerWasmLinearMemoryBytes": 10223616,
+          "workerWasmMemoryCount": 2,
+          "workerJsHeapUsedBytes": null,
+          "workerJsHeapTotalBytes": null,
+          "pageJsHeapUsedBytes": 1954874,
+          "pageJsHeapTotalBytes": 3266310,
+          "cdpPageJsHeapUsedBytes": 1958308,
+          "cdpPageJsHeapTotalBytes": 3227648,
+          "cdpWorkerJsHeapUsedBytes": 3370008,
+          "cdpWorkerJsHeapTotalBytes": 8126464
+        }
+      },
+      "sqliteWorker": {
+        "candidate": "sqlite-worker",
+        "coldInit": {
+          "open": {
+            "count": 5,
+            "minMs": 73.4,
+            "medianMs": 77.7,
+            "meanMs": 79.18,
+            "p95Ms": 86.14,
+            "maxMs": 87.2
+          },
+          "migrate": {
+            "count": 5,
+            "minMs": 251.7,
+            "medianMs": 298.5,
+            "meanMs": 299.04,
+            "p95Ms": 343.52,
+            "maxMs": 353.2
+          },
+          "total": {
+            "count": 5,
+            "minMs": 329.4,
+            "medianMs": 380.4,
+            "meanMs": 378.22,
+            "p95Ms": 428.42,
+            "maxMs": 440.4
+          },
+          "tableCount": 56
+        },
+        "queries": {
+          "indexedLookup": {
+            "count": 20,
+            "minMs": 0.32,
+            "medianMs": 0.34,
+            "meanMs": 0.343,
+            "p95Ms": 0.38,
+            "maxMs": 0.38
+          },
+          "listDocuments": {
+            "count": 20,
+            "minMs": 0.38,
+            "medianMs": 0.42,
+            "meanMs": 0.421,
+            "p95Ms": 0.483,
+            "maxMs": 0.54
+          },
+          "readDocument": {
+            "count": 20,
+            "minMs": 0.98,
+            "medianMs": 1.06,
+            "meanMs": 1.135,
+            "p95Ms": 1.241,
+            "maxMs": 2.4
+          },
+          "searchDocuments": {
+            "count": 20,
+            "minMs": 0.96,
+            "medianMs": 1.19,
+            "meanMs": 1.193,
+            "p95Ms": 1.321,
+            "maxMs": 1.34
+          }
+        },
+        "transactions": {
+          "saveDocumentTx": {
+            "count": 30,
+            "minMs": 13.5,
+            "medianMs": 15.5,
+            "meanMs": 15.56,
+            "p95Ms": 17.56,
+            "maxMs": 20.3
+          }
+        },
+        "memory": {
+          "workerWasmLinearMemoryBytes": 8388608,
+          "workerWasmMemoryCount": 1,
+          "workerJsHeapUsedBytes": null,
+          "workerJsHeapTotalBytes": null,
+          "pageJsHeapUsedBytes": 34680574,
+          "pageJsHeapTotalBytes": 38082622,
+          "cdpPageJsHeapUsedBytes": 13117812,
+          "cdpPageJsHeapTotalBytes": 16482304,
+          "cdpWorkerJsHeapUsedBytes": 2954256,
+          "cdpWorkerJsHeapTotalBytes": 4980736
+        }
+      }
+    },
+    {
+      "browser": "firefox",
+      "browserVersion": "157.0",
+      "persistence": "opfs-sahpool",
+      "engineWorker": {
+        "candidate": "engine-worker",
+        "coldInit": {
+          "open": {
+            "count": 5,
+            "minMs": 174,
+            "medianMs": 177,
+            "meanMs": 186,
+            "p95Ms": 207.8,
+            "maxMs": 212
+          },
+          "migrate": {
+            "count": 5,
+            "minMs": 10,
+            "medianMs": 11,
+            "meanMs": 11,
+            "p95Ms": 12,
+            "maxMs": 12
+          },
+          "total": {
+            "count": 5,
+            "minMs": 186,
+            "medianMs": 187,
+            "meanMs": 197,
+            "p95Ms": 219.6,
+            "maxMs": 224
+          },
+          "tableCount": 74
+        },
+        "queries": {
+          "indexedLookup": {
+            "count": 20,
+            "minMs": 0,
+            "medianMs": 0.2,
+            "meanMs": 0.27,
+            "p95Ms": 0.41,
+            "maxMs": 0.6
+          },
+          "listDocuments": {
+            "count": 20,
+            "minMs": 0.4,
+            "medianMs": 0.6,
+            "meanMs": 0.57,
+            "p95Ms": 0.8,
+            "maxMs": 0.8
+          },
+          "readDocument": {
+            "count": 20,
+            "minMs": 0.4,
+            "medianMs": 0.6,
+            "meanMs": 0.66,
+            "p95Ms": 0.81,
+            "maxMs": 1
+          },
+          "searchDocuments": {
+            "count": 20,
+            "minMs": 0.8,
+            "medianMs": 1.2,
+            "meanMs": 1.28,
+            "p95Ms": 1.62,
+            "maxMs": 2
+          }
+        },
+        "transactions": {
+          "saveDocumentTx": {
+            "count": 30,
+            "minMs": 6,
+            "medianMs": 8,
+            "meanMs": 7.9,
+            "p95Ms": 9.55,
+            "maxMs": 15
+          }
+        },
+        "memory": {
+          "workerWasmLinearMemoryBytes": 10223616,
+          "workerWasmMemoryCount": 2,
+          "workerJsHeapUsedBytes": null,
+          "workerJsHeapTotalBytes": null,
+          "pageJsHeapUsedBytes": null,
+          "pageJsHeapTotalBytes": null,
+          "cdpPageJsHeapUsedBytes": null,
+          "cdpPageJsHeapTotalBytes": null,
+          "cdpWorkerJsHeapUsedBytes": null,
+          "cdpWorkerJsHeapTotalBytes": null
+        }
+      },
+      "sqliteWorker": {
+        "candidate": "sqlite-worker",
+        "coldInit": {
+          "open": {
+            "count": 5,
+            "minMs": 100,
+            "medianMs": 104,
+            "meanMs": 117,
+            "p95Ms": 156.2,
+            "maxMs": 168
+          },
+          "migrate": {
+            "count": 5,
+            "minMs": 132,
+            "medianMs": 139,
+            "meanMs": 141.2,
+            "p95Ms": 152.8,
+            "maxMs": 155
+          },
+          "total": {
+            "count": 5,
+            "minMs": 236,
+            "medianMs": 253,
+            "meanMs": 258.2,
+            "p95Ms": 295,
+            "maxMs": 304
+          },
+          "tableCount": 56
+        },
+        "queries": {
+          "indexedLookup": {
+            "count": 20,
+            "minMs": 0,
+            "medianMs": 0.2,
+            "meanMs": 0.2,
+            "p95Ms": 0.4,
+            "maxMs": 0.4
+          },
+          "listDocuments": {
+            "count": 20,
+            "minMs": 0.2,
+            "medianMs": 0.4,
+            "meanMs": 0.35,
+            "p95Ms": 0.4,
+            "maxMs": 0.4
+          },
+          "readDocument": {
+            "count": 20,
+            "minMs": 0.8,
+            "medianMs": 0.9,
+            "meanMs": 0.92,
+            "p95Ms": 1.2,
+            "maxMs": 1.2
+          },
+          "searchDocuments": {
+            "count": 20,
+            "minMs": 1,
+            "medianMs": 1.2,
+            "meanMs": 1.21,
+            "p95Ms": 1.4,
+            "maxMs": 1.4
+          }
+        },
+        "transactions": {
+          "saveDocumentTx": {
+            "count": 30,
+            "minMs": 7,
+            "medianMs": 10,
+            "meanMs": 9.633,
+            "p95Ms": 11,
+            "maxMs": 12
+          }
+        },
+        "memory": {
+          "workerWasmLinearMemoryBytes": 8388608,
+          "workerWasmMemoryCount": 1,
+          "workerJsHeapUsedBytes": null,
+          "workerJsHeapTotalBytes": null,
+          "pageJsHeapUsedBytes": null,
+          "pageJsHeapTotalBytes": null,
+          "cdpPageJsHeapUsedBytes": null,
+          "cdpPageJsHeapTotalBytes": null,
+          "cdpWorkerJsHeapUsedBytes": null,
+          "cdpWorkerJsHeapTotalBytes": null
+        }
+      }
+    },
+    {
+      "browser": "webkit",
+      "browserVersion": "27.2",
+      "persistence": "opfs-sahpool",
+      "engineWorker": {
+        "candidate": "engine-worker",
+        "coldInit": {
+          "open": {
+            "count": 5,
+            "minMs": 194,
+            "medianMs": 196,
+            "meanMs": 200.4,
+            "p95Ms": 212.4,
+            "maxMs": 215
+          },
+          "migrate": {
+            "count": 5,
+            "minMs": 10,
+            "medianMs": 10,
+            "meanMs": 10.4,
+            "p95Ms": 11,
+            "maxMs": 11
+          },
+          "total": {
+            "count": 5,
+            "minMs": 205,
+            "medianMs": 206,
+            "meanMs": 210.8,
+            "p95Ms": 222.6,
+            "maxMs": 225
+          },
+          "tableCount": 74
+        },
+        "queries": {
+          "indexedLookup": {
+            "count": 20,
+            "minMs": 0,
+            "medianMs": 0.2,
+            "meanMs": 0.16,
+            "p95Ms": 0.2,
+            "maxMs": 0.2
+          },
+          "listDocuments": {
+            "count": 20,
+            "minMs": 0.2,
+            "medianMs": 0.4,
+            "meanMs": 0.44,
+            "p95Ms": 0.61,
+            "maxMs": 0.8
+          },
+          "readDocument": {
+            "count": 20,
+            "minMs": 0.2,
+            "medianMs": 0.4,
+            "meanMs": 0.49,
+            "p95Ms": 0.86,
+            "maxMs": 2
+          },
+          "searchDocuments": {
+            "count": 20,
+            "minMs": 0.6,
+            "medianMs": 0.8,
+            "meanMs": 0.8,
+            "p95Ms": 1.01,
+            "maxMs": 1.2
+          }
+        },
+        "transactions": {
+          "saveDocumentTx": {
+            "count": 30,
+            "minMs": 3,
+            "medianMs": 4,
+            "meanMs": 3.8,
+            "p95Ms": 4,
+            "maxMs": 6
+          }
+        },
+        "memory": {
+          "workerWasmLinearMemoryBytes": 10223616,
+          "workerWasmMemoryCount": 2,
+          "workerJsHeapUsedBytes": null,
+          "workerJsHeapTotalBytes": null,
+          "pageJsHeapUsedBytes": null,
+          "pageJsHeapTotalBytes": null,
+          "cdpPageJsHeapUsedBytes": null,
+          "cdpPageJsHeapTotalBytes": null,
+          "cdpWorkerJsHeapUsedBytes": null,
+          "cdpWorkerJsHeapTotalBytes": null
+        }
+      },
+      "sqliteWorker": {
+        "candidate": "sqlite-worker",
+        "coldInit": {
+          "open": {
+            "count": 5,
+            "minMs": 96,
+            "medianMs": 98,
+            "meanMs": 98.8,
+            "p95Ms": 101.8,
+            "maxMs": 102
+          },
+          "migrate": {
+            "count": 5,
+            "minMs": 81,
+            "medianMs": 84,
+            "meanMs": 84,
+            "p95Ms": 86.8,
+            "maxMs": 87
+          },
+          "total": {
+            "count": 5,
+            "minMs": 180,
+            "medianMs": 183,
+            "meanMs": 182.8,
+            "p95Ms": 184.8,
+            "maxMs": 185
+          },
+          "tableCount": 56
+        },
+        "queries": {
+          "indexedLookup": {
+            "count": 20,
+            "minMs": 0.2,
+            "medianMs": 0.2,
+            "meanMs": 0.2,
+            "p95Ms": 0.2,
+            "maxMs": 0.2
+          },
+          "listDocuments": {
+            "count": 20,
+            "minMs": 0.2,
+            "medianMs": 0.4,
+            "meanMs": 0.31,
+            "p95Ms": 0.4,
+            "maxMs": 0.4
+          },
+          "readDocument": {
+            "count": 20,
+            "minMs": 0.6,
+            "medianMs": 0.8,
+            "meanMs": 0.91,
+            "p95Ms": 1.25,
+            "maxMs": 2.2
+          },
+          "searchDocuments": {
+            "count": 20,
+            "minMs": 0.8,
+            "medianMs": 1,
+            "meanMs": 0.97,
+            "p95Ms": 1.21,
+            "maxMs": 1.4
+          }
+        },
+        "transactions": {
+          "saveDocumentTx": {
+            "count": 30,
+            "minMs": 4,
+            "medianMs": 5,
+            "meanMs": 5.3,
+            "p95Ms": 8.1,
+            "maxMs": 9
+          }
+        },
+        "memory": {
+          "workerWasmLinearMemoryBytes": 8388608,
+          "workerWasmMemoryCount": 1,
+          "workerJsHeapUsedBytes": null,
+          "workerJsHeapTotalBytes": null,
+          "pageJsHeapUsedBytes": null,
+          "pageJsHeapTotalBytes": null,
+          "cdpPageJsHeapUsedBytes": null,
+          "cdpPageJsHeapTotalBytes": null,
+          "cdpWorkerJsHeapUsedBytes": null,
+          "cdpWorkerJsHeapTotalBytes": null
+        }
+      }
+    }
+  ]
+}

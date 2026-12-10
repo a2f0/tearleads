@@ -314,6 +314,7 @@ bun run --cwd packages/core build:mobile:android
 bun run --cwd packages/core bench:rust
 bun run --cwd packages/core profile:rust -- --filter pqc --duration-ms 5000
 bun run --cwd packages/core profile:wasm-size -- --symbols
+bun run --cwd packages/core profile:wasm-size -- --engine --symbols
 bun run --cwd packages/core build:cli-rust
 bun run --cwd packages/core test:cli-rust
 bun run --cwd packages/core test:fuzz

@@ -1,10 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import {
   classifyCrateGroup,
+  DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
   demangleSymbolName,
   diffWasmSizeReports,
   inspectWasmBinary,
 } from "./wasmBinaryInspect";
+import {
+  formatWasmSizeTextReport,
+  parseWasmBaselineReport,
+} from "./wasmSizeReportFormat";
 
 function encodeVarUint32(value: number): number[] {
   const out: number[] = [];
@@ -226,5 +231,24 @@ describe("wasmBinaryInspect", () => {
     expect(() =>
       inspectWasmBinary(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])),
     ).toThrow(/Invalid WebAssembly/i);
+  });
+
+  it("formats text reports and round-trips engine-wasm baseline JSON", () => {
+    const wasm = buildSyntheticWasm({ includeNames: true, extraBodyBytes: 16 });
+    const report = inspectWasmBinary(wasm, {
+      budgetGzipBytes: DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
+    });
+    expect(report.budgetGzipBytes).toBe(1_350_000);
+    const text = formatWasmSizeTextReport(
+      report,
+      "pkg/engine/tearleads_engine_wasm.wasm",
+    );
+    expect(text).toContain("tearleads_engine_wasm.wasm");
+    expect(text).toContain("1,350,000 B");
+    const parsed = parseWasmBaselineReport(
+      JSON.stringify({ report }),
+      "baseline.json",
+    );
+    expect(parsed.gzipBytes).toBe(report.gzipBytes);
   });
 });
