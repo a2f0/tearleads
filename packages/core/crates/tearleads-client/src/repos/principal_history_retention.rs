@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use crate::ports::{SqlValue, StoragePort};
 
 use super::principal_history_types::{PrincipalHistoryNode, PrincipalHistoryRootDelta};
-use super::{RepoError, exec_sql, in_placeholders, opt_text, req_bool, req_i64, req_text};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, req_bool, req_i64,
+    req_text,
+};
 
 /// Maximum Merkle proof nodes reclaimed per bounded reclamation pass.
 pub const MAX_RECLAIMED_HISTORY_NODES: usize = 64;
@@ -27,38 +30,40 @@ pub(super) fn load_nodes_by_hashes<S: StoragePort + ?Sized>(
     if hashes.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let ph = in_placeholders(2, hashes.len());
-    let mut bindings = Vec::with_capacity(1 + hashes.len());
-    bindings.push(SqlValue::Text(scope_id.to_owned()));
-    for h in hashes {
-        bindings.push(SqlValue::Text(h.clone()));
-    }
-    let res = exec_sql(
-        tx,
-        &format!(
-            r#"SELECT scope_id, organization_id, hash, reference_count,
-                      managed, left_hash, right_hash
-               FROM "principal_history_nodes"
-               WHERE scope_id = ?1 AND hash IN ({ph})"#
-        ),
-        bindings,
-    )?;
     let table = "principal_history_nodes";
     let mut out = BTreeMap::new();
-    for row in &res.rows {
-        let hash = req_text(row, table, "hash")?;
-        out.insert(
-            hash.clone(),
-            PrincipalHistoryNode {
-                scope_id: req_text(row, table, "scope_id")?,
-                organization_id: req_text(row, table, "organization_id")?,
-                hash,
-                reference_count: req_i64(row, table, "reference_count")?,
-                managed: req_bool(row, table, "managed")?,
-                left_hash: opt_text(row, table, "left_hash")?,
-                right_hash: opt_text(row, table, "right_hash")?,
-            },
-        );
+    for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
+        let ph = in_placeholders(2, chunk.len());
+        let mut bindings = Vec::with_capacity(1 + chunk.len());
+        bindings.push(SqlValue::Text(scope_id.to_owned()));
+        for h in chunk {
+            bindings.push(SqlValue::Text(h.clone()));
+        }
+        let res = exec_sql(
+            tx,
+            &format!(
+                r#"SELECT scope_id, organization_id, hash, reference_count,
+                          managed, left_hash, right_hash
+                   FROM "principal_history_nodes"
+                   WHERE scope_id = ?1 AND hash IN ({ph})"#
+            ),
+            bindings,
+        )?;
+        for row in &res.rows {
+            let hash = req_text(row, table, "hash")?;
+            out.insert(
+                hash.clone(),
+                PrincipalHistoryNode {
+                    scope_id: req_text(row, table, "scope_id")?,
+                    organization_id: req_text(row, table, "organization_id")?,
+                    hash,
+                    reference_count: req_i64(row, table, "reference_count")?,
+                    managed: req_bool(row, table, "managed")?,
+                    left_hash: opt_text(row, table, "left_hash")?,
+                    right_hash: opt_text(row, table, "right_hash")?,
+                },
+            );
+        }
     }
     Ok(out)
 }

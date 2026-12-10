@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
+};
 
 /// Maximum number of retained verified manifest bundles before LRU eviction.
 pub const MAX_VERIFIED_MANIFEST_BUNDLES: usize = 1024;
@@ -87,24 +89,26 @@ fn load_existing_bundle_digests<S: StoragePort + ?Sized>(
     tx: &mut S,
     hashes: &[&str],
 ) -> Result<BTreeMap<String, String>, RepoError> {
-    let placeholders = in_placeholders(1, hashes.len());
-    let existing_res = exec_sql(
-        tx,
-        &format!(
-            r#"SELECT manifest_hash, bundle_digest
-               FROM "verified_access_manifest_bundles"
-               WHERE manifest_hash IN ({placeholders})"#
-        ),
-        hashes
-            .iter()
-            .map(|h| SqlValue::Text((*h).to_owned()))
-            .collect(),
-    )?;
     let mut existing_digests = BTreeMap::new();
-    for row in &existing_res.rows {
-        let hash = req_text(row, "verified_access_manifest_bundles", "manifest_hash")?;
-        let digest = req_text(row, "verified_access_manifest_bundles", "bundle_digest")?;
-        existing_digests.insert(hash, digest);
+    for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
+        let placeholders = in_placeholders(1, chunk.len());
+        let existing_res = exec_sql(
+            tx,
+            &format!(
+                r#"SELECT manifest_hash, bundle_digest
+                   FROM "verified_access_manifest_bundles"
+                   WHERE manifest_hash IN ({placeholders})"#
+            ),
+            chunk
+                .iter()
+                .map(|h| SqlValue::Text((*h).to_owned()))
+                .collect(),
+        )?;
+        for row in &existing_res.rows {
+            let hash = req_text(row, "verified_access_manifest_bundles", "manifest_hash")?;
+            let digest = req_text(row, "verified_access_manifest_bundles", "bundle_digest")?;
+            existing_digests.insert(hash, digest);
+        }
     }
     Ok(existing_digests)
 }
@@ -158,14 +162,15 @@ fn dedupe_and_collapse_bundles(
         }
         by_hash.insert(bundle.manifest_hash.as_str(), bundle);
     }
-    let mut winning_kek_per_container: BTreeMap<&str, (i64, &str)> = BTreeMap::new();
-    for (&hash, bundle) in &by_hash {
+    let mut winning_kek_per_container: BTreeMap<&str, (i64, usize, &str)> = BTreeMap::new();
+    for (idx, bundle) in bundles.iter().enumerate() {
         if bundle.object_kind == KEK_LEVEL_OBJECT_KIND {
-            let candidate = (bundle.epoch, hash);
+            // Keep highest epoch; on equal epoch keep the last one seen (matches TS).
+            let candidate = (bundle.epoch, idx, bundle.manifest_hash.as_str());
             winning_kek_per_container
                 .entry(bundle.object_id.as_str())
                 .and_modify(|best| {
-                    if candidate > *best {
+                    if (candidate.0, candidate.1) >= (best.0, best.1) {
                         *best = candidate;
                     }
                 })
@@ -178,7 +183,7 @@ fn dedupe_and_collapse_bundles(
             bundle.object_kind != KEK_LEVEL_OBJECT_KIND
                 || winning_kek_per_container
                     .get(bundle.object_id.as_str())
-                    .is_some_and(|&(_, win_hash)| win_hash == hash)
+                    .is_some_and(|&(_, _, win_hash)| win_hash == hash)
         })
         .collect())
 }
@@ -455,16 +460,22 @@ pub fn drop_manifest_bundles_by_hashes<S: StoragePort + ?Sized>(
     if hashes.is_empty() {
         return Ok(0);
     }
-    let placeholders = in_placeholders(1, hashes.len());
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"DELETE FROM "verified_access_manifest_bundles"
-               WHERE manifest_hash IN ({placeholders})"#
-        ),
-        hashes.iter().map(|h| SqlValue::Text(h.clone())).collect(),
-    )?;
-    Ok(res.rows_affected)
+    run_in_savepoint(storage, "drop_manifests_by_hashes", |tx| {
+        let mut deleted = 0_u64;
+        for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
+            let placeholders = in_placeholders(1, chunk.len());
+            let res = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "verified_access_manifest_bundles"
+                       WHERE manifest_hash IN ({placeholders})"#
+                ),
+                chunk.iter().map(|h| SqlValue::Text(h.clone())).collect(),
+            )?;
+            deleted = deleted.saturating_add(res.rows_affected);
+        }
+        Ok(deleted)
+    })
 }
 
 /// Deletes all cached manifest bundles for `organization_id` (used on remote reset).

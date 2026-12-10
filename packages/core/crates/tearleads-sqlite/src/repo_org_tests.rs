@@ -112,6 +112,30 @@ fn device_enrollment_lifecycle_scrubbing_and_personal_org_rotations() {
     assert_eq!(removed.chain_version, 2);
     assert_eq!(removed.chain_state_hash, "hash-2");
 
+    // Repeating removal on an already-Removed row returns Conflict; Pending -> Removed succeeds.
+    assert!(matches!(
+        save_user_device_enrollment(
+            &mut db,
+            &sample_enrollment("dev-1", DeviceEnrollmentStatus::Removed, 2, "hash-2"),
+            false,
+        ),
+        Err(RepoError::Conflict(_))
+    ));
+    let mut pending_other = sample_enrollment("dev-p", DeviceEnrollmentStatus::Pending, 0, "");
+    pending_other.user_id = "user-pending".to_owned();
+    let _ = save_user_device_enrollment(&mut db, &pending_other, false).unwrap();
+    let removed_pending = save_user_device_enrollment(
+        &mut db,
+        &UserDeviceEnrollment {
+            status: DeviceEnrollmentStatus::Removed,
+            ..pending_other
+        },
+        false,
+    )
+    .unwrap();
+    assert_eq!(removed_pending.status, DeviceEnrollmentStatus::Removed);
+    assert_eq!(removed_pending.signing_private_key, "");
+
     assert!(matches!(
         save_user_device_enrollment(
             &mut db,
@@ -134,7 +158,12 @@ fn device_enrollment_lifecycle_scrubbing_and_personal_org_rotations() {
             .chain_version,
         3
     );
+}
 
+#[test]
+fn pending_personal_org_rotations_keep_max_and_clear_conditionally() {
+    let mut db = open_db();
+    let domain = "https://api.tearleads.com";
     mark_pending_personal_org_rotation(&mut db, domain, "user-1", 4, "t1").unwrap();
     mark_pending_personal_org_rotation(&mut db, domain, "user-1", 2, "t2").unwrap();
     assert_eq!(

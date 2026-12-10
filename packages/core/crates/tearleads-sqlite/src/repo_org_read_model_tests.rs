@@ -217,6 +217,25 @@ fn org_read_model_snapshot_and_display_names() {
         load_org_groups(&mut db, org_id).unwrap()[1].name,
         "Core Eng"
     );
+    // Snapshot missing a required lane fails with InvalidInput.
+    let mut incomplete_snap = sample_read_model_snapshot("org-incomplete");
+    incomplete_snap.grants = None;
+    assert!(matches!(
+        apply_org_read_model_response(&mut db, &incomplete_snap),
+        Err(RepoError::InvalidInput(_))
+    ));
+    record_org_presentation_denials(
+        &mut db,
+        org_id,
+        "alice",
+        &[OrgPresentationProjection::Usage],
+        "t1",
+    )
+    .unwrap();
+    assert!(
+        clear_org_presentation_denial(&mut db, org_id, "alice", OrgPresentationProjection::Usage)
+            .unwrap()
+    );
 }
 
 #[test]
@@ -303,20 +322,22 @@ fn org_read_model_delta_bindings_and_purge_cascade() {
         load_applied_org_read_model_cursor(&mut db, org_id, "bob").unwrap(),
         None
     );
+    // Delta dropping grp-eng from groups without deleted_group_ids cleans up its members.
+    let mut drop_group_delta = bad_delta.clone();
+    drop_group_delta.state.cursor = "cur-3".to_owned();
+    drop_group_delta.requested_cursor = Some("cur-2".to_owned());
+    drop_group_delta.directory_users = None;
+    drop_group_delta.groups = Some(vec![snap_in.groups.as_ref().unwrap()[0].clone()]);
+    assert_eq!(
+        apply_org_read_model_response(&mut db, &drop_group_delta).unwrap(),
+        ApplyOrgReadModelOutcome::Applied
+    );
+    assert_eq!(
+        load_org_group_members(&mut db, org_id, Some("grp-eng")).unwrap(),
+        Vec::new()
+    );
+
     purge_org_access_projection(&mut db, org_id, "alice").unwrap();
     assert_eq!(load_org_read_model_state(&mut db, org_id).unwrap(), None);
     assert_eq!(load_org_groups(&mut db, org_id).unwrap(), Vec::new());
-
-    record_org_presentation_denials(
-        &mut db,
-        org_id,
-        "alice",
-        &[OrgPresentationProjection::Usage],
-        "t1",
-    )
-    .unwrap();
-    assert!(
-        clear_org_presentation_denial(&mut db, org_id, "alice", OrgPresentationProjection::Usage)
-            .unwrap()
-    );
 }

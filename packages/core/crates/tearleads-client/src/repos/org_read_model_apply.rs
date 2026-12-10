@@ -12,7 +12,8 @@ use super::org_read_model_types::{
     ReplacedGroupMembership,
 };
 use super::{
-    RepoError, exec_sql, in_placeholders, opt_text_bind, req_i64, req_text, run_in_savepoint,
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text_bind, req_i64, req_text,
+    run_in_savepoint,
 };
 
 fn validate_memberships(
@@ -127,12 +128,12 @@ fn apply_memberships_lane<S: StoragePort + ?Sized>(
     } else {
         let mut to_clear: Vec<&str> = replaced.iter().map(|r| r.group_id.as_str()).collect();
         to_clear.extend(deleted_group_ids.iter().map(String::as_str));
-        if !to_clear.is_empty() {
-            let ph = in_placeholders(2, to_clear.len());
-            let mut bindings = Vec::with_capacity(1 + to_clear.len());
+        for chunk in to_clear.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(2, chunk.len());
+            let mut bindings = Vec::with_capacity(1 + chunk.len());
             bindings.push(SqlValue::Text(org_id.to_owned()));
-            for gid in to_clear {
-                bindings.push(SqlValue::Text(gid.to_owned()));
+            for gid in chunk {
+                bindings.push(SqlValue::Text((*gid).to_owned()));
             }
             let _ = exec_sql(
                 tx,
@@ -204,6 +205,20 @@ fn assert_group_membership_bindings<S: StoragePort + ?Sized>(
         let sh = req_text(row, table, "state_hash")?;
         let cnt = req_i64(row, table, "cnt")?;
         member_counts.entry(gid).or_default().push((sh, cnt));
+    }
+    let valid_group_ids: BTreeSet<&str> = groups
+        .iter()
+        .map(|g| g.group_id.as_str())
+        .chain(std::iter::once(state.member_group_id.as_str()))
+        .collect();
+    for gid in member_counts.keys() {
+        if !valid_group_ids.contains(gid.as_str()) {
+            return Err(RepoError::CorruptRow {
+                table,
+                column: "group_id",
+                detail: format!("orphaned membership rows for unknown group {gid}"),
+            });
+        }
     }
     for g in &groups {
         let expected_head = if g.group_id == state.member_group_id {
@@ -356,6 +371,14 @@ pub fn apply_org_read_model_response<S: StoragePort + ?Sized>(
             }
             return Ok(ApplyOrgReadModelOutcome::Stale);
         }
+        if input.mode == OrgReadModelMode::Snapshot
+            && (input.directory_users.is_none() || input.groups.is_none() || input.grants.is_none())
+        {
+            return Err(RepoError::InvalidInput(
+                "snapshot org read-model response requires directory_users, groups, and grants"
+                    .to_owned(),
+            ));
+        }
         if existing_state.is_none() && input.mode != OrgReadModelMode::Snapshot {
             return Err(RepoError::InvalidInput(
                 "delta org read-model response requires existing local state".to_owned(),
@@ -381,7 +404,12 @@ pub fn apply_org_read_model_response<S: StoragePort + ?Sized>(
             )?;
         }
         if let Some(groups) = &input.groups {
-            apply_groups_lane(tx, &input.organization_id, groups)?;
+            apply_groups_lane(
+                tx,
+                &input.organization_id,
+                &input.state.member_group_id,
+                groups,
+            )?;
         }
         if input.mode == OrgReadModelMode::Snapshot
             || !input.replaced_memberships.is_empty()

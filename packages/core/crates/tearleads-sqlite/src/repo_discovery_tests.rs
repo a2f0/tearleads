@@ -43,7 +43,7 @@ fn open_db() -> NativeSqliteConnection {
 }
 
 #[test]
-fn container_tombstone_holds_revalidations_and_dormant_sweeps() {
+fn container_tombstone_holds_protection_refutation_and_orphan_pruning() {
     let mut db = open_db();
     assert_eq!(held_tombstone_retry_delay_ms(1), 15 * 60 * 1000);
     assert_eq!(held_tombstone_retry_delay_ms(99), 15 * 60 * 1000 * 128);
@@ -226,21 +226,50 @@ fn document_discovery_fencing_heads_and_listing_revalidations() {
     assert!(
         defer_pending_discovery(&mut db, "ctr-1", "doc-1", &entry.input_json, gen1, 1000).unwrap()
     );
-    assert!(
-        next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()])
-            .unwrap()
-            .unwrap()
-            > 1000
-    );
+    let retry_after_defer = next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()])
+        .unwrap()
+        .unwrap();
+    assert!(retry_after_defer > 1000);
 
+    // Invalid JSON input is rejected without corrupting stored sticky flags.
+    let bad_entry = StagePendingDiscoveryInput {
+        input_json: "{not-json".to_owned(),
+        ..entry.clone()
+    };
+    assert!(matches!(
+        stage_pending_document_discoveries(&mut db, &[bad_entry], gen1, &[], &[]),
+        Err(RepoError::InvalidInput(_))
+    ));
+
+    // Conflicting doc_id sets sticky requiresCurrentHead=true while PRESERVING retry_at/attempts!
     assert!(
         stage_pending_document_discoveries(&mut db, &[], gen1, &[], &["doc-1".to_owned()]).unwrap()
     );
+    assert_eq!(
+        next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()]).unwrap(),
+        Some(retry_after_defer)
+    );
     let gen2 = begin_discovery_generation(&mut db).unwrap();
-    assert!(stage_pending_document_discoveries(&mut db, &[entry], gen2, &[], &[]).unwrap());
-    let due = list_due_pending_discoveries(&mut db, &["ctr-1".to_owned()], 2000, 10).unwrap();
+    assert!(
+        stage_pending_document_discoveries(&mut db, std::slice::from_ref(&entry), gen2, &[], &[])
+            .unwrap()
+    );
+    // Older generation (gen1 < gen2) is skipped and does not overwrite gen2.
+    assert!(
+        stage_pending_document_discoveries(&mut db, std::slice::from_ref(&entry), gen1, &[], &[])
+            .unwrap()
+    );
+    let due = list_due_pending_discoveries(
+        &mut db,
+        &["ctr-1".to_owned()],
+        retry_after_defer.saturating_add(1),
+        10,
+    )
+    .unwrap();
     assert_eq!(due.len(), 1);
     assert!(due[0].input_json.contains("true"));
+    assert_eq!(due[0].generation, gen2);
+    assert_eq!(due[0].attempts, 1);
     assert_eq!(
         acknowledge_pending_discoveries(
             &mut db,
@@ -255,6 +284,38 @@ fn document_discovery_fencing_heads_and_listing_revalidations() {
         1
     );
 
+    // removed_pairs deletion + remote-reset deletion by document_ids.
+    assert!(
+        stage_pending_document_discoveries(&mut db, std::slice::from_ref(&entry), gen2, &[], &[])
+            .unwrap()
+    );
+    assert!(
+        stage_pending_document_discoveries(
+            &mut db,
+            &[],
+            gen2,
+            &[("ctr-1".to_owned(), "doc-1".to_owned())],
+            &[],
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()]).unwrap(),
+        None
+    );
+    assert!(stage_pending_document_discoveries(&mut db, &[entry], gen2, &[], &[]).unwrap());
+    clear_discovery_evidence_on_remote_reset(&mut db, &[], &["doc-1".to_owned()]).unwrap();
+    assert_eq!(
+        next_pending_discovery_retry_at(&mut db, &["ctr-1".to_owned()]).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn document_discovery_heads_monotonic_equivocation_and_reset() {
+    let mut db = open_db();
+    let gen3 = begin_discovery_generation(&mut db).unwrap();
+
     let head = DocumentDiscoveryHead {
         document_id: "doc-1".to_owned(),
         organization_id: "org-1".to_owned(),
@@ -262,11 +323,11 @@ fn document_discovery_fencing_heads_and_listing_revalidations() {
         access_epoch: 2,
         links_json: "[]".to_owned(),
     };
-    assert!(save_document_discovery_head(&mut db, &head, Some(gen2)).unwrap());
+    assert!(save_document_discovery_head(&mut db, &head, Some(gen3)).unwrap());
     let mut fork_head = head.clone();
     fork_head.manifest_hash = "mh-fork".to_owned();
     assert!(matches!(
-        save_document_discovery_head(&mut db, &fork_head, Some(gen2)),
+        save_document_discovery_head(&mut db, &fork_head, Some(gen3)),
         Err(RepoError::EquivocationDetected { .. })
     ));
     assert!(
@@ -293,8 +354,8 @@ fn document_discovery_fencing_heads_and_listing_revalidations() {
     );
 
     clear_discovery_evidence_on_remote_reset(&mut db, &["ctr-1".to_owned()], &[]).unwrap();
-    assert!(!is_discovery_generation_current(&mut db, gen2).unwrap());
-    assert!(!save_document_discovery_head(&mut db, &head, Some(gen2)).unwrap());
+    assert!(!is_discovery_generation_current(&mut db, gen3).unwrap());
+    assert!(!save_document_discovery_head(&mut db, &head, Some(gen3)).unwrap());
 }
 
 #[test]

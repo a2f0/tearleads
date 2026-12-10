@@ -13,7 +13,10 @@ pub use super::dormant_metadata::{
     list_dormant_organization_ids, request_dormant_metadata_sweeps_for_user,
     retain_dormant_container_metadata,
 };
-use super::{RepoError, exec_sql, in_placeholders, req_bool, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_bool, req_i64, req_text,
+    run_in_savepoint,
+};
 
 /// Base retry delay (`15 min`) for held container-document tombstones.
 pub const HELD_TOMBSTONE_RETRY_INTERVAL_MS: i64 = 15 * 60 * 1000;
@@ -96,23 +99,25 @@ pub fn hold_container_document_tombstones<S: StoragePort + ?Sized>(
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let placeholders = in_placeholders(2, doc_ids.len());
-        let mut bindings = Vec::with_capacity(1 + doc_ids.len());
-        bindings.push(SqlValue::Text("document.placement".to_owned()));
-        for id in &doc_ids {
-            bindings.push(SqlValue::Text((*id).to_owned()));
-        }
-        let protected_res = exec_sql(
-            tx,
-            &format!(
-                r#"SELECT subject_id FROM "local_intents"
-                   WHERE lane = ?1 AND subject_id IN ({placeholders})"#
-            ),
-            bindings,
-        )?;
         let mut protected = BTreeSet::new();
-        for row in &protected_res.rows {
-            protected.insert(req_text(row, "local_intents", "subject_id")?);
+        for chunk in doc_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let placeholders = in_placeholders(2, chunk.len());
+            let mut bindings = Vec::with_capacity(1 + chunk.len());
+            bindings.push(SqlValue::Text("document.placement".to_owned()));
+            for id in chunk {
+                bindings.push(SqlValue::Text((*id).to_owned()));
+            }
+            let protected_res = exec_sql(
+                tx,
+                &format!(
+                    r#"SELECT subject_id FROM "local_intents"
+                       WHERE lane = ?1 AND subject_id IN ({placeholders})"#
+                ),
+                bindings,
+            )?;
+            for row in &protected_res.rows {
+                protected.insert(req_text(row, "local_intents", "subject_id")?);
+            }
         }
 
         let mut written = 0_usize;
@@ -204,21 +209,29 @@ pub fn list_tombstone_holds_for_containers<S: StoragePort + ?Sized>(
     if container_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let placeholders = in_placeholders(1, container_ids.len());
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"SELECT document_id, container_id, tombstoned_at, attempts, hidden, updated_at
-               FROM "container_document_tombstone_holds"
-               WHERE container_id IN ({placeholders})
-               ORDER BY container_id ASC, document_id ASC"#
-        ),
-        container_ids
-            .iter()
-            .map(|id| SqlValue::Text(id.clone()))
-            .collect(),
-    )?;
-    res.rows.iter().map(parse_hold_row).collect()
+    let mut out = Vec::new();
+    for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+        let placeholders = in_placeholders(1, chunk.len());
+        let res = exec_sql(
+            storage,
+            &format!(
+                r#"SELECT document_id, container_id, tombstoned_at, attempts, hidden, updated_at
+                   FROM "container_document_tombstone_holds"
+                   WHERE container_id IN ({placeholders})
+                   ORDER BY container_id ASC, document_id ASC"#
+            ),
+            chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+        )?;
+        for row in &res.rows {
+            out.push(parse_hold_row(row)?);
+        }
+    }
+    out.sort_by(|a, b| {
+        a.container_id
+            .cmp(&b.container_id)
+            .then_with(|| a.document_id.cmp(&b.document_id))
+    });
+    Ok(out)
 }
 
 /// Lists currently hidden (`hidden = 1`) tombstone holds for `document_ids`,
@@ -233,21 +246,29 @@ pub fn list_hidden_tombstone_holds_for_documents<S: StoragePort + ?Sized>(
     if document_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let placeholders = in_placeholders(1, document_ids.len());
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"SELECT document_id, container_id, tombstoned_at, attempts, hidden, updated_at
-               FROM "container_document_tombstone_holds"
-               WHERE hidden = 1 AND document_id IN ({placeholders})
-               ORDER BY document_id ASC, container_id ASC"#
-        ),
-        document_ids
-            .iter()
-            .map(|id| SqlValue::Text(id.clone()))
-            .collect(),
-    )?;
-    res.rows.iter().map(parse_hold_row).collect()
+    let mut out = Vec::new();
+    for chunk in document_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+        let placeholders = in_placeholders(1, chunk.len());
+        let res = exec_sql(
+            storage,
+            &format!(
+                r#"SELECT document_id, container_id, tombstoned_at, attempts, hidden, updated_at
+                   FROM "container_document_tombstone_holds"
+                   WHERE hidden = 1 AND document_id IN ({placeholders})
+                   ORDER BY document_id ASC, container_id ASC"#
+            ),
+            chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+        )?;
+        for row in &res.rows {
+            out.push(parse_hold_row(row)?);
+        }
+    }
+    out.sort_by(|a, b| {
+        a.document_id
+            .cmp(&b.document_id)
+            .then_with(|| a.container_id.cmp(&b.container_id))
+    });
+    Ok(out)
 }
 
 /// Deletes tombstone holds for specific `(document_id, container_id)` pairs.
@@ -293,29 +314,29 @@ pub fn prune_orphaned_holds_and_list_live<S: StoragePort + ?Sized>(
         return Ok(Vec::new());
     }
     run_in_savepoint(storage, "prune_orphaned_holds", |tx| {
-        let placeholders = in_placeholders(1, container_ids.len());
-        let bindings: Vec<SqlValue> = container_ids
-            .iter()
-            .map(|id| SqlValue::Text(id.clone()))
-            .collect();
-        let _ = exec_sql(
-            tx,
-            &format!(
-                r#"DELETE FROM "container_document_tombstone_holds"
-                   WHERE container_id IN ({placeholders})
-                     AND NOT EXISTS (
-                       SELECT 1 FROM "document_container_projection" dcp
-                       WHERE dcp.document_id = container_document_tombstone_holds.document_id
-                         AND dcp.container_id = container_document_tombstone_holds.container_id
-                     )
-                     AND NOT EXISTS (
-                       SELECT 1 FROM "document_projection" dp
-                       WHERE dp.document_id = container_document_tombstone_holds.document_id
-                         AND dp.container_id = container_document_tombstone_holds.container_id
-                     )"#
-            ),
-            bindings,
-        )?;
+        for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let placeholders = in_placeholders(1, chunk.len());
+            let bindings: Vec<SqlValue> =
+                chunk.iter().map(|id| SqlValue::Text(id.clone())).collect();
+            let _ = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "container_document_tombstone_holds"
+                       WHERE container_id IN ({placeholders})
+                         AND NOT EXISTS (
+                           SELECT 1 FROM "document_container_projection" dcp
+                           WHERE dcp.document_id = container_document_tombstone_holds.document_id
+                             AND dcp.container_id = container_document_tombstone_holds.container_id
+                         )
+                         AND NOT EXISTS (
+                           SELECT 1 FROM "document_projection" dp
+                           WHERE dp.document_id = container_document_tombstone_holds.document_id
+                             AND dp.container_id = container_document_tombstone_holds.container_id
+                         )"#
+                ),
+                bindings,
+            )?;
+        }
         list_tombstone_holds_for_containers(tx, container_ids)
     })
 }

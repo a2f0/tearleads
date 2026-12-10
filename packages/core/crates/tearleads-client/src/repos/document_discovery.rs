@@ -11,7 +11,10 @@ pub use super::document_discovery_heads::{
     list_owed_document_listing_revalidations, request_document_listing_revalidations,
     save_document_discovery_head, settle_document_listing_revalidation,
 };
-use super::{RepoError, exec_sql, in_placeholders, opt_i64, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, req_i64, req_text,
+    run_in_savepoint,
+};
 
 const DISCOVERY_SEQUENCE_ID: &str = "requests";
 /// Maximum backoff deferral attempts tracked per pending document discovery.
@@ -95,32 +98,26 @@ pub fn clear_discovery_evidence_on_remote_reset<S: StoragePort + ?Sized>(
                  invalidated_through = document_discovery_sequence.generation + 1"#,
             vec![SqlValue::Text(DISCOVERY_SEQUENCE_ID.to_owned())],
         )?;
-        if !container_ids.is_empty() {
-            let ph = in_placeholders(1, container_ids.len());
+        for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(1, chunk.len());
             let _ = exec_sql(
                 tx,
                 &format!(
                     r#"DELETE FROM "pending_document_discoveries"
                        WHERE container_id IN ({ph})"#
                 ),
-                container_ids
-                    .iter()
-                    .map(|id| SqlValue::Text(id.clone()))
-                    .collect(),
+                chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
             )?;
         }
-        if !document_ids.is_empty() {
-            let ph = in_placeholders(1, document_ids.len());
+        for chunk in document_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(1, chunk.len());
             let _ = exec_sql(
                 tx,
                 &format!(
                     r#"DELETE FROM "pending_document_discoveries"
                        WHERE document_id IN ({ph})"#
                 ),
-                document_ids
-                    .iter()
-                    .map(|id| SqlValue::Text(id.clone()))
-                    .collect(),
+                chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
             )?;
         }
         Ok(())
@@ -172,17 +169,37 @@ fn parse_pending_discovery(row: &SqlRow) -> Result<PendingDocumentDiscovery, Rep
     })
 }
 
+fn assert_valid_json<S: StoragePort + ?Sized>(tx: &mut S, raw_json: &str) -> Result<(), RepoError> {
+    let res = exec_sql(
+        tx,
+        "SELECT json_valid(?1) AS valid",
+        vec![SqlValue::Text(raw_json.to_owned())],
+    )?;
+    let valid = res
+        .rows
+        .first()
+        .map(|row| req_i64(row, "pending_document_discoveries", "valid"))
+        .transpose()?
+        .unwrap_or(0);
+    if valid != 1 {
+        return Err(RepoError::InvalidInput(
+            "pending document discovery input_json must be valid JSON".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_sticky_discovery_input<S: StoragePort + ?Sized>(
     tx: &mut S,
     stored_json: &str,
     incoming_json: &str,
 ) -> Result<String, RepoError> {
+    assert_valid_json(tx, incoming_json)?;
     let res = exec_sql(
         tx,
         r"SELECT CASE
              WHEN json_valid(?1)
               AND json_extract(?1, '$.requiresCurrentHead') = 1
-              AND json_valid(?2)
              THEN json_set(?2, '$.requiresCurrentHead', json('true'))
              ELSE ?2
            END AS merged",
@@ -250,6 +267,7 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
                     (merged, 0, 0)
                 }
             } else {
+                assert_valid_json(tx, &entry.input_json)?;
                 (entry.input_json.clone(), 0, 0)
             };
             let _ = exec_sql(
@@ -275,12 +293,11 @@ pub fn stage_pending_document_discoveries<S: StoragePort + ?Sized>(
             )?;
         }
         for doc_id in conflicting_doc_ids {
+            // Preserve retry_at and attempts backoff across conflict flags (matches TS).
             let _ = exec_sql(
                 tx,
                 r#"UPDATE "pending_document_discoveries"
-                   SET input_json = json_set(input_json, '$.requiresCurrentHead', json('true')),
-                       retry_at = 0,
-                       attempts = 0
+                   SET input_json = json_set(input_json, '$.requiresCurrentHead', json('true'))
                    WHERE document_id = ?1
                      AND generation <= ?2
                      AND json_valid(input_json)"#,
@@ -320,28 +337,41 @@ pub fn list_due_pending_discoveries<S: StoragePort + ?Sized>(
     if container_ids.is_empty() || limit <= 0 {
         return Ok(Vec::new());
     }
-    let ph = in_placeholders(1, container_ids.len());
-    let now_idx = container_ids.len() + 1;
-    let limit_idx = now_idx + 1;
-    let mut bindings: Vec<SqlValue> = container_ids
-        .iter()
-        .map(|id| SqlValue::Text(id.clone()))
-        .collect();
-    bindings.push(SqlValue::Integer(now_ms));
-    bindings.push(SqlValue::Integer(limit));
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"SELECT container_id, document_id, access_epoch, generation,
-                      input_json, retry_at, attempts
-               FROM "pending_document_discoveries"
-               WHERE container_id IN ({ph}) AND retry_at <= ?{now_idx}
-               ORDER BY retry_at ASC, document_id ASC, container_id ASC
-               LIMIT ?{limit_idx}"#
-        ),
-        bindings,
-    )?;
-    res.rows.iter().map(parse_pending_discovery).collect()
+    let mut out = Vec::new();
+    for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+        let ph = in_placeholders(1, chunk.len());
+        let now_idx = chunk.len() + 1;
+        let limit_idx = now_idx + 1;
+        let mut bindings: Vec<SqlValue> =
+            chunk.iter().map(|id| SqlValue::Text(id.clone())).collect();
+        bindings.push(SqlValue::Integer(now_ms));
+        bindings.push(SqlValue::Integer(limit));
+        let res = exec_sql(
+            storage,
+            &format!(
+                r#"SELECT container_id, document_id, access_epoch, generation,
+                          input_json, retry_at, attempts
+                   FROM "pending_document_discoveries"
+                   WHERE container_id IN ({ph}) AND retry_at <= ?{now_idx}
+                   ORDER BY retry_at ASC, document_id ASC, container_id ASC
+                   LIMIT ?{limit_idx}"#
+            ),
+            bindings,
+        )?;
+        for row in &res.rows {
+            out.push(parse_pending_discovery(row)?);
+        }
+    }
+    out.sort_by(|a, b| {
+        a.retry_at
+            .cmp(&b.retry_at)
+            .then_with(|| a.document_id.cmp(&b.document_id))
+            .then_with(|| a.container_id.cmp(&b.container_id))
+    });
+    if let Ok(cap) = usize::try_from(limit) {
+        out.truncate(cap);
+    }
+    Ok(out)
 }
 
 /// Defers a matching pending discovery with exponential backoff (capped at
@@ -441,21 +471,23 @@ pub fn next_pending_discovery_retry_at<S: StoragePort + ?Sized>(
     if container_ids.is_empty() {
         return Ok(None);
     }
-    let ph = in_placeholders(1, container_ids.len());
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"SELECT MIN(retry_at) AS min_retry
-               FROM "pending_document_discoveries"
-               WHERE container_id IN ({ph})"#
-        ),
-        container_ids
-            .iter()
-            .map(|id| SqlValue::Text(id.clone()))
-            .collect(),
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    opt_i64(row, "pending_document_discoveries", "min_retry")
+    let mut min_retry: Option<i64> = None;
+    for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+        let ph = in_placeholders(1, chunk.len());
+        let res = exec_sql(
+            storage,
+            &format!(
+                r#"SELECT MIN(retry_at) AS min_retry
+                   FROM "pending_document_discoveries"
+                   WHERE container_id IN ({ph})"#
+            ),
+            chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+        )?;
+        if let Some(row) = res.rows.first()
+            && let Some(val) = opt_i64(row, "pending_document_discoveries", "min_retry")?
+        {
+            min_retry = Some(min_retry.map_or(val, |prev| prev.min(val)));
+        }
+    }
+    Ok(min_retry)
 }

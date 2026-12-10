@@ -26,7 +26,9 @@ pub use super::principal_key_archive::{
     clear_org_principal_history_and_archive, find_newest_archived_envelopes_by_fingerprint,
     select_key_envelope_candidates_for_fingerprint, upsert_principal_key_envelope_archive,
 };
-use super::{RepoError, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
+};
 
 /// Batch-upserts `principal_history_entries` (deduplicating repeated `leaf_hash`, last wins).
 ///
@@ -79,35 +81,37 @@ pub fn read_principal_history_entries<S: StoragePort + ?Sized>(
     if leaf_hashes.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let ph = in_placeholders(2, leaf_hashes.len());
-    let mut bindings = Vec::with_capacity(1 + leaf_hashes.len());
-    bindings.push(SqlValue::Text(scope_id.to_owned()));
-    for h in leaf_hashes {
-        bindings.push(SqlValue::Text(h.clone()));
-    }
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"SELECT scope_id, organization_id, leaf_hash, identity_bundle_format, entry_json
-               FROM "principal_history_entries"
-               WHERE scope_id = ?1 AND leaf_hash IN ({ph})"#
-        ),
-        bindings,
-    )?;
     let table = "principal_history_entries";
     let mut out = BTreeMap::new();
-    for row in &res.rows {
-        let leaf_hash = req_text(row, table, "leaf_hash")?;
-        out.insert(
-            leaf_hash.clone(),
-            PrincipalHistoryEntry {
-                scope_id: req_text(row, table, "scope_id")?,
-                organization_id: req_text(row, table, "organization_id")?,
-                leaf_hash,
-                identity_bundle_format: req_i64(row, table, "identity_bundle_format")?,
-                entry_json: req_text(row, table, "entry_json")?,
-            },
-        );
+    for chunk in leaf_hashes.chunks(SQLITE_IN_BATCH_SIZE) {
+        let ph = in_placeholders(2, chunk.len());
+        let mut bindings = Vec::with_capacity(1 + chunk.len());
+        bindings.push(SqlValue::Text(scope_id.to_owned()));
+        for h in chunk {
+            bindings.push(SqlValue::Text(h.clone()));
+        }
+        let res = exec_sql(
+            storage,
+            &format!(
+                r#"SELECT scope_id, organization_id, leaf_hash, identity_bundle_format, entry_json
+                   FROM "principal_history_entries"
+                   WHERE scope_id = ?1 AND leaf_hash IN ({ph})"#
+            ),
+            bindings,
+        )?;
+        for row in &res.rows {
+            let leaf_hash = req_text(row, table, "leaf_hash")?;
+            out.insert(
+                leaf_hash.clone(),
+                PrincipalHistoryEntry {
+                    scope_id: req_text(row, table, "scope_id")?,
+                    organization_id: req_text(row, table, "organization_id")?,
+                    leaf_hash,
+                    identity_bundle_format: req_i64(row, table, "identity_bundle_format")?,
+                    entry_json: req_text(row, table, "entry_json")?,
+                },
+            );
+        }
     }
     Ok(out)
 }
@@ -125,36 +129,38 @@ pub fn read_principal_history_proof_nodes<S: StoragePort + ?Sized>(
     if hashes.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let ph = in_placeholders(2, hashes.len());
-    let mut bindings = Vec::with_capacity(1 + hashes.len());
-    bindings.push(SqlValue::Text(scope_id.to_owned()));
-    for h in hashes {
-        bindings.push(SqlValue::Text(h.clone()));
-    }
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"SELECT hash, left_hash, right_hash
-               FROM "principal_history_nodes"
-               WHERE scope_id = ?1
-                 AND hash IN ({ph})
-                 AND left_hash IS NOT NULL
-                 AND right_hash IS NOT NULL"#
-        ),
-        bindings,
-    )?;
     let table = "principal_history_nodes";
     let mut out = BTreeMap::new();
-    for row in &res.rows {
-        let hash = req_text(row, table, "hash")?;
-        out.insert(
-            hash.clone(),
-            PrincipalHistoryProofNode {
-                hash,
-                left_hash: req_text(row, table, "left_hash")?,
-                right_hash: req_text(row, table, "right_hash")?,
-            },
-        );
+    for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
+        let ph = in_placeholders(2, chunk.len());
+        let mut bindings = Vec::with_capacity(1 + chunk.len());
+        bindings.push(SqlValue::Text(scope_id.to_owned()));
+        for h in chunk {
+            bindings.push(SqlValue::Text(h.clone()));
+        }
+        let res = exec_sql(
+            storage,
+            &format!(
+                r#"SELECT hash, left_hash, right_hash
+                   FROM "principal_history_nodes"
+                   WHERE scope_id = ?1
+                     AND hash IN ({ph})
+                     AND left_hash IS NOT NULL
+                     AND right_hash IS NOT NULL"#
+            ),
+            bindings,
+        )?;
+        for row in &res.rows {
+            let hash = req_text(row, table, "hash")?;
+            out.insert(
+                hash.clone(),
+                PrincipalHistoryProofNode {
+                    hash,
+                    left_hash: req_text(row, table, "left_hash")?,
+                    right_hash: req_text(row, table, "right_hash")?,
+                },
+            );
+        }
     }
     Ok(out)
 }

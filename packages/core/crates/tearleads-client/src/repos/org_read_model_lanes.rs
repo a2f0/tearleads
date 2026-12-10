@@ -9,7 +9,9 @@ use super::org_read_model::{load_org_directory_users, load_org_groups};
 use super::org_read_model_types::{
     OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupRow, OrgReadModelMode,
 };
-use super::{RepoError, exec_sql, in_placeholders, opt_i64_bind, opt_text_bind};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64_bind, opt_text_bind,
+};
 
 fn validate_directory_users(users: &[OrgDirectoryUserRow]) -> Result<(), RepoError> {
     let mut seen = BTreeSet::new();
@@ -122,12 +124,12 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
             .filter(|u| !incoming_ids.contains(u.user_id.as_str()))
             .map(|u| u.user_id)
             .collect();
-        if !removed.is_empty() {
-            let ph = in_placeholders(2, removed.len());
-            let mut bindings = Vec::with_capacity(1 + removed.len());
+        for chunk in removed.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(2, chunk.len());
+            let mut bindings = Vec::with_capacity(1 + chunk.len());
             bindings.push(SqlValue::Text(org_id.to_owned()));
-            for id in removed {
-                bindings.push(SqlValue::Text(id));
+            for id in chunk {
+                bindings.push(SqlValue::Text(id.clone()));
             }
             let _ = exec_sql(
                 tx,
@@ -226,10 +228,33 @@ fn prune_inactive_org_requesters<S: StoragePort + ?Sized>(
 pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
     tx: &mut S,
     org_id: &str,
+    member_group_id: &str,
     groups: &[OrgGroupRow],
 ) -> Result<(), RepoError> {
     validate_groups(groups)?;
     let existing = load_org_groups(tx, org_id)?;
+    let incoming_ids: BTreeSet<&str> = groups.iter().map(|g| g.group_id.as_str()).collect();
+    let dropped_group_ids: Vec<String> = existing
+        .iter()
+        .filter(|g| g.group_id != member_group_id && !incoming_ids.contains(g.group_id.as_str()))
+        .map(|g| g.group_id.clone())
+        .collect();
+    for chunk in dropped_group_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+        let ph = in_placeholders(2, chunk.len());
+        let mut bindings = Vec::with_capacity(1 + chunk.len());
+        bindings.push(SqlValue::Text(org_id.to_owned()));
+        for gid in chunk {
+            bindings.push(SqlValue::Text(gid.clone()));
+        }
+        let _ = exec_sql(
+            tx,
+            &format!(
+                r#"DELETE FROM "organization_read_model_group_members"
+                   WHERE organization_id = ?1 AND group_id IN ({ph})"#
+            ),
+            bindings,
+        )?;
+    }
     let preserved: BTreeMap<String, (String, Option<String>)> = existing
         .into_iter()
         .map(|g| (g.group_id, (g.name, g.members_state_hash)))

@@ -3,7 +3,10 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, in_placeholders, opt_text, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, req_i64, req_text,
+    run_in_savepoint,
+};
 
 /// Persisted row in `dormant_container_metadata`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,18 +62,21 @@ pub fn clear_dormant_container_metadata<S: StoragePort + ?Sized>(
     if container_ids.is_empty() {
         return Ok(0);
     }
-    let placeholders = in_placeholders(1, container_ids.len());
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"DELETE FROM "dormant_container_metadata" WHERE container_id IN ({placeholders})"#
-        ),
-        container_ids
-            .iter()
-            .map(|id| SqlValue::Text(id.clone()))
-            .collect(),
-    )?;
-    Ok(res.rows_affected)
+    run_in_savepoint(storage, "clear_dormant_meta", |tx| {
+        let mut deleted = 0_u64;
+        for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let placeholders = in_placeholders(1, chunk.len());
+            let res = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "dormant_container_metadata" WHERE container_id IN ({placeholders})"#
+                ),
+                chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+            )?;
+            deleted = deleted.saturating_add(res.rows_affected);
+        }
+        Ok(deleted)
+    })
 }
 
 /// Lists `dormant_container_metadata` for `organization_id`, ordered by `container_id ASC`.

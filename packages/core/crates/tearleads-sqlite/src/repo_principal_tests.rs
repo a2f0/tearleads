@@ -449,16 +449,16 @@ fn verified_manifest_bundles_touch_first_kek_supersede_lru_and_cas_drop() {
     assert_eq!(recent[0].manifest_hash, "mh-3");
     assert_eq!(recent[1].manifest_hash, "mh-1");
 
-    // KEK-level bundles supersede older KEK-level bundles both across calls and within one batch.
+    // Equal-epoch KEK-level bundles in one batch keep the last one seen (even with smaller hash).
     let k1 = sample_manifest("kek-1", KEK_LEVEL_OBJECT_KIND, "ctr-1", 1, "kd-1");
-    let k2 = sample_manifest("kek-2", KEK_LEVEL_OBJECT_KIND, "ctr-1", 2, "kd-2");
-    let k3 = sample_manifest("kek-3", KEK_LEVEL_OBJECT_KIND, "ctr-1", 3, "kd-3");
+    let kz = sample_manifest("kek-z", KEK_LEVEL_OBJECT_KIND, "ctr-1", 2, "kd-z");
+    let ka = sample_manifest("kek-a", KEK_LEVEL_OBJECT_KIND, "ctr-1", 2, "kd-a");
     write_verified_manifest_bundles_with_cap(&mut db, &[k1], "2026-04-01T00:00:05Z", 10).unwrap();
-    write_verified_manifest_bundles_with_cap(&mut db, &[k2, k3], "2026-04-01T00:00:06Z", 10)
+    write_verified_manifest_bundles_with_cap(&mut db, &[kz, ka], "2026-04-01T00:00:06Z", 10)
         .unwrap();
     let keks = list_org_kek_level_headers(&mut db, "org-1").unwrap();
     assert_eq!(keks.len(), 1);
-    assert_eq!(keks[0].manifest_hash, "kek-3");
+    assert_eq!(keks[0].manifest_hash, "kek-a");
 
     // CAS drop only deletes on matching digest.
     assert_eq!(

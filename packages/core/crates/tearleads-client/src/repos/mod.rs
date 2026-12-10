@@ -228,6 +228,10 @@ where
     }
 }
 
+/// Safe chunk size for SQLite `IN (?1, ...)` parameter lists, well below
+/// `SQLITE_MAX_VARIABLE_NUMBER` (`999`).
+pub(crate) const SQLITE_IN_BATCH_SIZE: usize = 400;
+
 pub(crate) fn in_placeholders(start_index: usize, count: usize) -> String {
     let mut out = String::with_capacity(count.saturating_mul(4));
     for offset in 0..count {

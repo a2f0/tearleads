@@ -2,7 +2,10 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, in_placeholders, req_bool, req_text, run_in_savepoint};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_bool, req_text,
+    run_in_savepoint,
+};
 
 /// Window kind stored in `document_loro_windows.kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -307,28 +310,30 @@ pub fn delete_document_loro_state<S: StoragePort + ?Sized>(
         return Ok(());
     }
     run_in_savepoint(storage, "delete_doc_loro_state", |tx| {
-        let ph = in_placeholders(2, local_ids.len());
-        let mut bindings = Vec::with_capacity(1 + local_ids.len());
-        bindings.push(SqlValue::Text(app_kind.to_owned()));
-        for id in local_ids {
-            bindings.push(SqlValue::Text(id.clone()));
+        for chunk in local_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(2, chunk.len());
+            let mut bindings = Vec::with_capacity(1 + chunk.len());
+            bindings.push(SqlValue::Text(app_kind.to_owned()));
+            for id in chunk {
+                bindings.push(SqlValue::Text(id.clone()));
+            }
+            let _ = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "document_loro_windows"
+                       WHERE app_kind = ?1 AND local_id IN ({ph})"#
+                ),
+                bindings.clone(),
+            )?;
+            let _ = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "document_loro_isolation"
+                       WHERE app_kind = ?1 AND local_id IN ({ph})"#
+                ),
+                bindings,
+            )?;
         }
-        let _ = exec_sql(
-            tx,
-            &format!(
-                r#"DELETE FROM "document_loro_windows"
-                   WHERE app_kind = ?1 AND local_id IN ({ph})"#
-            ),
-            bindings.clone(),
-        )?;
-        let _ = exec_sql(
-            tx,
-            &format!(
-                r#"DELETE FROM "document_loro_isolation"
-                   WHERE app_kind = ?1 AND local_id IN ({ph})"#
-            ),
-            bindings,
-        )?;
         Ok(())
     })
 }

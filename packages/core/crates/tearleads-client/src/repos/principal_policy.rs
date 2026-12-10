@@ -10,7 +10,10 @@ pub use super::principal_policy_journal::{
     clear_principal_mutation_journal, find_indexed_bundle_heads, get_principal_mutation_journal,
     index_principal_policy_bundle_references,
 };
-use super::{RepoError, exec_sql, in_placeholders, req_bool, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, req_bool, req_i64,
+    req_text, run_in_savepoint,
+};
 
 /// Persisted verified bundle row in `principal_policy_bundles`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,11 +213,34 @@ fn get_policy_bundle_by_hash<S: StoragePort + ?Sized>(
     res.rows.first().map(parse_policy_bundle).transpose()
 }
 
+fn extract_stored_head_version<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    prev: &PrincipalPolicyBundle,
+    caller_hint: Option<i64>,
+) -> Result<Option<i64>, RepoError> {
+    let res = exec_sql(
+        tx,
+        "SELECT CASE WHEN json_valid(?1) THEN json_extract(?1, '$.version') END AS ver",
+        vec![SqlValue::Text(prev.current_state_json.clone())],
+    )?;
+    if let Some(row) = res.rows.first()
+        && let Some(ver) = opt_i64(row, "principal_policy_bundles", "current_state_json")?
+    {
+        return Ok(Some(ver));
+    }
+    Ok(caller_hint)
+}
+
 /// Saves `bundle` as the current (`is_current = 1`) policy bundle for its
 /// principal, retiring the prior current head (`is_current = 0`) if strictly
 /// older, checking anti-equivocation against the stored head, any retained row
 /// at `bundle.state_hash`, and optional durable checkpoint
 /// `(checkpoint_version, checkpoint_state_hash)`, and indexing `references`.
+///
+/// The stored head's version is extracted from its persisted
+/// `current_state_json` (`$.version`) when present, falling back to the
+/// caller-supplied `stored_head_version` (from `principal_policy_checkpoints`
+/// or the verified head state).
 ///
 /// Returns `false` (no-op) if `incoming_version` is strictly older than the
 /// effective stored head version.
@@ -256,11 +282,12 @@ pub fn save_current_principal_policy_bundle<S: StoragePort + ?Sized>(
                 index_principal_policy_bundle_references(tx, references)?;
                 return Ok(true);
             }
-            let prev_ver = stored_head_version.ok_or_else(|| {
-                RepoError::InvalidInput(format!(
-                    "stored_head_version is required to advance existing policy head for {scope}"
-                ))
-            })?;
+            let prev_ver =
+                extract_stored_head_version(tx, prev, stored_head_version)?.ok_or_else(|| {
+                    RepoError::InvalidInput(format!(
+                        "stored_head_version is required to advance existing policy head for {scope}"
+                    ))
+                })?;
             if incoming_version == prev_ver {
                 return Err(RepoError::EquivocationDetected {
                     scope: scope.clone(),
@@ -408,29 +435,31 @@ pub fn delete_principal_policy_caches_by_ids<S: StoragePort + ?Sized>(
     if principal_ids.is_empty() {
         return Ok(());
     }
-    let ph = in_placeholders(2, principal_ids.len());
-    let mut bindings = Vec::with_capacity(1 + principal_ids.len());
-    bindings.push(SqlValue::Text(principal_type.to_owned()));
-    for id in principal_ids {
-        bindings.push(SqlValue::Text(id.clone()));
-    }
     run_in_savepoint(storage, "delete_policy_caches_by_ids", |tx| {
-        let _ = exec_sql(
-            tx,
-            &format!(
-                r#"DELETE FROM "principal_policy_bundles"
-                   WHERE principal_type = ?1 AND principal_id IN ({ph})"#
-            ),
-            bindings.clone(),
-        )?;
-        let _ = exec_sql(
-            tx,
-            &format!(
-                r#"DELETE FROM "principal_policy_bundle_references"
-                   WHERE principal_type = ?1 AND principal_id IN ({ph})"#
-            ),
-            bindings,
-        )?;
+        for chunk in principal_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(2, chunk.len());
+            let mut bindings = Vec::with_capacity(1 + chunk.len());
+            bindings.push(SqlValue::Text(principal_type.to_owned()));
+            for id in chunk {
+                bindings.push(SqlValue::Text(id.clone()));
+            }
+            let _ = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "principal_policy_bundles"
+                       WHERE principal_type = ?1 AND principal_id IN ({ph})"#
+                ),
+                bindings.clone(),
+            )?;
+            let _ = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "principal_policy_bundle_references"
+                       WHERE principal_type = ?1 AND principal_id IN ({ph})"#
+                ),
+                bindings,
+            )?;
+        }
         Ok(())
     })
 }

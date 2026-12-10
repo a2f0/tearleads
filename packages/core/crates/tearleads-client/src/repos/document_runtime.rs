@@ -11,7 +11,9 @@ pub use super::document_loro::{
     delete_own_loro_window, get_loro_isolation, list_foreign_loro_windows,
     mark_loro_windows_not_counting, set_loro_isolation, write_loro_window,
 };
-use super::{RepoError, exec_sql, in_placeholders, req_text, run_in_savepoint};
+use super::{
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_text, run_in_savepoint,
+};
 
 /// Link operation stored in `document_intent_link_targets.operation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,40 +67,42 @@ pub fn list_intent_link_targets<S: StoragePort + ?Sized>(
     if intent_ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let ph = in_placeholders(1, intent_ids.len());
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"SELECT intent_id, operation, container_id
-               FROM "document_intent_link_targets"
-               WHERE intent_id IN ({ph})
-               ORDER BY intent_id ASC, container_id ASC"#
-        ),
-        intent_ids
-            .iter()
-            .map(|id| SqlValue::Text(id.clone()))
-            .collect(),
-    )?;
     let table = "document_intent_link_targets";
     let mut grouped: BTreeMap<String, Vec<DocumentIntentLinkTarget>> = BTreeMap::new();
-    for row in &res.rows {
-        let intent_id = req_text(row, table, "intent_id")?;
-        let raw_op = req_text(row, table, "operation")?;
-        let operation =
-            IntentLinkOperation::parse(&raw_op).ok_or_else(|| RepoError::CorruptRow {
-                table,
-                column: "operation",
-                detail: format!("unknown intent link operation {raw_op}"),
-            })?;
-        let container_id = req_text(row, table, "container_id")?;
-        grouped
-            .entry(intent_id.clone())
-            .or_default()
-            .push(DocumentIntentLinkTarget {
-                intent_id,
-                operation,
-                container_id,
-            });
+    for chunk in intent_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+        let ph = in_placeholders(1, chunk.len());
+        let res = exec_sql(
+            storage,
+            &format!(
+                r#"SELECT intent_id, operation, container_id
+                   FROM "document_intent_link_targets"
+                   WHERE intent_id IN ({ph})
+                   ORDER BY intent_id ASC, container_id ASC"#
+            ),
+            chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+        )?;
+        for row in &res.rows {
+            let intent_id = req_text(row, table, "intent_id")?;
+            let raw_op = req_text(row, table, "operation")?;
+            let operation =
+                IntentLinkOperation::parse(&raw_op).ok_or_else(|| RepoError::CorruptRow {
+                    table,
+                    column: "operation",
+                    detail: format!("unknown intent link operation {raw_op}"),
+                })?;
+            let container_id = req_text(row, table, "container_id")?;
+            grouped
+                .entry(intent_id.clone())
+                .or_default()
+                .push(DocumentIntentLinkTarget {
+                    intent_id,
+                    operation,
+                    container_id,
+                });
+        }
+    }
+    for list in grouped.values_mut() {
+        list.sort_by(|a, b| a.container_id.cmp(&b.container_id));
     }
     Ok(grouped)
 }
@@ -322,23 +326,29 @@ pub fn forget_attachment_slots<S: StoragePort + ?Sized>(
     if slot_ids.is_empty() {
         return Ok(0);
     }
-    let ph = in_placeholders(3, slot_ids.len());
-    let mut bindings = vec![
-        SqlValue::Text(app_kind.to_owned()),
-        SqlValue::Text(local_id.to_owned()),
-    ];
-    for id in slot_ids {
-        bindings.push(SqlValue::Text(id.clone()));
-    }
-    let res = exec_sql(
-        storage,
-        &format!(
-            r#"DELETE FROM "document_recorded_attachment_slots"
-               WHERE app_kind = ?1 AND local_id = ?2 AND slot_id IN ({ph})"#
-        ),
-        bindings,
-    )?;
-    Ok(res.rows_affected)
+    run_in_savepoint(storage, "forget_att_slots", |tx| {
+        let mut deleted = 0_u64;
+        for chunk in slot_ids.chunks(SQLITE_IN_BATCH_SIZE) {
+            let ph = in_placeholders(3, chunk.len());
+            let mut bindings = vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+            ];
+            for id in chunk {
+                bindings.push(SqlValue::Text(id.clone()));
+            }
+            let res = exec_sql(
+                tx,
+                &format!(
+                    r#"DELETE FROM "document_recorded_attachment_slots"
+                       WHERE app_kind = ?1 AND local_id = ?2 AND slot_id IN ({ph})"#
+                ),
+                bindings,
+            )?;
+            deleted = deleted.saturating_add(res.rows_affected);
+        }
+        Ok(deleted)
+    })
 }
 
 /// Restores recorded attachment `slot_id`s for `(app_kind, local_id, document_id)`
