@@ -8,10 +8,13 @@ import SectionHeader from "./SectionHeader.astro";
  * parameters, and chunked blob format), docs/security-guarantees/ "Local
  * At-Rest Key Wrapping", packages/app-electrobun/src/renderer/index.tsx and
  * packages/app-capacitor/src/index.tsx (localKeyringKeyMaterialStorage:
- * "raw-bytes"), client-sdk localKeyring/{types,browser,indexedDbKeystore,
- * localKeyringPinCodeSupport}.ts, client-sdk data/blobs/encryptedBlobStore.ts,
- * client-sdk data/backup/backupCrypto.ts, app providers/local-keyring/
- * pinCodePolicy.ts, and crypto identity/identitySeedPhrase.ts.
+ * "raw-bytes"), packages/app-electrobun/src/bun/nativeHost.ts,
+ * packages/app-capacitor/src/native/tearleadsEnginePlugin.ts,
+ * packages/cli/src/recoveryKeyStore.ts, client-sdk localKeyring/{types,browser,
+ * indexedDbKeystore,localKeyringPinCodeSupport}.ts, client-sdk
+ * data/blobs/encryptedBlobStore.ts, client-sdk data/backup/backupCrypto.ts, app
+ * providers/local-keyring/pinCodePolicy.ts, and crypto
+ * identity/identitySeedPhrase.ts.
  */
 interface Primitive {
   readonly purpose: string;

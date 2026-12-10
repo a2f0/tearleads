@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="700" viewBox="0 0 600 700" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>What one identity keeps in browser origin storage (OPFS)</title>
-  <desc>Browser origin storage (and legacy WebView fallback installs) uses up to three OPFS trees plus the local keyring in IndexedDB. Under tearleads-sqlite, one SAHPool directory per database keeps SQLite's files in pooled slot files with random names: each slot starts with a 4096-byte header followed by ChaCha20-encrypted database pages. Under tearleads, the legacy per-key blob store holds one encrypted v2 .blob file per storage key. Under tearleads-blobs, the co-located browser Rust engine Dedicated Worker stores encrypted blobs in a dual-pack SAHPool directory (blobs.active, blobs-0.pack, blobs-1.pack) with TLB2 records, split header and body CRC-32 checksums, and PBLT tail markers. The local keyring in IndexedDB holds the wrapping keys and manifests from which database and blob keys are derived.</desc>
+  <desc>Browser origin storage (and WebView fallback installs) uses up to three OPFS trees plus the local keyring in IndexedDB. Under tearleads-sqlite, one SAHPool directory per database keeps SQLite's files in pooled slot files with random names: each slot starts with a 4096-byte header followed by ChaCha20-encrypted database pages. Under tearleads, the default per-key blob store holds one encrypted v2 .blob file per storage key. Under tearleads-blobs, the SDK opt-in co-located browser Rust engine Dedicated Worker stores encrypted blobs in a dual-pack SAHPool directory (blobs.active, blobs-0.pack, blobs-1.pack) with TLB2 records, split header and body CRC-32 checksums, and PBLT tail markers. The local keyring in IndexedDB holds the wrapping keys and manifests from which database and blob keys are derived.</desc>
   <defs>
     <style>
       .canvas,.box,.kbox { fill: #ffffff; }
@@ -47,7 +47,7 @@
   <text x="28" y="194" class="meta">The database’s pages are encrypted by SQLite3MultipleCiphers (ChaCha20).</text>
 
   <rect x="16" y="226" width="568" height="218" rx="4" class="box"/>
-  <text x="28" y="248" class="name">Per-key blob namespace (legacy / default web app)</text>
+  <text x="28" y="248" class="name">Per-key blob namespace (default web app)</text>
   <text x="28" y="268" class="mono">/tearleads/&lt;signing fingerprint&gt;/</text>
   <text x="28" y="288" class="meta">One file per storage key, named by the key, URI-encoded, plus .blob:</text>
   <text x="28" y="308" class="mono">&lt;localId&gt;-&lt;slotId&gt;-&lt;uuid&gt;.blob</text>
@@ -74,7 +74,7 @@
   <text x="28" y="422" class="meta">AES-256-GCM chunks; AAD binds namespace, key, chunk index, and header.</text>
 
   <rect x="16" y="458" width="568" height="134" rx="4" class="box"/>
-  <text x="28" y="480" class="name">Dual-pack SAHPool blob store (co-located Rust engine worker)</text>
+  <text x="28" y="480" class="name">Dual-pack SAHPool blob store (SDK opt-in Rust engine worker)</text>
   <text x="28" y="500" class="mono">/tearleads-blobs/scope-&lt;sha256-40hex&gt;/{blobs.active,blobs-{0,1}.pack}</text>
   <text x="28" y="518" class="meta">Three pre-opened SyncAccessHandles; blobs.active (5 B) selects pack 0 or 1.</text>
   <rect x="32" y="528" width="112" height="40" class="box"/>

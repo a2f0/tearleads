@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="584" viewBox="0 0 720 584" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Device storage topologies across browser, desktop, mobile, and CLI</title>
-  <desc>Five local storage topologies in Tearleads. Browser legacy OPFS keeps SQLite in /tearleads-sqlite/ SAHPool slots and attachments as individual encrypted files under /tearleads/&lt;fingerprint&gt;/, with the local keyring in IndexedDB. The browser co-located Rust engine worker runs tearleads_engine_wasm.wasm and sqlite3.wasm inside one Dedicated Worker and stores encrypted blobs in a dual-pack SAHPool under /tearleads-blobs/scope-&lt;sha256-40hex&gt;/. Electrobun desktop uses native Rust SQLite3MultipleCiphers and atomic disk blobs under &lt;userData&gt;/native-sqlite/ and native-blobs/ with WebView IndexedDB raw-bytes keyring. Capacitor mobile uses the TearleadsEngine plugin over iOS Application Support or Android noBackupFilesDir, pinned fail-closed in localStorage, with WebView IndexedDB raw-bytes keyring. CLI hosts store encrypted state.db, a lock file, and HMAC-named blobs under &lt;dataDir&gt;/&lt;target&gt;/&lt;fingerprint&gt;/ with credentials in the native OS keychain.</desc>
+  <desc>Five local storage topologies in Tearleads. Browser default OPFS keeps SQLite in /tearleads-sqlite/ SAHPool slots and attachments as individual encrypted files under /tearleads/&lt;fingerprint&gt;/, with the local keyring in IndexedDB. The SDK opt-in co-located Rust engine worker (not wired by shipped shells yet) runs tearleads_engine_wasm.wasm and sqlite3.wasm inside one Dedicated Worker and stores encrypted blobs in a dual-pack SAHPool under /tearleads-blobs/scope-&lt;sha256-40hex&gt;/. Electrobun desktop uses native Rust SQLite3MultipleCiphers and atomic disk blobs under &lt;userData&gt;/native-sqlite/ and native-blobs/ with WebView IndexedDB raw-bytes keyring. Capacitor mobile uses the TearleadsEngine plugin over iOS Application Support or Android noBackupFilesDir, pinned fail-closed in localStorage, with WebView IndexedDB raw-bytes keyring. CLI hosts store encrypted state.db, a lock file, and HMAC-named blobs under &lt;dataDir&gt;/&lt;target&gt;/&lt;fingerprint&gt;/ with credentials in the native OS keychain.</desc>
   <defs>
     <style>
       .canvas,.box,.kbox { fill: #ffffff; }
@@ -30,13 +30,13 @@
   <text x="704" y="28" text-anchor="end" class="meta">Encrypted at rest: ChaCha20 SQLite + AES-256-GCM v2 blobs</text>
 
   <rect x="16" y="42" width="688" height="92" rx="4" class="band"/>
-  <text x="28" y="64" class="name">1. Browser · legacy OPFS (default web app &amp; WebView fallback)</text>
+  <text x="28" y="64" class="name">1. Browser · default OPFS (shipped web app &amp; WebView fallback)</text>
   <text x="28" y="84" class="mono">SQLite (WASM SAHPool): /tearleads-sqlite/app-identity-&lt;fp&gt;.db/.opaque/</text>
   <text x="28" y="102" class="mono">Blobs (per-key files): /tearleads/&lt;fp&gt;/&lt;uri-encoded-key&gt;.blob</text>
   <text x="28" y="120" class="klabel">Keyring: IndexedDB tearleads-local-keyring (non-extractable CryptoKey) + manifests</text>
 
   <rect x="16" y="146" width="688" height="92" rx="4" class="band"/>
-  <text x="28" y="168" class="name">2. Browser · co-located Rust engine worker (/engine-worker.js)</text>
+  <text x="28" y="168" class="name">2. Browser · co-located Rust engine worker (SDK opt-in; /engine-worker.js)</text>
   <text x="28" y="188" class="mono">SQLite (WASM SAHPool): /tearleads-sqlite/&lt;segment&gt;/.opaque/ (no TransactionLease)</text>
   <text x="28" y="206" class="mono">Blobs (TLB2): /tearleads-blobs/scope-&lt;sha256-40hex&gt;/{blobs.active,blobs-{0,1}.pack}</text>
   <text x="28" y="224" class="klabel">Keyring: IndexedDB + HKDF-SHA-256 per-scope blob key installed in engine WASM</text>

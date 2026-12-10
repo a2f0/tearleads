@@ -25,7 +25,7 @@ update archives, and release manifests in the downloads bucket.
 
 ## On the device
 
-![Five local storage topologies across browser legacy OPFS, browser co-located Rust engine worker, Electrobun native Rust host, Capacitor native Rust plugin, and CLI hosts, all using ChaCha20 SQLite and AES-256-GCM v2 encrypted blobs.](diagrams/device-storage-hosts.svg)
+![Five local storage topologies across browser default OPFS, opt-in co-located Rust engine worker, Electrobun native Rust host, Capacitor native Rust plugin, and CLI hosts, all using ChaCha20 SQLite and AES-256-GCM v2 encrypted blobs.](diagrams/device-storage-hosts.svg)
 
 Each identity on a device gets its own encrypted SQLite database and its own
 encrypted blob store. Where those files live depends on the host shell:
@@ -33,7 +33,7 @@ encrypted blob store. Where those files live depends on the host shell:
 | Host topology | SQLite location | Blob location | Key custody |
 | --- | --- | --- | --- |
 | Browser (default web app / WebView fallback) | OPFS `/tearleads-sqlite/app-identity-<fingerprint>.db/` | OPFS `/tearleads/<fingerprint>/<uri-encoded-key>.blob` | IndexedDB local keyring (`CryptoKey` on web) |
-| Browser (co-located Rust engine worker) | OPFS `/tearleads-sqlite/<segment>/` | OPFS `/tearleads-blobs/scope-<sha256-40hex>/{blobs.active,blobs-{0,1}.pack}` | IndexedDB local keyring + HKDF scope blob key |
+| Browser (SDK opt-in co-located Rust engine worker; not used by shipped shells yet) | OPFS `/tearleads-sqlite/<segment>/` | OPFS `/tearleads-blobs/scope-<sha256-40hex>/{blobs.active,blobs-{0,1}.pack}` | IndexedDB local keyring + HKDF scope blob key |
 | Electrobun desktop (native Rust host) | `<userData>/native-sqlite/<sha256(dbName)>.sqlite3` | `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
 | Capacitor iOS (native Rust plugin) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
 | Capacitor Android (native Rust plugin) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
@@ -41,16 +41,16 @@ encrypted blob store. Where those files live depends on the host shell:
 
 ### Browser OPFS storage
 
-![Browser origin storage uses up to three OPFS trees plus the local keyring in IndexedDB: a SQLite SAHPool under tearleads-sqlite, legacy per-key .blob files under tearleads, and the co-located Rust engine worker's TLB2 dual-pack SAHPool under tearleads-blobs.](diagrams/opfs-layout.svg)
+![Browser origin storage uses up to three OPFS trees plus the local keyring in IndexedDB: a SQLite SAHPool under tearleads-sqlite, default per-key .blob files under tearleads, and the opt-in co-located Rust engine worker's TLB2 dual-pack SAHPool under tearleads-blobs.](diagrams/opfs-layout.svg)
 
-The web app (and any legacy WebView install pinned to WebView storage) keeps its
+The web app (and any WebView install pinned to WebView storage) keeps its
 database and blobs in the origin private file system:
 
 | Path | What it holds | Written by |
 | --- | --- | --- |
 | `/tearleads-sqlite/app-identity-<fingerprint>.db/` | The identity's SQLite database, in a pool of slot files | [`sahPoolStorage.ts`](../packages/sqlite-worker/src/sahPoolStorage.ts), [`sqliteDbName.ts`](../packages/app/src/providers/db/sqliteDbName.ts) |
-| `/tearleads/<fingerprint>/` | Legacy per-key blob namespace: one `.blob` file per storage key | [`opfsBlobStore.ts`](../packages/client-sdk/src/data/blobs/opfsBlobStore.ts) |
-| `/tearleads-blobs/scope-<sha256-40hex>/` | Co-located Rust engine worker's dual-pack SAHPool blob store | [`opfsSahPoolBlobStore.ts`](../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts) |
+| `/tearleads/<fingerprint>/` | Default per-key blob namespace: one `.blob` file per storage key | [`opfsBlobStore.ts`](../packages/client-sdk/src/data/blobs/opfsBlobStore.ts) |
+| `/tearleads-blobs/scope-<sha256-40hex>/` | Opt-in co-located Rust engine worker's dual-pack SAHPool blob store | [`opfsSahPoolBlobStore.ts`](../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts) |
 
 ### The SQLite pool
 
@@ -213,7 +213,7 @@ while the IndexedDB keyring remains bound to the WebView origin.
 | --- | --- |
 | Log out | The identity's SQLite database (OPFS pool or native `.sqlite3` + sidecars) and its OPFS blob namespace (`purgeOpfsBlobStore`; on native Electrobun/Capacitor shells, per-identity native disk blobs are cleared on a full device reset rather than individual logout) |
 | Destroy an identity on this device | The same as logout, then the identity's saved keys |
-| Reset this device | Every entry in the OPFS root, IndexedDB databases, local/session storage, and — via `clearNativeCache` — native SQLite and native disk blobs on Electrobun (`wipeStorage`) and Capacitor (`TearleadsEngine.storageWipe`, staged files, backend pin, and RevenueCat state; [resetting this device](../packages/app/README.md#resetting-this-device), [`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts)); Capacitor's `StorageBootRecovery` wipe performs the same native + WebView reset |
+| Reset this device | Every entry in the OPFS root, IndexedDB databases, local/session storage, and — via `clearNativeCache` — native SQLite and native disk blobs on Electrobun (`wipeStorage`) and Capacitor (`TearleadsEngine.storageWipe`, backend pin in [`index.tsx`](../packages/app-capacitor/src/index.tsx), staged files, and RevenueCat state in [`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts); [resetting this device](../packages/app/README.md#resetting-this-device)); Capacitor's `StorageBootRecovery` wipe performs the same native + WebView reset |
 | An unreadable database | That database's OPFS pool or native `<sha256(dbName)>.sqlite3` plus `-journal`/`-wal`/`-shm` sidecars, recreated empty ([`useUnreadableDatabaseRecovery.ts`](../packages/app/src/providers/db/useUnreadableDatabaseRecovery.ts)) |
 
 ## In the object store
