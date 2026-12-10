@@ -5,8 +5,13 @@ import { sqlContainerContentsPersistence as containers } from "../../../data/per
 import { selectContainerMetadataRecord } from "../../../data/persistence/container-contents/containerMetadataRows";
 import { loadContainers } from "../../../data/persistence/container-contents/containerPersistence";
 import { DocumentMoveIntentRepository } from "../../../data/persistence/container-contents/documentMoveIntentPersistence";
+import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { saveTestSyncedContainer } from "./documentQueries.testFixtures";
+import {
+  saveTestDocument,
+  saveTestSyncedContainer,
+} from "./documentQueries.testFixtures";
+import { createContainerDocumentQueriesFromRuntime } from "./index";
 
 const intents = (execSql: ExecSql) => new DocumentMoveIntentRepository(execSql);
 
@@ -95,6 +100,75 @@ test("pending placement intents load their link targets in one read", async () =
       additionalLinkContainerIds: ["one", "two"],
     });
     expect(listed[1]?.removedLinkContainerIds).toBeUndefined();
+  } finally {
+    close();
+  }
+});
+
+test("a listing window reads its count only when the page cannot give it", async () => {
+  const { close, execSql } = await createTestExecSql("listing-window-count");
+  try {
+    await containers.ensureSchema(execSql);
+    await sqlDocumentsPersistence.ensureSchema(execSql);
+    for (const index of [1, 2, 3])
+      await saveTestDocument({
+        containerId: "folder",
+        documentId: `remote-${index}`,
+        execSql,
+        id: `note-${index}`,
+        title: `Note ${index}`,
+        updatedAt: `2026-05-0${index}T00:00:00.000Z`,
+      });
+    const counted = countingExecSql(execSql);
+    const queries = createContainerDocumentQueriesFromRuntime({
+      infra: { execSql: counted.execSql },
+    });
+    const windows = {
+      items: (containerId: string, limit: number, offset: number) =>
+        queries.listContainerItemWindow({
+          containerId,
+          limit,
+          offset,
+          sort: { direction: "asc", key: "name" },
+        }),
+      sidebar: (containerId: string, limit: number, offset: number) =>
+        queries.listContainerDocumentSidebarWindow({
+          containerId,
+          limit,
+          offset,
+        }),
+    };
+    // Both windows ensure their schema on the first call through a handle.
+    await windows.items("folder", 1, 0);
+    await windows.sidebar("folder", 1, 0);
+    // [container, limit, offset, rows, total, statements]. A page that ends
+    // short of its limit is the whole answer (was count + page: 2); a full
+    // page, an empty page past the first row, and a limit of zero still
+    // count.
+    const cases: Array<[string, number, number, number, number, number]> = [
+      ["folder", 10, 0, 3, 3, 1],
+      ["folder", 2, 2, 1, 3, 1],
+      ["empty", 10, 0, 0, 0, 1],
+      ["folder", 3, 0, 3, 3, 2],
+      ["folder", 2, 0, 2, 3, 2],
+      ["folder", 2, 5, 0, 3, 2],
+      ["folder", 0, 0, 0, 3, 1],
+    ];
+    for (const read of [windows.items, windows.sidebar])
+      for (const [container, limit, offset, rows, total, statements] of cases) {
+        let listed = { rows: [] as ReadonlyArray<unknown>, totalCount: -1 };
+        const issued = await counted.count(async () => {
+          listed = await read(container, limit, offset);
+        });
+        expect([container, limit, offset, issued]).toEqual([
+          container,
+          limit,
+          offset,
+          statements,
+        ]);
+        expect(listed.rows).toHaveLength(rows);
+        expect(listed.totalCount).toBe(total);
+      }
   } finally {
     close();
   }

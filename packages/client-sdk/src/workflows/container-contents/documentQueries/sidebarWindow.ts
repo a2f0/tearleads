@@ -2,10 +2,7 @@ import { sqlDocumentsPersistence } from "../../../data/persistence/documents/doc
 import { localIntentTables } from "../../../data/sqlite/schema";
 import { type ExecSql, ensureSqlTables } from "../../../data/sqlite/sqlSchema";
 import { getOrphanedDocumentQueryBind } from "./orphanedDocumentSql";
-import {
-  mapContainerDocumentSidebarRow,
-  readContainerContentsContainerItemCount,
-} from "./rows";
+import { mapContainerDocumentSidebarRow } from "./rows";
 import {
   clampContainerItemWindowValue,
   getContainerContentsContainerDocumentSidebarOrderBy,
@@ -14,6 +11,7 @@ import {
   getOrphanedDocumentRowsBaseSql,
 } from "./sql";
 import type { ContainerDocumentSidebarWindow } from "./types";
+import { readWindowWithTotal } from "./windowedRead";
 
 export async function listContainerDocumentSidebarWindow(
   execSql: ExecSql,
@@ -48,25 +46,12 @@ export async function listContainerDocumentSidebarWindow(
       ? rowsSql
       : `SELECT * FROM (${rowsSql}) WHERE document_kind = ?`;
   if (input.documentKind !== undefined) bind.push(input.documentKind);
-  const countRows = await execSql(
-    `SELECT COUNT(*) AS total_count FROM (${baseSql})`,
+  const { rows, totalCount } = await readWindowWithTotal(execSql, {
+    baseSql,
     bind,
-  );
-  const totalCount = readContainerContentsContainerItemCount(
-    countRows[0] ?? {},
-  );
-
-  if (limit === 0 || offset >= totalCount) {
-    return { rows: [], totalCount };
-  }
-
-  const rows = await execSql(
-    `${baseSql} ORDER BY ${getContainerContentsContainerDocumentSidebarOrderBy()} LIMIT ? OFFSET ?`,
-    [...bind, limit, offset],
-  );
-
-  return {
-    rows: rows.map(mapContainerDocumentSidebarRow),
-    totalCount,
-  };
+    limit,
+    offset,
+    orderBySql: getContainerContentsContainerDocumentSidebarOrderBy(),
+  });
+  return { rows: rows.map(mapContainerDocumentSidebarRow), totalCount };
 }

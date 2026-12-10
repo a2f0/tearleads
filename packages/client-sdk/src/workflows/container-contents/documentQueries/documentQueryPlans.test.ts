@@ -28,7 +28,8 @@ test("folder listings search links, child folders, and queued history by index",
   try {
     await defaultContainerContentsPersistence.ensureSchema(execSql);
     await sqlDocumentsPersistence.ensureSchema(execSql);
-    // One listed document, so each listing reads its window after its count.
+    // One listed document and a limit of one: each listing reads a full page,
+    // so it also reads its count.
     await saveTestDocument({
       containerId: "folder",
       documentId: "remote-note",
@@ -42,16 +43,16 @@ test("folder listings search links, child folders, and queued history by index",
     });
     await queries.listContainerItemWindow({
       containerId: "folder",
-      limit: 10,
+      limit: 1,
       offset: 0,
       sort: { direction: "asc", key: "name" },
     });
     await queries.listContainerDocumentSidebarWindow({
       containerId: "folder",
-      limit: 10,
+      limit: 1,
       offset: 0,
     });
-    expect(statements.length).toBeGreaterThanOrEqual(4);
+    expect(statements).toHaveLength(4);
 
     for (const statement of statements) {
       const plan = await f.execSql(
