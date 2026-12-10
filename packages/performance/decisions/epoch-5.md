@@ -129,6 +129,45 @@ client-principal-and-keying, `DA` api-access-and-projections.
   the same database reads an unchanged chain as one small page where it read
   every link.
 
+### `E5-P4` — Unchanged reconnects skip the memberships read (`shipped`)
+
+- **Proposal**: `PB2`, in a narrower shape than audited (checkpoint
+  `006-memberships-revision`).
+- **Context**: every interest acknowledgement triggered
+  `GET /organization-memberships`, because a connect may have missed an
+  `organization_memberships_changed` hint. The refresh feeds four consumers:
+  the persisted pauses, the membership listeners, the app's scope record, and
+  the shared-group epoch rotation scans of every admin organization. A plain
+  skip would have stopped the last one silently.
+- **Decision**:
+  - A client that holds a list names its revision on `known_containers`: the
+    SHA-256 of the rows the list route returns, which the route now returns
+    too. Only then does the hub read the revision, in the socket's own
+    operation and before authorization, and answer on
+    `known_containers_ack`. It is its own statement: tabs of one session may
+    share a running authorization query whose snapshot predates a later
+    tab's socket.
+  - Equal revisions: the client applies the list it holds again through the
+    same path, with no request. It reads as before when the revisions
+    differ, when it holds none, when the frame has no field, or when the
+    hub's read failed. The server never compares or trusts the client's
+    value, and old peers ignore the field.
+  - Ordering: a socket is routed by user before any message is handled, and
+    every user-scoped hint is published after its commit, so a change is in
+    the revision or is published to a socket already routed. Removals
+    publish no user-scoped hint, before and after: the next connect's
+    revision differs. `formal/tla/realtime/MembershipRevision.tla` models
+    it, with two negative controls (a read before the socket is routed; a
+    comparison against a stale held list).
+- **Left out**: restarts, which hold no list. Closing that needs the list
+  and revision persisted in client SQLite, or the rows on the frame with a
+  guard against applying a frame older than a hint-driven read that already
+  landed (the second negative control models that failure).
+- **Measured**: reconnect without pending work `4 -> 3` requests; reconnect
+  after a peer folder create `7 -> 6`; acknowledgement frame `165 -> 245 B`;
+  hub declaration `10` statements unchanged without a revision, `11` with
+  one.
+
 ### `E5-D1` — Set-load writer-projection and pull reads (`shipped`)
 
 - **Proposals**: `DA1`, `DA2`, `DA4`, and the first half of `DA3`
@@ -235,12 +274,6 @@ client-principal-and-keying, `DA` api-access-and-projections.
   directory head; `PrincipalRecoveryReuse.tla` binds the recovery memo to a
   hint epoch observed before the reads and needs a variant for first-request
   observation.
-
-### `E5-O2` — Memberships on the interest acknowledgement (`PB2`, `open`)
-
-- **Would save**: `GET /organization-memberships` on every unchanged connect.
-- **Why not yet**: the server half (the acknowledgement builder) was not
-  read. Epoch 3's `P3` proposed a memberships revision on the same frame.
 
 ### `E5-O3` — Set reads in discovery and projection recovery (`open`)
 
