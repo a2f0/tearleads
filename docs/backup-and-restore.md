@@ -57,21 +57,33 @@ Each chunk starts with a 12-byte big-endian header (`payloadLength` u32,
 | `3` (`BLOB_PART`) | raw | Length-prefixed JSON part header (`storageKey`, `byteLength`, `partByteLength`, `partIndex`, `totalParts`) followed by up to 5 MiB of raw attachment bytes. |
 | `4` (`END`) | gzip | Final chunk at exact EOF committing total `chunkCount`, `tableCount`, `rowCount`, `blobCount`, `blobBytes`, and `missingBlobCount`. |
 
-For a password-protected export, the SDK derives a 256-bit AES-GCM key from the
-UTF-8 password with PBKDF2-HMAC-SHA-256 (`600,000` iterations, 16-byte salt).
-Each chunk's 12-byte IV is `baseIv` with its last four bytes XORed with
-`chunkIndex`, and its AES-256-GCM additional authenticated data (AAD) is the
-concatenation of the 56-byte file header and the 12-byte chunk header. This
-binds the plaintext header, chunk order, chunk type, compression flag, and
-final `END` commitment against tampering, reordering, or truncation.
-Decompression and encoding enforce a 32 MiB per-chunk ceiling, which also bounds
-the serialized JSON size of any single SQLite table row. The file name includes
-the export time and, when available, the first 12 characters of the signing
-fingerprint, even for an encrypted export.
-[Stream encoder](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts)
-and [stream decoder](../packages/client-sdk/src/data/backup/backupStreamDecoder.ts)
+For a password-protected export, the exporter derives a 256-bit AES-GCM key
+from the UTF-8 password with PBKDF2-HMAC-SHA-256 (`600,000` iterations, 16-byte
+salt; decoders accept `1,000` to `2,000,000` iterations). Each chunk's 12-byte
+IV is `baseIv` with its last four bytes XORed with `chunkIndex`, and its
+AES-256-GCM additional authenticated data (AAD) is the concatenation of the
+56-byte file header and the 12-byte chunk header. This binds the plaintext
+header, chunk order, chunk type, compression flag, and final `END` commitment
+against tampering, reordering, or truncation. Decompression and encoding enforce
+a 32 MiB per-chunk ceiling, which also bounds the serialized JSON size of any
+single SQLite table row. The file name includes the export time and, when
+available, the first 12 characters of the signing fingerprint, even for an
+encrypted export.
 
-![The backup password derives a 256-bit key with PBKDF2. The key encrypts the payload with AES-256-GCM, and the outer header records the salt and base IV beside it.](diagrams/backup-file.svg)
+Three byte-compatible implementations encode and verify `.tbu` v19 archives:
+the browser SDK over WebCrypto
+([`backupStreamEncoder.ts`](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts),
+[`backupStreamDecoder.ts`](../packages/client-sdk/src/data/backup/backupStreamDecoder.ts)),
+the TypeScript CLI using native Rust chunk AEAD (`NATIVE_BACKUP_CHUNK_CIPHER` in
+[`backupArchiveExport.ts`](../packages/cli/src/backupArchiveExport.ts) and
+[`restore.ts`](../packages/cli/src/commands/restore.ts)), and the pure-Rust
+`tearleads-engine` pipeline
+([`backup/codec.rs`](../packages/core/crates/tearleads-engine/src/backup/codec.rs),
+[`backup/pipeline.rs`](../packages/core/crates/tearleads-engine/src/backup/pipeline.rs))
+used by the standalone Rust `tearleads-cli` and `tearleads-engine-wasm`
+([`commands_backup.rs`](../packages/core/crates/tearleads-engine-wasm/src/commands_backup.rs)).
+
+![The backup password derives a 256-bit key with PBKDF2. The key encrypts each chunk with per-chunk AES-256-GCM, and the outer header records the salt and base IV beside it.](diagrams/backup-file.svg)
 
 ## Restore a backup
 
@@ -162,5 +174,14 @@ scripts/dev/restore.sh prod ./my-account.tbu
 ```
 
 See [CLI backup and restore](../packages/cli/README.md#local-backup-and-restore)
-for all options (`--identity`, `--offline`, `--no-blobs`, `--no-password`,
-`--force`, `--inspect`, and `--ephemeral`).
+for all `@tearleads/cli` options (`--identity`, `--offline`, `--no-blobs`,
+`--no-password`, `--force`, `--inspect`, and `--ephemeral`).
+
+The standalone Rust `tearleads-cli`
+([`cmd_backup.rs`](../packages/core/crates/tearleads-cli/src/cmd_backup.rs))
+also exports and restores `.tbu` v19 archives over the same on-disk store using
+`backup [output-file] [--no-blobs] [--no-password] [--force]` (always exporting
+from the local store) and `restore <file.tbu> [--inspect] [--force]`. Unlike the
+streaming TypeScript CLI, both standalone Rust `tearleads-cli` and
+`tearleads-engine-wasm` currently hold the archive in memory with a symmetric
+256 MiB archive ceiling ([hard limits](./limits-hard.md#local-backups)).
