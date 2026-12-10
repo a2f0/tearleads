@@ -9,7 +9,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::crdt::create_document;
 use crate::crdt::document_shape::{
     DocumentRowAttribution, initialize_document_kind, list_document_rows, set_document_text,
-    upsert_document_row, write_structured_fields,
+    to_projector_rows, upsert_document_row, write_structured_fields,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::projectors::{extract_document_search_projection, project_loro_document};
@@ -28,7 +28,7 @@ fn assert_env_file_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentR
     upsert_document_row(&env_doc, "e1", &env_row, attr).unwrap();
 
     let env_state = project_loro_document(&env_doc);
-    let env_rows = list_document_rows(&env_doc);
+    let env_rows = to_projector_rows(&list_document_rows(&env_doc));
     let env_search = extract_document_search_projection(&env_state, &[], &env_rows).unwrap();
     assert!(env_search.structured_text.contains("PAYMENT_WEBHOOK_KEY"));
     assert!(
@@ -94,7 +94,7 @@ fn assert_passcode_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentR
     upsert_document_row(&pass_doc, "p-public", &public_row, attr).unwrap();
 
     let pass_state = project_loro_document(&pass_doc);
-    let pass_rows = list_document_rows(&pass_doc);
+    let pass_rows = to_projector_rows(&list_document_rows(&pass_doc));
     let pass_search = extract_document_search_projection(&pass_state, &[], &pass_rows).unwrap();
     assert!(pass_search.structured_text.contains("Recovery Seed"));
     assert!(

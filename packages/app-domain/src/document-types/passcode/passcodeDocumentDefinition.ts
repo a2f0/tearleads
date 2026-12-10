@@ -1,22 +1,10 @@
+import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import {
-  DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
-  DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
-  type DocumentFieldValidationIssue,
-  type DocumentProjection,
-  type DocumentProjectorInput,
-  type DocumentRowSummary,
-  type DocumentSearchContentProjection,
-  type DocumentSearchProjectionInput,
-  joinDocumentSearchParts,
-  readStringDocumentField,
-  type StoredDocumentKind,
-  type ValidatedDocumentFields,
-} from "@tearleads/client-sdk";
-import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
-import {
-  addDateOnlyFormatIssue,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
+  extractDocumentCalendarWithRust,
+  extractDocumentSearchWithRust,
+  projectDocumentWithRust,
+  readProjectedFieldsWithRust,
+} from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 /**
@@ -55,131 +43,22 @@ export const PASSCODE_ATTRIBUTE_PROTECTED = "true";
 
 const untitledTitle = "Untitled passcode";
 
-function readPasscodeFields(
-  source: Readonly<Record<string, unknown>>,
-): ValidatedDocumentFields<PasscodeDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const read = (key: PasscodeFieldKey) =>
-    readStringDocumentField(source, key, issues);
-  const fields: PasscodeDocumentFields = {
-    title: read("title"),
-    username: read("username"),
-    password: read("password"),
-    url: read("url"),
-    notes: read("notes"),
-    otp: read("otp"),
-    tags: read("tags"),
-    expirationDate: read("expirationDate"),
-    sourceId: read("sourceId"),
-    sourceCreatedAt: read("sourceCreatedAt"),
-    sourceModifiedAt: read("sourceModifiedAt"),
-  };
-  addDateOnlyFormatIssue(issues, "expirationDate", fields.expirationDate);
-  return { fields, issues };
-}
-
 export function readPasscodeFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): PasscodeDocumentFields {
-  return readPasscodeFields(source).fields;
-}
-
-function urlHost(url: string): string {
-  const trimmed = url.trim();
-  if (trimmed.length === 0) return "";
-  // `new URL`, not `URL.canParse`, which WebViews before 2023 lack.
-  try {
-    return new URL(trimmed).hostname || trimmed;
-  } catch {
-    return trimmed;
-  }
-}
-
-/** The title, else the site the URL names, else the username. */
-function derivePasscodeTitle(fields: PasscodeDocumentFields): string {
-  return (
-    [fields.title, urlHost(fields.url), fields.username]
-      .map((part) => part.trim())
-      .find((part) => part.length > 0) ?? untitledTitle
-  );
-}
-
-function addAttributeIssues(
-  rows: ReadonlyArray<DocumentRowSummary> | undefined,
-  issues: DocumentFieldValidationIssue[],
-): void {
-  (rows ?? []).forEach((row, index) => {
-    const flag = row.fields[PASSCODE_ATTRIBUTE_PROTECTED_FIELD] ?? "";
-    if (flag !== "" && flag !== PASSCODE_ATTRIBUTE_PROTECTED) {
-      issues.push({
-        field: `rows[${index}].${PASSCODE_ATTRIBUTE_PROTECTED_FIELD}`,
-        message: `Expected "${PASSCODE_ATTRIBUTE_PROTECTED}" or blank.`,
-        value: flag,
-      });
-    }
-  });
-}
-
-const projectPasscodeFields = structuredFieldsProjector(
-  readPasscodeFields,
-  derivePasscodeTitle,
-);
-
-function projectPasscode(input: DocumentProjectorInput): DocumentProjection {
-  const projection = projectPasscodeFields(input);
-  const issues = [...projection.fieldValidationIssues];
-  addAttributeIssues(input.rows, issues);
-  return { ...projection, fieldValidationIssues: issues };
-}
-
-function extractPasscodeSearchText(
-  input: DocumentSearchProjectionInput,
-): DocumentSearchContentProjection {
-  const fields = readPasscodeFieldValues(input.structuredFields);
-  // Exclude password, otp, and any protected additional attribute value so
-  // secrets are never indexed or exposed in search snippets.
-  const attributeParts = (input.rows ?? []).flatMap((row) => {
-    const name = row.fields[PASSCODE_ATTRIBUTE_NAME_FIELD] ?? "";
-    const isProtected =
-      row.fields[PASSCODE_ATTRIBUTE_PROTECTED_FIELD] ===
-      PASSCODE_ATTRIBUTE_PROTECTED;
-    const value = isProtected
-      ? ""
-      : (row.fields[PASSCODE_ATTRIBUTE_VALUE_FIELD] ?? "");
-    return [name, value];
-  });
-
-  return {
-    attachmentText: joinDocumentSearchParts(
-      input.attachments.map((attachment) => attachment.name),
-      DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
-    ),
-    bodyText: input.text,
-    structuredText: joinDocumentSearchParts(
-      [
-        fields.title,
-        fields.username,
-        fields.url,
-        fields.tags,
-        fields.notes,
-        fields.expirationDate,
-        ...attributeParts,
-      ],
-      DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
-    ),
-    title: input.title,
-  };
+  return readProjectedFieldsWithRust<PasscodeDocumentFields>(
+    PASSCODE_DOCUMENT_KIND,
+    source,
+  ).fields;
 }
 
 export const passcodeDocumentProjectorDefinition = {
   createLabel: "Passcode",
-  extractCalendarItems: createExpirationCalendarExtractor({
-    fieldKey: "expirationDate",
-  }),
-  extractSearchText: extractPasscodeSearchText,
+  extractCalendarItems: extractDocumentCalendarWithRust,
+  extractSearchText: extractDocumentSearchWithRust,
   kind: PASSCODE_DOCUMENT_KIND,
   label: "passcode",
-  project: projectPasscode,
+  project: projectDocumentWithRust,
   searchAliases: ["passcodes"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

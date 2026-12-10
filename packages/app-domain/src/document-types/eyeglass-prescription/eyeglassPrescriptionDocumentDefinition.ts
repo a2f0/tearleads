@@ -1,14 +1,12 @@
-import {
-  type DocumentFieldValidationIssue,
-  readStringDocumentField,
-  type StoredDocumentKind,
+import type {
+  StoredDocumentKind,
+  ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
-  addDateOnlyFormatIssue,
-  addDateOrderIssue,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
+  extractDocumentCalendarWithRust,
+  projectDocumentWithRust,
+  readProjectedFieldsWithRust,
+} from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const EYEGLASS_PRESCRIPTION_DOCUMENT_KIND =
@@ -34,22 +32,11 @@ export const PRESCRIPTION_FIELDS = [
 
 export function readPrescriptionFields(
   source: Readonly<Record<string, unknown>>,
-) {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const fields: Record<string, string> = {};
-  for (const { key, type } of PRESCRIPTION_FIELDS) {
-    const value = readStringDocumentField(source, key, issues);
-    fields[key] = value;
-    if (type === "date") addDateOnlyFormatIssue(issues, key, value);
-  }
-  const { issueDate = "", expirationDate = "" } = fields;
-  addDateOrderIssue(issues, {
-    endDate: expirationDate,
-    endField: "expirationDate",
-    message: "Expected an expiration date on or after the issue date.",
-    startDate: issueDate,
-  });
-  return { fields, issues };
+): ValidatedDocumentFields<Record<string, string>> {
+  return readProjectedFieldsWithRust<Record<string, string>>(
+    EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
+    source,
+  );
 }
 
 const untitledTitle = "Untitled eyeglass prescription";
@@ -57,20 +44,10 @@ const untitledTitle = "Untitled eyeglass prescription";
 export const eyeglassPrescriptionDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Eyeglass Prescription",
-    extractCalendarItems: createExpirationCalendarExtractor({
-      fieldKey: "expirationDate",
-    }),
+    extractCalendarItems: extractDocumentCalendarWithRust,
     kind: EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
     label: "eyeglass prescription",
-    project: structuredFieldsProjector(
-      readPrescriptionFields,
-      ({ patientName, issueDate }) => {
-        const detail = [patientName?.trim(), issueDate?.trim()]
-          .filter(Boolean)
-          .join(" · ");
-        return detail ? `Eyeglass Prescription ${detail}` : untitledTitle;
-      },
-    ),
+    project: projectDocumentWithRust,
     searchAliases: ["eyeglasses", "prescriptions"],
     untitledTitle,
   };

@@ -1,6 +1,5 @@
-//! Canonical field and row key ordering matching TypeScript projector
-//! definitions in `packages/app-domain/src/document-types/` so default FTS5
-//! `structured_text` output matches TypeScript byte-for-byte (including when
+//! Canonical field and row key ordering across all 26 document kinds so
+//! default FTS5 `structured_text` output is deterministic (including when
 //! documents approach the 32,768 UTF-16 code unit cap).
 
 use std::collections::BTreeMap;
@@ -113,7 +112,6 @@ const ASSET_AND_FILE_FIELD_ORDERS: &[(&str, &[&str])] = &[
             "purchaseDate",
             "serialNumber",
             "warrantyExpirationDate",
-            "avatarPhotoSlotId",
         ],
     ),
     (
@@ -125,7 +123,6 @@ const ASSET_AND_FILE_FIELD_ORDERS: &[(&str, &[&str])] = &[
             "purchaseDate",
             "serialNumber",
             "warrantyExpirationDate",
-            "avatarPhotoSlotId",
         ],
     ),
     (
@@ -142,7 +139,6 @@ const ASSET_AND_FILE_FIELD_ORDERS: &[(&str, &[&str])] = &[
             "purchasePrice",
             "purchaseCurrency",
             "seller",
-            "avatarPhotoSlotId",
         ],
     ),
     ("json_file", &["fileName"]),
@@ -195,7 +191,10 @@ const ASSET_AND_FILE_FIELD_ORDERS: &[(&str, &[&str])] = &[
     ),
 ];
 
-fn canonical_field_order(kind: &str) -> &'static [&'static str] {
+/// Single-source canonical field keys for each document kind, shared by both
+/// document projectors and default FTS5 search ordering.
+#[must_use]
+pub(super) fn canonical_field_order(kind: &str) -> &'static [&'static str] {
     IDENTITY_FIELD_ORDERS
         .iter()
         .chain(ASSET_AND_FILE_FIELD_ORDERS.iter())

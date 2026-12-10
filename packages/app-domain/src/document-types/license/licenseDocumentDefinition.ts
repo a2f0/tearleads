@@ -1,21 +1,14 @@
-import {
-  type DocumentFieldValidationIssue,
-  readStringDocumentField,
-  type StoredDocumentKind,
-  type ValidatedDocumentFields,
+import type {
+  StoredDocumentKind,
+  ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import {
+  extractDocumentCalendarWithRust,
+  projectDocumentWithRust,
+  readProjectedFieldsWithRust,
+} from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
-import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
-import {
-  type DocumentFieldOption,
-  getDocumentFieldOptionLabel,
-} from "../shared/documentFieldOptions";
-import {
-  addDateOnlyFormatIssue,
-  addDateOrderIssue,
-  identifierEnding,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
+import type { DocumentFieldOption } from "../shared/documentFieldOptions";
 import type { VariantDocumentFieldDefinition } from "../shared/variantDocumentFieldModel";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -113,32 +106,10 @@ export function getLicenseFieldLabel(
 export function readLicenseFields(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<LicenseDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const read = (key: string) => readStringDocumentField(source, key, issues);
-  const fields: LicenseDocumentFields = {
-    licenseType: read("licenseType"),
-    holderName: read("holderName"),
-    jurisdiction: read("jurisdiction"),
-    issuer: read("issuer"),
-    licenseNumber: read("licenseNumber"),
-    customerId: read("customerId"),
-    residency: read("residency"),
-    privileges: read("privileges"),
-    restrictions: read("restrictions"),
-    issueDate: read("issueDate"),
-    expirationDate: read("expirationDate"),
-  };
-
-  addDateOnlyFormatIssue(issues, "issueDate", fields.issueDate);
-  addDateOnlyFormatIssue(issues, "expirationDate", fields.expirationDate);
-  addDateOrderIssue(issues, {
-    endDate: fields.expirationDate,
-    endField: "expirationDate",
-    message: "Expected an expiration date on or after the issue date.",
-    startDate: fields.issueDate,
-  });
-
-  return { fields, issues };
+  return readProjectedFieldsWithRust<LicenseDocumentFields>(
+    LICENSE_DOCUMENT_KIND,
+    source,
+  );
 }
 
 export function readLicenseFieldValues(
@@ -148,28 +119,6 @@ export function readLicenseFieldValues(
 }
 
 const untitledTitle = "Untitled license";
-
-// "Montana Hunting License": where it was issued and its type, degrading to
-// whichever of the two is set, then to the last four characters of the license
-// number or customer ID (never a whole identifier: see identifierEnding), then
-// to the untitled title. A type a newer client wrote reads as its humanized
-// value.
-function deriveLicenseTitle(fields: LicenseDocumentFields): string {
-  const licenseType = fields.licenseType.trim();
-  const typeLabel =
-    licenseType === "other"
-      ? ""
-      : getDocumentFieldOptionLabel(LICENSE_TYPE_OPTIONS, licenseType);
-  const jurisdiction = fields.jurisdiction.trim();
-  if (typeLabel.length > 0 || jurisdiction.length > 0) {
-    return [jurisdiction, typeLabel || "License"]
-      .filter((part) => part.length > 0)
-      .join(" ");
-  }
-
-  const ending = identifierEnding(fields.licenseNumber, fields.customerId);
-  return ending.length > 0 ? `License ending ${ending}` : untitledTitle;
-}
 
 export const LICENSE_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
   { label: "Front", slotId: "front" },
@@ -185,12 +134,10 @@ export const LICENSE_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
 
 export const licenseDocumentProjectorDefinition = {
   createLabel: "License or Permit",
-  extractCalendarItems: createExpirationCalendarExtractor({
-    fieldKey: "expirationDate",
-  }),
+  extractCalendarItems: extractDocumentCalendarWithRust,
   kind: LICENSE_DOCUMENT_KIND,
   label: "license",
-  project: structuredFieldsProjector(readLicenseFields, deriveLicenseTitle),
+  project: projectDocumentWithRust,
   searchAliases: ["licenses", "permit", "permits"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

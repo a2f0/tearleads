@@ -1,8 +1,5 @@
-import {
-  type DocumentFieldValidationIssue,
-  type DocumentProjectorDefinition,
-  readStringDocumentField,
-} from "@tearleads/client-sdk";
+import type { DocumentProjectorDefinition } from "@tearleads/client-sdk";
+import { projectDocumentWithRust } from "../utils/rustDocumentProjector";
 
 // Keep this stable wire value local: importing the organization workflow export
 // through the SDK barrel creates a browser module-initialization cycle here.
@@ -13,22 +10,6 @@ export const organizationProfileDocumentProjectorDefinition: DocumentProjectorDe
   {
     kind: ORGANIZATION_PROFILE_DOCUMENT_KIND,
     label: "organization profile",
-    project: ({ structuredFields }) => {
-      const issues: DocumentFieldValidationIssue[] = [];
-      const fields: Record<string, string> & { name?: string } =
-        Object.fromEntries(
-          Object.keys(structuredFields).map((field) => [
-            field,
-            readStringDocumentField(structuredFields, field, issues),
-          ]),
-        );
-      const name = fields.name ?? "";
-
-      return {
-        fieldValidationIssues: issues,
-        structuredFields: fields,
-        title: name.trim() || ORGANIZATION_PROFILE_FALLBACK_TITLE,
-      };
-    },
+    project: projectDocumentWithRust,
     untitledTitle: ORGANIZATION_PROFILE_FALLBACK_TITLE,
   };

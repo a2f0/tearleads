@@ -8,10 +8,10 @@ use tearleads_client::persistence::calendar::{
 };
 use tearleads_client::persistence::projections::NormalizedDocumentSearchProjection;
 
-use crate::crdt::document_shape::{DocumentRow, RawFieldValue};
-use crate::projectors::helpers::is_valid_iana_time_zone;
+use crate::crdt::document_shape::RawFieldValue;
+use crate::projectors::helpers::{IANA_TIME_ZONES_TEXT, is_valid_iana_time_zone};
 use crate::projectors::{
-    ALL_REGISTERED_DOCUMENT_KINDS, DocumentFieldValidationIssue,
+    ALL_REGISTERED_DOCUMENT_KINDS, DocumentFieldValidationIssue, ProjectorRow,
     extract_document_calendar_projection, extract_document_search_projection,
     project_document_state,
 };
@@ -36,7 +36,7 @@ fn parse_raw_fields(obj: &serde_json::Map<String, Value>) -> BTreeMap<String, Ra
         .collect()
 }
 
-fn parse_rows(arr: &[Value]) -> Vec<DocumentRow> {
+fn parse_rows(arr: &[Value]) -> Vec<ProjectorRow> {
     arr.iter()
         .map(|row| {
             let id = row["id"].as_str().unwrap().to_owned();
@@ -46,17 +46,7 @@ fn parse_rows(arr: &[Value]) -> Vec<DocumentRow> {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
                 .collect();
-            DocumentRow {
-                id,
-                fields,
-                created_by: String::new(),
-                created_at: String::new(),
-                updated_by: String::new(),
-                updated_at: String::new(),
-                updated_by_peer: None,
-                created_by_peer: None,
-                field_editors: BTreeMap::new(),
-            }
+            ProjectorRow { id, fields }
         })
         .collect()
 }
@@ -351,6 +341,34 @@ fn iana_time_zone_validator_matches_real_tzdb_and_rejects_nonexistent_zones() {
         assert!(
             !is_valid_iana_time_zone(invalid),
             "expected invalid IANA time zone: {invalid}"
+        );
+    }
+
+    // Exact 1-to-1 bijection between tearleads-client's prefix-packed IANA table and jiff-tzdb.
+    let jiff_zones: BTreeSet<String> = jiff_tzdb::available().map(str::to_owned).collect();
+    let mut table_zones = BTreeSet::new();
+    for line in IANA_TIME_ZONES_TEXT.lines() {
+        let (prefix, leaves) = match line.rsplit_once('/') {
+            Some((p, rest)) => (Some(p), rest),
+            None => (None, line),
+        };
+        for leaf in leaves.split(',') {
+            let full = match prefix {
+                Some(p) => format!("{p}/{leaf}"),
+                None => leaf.to_owned(),
+            };
+            assert!(table_zones.insert(full), "duplicate zone in table");
+        }
+    }
+    assert_eq!(table_zones, jiff_zones);
+    for zone in &jiff_zones {
+        assert!(
+            is_valid_iana_time_zone(zone),
+            "missing jiff-tzdb zone: {zone}"
+        );
+        assert!(
+            is_valid_iana_time_zone(&zone.to_ascii_lowercase()),
+            "case-insensitive lookup failed for {zone}"
         );
     }
 }

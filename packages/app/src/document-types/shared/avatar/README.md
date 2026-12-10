@@ -10,8 +10,8 @@ own avatar code.
 1. Give the kind's definition a `photos` capability
    ([`DocumentPhotoCapability`](../documentPhotos.ts)): the gallery's slot ID
    and the `avatarFallbackIcon` drawn in the circle before a photo is chosen.
-   Pass the capability to
-   [`structuredFieldsProjector`](../../../../../app-domain/src/document-types/shared/documentFieldUtils.ts)
+   Enable avatar-slot passthrough in the Rust projector
+   ([`projectDocumentWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
    so the projection keeps the selection field. Equipment kinds get their
    capability from
    [`createEquipmentDocumentType`](../../../../../app-domain/src/document-types/shared/equipmentDocumentDefinition.ts).

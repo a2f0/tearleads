@@ -1,14 +1,12 @@
-import {
-  type DocumentFieldValidationIssue,
-  readStringDocumentField,
-  type StoredDocumentKind,
-  type ValidatedDocumentFields,
+import type {
+  StoredDocumentKind,
+  ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
-  addDateOnlyFormatIssue,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
+  extractDocumentCalendarWithRust,
+  projectDocumentWithRust,
+  readProjectedFieldsWithRust,
+} from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const PASSPORT_DOCUMENT_KIND = "passport" satisfies StoredDocumentKind;
@@ -20,44 +18,22 @@ export type PassportDocumentFields = {
   passportNumber: string;
 };
 
-function derivePassportTitle(fields: PassportDocumentFields): string {
-  const trimmedPassportNumber = fields.passportNumber.trim();
-  if (trimmedPassportNumber.length > 0) {
-    return `Passport ${trimmedPassportNumber}`;
-  }
-
-  const trimmedFullName = fields.fullName.trim();
-  return trimmedFullName.length > 0
-    ? `Passport ${trimmedFullName}`
-    : "Untitled passport";
-}
-
 export function readPassportFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<PassportDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const fields = {
-    expirationDate: readStringDocumentField(source, "expirationDate", issues),
-    fullName: readStringDocumentField(source, "fullName", issues),
-    issuingCountry: readStringDocumentField(source, "issuingCountry", issues),
-    passportNumber: readStringDocumentField(source, "passportNumber", issues),
-  };
-  addDateOnlyFormatIssue(issues, "expirationDate", fields.expirationDate);
-  return { fields, issues };
+  return readProjectedFieldsWithRust<PassportDocumentFields>(
+    PASSPORT_DOCUMENT_KIND,
+    source,
+  );
 }
 
 export const passportDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Passport",
-    extractCalendarItems: createExpirationCalendarExtractor({
-      fieldKey: "expirationDate",
-    }),
+    extractCalendarItems: extractDocumentCalendarWithRust,
     kind: PASSPORT_DOCUMENT_KIND,
     label: "passport",
-    project: structuredFieldsProjector(
-      readPassportFieldsFromRecord,
-      derivePassportTitle,
-    ),
+    project: projectDocumentWithRust,
     searchAliases: ["passports"],
     untitledTitle: "Untitled passport",
   };

@@ -220,7 +220,7 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     for (k, v) in read_raw_structured_fields(doc) {
         let jv = match v {
             RawFieldValue::Null | RawFieldValue::Other => Value::Null,
-            RawFieldValue::String(s) => Value::String(s),
+            RawFieldValue::String(s) | RawFieldValue::NonString(s) => Value::String(s),
             RawFieldValue::Bool(b) => Value::Bool(b),
             RawFieldValue::Integer(n) => Value::from(n),
             RawFieldValue::Float(f) => Value::from(f),
