@@ -173,7 +173,6 @@ export async function prefetchContainerManifestHistory(
     ids,
     context.executor,
   );
-  for (const id of ids) context.prefetchedHistoryContainerIds.add(id);
   for (const [manifestHash, bundle] of bundles) {
     if (!context.manifestBundleByHash.has(manifestHash))
       context.manifestBundleByHash.set(
@@ -182,6 +181,11 @@ export async function prefetchContainerManifestHistory(
       );
     context.verificationMarkers.seed(bundle);
   }
+  // Marked only once every bundle converted. A set read that stopped at a
+  // manifest it could not convert leaves its containers unmarked, so each
+  // container's own walk prefetches its history again and is the one that
+  // refuses.
+  for (const id of ids) context.prefetchedHistoryContainerIds.add(id);
 }
 
 // Keeps each IN list well inside every supported dialect's bind limit.
