@@ -1,7 +1,7 @@
 import {
   EXTRA_ENGINE_METHODS,
   hasValidExtraMethodPayload,
-} from "./coLocatedRustEngineExtraDispatch";
+} from "./coLocatedRustEngineExtraValidators";
 
 const MAX_WORKER_PAYLOAD_BYTES = 256 * 1024 * 1024;
 const MAX_SAVE_DOC_TEXT_CHARS = 32 * 1024 * 1024;

@@ -96,11 +96,14 @@ fn slice_revisions_isolate_unrelated_mutations_and_reads_never_bump() {
     let after_read = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
     assert_eq!(after_read, after_pause);
 
-    // clearSession resets all slice revisions to 0.
+    // clearSession keeps slice revisions strictly monotonic and bumps all 10 slices.
     let _ = call_ok(&host, &mut state, "clearSession", &json!({}));
     let cleared = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
     for slice in SliceId::ALL {
-        assert_eq!(rev_of(&cleared, slice.key()), 0);
+        assert_eq!(
+            rev_of(&cleared, slice.key()),
+            rev_of(&after_pause, slice.key()) + 1
+        );
     }
 }
 

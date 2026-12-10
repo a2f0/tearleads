@@ -49,12 +49,12 @@ impl WasmEngineState {
         self.blob_encryption = Some(InstalledBlobEncryption { key, namespace });
     }
 
-    /// Zeroizes and drops all installed secrets, live sync session state, and
-    /// slice revision counters.
+    /// Zeroizes and drops all installed secrets and live sync session state
+    /// while preserving strictly monotonic slice revision counters (callers
+    /// bump all slices via `dirty_slices_for_command("clearSession", ...)`).
     pub fn clear(&mut self) {
         self.blob_encryption = None;
         self.sync = None;
-        self.slice_revisions = [SliceRevision::default(); SliceId::ALL.len()];
     }
 
     /// Returns the monotonic revision counter for `slice`.

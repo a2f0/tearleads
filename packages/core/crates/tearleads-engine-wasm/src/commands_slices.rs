@@ -131,7 +131,7 @@ pub(crate) fn dirty_slices_for_command(
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
     match method {
-        "migrateSchema" | "restoreBackup" => SliceId::ALL.to_vec(),
+        "migrateSchema" | "restoreBackup" | "clearSession" => SliceId::ALL.to_vec(),
         "upsertContainer" | "recordContainerTombstone" => vec![
             SliceId::Explorer,
             SliceId::Favorites,
@@ -140,9 +140,11 @@ pub(crate) fn dirty_slices_for_command(
         ],
         "deleteContainers" => vec![
             SliceId::Explorer,
+            SliceId::DocumentSession,
             SliceId::Favorites,
             SliceId::Contacts,
             SliceId::OrgManager,
+            SliceId::SyncQueues,
             SliceId::SystemMonitor,
         ],
         "saveDocument" => dirty_slices_for_save_document(params, result),

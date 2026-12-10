@@ -26,8 +26,30 @@ async function waitUntil(
 class StubWebSocket implements CoLocatedSyncWebSocketLike {
   readyState = 1;
   closed = false;
-  addEventListener(): void {}
+  private readonly closeListeners = new Set<
+    (event: { readonly code?: number }) => void
+  >();
+  addEventListener(type: "open", listener: () => void): void;
+  addEventListener(
+    type: "message",
+    listener: (event: { readonly data: unknown }) => void,
+  ): void;
+  addEventListener(
+    type: "close",
+    listener: (event: { readonly code?: number }) => void,
+  ): void;
+  addEventListener(type: "error", listener: () => void): void;
+  addEventListener(type: string, listener: unknown): void {
+    if (type === "close" && typeof listener === "function") {
+      this.closeListeners.add(
+        listener as (event: { readonly code?: number }) => void,
+      );
+    }
+  }
   send(): void {}
+  emitClose(code = 1006): void {
+    for (const fn of this.closeListeners) fn({ code });
+  }
   close(): void {
     this.closed = true;
     this.readyState = 3;
@@ -221,5 +243,85 @@ describe("EngineClient cache eviction, error recovery, and direct sync runner", 
     }
 
     expect(abortedOnClose).toBe(true);
+  });
+
+  test("ignores sync callbacks fired after close() and routes throwing callbacks to onSyncError without unhandled rejections", async () => {
+    const engine = openNativeMemoryEngine();
+    const sockets: StubWebSocket[] = [];
+    const syncErrors: string[] = [];
+    let shouldThrowOnWsClose = false;
+    const throwingHost = {
+      ...engine,
+      syncOnWsClose(code?: number) {
+        if (shouldThrowOnWsClose) {
+          throw new Error("simulated native ws close failure");
+        }
+        return engine.syncOnWsClose(code);
+      },
+    };
+    const client = createEngineClient(
+      createDirectEngineTransport(throwingHost, {
+        closeHostOnClose: true,
+        syncNetwork: {
+          createWebSocket: () => {
+            const sock = new StubWebSocket();
+            sockets.push(sock);
+            return sock;
+          },
+          fetchImpl: (url) => {
+            if (url.endsWith("/auth/ws-ticket")) {
+              return Promise.resolve(
+                new Response(JSON.stringify({ ticket: "err-ticket" }), {
+                  headers: { "content-type": "application/json" },
+                  status: 200,
+                }),
+              );
+            }
+            return Promise.resolve(new Response("{}", { status: 200 }));
+          },
+        },
+      }),
+    );
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      await client.dispatch({ method: "migrateSchema" });
+      client.onSyncError((msg) => syncErrors.push(msg));
+      await client.dispatch({
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-err",
+          userId: "user-err",
+        },
+        initialCrawl: false,
+        method: "syncStart",
+        session: {
+          issuedAtMs: Date.now(),
+          token: "tok-err",
+          userId: "user-err",
+        },
+      });
+      await waitUntil(() => sockets.length === 1);
+
+      // Throwing callback is routed to onSyncError instead of an unhandled rejection.
+      shouldThrowOnWsClose = true;
+      sockets[0]?.emitClose(1006);
+      await waitUntil(() => syncErrors.length === 1);
+      expect(syncErrors[0]).toContain("simulated native ws close failure");
+
+      // Closing and then firing a late socket close event must not reject.
+      await client.close();
+      sockets[0]?.emitClose(1006);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await client.close();
+    }
   });
 });

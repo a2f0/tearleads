@@ -292,6 +292,14 @@ describe("@tearleads/core live ViewModel slices", () => {
           engine.recordContainerTombstone("ctr-tomb", "deleted");
         },
       );
+      // Keep a linked document in ctr-parity before force-deleting so deleteContainers
+      // proves both DocumentSession (containerIds) and SyncQueues stay in parity.
+      engine.saveDocument({
+        containerId: "ctr-parity",
+        documentKind: "note",
+        localId: "doc-parity-linked",
+        text: "linked to deleted container",
+      });
       assertParity(
         "deleteContainers",
         dirtyEngineSlicesForMethod("deleteContainers"),
@@ -299,6 +307,11 @@ describe("@tearleads/core live ViewModel slices", () => {
           engine.deleteContainers(["ctr-parity"], { force: true });
         },
       );
+      expect(
+        engine.getSliceSnapshot("document-session", {
+          localId: "doc-parity-linked",
+        }).state.containerIds,
+      ).toEqual([]);
       const exported = engine.exportBackup({
         allowUnencrypted: true,
         includeBlobs: false,

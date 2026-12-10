@@ -189,7 +189,13 @@ export class CoLocatedRustSyncEffectRunner {
     this.closeActiveSocket(1000, "worker_stopped");
   }
 
-  private executeEffect(effect: EngineWasmHostEffect, gen: number): void {
+  private executeEffect(
+    effect: Exclude<
+      EngineWasmHostEffect,
+      { readonly type: "invalidateSlices" }
+    >,
+    gen: number,
+  ): void {
     switch (effect.type) {
       case "sendHttp":
         this.startHttpRequest(effect, gen);
@@ -211,15 +217,6 @@ export class CoLocatedRustSyncEffectRunner {
         return;
       case "cancelTimer":
         this.cancelTimer(effect.timerId);
-        return;
-      case "invalidateSlices":
-        if (this.onInvalidateSlices) {
-          try {
-            this.onInvalidateSlices(effect.sliceKeys);
-          } catch (error: unknown) {
-            this.reportError(error);
-          }
-        }
         return;
     }
   }

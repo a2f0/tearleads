@@ -33,7 +33,6 @@ const ENGINE_WASM_PATH = resolve(
 
 class TestBroadcastHub {
   private readonly channels = new Map<string, Set<TestChannelEndpoint>>();
-
   create(name: string): TestChannelEndpoint {
     const endpoint = new TestChannelEndpoint(name, this);
     const group = this.channels.get(name) ?? new Set();
@@ -41,7 +40,6 @@ class TestBroadcastHub {
     this.channels.set(name, group);
     return endpoint;
   }
-
   broadcast(
     name: string,
     sender: TestChannelEndpoint,
@@ -51,7 +49,6 @@ class TestBroadcastHub {
       if (target !== sender) target.deliver(message);
     }
   }
-
   remove(name: string, endpoint: TestChannelEndpoint): void {
     this.channels.get(name)?.delete(endpoint);
   }
@@ -59,33 +56,26 @@ class TestBroadcastHub {
 
 class TestChannelEndpoint implements CoLocatedRustBroadcastChannel {
   private closed = false;
-  private readonly listeners = new Set<
-    (event: MessageEvent<unknown>) => void
-  >();
-
+  private readonly listeners = new Set<(e: MessageEvent<unknown>) => void>();
   constructor(
     private readonly name: string,
     private readonly hub: TestBroadcastHub,
   ) {}
-
   addEventListener(
-    _type: "message",
-    listener: (e: MessageEvent<unknown>) => void,
+    _t: "message",
+    fn: (e: MessageEvent<unknown>) => void,
   ): void {
-    this.listeners.add(listener);
+    this.listeners.add(fn);
   }
-
   removeEventListener(
-    _type: "message",
-    listener: (e: MessageEvent<unknown>) => void,
+    _t: "message",
+    fn: (e: MessageEvent<unknown>) => void,
   ): void {
-    this.listeners.delete(listener);
+    this.listeners.delete(fn);
   }
-
   postMessage(message: CoLocatedRustCrossTabMessage): void {
     if (!this.closed) this.hub.broadcast(this.name, this, message);
   }
-
   deliver(message: CoLocatedRustCrossTabMessage): void {
     if (this.closed) return;
     queueMicrotask(() => {
@@ -94,7 +84,6 @@ class TestChannelEndpoint implements CoLocatedRustBroadcastChannel {
       for (const listener of this.listeners) listener(event);
     });
   }
-
   close(): void {
     this.closed = true;
     this.listeners.clear();
@@ -437,6 +426,73 @@ describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
     } finally {
       await clientB.close();
       await clientA.close();
+    }
+  });
+
+  test("default closeCoordinatorOnClose: false keeps shared coordinator open and unsubscribes only the closed client", async () => {
+    const wasmModule = new WebAssembly.Module(await readFile(ENGINE_WASM_PATH));
+    const locks = new TestLockManager();
+    const hub = new TestBroadcastHub();
+    const coord = createCoLocatedRustEngineCoordinator({
+      createBroadcastChannel: (name) => hub.create(name),
+      createWorker: () => new InProcessWorker(wasmModule),
+      locks,
+      openOptions: {
+        cipher: "chacha20",
+        dbName: "engine-client-shared-coord-test",
+        key: "test-key-32-chars-minimum-length",
+        persistence: "memory",
+        scopeKey: "scope-shared",
+      },
+      tabId: "tab-shared",
+    });
+
+    const transientClient = createEngineClient(
+      createWorkerEngineTransport(coord),
+    );
+    const durableClient = createEngineClient(
+      createWorkerEngineTransport(coord),
+    );
+    try {
+      coord.start();
+      await waitUntil(() => coord.getState().status === "leader");
+
+      let transientNotifies = 0;
+      let durableNotifies = 0;
+      transientClient.subscribe("explorer", () => {
+        transientNotifies += 1;
+      });
+      durableClient.subscribe("explorer", () => {
+        durableNotifies += 1;
+      });
+      await waitUntil(
+        () =>
+          transientClient.getSnapshot("explorer").status === "ready" &&
+          durableClient.getSnapshot("explorer").status === "ready",
+      );
+
+      // Closing transientClient must NOT close coord, and must stop notifying transientClient.
+      await transientClient.close();
+      expect(coord.getState().status).toBe("leader");
+      const transientBefore = transientNotifies;
+
+      await durableClient.dispatch({
+        method: "upsertContainer",
+        params: {
+          displayName: "After Transient Close",
+          id: "ctr-after-close",
+          organizationId: "org-shared",
+        },
+      });
+      await waitUntil(() => {
+        const snap = durableClient.getSnapshot("explorer");
+        return snap.status === "ready" && snap.state.containers.length === 1;
+      });
+      expect(durableNotifies).toBeGreaterThanOrEqual(2);
+      expect(transientNotifies).toBe(transientBefore);
+    } finally {
+      await durableClient.close();
+      await coord.close();
     }
   });
 });

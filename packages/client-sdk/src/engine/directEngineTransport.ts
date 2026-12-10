@@ -66,13 +66,14 @@ function createDirectSyncRunner(
   syncNetwork: CoLocatedSyncNetworkOptions,
   pushHub: CoLocatedRustPushEventHub,
   batcher: DirectInvalidationBatcher,
-  runSerialized: <T>(fn: () => T) => Promise<T>,
+  runSerializedSync: (fn: () => void) => Promise<void>,
 ): CoLocatedRustSyncEffectRunner {
   return new CoLocatedRustSyncEffectRunner(
     {
-      runSerializedSyncCallback: async (fn) => {
-        await runSerialized(() => fn(host));
-      },
+      runSerializedSyncCallback: (fn) =>
+        runSerializedSync(() => {
+          fn(host);
+        }),
     },
     {
       ...syncNetwork,
@@ -171,13 +172,38 @@ export function createDirectEngineTransport(
     return run;
   };
 
+  const runSerializedSync = (fn: () => void): Promise<void> => {
+    const next = queue
+      .then(() => {
+        if (closed) {
+          return;
+        }
+        try {
+          fn();
+        } catch (error: unknown) {
+          const err = error instanceof Error ? error : new Error(String(error));
+          try {
+            options.syncNetwork?.onSyncError?.(err);
+          } catch {
+            // Host sync error callbacks must never poison the serialized queue.
+          }
+          pushHub.emitSyncError(err.message);
+        }
+      })
+      .catch(() => {
+        // Never leak unhandled rejections from fire-and-forget sync callbacks.
+      });
+    queue = next;
+    return next;
+  };
+
   const syncRunner = options.syncNetwork
     ? createDirectSyncRunner(
         host,
         options.syncNetwork,
         pushHub,
         batcher,
-        runSerialized,
+        runSerializedSync,
       )
     : undefined;
 

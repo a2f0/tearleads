@@ -310,6 +310,7 @@ export function dirtyEngineSlicesForMethod(
   switch (method) {
     case "migrateSchema":
     case "restoreBackup":
+    case "clearSession":
       return ALL_SLICE_AND_LEGACY_KEYS;
     case "upsertContainer":
     case "recordContainerTombstone":
@@ -323,9 +324,11 @@ export function dirtyEngineSlicesForMethod(
     case "deleteContainers":
       return [
         "explorer",
+        "document-session",
         "favorites",
         "contacts",
         "org-manager",
+        "sync-queues",
         "system-monitor",
         "containers",
       ];
