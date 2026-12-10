@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "epoch": 5,
+  "title": "Greenfield Protocol, Database & Realtime Optimization Pass",
+  "startedAt": "2026-12-10T14:27:44.597Z",
+  "description": "Structured longitudinal performance snapshots capturing schema, wire, API DB, client SQLite, query plan, multi-party scenario, and scaling probe metrics across greenfield optimization PRs.",
+  "entries": [
+    {
+      "id": "000-baseline",
+      "seq": 0,
+      "label": "Clean main baseline",
+      "kind": "baseline",
+      "recordedAt": "2026-12-10T14:27:44.597Z",
+      "revision": "131ae7e9e2c498d795121db491559d26bf844db8",
+      "dirty": true,
+      "issues": [],
+      "snapshotFile": "snapshots/000-baseline.json",
+      "notes": "All nine suites measured at 131ae7e9e with the machine idle. The reload probe ran with the repair that merged as #3836 applied to the working tree (probe code only): on main it failed at its first peer edit. The probes' scratch databases were recreated first, since Epoch 4's rows could not take a required-column migration.",
+      "agent": "Claude Fable 5.2",
+      "effort": "low"
+    }
+  ]
+}

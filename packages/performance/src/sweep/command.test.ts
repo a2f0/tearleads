@@ -384,6 +384,7 @@ test("refuses a --postgres value it could not append a database to", async () =>
     ["postgres://me@localhost:5432/mine", /names the server only/],
     ["postgres://me@localhost:5432?sslmode=require", /no query string/],
     ["http://localhost:5432", /postgres:\/\/ URL/],
+    ["postgres://me@db.example.com:5432", /loopback host/],
     ["localhost", /not a URL/],
   ] as const) {
     await expect(

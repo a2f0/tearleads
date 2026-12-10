@@ -8,6 +8,11 @@ import {
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/** Whether a URL's hostname is this machine. */
+export function isLoopbackHost(hostname: string): boolean {
+  return LOOPBACK_HOSTS.has(hostname);
+}
+
 /**
  * The measured database must be a local, disposable one: the probe registers
  * accounts and writes thousands of folders into it.
@@ -17,7 +22,7 @@ export function parseLocalDatabaseUrl(value: string | undefined): URL {
   const url = new URL(value);
   if (url.protocol !== "postgres:" && url.protocol !== "postgresql:")
     throw new Error("DATABASE_URL must be a postgres:// URL.");
-  if (!LOOPBACK_HOSTS.has(url.hostname))
+  if (!isLoopbackHost(url.hostname))
     throw new Error("DATABASE_URL must name a loopback host.");
   if (url.pathname.length <= 1)
     throw new Error("DATABASE_URL must name a database.");
