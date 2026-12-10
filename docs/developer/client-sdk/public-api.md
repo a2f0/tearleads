@@ -869,6 +869,10 @@ Native hosts with a raw 32-byte key may pass `EncryptedBlobStoreOptions.aead`
 to delegate per-chunk AES-256-GCM sealing and opening outside WebCrypto while
 preserving the exact encrypted blob envelope format; call `blobStore.close?.()`
 when shutting down to zeroize the copied raw key bytes.
+`createLazyEncryptedBlobStore` accepts an optional third `createBackingStore`
+factory so native shells (such as Electrobun and Capacitor) can plug in a
+persistent disk backing store while keeping lazy local-keyring key derivation
+and AES-256-GCM chunk encryption.
 
 ## Package Contract
 

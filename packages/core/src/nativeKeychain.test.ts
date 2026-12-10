@@ -70,6 +70,11 @@ describe("@tearleads/core/native OS keychain", () => {
                     if (p === null || len === 0n) return "";
                     return dec.decode(new Uint8Array(toArrayBuffer(p, 0, Number(len))));
                   }
+                  export const NATIVE_LIBRARY_PATH_ENV = "TEARLEADS_NATIVE_LIBRARY_PATH";
+                  export function nativeLibraryFileName() { return "libtearleads_native.dylib"; }
+                  export function resolveNativeLibraryPath() { return "/mock/libtearleads_native.dylib"; }
+                  export function setNativeLibraryPath() {}
+                  export function isNativeLibraryAvailable() { return true; }
                   export function nativeSlicePtr(bytes) {
                     return bytes.byteLength === 0 ? null : Bun.FFI.ptr(bytes);
                   }

@@ -5,19 +5,29 @@ import { serve } from "bun";
 import Electrobun, { BrowserWindow, Utils } from "electrobun/bun";
 import pdfjsPackage from "pdfjs-dist/package.json" with { type: "json" };
 import { configureMainProcessDiagnostics } from "../diagnostics/mainProcess";
+import { verifyLocalAppHostHeader } from "../nativeBridgeAuth";
 import { createRendererBuildConfig } from "../rendererEnvironment";
 import { planSaveFileRequest } from "../saveFileHandler";
 import { planTelemetryConsentRequest } from "../telemetryConsentHandler";
 import { installApplicationMenu } from "./applicationMenu";
 import { attachExternalLinkHandler } from "./externalLinks";
+import { createElectrobunNativeHost } from "./nativeHost";
 import { resolvePdfAssetPath } from "./pdfAssetPaths";
 
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
+const prebuiltWasmEnvName = "TEARLEADS_CORE_USE_PREBUILT_WASM";
 const pdfAssetPrefix = `/pdfjs/${pdfjsPackage.version}/`;
 const isDev = process.env.NODE_ENV !== "production";
 // Keep the origin stable across launches: OPFS and localStorage are scoped
 // to its port. Stay off app-web's :3000 origin and its service workers.
+const appServerHost = "127.0.0.1";
 const appServerPort = 3002;
+const allowedBridgeHost = `${appServerHost}:${appServerPort}`;
+const allowedBridgeOrigin = `http://${allowedBridgeHost}`;
+const requireNativeStorage =
+  typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED === "boolean"
+    ? TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED
+    : !process.env[prebuiltWasmEnvName];
 // The user's anonymous-telemetry choice as the renderer last reported it (see
 // ../telemetryConsentBridge); nothing is reported until it says yes.
 let telemetryEnabled = false;
@@ -25,6 +35,19 @@ let telemetryEnabled = false;
 // app server binds.
 const mainDiagnostics = configureMainProcessDiagnostics(import.meta.url, {
   enabled: () => telemetryEnabled,
+});
+const nativeHost = createElectrobunNativeHost({
+  allowedHost: allowedBridgeHost,
+  allowedOrigin: allowedBridgeOrigin,
+  packageDir: process.env[packageDirEnvName],
+  requireNativeStorage,
+  userDataDir: Utils.paths.userData,
+});
+process.once("beforeExit", () => {
+  void nativeHost.close();
+});
+process.once("exit", () => {
+  nativeHost.closeSync();
 });
 
 function handleTelemetryConsentRequest(req: Request): Response | null {
@@ -39,7 +62,11 @@ function handleTelemetryConsentRequest(req: Request): Response | null {
 
 // The renderer's same-origin calls into the main process.
 async function handleBridgeRequest(req: Request): Promise<Response | null> {
-  return handleTelemetryConsentRequest(req) ?? handleSaveFileRequest(req);
+  return (
+    (await nativeHost.handleRequest(req)) ??
+    handleTelemetryConsentRequest(req) ??
+    handleSaveFileRequest(req)
+  );
 }
 
 // The renderer's WKWebView has no browser download destination, so the app posts
@@ -176,6 +203,10 @@ function createPackagedServerConfig() {
 
   return {
     async fetch(req: Request) {
+      if (!verifyLocalAppHostHeader(req, allowedBridgeHost)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+
       const bridgeResponse = await handleBridgeRequest(req);
       if (bridgeResponse) {
         return bridgeResponse;
@@ -255,6 +286,10 @@ async function createDevServerConfig() {
 
   return {
     async fetch(req: Request) {
+      if (!verifyLocalAppHostHeader(req, allowedBridgeHost)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+
       const bridgeResponse = await handleBridgeRequest(req);
       if (bridgeResponse) {
         return bridgeResponse;
@@ -295,7 +330,7 @@ async function createDevServerConfig() {
 }
 
 const appServer = serve({
-  hostname: "127.0.0.1",
+  hostname: appServerHost,
   port: appServerPort,
   ...(isDev ? await createDevServerConfig() : createPackagedServerConfig()),
   ...(isDev
@@ -313,14 +348,15 @@ console.log(`Electrobun app server running at ${appServer.url}`);
 installApplicationMenu(TEARLEADS_ELECTROBUN_APP_NAME);
 
 const mainWindow = new BrowserWindow({
-  title: TEARLEADS_ELECTROBUN_APP_NAME,
-  url: appServer.url.href,
   frame: {
+    height: 800,
+    width: 1200,
     x: 0,
     y: 0,
-    width: 1200,
-    height: 800,
   },
+  preload: nativeHost.preloadScript,
+  title: TEARLEADS_ELECTROBUN_APP_NAME,
+  url: appServer.url.href,
 });
 
 // Electrobun 2 emits `new-window-open-<webviewId>` on the default-exported

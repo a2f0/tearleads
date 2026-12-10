@@ -138,7 +138,9 @@ the API, with its reason:
 - Sentry envelopes and the packaged `sentry-assets.json`
   ([`packages/diagnostics`](../../../packages/diagnostics/));
 - the Capacitor scanner reading a captured photo from a local file URL;
-- the Electrobun download and telemetry-consent bridges to its local Bun host,
+- the Electrobun download, telemetry-consent, and authenticated native
+  SQLite/blob bridges to its local Bun host
+  ([`nativeBridgeClient.ts`](../../../packages/app-electrobun/src/renderer/nativeBridgeClient.ts)),
   and that host's own request handlers;
 - app-web's Worker script, which answers requests that match no static asset;
 - the co-located Rust engine Dedicated Worker sync effect runner

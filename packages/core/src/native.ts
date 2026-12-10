@@ -26,6 +26,13 @@ export {
   nativeKeychainSet,
 } from "./nativeKeychain";
 export {
+  isNativeLibraryAvailable,
+  NATIVE_LIBRARY_PATH_ENV,
+  nativeLibraryFileName,
+  resolveNativeLibraryPath,
+  setNativeLibraryPath,
+} from "./nativeLibrary";
+export {
   type NativePersistentDatabaseOptions,
   type NativeSqlArrayRow,
   type NativeSqlBind,

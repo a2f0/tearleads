@@ -58,11 +58,14 @@ export async function verifyMacosDmg(
       existsSync(join(app, "Contents/Resources/metadata.json")),
       false,
     );
+    // macOS DMGs always bundle and require the native Rust library; worker-only
+    // fallback DMGs are unsupported.
     for (const file of [
       "Info.plist",
       "MacOS/launcher",
       "Resources/version.json",
       "Resources/app/bun/index.js",
+      "Resources/app/pkg/native/libtearleads_native.dylib",
       "Resources/app/views/mainview/index.html",
       "Resources/app/views/mainview/worker.js",
       "Resources/app/views/mainview/sqlite3.wasm",
@@ -85,9 +88,22 @@ export async function verifyMacosDmg(
     // extractor honors ELECTROBUN_INSTALLER_UI_AUTOCLOSE for failure probes.
     const marker = join(root, "dmg-launched");
     const preload = join(root, "launchProbe.ts");
+    const dmgNativeLib = join(
+      app,
+      "Contents/Resources/app/pkg/native/libtearleads_native.dylib",
+    );
     await Bun.write(
       preload,
-      `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "launched"); process.exit(0);\n`,
+      `import { dlopen, FFIType } from "bun:ffi";
+import { writeFileSync } from "node:fs";
+const lib = dlopen(${JSON.stringify(dmgNativeLib)}, {
+  tearleads_native_abi_version: { args: [], returns: FFIType.u32 },
+});
+const abi = lib.symbols.tearleads_native_abi_version();
+lib.close();
+writeFileSync(${JSON.stringify(marker)}, "launched:abi=" + String(abi));
+process.exit(0);
+`,
     );
     execFileSync(join(app, "Contents/MacOS/launcher"), [], {
       env: {
@@ -99,8 +115,10 @@ export async function verifyMacosDmg(
       timeout: 15_000,
       stdio: "pipe",
     });
-    assert.equal(readFileSync(marker, "utf8"), "launched");
-    console.log("The expanded DMG app launches from a read-only volume.");
+    assert.match(readFileSync(marker, "utf8"), /^launched:abi=[1-9]\d*$/u);
+    console.log(
+      "The expanded DMG app launches and loads libtearleads_native.dylib from a read-only volume.",
+    );
   } finally {
     execFileSync("/usr/bin/hdiutil", ["detach", "-force", mount], {
       stdio: ["ignore", "ignore", "inherit"],

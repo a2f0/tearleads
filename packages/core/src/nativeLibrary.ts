@@ -10,9 +10,13 @@ const UTF8_DECODER = new TextDecoder();
 
 export type NativeLibrary = ReturnType<typeof dlopen<typeof NATIVE_SYMBOLS>>;
 
-let cachedLibrary: NativeLibrary | undefined;
+export const NATIVE_LIBRARY_PATH_ENV = "TEARLEADS_NATIVE_LIBRARY_PATH";
 
-function nativeLibraryFileName(): string {
+let cachedLibrary: NativeLibrary | undefined;
+let cachedLibraryPath: string | undefined;
+let overrideLibraryPath: string | null = null;
+
+export function nativeLibraryFileName(): string {
   switch (process.platform) {
     case "darwin":
       return "libtearleads_native.dylib";
@@ -23,10 +27,36 @@ function nativeLibraryFileName(): string {
   }
 }
 
-function resolveNativeLibraryPath(): string {
+export function resolveNativeLibraryPath(): string {
+  if (overrideLibraryPath) {
+    return overrideLibraryPath;
+  }
+  const envOverride = process.env[NATIVE_LIBRARY_PATH_ENV]?.trim();
+  if (envOverride) {
+    return envOverride;
+  }
   return fileURLToPath(
     new URL(`../pkg/native/${nativeLibraryFileName()}`, import.meta.url),
   );
+}
+
+export function setNativeLibraryPath(path: string | null): void {
+  const normalized = path?.trim() || null;
+  if (
+    cachedLibrary &&
+    cachedLibraryPath !== undefined &&
+    normalized !== cachedLibraryPath
+  ) {
+    throw new Error(
+      `Cannot change native Tearleads library path after loading ${cachedLibraryPath}.`,
+    );
+  }
+  overrideLibraryPath = normalized;
+}
+
+export function isNativeLibraryAvailable(): boolean {
+  if (cachedLibrary) return true;
+  return existsSync(resolveNativeLibraryPath());
 }
 
 export function loadNativeLibrary(): NativeLibrary {
@@ -46,6 +76,7 @@ export function loadNativeLibrary(): NativeLibrary {
     );
   }
   cachedLibrary = library;
+  cachedLibraryPath = libraryPath;
   return library;
 }
 

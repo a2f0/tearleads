@@ -122,6 +122,14 @@ async function verifySourceMapStaging(archive: string, unpacked: string) {
   );
   assert.equal(main.includes("TEARLEADS_ELECTROBUN_MAIN_SENTRY"), false);
   assert.equal(main.includes("TEARLEADS_ELECTROBUN_APP_NAME"), false);
+  assert.equal(
+    main.includes("typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED"),
+    false,
+  );
+  assert.ok(
+    main.includes("preload:"),
+    "Main process must pass the native bridge preload script to BrowserWindow",
+  );
   assert.match(
     main,
     stagingNameProbe ? /title:\s*"TL Staging"/ : /title:\s*"Tearleads"/,

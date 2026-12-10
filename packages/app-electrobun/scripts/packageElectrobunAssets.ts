@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { copyFile, cp, mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { nativeLibraryFileName } from "@tearleads/core/native";
 import { loroWasmPlugin } from "@tearleads/loro/bun-plugin";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
@@ -82,6 +84,28 @@ async function packageMainView(mainViewDir: string, sourceMapDir?: string) {
   console.log(`Packaged Electrobun renderer assets: ${mainViewDir}`);
 }
 
+const prebuiltWasmEnvName = "TEARLEADS_CORE_USE_PREBUILT_WASM";
+
+async function stageNativeLibrary(appDir: string): Promise<void> {
+  const libName = nativeLibraryFileName();
+  const sourcePath = join(repoRoot, "packages/core/pkg/native", libName);
+  if (!existsSync(sourcePath)) {
+    if (process.env[prebuiltWasmEnvName]) {
+      console.log(
+        `Skipping native Rust library staging under TEARLEADS_CORE_USE_PREBUILT_WASM (${libName} absent).`,
+      );
+      return;
+    }
+    throw new Error(
+      `Missing native Rust library at ${sourcePath}. Run \`bun run --filter=@tearleads/core build:native\` or set TEARLEADS_CORE_USE_PREBUILT_WASM=1 for a worker-fallback build.`,
+    );
+  }
+  const targetDir = join(appDir, "pkg/native");
+  await mkdir(targetDir, { recursive: true });
+  await copyFile(sourcePath, join(targetDir, libName));
+  console.log(`Packaged native Rust library: ${join(targetDir, libName)}`);
+}
+
 async function packageElectrobunAssets(buildDir: string): Promise<void> {
   const {
     [sourceMapDirEnvName]: sourceMapDir,
@@ -91,13 +115,14 @@ async function packageElectrobunAssets(buildDir: string): Promise<void> {
   let distDir: string | undefined;
   try {
     const mainViewDir = findPackagedMainViewDir(buildDir);
+    const appDir = resolve(mainViewDir, "../..");
     if (sourceMapDir) {
       const { target, dist } = hutchSourceMapIdentity(process.env);
       await prepareSourceMapStaging({ stagingDir: sourceMapDir, buildDir });
       staged = sourceMapDir;
       distDir = join(sourceMapDir, dist);
       await stageMainProcessSourceMap({
-        appDir: resolve(mainViewDir, "../.."),
+        appDir,
         stagingDir: distDir,
         commit,
         target,
@@ -105,6 +130,7 @@ async function packageElectrobunAssets(buildDir: string): Promise<void> {
         packageRoot,
       });
     }
+    await stageNativeLibrary(appDir);
     await packageMainView(mainViewDir, distDir);
   } catch (error) {
     // A failed hook leaves no staged source behind; only a directory this run

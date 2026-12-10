@@ -49,8 +49,27 @@ and release builds in [`electrobun.config.ts`](electrobun.config.ts).
 
 The packaging step emits the renderer HTML and assets together with Bun and
 embeds Loro's WASM, alongside the SQLite worker and WASM. Both packaged and
-development apps use `http://127.0.0.1:3002` so OPFS and localStorage retain the
-same origin after a restart.
+development apps use `http://127.0.0.1:3002` so localStorage and IndexedDB
+retain the same origin after a restart.
+
+### Native Rust storage (greenfield cutover)
+
+Desktop builds with a compiled `@tearleads/core` native shared library
+(`packages/core/pkg/native/libtearleads_native.{dylib,so}` or
+`tearleads_native.dll`) run SQLite and encrypted disk blobs directly in the Bun
+main process over `@tearleads/core/native` (`SQLite3MultipleCiphers` ChaCha20
+under `Utils.paths.userData/native-sqlite` and atomic ciphertext files under
+`Utils.paths.userData/native-blobs`), authenticated by a per-launch token
+delivered exclusively through Electrobun's native `BrowserWindow` preload.
+
+This is an intentional greenfield cutover with no legacy OPFS migration. Local
+`dev` and macOS/Linux release builds require `packages/core/pkg/native/<lib>`
+(`bun run --filter=@tearleads/core build:native`, run automatically by
+`runElectronbun.sh` and `prepareWorkspace.sh`) and fail closed at package time
+and startup if the library or preload bridge config is missing. Build lanes
+without a Rust toolchain (such as Windows CI and the Linux Docker release
+container) set `TEARLEADS_CORE_USE_PREBUILT_WASM=1` to opt into the `/worker.js`
+fallback explicitly.
 
 ## macOS releases
 

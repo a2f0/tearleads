@@ -321,6 +321,11 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
                   const enc = new TextEncoder();
                   let mode = "empty";
                   export function __setDispatchMode(next) { mode = next; }
+                  export const NATIVE_LIBRARY_PATH_ENV = "TEARLEADS_NATIVE_LIBRARY_PATH";
+                  export function nativeLibraryFileName() { return "libtearleads_native.dylib"; }
+                  export function resolveNativeLibraryPath() { return "/mock/libtearleads_native.dylib"; }
+                  export function setNativeLibraryPath() {}
+                  export function isNativeLibraryAvailable() { return true; }
                   export function nativeSlicePtr() { return null; }
                   export function decodeNativeUtf8(b) { return new TextDecoder().decode(b); }
                   export function takeNativeOutputBytes() {

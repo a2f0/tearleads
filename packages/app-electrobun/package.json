@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@tearleads/client-sdk": "workspace:*",
+    "@tearleads/core": "workspace:*",
     "@tearleads/diagnostics": "workspace:*",
     "app": "workspace:*",
     "electrobun": "2.0.4",
