@@ -175,6 +175,11 @@
   scrollbar-gutter: var(--scrollbar-gutter);
 }
 
+.file-document-pdf-pages:focus-visible {
+  outline: 2px solid var(--app-editor-focus-ring);
+  outline-offset: -2px;
+}
+
 .file-document-pdf-pages .pdfViewer {
   padding-block: var(--space-md);
 }

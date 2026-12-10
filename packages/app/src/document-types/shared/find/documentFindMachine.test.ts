@@ -14,6 +14,7 @@ test("opens from closed, remembers query across close, and replaces with initial
     focusRevision: 1,
     matchCase: false,
     matchCount: 3,
+    pending: false,
     query: "",
     scrollRevision: 1,
     status: "open",
