@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   containerTables,
   documentPlacementIntentTables,
@@ -8,11 +8,7 @@ import {
 } from "../../sqlite/schema";
 import { documentIntentLinkTargets } from "../../sqlite/schema/documentPlacementIntentSchema";
 import { documentProjectionTables } from "../../sqlite/schema/documentProjectionSchema";
-import { sqliteRowsPerStatement } from "../../sqlite/sqliteBindBudget";
-import {
-  type ClientSQLiteTransactionScope,
-  getClientSQLitePersistenceRuntime,
-} from "../../sqlite/sqlitePersistenceRuntime";
+import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenceRuntime";
 import {
   type ExecSql,
   ensureSqlTables,
@@ -27,46 +23,21 @@ import {
   type PlacementIntentInput,
 } from "./documentPlacementIntentEnqueue";
 
-type DocumentIntentLinkTarget = {
-  containerId: string;
-  operation: "link" | "unlink";
-};
-
 export const DOCUMENT_MOVE_INTENT_TYPE = "document.move";
-const INTENT_IDS_PER_STATEMENT = sqliteRowsPerStatement(1);
+/**
+ * One intent's link targets for `operation`, as a JSON array of container
+ * ids. A subquery of the intent read, so intents and targets are one
+ * statement and one snapshot.
+ */
+const linkTargetIdsJson = (operation: "link" | "unlink") =>
+  sql<string>`(SELECT json_group_array(target.container_id)
+    FROM document_intent_link_targets target
+    WHERE target.intent_id = local_intents.id
+      AND target.operation = ${sql.raw(`'${operation}'`)})`;
 
-/** Every listed intent's link targets, one keyed read per bind budget. */
-async function loadLinkTargetsByIntent(
-  tx: ClientSQLiteTransactionScope,
-  intentIds: readonly string[],
-): Promise<ReadonlyMap<string, readonly DocumentIntentLinkTarget[]>> {
-  const targetsByIntent = new Map<string, DocumentIntentLinkTarget[]>();
-  const uniqueIds = [...new Set(intentIds)];
-  for (
-    let index = 0;
-    index < uniqueIds.length;
-    index += INTENT_IDS_PER_STATEMENT
-  ) {
-    const rows = await tx
-      .select({
-        containerId: documentIntentLinkTargets.containerId,
-        intentId: documentIntentLinkTargets.intentId,
-        operation: documentIntentLinkTargets.operation,
-      })
-      .from(documentIntentLinkTargets)
-      .where(
-        inArray(
-          documentIntentLinkTargets.intentId,
-          uniqueIds.slice(index, index + INTENT_IDS_PER_STATEMENT),
-        ),
-      );
-    for (const { intentId, ...target } of rows) {
-      const targets = targetsByIntent.get(intentId) ?? [];
-      targets.push(target);
-      targetsByIntent.set(intentId, targets);
-    }
-  }
-  return targetsByIntent;
+function sortedContainerIds(json: string): string[] {
+  const ids: unknown = JSON.parse(json);
+  return Array.isArray(ids) ? ids.map(String).sort() : [];
 }
 const placementLane = inLocalIntentLane(LOCAL_INTENT_LANES.documentPlacement);
 export const DOCUMENT_LINK_INTENT_TYPE = "document.link";
@@ -245,70 +216,59 @@ export class DocumentMoveIntentRepository {
     );
   }
 
+  /**
+   * Holds the mutation lock: an enqueue rewrites an intent and its link
+   * targets over several statements, and a read between them would replay a
+   * half-written intent. The lock is the isolation; the read is one
+   * statement, so it needs no transaction.
+   */
   async listPendingMoveIntents(): Promise<DocumentMoveIntentRecord[]> {
     return runSerializedSqlMutation(this.execSql, async (lockedExecSql) => {
       await ensureSqlTables(lockedExecSql, documentPlacementIntentTables);
-      return getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
-        async (tx) => {
-          const rows = await tx
-            .select({
-              id: localIntents.id,
-              documentId: localIntents.subjectId,
-              intentType: localIntents.intentType,
-              failureCode: localIntents.failureCode,
-              lastAttemptedAt: localIntents.lastAttemptedAt,
-              lastError: localIntents.lastError,
-              localId: localIntents.localId,
-              replaceLinkedContainers: localIntents.replaceLinkedContainers,
-              sourceContainerId: localIntents.sourceContainerId,
-              syncStatus: localIntents.syncStatus,
-              targetContainerId: localIntents.targetContainerId,
-              createdAt: localIntents.createdAt,
-              updatedAt: localIntents.updatedAt,
-            })
-            .from(localIntents)
-            // Blocked intents replay too: "blocked" names the reason the last
-            // attempt could not proceed (missing local doc / destination), not a
-            // terminal verdict. The blocking condition can heal after hydration or
-            // recovery, and re-checking is cheap — a still-blocked intent simply
-            // re-records its reason without counting as lane progress.
-            // Unavailable intents never replay: the server proved a cited container
-            // is gone, so every replay would re-issue the same doomed requests
-            // (#2278 #4). Only the tombstone cascade or a re-enqueue revives them.
-            .where(
-              and(
-                placementLane,
-                inArray(localIntents.syncStatus, ["pending", "blocked"]),
-                inArray(
-                  localIntents.intentType,
-                  DOCUMENT_PLACEMENT_INTENT_TYPES,
-                ),
-              ),
-            )
-            .orderBy(asc(localIntents.createdAt));
-
-          const targetsByIntent = await loadLinkTargetsByIntent(
-            tx,
-            rows.map((row) => row.id ?? ""),
-          );
-          return rows.map((row) => {
-            const targets = targetsByIntent.get(row.id ?? "") ?? [];
-            const added = targets
-              .filter((target) => target.operation === "link")
-              .map((target) => target.containerId)
-              .sort();
-            const removed = targets
-              .filter((target) => target.operation === "unlink")
-              .map((target) => target.containerId)
-              .sort();
-            return {
-              ...mapDocumentMoveIntentRecord(row),
-              ...(added.length ? { additionalLinkContainerIds: added } : {}),
-              ...(removed.length ? { removedLinkContainerIds: removed } : {}),
-            };
-          });
-        },
-      );
+      const rows = await getClientSQLitePersistenceRuntime(lockedExecSql)
+        .db.select({
+          id: localIntents.id,
+          documentId: localIntents.subjectId,
+          intentType: localIntents.intentType,
+          failureCode: localIntents.failureCode,
+          lastAttemptedAt: localIntents.lastAttemptedAt,
+          lastError: localIntents.lastError,
+          localId: localIntents.localId,
+          replaceLinkedContainers: localIntents.replaceLinkedContainers,
+          sourceContainerId: localIntents.sourceContainerId,
+          syncStatus: localIntents.syncStatus,
+          targetContainerId: localIntents.targetContainerId,
+          createdAt: localIntents.createdAt,
+          updatedAt: localIntents.updatedAt,
+          added: linkTargetIdsJson("link"),
+          removed: linkTargetIdsJson("unlink"),
+        })
+        .from(localIntents)
+        // Blocked intents replay too: "blocked" names the reason the last
+        // attempt could not proceed (missing local doc / destination), not a
+        // terminal verdict. The blocking condition can heal after hydration or
+        // recovery, and re-checking is cheap — a still-blocked intent simply
+        // re-records its reason without counting as lane progress.
+        // Unavailable intents never replay: the server proved a cited container
+        // is gone, so every replay would re-issue the same doomed requests
+        // (#2278 #4). Only the tombstone cascade or a re-enqueue revives them.
+        .where(
+          and(
+            placementLane,
+            inArray(localIntents.syncStatus, ["pending", "blocked"]),
+            inArray(localIntents.intentType, DOCUMENT_PLACEMENT_INTENT_TYPES),
+          ),
+        )
+        .orderBy(asc(localIntents.createdAt));
+      return rows.map(({ added: addedJson, removed: removedJson, ...row }) => {
+        const added = sortedContainerIds(addedJson);
+        const removed = sortedContainerIds(removedJson);
+        return {
+          ...mapDocumentMoveIntentRecord(row),
+          ...(added.length ? { additionalLinkContainerIds: added } : {}),
+          ...(removed.length ? { removedLinkContainerIds: removed } : {}),
+        };
+      });
     });
   }
 

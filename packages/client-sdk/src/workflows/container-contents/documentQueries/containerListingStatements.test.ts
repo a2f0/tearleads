@@ -6,7 +6,8 @@ import { selectContainerMetadataRecord } from "../../../data/persistence/contain
 import { loadContainers } from "../../../data/persistence/container-contents/containerPersistence";
 import { DocumentMoveIntentRepository } from "../../../data/persistence/container-contents/documentMoveIntentPersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
-import type { ExecSql } from "../../../data/sqlite/sqlSchema";
+import { LOCAL_INTENT_LANES } from "../../../data/sqlite/schema";
+import { createExecSql, type ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
   saveTestDocument,
   saveTestSyncedContainer,
@@ -84,14 +85,26 @@ test("pending placement intents load their link targets in one read", async () =
     let listed: Awaited<
       ReturnType<DocumentMoveIntentRepository["listPendingMoveIntents"]>
     > = [];
-    // BEGIN, the intent read, one link-target read, COMMIT (was 3 + N: 20 at
-    // 17 intents).
+    // One read under the mutation lock carries every intent's link targets
+    // (was BEGIN, the intent read, one link-target read, COMMIT; before
+    // that 3 + N: 20 at 17 intents).
     expect(
       await counted.count(async () => {
         listed = await intents(counted.execSql).listPendingMoveIntents();
       }),
-    ).toBe(4);
+    ).toBe(1);
     expect(listed).toHaveLength(17);
+    // In the order of the plain intent read.
+    expect(listed.map((intent) => intent.id)).toEqual(
+      (
+        await execSql(
+          `SELECT id FROM local_intents
+           WHERE lane = ? AND sync_status IN ('pending', 'blocked')
+           ORDER BY created_at ASC`,
+          [LOCAL_INTENT_LANES.documentPlacement],
+        )
+      ).map((row) => String(Reflect.get(row, "id"))),
+    );
     expect(listed[0]).toMatchObject({
       additionalLinkContainerIds: ["two"],
       removedLinkContainerIds: ["one"],
@@ -102,6 +115,62 @@ test("pending placement intents load their link targets in one read", async () =
     expect(listed[1]?.removedLinkContainerIds).toBeUndefined();
   } finally {
     close();
+  }
+});
+
+test("pending placement intents never read a half-written enqueue", async () => {
+  const sqlite = await createTestExecSql("move-intent-read-lock");
+  const reachedTargets = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let hold = false;
+  // Pauses an enqueue after it rewrote the intent and dropped its old link
+  // targets, before it writes the new ones.
+  const execSql = createExecSql({
+    async exec({ sql, bind, rowMode }) {
+      if (hold && /insert into "document_intent_link_targets"/i.test(sql)) {
+        reachedTargets.resolve();
+        await release.promise;
+      }
+      return {
+        rows: await sqlite.execSql(
+          sql,
+          bind,
+          rowMode ? { rowMode } : undefined,
+        ),
+      };
+    },
+  });
+  const link = (targetContainerId: string) =>
+    intents(execSql).enqueueLinkIntent({
+      documentId: "remote",
+      localId: "local",
+      sourceContainerId: "source",
+      targetContainerId,
+    });
+  try {
+    await link("one");
+    hold = true;
+    const enqueue = link("two");
+    await reachedTargets.promise;
+    let listed: Awaited<
+      ReturnType<DocumentMoveIntentRepository["listPendingMoveIntents"]>
+    > | null = null;
+    const read = intents(execSql)
+      .listPendingMoveIntents()
+      .then((records) => {
+        listed = records;
+      });
+    // Long enough for a read that skipped the lock to answer.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(listed).toBeNull();
+    release.resolve();
+    await Promise.all([enqueue, read]);
+    expect(listed).toMatchObject([
+      { additionalLinkContainerIds: ["one", "two"] },
+    ]);
+  } finally {
+    release.resolve();
+    sqlite.close();
   }
 });
 

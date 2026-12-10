@@ -50,6 +50,13 @@ test("discovery bookkeeping runs in a fixed number of statements", async () => {
     const stage = await f.counted.count(() =>
       f.evidence.stage(candidates, generation),
     );
+    // A staging pass that also drops a placement is two writes, which commit
+    // together.
+    const stageAndRemove = await f.counted.count(() =>
+      f.evidence.stage(candidates, generation, [
+        { containerId: "container-b", documentId: "remote-0" },
+      ]),
+    );
     const acknowledge = await f.counted.count(() =>
       f.evidence.acknowledge(candidates, generation),
     );
@@ -58,14 +65,23 @@ test("discovery bookkeeping runs in a fixed number of statements", async () => {
     );
     // Links: BEGIN, the intent and epoch reads, two 50-pair hold deletes for
     // 64 placements, the link delete and insert, COMMIT (was 5 + N = 37).
-    // Stage and acknowledge: the generation check, BEGIN, one multi-row
-    // statement, COMMIT (each was 3 + N = 35). Acknowledging nothing removes
-    // nothing, so it issues no statement (was the check, BEGIN and COMMIT).
-    expect({ acknowledge, acknowledgeNothing, links, stage }).toEqual({
-      acknowledge: 4,
+    // Stage and acknowledge: the generation check and one multi-row
+    // statement, which needs no transaction around it (each was 3 + N = 35,
+    // then 4 with BEGIN and COMMIT). Two writes keep theirs: the check,
+    // BEGIN, both statements, COMMIT. Acknowledging nothing removes nothing,
+    // so it issues no statement (was the check, BEGIN and COMMIT).
+    expect({
+      acknowledge,
+      acknowledgeNothing,
+      links,
+      stage,
+      stageAndRemove,
+    }).toEqual({
+      acknowledge: 2,
       acknowledgeNothing: 0,
       links: 7,
-      stage: 4,
+      stage: 2,
+      stageAndRemove: 5,
     });
   } finally {
     f.close();
