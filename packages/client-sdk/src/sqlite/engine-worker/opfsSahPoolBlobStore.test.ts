@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { SahPoolStepTimeoutError } from "@tearleads/sqlite-worker/sah-pool-hang-timeout";
 import {
   createOpfsSahPoolBlobPack,
   type SyncAccessHandleLike,
@@ -7,170 +8,29 @@ import {
   deleteOpfsSahPoolBlobStore,
   deriveOpfsBlobScopeDirName,
   OPFS_BLOB_STORE_ROOT_DIR,
-  type OpfsDirectoryHandleLike,
-  type OpfsFileHandleLike,
   openOpfsSahPoolBlobStore,
 } from "./opfsSahPoolBlobStore";
+import { FakeOpfsDir, MemorySyncFile } from "./opfsSahPoolBlobStore.testUtils";
 
-class MemorySyncFile {
-  data = new Uint8Array(0);
-  locked = false;
-  failWritesAfterBytes: number | null = null;
-  transientLockErrorsRemaining = 0;
-  shortReadNext = false;
-
-  createHandle(): SyncAccessHandleLike {
-    if (this.transientLockErrorsRemaining > 0) {
-      this.transientLockErrorsRemaining -= 1;
-      const err = new Error("SyncAccessHandle busy");
-      err.name = "NoModificationAllowedError";
-      throw err;
-    }
-    if (this.locked) {
-      const err = new Error("SyncAccessHandle already open");
-      err.name = "NoModificationAllowedError";
-      throw err;
-    }
-    this.locked = true;
-    let handleClosed = false;
-    const assertOpen = () => {
-      if (handleClosed) {
-        throw new Error("handle closed");
-      }
-    };
-    return {
-      close: () => {
-        if (!handleClosed) {
-          handleClosed = true;
-          this.locked = false;
-        }
-      },
-      flush: () => {
-        assertOpen();
-      },
-      getSize: () => {
-        assertOpen();
-        return this.data.byteLength;
-      },
-      read: (view, opts) => {
-        assertOpen();
-        const at = opts?.at ?? 0;
-        const target = new Uint8Array(
-          view.buffer,
-          view.byteOffset,
-          view.byteLength,
-        );
-        const available = Math.max(0, this.data.byteLength - at);
-        let toCopy = Math.min(target.byteLength, available);
-        if (this.shortReadNext && toCopy > 0) {
-          this.shortReadNext = false;
-          toCopy -= 1;
-        }
-        target.set(this.data.subarray(at, at + toCopy), 0);
-        return toCopy;
-      },
-      truncate: (newSize) => {
-        assertOpen();
-        if (newSize === this.data.byteLength) {
-          return;
-        }
-        const next = new Uint8Array(newSize);
-        next.set(
-          this.data.subarray(0, Math.min(newSize, this.data.byteLength)),
-        );
-        this.data = next;
-      },
-      write: (view, opts) => {
-        assertOpen();
-        const at = opts?.at ?? 0;
-        const src = new Uint8Array(
-          view.buffer,
-          view.byteOffset,
-          view.byteLength,
-        );
-        const end = at + src.byteLength;
-        if (
-          this.failWritesAfterBytes !== null &&
-          end > this.failWritesAfterBytes
-        ) {
-          throw new Error("QuotaExceededError");
-        }
-        if (end > this.data.byteLength) {
-          const grown = new Uint8Array(end);
-          grown.set(this.data);
-          this.data = grown;
-        }
-        this.data.set(src, at);
-        return src.byteLength;
-      },
-    };
-  }
-}
-
-class FakeOpfsDir implements OpfsDirectoryHandleLike {
-  readonly dirs = new Map<string, FakeOpfsDir>();
-  readonly files = new Map<string, MemorySyncFile>();
-
-  async getDirectoryHandle(
-    name: string,
-    options?: { readonly create?: boolean },
-  ): Promise<FakeOpfsDir> {
-    const existing = this.dirs.get(name);
-    if (existing) {
-      return existing;
-    }
-    if (!options?.create) {
-      const err = new Error(`NotFound: ${name}`);
-      err.name = "NotFoundError";
-      throw err;
-    }
-    const created = new FakeOpfsDir();
-    this.dirs.set(name, created);
-    return created;
-  }
-
-  async getFileHandle(
-    name: string,
-    options?: { readonly create?: boolean },
-  ): Promise<OpfsFileHandleLike> {
-    let file = this.files.get(name);
-    if (!file) {
-      if (!options?.create) {
-        const err = new Error(`NotFound: ${name}`);
-        err.name = "NotFoundError";
-        throw err;
-      }
-      file = new MemorySyncFile();
-      this.files.set(name, file);
-    }
-    const resolved = file;
-    return {
-      async createSyncAccessHandle() {
-        return resolved.createHandle();
-      },
-    };
-  }
-
-  async removeEntry(name: string): Promise<void> {
-    const dir = this.dirs.get(name);
-    if (dir) {
-      for (const file of dir.files.values()) {
-        if (file.locked) {
-          const err = new Error("cannot remove locked file");
-          err.name = "NoModificationAllowedError";
-          throw err;
-        }
-      }
-      this.dirs.delete(name);
-      return;
-    }
-    if (this.files.has(name)) {
-      this.files.delete(name);
-      return;
-    }
-    const err = new Error(`NotFound: ${name}`);
-    err.name = "NotFoundError";
-    throw err;
+function expectPackOpenFailure(
+  active: MemorySyncFile,
+  pack0: MemorySyncFile,
+  pack1: MemorySyncFile,
+  pattern: RegExp,
+): void {
+  const handles = {
+    active: active.createHandle(),
+    pack0: pack0.createHandle(),
+    pack1: pack1.createHandle(),
+  };
+  try {
+    expect(() => createOpfsSahPoolBlobPack("scope-crc", handles)).toThrow(
+      pattern,
+    );
+  } finally {
+    handles.active.close();
+    handles.pack0.close();
+    handles.pack1.close();
   }
 }
 
@@ -394,56 +254,35 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     const inflatedValLen = cleanSnapshot.slice();
     inflatedValLen[11] = (inflatedValLen[11] ?? 0) ^ 0x40;
     pack0.data = inflatedValLen;
-    const ivA = active.createHandle();
-    const iv0 = pack0.createHandle();
-    const iv1 = pack1.createHandle();
-    expect(() =>
-      createOpfsSahPoolBlobPack("scope-crc", {
-        active: ivA,
-        pack0: iv0,
-        pack1: iv1,
-      }),
-    ).toThrow(/header CRC-32 checksum mismatch/i);
-    ivA.close();
-    iv0.close();
-    iv1.close();
+    expectPackOpenFailure(
+      active,
+      pack0,
+      pack1,
+      /header CRC-32 checksum mismatch/i,
+    );
     expect(pack0.data.byteLength).toBe(inflatedValLen.byteLength);
 
     // 3) Legacy v1 TLBP header fails closed with explicit format-version error.
     const legacyV1 = cleanSnapshot.slice();
     legacyV1[3] = 0x50; // "TLBP"
     pack0.data = legacyV1;
-    const v1A = active.createHandle();
-    const v10 = pack0.createHandle();
-    const v11 = pack1.createHandle();
-    expect(() =>
-      createOpfsSahPoolBlobPack("scope-crc", {
-        active: v1A,
-        pack0: v10,
-        pack1: v11,
-      }),
-    ).toThrow(/unsupported OPFS blob pack format version/i);
-    v1A.close();
-    v10.close();
-    v11.close();
+    expectPackOpenFailure(
+      active,
+      pack0,
+      pack1,
+      /unsupported OPFS blob pack format version/i,
+    );
 
     // 4) Mid-file header/key bit-flip fails closed on open (header CRC-32) without truncating.
     const corruptedHeader = cleanSnapshot.slice();
     corruptedHeader[21] = (corruptedHeader[21] ?? 0) ^ 0xff; // flip key byte in record #1
     pack0.data = corruptedHeader;
-    const mA = active.createHandle();
-    const m0 = pack0.createHandle();
-    const m1 = pack1.createHandle();
-    expect(() =>
-      createOpfsSahPoolBlobPack("scope-crc", {
-        active: mA,
-        pack0: m0,
-        pack1: m1,
-      }),
-    ).toThrow(/header CRC-32 checksum mismatch/i);
-    mA.close();
-    m0.close();
-    m1.close();
+    expectPackOpenFailure(
+      active,
+      pack0,
+      pack1,
+      /header CRC-32 checksum mismatch/i,
+    );
     expect(pack0.data.byteLength).toBe(corruptedHeader.byteLength);
 
     // 5) Body bit-flip passes O(metadata) open, then fails closed on readBlob and compact().
@@ -465,19 +304,74 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     // 6) Short read during scan fails closed instead of silently truncating valid records.
     pack0.data = cleanSnapshot.slice();
     pack0.shortReadNext = true;
-    const sA = active.createHandle();
-    const s0 = pack0.createHandle();
-    const s1 = pack1.createHandle();
-    expect(() =>
-      createOpfsSahPoolBlobPack("scope-crc", {
-        active: sA,
-        pack0: s0,
-        pack1: s1,
-      }),
-    ).toThrow(/short read/i);
-    sA.close();
-    s0.close();
-    s1.close();
+    expectPackOpenFailure(active, pack0, pack1, /short read/i);
     expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
+  });
+
+  test("rejects a hung createSyncAccessHandle with SahPoolStepTimeoutError without retrying and releases handles", async () => {
+    const root = new FakeOpfsDir();
+    const getRootDirectory = async () => root;
+    const initial = await openOpfsSahPoolBlobStore("scope-hang", {
+      getRootDirectory,
+    });
+    initial.close();
+
+    const dirName = await deriveOpfsBlobScopeDirName("scope-hang");
+    const scopeFiles = root.dirs
+      .get(OPFS_BLOB_STORE_ROOT_DIR)
+      ?.dirs.get(dirName)?.files;
+    const active = scopeFiles?.get("blobs.active");
+    const pack0 = scopeFiles?.get("blobs-0.pack");
+    const pack1 = scopeFiles?.get("blobs-1.pack");
+    if (!active || !pack0 || !pack1) {
+      throw new Error("Expected blob store pack files to exist");
+    }
+
+    // Never-settling createSyncAccessHandle on pack1 rejects fast without retrying and closes active/pack0.
+    pack1.createHandleAttempts = 0;
+    pack1.hangCreatePromise = new Promise<SyncAccessHandleLike>(() => {});
+    let caught: unknown;
+    try {
+      await openOpfsSahPoolBlobStore("scope-hang", {
+        getRootDirectory,
+        maxAcquireAttempts: 5,
+        retryBaseMs: 1,
+        stepHangTimeoutMs: 25,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(SahPoolStepTimeoutError);
+    expect(pack1.createHandleAttempts).toBe(1);
+    expect(active.locked).toBe(false);
+    expect(pack0.locked).toBe(false);
+
+    // A timed-out handle that resolves late is closed immediately rather than leaking its OPFS lock.
+    let resolveLate!: (handle: SyncAccessHandleLike) => void;
+    pack1.createHandleAttempts = 0;
+    pack1.hangCreatePromise = new Promise<SyncAccessHandleLike>((resolve) => {
+      resolveLate = resolve;
+    });
+    await expect(
+      openOpfsSahPoolBlobStore("scope-hang", {
+        getRootDirectory,
+        maxAcquireAttempts: 3,
+        retryBaseMs: 1,
+        stepHangTimeoutMs: 25,
+      }),
+    ).rejects.toBeInstanceOf(SahPoolStepTimeoutError);
+    expect(pack1.createHandleAttempts).toBe(1);
+    expect(active.locked).toBe(false);
+    expect(pack0.locked).toBe(false);
+
+    resolveLate(pack1.createHandle());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pack1.locked).toBe(false);
+
+    pack1.hangCreatePromise = null;
+    const reopened = await openOpfsSahPoolBlobStore("scope-hang", {
+      getRootDirectory,
+    });
+    reopened.close();
   });
 });

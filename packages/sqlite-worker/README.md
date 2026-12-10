@@ -33,6 +33,7 @@ the host-facing contract. It may depend on `@tearleads/sqlite-instance` only.
 | `./database-connections` | Shared connection registry and transaction lease factory |
 | `./default-thread` | A ready-made worker entry module |
 | `./load-sqlite3` | Load SQLite and open, close, or delete a database |
+| `./sah-pool-hang-timeout` | Bounded timeout guard (`withSahPoolStepHangTimeout`) for OPFS SAHPool handle acquisition |
 | `./purge-opfs-database` | Remove a database's OPFS storage |
 | `./wipe-opfs-storage` | Remove everything in the origin's OPFS (device reset) |
 | `./assets` | The default worker entry point URL |

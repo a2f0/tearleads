@@ -394,10 +394,17 @@ test("an open attaching during another connection's delete either sees the delet
     const first = createOptions();
     const second = createOptions((notice) => notices.push(notice));
     const dbName = `attach-delete-${ticks}-${crypto.randomUUID()}.db`;
+    // Use chacha20 rather than sqlcipher's 256k-round PBKDF2 so 11 race
+    // iterations stay far below Bun's 5s test timeout on contended CI runners.
+    const options = {
+      cipher: "chacha20" as const,
+      dbName,
+      key: "secret",
+    };
 
-    await first.onInit?.(initOptions(dbName));
+    await first.onInit?.(options);
 
-    const secondInit = second.onInit?.(initOptions(dbName));
+    const secondInit = second.onInit?.(options);
     for (let tick = 0; tick < ticks; tick += 1) {
       await Promise.resolve();
     }
