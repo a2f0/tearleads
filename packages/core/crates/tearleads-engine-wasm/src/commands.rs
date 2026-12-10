@@ -30,6 +30,9 @@ use crate::commands_org::{
     cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
     cmd_set_org_sync_pause,
 };
+use crate::commands_slices::{
+    cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command,
+};
 use crate::commands_sync::{
     cmd_clear_session, cmd_install_blob_key, cmd_sync_fetch_purge_proof, cmd_sync_http_error,
     cmd_sync_http_response, cmd_sync_init, cmd_sync_list_document_attachments, cmd_sync_logout,
@@ -99,6 +102,8 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "listLocalSyncNotices" => cmd_list_local_sync_notices(host),
         "listSecurityIncidents" => cmd_list_security_incidents(host, params),
         "getDeviceEnrollment" => cmd_get_device_enrollment(host, params),
+        "listSliceRevisions" => Ok(cmd_list_slice_revisions(state)),
+        "getSliceSnapshot" => cmd_get_slice_snapshot(host, state, params),
         "writeBlob" => cmd_write_blob(host, state, params),
         "readBlob" => cmd_read_blob(host, state, params),
         "deleteBlob" => cmd_delete_blob(host, state, params),
@@ -132,8 +137,14 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
     };
 
     match outcome {
-        Ok(result) => serde_json::to_vec(&json!({ "ok": true, "result": result }))
-            .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response")),
+        Ok(result) => {
+            let dirty = dirty_slices_for_command(method, params, &result);
+            if !dirty.is_empty() {
+                state.bump_slices(&dirty);
+            }
+            serde_json::to_vec(&json!({ "ok": true, "result": result }))
+                .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
+        }
         Err((code, message)) => err_json(code, &message),
     }
 }

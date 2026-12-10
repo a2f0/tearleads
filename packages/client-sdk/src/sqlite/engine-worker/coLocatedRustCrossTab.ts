@@ -72,24 +72,6 @@ export interface CoLocatedRustBroadcastChannel {
   close(): void;
 }
 
-export function dirtySlicesForRustCommand(
-  command: CoLocatedRustEngineCommand,
-): ReadonlyArray<string> {
-  switch (command.method) {
-    case "upsertContainer":
-      return ["containers"];
-    case "saveDocument":
-      return ["documents"];
-    case "writeBlob":
-    case "deleteBlob":
-      return ["blobs"];
-    case "restoreBackup":
-      return ["containers", "documents", "blobs"];
-    default:
-      return [];
-  }
-}
-
 export function defaultRustChannelName(
   openOptions: CoLocatedEngineOpenOptions,
 ): string {
@@ -370,6 +352,25 @@ export class CoLocatedRustCrossTabChannel {
         type: "command",
       });
     });
+  }
+
+  reply(
+    requestId: string,
+    targetId: string,
+    execution: Promise<CoLocatedRustEngineResultPayload>,
+  ): void {
+    void execution.then(
+      (payload) =>
+        this.post({ ok: true, payload, requestId, targetId, type: "reply" }),
+      (error: unknown) =>
+        this.post({
+          error: describeRustCoordinatorError(error),
+          ok: false,
+          requestId,
+          targetId,
+          type: "reply",
+        }),
+    );
   }
 
   failAll(reason: string): void {

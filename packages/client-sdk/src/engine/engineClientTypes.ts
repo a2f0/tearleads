@@ -1,0 +1,88 @@
+import type {
+  EngineDomainMethods,
+  EngineSliceId,
+  EngineSliceMethods,
+  EngineSliceParamsMap,
+  EngineSliceRevisionEntry,
+  EngineSliceSnapshot,
+  EngineSliceStateMap,
+  EngineSliceView,
+  EngineWasmSyncMethods,
+  EngineWasmSyncStatus,
+} from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineResultPayload } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
+import type {
+  CoLocatedRustEngineCommand,
+  CoLocatedRustWorkerPushHandlers,
+} from "../sqlite/engine-worker/coLocatedRustWorkerClient";
+
+export type {
+  EngineSliceId,
+  EngineSliceParamsMap,
+  EngineSliceRevisionEntry,
+  EngineSliceSnapshot,
+  EngineSliceStateMap,
+  EngineSliceView,
+  EngineWasmSyncStatus,
+};
+
+/**
+ * Coarse domain, sync, and ViewModel slice command union shared across Web
+ * Dedicated Worker, Electrobun native, Capacitor native, and CLI hosts.
+ */
+export type EngineClientCommand = CoLocatedRustEngineCommand;
+
+/** Typed command result union returned by {@link EngineClient.dispatch}. */
+export type EngineClientCommandResult = CoLocatedRustEngineResultPayload;
+
+/** Push callbacks delivered by an {@link EngineTransport}. */
+export type EngineTransportPushHandlers = CoLocatedRustWorkerPushHandlers;
+
+/**
+ * Structural host interface accepted by {@link createDirectEngineTransport}.
+ * Satisfied by both `NativeEngineHost` (`@tearleads/core/native`) and
+ * `EngineWasmHost` (`@tearleads/core/engine-wasm`).
+ */
+export interface DirectEngineHost
+  extends EngineDomainMethods,
+    EngineSliceMethods,
+    EngineWasmSyncMethods {
+  close?(): void;
+  dispose?(): void;
+}
+
+/**
+ * Host-agnostic command and push transport backing {@link EngineClient}.
+ * Web hosts wrap `CoLocatedRustEngineCoordinator`; native/CLI/test hosts wrap
+ * `NativeEngineHost` or `EngineWasmHost` directly.
+ */
+export interface EngineTransport {
+  execute(command: EngineClientCommand): Promise<EngineClientCommandResult>;
+  subscribePushEvents?(handlers: EngineTransportPushHandlers): () => void;
+  close?(): Promise<void> | void;
+}
+
+/**
+ * Host-agnostic reactive Rust engine client providing `useSyncExternalStore`-
+ * compatible ViewModel slice subscriptions and typed command dispatch.
+ */
+export interface EngineClient {
+  getSnapshot<K extends EngineSliceId>(
+    slice: K,
+    params?: EngineSliceParamsMap[K],
+  ): EngineSliceView<K>;
+  subscribe<K extends EngineSliceId>(
+    slice: K,
+    listener: () => void,
+    params?: EngineSliceParamsMap[K],
+  ): () => void;
+  refreshSlice<K extends EngineSliceId>(
+    slice: K,
+    params?: EngineSliceParamsMap[K],
+  ): Promise<EngineSliceSnapshot<K>>;
+  dispatch(command: EngineClientCommand): Promise<EngineClientCommandResult>;
+  getRevisions(): Promise<ReadonlyArray<EngineSliceRevisionEntry>>;
+  onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void;
+  onSyncError(listener: (message: string) => void): () => void;
+  close(): Promise<void>;
+}

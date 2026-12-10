@@ -20,7 +20,7 @@ use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
-fn encode_container_summary(c: &ContainerRecord) -> Value {
+pub(crate) fn encode_container_summary(c: &ContainerRecord) -> Value {
     json!({
         "id": c.id,
         "organizationId": c.organization_id,

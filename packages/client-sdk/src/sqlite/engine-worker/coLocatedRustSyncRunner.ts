@@ -1,6 +1,6 @@
 import type {
-  EngineWasmHost,
   EngineWasmHostEffect,
+  EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import type {
@@ -46,7 +46,7 @@ export interface CoLocatedSyncNetworkOptions {
 
 export interface CoLocatedRustSyncRunnerHost {
   runSerializedSyncCallback(
-    fn: (engine: EngineWasmHost) => EngineWasmSyncStatus | null,
+    fn: (engine: EngineWasmSyncMethods) => EngineWasmSyncStatus | null,
   ): Promise<void>;
 }
 
@@ -379,7 +379,7 @@ export class CoLocatedRustSyncEffectRunner {
 
   private async deliverCallback(
     gen: number,
-    fn: (engine: EngineWasmHost) => EngineWasmSyncStatus,
+    fn: (engine: EngineWasmSyncMethods) => EngineWasmSyncStatus,
   ): Promise<void> {
     await this.host.runSerializedSyncCallback((engine) => {
       if (this.generation !== gen) {
@@ -392,20 +392,26 @@ export class CoLocatedRustSyncEffectRunner {
   }
 }
 
-export type CoLocatedRustSyncCommandRequest = Extract<
-  CoLocatedRustEngineRequest,
-  {
-    readonly method:
-      | "syncStart"
-      | "syncSetSession"
-      | "syncNow"
-      | "syncStatus"
-      | "syncLogout";
-  }
+type OmitSyncRequestId<T> = T extends { readonly id: number }
+  ? Omit<T, "id">
+  : never;
+
+export type CoLocatedRustSyncCommandRequest = OmitSyncRequestId<
+  Extract<
+    CoLocatedRustEngineRequest,
+    {
+      readonly method:
+        | "syncStart"
+        | "syncSetSession"
+        | "syncNow"
+        | "syncStatus"
+        | "syncLogout";
+    }
+  >
 >;
 
 export function dispatchRustSyncCommand(
-  engine: EngineWasmHost,
+  engine: EngineWasmSyncMethods,
   request: CoLocatedRustSyncCommandRequest,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): CoLocatedRustEngineResultPayload {

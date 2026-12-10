@@ -347,6 +347,8 @@ export const securityIncidentSurface = [
   `${sdk}/data/persistence/securityIncidentPersistence.ts`,
 ];
 
+export const rustEngineClientSurface = [`${sdk}/engine/index.ts`];
+
 export const runtimeRootSurface = [
   `${sdk}/client/index.ts`,
   `${sdk}/Tearleads.ts`,

@@ -2,10 +2,12 @@ import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import {
   type CoLocatedRustEngineCoordinator,
   type CoLocatedRustLeaderRef,
+  CoLocatedRustPushEventHub,
   type CreateCoLocatedRustEngineCoordinatorOptions,
   computeRustRetryDelayMs,
   DEFAULT_RUST_COMMAND_TIMEOUT_MS,
   DEFAULT_RUST_RETRY_BASE_DELAY_MS,
+  dirtySlicesForRustCommand,
   hasRustLeaderChanged,
 } from "./coLocatedRustCoordinatorTypes";
 import {
@@ -14,7 +16,6 @@ import {
   defaultRustChannelName,
   defaultRustLockName,
   describeRustCoordinatorError,
-  dirtySlicesForRustCommand,
   resolveDefaultRustChannel,
   validateRustCoordinatorOpenOptions,
 } from "./coLocatedRustCrossTab";
@@ -22,6 +23,7 @@ import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProt
 import {
   type CoLocatedRustEngineCommand,
   CoLocatedRustWorkerClient,
+  type CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustWorkerClient";
 import {
   type EngineWorkerLeaderEffect,
@@ -45,6 +47,7 @@ export type {
   CoLocatedRustDedicatedWorker,
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerClientStatus,
+  CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustWorkerClient";
 
 class CoLocatedRustEngineCoordinatorImpl
@@ -58,6 +61,7 @@ class CoLocatedRustEngineCoordinatorImpl
   private readonly workerClient: CoLocatedRustWorkerClient;
   private readonly crossTab: CoLocatedRustCrossTabChannel;
   private readonly queue: CoLocatedRustCommandQueue;
+  private readonly pushHub: CoLocatedRustPushEventHub;
 
   private state: EngineWorkerLeaderState = INITIAL_ENGINE_WORKER_LEADER_STATE;
   private lastKnownLeader: CoLocatedRustLeaderRef | null = null;
@@ -80,6 +84,13 @@ class CoLocatedRustEngineCoordinatorImpl
       options.retryBaseDelayMs ?? DEFAULT_RUST_RETRY_BASE_DELAY_MS;
     this.locks = options.locks ?? resolveDefaultLocks();
     this.queue = new CoLocatedRustCommandQueue(this.commandTimeoutMs);
+    this.pushHub = new CoLocatedRustPushEventHub({
+      ...(options.onInvalidateSlices
+        ? { onInvalidateSlices: options.onInvalidateSlices }
+        : {}),
+      ...(options.onSyncError ? { onSyncError: options.onSyncError } : {}),
+      ...(options.onSyncStatus ? { onSyncStatus: options.onSyncStatus } : {}),
+    });
     this.workerClient = new CoLocatedRustWorkerClient(
       options.openOptions,
       options.createWorker,
@@ -92,7 +103,7 @@ class CoLocatedRustEngineCoordinatorImpl
       {
         onInvalidateSlices: (sliceKeys) =>
           this.broadcastAndEmitInvalidation(sliceKeys),
-        onSyncError: (message) => this.options.onSyncError?.(message),
+        onSyncError: (message) => this.pushHub.emitSyncError(message),
         onSyncStatus: (status) => this.broadcastAndEmitSyncStatus(status),
       },
     );
@@ -165,6 +176,10 @@ class CoLocatedRustEngineCoordinatorImpl
     return this.queue.enqueue(command);
   }
 
+  subscribePushEvents(handlers: CoLocatedRustWorkerPushHandlers): () => void {
+    return this.pushHub.subscribe(handlers);
+  }
+
   async deleteDatabase(): Promise<void> {
     if (this.state.status !== "leader" || !this.workerClient.hasWorker()) {
       throw new Error(
@@ -196,13 +211,14 @@ class CoLocatedRustEngineCoordinatorImpl
     }
     this.dispatchEvent({ type: "CLOSE" });
     this.crossTab.close();
+    this.pushHub.clear();
   }
 
   private async executeOnLeader(
     command: CoLocatedRustEngineCommand,
   ): Promise<CoLocatedRustEngineResultPayload> {
     const payload = await this.workerClient.runCommand(command);
-    const dirtySlices = dirtySlicesForRustCommand(command);
+    const dirtySlices = dirtySlicesForRustCommand(command, payload);
     if (dirtySlices.length > 0 && this.state.status === "leader") {
       this.broadcastAndEmitInvalidation(dirtySlices);
     }
@@ -211,7 +227,7 @@ class CoLocatedRustEngineCoordinatorImpl
 
   private broadcastAndEmitInvalidation(sliceKeys: ReadonlyArray<string>): void {
     if (sliceKeys.length === 0) return;
-    this.options.onInvalidateSlices?.(sliceKeys);
+    this.pushHub.emitInvalidation(sliceKeys);
     if (this.state.status === "leader") {
       this.crossTab.post({
         epoch: this.state.epoch,
@@ -223,7 +239,7 @@ class CoLocatedRustEngineCoordinatorImpl
   }
 
   private broadcastAndEmitSyncStatus(status: EngineWasmSyncStatus): void {
-    this.options.onSyncStatus?.(status);
+    this.pushHub.emitSyncStatus(status);
     if (this.state.status === "leader") {
       this.crossTab.post({
         epoch: this.state.epoch,
@@ -304,7 +320,7 @@ class CoLocatedRustEngineCoordinatorImpl
     sliceKeys: ReadonlyArray<string>,
   ): void {
     if (!this.isStaleFollowerEpoch(epoch)) {
-      this.options.onInvalidateSlices?.(sliceKeys);
+      this.pushHub.emitInvalidation(sliceKeys);
     }
   }
 
@@ -313,7 +329,7 @@ class CoLocatedRustEngineCoordinatorImpl
     status: EngineWasmSyncStatus,
   ): void {
     if (!this.isStaleFollowerEpoch(epoch)) {
-      this.options.onSyncStatus?.(status);
+      this.pushHub.emitSyncStatus(status);
     }
   }
 
@@ -330,24 +346,7 @@ class CoLocatedRustEngineCoordinatorImpl
     command: CoLocatedRustEngineCommand,
   ): void {
     if (this.state.status !== "leader") return;
-    void this.executeOnLeader(command).then(
-      (payload) =>
-        this.crossTab.post({
-          ok: true,
-          payload,
-          requestId,
-          targetId: senderId,
-          type: "reply",
-        }),
-      (error: unknown) =>
-        this.crossTab.post({
-          error: describeRustCoordinatorError(error),
-          ok: false,
-          requestId,
-          targetId: senderId,
-          type: "reply",
-        }),
-    );
+    this.crossTab.reply(requestId, senderId, this.executeOnLeader(command));
   }
 
   private runEffect(effect: EngineWorkerLeaderEffect): void {

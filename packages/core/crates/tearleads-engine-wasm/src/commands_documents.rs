@@ -252,6 +252,18 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
     }))
 }
 
+pub(crate) fn encode_document_summary(
+    d: &tearleads_client::repos::documents::DocumentProjectionRecord,
+) -> Value {
+    json!({
+        "localId": d.local_id,
+        "documentId": d.document_id,
+        "documentKind": d.document_kind,
+        "title": d.title,
+        "updatedAt": d.updated_at,
+    })
+}
+
 pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -260,18 +272,7 @@ pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let docs = list_document_projections_in_container(&mut storage, container_id)
         .map_err(|e| ("repo_error", e.to_string()))?;
-    let items: Vec<Value> = docs
-        .into_iter()
-        .map(|d| {
-            json!({
-                "localId": d.local_id,
-                "documentId": d.document_id,
-                "documentKind": d.document_kind,
-                "title": d.title,
-                "updatedAt": d.updated_at,
-            })
-        })
-        .collect();
+    let items: Vec<Value> = docs.iter().map(encode_document_summary).collect();
     Ok(json!({ "documents": items }))
 }
 

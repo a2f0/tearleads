@@ -299,7 +299,7 @@ export interface EngineDomainMethods {
   ): EngineWasmBackupRestoreResult;
 }
 
-export interface EngineWasmHost
+export interface EngineWasmHostBase
   extends EngineDomainMethods,
     EngineWasmSyncMethods {
   readonly state: EngineWasmHostState;

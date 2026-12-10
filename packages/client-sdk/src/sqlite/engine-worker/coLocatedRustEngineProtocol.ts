@@ -17,6 +17,10 @@ import type {
   EngineWasmSyncStatus,
   EngineWasmVersionInfo,
 } from "@tearleads/core/engine-wasm";
+import type {
+  CoLocatedRustEngineExtraRequest,
+  CoLocatedRustEngineExtraResultPayload,
+} from "./coLocatedRustEngineExtraProtocol";
 import {
   hasValidMethodPayload,
   isPlainRecord,
@@ -132,6 +136,7 @@ export type CoLocatedRustEngineRequest =
     }
   | { readonly id: number; readonly method: "syncStatus" }
   | { readonly id: number; readonly method: "syncLogout" }
+  | CoLocatedRustEngineExtraRequest
   | { readonly id: number; readonly method: "close" }
   | {
       readonly id: number;
@@ -188,6 +193,7 @@ export type CoLocatedRustEngineResultPayload =
       readonly kind: "syncStatus";
       readonly status: EngineWasmSyncStatus;
     }
+  | CoLocatedRustEngineExtraResultPayload
   | { readonly kind: "closed" }
   | { readonly kind: "deleted" };
 

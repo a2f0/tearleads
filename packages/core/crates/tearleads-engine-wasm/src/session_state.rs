@@ -5,6 +5,7 @@
 use serde_json::Value;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
+use tearleads_viewmodels::slice::{SliceId, SliceRevision};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::commands::req_str;
@@ -33,6 +34,7 @@ impl std::fmt::Debug for InstalledBlobEncryption {
 pub struct WasmEngineState {
     pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
     pub(crate) sync: Option<WasmSyncRuntime>,
+    pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
 }
 
 impl WasmEngineState {
@@ -47,10 +49,43 @@ impl WasmEngineState {
         self.blob_encryption = Some(InstalledBlobEncryption { key, namespace });
     }
 
-    /// Zeroizes and drops all installed secrets and live sync session state.
+    /// Zeroizes and drops all installed secrets, live sync session state, and
+    /// slice revision counters.
     pub fn clear(&mut self) {
         self.blob_encryption = None;
         self.sync = None;
+        self.slice_revisions = [SliceRevision::default(); SliceId::ALL.len()];
+    }
+
+    /// Returns the monotonic revision counter for `slice`.
+    #[must_use]
+    pub(crate) fn slice_revision(&self, slice: SliceId) -> SliceRevision {
+        self.slice_revisions
+            .get(slice.index())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Advances revision counters once per unique `SliceId` in `slices`.
+    pub(crate) fn bump_slices(&mut self, slices: &[SliceId]) {
+        let mut seen = [false; SliceId::ALL.len()];
+        for &slice in slices {
+            let idx = slice.index();
+            if let Some(slot) = seen.get_mut(idx)
+                && !*slot
+            {
+                *slot = true;
+                if let Some(rev) = self.slice_revisions.get_mut(idx) {
+                    *rev = rev.next();
+                }
+            }
+        }
+    }
+
+    /// Returns all `(SliceId, SliceRevision)` pairs in canonical order.
+    #[must_use]
+    pub(crate) fn all_slice_revisions(&self) -> [(SliceId, SliceRevision); SliceId::ALL.len()] {
+        SliceId::ALL.map(|slice| (slice, self.slice_revision(slice)))
     }
 
     /// Opens an [`EncryptedBlobStore`] wrapping [`HostBlobStore`] using the

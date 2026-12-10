@@ -21,6 +21,7 @@ import {
   registrationSurface,
   rootConsoleSurface,
   runtimeRootSurface,
+  rustEngineClientSurface,
   securityIncidentClientSurface,
   securityIncidentSurface,
   syncCoordinationSurface,
@@ -380,6 +381,15 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/persistence/latestTimestamp.ts`,
       `${sdk}/workflows/shared/`,
     ],
+  },
+  {
+    name: "Rust Engine Client",
+    package: "client-sdk",
+    responsibility:
+      "Host-agnostic reactive EngineClient over the Rust engine ViewModel slice protocol, with explicit slice-fetch state transitions and worker/direct transports.",
+    seam: "createEngineClient; createWorkerEngineTransport; createDirectEngineTransport",
+    paths: [`${sdk}/engine/`],
+    surface: rustEngineClientSurface,
   },
   {
     name: "SDK Runtime & Composition Root",

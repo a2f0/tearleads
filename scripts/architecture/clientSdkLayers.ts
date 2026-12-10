@@ -43,6 +43,7 @@ export const clientSdkLayers: SubsystemLayers = [
     "Local Keyring",
     "Client Purchases",
     "Root Console Client",
+    "Rust Engine Client",
     "SDK Runtime & Composition Root",
   ],
 ];

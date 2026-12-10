@@ -1,3 +1,8 @@
+import {
+  EXTRA_ENGINE_METHODS,
+  hasValidExtraMethodPayload,
+} from "./coLocatedRustEngineExtraDispatch";
+
 const MAX_WORKER_PAYLOAD_BYTES = 256 * 1024 * 1024;
 const MAX_SAVE_DOC_TEXT_CHARS = 32 * 1024 * 1024;
 const MAX_SAVE_DOC_FIELDS = 1_000;
@@ -29,6 +34,7 @@ export const KNOWN_ENGINE_METHODS = new Set<string>([
   "syncLogout",
   "close",
   "delete",
+  ...EXTRA_ENGINE_METHODS,
 ]);
 
 export function isPlainRecord(
@@ -360,6 +366,6 @@ export function hasValidMethodPayload(
         isValidBackupRestoreOptions(prop(obj, "options"))
       );
     default:
-      return false;
+      return hasValidExtraMethodPayload(obj, method);
   }
 }

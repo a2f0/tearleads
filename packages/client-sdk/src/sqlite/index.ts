@@ -104,6 +104,7 @@ export {
   type CoLocatedRustEngineCoordinator,
   type CoLocatedRustLeaderChangeEvent,
   type CoLocatedRustWorkerClientStatus,
+  type CoLocatedRustWorkerPushHandlers,
   type CreateCoLocatedRustEngineCoordinatorOptions,
   createCoLocatedRustEngineCoordinator,
 } from "./engine-worker/coLocatedRustEngineCoordinator";

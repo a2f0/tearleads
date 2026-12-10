@@ -12,6 +12,16 @@ import type {
   EngineContainerTombstoneResult,
   EngineDomainMethods,
 } from "./engineCommandTypes";
+import {
+  decodeSliceRevisions,
+  decodeSliceSnapshot,
+} from "./engineSliceDecoders";
+import type {
+  EngineSliceId,
+  EngineSliceMethods,
+  EngineSliceParamsMap,
+  EngineSliceSnapshot,
+} from "./engineSliceTypes";
 import { decodeBase64, encodeBase64 } from "./engineWasmCodec";
 import {
   decodeBackupExportResult,
@@ -225,6 +235,21 @@ function createOrgAndRuntimeMethods(callJson: EngineCallJson) {
         callJson("getDeviceEnrollment", { identityTrustDomain, userId }),
       );
     },
+    getSliceSnapshot<K extends EngineSliceId>(
+      slice: K,
+      params?: EngineSliceParamsMap[K],
+    ): EngineSliceSnapshot<K> {
+      return decodeSliceSnapshot(
+        slice,
+        callJson("getSliceSnapshot", {
+          slice,
+          ...(params !== undefined ? { params: { ...params } } : {}),
+        }),
+      );
+    },
+    listSliceRevisions() {
+      return decodeSliceRevisions(callJson("listSliceRevisions", {}));
+    },
     getOrgReadModel(organizationId: string, requesterUserId?: string) {
       return decodeOrgReadModel(
         callJson("getOrgReadModel", {
@@ -331,7 +356,7 @@ function createBlobAndBackupMethods(callJson: EngineCallJson) {
 export function createEngineDomainMethods(
   callJson: EngineCallJson,
   runtimePeerSeed: string,
-): EngineDomainMethods {
+): EngineDomainMethods & EngineSliceMethods {
   return {
     ...createBlobAndBackupMethods(callJson),
     ...createContainerMethods(callJson),

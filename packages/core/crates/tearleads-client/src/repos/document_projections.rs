@@ -377,6 +377,43 @@ pub fn update_document_projection_container<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn decode_document_projection_row(
+    row: &crate::ports::SqlRow,
+) -> Result<DocumentProjectionRecord, RepoError> {
+    Ok(DocumentProjectionRecord {
+        local_id: req_text(row, "document_projection", "local_id")?,
+        document_id: opt_text(row, "document_projection", "document_id")?,
+        container_id: opt_text(row, "document_projection", "container_id")?,
+        organization_id: opt_text(row, "document_projection", "organization_id")?,
+        document_kind: req_text(row, "document_projection", "document_kind")?,
+        icon: opt_text(row, "document_projection", "icon")?,
+        title: req_text(row, "document_projection", "title")?,
+        updated_at: req_text(row, "document_projection", "updated_at")?,
+    })
+}
+
+/// Reads one `document_projection` summary row by `local_id`, if present.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_document_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<Option<DocumentProjectionRecord>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT local_id, document_id, container_id, organization_id,
+                  document_kind, icon, title, updated_at
+           FROM "document_projection"
+           WHERE local_id = ?1"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    res.rows
+        .first()
+        .map(decode_document_projection_row)
+        .transpose()
+}
+
 /// Lists `document_projection` summaries in a container ordered newest-first
 /// using `document_projection_container_updated_idx`.
 ///
@@ -397,17 +434,6 @@ pub fn list_document_projections_in_container<S: StoragePort + ?Sized>(
     )?;
     res.rows
         .iter()
-        .map(|row| {
-            Ok(DocumentProjectionRecord {
-                local_id: req_text(row, "document_projection", "local_id")?,
-                document_id: opt_text(row, "document_projection", "document_id")?,
-                container_id: opt_text(row, "document_projection", "container_id")?,
-                organization_id: opt_text(row, "document_projection", "organization_id")?,
-                document_kind: req_text(row, "document_projection", "document_kind")?,
-                icon: opt_text(row, "document_projection", "icon")?,
-                title: req_text(row, "document_projection", "title")?,
-                updated_at: req_text(row, "document_projection", "updated_at")?,
-            })
-        })
+        .map(decode_document_projection_row)
         .collect()
 }
