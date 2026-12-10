@@ -10,13 +10,13 @@ import type {
 import { HIDDEN_DOCUMENT_SUMMARY_KINDS } from "../../../data/documents/documentSummary";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import {
-  deleteDocumentCalendarIndexInTransaction,
-  upsertDocumentCalendarIndexInTransaction,
+  readDocumentCalendarIndexEntryState,
+  removeDocumentCalendarIndexEntryInTransaction,
+  writeDocumentCalendarIndexEntryInTransaction,
 } from "../../../data/persistence/documents/internal/documentCalendarIndexPersistence";
 import {
   readRowNonEmptyString,
   readRowNumber,
-  readRowString,
 } from "../../../data/sqlite/rows/sqlRowReaders";
 import { DOCUMENT_CALENDAR_INDEX_TABLE } from "../../../data/sqlite/schema/documentCalendarSchema";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
@@ -61,6 +61,54 @@ function buildIndexableKindsWhere(
       AND NOT (doc.document_id IS NOT NULL AND doc.snapshot_end_version = '')
     `,
   };
+}
+
+function readEntryState(
+  lockedExecSql: ExecSql,
+  indexableKinds: ReadonlyArray<StoredDocumentKind>,
+  localId: string,
+) {
+  const where = buildIndexableKindsWhere(indexableKinds);
+  return readDocumentCalendarIndexEntryState({
+    execSql: lockedExecSql,
+    liveVersionBind: [localId, ...where.bind],
+    // Scalar subquery: the live version of one hydrated, indexable document.
+    liveVersionSql: `
+      SELECT doc.snapshot_end_version
+      ${HYDRATED_DOCUMENTS_FROM}
+      WHERE d.local_id = ?
+        AND ${where.sql}
+      LIMIT 1`,
+    localId,
+  });
+}
+
+/** Removes a document's entry unless the document is indexable again. */
+async function removeEntryUnlessIndexable(input: {
+  readonly execSql: ExecSql;
+  readonly indexableKinds: ReadonlyArray<StoredDocumentKind>;
+  readonly localId: string;
+}): Promise<void> {
+  const { indexableKinds, localId } = input;
+  await runSerializedSqlMutation(input.execSql, async (lockedExecSql) =>
+    getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
+      async () => {
+        const state = await readEntryState(
+          lockedExecSql,
+          indexableKinds,
+          localId,
+        );
+        if (state.liveVersion === null) {
+          await removeDocumentCalendarIndexEntryInTransaction(
+            lockedExecSql,
+            localId,
+            state,
+          );
+        }
+      },
+      { behavior: "immediate" },
+    ),
+  );
 }
 
 export function resolveIndexableCalendarKinds(
@@ -139,27 +187,7 @@ export async function pruneOrphanedCalendarEntries(
     if (shouldAbort()) {
       return true;
     }
-    await runSerializedSqlMutation(execSql, async (lockedExecSql) =>
-      getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
-        async () => {
-          const stillIndexable = await lockedExecSql(
-            `SELECT 1 AS present
-             ${HYDRATED_DOCUMENTS_FROM}
-             WHERE d.local_id = ?
-               AND ${where.sql}
-             LIMIT 1`,
-            [localId, ...where.bind],
-          );
-          if (stillIndexable.length === 0) {
-            await deleteDocumentCalendarIndexInTransaction(
-              lockedExecSql,
-              localId,
-            );
-          }
-        },
-        { behavior: "immediate" },
-      ),
-    );
+    await removeEntryUnlessIndexable({ execSql, indexableKinds, localId });
   }
   return false;
 }
@@ -207,35 +235,6 @@ export async function listUnindexedCalendarCandidateIds(
 
 type IndexCalendarAttemptOutcome = "indexed" | "retry" | "skipped";
 
-async function cleanupMissingCalendarCandidate(input: {
-  readonly execSql: ExecSql;
-  readonly indexableKinds: ReadonlyArray<StoredDocumentKind>;
-  readonly localId: string;
-}): Promise<void> {
-  const where = buildIndexableKindsWhere(input.indexableKinds);
-  await runSerializedSqlMutation(input.execSql, async (lockedExecSql) =>
-    getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
-      async () => {
-        const stillIndexable = await lockedExecSql(
-          `SELECT 1 AS present
-           ${HYDRATED_DOCUMENTS_FROM}
-           WHERE d.local_id = ?
-             AND ${where.sql}
-           LIMIT 1`,
-          [input.localId, ...where.bind],
-        );
-        if (stillIndexable.length === 0) {
-          await deleteDocumentCalendarIndexInTransaction(
-            lockedExecSql,
-            input.localId,
-          );
-        }
-      },
-      { behavior: "immediate" },
-    ),
-  );
-}
-
 async function commitCalendarProjectionInTransaction(input: {
   readonly capturedVersion: string;
   readonly indexableKinds: ReadonlyArray<StoredDocumentKind>;
@@ -252,48 +251,36 @@ async function commitCalendarProjectionInTransaction(input: {
     lockedExecSql,
     projection,
   } = input;
-  const where = buildIndexableKindsWhere(indexableKinds);
-  const liveRows = await lockedExecSql(
-    `SELECT doc.snapshot_end_version AS snapshot_end_version
-     ${HYDRATED_DOCUMENTS_FROM}
-     WHERE d.local_id = ?
-       AND ${where.sql}
-     LIMIT 1`,
-    [localId, ...where.bind],
-  );
-  const liveRow = liveRows[0];
-  if (!liveRow) {
-    await deleteDocumentCalendarIndexInTransaction(lockedExecSql, localId);
+  // One read under the lock: the live version, the stored entry, whether it
+  // has items, and the FTS5 tables to keep in step.
+  const state = await readEntryState(lockedExecSql, indexableKinds, localId);
+  if (state.liveVersion === null) {
+    await removeDocumentCalendarIndexEntryInTransaction(
+      lockedExecSql,
+      localId,
+      state,
+    );
     return "skipped";
   }
-  const liveVersion = readRowString(liveRow, "snapshot_end_version");
-  if (liveVersion !== capturedVersion) {
+  if (state.liveVersion !== capturedVersion) {
     return "retry";
   }
-  const current = await lockedExecSql(
-    `SELECT index_version, snapshot_end_version
-     FROM "${DOCUMENT_CALENDAR_INDEX_TABLE}"
-     WHERE local_id = ?
-     LIMIT 1`,
-    [localId],
-  );
   if (
-    current[0] &&
-    readRowNumber(current[0], "index_version") ===
-      DOCUMENT_CALENDAR_INDEX_VERSION &&
-    readRowString(current[0], "snapshot_end_version") === capturedVersion
+    state.entry?.indexVersion === DOCUMENT_CALENDAR_INDEX_VERSION &&
+    state.entry.snapshotEndVersion === capturedVersion
   ) {
     return "skipped";
   }
   // Even when `extractCalendarItems` dynamically returns `null`, stamp an empty
   // ledger row for the current `(index_version, snapshot_end_version)` so later
   // backfill passes do not repeatedly restore this document's history.
-  await upsertDocumentCalendarIndexInTransaction({
+  await writeDocumentCalendarIndexEntryInTransaction({
     execSql: lockedExecSql,
     indexVersion: DOCUMENT_CALENDAR_INDEX_VERSION,
     localId,
     projection: projection ?? EMPTY_CALENDAR_PROJECTION,
     snapshotEndVersion: capturedVersion,
+    state,
   });
   return "indexed";
 }
@@ -313,7 +300,7 @@ async function attemptIndexPersistedCalendarDocument(input: {
       localId,
     );
   if (!document || !historyRestoreState) {
-    await cleanupMissingCalendarCandidate({ execSql, indexableKinds, localId });
+    await removeEntryUnlessIndexable({ execSql, indexableKinds, localId });
     return "skipped";
   }
 
