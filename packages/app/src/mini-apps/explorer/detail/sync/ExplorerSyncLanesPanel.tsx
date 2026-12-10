@@ -2,13 +2,20 @@ import {
   type ContainerDocumentQueries,
   type DomainScope,
   type DomainSyncSnapshot,
+  getDomainSyncCoordinatorSnapshot,
   requestAllDomainSyncLanes,
 } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
 import { MiniAppPanel } from "../../../../components/mini-app/MiniAppLayout";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
+import { useTearleadsExternalStoreSnapshot } from "../../../../providers/sdk/useTearleadsSubscription";
+import {
+  filterDismissedSyncLanes,
+  getOrCreateExplorerDismissedSyncLanes,
+} from "../../../../stores/explorer/explorerDismissedSyncLanes";
 import { EXPLORER_LABELS } from "../../labels";
+import { useExplorerClearCompletedAction } from "../../toolbar/useExplorerClearCompletedAction";
 import {
   ExplorerSyncLaneDetail,
   type ExplorerSyncLaneDocumentLinks,
@@ -90,6 +97,12 @@ export function ExplorerSyncLanesPanel(params: {
   const snapshot = useDomainSyncSnapshot(params.domainScope);
   const { documentQueries, domainScope, onOpenDocument, selectedLaneKey } =
     params;
+  const dismissedStore = getOrCreateExplorerDismissedSyncLanes(domainScope);
+  const dismissedLanes = useTearleadsExternalStoreSnapshot(dismissedStore);
+  const visibleSnapshot = useMemo(
+    () => filterDismissedSyncLanes(snapshot, dismissedLanes),
+    [dismissedLanes, snapshot],
+  );
   // Stable per database, so a lane detail's summary load runs once per lane.
   const loadDocumentSummary = useCallback(
     (localId: string) =>
@@ -111,6 +124,15 @@ export function ExplorerSyncLanesPanel(params: {
     () => requestAllDomainSyncLanes(domainScope),
     [domainScope],
   );
+  const hasCompletedLanes = useMemo(
+    () => visibleSnapshot.lanes.some((lane) => lane.status === "complete"),
+    [visibleSnapshot.lanes],
+  );
+  const handleClearCompleted = useCallback(() => {
+    dismissedStore.dismissCompleted(
+      getDomainSyncCoordinatorSnapshot(domainScope).lanes,
+    );
+  }, [dismissedStore, domainScope]);
 
   // Re-requesting is idempotent and must remain enabled while lanes are pending:
   // a stuck queue is exactly when this escape hatch is needed (issue #1672).
@@ -123,6 +145,13 @@ export function ExplorerSyncLanesPanel(params: {
           priority: 200,
         },
   );
+  useExplorerClearCompletedAction({
+    disabled: !hasCompletedLanes,
+    id: "explorer-sync-lanes-clear-completed",
+    label: EXPLORER_LABELS.syncLanesClearCompletedAction,
+    onClear: handleClearCompleted,
+    show: selectedLaneKey === null,
+  });
 
   return (
     <ExplorerSyncLanesPanelView
@@ -130,7 +159,9 @@ export function ExplorerSyncLanesPanel(params: {
       onOpenBlobDetail={params.onOpenBlobDetail}
       onOpenLaneDetail={params.onOpenLaneDetail}
       selectedLaneKey={params.selectedLaneKey}
-      snapshot={snapshot}
+      // Keep the raw snapshot for a direct/back-navigated lane detail route so
+      // a cleared lane's detail stays readable while the list/overview stay clean.
+      snapshot={selectedLaneKey !== null ? snapshot : visibleSnapshot}
     />
   );
 }

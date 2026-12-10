@@ -12,6 +12,7 @@ export {
 export {
   beginDomainSyncUploadLane,
   type CompletedDownloadItem,
+  clearDomainDownloadHistory,
   createDomainScope,
   type DomainDownloadHistory,
   type DomainDownloadHistorySnapshot,

@@ -7,7 +7,7 @@ import {
   requestAllDomainSyncLanes,
 } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   MiniAppButton,
   MiniAppNoticeBanner,
@@ -15,6 +15,7 @@ import {
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
+import { getOrCreateExplorerUploadHistory } from "../../../../stores/explorer/explorerUploadHistory";
 import { getQueueItems } from "../../../../stores/sync-queues/queueReadMachine";
 import { getOrCreatePendingWriteQueueStore } from "../../../../stores/sync-queues/syncQueueStores";
 import { useQueueRead } from "../../../../stores/sync-queues/useQueueRead";
@@ -25,6 +26,7 @@ import {
   getExplorerUploadsSummaryLabel,
   getExplorerWriteQueueSummaryLabel,
 } from "../../labels";
+import { useExplorerClearCompletedAction } from "../../toolbar/useExplorerClearCompletedAction";
 import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
 import {
   ExplorerWriteQueueEntryView,
@@ -39,7 +41,11 @@ import {
 } from "../sync/useWriteQueueActions";
 import { countWriteQueueWrites } from "../sync/writeQueueItems";
 import { ExplorerOutgoingTable } from "./ExplorerOutgoingTable";
-import { deriveOutgoingRows, type OutgoingRow } from "./outgoingRows";
+import {
+  deriveOutgoingRows,
+  getCompletedOutgoingUploadIds,
+  type OutgoingRow,
+} from "./outgoingRows";
 import { isOutstandingUploadStatus } from "./uploadTransfer";
 
 const NO_ITEMS: ReadonlyArray<PendingWriteQueueItem> = [];
@@ -358,10 +364,31 @@ export function ExplorerOutgoingPanel({
     dbReady ? documentQueries : null,
   );
   const actions = useWriteQueueActions(documentQueries, domainScope);
+  const writes = state.status === "failed" ? NO_ITEMS : getQueueItems(state);
+  // Only standalone completed uploads render as Complete in the table; an
+  // uploaded file whose document later acquired a pending write reads as that
+  // queued write instead, so clear only the standalone Complete rows.
+  const completedUploadIds = useMemo(
+    () =>
+      getCompletedOutgoingUploadIds({
+        uploads: shared.uploadManager.items,
+        writes,
+      }),
+    [shared.uploadManager.items, writes],
+  );
+  const completedUploadIdsRef = useRef(completedUploadIds);
+  useLayoutEffect(() => {
+    completedUploadIdsRef.current = completedUploadIds;
+  }, [completedUploadIds]);
   const handleRefresh = useCallback(
     () => requestAllDomainSyncLanes(domainScope),
     [domainScope],
   );
+  const handleClearCompleted = useCallback(() => {
+    const ids = completedUploadIdsRef.current;
+    if (ids.length === 0) return;
+    getOrCreateExplorerUploadHistory(domainScope).clearCompleted(new Set(ids));
+  }, [domainScope]);
   // The same Refresh as Incoming: re-request sync for the scope, which
   // re-drives each imported file's existing upload (never re-importing it)
   // and every queued write, an entry's included.
@@ -369,6 +396,13 @@ export function ExplorerOutgoingPanel({
     disabled: !shared.online || !shared.isAuthenticated,
     onRefresh: handleRefresh,
     priority: 200,
+  });
+  useExplorerClearCompletedAction({
+    disabled: completedUploadIds.length === 0,
+    id: "explorer-outgoing-clear-completed",
+    label: EXPLORER_LABELS.outgoingClearCompletedAction,
+    onClear: handleClearCompleted,
+    show: shared.selectedEntryKey === null,
   });
 
   return (
@@ -381,7 +415,7 @@ export function ExplorerOutgoingPanel({
         error={state.status === "failed" ? state.message : null}
         loading={state.status === "loading"}
         snapshot={snapshot}
-        writes={state.status === "failed" ? NO_ITEMS : getQueueItems(state)}
+        writes={writes}
       />
     </MiniAppPanel>
   );

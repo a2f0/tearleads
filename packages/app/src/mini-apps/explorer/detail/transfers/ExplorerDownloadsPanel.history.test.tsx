@@ -12,6 +12,7 @@ import {
 import {
   useWindowRefreshMenuItem,
   useWindowRefreshMenuItemValue,
+  useWindowTitleBarActions,
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import {
@@ -23,6 +24,7 @@ import {
   within,
 } from "@testing-library/react";
 import * as TearleadsProvider from "../../../../providers/sdk/TearleadsProvider";
+import { EXPLORER_LABELS } from "../../labels";
 import {
   type ExplorerDownloadDestinations,
   ExplorerDownloadsPanel,
@@ -50,11 +52,30 @@ afterEach(() => {
 
 function ToolbarProbe() {
   const refresh = useWindowRefreshMenuItemValue();
-  return refresh ? (
-    <button disabled={refresh.disabled} onClick={refresh.onClick} type="button">
-      {refresh.label}
-    </button>
-  ) : null;
+  const actions = useWindowTitleBarActions();
+  return (
+    <>
+      {refresh ? (
+        <button
+          disabled={refresh.disabled}
+          onClick={refresh.onClick}
+          type="button"
+        >
+          {refresh.label}
+        </button>
+      ) : null}
+      {actions.map((action) => (
+        <button
+          disabled={action.disabled}
+          key={action.id}
+          onClick={action.onClick}
+          type="button"
+        >
+          {action.label}
+        </button>
+      ))}
+    </>
+  );
 }
 
 // Stands in for the Explorer's own reconciliation Refresh, which the view
@@ -278,4 +299,42 @@ test("Downloads owns the toolbar Refresh only while it is open", async () => {
   fireEvent.click(view.getByRole("button", { name: "Refresh" }));
   expect(explorerRefreshes).toBe(1);
   expect(laneRuns).toBe(1);
+});
+
+test("Clear completed downloads removes finished rows without touching pending ones", async () => {
+  const domainScope = createDomainScope();
+  const { documentQueries, finish } = createQueue(domainScope);
+  const view = render(renderDownloads({ documentQueries, domainScope }));
+  await waitFor(() =>
+    expect(view.getByText("2 pending downloads")).toBeTruthy(),
+  );
+
+  const clearButton = (await view.findByRole("button", {
+    name: EXPLORER_LABELS.downloadsClearCompletedAction,
+  })) as HTMLButtonElement;
+  expect(clearButton.disabled).toBe(true);
+
+  act(() => {
+    finish("alpha");
+  });
+  await waitFor(() =>
+    expectRow(view, "Alpha", { percent: "100", status: "Complete" }),
+  );
+  expect(clearButton.disabled).toBe(false);
+
+  fireEvent.click(clearButton);
+
+  await waitFor(() => expect(view.queryByText("Alpha")).toBeNull());
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(clearButton.disabled).toBe(true);
+  expectRow(view, "Beta", { percent: "25", status: "More pages pending" });
+
+  // A subsequent completion appears normally and re-enables the button.
+  act(() => {
+    finish("beta");
+  });
+  await waitFor(() =>
+    expectRow(view, "Beta", { percent: "100", status: "Complete" }),
+  );
+  expect(clearButton.disabled).toBe(false);
 });

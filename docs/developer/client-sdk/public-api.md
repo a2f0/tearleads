@@ -51,7 +51,9 @@ holds the next cursor (`null` keeps the stored one) and `settled`, written
 together; a lane never settled is
 [listed again](device-first/architecture.md#owed-document-lanes) at the next start.
 `listCompletedDownloads(refs)` gave way to the
-[download history](runtime-behavior.md#explorer-hydration-and-pending-downloads).
+[download history](runtime-behavior.md#explorer-hydration-and-pending-downloads)
+(including
+[`clearDomainDownloadHistory`](../../../packages/client-sdk/src/data/sync/downloadHistory.ts)).
 
 See [container views](container-views.md) for the app extension point,
 read-only behavior and fallback rules. These methods use existing root-exported

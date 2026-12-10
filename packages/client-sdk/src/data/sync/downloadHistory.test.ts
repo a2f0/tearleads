@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createDomainScope } from "../shared/domainScope";
 import {
   type CompletedDownloadItem,
+  clearDomainDownloadHistory,
   getDomainDownloadHistorySnapshot,
   recordDomainCompletedDownload,
   subscribeToDomainDownloadHistory,
@@ -110,4 +111,35 @@ test("an unchanged history keeps its snapshot reference", () => {
   const first = getDomainDownloadHistorySnapshot(scope);
 
   expect(getDomainDownloadHistorySnapshot(scope)).toBe(first);
+});
+
+test("clear drops recorded completions, notifies once, and ignores empty scopes", () => {
+  const scope = createDomainScope();
+  const emptyScope = createDomainScope();
+  let notifications = 0;
+  subscribeToDomainDownloadHistory(scope, () => {
+    notifications += 1;
+  });
+
+  clearDomainDownloadHistory(emptyScope);
+  clearDomainDownloadHistory(scope);
+  expect(notifications).toBe(0);
+
+  recordDomainCompletedDownload(scope, document("alpha"));
+  recordDomainCompletedDownload(scope, document("beta"));
+  notifications = 0;
+
+  clearDomainDownloadHistory(scope);
+  const afterClear = getDomainDownloadHistorySnapshot(scope);
+  expect(afterClear.completed).toEqual([]);
+  expect(notifications).toBe(1);
+
+  clearDomainDownloadHistory(scope);
+  expect(getDomainDownloadHistorySnapshot(scope)).toBe(afterClear);
+  expect(notifications).toBe(1);
+
+  recordDomainCompletedDownload(scope, document("gamma"));
+  expect(getDomainDownloadHistorySnapshot(scope).completed).toEqual([
+    document("gamma"),
+  ]);
 });

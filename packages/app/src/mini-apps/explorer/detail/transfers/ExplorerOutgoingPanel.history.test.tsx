@@ -9,6 +9,7 @@ import {
 import {
   useWindowRefreshMenuItem,
   useWindowRefreshMenuItemValue,
+  useWindowTitleBarActions,
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import {
@@ -19,8 +20,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { item as createWriteQueueItem } from "../../../../../test/helpers/explorer/syncPanelFixtures";
+import { getOrCreateExplorerUploadHistory } from "../../../../stores/explorer/explorerUploadHistory";
 import type { ImportExplorerDroppedFiles } from "../../../../stores/explorer/useExplorerDroppedFileImport";
 import { useExplorerUploadManager } from "../../hooks/useExplorerUploadManager";
+import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerOutgoingPanel } from "./ExplorerOutgoingPanel";
 
 const scopes: DomainScope[] = [];
@@ -34,11 +38,30 @@ afterEach(() => {
 
 function ToolbarProbe() {
   const refresh = useWindowRefreshMenuItemValue();
-  return refresh ? (
-    <button disabled={refresh.disabled} onClick={refresh.onClick} type="button">
-      {refresh.label}
-    </button>
-  ) : null;
+  const actions = useWindowTitleBarActions();
+  return (
+    <>
+      {refresh ? (
+        <button
+          disabled={refresh.disabled}
+          onClick={refresh.onClick}
+          type="button"
+        >
+          {refresh.label}
+        </button>
+      ) : null}
+      {actions.map((action) => (
+        <button
+          disabled={action.disabled}
+          key={action.id}
+          onClick={action.onClick}
+          type="button"
+        >
+          {action.label}
+        </button>
+      ))}
+    </>
+  );
 }
 
 function ExplorerRefresh(params: { onRefresh: () => void }) {
@@ -47,7 +70,9 @@ function ExplorerRefresh(params: { onRefresh: () => void }) {
 }
 
 interface HarnessProps {
-  documentQueries: Pick<ContainerDocumentQueries, "loadDocumentSyncState">;
+  dbReady?: boolean;
+  documentQueries: Pick<ContainerDocumentQueries, "loadDocumentSyncState"> &
+    Partial<Pick<ContainerDocumentQueries, "listPendingWrites">>;
   domainScope: DomainScope;
   importDroppedFiles: ImportExplorerDroppedFiles;
   onExplorerRefresh?: () => void;
@@ -73,7 +98,7 @@ function Harness(props: HarnessProps) {
       {props.showOutgoing === false ? null : (
         <ExplorerOutgoingPanel
           billingBlockedOrganizationId={null}
-          dbReady={false}
+          dbReady={props.dbReady ?? false}
           documentQueries={props.documentQueries as ContainerDocumentQueries}
           domainScope={props.domainScope}
           isAuthenticated
@@ -265,4 +290,142 @@ test("Refresh stays the Outgoing one on a write-queue entry's detail", async () 
       .getSnapshot()
       .lanes.find((lane) => lane.key === "documents:alpha")?.status,
   ).toBe("complete");
+  expect(
+    view.queryByRole("button", {
+      name: EXPLORER_LABELS.outgoingClearCompletedAction,
+    }),
+  ).toBeNull();
+});
+
+test("Clear completed uploads drops only Complete rows and preserves non-complete ones", async () => {
+  const world = createUploadWorld();
+  const startRef = { current: (_files: ReadonlyArray<File>) => {} };
+  const props = { ...world, startRef };
+  const view = render(<Harness {...props} />);
+
+  const clearButton = (await view.findByRole("button", {
+    name: EXPLORER_LABELS.outgoingClearCompletedAction,
+  })) as HTMLButtonElement;
+  expect(clearButton.disabled).toBe(true);
+
+  act(() => {
+    startRef.current([
+      new File(["Alpha"], "alpha.txt", { type: "text/plain" }),
+      new File(["Beta"], "beta.txt", { type: "text/plain" }),
+    ]);
+    // Add non-complete terminal upload rows to verify only Complete is cleared.
+    getOrCreateExplorerUploadHistory(world.domainScope).add([
+      {
+        containerId: "folder",
+        error: "Permission denied",
+        fileName: "failed.txt",
+        fileSize: 12,
+        id: "upload-failed",
+        localId: null,
+        status: "failed",
+        storageKeys: [],
+      },
+      {
+        containerId: "folder",
+        error: null,
+        fileName: "cancelled.txt",
+        fileSize: 12,
+        id: "upload-cancelled",
+        localId: null,
+        status: "cancelled",
+        storageKeys: [],
+      },
+    ]);
+  });
+
+  await waitFor(() => expect(view.getByText("alpha.txt")).toBeTruthy());
+  expect(clearButton.disabled).toBe(true);
+
+  await refreshAndSettle(view, world.domainScope);
+  await waitFor(() =>
+    expectRow(view, "alpha.txt", { percent: "100", status: "Complete" }),
+  );
+  expect(clearButton.disabled).toBe(false);
+
+  fireEvent.click(clearButton);
+
+  await waitFor(() => expect(view.queryByText("alpha.txt")).toBeNull());
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(clearButton.disabled).toBe(true);
+  expectRow(view, "beta.txt", { percent: "50", status: "Pending sync" });
+  expect(view.getByText("failed.txt")).toBeTruthy();
+  expect(view.getByText("cancelled.txt")).toBeTruthy();
+});
+
+test("Clear completed uploads stays disabled when the only uploaded file has a pending write", async () => {
+  const world = createUploadWorld();
+  const pendingWrite = createWriteQueueItem({
+    containerId: "folder",
+    localId: "alpha",
+    name: "Alpha",
+    organizationId: null,
+    remoteId: "remote-alpha",
+  });
+  const startRef = { current: (_files: ReadonlyArray<File>) => {} };
+  const view = render(
+    <Harness
+      {...world}
+      dbReady
+      documentQueries={{
+        ...world.documentQueries,
+        listPendingWrites: async () => [pendingWrite],
+      }}
+      startRef={startRef}
+    />,
+  );
+
+  act(() => {
+    getOrCreateExplorerUploadHistory(world.domainScope).add([
+      {
+        containerId: "folder",
+        error: null,
+        fileName: "alpha.txt",
+        fileSize: 12,
+        id: "upload-alpha",
+        localId: "alpha",
+        status: "uploaded",
+        storageKeys: [],
+      },
+    ]);
+  });
+
+  await waitFor(() => expect(view.getByText("alpha.txt")).toBeTruthy());
+  expectRow(view, "alpha.txt", { percent: "25", status: "Queued" });
+  const clearButton = view.getByRole("button", {
+    name: EXPLORER_LABELS.outgoingClearCompletedAction,
+  }) as HTMLButtonElement;
+  expect(clearButton.disabled).toBe(true);
+
+  // Adding a standalone Complete upload enables Clear; clicking it removes only
+  // the standalone Complete row while keeping the joined queued file intact.
+  act(() => {
+    getOrCreateExplorerUploadHistory(world.domainScope).add([
+      {
+        containerId: "folder",
+        error: null,
+        fileName: "standalone.txt",
+        fileSize: 24,
+        id: "upload-standalone",
+        localId: "standalone",
+        status: "uploaded",
+        storageKeys: [],
+      },
+    ]);
+  });
+
+  await waitFor(() =>
+    expectRow(view, "standalone.txt", { percent: "100", status: "Complete" }),
+  );
+  expect(clearButton.disabled).toBe(false);
+
+  fireEvent.click(clearButton);
+
+  await waitFor(() => expect(view.queryByText("standalone.txt")).toBeNull());
+  expectRow(view, "alpha.txt", { percent: "25", status: "Queued" });
+  expect(clearButton.disabled).toBe(true);
 });

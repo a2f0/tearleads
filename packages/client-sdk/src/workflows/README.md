@@ -331,7 +331,8 @@ The `sync` facade exposes read-only snapshots of the scope's coordinator lanes
 [`subscribeToDomainSyncCoordinator`](../data/sync/syncCoordinator.ts)) and
 finished downloads, newest first, recorded whether or not a view is open
 ([`getDomainDownloadHistorySnapshot`](../data/sync/downloadHistory.ts),
-[`subscribeToDomainDownloadHistory`](../data/sync/downloadHistory.ts)), for host
+[`subscribeToDomainDownloadHistory`](../data/sync/downloadHistory.ts),
+[`clearDomainDownloadHistory`](../data/sync/downloadHistory.ts)), for host
 diagnostics and UI that must not touch coordinator internals or policy.
 [`getOrCreateDomainDownloadHistory`](../data/sync/downloadHistory.ts) mirrors
 [`getOrCreateDomainSyncCoordinator`](../data/sync/syncCoordinator.ts).

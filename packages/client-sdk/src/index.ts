@@ -857,6 +857,7 @@ export type {
 } from "./workflows/sync";
 export {
   classifySyncRefusalCode,
+  clearDomainDownloadHistory,
   clearRemoteSyncState,
   getDomainDownloadHistorySnapshot,
   getDomainSyncCoordinatorSnapshot,
