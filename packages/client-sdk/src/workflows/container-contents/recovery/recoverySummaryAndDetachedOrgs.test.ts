@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { countingExecSql } from "../../../../test/helpers/data/statementCounting";
 import { LocalSyncNoticeRepository } from "../../../data/persistence/container-contents/localSyncNoticePersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import { LOCAL_INTENT_LANES } from "../../../data/sqlite/schema";
@@ -156,6 +157,77 @@ test("RecoverySummary and recovery queries surface detached organizations and no
       retainedFolderCount: 1,
       totalCount: 7,
     });
+
+    // One statement per refresh (was four), whichever arms the scope keeps.
+    const counted = countingExecSql(execSql);
+    const countedQueries = createContainerDocumentQueriesFromRuntime({
+      infra: { execSql: counted.execSql },
+    });
+    const scopes = [
+      {
+        expected: summary,
+        scope: {
+          accessibleOrganizationIds,
+          currentOrganizationId: "org-active",
+        },
+      },
+      {
+        // No active organization: detached and unattributed state only.
+        expected: {
+          activeOrgItemCount: 1,
+          detachedOrgItemCount: 4,
+          noticeCount: 1,
+          orphanedDocumentCount: 2,
+          pendingFolderMoveCount: 1,
+          retainedFolderCount: 1,
+          totalCount: 5,
+        },
+        scope: { accessibleOrganizationIds, currentOrganizationId: null },
+      },
+      {
+        // No organization at all: the folder arms drop out of the statement.
+        expected: {
+          activeOrgItemCount: 1,
+          detachedOrgItemCount: 0,
+          noticeCount: 0,
+          orphanedDocumentCount: 1,
+          pendingFolderMoveCount: 0,
+          retainedFolderCount: 0,
+          totalCount: 1,
+        },
+        scope: { currentOrganizationId: null },
+      },
+    ];
+    // The first call through a new handle also ensures the schema.
+    await countedQueries.getRecoverySummary({ currentOrganizationId: null });
+    const summaryStatements = async (
+      scope: Parameters<typeof countedQueries.getRecoverySummary>[0],
+      expected: unknown,
+    ) => {
+      let counts: unknown;
+      const statements = await counted.count(async () => {
+        counts = await countedQueries.getRecoverySummary(scope);
+      });
+      expect(counts).toEqual(expected);
+      return statements;
+    };
+    for (const { expected, scope } of scopes)
+      expect(await summaryStatements(scope, expected)).toBe(1);
+    // Every arm binds the accessible organizations. Past the bind budget the
+    // arms are read one by one, with the same counts.
+    const manyOrganizations = [
+      ...accessibleOrganizationIds,
+      ...Array.from({ length: 300 }, (_, index) => `org-other-${index}`),
+    ];
+    expect(
+      await summaryStatements(
+        {
+          accessibleOrganizationIds: manyOrganizations,
+          currentOrganizationId: "org-active",
+        },
+        summary,
+      ),
+    ).toBe(4);
 
     const itemWindow = await queries.listContainerItemWindow({
       accessibleOrganizationIds,

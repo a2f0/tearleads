@@ -81,6 +81,32 @@ function buildNoticeScopeWhere(
 }
 
 /**
+ * `buildNoticeScopeWhere` as a raw predicate over `columnSql`, for a caller
+ * that reads notices as one arm of a larger raw statement (the recovery
+ * summary). The two must select the same notices.
+ */
+export function getLocalSyncNoticeScopeSql(
+  columnSql: string,
+  scope: LocalSyncNoticeOrganizationScope,
+): { bind: string[]; sql: string } {
+  const currentOrgId = scope.currentOrganizationId?.trim() ?? "";
+  const accessible = normalizeScopeIds(scope.accessibleOrganizationIds) ?? [];
+  const alternatives = [`${columnSql} IS NULL`, `${columnSql} = ''`];
+  const bind: string[] = [];
+  if (currentOrgId.length > 0) {
+    alternatives.unshift(`${columnSql} = ?`);
+    bind.push(currentOrgId);
+  }
+  if (accessible.length > 0) {
+    alternatives.push(
+      `${columnSql} NOT IN (${accessible.map(() => "?").join(", ")})`,
+    );
+    bind.push(...accessible);
+  }
+  return { bind, sql: `(${alternatives.join(" OR ")})` };
+}
+
+/**
  * Inserts one local sync notice and prunes overflow beyond
  * `MAX_LOCAL_SYNC_NOTICES` inside an existing SQLite transaction so a
  * structural revert and its user-facing notice commit atomically.
@@ -213,26 +239,6 @@ export class LocalSyncNoticeRepository {
       .from(localSyncNotices);
     const rows = whereClause ? await query.where(whereClause) : await query;
     return Number(rows[0]?.total ?? 0);
-  }
-
-  async countNoticesByOrganization(
-    scope: LocalSyncNoticeOrganizationScope,
-  ): Promise<Array<{ item_count: number; organization_id: string | null }>> {
-    await this.ensureSchema();
-    const whereClause = buildNoticeScopeWhere(scope);
-    const query = getClientSQLitePersistenceRuntime(this.execSql)
-      .db.select({
-        item_count: count(),
-        organization_id: localSyncNotices.organizationId,
-      })
-      .from(localSyncNotices);
-    const rows = whereClause
-      ? await query.where(whereClause).groupBy(localSyncNotices.organizationId)
-      : await query.groupBy(localSyncNotices.organizationId);
-    return rows.map((row) => ({
-      item_count: Number(row.item_count ?? 0),
-      organization_id: row.organization_id ?? null,
-    }));
   }
 
   async dismissNotice(id: string): Promise<boolean> {
