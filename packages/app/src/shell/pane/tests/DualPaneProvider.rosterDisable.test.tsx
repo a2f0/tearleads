@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import type { Tearleads } from "@tearleads/client-sdk";
 import {
   cleanup,
   fireEvent,
@@ -8,10 +9,13 @@ import {
 } from "@testing-library/react";
 import invariant from "invariant";
 import {
+  getPaneRoot,
   getPaneUserId,
   interact,
+  renderDualPane,
+  waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
-import { renderSeededDemo } from "../../../../test/helpers/dual-pane/dualPaneMiniAppKit";
+import { CapturePeerRuntime } from "../../../../test/helpers/dual-pane/dualPaneMiniAppKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
 import { addPeerToAdminsGroup } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventRouter";
@@ -32,8 +36,17 @@ test.each(["none", "read", "commit"] as const)(
   "roster status follows the committed membership without a reload (failure: %s)",
   async (failure) => {
     useTestApiAppHandlers();
-    const { leftPane, rightPane, leftRuntime } = await renderSeededDemo();
+    const runtimes: Partial<Record<"left" | "right", Tearleads>> = {};
+    const view = renderDualPane({
+      children: <CapturePeerRuntime runtimes={runtimes} />,
+    });
+    const leftPane = getPaneRoot(view, "left");
+    const rightPane = getPaneRoot(view, "right");
+    await waitForDualPaneProvisioning(leftPane, rightPane);
     const peerUserId = getPaneUserId(rightPane);
+    const leftRuntime = runtimes.left;
+    invariant(leftRuntime, "Expected left peer runtime.");
+    await importPeerIntoRoster(leftPane, peerUserId);
     await addPeerToAdminsGroup(leftPane, peerUserId);
     await interact(() => {
       fireEvent.click(
