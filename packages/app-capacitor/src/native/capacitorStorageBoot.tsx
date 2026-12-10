@@ -106,6 +106,7 @@ export function StorageBootRecovery({
 export function renderStorageBootError(deps: {
   readonly clearLocalStorage: () => void;
   readonly clearNativeCache: () => Promise<void>;
+  readonly clearSessionStorage?: () => void;
   readonly error: unknown;
   readonly pinStore: StoragePinStore;
   readonly reload: () => void;
@@ -123,6 +124,7 @@ export function renderStorageBootError(deps: {
         executeStorageBootReset({
           clearLocalStorage: deps.clearLocalStorage,
           clearNativeCache: deps.clearNativeCache,
+          clearSessionStorage: deps.clearSessionStorage,
           pinStore: deps.pinStore,
           reload: deps.reload,
         })

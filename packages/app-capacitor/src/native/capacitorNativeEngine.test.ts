@@ -102,7 +102,11 @@ function createFakeEnginePlugin() {
       blobs.set(upload.key, combined);
     },
     async getCapabilities() {
-      return { nativeBlobs: true, nativeSqlite: true };
+      return {
+        hasNativeData: blobs.size > 0,
+        nativeBlobs: true,
+        nativeSqlite: true,
+      };
     },
     async sqliteRpc({ connectionId, method, paramsJson }) {
       sqliteCalls.push({
@@ -133,6 +137,7 @@ function createFakeEnginePlugin() {
 test("resolveCapacitorNativeEngineCapabilities validates capability flags", async () => {
   const { plugin } = createFakeEnginePlugin();
   expect(await resolveCapacitorNativeEngineCapabilities(plugin)).toEqual({
+    hasNativeData: false,
     nativeBlobs: true,
     nativeSqlite: true,
   });
@@ -162,7 +167,7 @@ test("selectAndPinCapacitorStorageBackend pins first launch, keeps webview insta
   // Fresh install without native SQLite pins to webview.
   expect(
     selectAndPinCapacitorStorageBackend(
-      { nativeBlobs: true, nativeSqlite: false },
+      { hasNativeData: false, nativeBlobs: true, nativeSqlite: false },
       store,
     ),
   ).toBe("webview");
@@ -171,7 +176,7 @@ test("selectAndPinCapacitorStorageBackend pins first launch, keeps webview insta
   // Later upgrade with native SQLite enabled stays on webview instead of stranding data.
   expect(
     selectAndPinCapacitorStorageBackend(
-      { nativeBlobs: true, nativeSqlite: true },
+      { hasNativeData: false, nativeBlobs: true, nativeSqlite: true },
       store,
     ),
   ).toBe("webview");
@@ -180,7 +185,7 @@ test("selectAndPinCapacitorStorageBackend pins first launch, keeps webview insta
   clearPinnedCapacitorStorageBackend(store);
   expect(
     selectAndPinCapacitorStorageBackend(
-      { nativeBlobs: true, nativeSqlite: true },
+      { hasNativeData: false, nativeBlobs: true, nativeSqlite: true },
       store,
     ),
   ).toBe("native");
@@ -189,15 +194,32 @@ test("selectAndPinCapacitorStorageBackend pins first launch, keeps webview insta
   // Missing native SQLite on a previously native vault fails closed.
   expect(() =>
     selectAndPinCapacitorStorageBackend(
-      { nativeBlobs: true, nativeSqlite: false },
+      { hasNativeData: true, nativeBlobs: true, nativeSqlite: false },
       store,
     ),
   ).toThrow("refusing to fall back to WebView storage");
 
+  // Lost localStorage pin when native vault files exist on disk still refuses WebView fallback.
+  clearPinnedCapacitorStorageBackend(store);
+  expect(() =>
+    selectAndPinCapacitorStorageBackend(
+      { hasNativeData: true, nativeBlobs: true, nativeSqlite: false },
+      store,
+      true,
+    ),
+  ).toThrow("Existing native vault files were found on disk");
+  expect(
+    selectAndPinCapacitorStorageBackend(
+      { hasNativeData: true, nativeBlobs: true, nativeSqlite: true },
+      store,
+      true,
+    ),
+  ).toBe("native");
+
   // Unknown marker fails closed.
   expect(() =>
     resolveCapacitorStorageBackend(
-      { nativeBlobs: true, nativeSqlite: true },
+      { hasNativeData: false, nativeBlobs: true, nativeSqlite: true },
       "corrupt",
     ),
   ).toThrow("Unknown persisted Capacitor storage backend marker");
@@ -217,7 +239,7 @@ test("selectAndPinCapacitorStorageBackend pins to webview when no marker exists 
 
   expect(
     selectAndPinCapacitorStorageBackend(
-      { nativeBlobs: true, nativeSqlite: true },
+      { hasNativeData: false, nativeBlobs: true, nativeSqlite: true },
       store,
       true,
     ),
@@ -356,10 +378,19 @@ test("createCapacitorNativeSQLiteRuntime executes object/array rows and handles 
     rows: [[1, "alice", null]],
   });
 
-  // Conditional delete aborts deletion and closes if current() turns false.
+  // Conditional delete aborts deletion and closes if current() turns false,
+  // and proceeds to delete if current() remains true.
   await runtime.client.delete(() => false);
-  const lastTwo = sqliteCalls.slice(-2).map((entry) => entry.method);
-  expect(lastTwo).toEqual(["prepareDelete", "close"]);
+  expect(sqliteCalls.slice(-2).map((entry) => entry.method)).toEqual([
+    "prepareDelete",
+    "close",
+  ]);
+
+  await runtime.client.delete(() => true);
+  expect(sqliteCalls.slice(-2).map((entry) => entry.method)).toEqual([
+    "prepareDelete",
+    "delete",
+  ]);
 
   // renewClient retires the previous client and allocates a new connection ID.
   const prevClient = runtime.client;

@@ -134,6 +134,7 @@ final class TearleadsEngineCoreTests: XCTestCase {
 
         try store.wipeAll()
         XCTAssertFalse(FileManager.default.fileExists(atPath: blobsDir.path))
+        XCTAssertFalse(tearleadsDirectoryHasFiles(blobsDir))
     }
 
     func testDeriveNativeSqliteKeyRequiresCanonical32ByteBase64Or64Hex() throws {

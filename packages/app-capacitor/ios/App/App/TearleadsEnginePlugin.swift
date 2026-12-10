@@ -82,10 +82,16 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func getCapabilities(_ call: CAPPluginCall) {
-        call.resolve([
-            "nativeBlobs": true,
-            "nativeSqlite": sqliteManager != nil
-        ])
+        runOnQueue(call) { plugin in
+            let hasNativeData =
+                tearleadsDirectoryHasFiles(plugin.sqliteDir) ||
+                tearleadsDirectoryHasFiles(plugin.blobsDir)
+            call.resolve([
+                "hasNativeData": hasNativeData,
+                "nativeBlobs": true,
+                "nativeSqlite": plugin.sqliteManager != nil
+            ])
+        }
     }
 
     @objc func blobStat(_ call: CAPPluginCall) {

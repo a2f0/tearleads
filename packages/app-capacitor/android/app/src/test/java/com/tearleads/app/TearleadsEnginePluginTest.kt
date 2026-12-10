@@ -120,6 +120,7 @@ class TearleadsEnginePluginTest {
 
         store.wipeAll()
         assertFalse(blobsDir.exists())
+        assertFalse(tearleadsDirectoryHasFiles(blobsDir))
     }
 
     @Test

@@ -24,6 +24,7 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     private lateinit var rootDir: File
+    private lateinit var blobsDir: File
     private lateinit var sqliteDir: File
     private var initializedOnIo = false
     private lateinit var blobStore: TearleadsNativeBlobStore
@@ -31,12 +32,12 @@ class TearleadsEnginePlugin : Plugin() {
 
     override fun load() {
         rootDir = File(context.noBackupFilesDir, "tearleads")
+        blobsDir = File(rootDir, "blobs")
         sqliteDir = File(rootDir, "sqlite")
     }
 
     private fun ensureInitializedOnIo() {
         if (initializedOnIo) return
-        val blobsDir = File(rootDir, "blobs")
         blobStore = TearleadsNativeBlobStore(blobsDir)
         sqliteManager = if (TearleadsNativeSqliteBridge.isAvailable) {
             TearleadsNativeSqliteManager(
@@ -67,8 +68,11 @@ class TearleadsEnginePlugin : Plugin() {
     @PluginMethod
     fun getCapabilities(call: PluginCall) {
         runOnIo(call) {
+            val hasNativeData =
+                tearleadsDirectoryHasFiles(sqliteDir) || tearleadsDirectoryHasFiles(blobsDir)
             call.resolve(
                 JSObject()
+                    .put("hasNativeData", hasNativeData)
                     .put("nativeBlobs", true)
                     .put("nativeSqlite", sqliteManager != null),
             )

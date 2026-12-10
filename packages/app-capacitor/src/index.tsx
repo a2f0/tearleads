@@ -79,6 +79,7 @@ if (!storageBoot.ok) {
   renderStorageBootError({
     clearLocalStorage: () => window.localStorage.clear(),
     clearNativeCache: clearCapacitorNativeCache,
+    clearSessionStorage: () => window.sessionStorage.clear(),
     error: storageBoot.error,
     pinStore: window.localStorage,
     reload: () => window.location.reload(),

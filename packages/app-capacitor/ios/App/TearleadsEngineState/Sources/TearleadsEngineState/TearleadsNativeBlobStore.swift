@@ -72,7 +72,14 @@ func tearleadsEnsurePrivateDirectory(_ url: URL) throws {
         [.posixPermissions: 0o700],
         ofItemAtPath: url.path
     )
-    tearleadsExcludeFromBackup(url)
+    applyFileProtectionBestEffort(url)
+}
+
+func tearleadsDirectoryHasFiles(_ url: URL) -> Bool {
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
+        return false
+    }
+    return !entries.isEmpty
 }
 
 private func randomUploadIdHex() -> String {

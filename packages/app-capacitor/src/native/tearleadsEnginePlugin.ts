@@ -1,6 +1,7 @@
 import { registerPlugin } from "@capacitor/core";
 
 export interface TearleadsEngineCapabilities {
+  readonly hasNativeData: boolean;
   readonly nativeBlobs: boolean;
   readonly nativeSqlite: boolean;
 }
@@ -99,6 +100,14 @@ export function resolveCapacitorStorageBackend(
       `Unknown persisted Capacitor storage backend marker: ${pinnedBackend}`,
     );
   }
+  if (capabilities.hasNativeData) {
+    if (!nativeReady) {
+      throw new Error(
+        "Existing native vault files were found on disk, but the native storage engine is unavailable; refusing to fall back to WebView storage.",
+      );
+    }
+    return "native";
+  }
   if (hasExistingWebViewData) {
     return "webview";
   }
@@ -195,12 +204,17 @@ export async function resolveCapacitorNativeEngineCapabilities(
   if (typeof raw !== "object" || raw === null) {
     throw new Error("TearleadsEngine.getCapabilities returned invalid data.");
   }
+  const hasNativeData = Reflect.get(raw, "hasNativeData");
   const nativeBlobs = Reflect.get(raw, "nativeBlobs");
   const nativeSqlite = Reflect.get(raw, "nativeSqlite");
-  if (typeof nativeBlobs !== "boolean" || typeof nativeSqlite !== "boolean") {
+  if (
+    typeof hasNativeData !== "boolean" ||
+    typeof nativeBlobs !== "boolean" ||
+    typeof nativeSqlite !== "boolean"
+  ) {
     throw new Error(
       "TearleadsEngine.getCapabilities returned malformed flags.",
     );
   }
-  return { nativeBlobs, nativeSqlite };
+  return { hasNativeData, nativeBlobs, nativeSqlite };
 }

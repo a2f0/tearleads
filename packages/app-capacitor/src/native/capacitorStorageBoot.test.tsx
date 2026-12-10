@@ -12,6 +12,7 @@ import {
 } from "./storageBootRecoveryState";
 import {
   CAPACITOR_STORAGE_BACKEND_KEY,
+  detectExistingWebViewVaultData,
   type StoragePinStore,
 } from "./tearleadsEnginePlugin";
 
@@ -29,7 +30,7 @@ function createMemoryPinStore(initial?: Record<string, string>) {
   return { map, store };
 }
 
-test("resolveCapacitorBootStorage skips native check on web and reports boot errors to diagnostics", async () => {
+test("resolveCapacitorBootStorage skips native and IndexedDB probes for web and webview-pinned devices", async () => {
   const { store } = createMemoryPinStore();
   expect(
     await resolveCapacitorBootStorage({
@@ -37,6 +38,23 @@ test("resolveCapacitorBootStorage skips native check on web and reports boot err
       pinStore: store,
       readCapabilities: async () => {
         throw new Error("should not run on web");
+      },
+    }),
+  ).toEqual({ ok: true, useNativeStorage: false });
+
+  // Existing webview-pinned device succeeds even if native probe and IndexedDB fail.
+  const webviewPinned = createMemoryPinStore({
+    [CAPACITOR_STORAGE_BACKEND_KEY]: "webview",
+  });
+  expect(
+    await resolveCapacitorBootStorage({
+      detectExistingWebViewData: async () => {
+        throw new Error("should not scan IndexedDB when pinned");
+      },
+      isNativePlatform: true,
+      pinStore: webviewPinned.store,
+      readCapabilities: async () => {
+        throw new Error("JNI load error");
       },
     }),
   ).toEqual({ ok: true, useNativeStorage: false });
@@ -56,11 +74,17 @@ test("resolveCapacitorBootStorage skips native check on web and reports boot err
     [CAPACITOR_STORAGE_BACKEND_KEY]: "native",
   });
   const failed = await resolveCapacitorBootStorage({
-    detectExistingWebViewData: async () => false,
+    detectExistingWebViewData: async () => {
+      throw new Error("should not scan IndexedDB when pinned to native");
+    },
     diagnostics,
     isNativePlatform: true,
     pinStore: nativePinned.store,
-    readCapabilities: async () => ({ nativeBlobs: true, nativeSqlite: false }),
+    readCapabilities: async () => ({
+      hasNativeData: true,
+      nativeBlobs: true,
+      nativeSqlite: false,
+    }),
   });
   expect(failed.ok).toBe(false);
   expect(captured).toHaveLength(1);
@@ -92,27 +116,82 @@ test("transitionStorageBootRecoveryState enforces two-step confirmation before r
   ).toEqual({ status: "resetting" });
 });
 
-test("executeStorageBootReset wipes native cache, clears pin and localStorage, and reloads even when native wipe fails", async () => {
+test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, native storage, and starts fresh on native", async () => {
   const events: string[] = [];
+  const indexedDbs = new Set(["tearleads-local-keyring"]);
+  let hasNativeData = true;
   const { map, store } = createMemoryPinStore({
     [CAPACITOR_STORAGE_BACKEND_KEY]: "native",
   });
+
+  // 1. Native-pinned boot fails when nativeSqlite is unavailable.
+  const firstBoot = await resolveCapacitorBootStorage({
+    isNativePlatform: true,
+    pinStore: store,
+    readCapabilities: async () => ({
+      hasNativeData,
+      nativeBlobs: true,
+      nativeSqlite: false,
+    }),
+  });
+  expect(firstBoot.ok).toBe(false);
+
+  // 2. Recovery reset wipes OPFS, IndexedDB, native storage, sessionStorage, and localStorage.
   await executeStorageBootReset({
     clearLocalStorage: () => {
       events.push("clear-local");
+      map.clear();
     },
     clearNativeCache: async () => {
-      events.push("wipe-failed");
-      throw new Error("plugin unavailable");
+      events.push("clear-native");
+      hasNativeData = false;
+    },
+    clearSessionStorage: () => {
+      events.push("clear-session");
+    },
+    deleteIndexedDb: async () => {
+      events.push("delete-idb");
+      indexedDbs.clear();
     },
     pinStore: store,
     reload: () => {
       events.push("reload");
     },
+    wipeOpfs: async () => {
+      events.push("wipe-opfs");
+      return "unavailable";
+    },
   });
 
+  expect(events).toEqual([
+    "wipe-opfs",
+    "delete-idb",
+    "clear-native",
+    "clear-session",
+    "clear-local",
+    "reload",
+  ]);
   expect(map.has(CAPACITOR_STORAGE_BACKEND_KEY)).toBe(false);
-  expect(events).toEqual(["wipe-failed", "clear-local", "reload"]);
+  // Even with WORKER_STORAGE_WIPE_KEY written back for iOS WKWebView, the
+  // next boot detects no existing WebView keyring and cleanly chooses native.
+  expect(map.get("tearleads.device-reset.worker-storage-wipe")).toBe("1");
+
+  const nextBoot = await resolveCapacitorBootStorage({
+    detectExistingWebViewData: () =>
+      detectExistingWebViewVaultData({
+        listIndexedDbNames: async () => [...indexedDbs],
+        listLocalStorageKeys: () => [...map.keys()],
+      }),
+    isNativePlatform: true,
+    pinStore: store,
+    readCapabilities: async () => ({
+      hasNativeData,
+      nativeBlobs: true,
+      nativeSqlite: true,
+    }),
+  });
+  expect(nextBoot).toEqual({ ok: true, useNativeStorage: true });
+  expect(map.get(CAPACITOR_STORAGE_BACKEND_KEY)).toBe("native");
 });
 
 test("StorageBootRecovery renders Retry and Reset Device Storage without auto-wiping", () => {

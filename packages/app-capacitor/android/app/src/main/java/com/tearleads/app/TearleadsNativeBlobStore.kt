@@ -62,6 +62,16 @@ internal fun tearleadsEnsurePrivateDirectory(dir: File) {
     }
 }
 
+internal fun tearleadsDirectoryHasFiles(dir: File): Boolean {
+    val path = dir.toPath()
+    if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return false
+    return try {
+        Files.list(path).use { stream -> stream.findAny().isPresent }
+    } catch (_: IOException) {
+        false
+    }
+}
+
 internal fun tearleadsDeleteDirectoryRecursively(dir: File) {
     val rootPath = dir.toPath()
     if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) return
