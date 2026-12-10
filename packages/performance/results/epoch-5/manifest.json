@@ -27,9 +27,24 @@
       "recordedAt": "2026-12-10T15:10:01.247Z",
       "revision": "65c2e72946153d0023971b0a05684a65ec09888e",
       "dirty": false,
+      "pr": 3838,
       "issues": [],
       "snapshotFile": "snapshots/001-index-pass-state.json",
       "notes": "Not an idle sweep: three implementer agents were building and testing. The change is client SQLite only: canary client statements 82,151 to 78,665 (index statements in the four indexing canaries 4,738 to 2,878). Every other moved row is load or ordering. Scenario requests +39 and API statements +638 are batched pulls arriving as single syncs (+36 sync, -16 pulls/query): unmodified main measured 4,108 requests and 100,280 statements under the same load against 4,072 and 99,731 idle. Canary requests -7, response bytes and API statements moved with the same orderings. Client SQLite duration and lock hold follow the load. Two review repairs after this sweep make a pass that began with something to index and indexed nothing count again at its end (one statement on that pass); a pass with nothing to index is unchanged.",
+      "agent": "Claude Fable 5.2",
+      "effort": "low"
+    },
+    {
+      "id": "002-api-projection-set-loads",
+      "seq": 2,
+      "label": "Writer-projection and pull reads as set loads",
+      "kind": "checkpoint",
+      "recordedAt": "2026-12-10T15:44:53.584Z",
+      "revision": "9124bcd072c44ffc752c55dd914b4f4e39329d59",
+      "dirty": false,
+      "issues": [],
+      "snapshotFile": "snapshots/002-api-projection-set-loads.json",
+      "notes": "Not an idle sweep (two implementer agents were working), and lighter load than checkpoint 001, so compare the ordering-sensitive rows with the baseline, not with 001: canary requests 212 to 210, canary API statements 27,940 to 27,621, scenario requests 4,072 to 4,093 (batched pulls arriving as single syncs under load, as at 001). The change is API statements and PostgreSQL bytes only: the cold 54-folder pull 958.5 to 399.5 PostgreSQL statements and 8.35 MB to 7.78 MB returned, scenario API statements 99,731 to 97,515, fresh-reader rotation bytes 7.04 MB to 6.96 MB. Requests, HTTP bytes, and client SQLite are untouched by it. Measured on the index-pass branch (#3838) plus the four API commits, before #3838 was squashed.",
       "agent": "Claude Fable 5.2",
       "effort": "low"
     }

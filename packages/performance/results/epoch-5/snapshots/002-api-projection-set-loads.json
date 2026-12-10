@@ -1,0 +1,879 @@
+{
+  "schemaVersion": 1,
+  "epoch": 5,
+  "id": "002-api-projection-set-loads",
+  "label": "Writer-projection and pull reads as set loads",
+  "kind": "checkpoint",
+  "recordedAt": "2026-12-10T15:44:53.584Z",
+  "revision": "9124bcd072c44ffc752c55dd914b4f4e39329d59",
+  "dirty": false,
+  "issues": [],
+  "runtime": {
+    "bun": "1.4.2",
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2 Pro"
+  },
+  "notes": "Not an idle sweep (two implementer agents were working), and lighter load than checkpoint 001, so compare the ordering-sensitive rows with the baseline, not with 001: canary requests 212 to 210, canary API statements 27,940 to 27,621, scenario requests 4,072 to 4,093 (batched pulls arriving as single syncs under load, as at 001). The change is API statements and PostgreSQL bytes only: the cold 54-folder pull 958.5 to 399.5 PostgreSQL statements and 8.35 MB to 7.78 MB returned, scenario API statements 99,731 to 97,515, fresh-reader rotation bytes 7.04 MB to 6.96 MB. Requests, HTTP bytes, and client SQLite are untouched by it. Measured on the index-pass branch (#3838) plus the four API commits, before #3838 was squashed.",
+  "agent": "Claude Fable 5.2",
+  "effort": "low",
+  "inventory": {
+    "postgres": {
+      "tables": 58,
+      "columns": 572,
+      "indexes": 180,
+      "migrations": 30,
+      "duplicateIndexes": 0,
+      "unreadTables": 0,
+      "unreadColumns": 0
+    },
+    "sqlite": {
+      "totalTables": 67,
+      "sdkTables": 66,
+      "appProjectionTables": 1,
+      "columns": 511,
+      "indexes": 114,
+      "duplicateIndexes": 0,
+      "unreadTables": 0,
+      "unreadColumns": 0
+    },
+    "openapi": {
+      "paths": 100,
+      "operations": 104,
+      "distinctResponseFields": 474,
+      "unreadResponseFieldLeads": 3,
+      "unreadFields": ["leaseExpiresAt", "previousRunAt", "timezone"]
+    },
+    "canaries": {
+      "budgetAssertions": 5,
+      "driftedPhases": 18,
+      "maxHeadroom": 5,
+      "totalHeadroom": 17
+    }
+  },
+  "canaries": {
+    "canaryCount": 9,
+    "wallMs": 102071,
+    "requests": 210,
+    "requestBytes": 2047307,
+    "responseBytes": 1447370,
+    "redundantBytes": 110465,
+    "echoBytes": 23664,
+    "redeliveredBytes": 70798,
+    "reDownloadedUploadBytes": 16003,
+    "exactHeadRereads": 11,
+    "manifestCitations": 423,
+    "wsHints": 18,
+    "apiStatements": 27621,
+    "apiTxStatements": 21959,
+    "apiLockHoldStatements": 15892,
+    "apiSameKeyRepeats": 1871,
+    "apiPureReadRepeats": 1215,
+    "clientSqlStatements": 79022,
+    "clientSqlInLock": 43827,
+    "clientSqlDurationMs": 15806,
+    "clientSqlMutations": 7045,
+    "clientSqlTxControls": 9806,
+    "clientSqlMaxHoldMs": 50.5,
+    "clientSqlMaxWaitMs": 45,
+    "topApiRoutes": [
+      {
+        "route": "POST /auth/register",
+        "requests": 25,
+        "statements": 7075,
+        "txStatements": 7025,
+        "lockHoldStatements": 7000,
+        "pureReadRepeats": 450
+      },
+      {
+        "route": "POST /documents/{documentId}/sync",
+        "requests": 155,
+        "statements": 3737,
+        "txStatements": 3582,
+        "lockHoldStatements": 2362,
+        "pureReadRepeats": 74
+      },
+      {
+        "route": "POST /containers/with-metadata-document",
+        "requests": 53,
+        "statements": 2809,
+        "txStatements": 2756,
+        "lockHoldStatements": 2332,
+        "pureReadRepeats": 265
+      },
+      {
+        "route": "POST /containers/documents/query",
+        "requests": 143,
+        "statements": 1620,
+        "txStatements": 0,
+        "lockHoldStatements": 0,
+        "pureReadRepeats": 0
+      },
+      {
+        "route": "POST /documents",
+        "requests": 62,
+        "statements": 1509,
+        "txStatements": 1505,
+        "lockHoldStatements": 1381,
+        "pureReadRepeats": 8
+      },
+      {
+        "route": "PUT /organizations/{organizationId}/groups/{groupId}/policy-commit",
+        "requests": 7,
+        "statements": 1375,
+        "txStatements": 1340,
+        "lockHoldStatements": 1333,
+        "pureReadRepeats": 181
+      },
+      {
+        "route": "POST /containers/parent-lanes/query",
+        "requests": 65,
+        "statements": 1103,
+        "txStatements": 1086,
+        "lockHoldStatements": 0,
+        "pureReadRepeats": 0
+      },
+      {
+        "route": "POST /containers/writer-projections/query",
+        "requests": 72,
+        "statements": 1052,
+        "txStatements": 1052,
+        "lockHoldStatements": 0,
+        "pureReadRepeats": 0
+      },
+      {
+        "route": "GET /principals/{principalType}/{principalId}/policy",
+        "requests": 107,
+        "statements": 625,
+        "txStatements": 625,
+        "lockHoldStatements": 0,
+        "pureReadRepeats": 1
+      },
+      {
+        "route": "GET /organizations/{organizationId}/billing",
+        "requests": 44,
+        "statements": 573,
+        "txStatements": 573,
+        "lockHoldStatements": 0,
+        "pureReadRepeats": 0
+      }
+    ],
+    "topClientQueries": [
+      {
+        "sql": "select \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_policy_checkpoints\"…",
+        "count": 4461,
+        "durationMs": 316.4
+      },
+      {
+        "sql": "select \"id\", \"generation\", \"invalidated_through\" from \"document_discovery_sequence\" limit ?",
+        "count": 2898,
+        "durationMs": 191
+      },
+      {
+        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi…",
+        "count": 2760,
+        "durationMs": 368.2
+      },
+      {
+        "sql": "select \"principal_history_stages\".\"id\", \"principal_history_stages\".\"organization_id\", \"principal_history_stages\".\"current_json\", \"principal_history_stages\".\"aft…",
+        "count": 1243,
+        "durationMs": 149.7
+      },
+      {
+        "sql": "select \"id\", \"organization_id\", \"current_json\", \"after_version\", \"complete\", \"progress\" from \"principal_history_stages\" where \"principal_history_stages\".\"id\" = …",
+        "count": 455,
+        "durationMs": 30.2
+      },
+      {
+        "sql": "select \"containers\".\"effective_access_level\", \"containers\".\"id\", \"containers\".\"organization_id\", \"containers\".\"parent_id\", \"containers\".\"metadata_document_id\", …",
+        "count": 429,
+        "durationMs": 67.8
+      },
+      {
+        "sql": "SELECT d.organization_id AS organization_id, COUNT(*) AS item_count FROM document_projection d WHERE NOT EXISTS ( SELECT 1 FROM documents hydration WHERE hydrat…",
+        "count": 349,
+        "durationMs": 478
+      },
+      {
+        "sql": "SELECT d.organization_id AS organization_id, COUNT(*) AS item_count FROM dormant_container_metadata d WHERE (d.organization_id = ? OR d.organization_id NOT IN (…",
+        "count": 349,
+        "durationMs": 336.8
+      },
+      {
+        "sql": "select \"principal_type\", \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where ((\"principal_policy_checkpoints\".\"principal_type\" = ?…",
+        "count": 336,
+        "durationMs": 19
+      },
+      {
+        "sql": "select \"principal_type\", \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where ((\"principal_policy_checkpoints\".\"principal_type\" = ?…",
+        "count": 199,
+        "durationMs": 17.8
+      }
+    ],
+    "byCanary": [
+      {
+        "canary": "DeviceFirstOfflineRequestVolume",
+        "wallMs": 5977,
+        "requests": 0,
+        "requestBytes": 0,
+        "responseBytes": 0,
+        "redundantBytes": 0,
+        "exactHeadRereads": 0,
+        "apiStatements": 1220,
+        "apiTxStatements": 779,
+        "apiPureReadRepeats": 36,
+        "clientSqlStatements": 2710,
+        "clientSqlMaxHoldMs": 35.2
+      },
+      {
+        "canary": "DualPaneProvider.groupsRequestVolume",
+        "wallMs": 6491,
+        "requests": 61,
+        "requestBytes": 881690,
+        "responseBytes": 622976,
+        "redundantBytes": 24771,
+        "exactHeadRereads": 2,
+        "apiStatements": 2112,
+        "apiTxStatements": 1595,
+        "apiPureReadRepeats": 105,
+        "clientSqlStatements": 5004,
+        "clientSqlMaxHoldMs": 50.5
+      },
+      {
+        "canary": "DualPaneProvider.sharing",
+        "wallMs": 18066,
+        "requests": 32,
+        "requestBytes": 135496,
+        "responseBytes": 381539,
+        "redundantBytes": 33652,
+        "exactHeadRereads": 2,
+        "apiStatements": 8167,
+        "apiTxStatements": 7071,
+        "apiPureReadRepeats": 407,
+        "clientSqlStatements": 22727,
+        "clientSqlMaxHoldMs": 41.9
+      },
+      {
+        "canary": "ExplorerUploadRequestVolume",
+        "wallMs": 4164,
+        "requests": 4,
+        "requestBytes": 54449,
+        "responseBytes": 2096,
+        "redundantBytes": 384,
+        "exactHeadRereads": 0,
+        "apiStatements": 998,
+        "apiTxStatements": 564,
+        "apiPureReadRepeats": 53,
+        "clientSqlStatements": 1802,
+        "clientSqlMaxHoldMs": 30.5
+      },
+      {
+        "canary": "FolderMutationRequestVolume",
+        "wallMs": 6370,
+        "requests": 20,
+        "requestBytes": 142675,
+        "responseBytes": 41705,
+        "redundantBytes": 23239,
+        "exactHeadRereads": 5,
+        "apiStatements": 1456,
+        "apiTxStatements": 1006,
+        "apiPureReadRepeats": 59,
+        "clientSqlStatements": 3582,
+        "clientSqlMaxHoldMs": 30.6
+      },
+      {
+        "canary": "GroupMutationRequestVolume",
+        "wallMs": 6549,
+        "requests": 27,
+        "requestBytes": 172310,
+        "responseBytes": 237766,
+        "redundantBytes": 19058,
+        "exactHeadRereads": 2,
+        "apiStatements": 2268,
+        "apiTxStatements": 1760,
+        "apiPureReadRepeats": 129,
+        "clientSqlStatements": 5357,
+        "clientSqlMaxHoldMs": 44.1
+      },
+      {
+        "canary": "OrganizationBootstrapRequestVolume",
+        "wallMs": 5395,
+        "requests": 21,
+        "requestBytes": 640323,
+        "responseBytes": 58885,
+        "redundantBytes": 5394,
+        "exactHeadRereads": 0,
+        "apiStatements": 1760,
+        "apiTxStatements": 1269,
+        "apiPureReadRepeats": 87,
+        "clientSqlStatements": 3593,
+        "clientSqlMaxHoldMs": 27.1
+      },
+      {
+        "canary": "PaneReconnectRequestVolume",
+        "wallMs": 12242,
+        "requests": 11,
+        "requestBytes": 5005,
+        "responseBytes": 60453,
+        "redundantBytes": 1482,
+        "exactHeadRereads": 0,
+        "apiStatements": 2643,
+        "apiTxStatements": 2042,
+        "apiPureReadRepeats": 80,
+        "clientSqlStatements": 9072,
+        "clientSqlMaxHoldMs": 32.6
+      },
+      {
+        "canary": "PaneRestartRequestVolume",
+        "wallMs": 36817,
+        "requests": 34,
+        "requestBytes": 15359,
+        "responseBytes": 41950,
+        "redundantBytes": 2485,
+        "exactHeadRereads": 0,
+        "apiStatements": 6997,
+        "apiTxStatements": 5873,
+        "apiPureReadRepeats": 259,
+        "clientSqlStatements": 25175,
+        "clientSqlMaxHoldMs": 48.9
+      }
+    ]
+  },
+  "scenarios": {
+    "scenarioCount": 11,
+    "wallMs": 229373,
+    "requests": 4093,
+    "conflicts": 61,
+    "requestBytes": 32150569,
+    "responseBytes": 63932184,
+    "apiStatements": 97515,
+    "pureReadRepeats": 5352,
+    "clientSqlStatements": 229810,
+    "byScenario": [
+      {
+        "scenario": "attachmentAccess",
+        "wallMs": 14656,
+        "requests": 349,
+        "conflicts": 2,
+        "requestBytes": 2692337,
+        "responseBytes": 4202774,
+        "apiStatements": 7791,
+        "pureReadRepeats": 406,
+        "clientSqlStatements": 15300
+      },
+      {
+        "scenario": "billingPurgeRecovery",
+        "wallMs": 20645,
+        "requests": 461,
+        "conflicts": 5,
+        "requestBytes": 6152097,
+        "responseBytes": 5666665,
+        "apiStatements": 10999,
+        "pureReadRepeats": 557,
+        "clientSqlStatements": 25571
+      },
+      {
+        "scenario": "concurrentFirstWriters",
+        "wallMs": 10922,
+        "requests": 251,
+        "conflicts": 3,
+        "requestBytes": 1588414,
+        "responseBytes": 4222249,
+        "apiStatements": 4958,
+        "pureReadRepeats": 194,
+        "clientSqlStatements": 12430
+      },
+      {
+        "scenario": "deviceFirstCatchUp",
+        "wallMs": 17290,
+        "requests": 270,
+        "conflicts": 2,
+        "requestBytes": 2881562,
+        "responseBytes": 2505169,
+        "apiStatements": 7154,
+        "pureReadRepeats": 319,
+        "clientSqlStatements": 16016
+      },
+      {
+        "scenario": "documentPurge",
+        "wallMs": 17277,
+        "requests": 396,
+        "conflicts": 6,
+        "requestBytes": 3481463,
+        "responseBytes": 5507104,
+        "apiStatements": 9189,
+        "pureReadRepeats": 435,
+        "clientSqlStatements": 21711
+      },
+      {
+        "scenario": "firstMemberAdd",
+        "wallMs": 4314,
+        "requests": 54,
+        "conflicts": 0,
+        "requestBytes": 983118,
+        "responseBytes": 525458,
+        "apiStatements": 2013,
+        "pureReadRepeats": 120,
+        "clientSqlStatements": 2956
+      },
+      {
+        "scenario": "groupShrinkCarry",
+        "wallMs": 59028,
+        "requests": 956,
+        "conflicts": 17,
+        "requestBytes": 5516302,
+        "responseBytes": 18227889,
+        "apiStatements": 23309,
+        "pureReadRepeats": 1483,
+        "clientSqlStatements": 59846
+      },
+      {
+        "scenario": "multiLinkDocument",
+        "wallMs": 14179,
+        "requests": 263,
+        "conflicts": 3,
+        "requestBytes": 1790560,
+        "responseBytes": 4220132,
+        "apiStatements": 6393,
+        "pureReadRepeats": 360,
+        "clientSqlStatements": 15360
+      },
+      {
+        "scenario": "nestedTree",
+        "wallMs": 26232,
+        "requests": 460,
+        "conflicts": 11,
+        "requestBytes": 2631375,
+        "responseBytes": 8739343,
+        "apiStatements": 10911,
+        "pureReadRepeats": 679,
+        "clientSqlStatements": 26864
+      },
+      {
+        "scenario": "realtimeHints",
+        "wallMs": 15023,
+        "requests": 189,
+        "conflicts": 3,
+        "requestBytes": 2119511,
+        "responseBytes": 1467672,
+        "apiStatements": 5156,
+        "pureReadRepeats": 261,
+        "clientSqlStatements": 10124
+      },
+      {
+        "scenario": "rotationHistory",
+        "wallMs": 29807,
+        "requests": 444,
+        "conflicts": 9,
+        "requestBytes": 2313830,
+        "responseBytes": 8647729,
+        "apiStatements": 9642,
+        "pureReadRepeats": 538,
+        "clientSqlStatements": 23632
+      }
+    ]
+  },
+  "plans": {
+    "inspected": 25,
+    "planned": 25,
+    "skipped": 0,
+    "seqScanQueries": 1,
+    "sortQueries": 2,
+    "materializeQueries": 1,
+    "flagged": [
+      {
+        "count": 301,
+        "warnings": ["Sort"],
+        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from (select \"documents\".\"discov…"
+      },
+      {
+        "count": 268,
+        "warnings": ["Sort", "Materialize", "Seq Scan"],
+        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from ( -- Direct membership is t…"
+      }
+    ]
+  },
+  "reload": [
+    {
+      "documents": 10,
+      "folders": 1,
+      "reload": "first",
+      "medianRequests": 3,
+      "medianSettledMs": 200,
+      "medianApiStatements": 39,
+      "medianClientStatements": 372,
+      "medianResponseBytes": 10105,
+      "medianPgBytesReturned": 268668
+    },
+    {
+      "documents": 10,
+      "folders": 1,
+      "reload": "settled",
+      "medianRequests": 2,
+      "medianSettledMs": 118.5,
+      "medianApiStatements": 31,
+      "medianClientStatements": 80,
+      "medianResponseBytes": 4674,
+      "medianPgBytesReturned": 198327
+    },
+    {
+      "documents": 13,
+      "folders": 1,
+      "reload": "peer-edited",
+      "medianRequests": 10,
+      "medianSettledMs": 1151,
+      "medianApiStatements": 201,
+      "medianClientStatements": 748,
+      "medianResponseBytes": 97832,
+      "medianPgBytesReturned": 966902
+    },
+    {
+      "documents": 100,
+      "folders": 10,
+      "reload": "first",
+      "medianRequests": 3,
+      "medianSettledMs": 501,
+      "medianApiStatements": 65,
+      "medianClientStatements": 2472,
+      "medianResponseBytes": 71298,
+      "medianPgBytesReturned": 531076
+    },
+    {
+      "documents": 100,
+      "folders": 10,
+      "reload": "settled",
+      "medianRequests": 2,
+      "medianSettledMs": 180,
+      "medianApiStatements": 49,
+      "medianClientStatements": 99,
+      "medianResponseBytes": 23899,
+      "medianPgBytesReturned": 342929
+    },
+    {
+      "documents": 103,
+      "folders": 10,
+      "reload": "peer-edited",
+      "medianRequests": 10,
+      "medianSettledMs": 1606,
+      "medianApiStatements": 219,
+      "medianClientStatements": 812,
+      "medianResponseBytes": 117074,
+      "medianPgBytesReturned": 1111537
+    }
+  ],
+  "realtime": [
+    {
+      "size": 100,
+      "pass": "declaration",
+      "medianDurationMs": 17.4,
+      "medianCpuMs": 11.5,
+      "statements": 10,
+      "roundTrips": 10,
+      "rows": 17,
+      "bytesReturned": 76663
+    },
+    {
+      "size": 100,
+      "pass": "revalidation",
+      "medianDurationMs": 16.4,
+      "medianCpuMs": 10.2,
+      "statements": 10,
+      "roundTrips": 10,
+      "rows": 17,
+      "bytesReturned": 76663
+    }
+  ],
+  "rotations": [
+    {
+      "phase": "group-share",
+      "rotations": 1,
+      "depth": 3,
+      "medianWallMs": 1236,
+      "medianRequests": 8,
+      "maxConflicts": 0,
+      "medianPgStatements": 331,
+      "medianLocalSqlCalls": 563,
+      "medianPgBytesReturned": 1605050
+    },
+    {
+      "phase": "group-share",
+      "rotations": 4,
+      "depth": 3,
+      "medianWallMs": 989,
+      "medianRequests": 8,
+      "maxConflicts": 0,
+      "medianPgStatements": 331,
+      "medianLocalSqlCalls": 563,
+      "medianPgBytesReturned": 1605047
+    },
+    {
+      "phase": "group-shrink",
+      "rotations": 1,
+      "depth": 3,
+      "medianWallMs": 1075,
+      "medianRequests": 12,
+      "maxConflicts": 1,
+      "medianPgStatements": 574,
+      "medianLocalSqlCalls": 905,
+      "medianPgBytesReturned": 3149555
+    },
+    {
+      "phase": "group-shrink",
+      "rotations": 4,
+      "depth": 3,
+      "medianWallMs": 1409,
+      "medianRequests": 12,
+      "maxConflicts": 1,
+      "medianPgStatements": 575,
+      "medianLocalSqlCalls": 903,
+      "medianPgBytesReturned": 3531131
+    },
+    {
+      "phase": "stale-writer-repair",
+      "rotations": 1,
+      "depth": 3,
+      "medianWallMs": 532,
+      "medianRequests": 12,
+      "maxConflicts": 1,
+      "medianPgStatements": 290,
+      "medianLocalSqlCalls": 433,
+      "medianPgBytesReturned": 2153226
+    },
+    {
+      "phase": "stale-writer-repair",
+      "rotations": 4,
+      "depth": 3,
+      "medianWallMs": 812,
+      "medianRequests": 12,
+      "maxConflicts": 1,
+      "medianPgStatements": 314,
+      "medianLocalSqlCalls": 448,
+      "medianPgBytesReturned": 3328940
+    },
+    {
+      "phase": "direct-revoke",
+      "rotations": 1,
+      "depth": 3,
+      "medianWallMs": 706,
+      "medianRequests": 9,
+      "maxConflicts": 1,
+      "medianPgStatements": 348,
+      "medianLocalSqlCalls": 556,
+      "medianPgBytesReturned": 2415868
+    },
+    {
+      "phase": "direct-revoke",
+      "rotations": 4,
+      "depth": 3,
+      "medianWallMs": 815,
+      "medianRequests": 9,
+      "maxConflicts": 1,
+      "medianPgStatements": 350,
+      "medianLocalSqlCalls": 563,
+      "medianPgBytesReturned": 2647488
+    },
+    {
+      "phase": "grantee-subtree-repair",
+      "rotations": 1,
+      "depth": 3,
+      "medianWallMs": 765,
+      "medianRequests": 9,
+      "maxConflicts": 1,
+      "medianPgStatements": 234,
+      "medianLocalSqlCalls": 498,
+      "medianPgBytesReturned": 1890757
+    },
+    {
+      "phase": "grantee-subtree-repair",
+      "rotations": 4,
+      "depth": 3,
+      "medianWallMs": 1011,
+      "medianRequests": 9,
+      "maxConflicts": 1,
+      "medianPgStatements": 244,
+      "medianLocalSqlCalls": 515,
+      "medianPgBytesReturned": 2599649
+    },
+    {
+      "phase": "subtree-move",
+      "rotations": 1,
+      "depth": 3,
+      "medianWallMs": 472,
+      "medianRequests": 6,
+      "maxConflicts": 0,
+      "medianPgStatements": 163,
+      "medianLocalSqlCalls": 300,
+      "medianPgBytesReturned": 1227906
+    },
+    {
+      "phase": "subtree-move",
+      "rotations": 4,
+      "depth": 3,
+      "medianWallMs": 576,
+      "medianRequests": 6,
+      "maxConflicts": 0,
+      "medianPgStatements": 163,
+      "medianLocalSqlCalls": 300,
+      "medianPgBytesReturned": 1537410
+    },
+    {
+      "phase": "fresh-reader-hydration",
+      "rotations": 1,
+      "depth": 3,
+      "medianWallMs": 2087,
+      "medianRequests": 29,
+      "maxConflicts": 0,
+      "medianPgStatements": 620,
+      "medianLocalSqlCalls": 2651,
+      "medianPgBytesReturned": 5671786
+    },
+    {
+      "phase": "fresh-reader-hydration",
+      "rotations": 4,
+      "depth": 3,
+      "medianWallMs": 2670,
+      "medianRequests": 29,
+      "maxConflicts": 0,
+      "medianPgStatements": 641,
+      "medianLocalSqlCalls": 2666,
+      "medianPgBytesReturned": 6963171
+    },
+    {
+      "phase": "roster-vouched-share",
+      "rotations": 1,
+      "depth": 3,
+      "medianWallMs": 290,
+      "medianRequests": 10,
+      "maxConflicts": 0,
+      "medianPgStatements": 178,
+      "medianLocalSqlCalls": 290,
+      "medianPgBytesReturned": 854755
+    },
+    {
+      "phase": "roster-vouched-share",
+      "rotations": 4,
+      "depth": 3,
+      "medianWallMs": 334,
+      "medianRequests": 10,
+      "maxConflicts": 0,
+      "medianPgStatements": 177,
+      "medianLocalSqlCalls": 290,
+      "medianPgBytesReturned": 854400
+    }
+  ],
+  "baselines": [
+    {
+      "phase": "seed-history",
+      "sizeMiB": 1,
+      "race": false,
+      "baselineMode": null,
+      "medianWallMs": 410,
+      "medianRequests": 4,
+      "maxConflicts": 0,
+      "medianPgStatements": 85,
+      "medianLocalSqlCalls": 220,
+      "peakRssDeltaMiB": 127.1
+    },
+    {
+      "phase": "seed-history",
+      "sizeMiB": 5,
+      "race": false,
+      "baselineMode": null,
+      "medianWallMs": 882,
+      "medianRequests": 4,
+      "maxConflicts": 0,
+      "medianPgStatements": 85,
+      "medianLocalSqlCalls": 220,
+      "peakRssDeltaMiB": 382.9
+    },
+    {
+      "phase": "first-unlink-rotate",
+      "sizeMiB": 1,
+      "race": false,
+      "baselineMode": "keyring",
+      "medianWallMs": 214,
+      "medianRequests": 2,
+      "maxConflicts": 0,
+      "medianPgStatements": 56,
+      "medianLocalSqlCalls": 216,
+      "peakRssDeltaMiB": 1.2
+    },
+    {
+      "phase": "first-unlink-rotate",
+      "sizeMiB": 5,
+      "race": false,
+      "baselineMode": "keyring",
+      "medianWallMs": 241,
+      "medianRequests": 2,
+      "maxConflicts": 0,
+      "medianPgStatements": 56,
+      "medianLocalSqlCalls": 216,
+      "peakRssDeltaMiB": 0
+    },
+    {
+      "phase": "fresh-reader-sync",
+      "sizeMiB": 1,
+      "race": false,
+      "baselineMode": null,
+      "medianWallMs": 1091,
+      "medianRequests": 15,
+      "maxConflicts": 0,
+      "medianPgStatements": 243,
+      "medianLocalSqlCalls": 1279,
+      "peakRssDeltaMiB": 39.8
+    },
+    {
+      "phase": "fresh-reader-sync",
+      "sizeMiB": 5,
+      "race": false,
+      "baselineMode": null,
+      "medianWallMs": 1746,
+      "medianRequests": 15,
+      "maxConflicts": 0,
+      "medianPgStatements": 243,
+      "medianLocalSqlCalls": 1279,
+      "peakRssDeltaMiB": 78.6
+    },
+    {
+      "phase": "second-unlink-rotate",
+      "sizeMiB": 1,
+      "race": false,
+      "baselineMode": "keyring",
+      "medianWallMs": 186,
+      "medianRequests": 2,
+      "maxConflicts": 0,
+      "medianPgStatements": 56,
+      "medianLocalSqlCalls": 213,
+      "peakRssDeltaMiB": 0.1
+    },
+    {
+      "phase": "second-unlink-rotate",
+      "sizeMiB": 5,
+      "race": false,
+      "baselineMode": "keyring",
+      "medianWallMs": 205,
+      "medianRequests": 2,
+      "maxConflicts": 0,
+      "medianPgStatements": 56,
+      "medianLocalSqlCalls": 213,
+      "peakRssDeltaMiB": 0
+    }
+  ],
+  "hydration": [
+    {
+      "folders": 54,
+      "documents": 0,
+      "fanout": 10,
+      "latencyMs": 300,
+      "medianRequests": 23,
+      "medianSerialRequests": 18,
+      "medianTotalMs": 8560.5,
+      "medianListMs": 6676.5,
+      "medianMetadataMs": 291.5,
+      "medianResponseBytes": 2590635,
+      "medianPgStatements": 399.5,
+      "medianPgBytesReturned": 7782774.5,
+      "medianLocalStatements": 6684
+    }
+  ]
+}
