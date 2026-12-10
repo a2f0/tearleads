@@ -1,16 +1,20 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
+  canRestoreContentFocus,
   findActiveRovingItem,
   findTabbableElements,
+  findVisibleNavRail,
   findVisiblePane,
   focusPaneTarget,
-  hasVisiblePrimaryComposite,
   isCompositeHeaderChrome,
   KEYBOARD_COMPOSITE_ATTR,
-  KEYBOARD_ITEM_ATTR,
-  KEYBOARD_PANE_PRIMARY_ATTR,
   KEYBOARD_PANE_RESIZER_ATTR,
+  KEYBOARD_TAB_SCOPE_ATTR,
 } from "./paneTargets";
+
+export interface ContentFocusTargetRef {
+  current: HTMLElement | null;
+}
 
 export function consumeKeyEvent(event: ReactKeyboardEvent<HTMLElement>): true {
   event.preventDefault();
@@ -23,6 +27,51 @@ export function focusPaneOnEvent(
   pane: HTMLElement | null,
 ): boolean {
   return pane && focusPaneTarget(pane) ? consumeKeyEvent(event) : false;
+}
+
+function isTabScopedEditorTarget(target: HTMLElement): boolean {
+  return target.closest(`form, [${KEYBOARD_TAB_SCOPE_ATTR}="true"]`) !== null;
+}
+
+function rememberContentTarget(
+  content: HTMLElement,
+  target: HTMLElement,
+  lastContentTargetRef: ContentFocusTargetRef | undefined,
+): void {
+  if (!lastContentTargetRef) {
+    return;
+  }
+  lastContentTargetRef.current =
+    target !== content && target.tabIndex >= 0 ? target : null;
+}
+
+/**
+ * Focus the last remembered control inside `content` when it is still usable,
+ * otherwise fall back to `focusPaneTarget(content)`.
+ */
+function focusContentOrRemembered(
+  content: HTMLElement,
+  lastContentTargetRef: ContentFocusTargetRef | undefined,
+): boolean {
+  const remembered = lastContentTargetRef?.current ?? null;
+  if (remembered && canRestoreContentFocus(content, remembered)) {
+    remembered.focus();
+    return true;
+  }
+  if (lastContentTargetRef) {
+    lastContentTargetRef.current = null;
+  }
+  return focusPaneTarget(content);
+}
+
+function focusContentOnEvent(
+  event: ReactKeyboardEvent<HTMLElement>,
+  content: HTMLElement,
+  lastContentTargetRef: ContentFocusTargetRef | undefined,
+): boolean {
+  return focusContentOrRemembered(content, lastContentTargetRef)
+    ? consumeKeyEvent(event)
+    : false;
 }
 
 function focusSidebarFallback(
@@ -129,7 +178,7 @@ function resolveEffectiveContentTarget(
   const composite = target.closest<HTMLElement>(
     `[${KEYBOARD_COMPOSITE_ATTR}="true"]`,
   );
-  return composite && target !== composite && !target.closest("form")
+  return composite && target !== composite && !isTabScopedEditorTarget(target)
     ? findActiveRovingItem(composite)
     : null;
 }
@@ -196,8 +245,8 @@ function handleContentTab(
       direction,
     );
   }
-  // Never wrap forward Tab from the end of non-primary content controls back
-  // into sidebar: keep footers, taskbars, and sibling windows reachable.
+  // Never wrap forward Tab from the end of content back into sidebar in
+  // non-pinned modes: keep footers, taskbars, and sibling windows reachable.
   if (!event.shiftKey) {
     return false;
   }
@@ -207,104 +256,112 @@ function handleContentTab(
   return allIndex > 0 ? focusPrecedingHostChrome(event, root, content) : false;
 }
 
-function isPrimaryCompositeFocusTarget(
-  pane: HTMLElement,
-  target: HTMLElement,
-): boolean {
+function handlePinnedNavRailContentTab(params: {
+  content: HTMLElement;
+  event: ReactKeyboardEvent<HTMLElement>;
+  lastContentTargetRef: ContentFocusTargetRef | undefined;
+  navRail: HTMLElement;
+  root: HTMLElement;
+  target: HTMLElement;
+}): boolean {
+  const { content, event, lastContentTargetRef, navRail, root, target } =
+    params;
   if (isCompositeHeaderChrome(target)) {
     return false;
   }
-  const primary = target.closest<HTMLElement>(
-    `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"]`,
-  );
-  if (!primary || !pane.contains(primary)) {
-    return false;
+  if (isTabScopedEditorTarget(target)) {
+    const handled = handleContentTab(event, root, content, navRail, target);
+    if (handled && navRail.contains(root.ownerDocument.activeElement)) {
+      rememberContentTarget(content, target, lastContentTargetRef);
+    }
+    return handled;
   }
-  if (target === primary) {
-    return true;
-  }
-  const item = target.closest<HTMLElement>(`[${KEYBOARD_ITEM_ATTR}]`);
-  if (item && primary.contains(item)) {
-    return true;
-  }
-  // A primary composite without roving item markers (for example an empty
-  // container) toggles on its own contents, while a roving list/table keeps
-  // non-item controls (such as a trailing "Show more" button) in normal flow.
-  return primary.querySelector(`[${KEYBOARD_ITEM_ATTR}]`) === null;
+  rememberContentTarget(content, target, lastContentTargetRef);
+  return focusPaneOnEvent(event, navRail);
 }
 
-function handleDualPrimarySidebarTab(
-  event: ReactKeyboardEvent<HTMLElement>,
-  sidebar: HTMLElement,
-  content: HTMLElement,
-  target: HTMLElement,
-): boolean {
-  if (target === sidebar || isPrimaryCompositeFocusTarget(sidebar, target)) {
-    return focusPaneOnEvent(event, content);
-  }
-  return !event.shiftKey
-    ? handleSidebarForwardTab(event, sidebar, content, target)
-    : false;
-}
+/**
+ * In tablet routed mode with a pinned (expanded) left navigation drawer, `Tab`
+ * and `Shift+Tab` bounce directly back and forth between the left drawer and
+ * the main right content pane. Inline forms, marked multi-field editors,
+ * composite header chrome, modals/menus, and surrounding shell chrome stay
+ * untrapped.
+ */
+function handlePinnedNavRailTab(params: {
+  content: HTMLElement;
+  event: ReactKeyboardEvent<HTMLElement>;
+  lastContentTargetRef: ContentFocusTargetRef | undefined;
+  navRail: HTMLElement;
+  root: HTMLElement;
+  sidebar: HTMLElement | null;
+  target: HTMLElement;
+}): boolean {
+  const {
+    content,
+    event,
+    lastContentTargetRef,
+    navRail,
+    root,
+    sidebar,
+    target,
+  } = params;
 
-function handleDualPrimaryContentTab(
-  event: ReactKeyboardEvent<HTMLElement>,
-  root: HTMLElement,
-  content: HTMLElement,
-  sidebar: HTMLElement,
-  target: HTMLElement,
-): boolean {
-  if (
-    isPrimaryCompositeFocusTarget(content, target) &&
-    !target.closest("form")
-  ) {
-    return focusPaneOnEvent(event, sidebar);
-  }
-  return handleContentTab(event, root, content, sidebar, target);
-}
-
-function handleDualPrimaryPaneTab(
-  event: ReactKeyboardEvent<HTMLElement>,
-  root: HTMLElement,
-  sidebar: HTMLElement,
-  content: HTMLElement,
-  target: HTMLElement,
-): boolean {
-  if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
-    return focusPaneOnEvent(event, event.shiftKey ? sidebar : content);
-  }
-  if (target === root) {
-    return focusPaneOnEvent(event, event.shiftKey ? content : sidebar);
-  }
-  if (sidebar.contains(target)) {
-    return handleDualPrimarySidebarTab(event, sidebar, content, target);
+  if (navRail.contains(target)) {
+    return focusContentOnEvent(event, content, lastContentTargetRef);
   }
   if (content.contains(target)) {
-    return handleDualPrimaryContentTab(event, root, content, sidebar, target);
+    return handlePinnedNavRailContentTab({
+      content,
+      event,
+      lastContentTargetRef,
+      navRail,
+      root,
+      target,
+    });
   }
-  // Leave surrounding host chrome (title bar, menu bar, toolbar, rail, taskbar)
-  // on native Tab so chrome remains reachable and never traps focus.
+  if (sidebar?.contains(target)) {
+    return event.shiftKey
+      ? focusPaneOnEvent(event, navRail)
+      : focusContentOnEvent(event, content, lastContentTargetRef);
+  }
+  if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
+    return event.shiftKey
+      ? focusPaneOnEvent(event, sidebar ?? navRail)
+      : focusContentOnEvent(event, content, lastContentTargetRef);
+  }
+  if (target === root) {
+    return event.shiftKey
+      ? focusContentOnEvent(event, content, lastContentTargetRef)
+      : focusPaneOnEvent(event, navRail);
+  }
+  // Leave surrounding host chrome (rail collapse/move buttons, app bar,
+  // taskbar) on native Tab so chrome remains reachable and never traps focus.
   return false;
 }
 
 export function handleTabPaneSwitch(
   event: ReactKeyboardEvent<HTMLElement>,
   root: HTMLElement,
+  lastContentTargetRef?: ContentFocusTargetRef | undefined,
 ): boolean {
   const target = event.target;
   if (!(target instanceof HTMLElement)) {
     return false;
   }
+  const navRail = findVisibleNavRail(root);
   const sidebar = findVisiblePane(root, "sidebar");
   const content = findVisiblePane(root, "content");
 
-  if (
-    sidebar &&
-    content &&
-    hasVisiblePrimaryComposite(sidebar) &&
-    hasVisiblePrimaryComposite(content)
-  ) {
-    return handleDualPrimaryPaneTab(event, root, sidebar, content, target);
+  if (navRail && content) {
+    return handlePinnedNavRailTab({
+      content,
+      event,
+      lastContentTargetRef,
+      navRail,
+      root,
+      sidebar,
+      target,
+    });
   }
   if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
     return focusPaneOnEvent(event, event.shiftKey ? sidebar : content);

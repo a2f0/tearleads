@@ -1,7 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { KEYBOARD_TAB_SCOPE_ATTR } from "@tearleads/windowing";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { StrictMode } from "react";
-import { useStructuredDocumentEditing } from "./StructuredDocument";
+import {
+  StructuredDocumentFields,
+  useStructuredDocumentEditing,
+} from "./StructuredDocument";
 
 afterEach(cleanup);
 
@@ -103,4 +107,15 @@ test("a waiting initial edit survives Strict Mode and the host consuming it", ()
   rerender({ canWrite: true, initialEditing: false });
 
   expect(result.current[0]).toBe(true);
+});
+
+test("StructuredDocumentFields marks its edit container as a keyboard tab scope", () => {
+  const view = render(
+    <StructuredDocumentFields>
+      <input aria-label="Title" type="text" />
+    </StructuredDocumentFields>,
+  );
+
+  const container = view.container.querySelector(".structured-document-fields");
+  expect(container?.getAttribute(KEYBOARD_TAB_SCOPE_ATTR)).toBe("true");
 });

@@ -206,14 +206,16 @@ test("dual-primary two-pane view steps through inline <form> controls (including
   expect(document.activeElement).toBe(searchInput);
 
   // At the end of <form>, forward Tab moves natively to the following primary
-  // composite item, where Tab toggles straight back to the sidebar.
+  // composite item, and forward Tab from that last item stays non-trapping in
+  // windowed mode.
   submitButton.focus();
   expect(fireEvent.keyDown(submitButton, { key: "Tab" })).toBe(true);
 
-  // Primary composite items toggle directly between sidebar and content.
   identityRow.focus();
-  expect(fireEvent.keyDown(identityRow, { key: "Tab" })).toBe(false);
-  expect(document.activeElement).toBe(sidebarItem);
+  expect(fireEvent.keyDown(identityRow, { key: "Tab" })).toBe(true);
+  expect(fireEvent.keyDown(identityRow, { key: "Tab", shiftKey: true })).toBe(
+    true,
+  );
 
   // Surrounding window chrome (e.g. File menu trigger) is NOT trapped by Tab.
   const fileMenuButton = view.getByRole("menuitem", { name: "File" });

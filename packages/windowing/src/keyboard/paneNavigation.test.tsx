@@ -213,7 +213,7 @@ function TwoPaneWindowHarness({
   return <RenderedWindows />;
 }
 
-test("Tab and Shift+Tab toggle directly between sidebar and content primary item without escaping to chrome", async () => {
+test("Tab and Shift+Tab jump cleanly between sidebar and content primary item without wrapping in windowed mode", async () => {
   const view = render(
     <WindowStateProvider>
       <TwoPaneWindowHarness />
@@ -234,24 +234,21 @@ test("Tab and Shift+Tab toggle directly between sidebar and content primary item
   expect(fireEvent.keyDown(folderA, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(item1);
 
-  // Forward Tab from content item 1 toggles straight back to sidebar Folder A
-  // instead of escaping to footers, taskbars, or window chrome.
-  expect(fireEvent.keyDown(item1, { key: "Tab" })).toBe(false);
-  expect(document.activeElement).toBe(folderA);
-
-  // Shift+Tab from sidebar Folder A toggles straight to content item 1 instead
-  // of backing out into the window toolbar or menu bar.
-  expect(fireEvent.keyDown(folderA, { key: "Tab", shiftKey: true })).toBe(
-    false,
-  );
-  expect(document.activeElement).toBe(item1);
-
-  // Shift+Tab from content item 1 toggles cleanly back to Folder A.
+  // Shift+Tab from item 1 skips table headers and jumps cleanly back to Folder A.
   expect(fireEvent.keyDown(item1, { key: "Tab", shiftKey: true })).toBe(false);
   expect(document.activeElement).toBe(folderA);
+
+  // Shift+Tab from sidebar Folder A stays native in windowed mode (no bounce loop).
+  expect(fireEvent.keyDown(folderA, { key: "Tab", shiftKey: true })).toBe(true);
+
+  // Forward Tab from item 1 at the end of content does NOT wrap back to sidebar
+  // (avoids trapping focus away from footers, taskbars, or other windows).
+  item1.focus();
+  expect(fireEvent.keyDown(item1, { key: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(item1);
 });
 
-test("Tab and Shift+Tab toggle between primary composites while preserving non-primary content controls and header traversal", async () => {
+test("Tab and Shift+Tab reach toolbar controls, sibling tables, and trailing actions while skipping table headers", async () => {
   const view = render(
     <WindowStateProvider>
       <TwoPaneWindowHarness
@@ -273,31 +270,32 @@ test("Tab and Shift+Tab toggle between primary composites while preserving non-p
   const item1 = await view.findByRole("button", { name: "Item 1" });
   const sortName = await view.findByRole("button", { name: "Sort Name" });
   const revoke = await view.findByRole("button", { name: "Revoke" });
+  const secondRow1 = await view.findByRole("button", {
+    name: "Second Table Row 1",
+  });
   const loadMore = await view.findByRole("button", { name: "Load more" });
 
-  // From sidebar primary composite, Tab and Shift+Tab toggle directly to
-  // content primary Item 1 (skipping header controls, search, and thead).
+  // From sidebar primary composite, forward Tab jumps to content primary Item 1;
+  // Shift+Tab stays native in windowed mode.
   folderA.focus();
   expect(fireEvent.keyDown(folderA, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(item1);
 
   folderA.focus();
-  expect(fireEvent.keyDown(folderA, { key: "Tab", shiftKey: true })).toBe(
-    false,
-  );
-  expect(document.activeElement).toBe(item1);
+  expect(fireEvent.keyDown(folderA, { key: "Tab", shiftKey: true })).toBe(true);
 
-  // From content primary Item 1, Tab and Shift+Tab toggle directly back to
-  // sidebar Folder A.
-  expect(fireEvent.keyDown(item1, { key: "Tab" })).toBe(false);
-  expect(document.activeElement).toBe(folderA);
-
+  // Shift+Tab from Item 1 skips thead directly to the preceding toolbar
+  // control; adjacent toolbar controls without a thead between them use native
+  // browser Tab order, and Shift+Tab from the first control returns to sidebar.
   item1.focus();
   expect(fireEvent.keyDown(item1, { key: "Tab", shiftKey: true })).toBe(false);
-  expect(document.activeElement).toBe(folderA);
+  expect(document.activeElement).toBe(kindFilter);
 
-  // Non-primary content controls (header action, search, select, inline row
-  // button outside roving item, trailing action) keep normal Tab traversal.
+  expect(fireEvent.keyDown(kindFilter, { key: "Tab", shiftKey: true })).toBe(
+    true,
+  );
+  search.focus();
+  expect(fireEvent.keyDown(search, { key: "Tab", shiftKey: true })).toBe(true);
   headerAction.focus();
   expect(fireEvent.keyDown(headerAction, { key: "Tab" })).toBe(true);
   expect(fireEvent.keyDown(headerAction, { key: "Tab", shiftKey: true })).toBe(
@@ -305,19 +303,15 @@ test("Tab and Shift+Tab toggle between primary composites while preserving non-p
   );
   expect(document.activeElement).toBe(folderA);
 
-  search.focus();
-  expect(fireEvent.keyDown(search, { key: "Tab" })).toBe(true);
-  expect(fireEvent.keyDown(search, { key: "Tab", shiftKey: true })).toBe(true);
-
+  // Forward Tab from Kind filter skips thead straight to Item 1; from Revoke
+  // skips the second table's thead straight to Second Table Row 1.
   kindFilter.focus();
   expect(fireEvent.keyDown(kindFilter, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(item1);
 
   revoke.focus();
   expect(fireEvent.keyDown(revoke, { key: "Tab" })).toBe(false);
-  expect(document.activeElement).toBe(
-    view.getByRole("button", { name: "Second Table Row 1" }),
-  );
+  expect(document.activeElement).toBe(secondRow1);
 
   loadMore.focus();
   expect(fireEvent.keyDown(loadMore, { key: "Tab" })).toBe(true);

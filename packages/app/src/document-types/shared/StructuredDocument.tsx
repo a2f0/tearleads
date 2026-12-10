@@ -1,4 +1,7 @@
-import { useWindowTitleBarAction } from "@tearleads/windowing";
+import {
+  KEYBOARD_TAB_SCOPE_ATTR,
+  useWindowTitleBarAction,
+} from "@tearleads/windowing";
 import {
   type PropsWithChildren,
   type ReactNode,
@@ -200,7 +203,14 @@ export function StructuredDocumentReadFields(params: {
 }
 
 export function StructuredDocumentFields({ children }: PropsWithChildren) {
-  return <div className="structured-document-fields">{children}</div>;
+  return (
+    <div
+      {...{ [KEYBOARD_TAB_SCOPE_ATTR]: "true" }}
+      className="structured-document-fields"
+    >
+      {children}
+    </div>
+  );
 }
 
 export function StructuredDocumentField(

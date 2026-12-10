@@ -1,5 +1,6 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
+  type ContentFocusTargetRef,
   consumeKeyEvent,
   focusPaneOnEvent,
   handleTabPaneSwitch,
@@ -30,6 +31,7 @@ export {
   KEYBOARD_PANE_HOST_ATTR,
   KEYBOARD_PANE_PRIMARY_ATTR,
   KEYBOARD_PANE_RESIZER_ATTR,
+  KEYBOARD_TAB_SCOPE_ATTR,
   type KeyboardPaneKind,
   triggerKeyboardContextMenu,
 } from "./paneTargets";
@@ -177,15 +179,16 @@ function handleF6PaneCycle(
 
 /**
  * Window- and routed-shell-level keyboard navigation:
- * - When both sidebar and content panes expose a visible primary composite
- *   (e.g. Explorer's folder tree and item list), `Tab` / `Shift+Tab` inside
- *   either primary composite toggles directly between the left (sidebar) and
- *   right (content) panes, while controls outside the primary composites
- *   (inline forms, toolbars, table headers entered via `Alt+ArrowUp`, trailing
- *   actions, and surrounding host chrome) keep normal Tab traversal.
- * - In form/settings/document two-pane views (where content has no primary
- *   composite) and single-pane views, `Tab` / `Shift+Tab` keeps all controls
- *   reachable while skipping resize separators and table/grid header chrome.
+ * - In tablet routed mode when the left navigation drawer is pinned (expanded),
+ *   `Tab` / `Shift+Tab` bounces directly back and forth between the left drawer
+ *   and the main right content pane (skipping any internal app sidebar), while
+ *   inline `<form>`s, `[data-keyboard-tab-scope="true"]` editors, table/grid
+ *   header controls entered via `Alt+ArrowUp`, modals/menus, and surrounding
+ *   shell chrome keep normal Tab traversal.
+ * - Everywhere else (desktop windows, collapsed tablet rail, bottom launcher,
+ *   and mobile), `Tab` / `Shift+Tab` glides cleanly between sidebar and content
+ *   panes without snagging on resize separators or table/grid header chrome and
+ *   without wrapping forward Tab back into the sidebar.
  * - `Alt+ArrowUp` enters table/grid header controls (sort, resize, columns) and
  *   `Escape` / `Alt+ArrowDown` returns to the active item.
  * - `Alt+Shift+ArrowLeft` / `Alt+Shift+ArrowRight` focuses the sidebar resize
@@ -200,6 +203,7 @@ export function handlePaneNavigationKeyDown(
   options: {
     canGoBack?: boolean | undefined;
     canGoForward?: boolean | undefined;
+    lastContentTargetRef?: ContentFocusTargetRef | undefined;
     onGoBack?: (() => void) | undefined;
     onGoForward?: (() => void) | undefined;
     root: HTMLElement | null;
@@ -229,6 +233,6 @@ export function handlePaneNavigationKeyDown(
     return;
   }
   if (event.key === "Tab") {
-    handleTabPaneSwitch(event, options.root);
+    handleTabPaneSwitch(event, options.root, options.lastContentTargetRef);
   }
 }

@@ -1,6 +1,7 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { useWindowingIcons } from "../icons/WindowingIcons";
 import type { WindowingIcon } from "../icons/windowingIcon";
+import { KEYBOARD_NAV_RAIL_ATTR } from "../keyboard/paneTargets";
 import { useLauncherNavigationActions } from "../launcher/LauncherNavigationProvider";
 import { useLauncherEntryMenu } from "../launcher/useLauncherEntryMenu";
 import type { RoutedLayoutTier } from "../launcher/useRoutedLayoutTier";
@@ -21,18 +22,22 @@ function RoutedPaneNavLink({
   activeAppId,
   icon: LinkIcon,
   label,
+  onFocusApp,
   onNavigate,
+  tabIndex,
 }: {
   appId: string;
   activeAppId: string;
   icon: WindowingIcon | undefined;
   label: string;
-  onNavigate: () => void;
+  onFocusApp: (appId: string) => void;
+  onNavigate: (appId: string) => void;
+  tabIndex: 0 | -1;
 }) {
   const { getMiniAppHref, openMiniApp } = useLauncherNavigationActions();
   const open = () => {
     openMiniApp({ appId });
-    onNavigate();
+    onNavigate(appId);
   };
   const { menu, triggerProps } = useLauncherEntryMenu(LinkIcon, open);
 
@@ -52,6 +57,8 @@ function RoutedPaneNavLink({
           event.preventDefault();
           open();
         }}
+        onFocus={() => onFocusApp(appId)}
+        tabIndex={tabIndex}
       >
         {LinkIcon && <LinkIcon aria-hidden="true" size={20} />}
         <span className="routed-pane-nav-link-label">{label}</span>
@@ -75,11 +82,22 @@ function RoutedPaneNavPanel({
   activeAppId: string;
   appIds: ReadonlyArray<string>;
   id: string;
-  onNavigate: () => void;
+  onNavigate: (appId: string) => void;
 }) {
   const visibleNavItems = useRoutedPaneNavItems(appIds);
+  const [focusedAppId, setFocusedAppId] = useState<string | null>(null);
+  const activeTabStopAppId =
+    (focusedAppId !== null &&
+    visibleNavItems.some((item) => item.appId === focusedAppId)
+      ? focusedAppId
+      : null) ??
+    (visibleNavItems.some((item) => item.appId === activeAppId)
+      ? activeAppId
+      : (visibleNavItems[0]?.appId ?? null));
+
   return (
     <nav
+      {...{ [KEYBOARD_NAV_RAIL_ATTR]: "true" }}
       aria-label="Apps"
       className="routed-pane-nav-panel"
       id={id}
@@ -94,7 +112,9 @@ function RoutedPaneNavPanel({
           appId={appId}
           icon={icon}
           label={label}
+          onFocusApp={setFocusedAppId}
           onNavigate={onNavigate}
+          tabIndex={appId === activeTabStopAppId ? 0 : -1}
         />
       ))}
     </nav>
@@ -146,7 +166,7 @@ function RoutedPaneRail({
   appIds: ReadonlyArray<string>;
   launcherPlacement: LauncherPlacement;
   navPanelId: string;
-  onNavigateRail: () => void;
+  onNavigateRail: (appId: string) => void;
   onToggleLauncherPlacement: () => void;
   onToggleRail: () => void;
   railExpanded: boolean;
@@ -215,7 +235,7 @@ export function RoutedPaneNav({
   launcherPlacement: LauncherPlacement;
   navPanelId?: string | undefined;
   onCloseDrawer: () => void;
-  onNavigateRail: () => void;
+  onNavigateRail: (appId: string) => void;
   onToggleLauncherPlacement: () => void;
   onToggleRail: () => void;
   railExpanded: boolean;

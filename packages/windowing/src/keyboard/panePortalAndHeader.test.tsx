@@ -109,7 +109,7 @@ test("portaled Menu inside a window isolates F6, Tab, and Alt+ArrowLeft from pan
   expect(onBack).not.toHaveBeenCalled();
 });
 
-test("two-pane grid Tab toggles between sidebar and tile while Alt+ArrowUp reaches grid header", async () => {
+test("two-pane grid Tab skips grid header chrome while Alt+ArrowUp reaches grid header", async () => {
   function GridWindowHarness() {
     const { create } = useWindowActions();
     useEffect(() => {
@@ -181,17 +181,14 @@ test("two-pane grid Tab toggles between sidebar and tile while Alt+ArrowUp reach
   expect(fireEvent.keyDown(folderA, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(tile1);
 
-  // Tab and Shift+Tab from primary Tile 1 toggle straight back to Folder A.
-  expect(fireEvent.keyDown(tile1, { key: "Tab" })).toBe(false);
-  expect(document.activeElement).toBe(folderA);
-
-  tile1.focus();
+  // Shift+Tab from Tile 1 skips the sibling grid sort header straight to Search;
+  // forward Tab from Tile 1 stays non-trapping in windowed mode.
+  expect(fireEvent.keyDown(tile1, { key: "Tab" })).toBe(true);
   expect(fireEvent.keyDown(tile1, { key: "Tab", shiftKey: true })).toBe(false);
-  expect(document.activeElement).toBe(folderA);
+  expect(document.activeElement).toBe(search);
 
-  // Outside the primary grid, Search keeps normal content Tab flow: forward Tab
-  // skips grid header chrome straight to Tile 1 and Shift+Tab returns to Folder A.
-  search.focus();
+  // Tab from Search skips the sibling grid sort header straight back to Tile 1;
+  // Shift+Tab from Search returns to Folder A.
   expect(fireEvent.keyDown(search, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(tile1);
 
@@ -317,7 +314,7 @@ test("single-pane pointer-focused row kebabs and empty table frames preserve pre
   expect(document.activeElement).toBe(afterEmpty);
 });
 
-test("RoutedPane Tab toggles between sidebar and content panes while F6 and Alt+ArrowLeft work", async () => {
+test("RoutedPane with collapsed rail supports Tab/F6 pane navigation, Alt+ArrowLeft back, and non-trapping forward Tab", async () => {
   const restoreTablet = forceTabletRoutedTier();
   const onBack = mock(() => {});
   let view: ReturnType<typeof renderRoutedPane> | undefined;
@@ -401,14 +398,16 @@ test("RoutedPane Tab toggles between sidebar and content panes while F6 and Alt+
     ).toBe(false);
     expect(onBack).toHaveBeenCalledTimes(1);
 
-    // Forward Tab from content toggles directly back to sidebar (and Shift+Tab
-    // from sidebar toggles directly back to content).
-    expect(fireEvent.keyDown(itemButton, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(sideButton);
-    expect(fireEvent.keyDown(sideButton, { key: "Tab", shiftKey: true })).toBe(
+    // With the navigation rail collapsed, forward Tab from content does NOT
+    // wrap back to sidebar (non-trapping), while Shift+Tab returns to sidebar.
+    expect(fireEvent.keyDown(itemButton, { key: "Tab" })).toBe(true);
+    expect(fireEvent.keyDown(itemButton, { key: "Tab", shiftKey: true })).toBe(
       false,
     );
-    expect(document.activeElement).toBe(itemButton);
+    expect(document.activeElement).toBe(sideButton);
+    expect(fireEvent.keyDown(sideButton, { key: "Tab", shiftKey: true })).toBe(
+      true,
+    );
   } finally {
     view?.unmount();
     restoreTablet();

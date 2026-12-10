@@ -2,8 +2,10 @@ export type KeyboardPaneKind = "content" | "sidebar";
 
 export const KEYBOARD_PANE_HOST_ATTR = "data-keyboard-pane-host";
 export const KEYBOARD_PANE_ATTR = "data-keyboard-pane";
+export const KEYBOARD_NAV_RAIL_ATTR = "data-keyboard-nav-rail";
 export const KEYBOARD_PANE_PRIMARY_ATTR = "data-keyboard-pane-primary";
 export const KEYBOARD_PANE_RESIZER_ATTR = "data-keyboard-pane-resizer";
+export const KEYBOARD_TAB_SCOPE_ATTR = "data-keyboard-tab-scope";
 export const KEYBOARD_COMPOSITE_ATTR = "data-keyboard-composite";
 export const KEYBOARD_COMPOSITE_HEADER_ATTR = "data-keyboard-composite-header";
 export const KEYBOARD_ITEM_ATTR = "data-keyboard-item-key";
@@ -130,12 +132,70 @@ function findVisiblePrimaryComposites(pane: HTMLElement): HTMLElement[] {
   return results;
 }
 
+function findNavRailLinks(navRail: HTMLElement): HTMLElement[] {
+  const hostDialog = navRail.closest('[role="dialog"], [role="alertdialog"]');
+  const links = navRail.querySelectorAll<HTMLElement>("a[href]");
+  const results: HTMLElement[] = [];
+  for (const link of links) {
+    if (
+      !isHiddenOrInert(link) &&
+      link.closest('[role="dialog"], [role="alertdialog"]') === hostDialog
+    ) {
+      results.push(link);
+    }
+  }
+  return results;
+}
+
+/**
+ * Focus the preferred app link inside a pinned tablet navigation rail: the
+ * active roving tab stop (`tabIndex >= 0`), else the active route link
+ * (`aria-current="page"`), else the first visible link.
+ */
+function focusNavRailTarget(navRail: HTMLElement): boolean {
+  const links = findNavRailLinks(navRail);
+  const preferred =
+    links.find((link) => link.tabIndex >= 0) ??
+    links.find((link) => link.getAttribute("aria-current") === "page") ??
+    links[0];
+  if (!preferred) {
+    return false;
+  }
+  preferred.focus();
+  return true;
+}
+
+/**
+ * True when a previously focused control inside `content` is still attached,
+ * visible, enabled, tabbable, and outside modals/menus and composite header
+ * chrome, so bouncing Tab back from the pinned rail can restore it cleanly.
+ */
+export function canRestoreContentFocus(
+  content: HTMLElement,
+  element: HTMLElement,
+): boolean {
+  return (
+    element.isConnected &&
+    element !== content &&
+    content.contains(element) &&
+    element.tabIndex >= 0 &&
+    !isHiddenOrInert(element) &&
+    !element.matches(":disabled") &&
+    !isModalOrMenuTarget(element) &&
+    !isCompositeHeaderChrome(element)
+  );
+}
+
 /**
  * Focus the preferred interactive control inside a pane: its marked primary
  * composite (e.g. a folder's item list or table), else its first tabbable
  * control, else the pane container itself when programmatically focusable.
  */
 export function focusPaneTarget(pane: HTMLElement): boolean {
+  if (pane.matches(`[${KEYBOARD_NAV_RAIL_ATTR}="true"]`)) {
+    return focusNavRailTarget(pane);
+  }
+
   for (const primary of findVisiblePrimaryComposites(pane)) {
     const activeItem = findActiveRovingItem(primary);
     if (activeItem) {
@@ -169,8 +229,20 @@ export function focusPaneTarget(pane: HTMLElement): boolean {
   return false;
 }
 
-export function hasVisiblePrimaryComposite(pane: HTMLElement): boolean {
-  return findVisiblePrimaryComposites(pane).length > 0;
+export function findVisibleNavRail(root: HTMLElement): HTMLElement | null {
+  const rails = root.querySelectorAll<HTMLElement>(
+    `[${KEYBOARD_NAV_RAIL_ATTR}="true"]`,
+  );
+  for (const rail of rails) {
+    if (
+      !isHiddenOrInert(rail) &&
+      rail.closest('[role="dialog"], [role="alertdialog"]') === null &&
+      findNavRailLinks(rail).length > 0
+    ) {
+      return rail;
+    }
+  }
+  return null;
 }
 
 export function findVisiblePane(
@@ -193,8 +265,10 @@ export function findVisiblePane(
 
 export function findVisiblePanes(root: HTMLElement): HTMLElement[] {
   const panes: HTMLElement[] = [];
+  const navRail = findVisibleNavRail(root);
   const sidebar = findVisiblePane(root, "sidebar");
   const content = findVisiblePane(root, "content");
+  if (navRail) panes.push(navRail);
   if (sidebar) panes.push(sidebar);
   if (content) panes.push(content);
   return panes;

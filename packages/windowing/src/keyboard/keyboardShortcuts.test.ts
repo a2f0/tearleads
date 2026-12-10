@@ -113,6 +113,12 @@ test("resolveKeyboardShortcutSections filters by mode and prepends the active ap
   ]);
   expect(windowed[0]?.badge).toBe("Current app");
   expect(windowed[1]?.shortcuts.map((entry) => entry.id)).toContain(
+    "pane-tab-windowed",
+  );
+  expect(windowed[1]?.shortcuts.map((entry) => entry.id)).not.toContain(
+    "pane-tab-routed",
+  );
+  expect(windowed[1]?.shortcuts.map((entry) => entry.id)).toContain(
     "pane-back-windowed",
   );
   expect(windowed[1]?.shortcuts.map((entry) => entry.id)).not.toContain(
@@ -138,6 +144,12 @@ test("resolveKeyboardShortcutSections filters by mode and prepends the active ap
     "routed-only-section",
   ]);
   expect(routed[0]?.shortcuts.map((entry) => entry.id)).toContain(
+    "pane-tab-routed",
+  );
+  expect(routed[0]?.shortcuts.map((entry) => entry.id)).not.toContain(
+    "pane-tab-windowed",
+  );
+  expect(routed[0]?.shortcuts.map((entry) => entry.id)).toContain(
     "pane-history-routed",
   );
   expect(routed[1]?.shortcuts.map((entry) => entry.id)).toContain(
@@ -156,6 +168,12 @@ test("resolveKeyboardShortcutSections filters by mode and prepends the active ap
     "windowing-chrome",
     "host-lists",
   ]);
+  expect(modeUnknown[0]?.shortcuts.map((entry) => entry.id)).not.toContain(
+    "pane-tab-windowed",
+  );
+  expect(modeUnknown[0]?.shortcuts.map((entry) => entry.id)).not.toContain(
+    "pane-tab-routed",
+  );
   expect(modeUnknown[0]?.shortcuts.map((entry) => entry.id)).not.toContain(
     "pane-back-windowed",
   );
