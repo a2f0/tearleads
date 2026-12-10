@@ -311,8 +311,9 @@ An access event's `signerDeviceId` and a write header's `writerDeviceId` are
 names the signer chooses and the signature covers. A device names itself and
 the chain state it signed under there, as `device:<deviceId>:<stateHash>`
 ([`artifact_signer.rs`](../../packages/core/crates/tearleads-core/src/canonical/artifact_signer.rs)).
-Any other name means the user's root signing key (used during initial
-registration or cold recovery). The name only says which key to look for: the
+Any other name means the user's root signing key (used only when no device
+signer is loaded, such as before enrollment completes or in a restored root
+session). The name only says which key to look for: the
 signature must still verify under that key, so a root key that names a device
 and a device key under a free name both fail.
 

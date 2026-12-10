@@ -23,7 +23,7 @@ coordinate a single-use rendezvous backed by `KeyValueStore`
 | --- | --- | --- |
 | `POST /auth/device-pairing` | None (IP/bucket rate-limited: 30 req / 60 s) | Verify the new device's self-signature over `deviceId`, `signingPublicKey`, and `encapsulationPublicKey`; store a pending record (300 s TTL, including any optional AES-GCM sealed descriptor) and return `pairingId` + secret `statusToken`. |
 | `GET /auth/device-pairing/{pairingId}` | Session | Fetch the pending device's public keys, self-signature, and sealed descriptor for an approving device. |
-| `POST /auth/device-pairing/{pairingId}/complete` | Session | Verify the submitted root public keys match the caller's account and the committed `headStateHash` names the paired device with matching key fingerprints (400/409 otherwise); atomically consume the pending record and store the root public keys, `headStateHash`, and HMAC `approvalTag` until the original expiry (and at least 60 s). |
+| `POST /auth/device-pairing/{pairingId}/complete` | Session | Verify the caller matches `userId` (403), the pending pairing exists (404), the submitted root public keys match the account (400), and the committed `headStateHash` names the paired device with matching key fingerprints (409); atomically consume the pending record and store the root public keys, `headStateHash`, and HMAC `approvalTag` until the original expiry (and at least 60 s). |
 | `GET /auth/device-pairing/{pairingId}/status` | `X-Pairing-Status-Token` | Poll whether the rendezvous is `pending` or `completed` (returning root public keys, `headStateHash`, and `approvalTag`). |
 | `DELETE /auth/device-pairing/{pairingId}` | `X-Pairing-Status-Token` | Cancel or clean up the rendezvous immediately. |
 
@@ -79,5 +79,5 @@ supports pairing in both directions without moving the recovery phrase:
 - **Pair this device:** shows a QR code and pairing code so another signed-in
   device can approve and sign this install in — whether the install is keyless,
   signed out, marked `removed`, or switching from another local identity (with
-  atomic identity-switch rollback on failure in
+  best-effort rollback to the previous identity on failure in
   [`useDevicePairingAndRecoveryActions.ts`](../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts)).

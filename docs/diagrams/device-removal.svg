@@ -61,7 +61,7 @@
   <rect x="24" y="252" width="192" height="80" rx="4" class="box"/>
   <text x="36" y="276" class="name">Rotate personal keys</text>
   <text x="36" y="295" class="meta">Rotates personal Admins</text>
-  <text x="36" y="312" class="meta">&amp; Members immediately</text>
+  <text x="36" y="312" class="meta">&amp; Members (retried if fail)</text>
 
   <path d="M456 212 H502" class="edge" marker-end="url(#device-removal-arrow)"/>
   <rect x="504" y="152" width="192" height="80" rx="4" class="box"/>

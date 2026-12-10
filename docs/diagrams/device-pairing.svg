@@ -80,6 +80,7 @@
   <text x="274" y="297" class="meta">Consume pending row;</text>
   <text x="274" y="313" class="meta">hold root public keys,</text>
   <text x="274" y="329" class="meta">head hash &amp; approvalTag</text>
+  <path d="M216 286 H262" class="edge" marker-end="url(#device-pairing-arrow)"/>
   <path d="M264 316 H218" class="edge" marker-end="url(#device-pairing-arrow)"/>
 
   <rect x="24" y="256" width="192" height="86" rx="4" class="box"/>
@@ -89,7 +90,7 @@
   <text x="34" y="331" class="meta">against pairing nonce</text>
   <path d="M120 342 V362" class="edge" marker-end="url(#device-pairing-arrow)"/>
 
-  <rect x="24" y="364" width="192" height="96" rx="4" class="kbox"/>
+  <rect x="24" y="364" width="192" height="96" rx="4" class="box"/>
   <text x="34" y="386" class="name">6. Finish &amp; sign in</text>
   <text x="34" y="405" class="meta">Auth with device key;</text>
   <text x="34" y="421" class="meta">verify chain &amp; unwrap</text>
@@ -97,5 +98,5 @@
   <text x="34" y="453" class="meta">identity (no phrase)</text>
 
   <text x="16" y="496" class="meta">Pair Device tray app supports both directions: Pair another device (approve a new</text>
-  <text x="16" y="513" class="meta">install) or Pair this device (including identity switch with atomic rollback).</text>
+  <text x="16" y="513" class="meta">install) or Pair this device (including identity switch with best-effort rollback).</text>
 </svg>
