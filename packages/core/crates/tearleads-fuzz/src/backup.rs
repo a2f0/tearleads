@@ -31,17 +31,23 @@ fn hex_hash(seed: u8) -> String {
     format!("{seed:02x}").repeat(32)
 }
 
+pub(crate) fn check_backup_header_parsers_arbitrary_bytes(input: &(Vec<u8>, u32)) {
+    let (bytes, expected_index) = input;
+    let _ = parse_backup_file_header(bytes);
+    let _ = parse_backup_chunk_header(bytes, f64::from(*expected_index));
+    let _ = derive_backup_chunk_iv(bytes, f64::from(*expected_index));
+}
+
 #[test]
-fn fuzz_backup_file_and_chunk_headers() {
+fn fuzz_backup_header_parsers_arbitrary_bytes_never_panic() {
     // Untrusted arbitrary bytes never panic.
     bolero::check!()
         .with_type::<(Vec<u8>, u32)>()
-        .for_each(|(bytes, expected_index)| {
-            let _ = parse_backup_file_header(bytes);
-            let _ = parse_backup_chunk_header(bytes, f64::from(*expected_index));
-            let _ = derive_backup_chunk_iv(bytes, f64::from(*expected_index));
-        });
+        .for_each(check_backup_header_parsers_arbitrary_bytes);
+}
 
+#[test]
+fn fuzz_backup_file_and_chunk_headers_roundtrip_and_tamper() {
     // Valid file headers round-trip and reject reserved-byte / unknown-flag tampering.
     bolero::check!()
         .with_type::<(
@@ -116,44 +122,39 @@ fn fuzz_backup_file_and_chunk_headers() {
         );
 }
 
+pub(crate) fn check_backup_ddl_validator(input: &(String, String, bool)) {
+    let (name, sql, is_index) = input;
+    let kind = if *is_index {
+        BackupCreateKind::Index
+    } else {
+        BackupCreateKind::Table
+    };
+    let _ = validate_create_statement(kind, name, sql, is_index.then_some("items"));
+
+    // Multi-statement and forbidden DDL statements must never pass.
+    let injected_drop = format!("CREATE TABLE t (id TEXT); DROP TABLE {name}");
+    assert!(validate_create_statement(BackupCreateKind::Table, "t", &injected_drop, None).is_err());
+
+    let injected_trigger = format!("CREATE TRIGGER {name} AFTER INSERT ON t BEGIN SELECT 1; END");
+    assert!(
+        validate_create_statement(BackupCreateKind::Table, name, &injected_trigger, None).is_err()
+    );
+
+    let injected_nul = format!("CREATE TABLE t (id TEXT)\0{sql}");
+    assert!(validate_create_statement(BackupCreateKind::Table, "t", &injected_nul, None).is_err());
+
+    // ISO-8601 timestamp parser must never panic on arbitrary text.
+    let _ = parse_iso_timestamp_ms(sql);
+    if is_canonical_iso_timestamp(sql) {
+        assert!(parse_iso_timestamp_ms(sql).is_some());
+    }
+}
+
 #[test]
 fn fuzz_backup_ddl_validator_never_panics_and_rejects_injections() {
     bolero::check!()
         .with_type::<(String, String, bool)>()
-        .for_each(|(name, sql, is_index)| {
-            let kind = if *is_index {
-                BackupCreateKind::Index
-            } else {
-                BackupCreateKind::Table
-            };
-            let _ = validate_create_statement(kind, name, sql, is_index.then_some("items"));
-
-            // Multi-statement and forbidden DDL statements must never pass.
-            let injected_drop = format!("CREATE TABLE t (id TEXT); DROP TABLE {name}");
-            assert!(
-                validate_create_statement(BackupCreateKind::Table, "t", &injected_drop, None)
-                    .is_err()
-            );
-
-            let injected_trigger =
-                format!("CREATE TRIGGER {name} AFTER INSERT ON t BEGIN SELECT 1; END");
-            assert!(
-                validate_create_statement(BackupCreateKind::Table, name, &injected_trigger, None)
-                    .is_err()
-            );
-
-            let injected_nul = format!("CREATE TABLE t (id TEXT)\0{sql}");
-            assert!(
-                validate_create_statement(BackupCreateKind::Table, "t", &injected_nul, None)
-                    .is_err()
-            );
-
-            // ISO-8601 timestamp parser must never panic on arbitrary text.
-            let _ = parse_iso_timestamp_ms(sql);
-            if is_canonical_iso_timestamp(sql) {
-                assert!(parse_iso_timestamp_ms(sql).is_some());
-            }
-        });
+        .for_each(check_backup_ddl_validator);
 }
 
 #[test]

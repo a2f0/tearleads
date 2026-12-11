@@ -10,6 +10,7 @@
 pub mod attachments;
 /// Calendar index ledger and external-content FTS5 item repositories.
 pub mod calendar;
+mod checkpoint_decisions;
 /// Monotonic anti-rollback checkpoints (`access_manifest_checkpoints`,
 /// `document_purge_checkpoints`, and `principal_policy_checkpoints`).
 pub mod checkpoints;
@@ -59,6 +60,7 @@ mod principal_history_types;
 mod principal_key_archive;
 /// Principal policy bundles, reference index, and mutation journal.
 pub mod principal_policy;
+mod principal_policy_checkpoints;
 mod principal_policy_journal;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;

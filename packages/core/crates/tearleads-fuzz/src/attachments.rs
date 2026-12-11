@@ -3,15 +3,17 @@
 
 use tearleads_engine::sync::attachments::{EncryptedUploadPartsLayout, parse_blob_v2_envelope};
 
+pub(crate) fn check_parse_blob_v2_envelope(bytes: &[u8]) {
+    if let Ok(parsed) = parse_blob_v2_envelope(bytes) {
+        assert!(parsed.payload_offset <= bytes.len());
+        assert!(parsed.header.chunk_count >= 1);
+        assert!(parsed.header.content_key_epoch >= 1);
+    }
+}
+
 #[test]
 fn fuzz_parse_blob_v2_envelope_never_panics() {
-    bolero::check!().for_each(|bytes: &[u8]| {
-        if let Ok(parsed) = parse_blob_v2_envelope(bytes) {
-            assert!(parsed.payload_offset <= bytes.len());
-            assert!(parsed.header.chunk_count >= 1);
-            assert!(parsed.header.content_key_epoch >= 1);
-        }
-    });
+    bolero::check!().for_each(check_parse_blob_v2_envelope);
 }
 
 #[test]

@@ -1,0 +1,10 @@
+# target: rpc_dispatch::fuzz_every_registered_rpc_method_with_arbitrary_payload
+# ByteSliceDriver-encoded (usize, Vec<u8>) seeds for registered Protobuf RPC method dispatch
+# empty
+empty
+# method index 0 with empty payload
+000000000000000000
+# method index 1 with field-1 string payload
+0100000000000000100a027b7d
+# method index 42 with nested protobuf bytes
+2a000000000000002808011204746573741807

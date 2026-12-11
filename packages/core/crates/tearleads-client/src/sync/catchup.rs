@@ -27,6 +27,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use super::catchup_phase::{
+    CatchUpPhase, CatchUpPhaseEvent, listed_entry_matches_catch_up_guard, transition_catch_up_phase,
+};
+
 /// Active catch-up tracking state after an acknowledged realtime connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatchUpState {
@@ -117,44 +121,56 @@ pub enum CatchUpEvent {
     Stopped,
 }
 
+/// Projects [`CatchUpState`] to its allocation-free [`CatchUpPhase`].
+#[must_use]
+pub const fn catch_up_phase(state: &CatchUpState) -> CatchUpPhase {
+    match state {
+        CatchUpState::Idle => CatchUpPhase::Idle,
+        CatchUpState::AwaitingCrawl(p) => CatchUpPhase::AwaitingCrawl {
+            wait_id: p.listings.wait_id,
+            acknowledgements: p.listings.acknowledgements,
+        },
+        CatchUpState::AwaitingTurn(p) => CatchUpPhase::AwaitingTurn {
+            wait_id: p.listings.wait_id,
+            acknowledgements: p.listings.acknowledgements,
+        },
+        CatchUpState::Overdue(l) => CatchUpPhase::Overdue {
+            wait_id: l.wait_id,
+            acknowledgements: l.acknowledgements,
+        },
+    }
+}
+
 /// Pure transition for [`CatchUpState`], returning `(next_state, changed)`.
 #[must_use]
 pub fn transition_catch_up(state: &CatchUpState, event: &CatchUpEvent) -> (CatchUpState, bool) {
-    match event {
-        CatchUpEvent::Stopped => {
-            let changed = !matches!(state, CatchUpState::Idle);
-            (CatchUpState::Idle, changed)
+    let phase_event = match event {
+        CatchUpEvent::Stopped => Some(CatchUpPhaseEvent::Stopped),
+        CatchUpEvent::Acknowledged { wait_id } => {
+            Some(CatchUpPhaseEvent::Acknowledged { wait_id: *wait_id })
         }
-        CatchUpEvent::Acknowledged { wait_id } => match state {
-            CatchUpState::AwaitingCrawl(pending) => {
-                let mut next = pending.clone();
-                next.listings.acknowledgements = next.listings.acknowledgements.saturating_add(1);
-                next.listings.listed_since_container_ids.clear();
-                next.listings.pending_generations.clear();
-                (CatchUpState::AwaitingCrawl(next), true)
-            }
-            CatchUpState::Idle | CatchUpState::AwaitingTurn(_) | CatchUpState::Overdue(_) => (
-                CatchUpState::AwaitingCrawl(CatchUpPending {
-                    listings: CatchUpListings {
-                        wait_id: *wait_id,
-                        acknowledgements: 1,
-                        listed_since_container_ids: BTreeSet::new(),
-                        pending_generations: BTreeMap::new(),
-                    },
-                    listed_now_container_ids: BTreeSet::new(),
-                }),
-                true,
-            ),
-        },
-        CatchUpEvent::TurnTaken { wait_id } => match state {
-            CatchUpState::AwaitingCrawl(p) | CatchUpState::AwaitingTurn(p)
-                if p.listings.wait_id == *wait_id =>
-            {
-                (CatchUpState::Idle, true)
-            }
-            CatchUpState::Overdue(l) if l.wait_id == *wait_id => (CatchUpState::Idle, true),
-            _ => (state.clone(), false),
-        },
+        CatchUpEvent::CrawlSettled { wait_id } => {
+            Some(CatchUpPhaseEvent::CrawlSettled { wait_id: *wait_id })
+        }
+        CatchUpEvent::TurnOverdue { wait_id } => {
+            Some(CatchUpPhaseEvent::TurnOverdue { wait_id: *wait_id })
+        }
+        CatchUpEvent::TurnTaken { wait_id } => {
+            Some(CatchUpPhaseEvent::TurnTaken { wait_id: *wait_id })
+        }
+        CatchUpEvent::Listed { .. }
+        | CatchUpEvent::PendingDiscovery { .. }
+        | CatchUpEvent::Opened { .. }
+        | CatchUpEvent::AlreadyOwed { .. } => None,
+    };
+    if let Some(phase_ev) = phase_event {
+        let (next_phase, changed) = transition_catch_up_phase(catch_up_phase(state), phase_ev);
+        if !changed {
+            return (state.clone(), false);
+        }
+        return apply_catch_up_phase(state, next_phase);
+    }
+    match event {
         CatchUpEvent::Listed {
             wait_id,
             acknowledgements,
@@ -170,18 +186,6 @@ pub fn transition_catch_up(state: &CatchUpState, event: &CatchUpEvent) -> (Catch
         CatchUpEvent::PendingDiscovery { container_id } => {
             transition_catch_up_pending_discovery(state, container_id)
         }
-        CatchUpEvent::CrawlSettled { wait_id } => match state {
-            CatchUpState::AwaitingCrawl(p) if p.listings.wait_id == *wait_id => {
-                (CatchUpState::AwaitingTurn(p.clone()), true)
-            }
-            _ => (state.clone(), false),
-        },
-        CatchUpEvent::TurnOverdue { wait_id } => match state {
-            CatchUpState::AwaitingTurn(p) if p.listings.wait_id == *wait_id => {
-                (CatchUpState::Overdue(p.listings.clone()), true)
-            }
-            _ => (state.clone(), false),
-        },
         CatchUpEvent::Opened { container_id } => {
             transition_catch_up_list_now(state, None, std::slice::from_ref(container_id))
         }
@@ -189,6 +193,50 @@ pub fn transition_catch_up(state: &CatchUpState, event: &CatchUpEvent) -> (Catch
             wait_id,
             container_ids,
         } => transition_catch_up_list_now(state, Some(*wait_id), container_ids),
+        CatchUpEvent::Stopped
+        | CatchUpEvent::Acknowledged { .. }
+        | CatchUpEvent::CrawlSettled { .. }
+        | CatchUpEvent::TurnOverdue { .. }
+        | CatchUpEvent::TurnTaken { .. } => (state.clone(), false),
+    }
+}
+
+fn apply_catch_up_phase(state: &CatchUpState, next_phase: CatchUpPhase) -> (CatchUpState, bool) {
+    match next_phase {
+        CatchUpPhase::Idle => (CatchUpState::Idle, true),
+        CatchUpPhase::AwaitingCrawl {
+            wait_id,
+            acknowledgements,
+        } => match state {
+            CatchUpState::AwaitingCrawl(pending) => {
+                let mut next = pending.clone();
+                next.listings.wait_id = wait_id;
+                next.listings.acknowledgements = acknowledgements;
+                next.listings.listed_since_container_ids.clear();
+                next.listings.pending_generations.clear();
+                (CatchUpState::AwaitingCrawl(next), true)
+            }
+            CatchUpState::Idle | CatchUpState::AwaitingTurn(_) | CatchUpState::Overdue(_) => (
+                CatchUpState::AwaitingCrawl(CatchUpPending {
+                    listings: CatchUpListings {
+                        wait_id,
+                        acknowledgements,
+                        listed_since_container_ids: BTreeSet::new(),
+                        pending_generations: BTreeMap::new(),
+                    },
+                    listed_now_container_ids: BTreeSet::new(),
+                }),
+                true,
+            ),
+        },
+        CatchUpPhase::AwaitingTurn { .. } => match state {
+            CatchUpState::AwaitingCrawl(p) => (CatchUpState::AwaitingTurn(p.clone()), true),
+            _ => (state.clone(), false),
+        },
+        CatchUpPhase::Overdue { .. } => match state {
+            CatchUpState::AwaitingTurn(p) => (CatchUpState::Overdue(p.listings.clone()), true),
+            _ => (state.clone(), false),
+        },
     }
 }
 
@@ -212,7 +260,15 @@ fn transition_catch_up_listed(
     for id in container_ids {
         let current_gen = listings.pending_generations.get(id).copied().unwrap_or(0);
         let req_gen = at_request.get(id).copied().unwrap_or(0);
-        if current_gen == req_gen && listings.listed_since_container_ids.insert(id.clone()) {
+        if listed_entry_matches_catch_up_guard(
+            listings.wait_id,
+            listings.acknowledgements,
+            current_gen,
+            wait_id,
+            acknowledgements,
+            req_gen,
+        ) && listings.listed_since_container_ids.insert(id.clone())
+        {
             inserted = true;
         }
     }

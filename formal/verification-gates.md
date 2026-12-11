@@ -96,13 +96,20 @@ arbitrary lengths and histories (Gate F4), re-checked by
 committed vector replays bind to production code on bounded inputs (through 32
 leaves / 16-leaf mutations for transparency; 11 path-access, 11 checkpoint, and
 7 KEK lineage cases for Gate F4 in both Rust and TypeScript; plus 24 canonical
-UTF-16 ordering and `.tbu` v19 backup security-anchor cases in Rust). Six
-direct Kani proof harnesses in
-[`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs)
-(continuously sampled by Bolero in `cargo test`) further cover Rust framing,
-ordering, date math, and catch-up guards. Broader multi-party keying histories,
-signature verification, and storage atomicity remain covered by the property
-tests and bounded TLA+ models.
+UTF-16 ordering and `.tbu` v19 backup security-anchor cases in Rust). Nineteen
+direct Kani proof harnesses across
+[`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
+[`kani_proofs_checkpoints.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
+[`kani_proofs_checkpoint_decisions.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoint_decisions.rs),
+[`kani_proofs_sync.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync.rs),
+and
+[`kani_proofs_sync_lanes.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs)
+(verified under CBMC in
+[`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)
+and continuously sampled by Bolero in `cargo test`) further cover Rust framing,
+ordering, date math, checkpoint/epoch transitions, and sync state-machine
+guards. Broader multi-party keying histories, signature verification, and
+storage atomicity remain covered by the property tests and bounded TLA+ models.
 
 ## Member identity commitments and chains
 

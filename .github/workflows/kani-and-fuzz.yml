@@ -1,0 +1,148 @@
+name: Kani and libFuzzer
+
+on:
+  pull_request:
+    paths:
+      - packages/core/**
+      - .github/workflows/kani-and-fuzz.yml
+  push:
+    branches:
+      - main
+    paths:
+      - packages/core/**
+      - .github/workflows/kani-and-fuzz.yml
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzz_time:
+        description: Per-target libFuzzer time budget (e.g. 15s, 30s)
+        required: false
+        default: "15s"
+        type: string
+      fuzz_scope:
+        description: Targets to fuzz under libFuzzer (all or seeded)
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - seeded
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kani-and-fuzz-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  KANI_VERSION: "0.68.0"
+  KANI_NIGHTLY_TOOLCHAIN: "nightly-2026-08-21"
+  BOLERO_VERSION: "0.13.5"
+
+jobs:
+  kani:
+    name: Kani proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust toolchain
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          version: 2026.11.8
+          install_args: rust
+          cache: true
+
+      - name: Cache Kani verifier and target artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu
+            packages/core/target/kani
+          key: kani-${{ runner.os }}-${{ env.KANI_VERSION }}-${{ hashFiles('packages/core/Cargo.lock') }}
+          restore-keys: |
+            kani-${{ runner.os }}-${{ env.KANI_VERSION }}-
+
+      - name: Install pinned Kani verifier
+        run: |
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+          if ! command -v cargo-kani >/dev/null 2>&1; then
+            cargo install --locked --version "$KANI_VERSION" kani-verifier
+          fi
+          kani_dir="${KANI_HOME:-$HOME/.kani}/kani-${KANI_VERSION}"
+          if [ ! -d "$kani_dir" ] || [ ! -x "$kani_dir/toolchain/bin/rustc" ]; then
+            cargo kani setup
+          fi
+
+      - name: Run Kani proof harnesses
+        run: bash packages/core/scripts/runKani.sh
+
+  libfuzzer:
+    name: Nightly libFuzzer
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust toolchain
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          version: 2026.11.8
+          install_args: rust
+          cache: true
+
+      - name: Cache cargo-bolero and fuzz build artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-bolero
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu
+            packages/core/target/fuzz
+          key: libfuzzer-${{ runner.os }}-${{ env.BOLERO_VERSION }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('packages/core/Cargo.lock') }}
+          restore-keys: |
+            libfuzzer-${{ runner.os }}-${{ env.BOLERO_VERSION }}-${{ env.KANI_NIGHTLY_TOOLCHAIN }}-
+
+      - name: Install pinned nightly toolchain and cargo-bolero
+        run: |
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+          if ! rustup toolchain list | grep -q "^${KANI_NIGHTLY_TOOLCHAIN}"; then
+            rustup toolchain install "$KANI_NIGHTLY_TOOLCHAIN" --profile minimal
+          fi
+          if ! command -v cargo-bolero >/dev/null 2>&1; then
+            cargo install --locked --version "$BOLERO_VERSION" cargo-bolero
+          fi
+
+      - name: Run libFuzzer harnesses with hydrated seed corpora
+        env:
+          FUZZ_TOOLCHAIN: ${{ env.KANI_NIGHTLY_TOOLCHAIN }}
+          FUZZ_TIME: ${{ inputs.fuzz_time || '15s' }}
+          FUZZ_SCOPE: ${{ inputs.fuzz_scope || 'all' }}
+          FUZZ_TARGET_DIR: ${{ github.workspace }}/packages/core/target/fuzz
+          FUZZ_CRASHES_DIR: ${{ runner.temp }}/libfuzzer-crashes
+        run: bash packages/core/scripts/runLibfuzzer.sh
+
+      - name: Upload libFuzzer crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libfuzzer-crashes-${{ github.run_id }}
+          path: ${{ runner.temp }}/libfuzzer-crashes
+          if-no-files-found: ignore
+          retention-days: 30

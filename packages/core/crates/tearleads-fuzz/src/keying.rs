@@ -225,69 +225,72 @@ fn fuzz_access_manifest_checkpoint_rollback_and_equivocation() {
         });
 }
 
+pub(crate) fn check_keying_artifact_verifiers(input: &(String, Vec<String>, u8, Vec<u8>)) {
+    let (json, note_path, kind_byte, utf16) = input;
+    let kind = match kind_byte % 8 {
+        0 => JsValueKind::Undefined,
+        1 => JsValueKind::NegativeZero,
+        2 => JsValueKind::NonFiniteNumber,
+        3 => JsValueKind::NotJson,
+        4 => JsValueKind::IllFormedString,
+        5 => JsValueKind::IllFormedKey,
+        6 => JsValueKind::HiddenKey,
+        _ => JsValueKind::TooDeep,
+    };
+    let artifact = ArtifactJson {
+        json: json.clone(),
+        notes: vec![JsValueNote {
+            path: note_path.iter().take(4).cloned().collect(),
+            kind: kind.into(),
+            utf16: utf16.iter().take(16).copied().collect(),
+        }],
+    };
+
+    let requests = [
+        (
+            "tearleads.core.v1.ContainerKeyingService/ReadAccessManifest",
+            ReadAccessManifestRequest {
+                source: Some(AccessManifestSource {
+                    manifest: Some(artifact.clone()),
+                    detached_manifest_hash: None,
+                }),
+                expected_manifest_hash: None,
+            }
+            .encode_to_vec(),
+        ),
+        (
+            "tearleads.core.v1.ContainerKeyingService/VerifyAccessEvent",
+            VerifyAccessEventRequest {
+                event: Some(artifact.clone()),
+                ..VerifyAccessEventRequest::default()
+            }
+            .encode_to_vec(),
+        ),
+        (
+            "tearleads.core.v1.UserDeviceStateService/NormalizeUserDeviceState",
+            NormalizeUserDeviceStateRequest {
+                state: Some(artifact),
+                signed: true,
+            }
+            .encode_to_vec(),
+        ),
+    ];
+
+    for (method, payload) in requests {
+        let envelope = RpcRequest {
+            method: method.to_owned(),
+            payload,
+        };
+        let raw = tearleads_core::dispatch_bytes(&envelope.encode_to_vec());
+        let decoded = RpcResponse::decode(raw.as_slice())
+            .expect("keying RPC must always return a decodable RpcResponse");
+        assert!(decoded.result.is_some());
+    }
+}
+
 #[test]
 fn fuzz_keying_artifact_verifiers_arbitrary_json_and_notes() {
     bolero::check!()
         .with_type::<(String, Vec<String>, u8, Vec<u8>)>()
-        .for_each(|(json, note_path, kind_byte, utf16)| {
-            let kind = match kind_byte % 8 {
-                0 => JsValueKind::Undefined,
-                1 => JsValueKind::NegativeZero,
-                2 => JsValueKind::NonFiniteNumber,
-                3 => JsValueKind::NotJson,
-                4 => JsValueKind::IllFormedString,
-                5 => JsValueKind::IllFormedKey,
-                6 => JsValueKind::HiddenKey,
-                _ => JsValueKind::TooDeep,
-            };
-            let artifact = ArtifactJson {
-                json: json.clone(),
-                notes: vec![JsValueNote {
-                    path: note_path.iter().take(4).cloned().collect(),
-                    kind: kind.into(),
-                    utf16: utf16.iter().take(16).copied().collect(),
-                }],
-            };
-
-            let requests = [
-                (
-                    "tearleads.core.v1.ContainerKeyingService/ReadAccessManifest",
-                    ReadAccessManifestRequest {
-                        source: Some(AccessManifestSource {
-                            manifest: Some(artifact.clone()),
-                            detached_manifest_hash: None,
-                        }),
-                        expected_manifest_hash: None,
-                    }
-                    .encode_to_vec(),
-                ),
-                (
-                    "tearleads.core.v1.ContainerKeyingService/VerifyAccessEvent",
-                    VerifyAccessEventRequest {
-                        event: Some(artifact.clone()),
-                        ..VerifyAccessEventRequest::default()
-                    }
-                    .encode_to_vec(),
-                ),
-                (
-                    "tearleads.core.v1.UserDeviceStateService/NormalizeUserDeviceState",
-                    NormalizeUserDeviceStateRequest {
-                        state: Some(artifact),
-                        signed: true,
-                    }
-                    .encode_to_vec(),
-                ),
-            ];
-
-            for (method, payload) in requests {
-                let envelope = RpcRequest {
-                    method: method.to_owned(),
-                    payload,
-                };
-                let raw = tearleads_core::dispatch_bytes(&envelope.encode_to_vec());
-                let decoded = RpcResponse::decode(raw.as_slice())
-                    .expect("keying RPC must always return a decodable RpcResponse");
-                assert!(decoded.result.is_some());
-            }
-        });
+        .for_each(check_keying_artifact_verifiers);
 }

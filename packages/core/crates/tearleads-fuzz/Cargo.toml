@@ -1,6 +1,6 @@
 [package]
 name = "tearleads-fuzz"
-description = "Bolero property and fuzz harnesses for @tearleads/core untrusted boundaries"
+description = "Bolero property, libFuzzer, and Kani proof harnesses for @tearleads/core untrusted boundaries"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,15 +8,17 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[dependencies]
+tearleads-client = { path = "../tearleads-client" }
+tearleads-core = { path = "../tearleads-core" }
+tearleads-viewmodels = { path = "../tearleads-viewmodels" }
+
 [dev-dependencies]
 bolero.workspace = true
 serde_json.workspace = true
-tearleads-client = { path = "../tearleads-client" }
-tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine" }
 tearleads-ffi = { path = "../tearleads-ffi" }
 tearleads-proto = { path = "../tearleads-proto" }
-tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 
 [lints]
 workspace = true

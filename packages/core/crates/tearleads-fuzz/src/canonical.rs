@@ -12,23 +12,27 @@ use tearleads_core::canonical::{
     same_artifact_signer_device,
 };
 
+pub(crate) fn check_parse_and_canonicalize_json(input: &str) {
+    let parsed = parse_canonical_json(input);
+    let canonical = canonicalize_json(input);
+    assert_eq!(parsed.is_ok(), canonical.is_ok());
+
+    if let Ok(first) = canonical {
+        let second =
+            canonicalize_json(&first).expect("canonicalized JSON must always re-parse cleanly");
+        assert_eq!(first, second, "canonicalize_json must be idempotent");
+
+        let reparsed = parse_canonical_json(&first)
+            .expect("canonicalized JSON must parse via parse_canonical_json");
+        assert_eq!(reparsed.to_canonical_string(), first);
+    }
+}
+
 #[test]
 fn fuzz_parse_and_canonicalize_json_idempotent() {
-    bolero::check!().with_type::<String>().for_each(|input| {
-        let parsed = parse_canonical_json(input);
-        let canonical = canonicalize_json(input);
-        assert_eq!(parsed.is_ok(), canonical.is_ok());
-
-        if let Ok(first) = canonical {
-            let second =
-                canonicalize_json(&first).expect("canonicalized JSON must always re-parse cleanly");
-            assert_eq!(first, second, "canonicalize_json must be idempotent");
-
-            let reparsed = parse_canonical_json(&first)
-                .expect("canonicalized JSON must parse via parse_canonical_json");
-            assert_eq!(reparsed.to_canonical_string(), first);
-        }
-    });
+    bolero::check!()
+        .with_type::<String>()
+        .for_each(|input| check_parse_and_canonicalize_json(input));
 }
 
 #[test]
@@ -120,7 +124,10 @@ fn fuzz_canonical_envelope_and_signed_name_framing() {
                 assert_eq!(digest.len(), 32);
             }
         });
+}
 
+#[test]
+fn fuzz_device_signer_name_roundtrip() {
     bolero::check!()
         .with_type::<([u8; 16], [u8; 32])>()
         .for_each(|(uuid_bytes, hash_bytes)| {
