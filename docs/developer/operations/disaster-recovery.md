@@ -24,22 +24,38 @@ and its security history
 ([trusted user identity](../client-sdk/trusted-user-identity.md)).
 
 Each device lists its incidents in System Monitor's Security tab, with what
-each code means and what to do about it. A `rollback` or `equivocation` asks
-the user to confirm with whoever runs the server that it was restored. If it
-was, the user exports local changes from Backup / Restore, then removes the
-identity in Identity Manager and restores it from its recovery key, which
-purges the stranded local database. If it was not, the user reports possible
-tampering and keeps the device, whose checkpoints detected it. Other codes ask
-the user to report the incident. The System Monitor support report includes
-the ledger's codes and object references but no evidence hashes. A restore
-can also strand a device without recording an incident; its user only sees
-edits that do not sync.
+each code means and what to do about it. An alert in the app's pane raises new
+incidents until the user dismisses it, and each identity dismisses its own. A
+document or folder an incident names shows a banner until the local database
+is purged. A `rollback` or `equivocation` asks the user to confirm with
+whoever runs the server that it was restored. If it was, the user exports
+local changes from Backup / Restore, then removes the identity in Identity
+Manager and restores it from its recovery key, which purges the stranded local
+database. If it was not, the user reports possible tampering and keeps the
+device, whose checkpoints detected it. Other codes ask the user to report the
+incident. The System Monitor support report includes the ledger's codes and
+object references but no evidence hashes. A restore can also strand a device
+without recording an incident; its user only sees edits that do not sync.
 
 Where the Seed tab is shown (the demo profile, or developer mode), its
 Disaster Recovery Fixtures section seeds a folder and notes and records the
 incidents the restore and tampering scenarios produce against them, so the
 Security tab can be reviewed without staging an attack. They look exactly like
 real incidents, and only purging the device's local database removes them.
+
+The Sync Refusals & Recovery Fixtures section seeds the states a restore can
+strand a device in without recording an incident:
+
+- "Refusal: Incoming Update Quarantined" shows the quarantine a peer enters
+  after it pulled a content-key rotation the restore dropped. Its voided
+  updates are generic fixtures, not that rotation.
+- "Refusal: Original Writer Offline" is an edit built on a lost edit. The
+  server refuses it with `document_sync_peer_owned`, which Explorer shows as
+  `peer_ownership_terminal`, until the original writer edits the document
+  again and so sends the lost edit. The next sync then delivers it.
+
+Lost blob bytes have no fixture yet, because the API does not yet code that
+refusal.
 
 ## Where state lives
 

@@ -70,6 +70,32 @@ describe("resolveDocumentAttentionBanner", () => {
     });
   });
 
+  test("a refusal built on another writer's changes asks for a retry instead of promising one", () => {
+    const banner = resolveDocumentAttentionBanner(
+      attentionInput({
+        syncState: syncStateWith({
+          category: "sync-problem",
+          refusalCode: "peer_ownership_terminal",
+          status: "error",
+        }),
+      }),
+    );
+
+    // The edit lands on its own once the other writer edits again; Retry and
+    // Save a copy stay available meanwhile.
+    expect(banner).toMatchObject({
+      description: EXPLORER_LABELS.writeQueueRefusalPeerOwnershipTerminal,
+      title: "Sync problem",
+      tone: "error",
+    });
+    expect(banner?.actions).toEqual(
+      expect.arrayContaining(["retry-sync", "save-copy"]),
+    );
+    expect(banner?.description).toContain(
+      "It syncs once that writer edits the document again",
+    );
+  });
+
   test("offers Move to folder for active-org orphans, but hides Move for detached-org orphans", () => {
     const activeOrg = resolveDocumentAttentionBanner(
       attentionInput({ isOrphaned: true }),

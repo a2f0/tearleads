@@ -228,7 +228,7 @@ function SyncRefusalsSeedSection({
         <h2>Sync Refusals &amp; Recovery Fixtures</h2>
       </MiniAppSectionHeading>
       <p className="system-monitor-seed-description">
-        Seeds live remote Trash and guide fixtures plus 15 inert local SQLite
+        Seeds live remote Trash and guide fixtures plus 16 inert local SQLite
         refusal and recovery fixtures (and a device-local sync notice) so
         Explorer, Outgoing, Recovery, Document Info, and Sync Status can be
         inspected directly in this pane.
