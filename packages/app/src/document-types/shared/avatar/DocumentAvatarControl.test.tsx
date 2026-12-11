@@ -10,11 +10,14 @@ import { DocumentAvatarControl } from "./DocumentAvatarControl";
 
 afterEach(cleanup);
 
-function renderControl(
-  props: Partial<Parameters<typeof DocumentAvatarControl>[0]> = {},
-  scanner?: Scanner,
-) {
-  return render(
+type ControlProps = Partial<Parameters<typeof DocumentAvatarControl>[0]>;
+
+function renderControl(props: ControlProps = {}, scanner?: Scanner) {
+  return render(controlTree(props, scanner));
+}
+
+function controlTree(props: ControlProps, scanner?: Scanner) {
+  return (
     <AppHostConfigProvider
       value={createAppHostConfig({
         apiBaseUrl: "http://api.example.test",
@@ -31,9 +34,61 @@ function renderControl(
         onRemoveAvatar={() => undefined}
         {...props}
       />
-    </AppHostConfigProvider>,
+    </AppHostConfigProvider>
   );
 }
+
+function viewerImageSource(view: ReturnType<typeof renderControl>) {
+  return view
+    .getByRole("dialog", { name: "Avatar for Ada Lovelace" })
+    .querySelector("img")
+    ?.getAttribute("src");
+}
+
+test("opens the original photo from the avatar and returns focus on close", () => {
+  const view = renderControl({
+    avatarUrl: "blob:crop",
+    canEdit: false,
+    hasAvatar: true,
+    zoomUrl: "blob:original",
+  });
+  const open = view.getByRole("button", { name: "View Avatar" });
+  open.focus();
+
+  fireEvent.click(open);
+  expect(viewerImageSource(view)).toBe("blob:original");
+
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(open);
+});
+
+test("zooms into the avatar itself until the original photo has loaded", () => {
+  const view = renderControl({ avatarUrl: "blob:crop", hasAvatar: true });
+
+  fireEvent.click(view.getByRole("button", { name: "View Avatar" }));
+
+  expect(viewerImageSource(view)).toBe("blob:crop");
+});
+
+test("offers no zoom while the fallback glyph shows", () => {
+  const view = renderControl({ avatarUrl: null, hasAvatar: true });
+
+  expect(view.queryByRole("button", { name: "View Avatar" })).toBeNull();
+});
+
+test("an avatar removed under the open viewer does not reopen it later", () => {
+  const view = renderControl({ avatarUrl: "blob:crop", hasAvatar: true });
+  fireEvent.click(view.getByRole("button", { name: "View Avatar" }));
+  expect(view.getByRole("dialog")).toBeTruthy();
+
+  view.rerender(controlTree({ avatarUrl: null, hasAvatar: false }));
+  expect(view.queryByRole("dialog")).toBeNull();
+
+  view.rerender(controlTree({ avatarUrl: "blob:next", hasAvatar: true }));
+  expect(view.getByRole("button", { name: "View Avatar" })).toBeTruthy();
+  expect(view.queryByRole("dialog")).toBeNull();
+});
 
 test("hides the avatar actions outside edit mode", () => {
   const view = renderControl({ canEdit: false });

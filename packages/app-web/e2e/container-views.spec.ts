@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { Page, TestInfo } from "@playwright/test";
+import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { clearStaleLocalState, restoreBackupArtifact } from "./backupRestore";
 
@@ -62,6 +62,41 @@ async function choosePrimaryDocument(page: Page, title: string) {
   await assertNoPrimaryManagement(page);
 }
 
+// The avatar opens its full-size photo in the image viewer, and the button
+// that makes it clickable adds nothing to its size.
+async function assertAvatarOpensViewer(page: Page, contact: Locator) {
+  const open = contact.getByRole("button", {
+    name: "View Avatar",
+    exact: true,
+  });
+  const [button, avatar] = await open.evaluate((element) => {
+    const circle = element.querySelector(".document-avatar");
+    if (!circle) throw new Error("The avatar button must hold the avatar");
+    return [element, circle].map((node) => {
+      const { height, width } = node.getBoundingClientRect();
+      return { height, width };
+    });
+  });
+  expect(avatar).toEqual({ height: 96, width: 96 });
+  expect(button).toEqual(avatar);
+  await open.click();
+  const viewer = page.getByRole("dialog", {
+    name: "Avatar for Ada Lovelace",
+    exact: true,
+  });
+  await expect(viewer).toBeVisible();
+  await expect
+    .poll(() =>
+      viewer
+        .getByRole("img", { name: "Avatar for Ada Lovelace", exact: true })
+        .evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(open).toBeFocused();
+}
+
 async function assertContactAndNotes(page: Page) {
   const contact = page.locator(".container-document-view");
   const notes = page.getByRole("region", { name: "Container notes" });
@@ -72,6 +107,7 @@ async function assertContactAndNotes(page: Page) {
   await expect(
     contact.getByRole("img", { name: "Avatar for Ada Lovelace" }),
   ).toBeVisible();
+  await assertAvatarOpensViewer(page, contact);
   await expect(notes).toContainText("Existing note content 2.");
   await expect(notes).toContainText("Existing note content 3.");
   const contactBox = await contact
