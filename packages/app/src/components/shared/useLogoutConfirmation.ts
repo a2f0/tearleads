@@ -6,6 +6,7 @@ import {
 import { useCallback, useReducer } from "react";
 
 import { clearLocalFavoritesForScope } from "../../stores/favorites/localFavoritesStorage";
+import { clearSecurityIncidentAcknowledgement } from "../../stores/security-incidents/securityIncidentAcknowledgement";
 import { transitionLogoutDialog } from "./logoutDialogMachine";
 
 export interface LogoutOptions {
@@ -60,6 +61,7 @@ async function destroyLocalSessionData(input: {
     }
     if (input.current()) {
       clearLocalFavoritesForScope(input.signingFingerprint);
+      clearSecurityIncidentAcknowledgement(input.signingFingerprint);
     }
   }
 }

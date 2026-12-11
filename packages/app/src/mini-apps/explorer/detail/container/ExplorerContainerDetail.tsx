@@ -25,6 +25,7 @@ import {
   shouldFoldCompactRows,
 } from "../../../../components/mini-app/MiniAppTable";
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
+import { ObjectSecurityIncidentBanner } from "../../../../components/security-incidents/ObjectSecurityIncidentBanner";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import { isExplorerOrphanedDocumentsId } from "../../../../stores/explorer/orphanedDocuments";
 import { isAttentionSyncStatus } from "../../../shared/explorer-items/ObjectSyncStateBadge";
@@ -443,6 +444,10 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
           {params.refreshError}
         </MiniAppStatus>
       ) : null}
+      <ObjectSecurityIncidentBanner
+        objectId={selectedNode.id}
+        objectKind="container"
+      />
       {recoveryCollection ? (
         <ExplorerRecoveryFolders
           {...params}

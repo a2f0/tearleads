@@ -2,6 +2,7 @@ import type {
   SecurityIncident,
   SecurityIncidentObjectKind,
 } from "@tearleads/client-sdk";
+import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
 
 /**
  * What a user can do about an incident:
@@ -145,6 +146,20 @@ export function getSecurityIncidentRecoveryGuidance(
   return RECOVERY_GUIDANCE[recovery];
 }
 
+const RECOVERY_TONES: Readonly<
+  Record<SecurityIncidentRecovery, MiniAppNoticeBannerTone>
+> = {
+  report: "warning",
+  restore: "error",
+  update: "info",
+};
+
+export function getSecurityIncidentRecoveryTone(
+  recovery: SecurityIncidentRecovery,
+): MiniAppNoticeBannerTone {
+  return RECOVERY_TONES[recovery];
+}
+
 /** The recoveries the given incidents call for, most urgent first. */
 export function listSecurityIncidentRecoveries(
   incidents: ReadonlyArray<Pick<SecurityIncident, "code">>,
@@ -153,6 +168,21 @@ export function listSecurityIncidentRecoveries(
     incidents.map((incident) => INCIDENT_GUIDANCE[incident.code].recovery),
   );
   return RECOVERY_ORDER.filter((recovery) => needed.has(recovery));
+}
+
+/**
+ * The incident to lead with: the first, in the given (newest first) order, of
+ * those calling for the most urgent recovery. Null when there are none.
+ */
+export function getMostUrgentSecurityIncident<
+  T extends Pick<SecurityIncident, "code">,
+>(incidents: ReadonlyArray<T>): T | null {
+  const [recovery] = listSecurityIncidentRecoveries(incidents);
+  return (
+    incidents.find(
+      (incident) => INCIDENT_GUIDANCE[incident.code].recovery === recovery,
+    ) ?? null
+  );
 }
 
 const OBJECT_KIND_LABELS: Readonly<Record<SecurityIncidentObjectKind, string>> =

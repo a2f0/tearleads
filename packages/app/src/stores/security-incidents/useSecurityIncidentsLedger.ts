@@ -13,8 +13,9 @@ import {
  * The security incidents this device recorded in its local ledger, newest
  * first, read again whenever the SDK records another one. Each identity's
  * database holds its own ledger, so a change of database scope reads anew.
+ * Mounted once by `SecurityIncidentsProvider`; read it with `useSecurityIncidents`.
  */
-export function useSecurityIncidents(): SecurityIncidentsState {
+export function useSecurityIncidentsLedger(): SecurityIncidentsState {
   const tearleads = useTearleads();
   const scopeKey = useTearleadsRuntime().state.domainScope;
   const [state, dispatch] = useReducer(
