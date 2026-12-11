@@ -46,15 +46,17 @@ const AppStaticCapabilitiesContext =
   createContext<StaticHostCapabilities | null>(null);
 const AppSyncModeContext = createContext<SyncModeContextValue | null>(null);
 
+const UNINITIALIZED_ONCE = Symbol("uninitialized-once");
+
 /** Constructs a host capability once per mount so native/lazy sessions are never rebuilt. */
 export function useOncePerMount<T>(create: () => T): T {
-  const initializedRef = useRef(false);
-  const valueRef = useRef<T | undefined>(undefined);
-  if (!initializedRef.current) {
-    valueRef.current = create();
-    initializedRef.current = true;
+  const valueRef = useRef<T | typeof UNINITIALIZED_ONCE>(UNINITIALIZED_ONCE);
+  if (valueRef.current === UNINITIALIZED_ONCE) {
+    const created = create();
+    valueRef.current = created;
+    return created;
   }
-  return valueRef.current as T;
+  return valueRef.current;
 }
 
 /** Shared persisted sync-mode state used by `AppCapabilitiesProvider` and standalone `SyncModeProvider`. */
