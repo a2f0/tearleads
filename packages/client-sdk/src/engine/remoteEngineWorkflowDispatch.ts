@@ -72,6 +72,21 @@ async function dispatchAsyncBackupStreamCommand(
   }
 }
 
+function pickPrimaryDocParams(
+  params: Extract<
+    AsyncProjectionAndRemoteCommand,
+    { readonly method: "setContainerPrimaryDocument" }
+  >["params"],
+) {
+  return {
+    containerId: params.containerId,
+    ...(params.documentId !== undefined
+      ? { documentId: params.documentId }
+      : {}),
+    ...(params.userId !== undefined ? { userId: params.userId } : {}),
+  };
+}
+
 async function dispatchAsyncProjectionAndRemoteCommand(
   engine: AsyncEngineHost,
   command: AsyncProjectionAndRemoteCommand,
@@ -83,7 +98,9 @@ async function dispatchAsyncProjectionAndRemoteCommand(
     case "setContainerPrimaryDocument":
       return {
         kind: "containerPrimaryDocumentUpdated",
-        result: await engine.setContainerPrimaryDocument(command.params),
+        result: await engine.setContainerPrimaryDocument(
+          pickPrimaryDocParams(command.params),
+        ),
       };
     case "listRecoveryFolders":
       return {

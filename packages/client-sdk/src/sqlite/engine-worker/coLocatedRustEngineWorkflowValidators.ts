@@ -204,6 +204,7 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
     (obj) => {
       const params = prop(obj, "params");
       if (!isPlainRecord(params)) return false;
+      if (prop(params, "runtimePeerSeed") !== undefined) return false;
       const docId = prop(params, "documentId");
       return (
         isNonEmptyString(prop(params, "containerId")) &&

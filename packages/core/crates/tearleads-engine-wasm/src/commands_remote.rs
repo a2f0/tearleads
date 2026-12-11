@@ -25,11 +25,11 @@ use crate::remote_secrets::apply_held_citations_delta;
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
-    encode_sync_error_payload, http_request_digest, push_invalidation_effect,
-    run_in_remote_savepoint,
+    encode_sync_error_payload, http_request_digest, is_mutating_http_method,
+    push_invalidation_effect, run_in_remote_savepoint,
 };
 use crate::session_state::WasmEngineState;
-use crate::sync_effects::{PendingHttpOp, StepHttpPort};
+use crate::sync_effects::{PendingHttpOp, StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
 
@@ -183,10 +183,12 @@ impl WasmSyncRuntime {
             RemoteStepOutcome::Yield(request) => {
                 let workflow_id = self.driver.alloc_request_id();
                 let pending_request_digest = http_request_digest(&request);
+                let pending_request_mutating = is_mutating_http_method(request.method);
                 let op = RemoteWorkflowOpState::Tape {
                     workflow_id,
                     request_id: workflow_id,
                     pending_request_digest,
+                    pending_request_mutating,
                     now_ms,
                     now_iso,
                     completed,
@@ -196,8 +198,17 @@ impl WasmSyncRuntime {
                 };
                 Ok(self.emit_remote_http(op, request))
             }
-            RemoteStepOutcome::Diverged(msg) => {
-                let wf = encode_diverged_result(kind, operation, None, &msg);
+            RemoteStepOutcome::Diverged {
+                message,
+                server_may_have_committed,
+            } => {
+                let wf = encode_diverged_result(
+                    kind,
+                    operation,
+                    None,
+                    &message,
+                    server_may_have_committed,
+                );
                 Ok(self.status_json_with_workflow(&[], Some(&wf)))
             }
             RemoteStepOutcome::Finished {
@@ -261,6 +272,7 @@ impl WasmSyncRuntime {
             RemoteWorkflowOpState::Tape {
                 workflow_id,
                 pending_request_digest,
+                pending_request_mutating,
                 now_ms,
                 now_iso,
                 mut completed,
@@ -273,6 +285,7 @@ impl WasmSyncRuntime {
                 let operation = spec.operation_name();
                 completed.push(RecordedHttpStep {
                     request_digest: pending_request_digest,
+                    mutating: pending_request_mutating,
                     response,
                 });
                 if completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
@@ -297,10 +310,12 @@ impl WasmSyncRuntime {
                     RemoteStepOutcome::Yield(next_request) => {
                         let next_id = self.driver.alloc_request_id();
                         let next_digest = http_request_digest(&next_request);
+                        let next_mutating = is_mutating_http_method(next_request.method);
                         let next_op = RemoteWorkflowOpState::Tape {
                             workflow_id,
                             request_id: next_id,
                             pending_request_digest: next_digest,
+                            pending_request_mutating: next_mutating,
                             now_ms,
                             now_iso,
                             completed,
@@ -311,11 +326,15 @@ impl WasmSyncRuntime {
                         self.schedule_remote_http(next_op, next_request, effects);
                         None
                     }
-                    RemoteStepOutcome::Diverged(msg) => Some(encode_diverged_result(
+                    RemoteStepOutcome::Diverged {
+                        message,
+                        server_may_have_committed,
+                    } => Some(encode_diverged_result(
                         kind,
                         operation,
                         Some(workflow_id),
-                        &msg,
+                        &message,
+                        server_may_have_committed,
                     )),
                     RemoteStepOutcome::Finished {
                         ok,
@@ -401,19 +420,33 @@ impl WasmSyncRuntime {
                 }
             })();
 
-            let (returned_completed, captured, cursor, mut diverged) = http.into_tape_parts();
-            if !diverged && captured.is_none() && cursor < returned_completed.len() {
-                diverged = true;
-            }
+            let (returned_completed, phase) = http.into_tape_parts();
+            let may_have_committed = returned_completed
+                .iter()
+                .any(RecordedHttpStep::server_may_have_committed);
+            let completed_len = returned_completed.len();
             *completed = returned_completed;
-            if diverged {
-                return RemoteStepOutcome::Diverged(
-                    "remote workflow aborted because local state changed between HTTP steps"
-                        .to_owned(),
-                );
-            }
-            if let Some(captured) = captured {
-                return RemoteStepOutcome::Yield(captured);
+            match phase {
+                TapePhase::Diverged => {
+                    return RemoteStepOutcome::Diverged {
+                        message:
+                            "remote workflow aborted because local state changed between HTTP steps"
+                                .to_owned(),
+                        server_may_have_committed: may_have_committed,
+                    };
+                }
+                TapePhase::Replaying { cursor } if cursor < completed_len => {
+                    return RemoteStepOutcome::Diverged {
+                        message:
+                            "remote workflow aborted because local state changed between HTTP steps"
+                                .to_owned(),
+                        server_may_have_committed: may_have_committed,
+                    };
+                }
+                TapePhase::Captured(captured) => {
+                    return RemoteStepOutcome::Yield(captured);
+                }
+                TapePhase::Replaying { .. } => {}
             }
             match exec_res {
                 Ok((data, slices)) => RemoteStepOutcome::Finished {

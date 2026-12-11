@@ -189,6 +189,11 @@ describe("EngineClient workflow read-only classification and worker protocol val
         params: { containerId: "" },
       },
       {
+        id: 13,
+        method: "setContainerPrimaryDocument",
+        params: { containerId: "c-1", runtimePeerSeed: "injected-seed" },
+      },
+      {
         id: 5,
         method: "inspectDocumentBlame",
         params: { localId: "d", stopIndex: -2 },

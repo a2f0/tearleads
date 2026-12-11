@@ -355,6 +355,9 @@ export function decodeRemoteWorkflowResult(
       ? null
       : reqNumber(rec, "status", kind);
   const errorCode = optStringOrNull(rec, "errorCode", kind);
+  const rawCommitted = prop(rec, "serverMayHaveCommitted");
+  const serverMayHaveCommitted =
+    typeof rawCommitted === "boolean" ? rawCommitted : undefined;
   return {
     error: reqString(rec, "error", kind),
     ...(errorCode !== null ? { errorCode } : {}),
@@ -362,6 +365,7 @@ export function decodeRemoteWorkflowResult(
     ok: false,
     operation,
     requestId,
+    ...(serverMayHaveCommitted !== undefined ? { serverMayHaveCommitted } : {}),
     ...(status !== null ? { status } : {}),
   };
 }

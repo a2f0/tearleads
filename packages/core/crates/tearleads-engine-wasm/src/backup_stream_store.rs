@@ -34,47 +34,38 @@ pub(crate) fn restore_chunk_key(session_id: &str, chunk_index: usize) -> String 
 }
 
 pub(crate) fn parse_chunk_size(params: &Value) -> Result<usize, (&'static str, String)> {
-    match params.get("chunkSizeBytes") {
-        None | Some(Value::Null) => Ok(DEFAULT_STREAM_CHUNK_BYTES),
-        Some(raw) => {
-            let n = raw.as_u64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "'chunkSizeBytes' must be a positive integer".to_owned(),
-                )
-            })?;
-            usize::try_from(n)
-                .ok()
-                .filter(|v| (MIN_STREAM_CHUNK_BYTES..=MAX_STREAM_CHUNK_BYTES).contains(v))
-                .ok_or_else(|| {
-                    (
-                        "invalid_params",
-                        format!(
-                            "'chunkSizeBytes' must be in {MIN_STREAM_CHUNK_BYTES}..={MAX_STREAM_CHUNK_BYTES}"
-                        ),
-                    )
-                })
-        }
-    }
+    let Some(raw) = params.get("chunkSizeBytes").filter(|v| !v.is_null()) else {
+        return Ok(DEFAULT_STREAM_CHUNK_BYTES);
+    };
+    raw.as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|v| (MIN_STREAM_CHUNK_BYTES..=MAX_STREAM_CHUNK_BYTES).contains(v))
+        .ok_or_else(|| {
+            (
+                "invalid_params",
+                format!(
+                    "'chunkSizeBytes' must be in {MIN_STREAM_CHUNK_BYTES}..={MAX_STREAM_CHUNK_BYTES}"
+                ),
+            )
+        })
 }
 
 pub(crate) fn parse_optional_chunk_index(
     params: &Value,
 ) -> Result<Option<usize>, (&'static str, String)> {
-    match params.get("chunkIndex") {
-        None | Some(Value::Null) => Ok(None),
-        Some(raw) => {
-            let n = raw.as_u64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "'chunkIndex' must be a non-negative integer".to_owned(),
-                )
-            })?;
-            Ok(Some(usize::try_from(n).map_err(|_| {
-                ("invalid_params", "'chunkIndex' out of range".to_owned())
-            })?))
-        }
-    }
+    let Some(raw) = params.get("chunkIndex").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let parsed = raw
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| {
+            (
+                "invalid_params",
+                "'chunkIndex' must be a non-negative integer".to_owned(),
+            )
+        })?;
+    Ok(Some(parsed))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -143,37 +134,47 @@ impl BackupStreamSessionStore {
         self.sync_staging_index(host);
     }
 
+    pub(crate) fn snapshot_index_entries(&self) -> Vec<(String, &'static str, usize)> {
+        self.sessions
+            .iter()
+            .map(|(id, session)| match session {
+                BackupStreamSession::Export(exp) => (id.clone(), "export", exp.chunk_count),
+                BackupStreamSession::Restore(res) => (id.clone(), "restore", res.chunks.len()),
+            })
+            .collect()
+    }
+
     /// Persists the list of active staged sessions to `tearleads-backup-stream:index`
     /// (or removes the index blob when empty) so a later engine start can sweep
     /// chunks abandoned by an abrupt worker crash or process termination.
     pub(crate) fn sync_staging_index<H: EngineHostCallbacks>(&self, host: &H) {
-        if self.sessions.is_empty() {
-            let _ = host.delete_blob_direct(BACKUP_STREAM_INDEX_KEY);
-            return;
+        write_staging_index_entries(host, &self.snapshot_index_entries());
+    }
+
+    /// Writes `tearleads-backup-stream:index` ahead of a chunk write so even a
+    /// crash mid-write leaves the chunk discoverable by [`Self::sweep_orphaned_chunks`].
+    pub(crate) fn record_staging_ahead<H: EngineHostCallbacks>(
+        &self,
+        host: &H,
+        session_id: &str,
+        kind: &'static str,
+        next_chunks: usize,
+    ) {
+        let mut entries = self.snapshot_index_entries();
+        if let Some(existing) = entries.iter_mut().find(|(id, _, _)| id == session_id) {
+            existing.2 = next_chunks;
+        } else {
+            entries.push((session_id.to_owned(), kind, next_chunks));
         }
-        let entries: Vec<Value> = self
-            .sessions
-            .iter()
-            .map(|(id, session)| match session {
-                BackupStreamSession::Export(exp) => serde_json::json!({
-                    "id": id,
-                    "kind": "export",
-                    "chunks": exp.chunk_count,
-                }),
-                BackupStreamSession::Restore(res) => serde_json::json!({
-                    "id": id,
-                    "kind": "restore",
-                    "chunks": res.chunks.len(),
-                }),
-            })
-            .collect();
-        if let Ok(bytes) = serde_json::to_vec(&serde_json::json!({ "sessions": entries })) {
-            let _ = host.write_blob_direct(BACKUP_STREAM_INDEX_KEY, &bytes);
-        }
+        write_staging_index_entries(host, &entries);
     }
 
     /// Deletes staged backup chunks recorded in `tearleads-backup-stream:index`
     /// that do not belong to any active in-memory session (e.g. after a crash).
+    ///
+    /// Assumes single-owner exclusive access to the persistent SQLite/blob
+    /// scope (enforced by Web Locks in browser workers and per-scope locking in
+    /// native hosts).
     pub(crate) fn sweep_orphaned_chunks<H: EngineHostCallbacks>(&self, host: &H) {
         let Ok(Some(raw)) = host.read_blob_direct(BACKUP_STREAM_INDEX_KEY) else {
             return;
@@ -226,24 +227,32 @@ impl BackupStreamSessionStore {
         Ok(hex_lower(&rand_bytes))
     }
 
-    pub(crate) fn take_export(
+    fn take_matching(
         &mut self,
         session_id: &str,
+        label: &str,
+        matches_kind: impl FnOnce(&BackupStreamSession) -> bool,
     ) -> Result<BackupStreamSession, (&'static str, String)> {
-        if !matches!(
-            self.sessions.get(session_id),
-            Some(BackupStreamSession::Export(_))
-        ) {
+        if !self.sessions.get(session_id).is_some_and(matches_kind) {
             return Err((
                 "backup_session_not_found",
-                format!("no active backup export session '{session_id}'"),
+                format!("no active backup {label} session '{session_id}'"),
             ));
         }
         self.sessions.remove(session_id).ok_or_else(|| {
             (
                 "backup_session_not_found",
-                format!("no active backup export session '{session_id}'"),
+                format!("no active backup {label} session '{session_id}'"),
             )
+        })
+    }
+
+    pub(crate) fn take_export(
+        &mut self,
+        session_id: &str,
+    ) -> Result<BackupStreamSession, (&'static str, String)> {
+        self.take_matching(session_id, "export", |s| {
+            matches!(s, BackupStreamSession::Export(_))
         })
     }
 
@@ -251,20 +260,8 @@ impl BackupStreamSessionStore {
         &mut self,
         session_id: &str,
     ) -> Result<BackupStreamSession, (&'static str, String)> {
-        if !matches!(
-            self.sessions.get(session_id),
-            Some(BackupStreamSession::Restore(_))
-        ) {
-            return Err((
-                "backup_session_not_found",
-                format!("no active backup restore session '{session_id}'"),
-            ));
-        }
-        self.sessions.remove(session_id).ok_or_else(|| {
-            (
-                "backup_session_not_found",
-                format!("no active backup restore session '{session_id}'"),
-            )
+        self.take_matching(session_id, "restore", |s| {
+            matches!(s, BackupStreamSession::Restore(_))
         })
     }
 }
@@ -292,25 +289,48 @@ pub(crate) fn cleanup_session_chunks<H: EngineHostCallbacks>(
     }
 }
 
+pub(crate) fn write_staging_index_entries<H: EngineHostCallbacks>(
+    host: &H,
+    entries: &[(String, &'static str, usize)],
+) {
+    if entries.is_empty() {
+        let _ = host.delete_blob_direct(BACKUP_STREAM_INDEX_KEY);
+        return;
+    }
+    let json_entries: Vec<Value> = entries
+        .iter()
+        .map(|(id, kind, chunks)| serde_json::json!({ "id": id, "kind": kind, "chunks": chunks }))
+        .collect();
+    if let Ok(bytes) = serde_json::to_vec(&serde_json::json!({ "sessions": json_entries })) {
+        let _ = host.write_blob_direct(BACKUP_STREAM_INDEX_KEY, &bytes);
+    }
+}
+
 pub(crate) struct StagedExportSink<'a, H: EngineHostCallbacks> {
+    host: &'a H,
     session_id: String,
     chunk_size: usize,
     buffer: Vec<u8>,
     pub(crate) chunk_count: usize,
+    other_sessions: Vec<(String, &'static str, usize)>,
     staging_store: HostEncryptedBlobStore<'a, H>,
 }
 
 impl<'a, H: EngineHostCallbacks> StagedExportSink<'a, H> {
     pub(crate) fn new(
+        host: &'a H,
         session_id: String,
         chunk_size: usize,
+        other_sessions: Vec<(String, &'static str, usize)>,
         staging_store: HostEncryptedBlobStore<'a, H>,
     ) -> Self {
         Self {
+            host,
             session_id,
             chunk_size,
             buffer: Vec::with_capacity(chunk_size.min(64 * 1024)),
             chunk_count: 0,
+            other_sessions,
             staging_store,
         }
     }
@@ -324,6 +344,9 @@ impl<'a, H: EngineHostCallbacks> StagedExportSink<'a, H> {
                 "backup stream exceeded maximum of {MAX_STREAM_TOTAL_CHUNKS} chunks"
             )));
         }
+        let mut entries = self.other_sessions.clone();
+        entries.push((self.session_id.clone(), "export", self.chunk_count + 1));
+        write_staging_index_entries(self.host, &entries);
         let key = export_chunk_key(&self.session_id, self.chunk_count);
         let write_res = self.staging_store.write_blob(&key, &self.buffer);
         self.buffer.zeroize();
@@ -341,6 +364,7 @@ impl<'a, H: EngineHostCallbacks> StagedExportSink<'a, H> {
                 .staging_store
                 .delete_blob(&export_chunk_key(&self.session_id, idx));
         }
+        write_staging_index_entries(self.host, &self.other_sessions);
     }
 }
 

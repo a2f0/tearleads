@@ -69,7 +69,14 @@ pub(crate) fn cmd_begin_backup_export<H: EngineHostCallbacks>(
     let crypto = PureRustBulkCrypto;
     let now_iso = format_epoch_ms_iso(host.now_ms());
 
-    let mut sink = StagedExportSink::new(session_id.clone(), chunk_size, staging_store);
+    let other_sessions = state.backup_sessions.snapshot_index_entries();
+    let mut sink = StagedExportSink::new(
+        host,
+        session_id.clone(),
+        chunk_size,
+        other_sessions,
+        staging_store,
+    );
     let exported = export_local_backup_to_sink(
         &mut storage,
         &mut blobs,
@@ -358,16 +365,24 @@ pub(crate) fn cmd_append_backup_restore_chunk<H: EngineHostCallbacks>(
 
     let key = restore_chunk_key(session_id, next_idx);
     let mut store = sess.blob_encryption.open_store(host)?;
+    let start_offset = sess.total_bytes_received;
+    let _ = sess;
+    state
+        .backup_sessions
+        .record_staging_ahead(host, session_id, "restore", next_idx + 1);
     let write_res = store.write_blob(&key, &bytes);
     bytes.zeroize();
     write_res.map_err(|e| ("blob_error", e.to_string()))?;
 
-    let start_offset = sess.total_bytes_received;
-    sess.chunks.push(StagedRestoreChunk {
-        start_offset,
-        byte_length: chunk_len,
-    });
-    sess.total_bytes_received = next_total;
+    if let Some(BackupStreamSession::Restore(sess)) =
+        state.backup_sessions.sessions.get_mut(session_id)
+    {
+        sess.chunks.push(StagedRestoreChunk {
+            start_offset,
+            byte_length: chunk_len,
+        });
+        sess.total_bytes_received = next_total;
+    }
     state.backup_sessions.sync_staging_index(host);
 
     Ok(json!({

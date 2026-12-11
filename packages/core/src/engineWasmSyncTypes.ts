@@ -214,6 +214,13 @@ export type EngineWasmSyncWorkflowResult =
       readonly error: string;
       readonly status?: number | null;
       readonly errorCode?: string | null;
+      /**
+       * Present on replay-divergence errors (`replay_diverged` /
+       * `replay_diverged_outcome_unknown`). `true` when a mutating HTTP request
+       * had already returned `2xx` or an ambiguous non-`4xx` outcome before
+       * local state diverged, so the server may have committed the mutation.
+       */
+      readonly serverMayHaveCommitted?: boolean;
     };
 
 export interface EngineWasmSyncStatus {
@@ -273,17 +280,33 @@ export interface EngineWasmSyncMethods {
    * HTTP slot; rejects with `[sync_http_busy]` while another request is in flight.
    */
   syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
-  /** Runs a step-driven container mutation (`create`/`share`/`move`/`rekey`/`revoke`) over the shared HTTP slot. */
+  /**
+   * Runs a step-driven container mutation (`create`/`share`/`move`/`rekey`/`revoke`)
+   * over the shared single in-flight HTTP slot (`pendingHttpRequestId`); rejects
+   * with `[sync_http_busy]` while another request is in flight so callers retry once idle.
+   */
   remoteContainerMutation(
     input: EngineRemoteContainerMutationInput,
   ): EngineWasmSyncStatus;
-  /** Runs a step-driven auth/device/2FA/sessions workflow over the shared HTTP slot. */
+  /**
+   * Runs a step-driven auth/device/2FA/sessions workflow over the shared single
+   * in-flight HTTP slot (`pendingHttpRequestId`); rejects with `[sync_http_busy]`
+   * while occupied so callers retry once idle.
+   */
   remoteAuthWorkflow(
     input: EngineRemoteAuthWorkflowInput,
   ): EngineWasmSyncStatus;
-  /** Runs a step-driven organization admin/billing/usage/read-model/policy-journal workflow over the shared HTTP slot. */
+  /**
+   * Runs a step-driven organization admin/billing/usage/read-model/policy-journal
+   * workflow over the shared single in-flight HTTP slot (`pendingHttpRequestId`);
+   * rejects with `[sync_http_busy]` while occupied so callers retry once idle.
+   */
   remoteOrgWorkflow(input: EngineRemoteOrgWorkflowInput): EngineWasmSyncStatus;
-  /** Runs a step-driven fail-closed `/root/*` operator endpoint over the shared HTTP slot. */
+  /**
+   * Runs a step-driven fail-closed `/root/*` operator endpoint over the shared
+   * single in-flight HTTP slot (`pendingHttpRequestId`); rejects with
+   * `[sync_http_busy]` while occupied so callers retry once idle.
+   */
   remoteRootAdmin(input: EngineRemoteRootAdminInput): EngineWasmSyncStatus;
   syncStep(): EngineWasmSyncStatus;
   syncDeliverHttpResponse(

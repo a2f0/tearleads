@@ -82,6 +82,21 @@ function dispatchBackupStreamCommand(
   }
 }
 
+function pickPrimaryDocParams(
+  params: Extract<
+    ProjectionAndRemoteCommand,
+    { readonly method: "setContainerPrimaryDocument" }
+  >["params"],
+) {
+  return {
+    containerId: params.containerId,
+    ...(params.documentId !== undefined
+      ? { documentId: params.documentId }
+      : {}),
+    ...(params.userId !== undefined ? { userId: params.userId } : {}),
+  };
+}
+
 function dispatchProjectionAndRemoteCommand(
   engine: EngineDomainMethods & EngineWasmSyncMethods,
   request: ProjectionAndRemoteCommand,
@@ -91,7 +106,9 @@ function dispatchProjectionAndRemoteCommand(
     case "setContainerPrimaryDocument":
       return {
         kind: "containerPrimaryDocumentUpdated",
-        result: engine.setContainerPrimaryDocument(request.params),
+        result: engine.setContainerPrimaryDocument(
+          pickPrimaryDocParams(request.params),
+        ),
       };
     case "listRecoveryFolders":
       return {

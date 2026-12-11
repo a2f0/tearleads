@@ -233,7 +233,8 @@ fn remote_workflow_replay_divergence_aborts_on_request_mismatch() {
     let res = deliver_json(&host, &mut state, req_id, 200, &json!({ "ok": true }));
     let wf = &res["result"]["lastWorkflowResult"];
     assert_eq!(wf["ok"], false);
-    assert_eq!(wf["errorCode"], "replay_diverged");
+    assert_eq!(wf["errorCode"], "replay_diverged_outcome_unknown");
+    assert_eq!(wf["serverMayHaveCommitted"], true);
     assert!(
         !res["result"]["effects"]
             .as_array()
@@ -254,13 +255,43 @@ fn remote_workflow_replay_divergence_aborts_on_request_mismatch() {
 }
 
 #[test]
+fn remote_workflow_replay_divergence_distinguishes_rejected_mutating_post() {
+    let (host, mut state) = setup_authed_sync();
+    let fx = JournalFixture::new(0x73);
+    let orig_group = "33333333-3333-4333-8333-333333333333";
+    let next_group = "44444444-4444-4444-8444-444444444444";
+
+    fx.seed_pending(&host, orig_group);
+    let start = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "policyJournalRecover",
+            "scope": fx.scope_json,
+            "signingPublicKeyBase64": fx.pub_b64,
+        }),
+    );
+    let req_id = first_send_http_id(&start);
+    fx.abandon_pending(&host, &mut state, orig_group);
+    fx.seed_pending(&host, next_group);
+
+    // 400 rejection means the server definitely did NOT commit -> plain replay_diverged.
+    let res = deliver_json(&host, &mut state, req_id, 400, &json!({ "error": "bad" }));
+    let wf = &res["result"]["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false);
+    assert_eq!(wf["errorCode"], "replay_diverged");
+    assert_eq!(wf["serverMayHaveCommitted"], false);
+}
+
+#[test]
 fn remote_workflow_replay_divergence_aborts_on_early_return() {
     let (host, mut state) = setup_authed_sync();
     let fx = JournalFixture::new(0x72);
     let group_id = "22222222-2222-4222-8222-222222222222";
 
     // Local SQLite clears the pending journal before delivery -> workflow skips
-    // request #0 and returns NothingPending early -> caught as replay_diverged!
+    // request #0 and returns NothingPending early -> caught as replay_diverged_outcome_unknown!
     fx.seed_pending(&host, group_id);
     let start = call_ok(
         &host,
@@ -278,5 +309,6 @@ fn remote_workflow_replay_divergence_aborts_on_early_return() {
     let res = deliver_json(&host, &mut state, req_id, 200, &json!({ "ok": true }));
     let wf = &res["result"]["lastWorkflowResult"];
     assert_eq!(wf["ok"], false);
-    assert_eq!(wf["errorCode"], "replay_diverged");
+    assert_eq!(wf["errorCode"], "replay_diverged_outcome_unknown");
+    assert_eq!(wf["serverMayHaveCommitted"], true);
 }

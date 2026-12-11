@@ -30,7 +30,25 @@ const REMOTE_SAVEPOINT_NAME: &str = "tearleads_remote_wf_step";
 #[derive(Debug)]
 pub(crate) struct RecordedHttpStep {
     pub(crate) request_digest: [u8; 32],
+    pub(crate) mutating: bool,
     pub(crate) response: Result<HttpResponse, PortError>,
+}
+
+impl RecordedHttpStep {
+    /// Returns `true` when this step sent a non-GET request whose outcome was
+    /// either a `2xx` success or an ambiguous non-`4xx` status/transport error,
+    /// meaning the server may have already applied a state mutation.
+    pub(crate) fn server_may_have_committed(&self) -> bool {
+        self.mutating
+            && !matches!(
+                &self.response,
+                Ok(resp) if resp.status < 200 || (400..500).contains(&resp.status)
+            )
+    }
+}
+
+pub(crate) const fn is_mutating_http_method(method: HttpMethod) -> bool {
+    !matches!(method, HttpMethod::Get)
 }
 
 impl Drop for RecordedHttpStep {
@@ -78,7 +96,10 @@ pub(crate) enum RemoteStepOutcome {
     /// Replayed workflow diverged from recorded HTTP requests (e.g. local
     /// SQLite changed between steps); savepoint is rolled back and no further
     /// HTTP requests are sent.
-    Diverged(String),
+    Diverged {
+        message: String,
+        server_may_have_committed: bool,
+    },
     /// Workflow completed (success or structured error) and committed any
     /// SQLite mutations.
     Finished {
@@ -142,6 +163,7 @@ pub(crate) enum RemoteWorkflowOpState {
         workflow_id: u64,
         request_id: u64,
         pending_request_digest: [u8; 32],
+        pending_request_mutating: bool,
         now_ms: u64,
         now_iso: String,
         completed: Vec<RecordedHttpStep>,
@@ -225,7 +247,7 @@ where
     }
     let outcome = f(storage);
     match &outcome {
-        RemoteStepOutcome::Yield(_) | RemoteStepOutcome::Diverged(_) => {
+        RemoteStepOutcome::Yield(_) | RemoteStepOutcome::Diverged { .. } => {
             let _ = storage.exec(&SqlQuery {
                 sql: format!("ROLLBACK TO SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
                 bindings: Vec::new(),
@@ -344,19 +366,31 @@ pub(crate) fn encode_remote_workflow_result_flagged(
     Value::Object(map)
 }
 
-/// Encodes a terminal `replay_diverged` error workflow result.
+/// Encodes a terminal replay-divergence error workflow result, distinguishing
+/// pure-read/rejected divergences from those where a mutating server request
+/// may already have committed (`replay_diverged_outcome_unknown`).
 pub(crate) fn encode_diverged_result(
     kind: &'static str,
     operation: &'static str,
     request_id: Option<u64>,
     msg: &str,
+    server_may_have_committed: bool,
 ) -> Value {
+    let error_code = if server_may_have_committed {
+        "replay_diverged_outcome_unknown"
+    } else {
+        "replay_diverged"
+    };
     encode_remote_workflow_result(
         kind,
         operation,
         request_id,
         false,
-        json!({ "error": msg, "errorCode": "replay_diverged" }),
+        json!({
+            "error": msg,
+            "errorCode": error_code,
+            "serverMayHaveCommitted": server_may_have_committed,
+        }),
     )
 }
 
