@@ -309,19 +309,19 @@ export const publishedDocs: readonly TechnicalDoc[] = [
 ];
 
 /**
- * The API reference is rendered from docs/openapi.json rather than Markdown
+ * The API reference is rendered from generated/openapi.json rather than Markdown
  * (src/apiReference/), so it is listed beside the documents, not among them.
  */
 export const apiReferenceListing = {
   path: "/docs/api/",
-  source: "docs/openapi.json",
+  source: "generated/openapi.json",
   title: "API reference",
   summary:
     "Every HTTP operation, the fields it accepts and returns, and the rules the server enforces.",
 } as const;
 
 /**
- * The database schema references, rendered from docs/database/*.json
+ * The database schema references, rendered from generated/database/*.json
  * (src/databaseReference/) and listed beside the documents like the API
  * reference. /docs/database/ introduces both.
  */
@@ -329,7 +329,7 @@ export const databaseReferenceListings = [
   {
     database: "postgres",
     path: "/docs/database/postgres/",
-    source: "docs/database/postgres.json",
+    source: "generated/database/postgres.json",
     title: "Postgres schema reference",
     summary:
       "Every table the API keeps in Postgres, with its columns, keys, indexes, and what each holds.",
@@ -337,7 +337,7 @@ export const databaseReferenceListings = [
   {
     database: "sqlite",
     path: "/docs/database/sqlite/",
-    source: "docs/database/sqlite.json",
+    source: "generated/database/sqlite.json",
     title: "SQLite schema reference",
     summary:
       "Every table the client SDK keeps in each device's encrypted SQLite database.",

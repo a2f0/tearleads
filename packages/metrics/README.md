@@ -33,7 +33,7 @@ The static engineering, performance, and API surface metrics site at
   [`scripts/checks/countLines.ts`](../../scripts/checks/countLines.ts) for
   test/module classification and Drizzle schema snapshot exclusion
   (`drizzle*/meta/*_snapshot.json`), and additionally tracks generated/data
-  JSON (`docs/openapi.json`, metrics/performance snapshots, formal vectors,
+  JSON (`generated/openapi.json`, metrics/performance snapshots, formal vectors,
   `test-timings.json`) separately in `generated` outside `source` so
   regenerating specs or snapshots does not move hand-authored source counts or
   cleanup-pass deltas.
@@ -50,7 +50,7 @@ The static engineering, performance, and API surface metrics site at
   `packages/api/src/index.ts` before April 2026) and prints its route table.
   An endpoint is one `METHOD /path` pair, with `:param` written as `{param}`
   and `ALL` middleware dropped. Reading the live route table counts every era
-  the same way: `docs/openapi.json` covers every route only from August 2026,
+  the same way: `generated/openapi.json` covers every route only from August 2026,
   and matches the probe on every day since except when an endpoint shipped
   before its spec entry. The file stores each day's endpoint count with the
   endpoints added and removed since the day before; loading it replays those

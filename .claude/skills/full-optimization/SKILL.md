@@ -272,8 +272,8 @@ For each planned PR:
      with the query it serves, for a new index. A slice that only moves a
      query onto another index still rewrites the item whose stated use moved.
      Then run `bun run generate:database-reference` and commit
-     `docs/database/postgres.json` and `docs/database/sqlite.json` with the
-     schema change.
+     `generated/database/postgres.json` and `generated/database/sqlite.json`
+     with the schema change.
 3. Validate before review:
    - Rebuild SDK (`bun run --filter='@tearleads/client-sdk' build`), then run
      targeted `bun run check:package <workspace>` suites.
@@ -340,7 +340,7 @@ For each planned PR:
      slices and stay until Phase 4), and confirm `main` base health is
      green.
    - **Publish the schema reference**: when the merged PR changed
-     `docs/database/*.json` and deployment is authorized, deploy the
+     `generated/database/*.json` and deployment is authorized, deploy the
      production website from the clean, reset `main` with
      `scripts/deploy/deployProductionWebsite.sh --skip-terraform` (through
      `agent:run`), then load
@@ -411,7 +411,7 @@ After the last optimization PR merges:
      (`metrics.tearleads.com`), and verify the live site serves the new epoch
      and Rust/WASM checkpoints.
    - Confirm the live schema reference matches `main`: when any pass PR
-     changed `docs/database/*.json` after the last website deploy, deploy it
+     changed `generated/database/*.json` after the last website deploy, deploy it
      as in Phase 3 step 5 and spot-check the changed tables' pages.
 6. Show the user the result in the final report, not only the PR list: the
    path to `packages/performance/results/epoch-<N>/TRENDS.md`, the rows of

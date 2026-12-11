@@ -34,6 +34,9 @@ const TEST_FILE_PATTERN = /(?:^|\.)(?:bench|spec|test)\.[^.]+$/u;
 const DRIZZLE_SNAPSHOT_PATTERN =
   /(?:^|\/)drizzle(?:-[^/]+)?\/meta\/\d+_snapshot\.json$/u;
 const GENERATED_DATA_PATTERNS = [
+  /^generated\/.+\.json$/u,
+  // Their homes before they moved to generated/: collectLines still measures
+  // revisions from before the move.
   /^docs\/openapi\.json$/u,
   /^docs\/database\/(?:postgres|sqlite)\.json$/u,
   /^packages\/core\/src\/generated\//u,

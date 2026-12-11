@@ -22,8 +22,9 @@ additions need review.
 HTTP failures also carry `api_method`, `api_response_status`, and `api_route`.
 Routes must match the path templates compiled into the release from the
 [operation registry](../../../packages/validators/src/operation/registry.ts) (the
-same `{param}` templates [`docs/openapi.json`](../../openapi.json) keys its paths
-by), such as `/auth/sessions/{sessionId}`; request URLs and parameter values
+same `{param}` templates
+[`generated/openapi.json`](../../../generated/openapi.json) keys its paths by),
+such as `/auth/sessions/{sessionId}`; request URLs and parameter values
 never qualify.
 The response status records the actual error-handler or domain-error response,
 independently of a nested driver's HTTP status.

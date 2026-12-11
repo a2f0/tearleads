@@ -250,7 +250,7 @@ describe("runInventoryCommand", () => {
     await mkdir(join(repo, "packages/validators/src/response"), {
       recursive: true,
     });
-    await mkdir(join(repo, "docs"), { recursive: true });
+    await mkdir(join(repo, "generated"), { recursive: true });
 
     await writeFile(
       join(repo, "packages/api-shared/drizzle/0000_init.sql"),
@@ -285,7 +285,7 @@ CREATE INDEX "notes_title_id_idx" ON "notes" USING btree ("title","id");`,
       `export const digest = "levelDigest";`,
     );
     await writeFile(
-      join(repo, "docs/openapi.json"),
+      join(repo, "generated/openapi.json"),
       JSON.stringify({
         paths: {
           "/notes": {

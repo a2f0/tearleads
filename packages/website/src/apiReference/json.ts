@@ -1,5 +1,5 @@
 /**
- * Narrowing helpers for reading docs/openapi.json without type assertions.
+ * Narrowing helpers for reading generated/openapi.json without type assertions.
  * Each throws with the JSON location, so a document the reference cannot
  * read fails the build instead of rendering a partial page.
  */

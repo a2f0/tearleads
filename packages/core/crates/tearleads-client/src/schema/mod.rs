@@ -32,7 +32,7 @@ pub use migrations_registry::{
 use migrations_registry::{exec_plain, table_columns};
 use tables::TABLE_GROUPS;
 
-/// SQLite object kind matching `docs/database/sqlite.json`.
+/// SQLite object kind matching `generated/database/sqlite.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TableKind {
     /// Standard SQLite table (`CREATE TABLE ...`).
@@ -42,7 +42,7 @@ pub enum TableKind {
 }
 
 impl TableKind {
-    /// Lowercase string tag used by `docs/database/sqlite.json`.
+    /// Lowercase string tag used by `generated/database/sqlite.json`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -86,7 +86,7 @@ pub struct TableDefinition {
 const ENSURE_TABLES_SAVEPOINT: &str = "ensure_sql_tables";
 
 /// Returns every canonical SQLite table definition (all 74 tables in
-/// `docs/database/sqlite.json`), sorted canonically by table name.
+/// `generated/database/sqlite.json`), sorted canonically by table name.
 #[must_use]
 pub fn all_tables() -> Vec<&'static TableDefinition> {
     let mut tables: Vec<&'static TableDefinition> =

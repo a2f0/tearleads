@@ -39,16 +39,16 @@ git init --quiet --initial-branch=main "$TEST_ROOT"
 git -C "$TEST_ROOT" config commit.gpgsign false
 git -C "$TEST_ROOT" config user.email test@tearleads.com
 git -C "$TEST_ROOT" config user.name "OpenAPI compatibility test"
-mkdir -p "$TEST_ROOT/docs"
-cp "$FIXTURE_ROOT/base.json" "$TEST_ROOT/docs/openapi.json"
-git -C "$TEST_ROOT" add docs/openapi.json
+mkdir -p "$TEST_ROOT/generated"
+cp "$FIXTURE_ROOT/base.json" "$TEST_ROOT/generated/openapi.json"
+git -C "$TEST_ROOT" add generated/openapi.json
 git -C "$TEST_ROOT" commit --quiet -m "base contract"
 
 base_commit=$(git -C "$TEST_ROOT" rev-parse HEAD)
 git -C "$TEST_ROOT" update-ref refs/remotes/origin/main "$base_commit"
 
-cp "$FIXTURE_ROOT/additive.json" "$TEST_ROOT/docs/openapi.json"
-git -C "$TEST_ROOT" add docs/openapi.json
+cp "$FIXTURE_ROOT/additive.json" "$TEST_ROOT/generated/openapi.json"
+git -C "$TEST_ROOT" add generated/openapi.json
 git -C "$TEST_ROOT" commit --quiet -m "add optional request property"
 revision_commit=$(git -C "$TEST_ROOT" rev-parse HEAD)
 
@@ -132,7 +132,7 @@ explicit_output=$(
 )
 assert_contains "$explicit_output" "$revision_commit"
 
-cp "$FIXTURE_ROOT/breaking.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/breaking.json" "$TEST_ROOT/generated/openapi.json"
 
 if breaking_output=$(
   cd "$TEST_ROOT"
@@ -154,7 +154,7 @@ assert_contains "$breaking_output" "name"
 mkdir -p "$TEST_ROOT/scripts/checks"
 printf '%s\n' 'POST /widgets has a stale ignored error' \
   >"$TEST_ROOT/scripts/checks/openApiCompatibilityErrors.ignore"
-cp "$FIXTURE_ROOT/additive.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/additive.json" "$TEST_ROOT/generated/openapi.json"
 
 if unused_ignore_output=$(
   cd "$TEST_ROOT"
@@ -169,7 +169,7 @@ assert_contains "$unused_ignore_output" \
   "unused OpenAPI compatibility ignore entry"
 rm "$TEST_ROOT/scripts/checks/openApiCompatibilityErrors.ignore"
 
-cp "$FIXTURE_ROOT/maxLength.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/maxLength.json" "$TEST_ROOT/generated/openapi.json"
 if max_length_output=$(
   cd "$TEST_ROOT"
   GITHUB_ACTIONS='' \
@@ -192,11 +192,11 @@ printf '%s\n' \
 )
 rm "$TEST_ROOT/scripts/checks/openApiCompatibilityErrors.ignore"
 
-cp "$FIXTURE_ROOT/maxItemsBase.json" "$TEST_ROOT/docs/openapi.json"
-git -C "$TEST_ROOT" add docs/openapi.json
+cp "$FIXTURE_ROOT/maxItemsBase.json" "$TEST_ROOT/generated/openapi.json"
+git -C "$TEST_ROOT" add generated/openapi.json
 git -C "$TEST_ROOT" commit --quiet -m "add unbounded request array"
 max_items_base_commit=$(git -C "$TEST_ROOT" rev-parse HEAD)
-cp "$FIXTURE_ROOT/maxItems.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/maxItems.json" "$TEST_ROOT/generated/openapi.json"
 
 if max_items_output=$(
   cd "$TEST_ROOT"
@@ -243,11 +243,11 @@ printf '%s\n' \
 rm "$TEST_ROOT/scripts/checks/openApiCustomCompatibility.ignore"
 rm "$TEST_ROOT/scripts/checks/openApiCompatibilityErrors.ignore"
 
-cp "$FIXTURE_ROOT/maxItemsRefBase.json" "$TEST_ROOT/docs/openapi.json"
-git -C "$TEST_ROOT" add docs/openapi.json
+cp "$FIXTURE_ROOT/maxItemsRefBase.json" "$TEST_ROOT/generated/openapi.json"
+git -C "$TEST_ROOT" add generated/openapi.json
 git -C "$TEST_ROOT" commit --quiet -m "add referenced unbounded request array"
 max_items_ref_base_commit=$(git -C "$TEST_ROOT" rev-parse HEAD)
-cp "$FIXTURE_ROOT/maxItemsRef.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/maxItemsRef.json" "$TEST_ROOT/generated/openapi.json"
 
 if max_items_ref_output=$(
   cd "$TEST_ROOT"
@@ -261,7 +261,7 @@ fi
 assert_contains "$max_items_ref_output" \
   "POST /widgets: 1 request maxItems constraint(s) tightened"
 
-cp "$FIXTURE_ROOT/refinementAdded.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/refinementAdded.json" "$TEST_ROOT/generated/openapi.json"
 
 if refinement_output=$(
   cd "$TEST_ROOT"
@@ -319,10 +319,10 @@ allowed_output=$(
 ) || fail "OPENAPI_ALLOW_REFINEMENT_TIGHTENING=1 should let the check pass."
 assert_contains "$allowed_output" "Allowed by OPENAPI_ALLOW_REFINEMENT_TIGHTENING=1"
 
-git -C "$TEST_ROOT" add docs/openapi.json
+git -C "$TEST_ROOT" add generated/openapi.json
 git -C "$TEST_ROOT" commit --quiet -m "add runtime refinement"
 refinement_commit=$(git -C "$TEST_ROOT" rev-parse HEAD)
-cp "$FIXTURE_ROOT/additive.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/additive.json" "$TEST_ROOT/generated/openapi.json"
 
 removal_output=$(
   cd "$TEST_ROOT"
@@ -333,7 +333,7 @@ removal_output=$(
 ) || fail "removing a request refinement loosens the contract and must pass."
 assert_contains "$removal_output" "$refinement_commit"
 
-cp "$FIXTURE_ROOT/refinementResponse.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/refinementResponse.json" "$TEST_ROOT/generated/openapi.json"
 
 response_added_output=$(
   cd "$TEST_ROOT"
@@ -344,10 +344,10 @@ response_added_output=$(
 ) || fail "adding a response refinement narrows server output and must pass."
 assert_contains "$response_added_output" "$revision_commit"
 
-git -C "$TEST_ROOT" add docs/openapi.json
+git -C "$TEST_ROOT" add generated/openapi.json
 git -C "$TEST_ROOT" commit --quiet -m "add response refinement"
 response_commit=$(git -C "$TEST_ROOT" rev-parse HEAD)
-cp "$FIXTURE_ROOT/additive.json" "$TEST_ROOT/docs/openapi.json"
+cp "$FIXTURE_ROOT/additive.json" "$TEST_ROOT/generated/openapi.json"
 
 if response_removed_output=$(
   cd "$TEST_ROOT"

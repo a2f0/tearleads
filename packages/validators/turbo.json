@@ -3,7 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/docs/openapi.json"]
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/generated/openapi.json"]
     }
   }
 }
