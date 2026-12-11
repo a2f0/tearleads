@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useSystemStatusSnapshot } from "../../../shell/pane/status/useSystemStatusSnapshot";
+import { useSecurityIncidents } from "../../../stores/security-incidents/useSecurityIncidents";
 import { useSystemEnvironment } from "../environment/useSystemEnvironment";
 import { useSystemMonitorFeatureFlagRows } from "../feature-flags/useSystemMonitorFeatureFlagRows";
 import { useSystemMonitorLogEntries } from "../log/useSystemMonitorLogEntries";
@@ -34,6 +35,7 @@ export function useSystemMonitorReport({
   const logEntries = useSystemMonitorLogEntries();
   const featureFlags = useSystemMonitorFeatureFlagRows();
   const { recovery, syncLanes, writeQueue } = useSystemMonitorQueueMetadata();
+  const securityIncidents = useSecurityIncidents();
 
   return useCallback(
     () =>
@@ -45,6 +47,7 @@ export function useSystemMonitorReport({
         featureFlags: includeFeatureFlags ? featureFlags : undefined,
         logEntries,
         recovery,
+        securityIncidents,
         status,
         syncLanes,
         writeQueue,
@@ -56,6 +59,7 @@ export function useSystemMonitorReport({
       includeFeatureFlags,
       logEntries,
       recovery,
+      securityIncidents,
       signingFingerprint,
       status,
       syncLanes,

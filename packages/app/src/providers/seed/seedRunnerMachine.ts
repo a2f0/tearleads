@@ -5,7 +5,10 @@ import {
   SeedRunnerStatus,
 } from "@tearleads/core";
 
-export type SeedActionKind = "continuity" | "sync-refusals";
+export type SeedActionKind =
+  | "continuity"
+  | "disaster-recovery"
+  | "sync-refusals";
 
 export type SeedRunnerState =
   | { readonly status: "idle" }
@@ -97,14 +100,20 @@ export function isSeedRunnerBusy(
 }
 
 function toProtoKind(kind: SeedActionKind): CoreSeedActionKind {
-  return kind === "continuity"
-    ? CoreSeedActionKind.CONTINUITY
-    : CoreSeedActionKind.SYNC_REFUSALS;
+  switch (kind) {
+    case "continuity":
+      return CoreSeedActionKind.CONTINUITY;
+    case "disaster-recovery":
+      return CoreSeedActionKind.DISASTER_RECOVERY;
+    case "sync-refusals":
+      return CoreSeedActionKind.SYNC_REFUSALS;
+  }
 }
 
 function fromProtoKind(kind: CoreSeedActionKind): SeedActionKind {
   if (kind === CoreSeedActionKind.CONTINUITY) return "continuity";
   if (kind === CoreSeedActionKind.SYNC_REFUSALS) return "sync-refusals";
+  if (kind === CoreSeedActionKind.DISASTER_RECOVERY) return "disaster-recovery";
   throw new Error(
     `@tearleads/core returned unexpected SeedActionKind: ${String(kind)}`,
   );

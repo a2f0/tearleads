@@ -123,7 +123,7 @@ const FAILURE_PREFIXES: ReadonlyArray<readonly [string, SeedFailureReason]> = [
   ["Container contents store did not become ready.", "account-unready"],
 ];
 
-const KIND_FRAGMENT = "continuity|sync-refusals";
+const KIND_FRAGMENT = "continuity|disaster-recovery|sync-refusals";
 const PHASE_FRAGMENT = SEED_RUN_PHASES.join("|");
 const EXPECTED_FAILURE_FRAGMENT = SEED_EXPECTED_FAILURE_REASONS.join("|");
 const FAILURE_REASON_FRAGMENT = SEED_FAILURE_REASONS.join("|");
@@ -137,6 +137,7 @@ export const SEED_RUN_TRACE_FRAGMENT = [
   `seed run=\\d+ kind=(?:${KIND_FRAGMENT}) expected-failure reason=(?:${EXPECTED_FAILURE_FRAGMENT})`,
   `seed run=\\d+ kind=continuity summary synced=\\d+ purged=\\d+ folders=\\d+ shared=\\d+ left=\\d+ members=\\d+ additions=\\d+`,
   `seed run=\\d+ kind=sync-refusals summary remote=(?:true|false) collaborator=(?:true|false) fixtures=\\d+`,
+  `seed run=\\d+ kind=disaster-recovery summary documents=\\d+ incidents=\\d+`,
   `seed run=\\d+ kind=(?:${KIND_FRAGMENT}) result=(?:completed|cancelled) durationMs=\\d+`,
   `seed run=\\d+ kind=(?:${KIND_FRAGMENT}) result=failed reason=(?:${FAILURE_REASON_FRAGMENT}) durationMs=\\d+`,
 ]
@@ -167,6 +168,11 @@ export type SeedRunSummary =
       readonly fixtures: number;
       readonly kind: "sync-refusals";
       readonly remote: boolean;
+    }
+  | {
+      readonly documents: number;
+      readonly incidents: number;
+      readonly kind: "disaster-recovery";
     };
 
 export type SeedRunResultTrace =
@@ -235,14 +241,21 @@ export function createSeedRunTraceEmitter(input: {
       input.emit(`${prefix} result=${outcome.status} durationMs=${durationMs}`);
     },
     summary(summary) {
+      const run = safeNonNegativeInt(input.runId);
+      if (summary.kind === "disaster-recovery") {
+        input.emit(
+          `seed run=${run} kind=disaster-recovery summary documents=${safeNonNegativeInt(summary.documents)} incidents=${safeNonNegativeInt(summary.incidents)}`,
+        );
+        return;
+      }
       if (summary.kind === "continuity") {
         input.emit(
-          `seed run=${safeNonNegativeInt(input.runId)} kind=continuity summary synced=${safeNonNegativeInt(summary.synced)} purged=${safeNonNegativeInt(summary.purged)} folders=${safeNonNegativeInt(summary.folders)} shared=${safeNonNegativeInt(summary.shared)} left=${safeNonNegativeInt(summary.left)} members=${safeNonNegativeInt(summary.members)} additions=${safeNonNegativeInt(summary.additions)}`,
+          `seed run=${run} kind=continuity summary synced=${safeNonNegativeInt(summary.synced)} purged=${safeNonNegativeInt(summary.purged)} folders=${safeNonNegativeInt(summary.folders)} shared=${safeNonNegativeInt(summary.shared)} left=${safeNonNegativeInt(summary.left)} members=${safeNonNegativeInt(summary.members)} additions=${safeNonNegativeInt(summary.additions)}`,
         );
         return;
       }
       input.emit(
-        `seed run=${safeNonNegativeInt(input.runId)} kind=sync-refusals summary remote=${summary.remote} collaborator=${summary.collaborator} fixtures=${safeNonNegativeInt(summary.fixtures)}`,
+        `seed run=${run} kind=sync-refusals summary remote=${summary.remote} collaborator=${summary.collaborator} fixtures=${safeNonNegativeInt(summary.fixtures)}`,
       );
     },
   };

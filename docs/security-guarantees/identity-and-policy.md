@@ -136,10 +136,12 @@ error:
   replace the verification failure.
 - Ordinary network and local-database availability failures remain retryable
   operational errors and are not labeled as tampering.
-- Recording continues across local identity changes without crossing them.
-  Incidents waiting for a database are dropped when an identity's scope ends,
-  and until another database opens a late report from that identity's work is
-  written only to a database already open, never held for the next identity's.
+- Recording continues across local identity changes. When an identity's scope
+  ends, incidents still waiting for its database are dropped, and until another
+  database opens, a late report from that identity's work is written only to a
+  database already open, never held for the next one. Work the previous
+  identity started can still report into the next identity's ledger once that
+  ledger is open.
 - An incident proves that received or stored material failed a local
   verification rule; it does not by itself prove the server was malicious,
   since corruption and implementation defects produce the same signal.

@@ -9,6 +9,8 @@ pub enum SeedActionKind {
     Continuity,
     /// Sync-refusal fixture dataset.
     SyncRefusals,
+    /// Disaster-recovery fixtures: security incidents and recovery states.
+    DisasterRecovery,
 }
 
 /// Manual browser seeding run state (`seedRunnerMachine.ts`).
