@@ -52,11 +52,17 @@ pub(super) fn resolve_verified_wrap_targets(
         .filter(|a| !a.is_empty())
         .ok_or_else(|| SyncError::Protocol("documentKekTargets missing targets".to_owned()))?;
     let mut out = Vec::with_capacity(server_targets.len());
+    let mut seen_ids = BTreeSet::new();
     for st in server_targets {
         let cid = req_field(st, "containerId", "documentKekTargets.target")?;
         if !linked_ids.contains(cid) {
             return Err(SyncError::Crypto(format!(
                 "documentKekTargets names unlinked container {cid}"
+            )));
+        }
+        if !seen_ids.insert(cid) {
+            return Err(SyncError::Crypto(format!(
+                "duplicate container {cid} in documentKekTargets"
             )));
         }
         let (mh, ep_id, ep, pk) = head_by_container.get(cid).ok_or_else(|| {
@@ -78,9 +84,9 @@ pub(super) fn resolve_verified_wrap_targets(
             key_public_key: pk.clone(),
         });
     }
-    if out.len() != linked_ids.len() {
+    if seen_ids != linked_ids {
         return Err(SyncError::Crypto(
-            "documentKekTargets count disagrees with linkedContainerIds".to_owned(),
+            "documentKekTargets container set disagrees with linkedContainerIds".to_owned(),
         ));
     }
     out.sort_by(|a, b| compare_canonical_strings(&a.id, &b.id));

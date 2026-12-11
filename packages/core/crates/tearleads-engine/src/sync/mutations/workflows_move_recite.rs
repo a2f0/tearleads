@@ -239,20 +239,30 @@ where
     for (_, cid, proj) in ranked.into_iter().take(MAX_RECITES_PER_PASS) {
         // Forged/tampered projections ALWAYS fail hard before best-effort planning.
         verify_container_writer_projection(proj, &[], ctx.signer_public_keys, ctx.group_policies)?;
-        let Ok(plan) =
-            build_container_recite_plan(rng, proj, ctx.author, ctx.group_policies, ctx.now_iso)
-        else {
-            continue;
+        let plan = match build_container_recite_plan(
+            rng,
+            proj,
+            ctx.author,
+            ctx.group_policies,
+            ctx.now_iso,
+        ) {
+            Ok(plan) => plan,
+            Err(SyncError::ContainerAuthorAccess { .. } | SyncError::Keying(_)) => continue,
+            Err(err) => return Err(err),
         };
-        if validate_path_segment(&plan.head.container_id, "containerId").is_err() {
-            continue;
-        }
+        validate_path_segment(&plan.head.container_id, "containerId")?;
         let endpoint = format!("/containers/{}/recite", plan.head.container_id);
-        let Ok(resp) = client
+        let resp = match client
             .post_json(&endpoint, Some(&plan.request), true)
             .map_err(classify_container_mutation_http_error)
-        else {
-            continue;
+        {
+            Ok(resp) => resp,
+            Err(SyncError::HttpStatus { status, .. })
+                if (400..500).contains(&status) && status != 401 =>
+            {
+                continue;
+            }
+            Err(err) => return Err(err),
         };
         let ack = parse_and_verify_container_recite_ack(&plan.head, &resp)?;
         let pin_refs: Vec<(&str, &str, u64, &str)> = plan

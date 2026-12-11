@@ -28,7 +28,7 @@ use crate::sync::projections_wire::{
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for,
+    make_root_plan, signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -385,11 +385,37 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     .unwrap();
     assert_eq!(recited_ids, vec!["ctr-root-b".to_owned()]);
 
-    let mut tampered = root_b.writer_projection;
+    let mut tampered = root_b.writer_projection.clone();
     tampered["path"][0]["state"]["epoch"] = json!(512);
     assert!(matches!(
         recite_held_descendants(&mut db, &mut c_rec, &mut rng, &[tampered], &ctx),
         Err(SyncError::Keying(_) | SyncError::Crypto(_))
+    ));
+
+    // HTTP 500 and 401 must propagate out of recite_held_descendants (not silently skipped).
+    let mut http_500 = DynamicMockHttp::new(|_| status_resp(500, &json!({ "error": "boom" })));
+    let mut c_500 = authed_mock_client(&mut http_500, &clock);
+    assert!(matches!(
+        recite_held_descendants(
+            &mut db,
+            &mut c_500,
+            &mut rng,
+            std::slice::from_ref(&root_b.writer_projection),
+            &ctx,
+        ),
+        Err(SyncError::HttpStatus { status: 500, .. })
+    ));
+    let mut http_401 = DynamicMockHttp::new(|_| status_resp(401, &json!({ "error": "expired" })));
+    let mut c_401 = authed_mock_client(&mut http_401, &clock);
+    assert!(matches!(
+        recite_held_descendants(
+            &mut db,
+            &mut c_401,
+            &mut rng,
+            &[root_b.writer_projection],
+            &ctx,
+        ),
+        Err(SyncError::HttpStatus { status: 401, .. })
     ));
 }
 

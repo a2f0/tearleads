@@ -22,21 +22,33 @@ use super::workflows::{ContainerMutationContext, rekey_container};
 /// level's current `containerKeyEpochId` (`firstStaleKekLevelId` in `shareAncestorRepair.ts`).
 #[must_use]
 pub fn first_stale_kek_level_id(projection: &Value) -> Option<String> {
-    let keks = projection.get("containerKeks")?.as_array()?;
+    collect_stale_kek_level_ids(projection).into_iter().next()
+}
+
+fn collect_stale_kek_level_ids(projection: &Value) -> Vec<String> {
+    let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut stale = Vec::new();
     for idx in 1..keks.len() {
-        let parent_ep = keks.get(idx - 1)?.get("containerKeyEpochId")?.as_str()?;
-        let level = keks.get(idx)?;
-        let cited_parent_ep = level
-            .get("parentContainerKeyEpochId")
-            .and_then(Value::as_str);
-        if cited_parent_ep != Some(parent_ep) {
-            return level
-                .get("containerId")
+        let Some(parent_ep) = keks
+            .get(idx - 1)
+            .and_then(|l| l.get("containerKeyEpochId"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        if let Some(level) = keks.get(idx)
+            && level
+                .get("parentContainerKeyEpochId")
                 .and_then(Value::as_str)
-                .map(str::to_owned);
+                != Some(parent_ep)
+            && let Some(cid) = level.get("containerId").and_then(Value::as_str)
+        {
+            stale.push(cid.to_owned());
         }
     }
-    None
+    stale
 }
 
 /// Returns `true` when the leaf container in `projection` carries at least one
@@ -326,22 +338,9 @@ fn collect_stale_levels_for_document(
         .and_then(Value::as_array)
     {
         for auth_path in paths {
-            if let Some(keks) = auth_path.get("containerKeks").and_then(Value::as_array) {
-                for idx in 1..keks.len() {
-                    let parent_ep = keks
-                        .get(idx - 1)
-                        .and_then(|l| l.get("containerKeyEpochId"))
-                        .and_then(Value::as_str);
-                    if let Some(level) = keks.get(idx)
-                        && level
-                            .get("parentContainerKeyEpochId")
-                            .and_then(Value::as_str)
-                            != parent_ep
-                        && let Some(cid) = level.get("containerId").and_then(Value::as_str)
-                        && seen.insert(cid.to_owned())
-                    {
-                        ordered.push(cid.to_owned());
-                    }
+            for cid in collect_stale_kek_level_ids(auth_path) {
+                if seen.insert(cid.clone()) {
+                    ordered.push(cid);
                 }
             }
         }

@@ -3,17 +3,19 @@
 //! `tearleads-core`'s [`verify_container_access_manifest`] with iterative
 //! memoization by `manifestHash`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
 use tearleads_core::keying::{Obligations, read_artifacts};
 
-use super::super::crypto_kek_wrap::compute_container_key_epoch_hash;
+use super::super::crypto_kek_wrap::{
+    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
+};
 use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
-use super::ack_verify::req_str;
+use super::ack_verify::{expected_targets_json, req_str};
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{
     VerificationMemo, VerifiedContainerNode, verify_container_bundle_memoized,
@@ -196,6 +198,70 @@ fn verify_kek_level_against_bundle(
     {
         return Err(SyncError::Crypto(format!(
             "containerKek keyEpoch identity or parentContainerKeyEpochId mismatch for {cid}"
+        )));
+    }
+    verify_kek_level_wraps_and_targets(verified, level, cid, ep_id, ke_parent)?;
+    Ok(())
+}
+
+fn verify_kek_level_wraps_and_targets(
+    verified: &VerifiedContainerNode,
+    level: &Value,
+    cid: &str,
+    ep_id: &str,
+    ke_parent: Option<&str>,
+) -> Result<(), SyncError> {
+    let wraps = level
+        .get("wraps")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::Protocol(format!("containerKek for {cid} missing wraps")))?;
+    let mut actual_recipients: BTreeSet<(String, String)> = BTreeSet::new();
+    for wrap in wraps {
+        if req_str(wrap, "containerKeyEpochId", "containerKek wrap")? != ep_id {
+            return Err(SyncError::Crypto(format!(
+                "containerKek wrap for {cid} cites wrong containerKeyEpochId"
+            )));
+        }
+        let kind = req_str(wrap, "recipientKind", "containerKek wrap")?;
+        let rid = req_str(wrap, "recipientId", "containerKek wrap")?;
+        if kind == "container"
+            && wrap.get("recipientKeyEpochId").and_then(Value::as_str) != ke_parent
+        {
+            return Err(SyncError::Crypto(format!(
+                "containerKek parent wrap for {cid} disagrees with parentContainerKeyEpochId"
+            )));
+        }
+        let _ = actual_recipients.insert((kind.to_owned(), rid.to_owned()));
+    }
+    let targets = expected_targets_json(wraps)?;
+    let computed_target_hash = compute_container_kek_recipient_target_hash(&Value::Array(targets))?;
+    let claimed_target_hash = req_str(level, "keyTargetHash", "containerKek")?;
+    if computed_target_hash != claimed_target_hash {
+        return Err(SyncError::Crypto(format!(
+            "containerKek keyTargetHash disagrees with wraps for {cid}"
+        )));
+    }
+    if let Some(served_targets) = level.get("recipientTargets").filter(|v| !v.is_null())
+        && compute_container_kek_recipient_target_hash(served_targets)? != claimed_target_hash
+    {
+        return Err(SyncError::Crypto(format!(
+            "containerKek recipientTargets disagrees with keyTargetHash for {cid}"
+        )));
+    }
+    let mut expected_recipients: BTreeSet<(String, String)> = BTreeSet::new();
+    if let Some(grants) = verified.state.get("directGrants").and_then(Value::as_array) {
+        for grant in grants {
+            let st = req_str(grant, "subjectType", "verified directGrant")?;
+            let sid = req_str(grant, "subjectId", "verified directGrant")?;
+            let _ = expected_recipients.insert((st.to_owned(), sid.to_owned()));
+        }
+    }
+    if let Some(parent_id) = verified.parent_id.as_deref() {
+        let _ = expected_recipients.insert(("container".to_owned(), parent_id.to_owned()));
+    }
+    if actual_recipients != expected_recipients {
+        return Err(SyncError::Crypto(format!(
+            "containerKek wraps recipient set disagrees with verified state for {cid}"
         )));
     }
     Ok(())

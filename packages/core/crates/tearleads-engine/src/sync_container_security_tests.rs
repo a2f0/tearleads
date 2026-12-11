@@ -395,7 +395,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
         ));
     }
 
-    assert_forged_carried_and_grant_history_refused(
+    assert_forged_carried_and_missing_grant_history_refused(
         &mut rng,
         &mut held,
         &clock,
@@ -409,7 +409,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn assert_forged_carried_and_grant_history_refused(
+fn assert_forged_carried_and_missing_grant_history_refused(
     rng: &mut TestRng,
     held: &mut HeldProjectionCitations,
     clock: &FixedClock,
@@ -479,13 +479,20 @@ fn assert_forged_carried_and_grant_history_refused(
         "manifestHash": share_plan.head.manifest_hash,
         "state": share_plan.head.state,
     });
+    // Missing predecessor in containerManifestHistory must be refused.
     assert!(matches!(
         verify_container_writer_projection(
-            &grant_proj,
-            &[],
-            ctx.signer_public_keys,
-            ctx.group_policies
+            &grant_proj, &[], ctx.signer_public_keys, ctx.group_policies
         ),
-        Err(SyncError::Crypto(_))
+        Err(SyncError::Crypto(msg)) if msg.contains("missing container manifest bundle")
+    ));
+    // Tampered wraps / keyTargetHash mismatch on containerKeks must be refused.
+    let mut bad_wraps = root.writer_projection.clone();
+    bad_wraps["containerKeks"][0]["wraps"] = json!([]);
+    assert!(matches!(
+        verify_container_writer_projection(
+            &bad_wraps, &[], ctx.signer_public_keys, ctx.group_policies
+        ),
+        Err(SyncError::Crypto(msg)) if msg.contains("keyTargetHash")
     ));
 }

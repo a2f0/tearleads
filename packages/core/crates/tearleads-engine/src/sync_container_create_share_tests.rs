@@ -13,8 +13,9 @@ use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::hex_lower;
 use crate::sync::mutations::{
-    ContainerShareRecipient, build_container_share_plan, create_container,
-    derive_document_link_set_manifest_from_state, revoke_container, share_container,
+    ContainerRotationPlanInput, ContainerShareRecipient, build_container_rekey_plan,
+    build_container_share_plan, create_container, derive_document_link_set_manifest_from_state,
+    revoke_container, share_container,
 };
 use crate::sync::projections::{
     ContainerBundleVerificationContext, DocumentBundleVerificationContext,
@@ -213,28 +214,19 @@ fn verify_created_container_and_persistence(
     )
     .unwrap();
     assert_eq!(verified_doc.document_id, "doc-meta-child");
+    let cp_ctr = get_access_manifest_checkpoint(db, "container", "org-1", "ctr-child")
+        .unwrap()
+        .unwrap();
+    let cp_doc = get_access_manifest_checkpoint(db, "document", "org-1", "doc-meta-child")
+        .unwrap()
+        .unwrap();
+    let row = get_container(db, "ctr-child").unwrap().unwrap();
+    assert_eq!(cp_ctr.manifest_hash, created.ack.container.manifest_hash);
     assert_eq!(
-        get_access_manifest_checkpoint(db, "container", "org-1", "ctr-child")
-            .unwrap()
-            .unwrap()
-            .manifest_hash,
-        created.ack.container.manifest_hash
-    );
-    assert_eq!(
-        get_access_manifest_checkpoint(db, "document", "org-1", "doc-meta-child")
-            .unwrap()
-            .unwrap()
-            .manifest_hash,
+        cp_doc.manifest_hash,
         created.ack.metadata_document.manifest_hash
     );
-    assert_eq!(
-        get_container(db, "ctr-child")
-            .unwrap()
-            .unwrap()
-            .parent_id
-            .as_deref(),
-        Some("ctr-root")
-    );
+    assert_eq!(row.parent_id.as_deref(), Some("ctr-root"));
 }
 
 #[test]
@@ -249,11 +241,11 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
 
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
-    user_targets.insert("bob".to_owned(), bob.target.clone());
-    let mut group_policies = BTreeMap::new();
-    group_policies.insert("grp-1".to_owned(), grp_pol.clone());
+    let user_targets = BTreeMap::from([
+        ("alice".to_owned(), alice.target.clone()),
+        ("bob".to_owned(), bob.target.clone()),
+    ]);
+    let group_policies = BTreeMap::from([("grp-1".to_owned(), grp_pol.clone())]);
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let ctx = make_ctx(
         &alice,
@@ -341,7 +333,7 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
         &grp_pol,
         &grp_sk,
         &grp_ep_id,
-        &share_ack.manifest_hash,
+        &share_ack,
         &sent_share["wraps"],
         &ctx,
         &mut known_keks,
@@ -359,7 +351,25 @@ fn assert_tampered_share_ack_refused(
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
 ) {
-    let prev_s_bad = root.head.state.clone();
+    // Rekey to epoch 2 so the projection carries a real keyring and passes parse_kek_ack,
+    // exercising assert_acknowledged_keyring_hash's "replaced its unchanged keyring" refusal.
+    let crypto = PureRustBulkCrypto;
+    let root_v2 = build_container_rekey_plan(
+        &crypto,
+        rng,
+        &ContainerRotationPlanInput {
+            projection: &root.writer_projection,
+            keyring_entries_override: None,
+            author: ctx.author,
+            caller_keys: ctx.caller_keys,
+            user_targets: ctx.user_targets,
+            group_policies: ctx.group_policies,
+            known_keks,
+            signed_at: ctx.now_iso,
+        },
+    )
+    .unwrap();
+    let prev_s_bad = root_v2.head.state.clone();
     let mut http_bad = DynamicMockHttp::new(move |req| {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let mut ack = ack_from_mutation_request(&body, Some(&prev_s_bad), None, None, None);
@@ -370,11 +380,11 @@ fn assert_tampered_share_ack_refused(
     let bad_err = share_container(
         db,
         &mut client,
-        &PureRustBulkCrypto,
+        &crypto,
         rng,
         held,
         "ctr-root",
-        root.writer_projection.clone(),
+        root_v2.writer_projection,
         &ContainerShareRecipient::User {
             target: &bob.target,
             access_level: "write",
@@ -384,10 +394,10 @@ fn assert_tampered_share_ack_refused(
         known_keks,
     )
     .unwrap_err();
-    assert!(matches!(
-        bad_err,
-        SyncError::Protocol(_) | SyncError::Crypto(_)
-    ));
+    assert!(
+        matches!(&bad_err, SyncError::Crypto(msg) if msg.contains("replaced its unchanged keyring")),
+        "expected replaced unchanged keyring error, got {bad_err:?}"
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -401,7 +411,7 @@ fn verify_group_share_and_bob_revoke(
     grp_pol: &crate::sync::mutations::GroupPrincipalPolicyRef,
     grp_sk: &[u8],
     grp_ep_id: &str,
-    share_manifest_hash: &str,
+    share_ack: &crate::sync::mutations::ContainerMutationAck,
     shared_wraps: &Value,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
@@ -446,9 +456,12 @@ fn verify_group_share_and_bob_revoke(
     )
     .unwrap();
     shared_proj["path"] = json!([share_bundle]);
-    shared_proj["containerKeks"][0]["accessManifestHash"] = json!(share_manifest_hash);
+    shared_proj["containerKeks"][0]["accessManifestHash"] = json!(share_ack.manifest_hash);
     shared_proj["containerKeks"][0]["containerManifestHistory"] =
         json!([root.writer_projection["path"][0].clone()]);
+    shared_proj["containerKeks"][0]["keyTargetHash"] =
+        json!(share_ack.container_kek.key_target_hash);
+    shared_proj["containerKeks"][0]["recipientTargets"] = Value::Null;
     shared_proj["containerKeks"][0]["wraps"] = shared_wraps.clone();
     let rev_prev_state = share_bundle["state"].clone();
     let mut http_rev = DynamicMockHttp::new(move |req| {

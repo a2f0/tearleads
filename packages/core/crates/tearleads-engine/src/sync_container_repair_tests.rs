@@ -289,16 +289,27 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
         "manifestHash": share_bob.head.manifest_hash,
         "state": share_bob.head.state,
     });
+    let share_ack_json = ack_from_mutation_request(
+        &share_bob.request,
+        Some(&prev_leaf_bundle["state"]),
+        None,
+        None,
+        None,
+    );
     *leaf_with_direct["path"]
         .as_array_mut()
         .unwrap()
         .last_mut()
         .unwrap() = grant_bundle;
-    leaf_with_direct["containerKeks"]
+    let leaf_kek = leaf_with_direct["containerKeks"]
         .as_array_mut()
         .unwrap()
         .last_mut()
-        .unwrap()["containerManifestHistory"] = json!([prev_leaf_bundle]);
+        .unwrap();
+    leaf_kek["containerManifestHistory"] = json!([prev_leaf_bundle]);
+    leaf_kek["wraps"] = share_bob.request["wraps"].clone();
+    leaf_kek["keyTargetHash"] = share_ack_json["containerKek"]["keyTargetHash"].clone();
+    leaf_kek["recipientTargets"] = Value::Null;
     let fallback_proj = projection_with_current_ancestors(
         db,
         &mut c403,
@@ -364,7 +375,7 @@ fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &Value) -> V
         "keyring": req["keyring"],
         "keyTargetHash": ack["containerKek"]["keyTargetHash"],
         "parentContainerKeyEpochId": ack["containerKek"]["parentContainerKeyEpochId"],
-        "recipientTargets": [],
+        "recipientTargets": Value::Null,
         "wraps": req["wraps"],
     });
     let mut out = prev_proj.clone();
