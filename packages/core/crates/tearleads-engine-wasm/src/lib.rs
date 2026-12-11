@@ -21,6 +21,7 @@ mod commands_org;
 mod commands_projection;
 mod commands_remote;
 mod commands_remote_auth;
+mod commands_remote_auth_devices;
 mod commands_remote_auth_parse;
 mod commands_remote_containers;
 mod commands_remote_containers_parse;
@@ -64,6 +65,8 @@ mod tests_delete_cleanup;
 mod tests_projection;
 #[cfg(test)]
 mod tests_remote;
+#[cfg(test)]
+mod tests_remote_auth_parse;
 #[cfg(test)]
 mod tests_remote_claims;
 #[cfg(test)]
