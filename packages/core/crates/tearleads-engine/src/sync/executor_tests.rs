@@ -66,8 +66,10 @@ fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
 
     let (root_pk, _root_sk) = ml_dsa87_keygen(&[2; 32]).unwrap();
     let (dev_pk, _dev_sk) = ml_dsa87_keygen(&[3; 32]).unwrap();
+    let (revoked_pk, _revoked_sk) = ml_dsa87_keygen(&[4; 32]).unwrap();
     let root_fp = hex_lower(&sha256_bytes(&root_pk));
     let dev_fp = hex_lower(&sha256_bytes(&dev_pk));
+    let revoked_fp = hex_lower(&sha256_bytes(&revoked_pk));
 
     let bad = exec.register_trusted_signer_key(
         WriterKeyIdentity::new("u2", "d2", &"0".repeat(64)),
@@ -76,23 +78,34 @@ fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
     assert!(bad.is_err());
 
     let device_uuid = "11111111-2222-3333-4444-555555555555";
+    let revoked_uuid = "66666666-7777-8888-9999-aaaaaaaaaaaa";
     let head_hash = "c".repeat(64);
     let chain = UserDeviceChain {
         user_id: "u2".to_owned(),
         root_signing_key_fingerprint: root_fp.clone(),
         root_recovery_key_fingerprint: "a".repeat(64),
-        head_version: 1.0,
+        head_version: 2.0,
         head_key_epoch: 1.0,
         head_user_encryption_key_fingerprint: "b".repeat(64),
         head_state_hash: Some(head_hash.clone()),
-        devices: vec![ChainDevice {
-            device_id: device_uuid.to_owned(),
-            signing_key_fingerprint: dev_fp.clone(),
-            encapsulation_key_fingerprint: "d".repeat(64),
-            added_at: "2026-04-07T00:00:00.000Z".to_owned(),
-            active: true,
-            signing_public_key: HeldSigningKey::Bytes(dev_pk),
-        }],
+        devices: vec![
+            ChainDevice {
+                device_id: device_uuid.to_owned(),
+                signing_key_fingerprint: dev_fp.clone(),
+                encapsulation_key_fingerprint: "d".repeat(64),
+                added_at: "2026-04-07T00:00:00.000Z".to_owned(),
+                active: true,
+                signing_public_key: HeldSigningKey::Bytes(dev_pk),
+            },
+            ChainDevice {
+                device_id: revoked_uuid.to_owned(),
+                signing_key_fingerprint: revoked_fp.clone(),
+                encapsulation_key_fingerprint: "e".repeat(64),
+                added_at: "2026-04-07T00:00:00.000Z".to_owned(),
+                active: false,
+                signing_public_key: HeldSigningKey::Bytes(revoked_pk),
+            },
+        ],
         key_epoch_fingerprints: vec!["b".repeat(64)],
     };
     exec.register_trusted_user_chain(&root_pk, chain).unwrap();
@@ -110,6 +123,23 @@ fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
     assert!(
         exec.signer_public_keys()
             .contains_key(&WriterKeyIdentity::new("u2", device_uuid, &dev_fp))
+    );
+    let canonical_revoked = device_signer_name(revoked_uuid, &head_hash).unwrap();
+    assert!(
+        !exec
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new(
+                "u2",
+                &canonical_revoked,
+                &revoked_fp
+            )),
+        "removed/inactive device must never be registered under current head signer name"
+    );
+    assert!(
+        !exec
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new("u2", revoked_uuid, &revoked_fp)),
+        "removed/inactive device must never be registered as an active trusted signer"
     );
 }
 

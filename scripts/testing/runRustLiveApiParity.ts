@@ -14,82 +14,119 @@ const STARTUP_TIMEOUT_MS = 30_000;
 const SHUTDOWN_GRACE_MS = 3_000;
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
-async function ensureClientSdkBuilt(): Promise<void> {
-  const sdkEntry = join(
-    REPO_ROOT,
-    "packages",
-    "client-sdk",
-    "dist",
-    "index.js",
-  );
-  if (existsSync(sdkEntry)) return;
-  const buildProc = Bun.spawn(
-    [
-      "bunx",
-      "--no-install",
-      "turbo",
-      "run",
-      "build",
-      "--filter=@tearleads/client-sdk",
-    ],
-    {
-      cwd: REPO_ROOT,
-      stdin: "ignore",
-      stdout: "inherit",
-      stderr: "inherit",
-    },
-  );
-  const code = await buildProc.exited;
+async function runCheckedCommand(
+  cmd: string[],
+  label: string,
+  cwd: string = REPO_ROOT,
+): Promise<void> {
+  const proc = Bun.spawn(cmd, {
+    cwd,
+    stdin: "ignore",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  const code = await proc.exited;
   if (code !== 0) {
-    throw new Error(`Failed to build @tearleads/client-sdk (exit ${code})`);
+    throw new Error(`${label} failed (exit ${code})`);
   }
 }
 
+async function prepareWorkspaceDependencies(): Promise<void> {
+  const coreWasm = join(
+    REPO_ROOT,
+    "packages",
+    "core",
+    "pkg",
+    "tearleads_wasm_bg.wasm",
+  );
+  const engineWasm = join(
+    REPO_ROOT,
+    "packages",
+    "core",
+    "pkg",
+    "engine",
+    "tearleads_engine_wasm.wasm",
+  );
+  if (!existsSync(coreWasm) || !existsSync(engineWasm)) {
+    await runCheckedCommand(
+      ["bun", "run", "--cwd", "packages/core", "build"],
+      "build @tearleads/core",
+    );
+  }
+  // Always ensure sqlite3mc wasm (SHA-256 cached) and rebuild @tearleads/client-sdk
+  // fresh so packages/api never silently runs against stale SDK dist output.
+  await runCheckedCommand(
+    ["bun", "run", "--cwd", "packages/sqlite-instance", "build"],
+    "build @tearleads/sqlite-instance",
+  );
+  await runCheckedCommand(
+    ["bun", "run", "--cwd", "packages/client-sdk", "build"],
+    "build @tearleads/client-sdk",
+  );
+}
+
 async function waitForReadyOrigin(
-  stdout: ReadableStream<Uint8Array>,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
   timeoutMs: number,
 ): Promise<string> {
-  const reader = stdout.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   const deadline = Date.now() + timeoutMs;
 
-  try {
-    while (Date.now() < deadline) {
-      const remaining = Math.max(1, deadline - Date.now());
-      const next = await Promise.race([
-        reader.read(),
-        new Promise<{ done: true; value: undefined; timedOut: true }>((res) => {
-          setTimeout(
-            () => res({ done: true, value: undefined, timedOut: true }),
-            remaining,
-          );
-        }),
-      ]);
-      if ("timedOut" in next) {
-        throw new Error(
-          `Live API parity server did not report READY within ${timeoutMs}ms`,
-        );
-      }
-      if (next.done) {
-        throw new Error(
-          `Live API parity server exited before reporting READY (stdout: ${buffer.trim()})`,
-        );
-      }
-      buffer += decoder.decode(next.value, { stream: true });
-      for (const line of buffer.split("\n")) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith("READY ")) {
-          const origin = trimmed.slice("READY ".length).trim();
-          if (origin.startsWith("http://127.0.0.1:")) {
-            return origin;
-          }
+  while (Date.now() < deadline) {
+    const remaining = Math.max(1, deadline - Date.now());
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<{
+      done: true;
+      value: undefined;
+      timedOut: true;
+    }>((res) => {
+      timer = setTimeout(
+        () => res({ done: true, value: undefined, timedOut: true }),
+        remaining,
+      );
+    });
+    const next = await Promise.race([reader.read(), timeoutPromise]).finally(
+      () => {
+        if (timer !== undefined) clearTimeout(timer);
+      },
+    );
+    if ("timedOut" in next) {
+      throw new Error(
+        `Live API parity server did not report READY within ${timeoutMs}ms`,
+      );
+    }
+    if (next.done) {
+      throw new Error(
+        `Live API parity server exited before reporting READY (stdout: ${buffer.trim()})`,
+      );
+    }
+    buffer += decoder.decode(next.value, { stream: true });
+    for (const line of buffer.split("\n")) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("READY ")) {
+        const origin = trimmed.slice("READY ".length).trim();
+        if (origin.startsWith("http://127.0.0.1:")) {
+          return origin;
         }
       }
     }
-    throw new Error(
-      `Timed out waiting for READY handshake from live API parity server`,
-    );
+  }
+  throw new Error(
+    "Timed out waiting for READY handshake from live API parity server",
+  );
+}
+
+async function drainReaderInBackground(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<void> {
+  try {
+    while (true) {
+      const { done } = await reader.read();
+      if (done) break;
+    }
+  } catch {
+    // Ignore pipe close errors during server shutdown.
   } finally {
     reader.releaseLock();
   }
@@ -100,12 +137,15 @@ async function stopServerProcess(
 ): Promise<void> {
   if (proc.exitCode !== null) return;
   proc.kill("SIGTERM");
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const exited = await Promise.race([
     proc.exited.then(() => true),
     new Promise<boolean>((res) => {
-      setTimeout(() => res(false), SHUTDOWN_GRACE_MS);
+      timer = setTimeout(() => res(false), SHUTDOWN_GRACE_MS);
     }),
-  ]);
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
   if (!exited && proc.exitCode === null) {
     proc.kill("SIGKILL");
     await proc.exited;
@@ -113,10 +153,9 @@ async function stopServerProcess(
 }
 
 async function main(): Promise<void> {
-  await ensureClientSdkBuilt();
-  const extraCargoTestArgs = process.argv.slice(2);
-  const workDir = mkdtempSync(join(tmpdir(), "tearleads-rust-live-api-"));
-  const provisionFile = join(workDir, "provision.json");
+  await prepareWorkspaceDependencies();
+  const tempRoot = mkdtempSync(join(tmpdir(), "tearleads-rust-live-api-"));
+  const provisionFile = join(tempRoot, "provision.json");
 
   const serverScript = join(
     REPO_ROOT,
@@ -130,53 +169,75 @@ async function main(): Promise<void> {
     ["bun", serverScript, "--provision-file", provisionFile],
     {
       cwd: REPO_ROOT,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "inherit",
       env: {
         ...process.env,
         API_DATABASE: "memory",
         BLOB_OBJECT_STORE: "memory",
       },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "inherit",
     },
   );
 
+  const forwardSignal = () => {
+    serverProc.kill("SIGTERM");
+  };
+  process.on("SIGINT", forwardSignal);
+  process.on("SIGTERM", forwardSignal);
+
+  const stdoutReader = serverProc.stdout.getReader();
+  let drainPromise: Promise<void> | undefined;
   try {
     const apiOrigin = await waitForReadyOrigin(
-      serverProc.stdout,
+      stdoutReader,
       STARTUP_TIMEOUT_MS,
     );
-    const cargoArgs = [
-      "cargo",
-      "test",
-      "--manifest-path",
-      join(REPO_ROOT, "packages", "core", "Cargo.toml"),
-      "-p",
-      "tearleads-host",
-      "--test",
-      "live_api_parity",
-      "--",
-      "--ignored",
-      "--nocapture",
-      "--test-threads=1",
-      ...extraCargoTestArgs,
-    ];
-    const testProc = Bun.spawn(cargoArgs, {
-      cwd: REPO_ROOT,
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-      env: {
-        ...process.env,
-        TEARLEADS_LIVE_API_ORIGIN: apiOrigin,
-        TEARLEADS_LIVE_API_PROVISION_FILE: provisionFile,
+    // Keep draining stdout so the server never stalls on a full OS pipe buffer.
+    drainPromise = drainReaderInBackground(stdoutReader);
+
+    const extraCargoArgs = process.argv.slice(2);
+    const cargoProc = Bun.spawn(
+      [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "packages/core/Cargo.toml",
+        "-p",
+        "tearleads-host",
+        "--test",
+        "live_api_parity",
+        "--",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1",
+        ...extraCargoArgs,
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          TEARLEADS_LIVE_API_ORIGIN: apiOrigin,
+          TEARLEADS_LIVE_API_PROVISION_FILE: provisionFile,
+        },
+        stdin: "ignore",
+        stdout: "inherit",
+        stderr: "inherit",
       },
-    });
-    const exitCode = await testProc.exited;
+    );
+
+    const exitCode = await cargoProc.exited;
     process.exitCode = exitCode;
   } finally {
+    process.off("SIGINT", forwardSignal);
+    process.off("SIGTERM", forwardSignal);
     await stopServerProcess(serverProc);
-    rmSync(workDir, { recursive: true, force: true });
+    if (drainPromise) {
+      await drainPromise;
+    } else {
+      stdoutReader.releaseLock();
+    }
+    rmSync(tempRoot, { force: true, recursive: true });
   }
 }
 

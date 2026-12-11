@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 use super::SyncError;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor_doc_ops::create_document_in_container;
+use super::executor_doc_pull::resolve_document_peer_id;
 use super::executor_doc_purge::{
     fetch_and_verify_purge_proof_impl, submit_and_commit_document_purge,
 };
@@ -182,10 +183,30 @@ impl DefaultSyncLaneExecutor {
         &self.default_app_kind
     }
 
-    /// Current Loro peer ID (may rotate after a `409` peer-refusal rebase).
+    /// Base Loro peer ID before any persisted per-document `peer_salt` rotation.
     #[must_use]
     pub const fn peer_id(&self) -> u64 {
         self.peer_id
+    }
+
+    /// Resolves the effective Loro peer ID for `local_id`, honoring any durable
+    /// `documents.peer_salt` written by a prior `409` peer-refusal rebase.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on SQLite read failure.
+    pub fn peer_id_for_document<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        app_kind: &str,
+        local_id: &str,
+    ) -> Result<u64, SyncError> {
+        resolve_document_peer_id(
+            storage,
+            app_kind,
+            local_id,
+            self.peer_id,
+            &self.author.signer_user_id,
+        )
     }
 
     /// Trusted signer public key map.
@@ -403,10 +424,6 @@ impl DefaultSyncLaneExecutor {
             },
             &mut self.known_container_keks,
         )
-    }
-
-    pub(super) fn peer_id_mut(&mut self) -> &mut u64 {
-        &mut self.peer_id
     }
 
     pub(super) fn take_removed_slot_states(

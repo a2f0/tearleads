@@ -31,8 +31,11 @@ use super::projections_citations::{
     UsedHeldCitations, to_served_access_manifest_bundle,
 };
 
-/// Registers a user's root identity key (`signing-key:<root_fp>`) and every
-/// verified device signing key held in `chain` into `signers`.
+/// Registers a user's root identity key (`signing-key:<root_fp>`, `"root"`) and
+/// every *active* verified device signing key held in `chain` into `signers`,
+/// evicting any previously registered keys for `chain.user_id` once all active
+/// key fingerprints in `chain` have been verified (so removed/revoked devices
+/// are never trusted as current signers).
 pub(super) fn register_chain_signers(
     signers: &mut BTreeMap<WriterKeyIdentity, Vec<u8>>,
     root_signing_public_key: &[u8],
@@ -45,16 +48,20 @@ pub(super) fn register_chain_signers(
             chain.user_id
         )));
     }
+    let mut next_entries: Vec<(WriterKeyIdentity, Vec<u8>)> = Vec::new();
     let root_device_id = format!("signing-key:{root_fp}");
-    let _ = signers.insert(
+    next_entries.push((
         WriterKeyIdentity::new(&chain.user_id, &root_device_id, &root_fp),
         root_signing_public_key.to_vec(),
-    );
-    let _ = signers.insert(
+    ));
+    next_entries.push((
         WriterKeyIdentity::new(&chain.user_id, "root", &root_fp),
         root_signing_public_key.to_vec(),
-    );
+    ));
     for dev in &chain.devices {
+        if !dev.active {
+            continue;
+        }
         if let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key {
             let actual_fp = hex_lower(&sha256_bytes(pk));
             if actual_fp != dev.signing_key_fingerprint {
@@ -66,24 +73,28 @@ pub(super) fn register_chain_signers(
             if let Some(ref head_sh) = chain.head_state_hash
                 && let Some(signer_name) = device_signer_name(&dev.device_id, head_sh)
             {
-                let _ = signers.insert(
+                next_entries.push((
                     WriterKeyIdentity::new(
                         &chain.user_id,
                         &signer_name,
                         &dev.signing_key_fingerprint,
                     ),
                     pk.clone(),
-                );
+                ));
             }
-            let _ = signers.insert(
+            next_entries.push((
                 WriterKeyIdentity::new(
                     &chain.user_id,
                     &dev.device_id,
                     &dev.signing_key_fingerprint,
                 ),
                 pk.clone(),
-            );
+            ));
         }
+    }
+    signers.retain(|id, _| id.writer_user_id != chain.user_id);
+    for (id, pk) in next_entries {
+        let _ = signers.insert(id, pk);
     }
     Ok(())
 }

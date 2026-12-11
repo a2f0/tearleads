@@ -13,10 +13,12 @@ use super::document_stale_heal::push_queued_document_updates_with_heal;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_doc_pull::{apply_response_and_drain_pages, pull_and_apply_all_pages};
+use super::executor_doc_pull::{
+    apply_peer_refusal_recovery, apply_response_and_drain_pages, pull_and_apply_all_pages,
+    resolve_document_peer_id,
+};
 use super::executor_doc_purge::{
-    apply_peer_refusal_recovery, build_current_frontier, read_bundle_epoch,
-    sync_document_access_metadata,
+    build_current_frontier, read_bundle_epoch, sync_document_access_metadata,
 };
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
@@ -114,14 +116,14 @@ where
         now_iso,
     )?;
     let new_rev = random_uuid_v4(rng)?;
-    let _ = compact_deferred_tail_cas(
+    let doc_peer_id = resolve_document_peer_id(
         storage,
         app_kind,
         local_id,
         exec.peer_id(),
-        &new_rev,
-        now_iso,
+        &exec.author().signer_user_id,
     )?;
+    let _ = compact_deferred_tail_cas(storage, app_kind, local_id, doc_peer_id, &new_rev, now_iso)?;
     exec.stats_mut().document_syncs_run = exec.stats_mut().document_syncs_run.saturating_add(1);
     Ok(())
 }
@@ -148,13 +150,20 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let doc_peer_id = resolve_document_peer_id(
+        storage,
+        app_kind,
+        local_id,
+        exec.peer_id(),
+        &exec.author().signer_user_id,
+    )?;
     let (frontier, sent_cursor) = build_current_frontier(
         storage,
         app_kind,
         local_id,
         document_id,
         doc_projection,
-        exec.peer_id(),
+        doc_peer_id,
     )?;
     let push_result = {
         let (ctx, known_keks) = exec.split_mutation_context_mut(now_iso);
@@ -340,7 +349,8 @@ where
                 && apply_peer_refusal_recovery(
                     storage,
                     rng,
-                    exec.peer_id_mut(),
+                    exec.peer_id(),
+                    &exec.author().signer_user_id,
                     app_kind,
                     local_id,
                     kind,

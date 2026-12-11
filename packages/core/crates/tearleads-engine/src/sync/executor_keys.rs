@@ -220,13 +220,14 @@ where
         known_keks,
     )?;
     if current_dek.is_none() {
-        hydrate_authorizing_container_kek_logs(
+        let log_err = hydrate_authorizing_container_kek_logs(
             client,
             crypto,
             doc_projection,
             caller_keys,
             known_keks,
-        );
+        )
+        .err();
         current_dek = unwrap_document_dek_from_targets(
             document_id,
             current_epoch,
@@ -234,6 +235,11 @@ where
             bundle.get("targets").and_then(Value::as_array),
             known_keks,
         )?;
+        if current_dek.is_none()
+            && let Some(err) = log_err
+        {
+            return Err(err);
+        }
     }
     let current_dek = current_dek.ok_or_else(|| {
         SyncError::Crypto(format!(
@@ -257,13 +263,14 @@ where
         .iter()
         .any(|u| !by_epoch.contains_key(&u.access_epoch))
     {
-        hydrate_authorizing_container_kek_logs(
+        let log_err = hydrate_authorizing_container_kek_logs(
             client,
             crypto,
             doc_projection,
             caller_keys,
             known_keks,
-        );
+        )
+        .err();
         let log_epochs = fetch_document_dek_log(client, document_id, None, Some(current_epoch))?;
         return recover_document_dek_epochs(
             crypto,
@@ -274,7 +281,8 @@ where
             bundle.get("sealedKeyring"),
             &log_epochs,
             known_keks,
-        );
+        )
+        .map_err(|err| log_err.unwrap_or(err));
     }
     Ok(RecoveredDocumentDeks { by_epoch })
 }
@@ -327,26 +335,38 @@ fn hydrate_authorizing_container_kek_logs<H, K, C>(
     doc_projection: &Value,
     caller_keys: &CallerUnwrapKeys,
     known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
-) where
+) -> Result<(), SyncError>
+where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    if let Some(paths) = doc_projection
+    let Some(paths) = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
-    {
-        for auth_path in paths {
-            let _ = unwrap_and_cache_container_keks(
-                client,
-                crypto,
-                auth_path,
-                caller_keys,
-                known_keks,
-                true,
-            );
+    else {
+        return Ok(());
+    };
+    let mut any_ok = false;
+    let mut first_err: Option<SyncError> = None;
+    for auth_path in paths {
+        match unwrap_and_cache_container_keks(
+            client,
+            crypto,
+            auth_path,
+            caller_keys,
+            known_keks,
+            true,
+        ) {
+            Ok(_) => any_ok = true,
+            Err(err) if first_err.is_none() => first_err = Some(err),
+            Err(_) => {}
         }
     }
+    if !any_ok && let Some(err) = first_err {
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn persist_verified_container_path_checkpoints<S: StoragePort + ?Sized>(

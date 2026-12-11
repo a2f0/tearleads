@@ -67,6 +67,8 @@ mod executor_doc_purge;
 mod executor_keys;
 mod executor_principals;
 #[cfg(test)]
+mod executor_recovery_tests;
+#[cfg(test)]
 mod executor_tests;
 mod executor_trust;
 mod executor_types;

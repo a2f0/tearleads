@@ -115,6 +115,7 @@ where
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     held_citations.insert_served_bundle(plan.served_bundle);
+    let effective_access = read_container_effective_access(&ctr_proj);
     persist_created_document(
         storage,
         rng,
@@ -126,6 +127,7 @@ where
         &plan.manifest_hash,
         &plan.bundle_digest,
         &served_str,
+        effective_access,
         initial_doc,
         now_iso,
     )?;
@@ -336,6 +338,14 @@ fn assemble_create_plan_request(
     })
 }
 
+fn read_container_effective_access(ctr_proj: &Value) -> &str {
+    match ctr_proj.get("effectiveAccessLevel").and_then(Value::as_str) {
+        Some("admin") => "admin",
+        Some("read") => "read",
+        _ => "write",
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn persist_created_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
@@ -348,6 +358,7 @@ fn persist_created_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     manifest_hash: &str,
     bundle_digest: &str,
     served_str: &str,
+    effective_access_level: &str,
     initial_doc: Option<&LoroDoc>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
@@ -390,7 +401,7 @@ fn persist_created_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
                 document_id: Some(document_id.to_owned()),
                 access_epoch: 1,
                 access_state_hash: Some(manifest_hash.to_owned()),
-                effective_access_level: "admin".to_owned(),
+                effective_access_level: effective_access_level.to_owned(),
                 last_commit_lsn: None,
                 pending_base_version: None,
                 pull_continuation: None,

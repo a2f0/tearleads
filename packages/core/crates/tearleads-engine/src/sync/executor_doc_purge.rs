@@ -1,35 +1,27 @@
-//! Document purge submission/verification, peer-refusal rebase/relay recovery,
-//! and frontier/metadata helpers for [`super::executor::DefaultSyncLaneExecutor`].
+//! Document purge submission/verification and frontier/metadata helpers for
+//! [`super::executor::DefaultSyncLaneExecutor`].
 
-use loro::LoroDoc;
 use serde_json::{Value, json};
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::{
     get_document, replace_document_container_links, upsert_document,
 };
-use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
-    get_history_checkpoint, list_queued_history_updates, save_history_checkpoint_cas,
-};
-use tearleads_client::repos::run_in_savepoint;
 
-use crate::crdt::{encode_base64, encode_version_vector, export_full_history_snapshot};
+use crate::crdt::encode_version_vector;
 
 use super::SyncError;
 use super::document_pull::read_sendable_processed_cursor;
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::{req_field, verified_link_set_manifest_hash};
 use super::document_sync_types::WriterKeyIdentity;
-use super::document_sync_wire::{DocumentPeerFrontier, DocumentPullFrontier};
+use super::document_sync_wire::DocumentPullFrontier;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::extract_verified_container_path_json;
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
-use super::mutations::author::build_referenced_principal_policies_json;
-use super::mutations::author::{AccessEventSignInput, sign_access_event};
-use super::peer_rebase::{
-    PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
+use super::mutations::author::{
+    AccessEventSignInput, build_referenced_principal_policies_json, sign_access_event,
 };
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::{
@@ -134,114 +126,6 @@ pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
         replace_document_container_links(storage, document_id, &linked_refs, now_iso)?;
     }
     Ok(())
-}
-
-/// Runs [`plan_peer_refusal_recovery`] with a CSPRNG-sampled unused Loro peer ID
-/// and atomically commits either a `Rebase` or `Relay` recovery into SQLite.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    storage: &mut S,
-    rng: &mut R,
-    peer_id: &mut u64,
-    app_kind: &str,
-    local_id: &str,
-    kind: PeerRefusalKind,
-    frontiers: &[DocumentPeerFrontier],
-    now_iso: &str,
-) -> Result<bool, SyncError> {
-    let recon = reconstruct_document_from_storage(storage, app_kind, local_id, *peer_id)?;
-    let Some(mut doc_row) = get_document(storage, app_kind, local_id)? else {
-        return Ok(false);
-    };
-    let queued = list_queued_history_updates(storage, app_kind, local_id)?;
-    let queued_bounds: Vec<QueuedRangeBounds> = queued
-        .iter()
-        .filter_map(|row| match &row.state {
-            HistoryUpdateState::QueuedLocal {
-                partial: Some(p), ..
-            }
-            | HistoryUpdateState::Outbox {
-                partial: Some(p), ..
-            } => Some(QueuedRangeBounds {
-                partial_start_version_vector: p.start_version_vector.clone(),
-                partial_end_version_vector: p.end_version_vector.clone(),
-            }),
-            _ => None,
-        })
-        .collect();
-    let new_peer = random_fresh_peer_id(rng, &recon.doc, *peer_id)?;
-    let plan = plan_peer_refusal_recovery(
-        &recon.doc,
-        new_peer,
-        kind,
-        frontiers,
-        doc_row.committed_version.as_deref(),
-        &[doc_row.pending_base_version.as_deref()],
-        &queued_bounds,
-    )?;
-    match plan {
-        PeerRefusalRecovery::Rebase {
-            committed_version,
-            fork,
-            update_bytes,
-        } => {
-            *peer_id = new_peer;
-            let snap = export_full_history_snapshot(&fork)?;
-            let end_vv = encode_version_vector(&fork);
-            let prev_rev = get_history_checkpoint(storage, app_kind, local_id)?.map(|c| c.revision);
-            let new_rev = random_uuid_v4(rng)?;
-            let outbox_uid = random_uuid_v4(rng)?;
-            run_in_savepoint(storage, "exec_peer_rebase", |tx| {
-                let saved = save_history_checkpoint_cas(
-                    tx,
-                    &DocumentHistoryCheckpoint {
-                        app_kind: app_kind.to_owned(),
-                        local_id: local_id.to_owned(),
-                        snapshot: encode_base64(&snap),
-                        end_version_vector: end_vv.clone(),
-                        revision: new_rev.clone(),
-                        updated_at: now_iso.to_owned(),
-                    },
-                    prev_rev.as_deref(),
-                )?;
-                if !saved {
-                    return Ok(());
-                }
-                clear_document_history_rows(tx, app_kind, local_id)?;
-                append_outbox_row(tx, app_kind, local_id, &outbox_uid, &update_bytes, now_iso)?;
-                doc_row.committed_version = Some(committed_version.clone());
-                doc_row.snapshot_end_version = end_vv;
-                now_iso.clone_into(&mut doc_row.updated_at);
-                let _ = upsert_document(tx, &doc_row)?;
-                Ok(())
-            })?;
-            Ok(true)
-        }
-        PeerRefusalRecovery::Relay {
-            committed_version,
-            update_bytes,
-        } => {
-            let outbox_uid = random_uuid_v4(rng)?;
-            run_in_savepoint(storage, "exec_peer_relay", |tx| {
-                let _ = tx.exec(&SqlQuery {
-                    sql: r#"DELETE FROM "document_history_updates"
-                       WHERE app_kind = ?1 AND local_id = ?2 AND update_id IS NOT NULL"#
-                        .to_owned(),
-                    bindings: vec![
-                        SqlValue::Text(app_kind.to_owned()),
-                        SqlValue::Text(local_id.to_owned()),
-                    ],
-                })?;
-                append_outbox_row(tx, app_kind, local_id, &outbox_uid, &update_bytes, now_iso)?;
-                doc_row.committed_version = Some(committed_version.clone());
-                now_iso.clone_into(&mut doc_row.updated_at);
-                let _ = upsert_document(tx, &doc_row)?;
-                Ok(())
-            })?;
-            Ok(true)
-        }
-        PeerRefusalRecovery::NothingToCut | PeerRefusalRecovery::NothingToRelay => Ok(false),
-    }
 }
 
 /// Signs and submits `POST /documents/{id}/purge`, then verifies and commits the
@@ -425,66 +309,5 @@ where
         None,
         app_kind,
         now_iso,
-    )
-}
-
-fn random_fresh_peer_id<R: RngPort + ?Sized>(
-    rng: &mut R,
-    doc: &LoroDoc,
-    current_peer: u64,
-) -> Result<u64, SyncError> {
-    let vv = doc.oplog_vv();
-    for _ in 0..32_u8 {
-        let mut raw = [0_u8; 8];
-        rng.fill_bytes(&mut raw)?;
-        let candidate = u64::from_le_bytes(raw) & ((1_u64 << 53) - 1);
-        if candidate > 0 && candidate != current_peer && !vv.contains_key(&candidate) {
-            return Ok(candidate);
-        }
-    }
-    Err(SyncError::Protocol(
-        "failed to sample unused Loro peer ID".to_owned(),
-    ))
-}
-
-fn clear_document_history_rows<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    app_kind: &str,
-    local_id: &str,
-) -> Result<(), tearleads_client::repos::RepoError> {
-    let _ = tx.exec(&SqlQuery {
-        sql: r#"DELETE FROM "document_history_updates"
-           WHERE app_kind = ?1 AND local_id = ?2"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    })?;
-    Ok(())
-}
-
-fn append_outbox_row<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    outbox_uid: &str,
-    update_bytes: &[u8],
-    now_iso: &str,
-) -> Result<(), tearleads_client::repos::RepoError> {
-    append_history_updates(
-        tx,
-        &[DocumentHistoryUpdate {
-            id: format!("outbox:{outbox_uid}"),
-            app_kind: app_kind.to_owned(),
-            local_id: local_id.to_owned(),
-            update_data: encode_base64(update_bytes),
-            created_at: now_iso.to_owned(),
-            state: HistoryUpdateState::Outbox {
-                update_id: outbox_uid.to_owned(),
-                rekey_count: 0,
-                partial: None,
-            },
-        }],
     )
 }

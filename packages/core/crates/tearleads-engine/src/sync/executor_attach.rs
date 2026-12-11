@@ -29,6 +29,7 @@ use super::document_stale_heal_support::{collect_document_container_keks, req_fi
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::build_current_document_authorization;
 use super::executor_doc::execute_document_sync;
+use super::executor_doc_pull::resolve_document_peer_id;
 use super::executor_keys::{build_attachment_access_material, unwrap_and_cache_container_keks};
 use super::executor_trust::{
     fetch_and_verify_document_projection, fetch_and_verify_document_projection_cached,
@@ -151,15 +152,24 @@ where
         .and_then(Value::as_array)
     {
         let caller = exec.caller_keys().clone();
+        let mut any_ok = false;
+        let mut first_err: Option<SyncError> = None;
         for p in paths {
-            let _ = unwrap_and_cache_container_keks(
+            match unwrap_and_cache_container_keks(
                 client,
                 crypto,
                 p,
                 &caller,
                 exec.known_container_keks_mut(),
                 true,
-            );
+            ) {
+                Ok(_) => any_ok = true,
+                Err(err) if first_err.is_none() => first_err = Some(err),
+                Err(_) => {}
+            }
+        }
+        if !any_ok && let Some(err) = first_err {
+            return Err(err);
         }
     }
     Ok(())
@@ -356,7 +366,14 @@ where
         return Ok(());
     }
     let app_kind = exec.default_app_kind().to_owned();
-    let recon = reconstruct_document_from_storage(storage, &app_kind, local_id, exec.peer_id())?;
+    let doc_peer_id = resolve_document_peer_id(
+        storage,
+        &app_kind,
+        local_id,
+        exec.peer_id(),
+        &exec.author().signer_user_id,
+    )?;
+    let recon = reconstruct_document_from_storage(storage, &app_kind, local_id, doc_peer_id)?;
     let vv = encode_version_vector(&recon.doc);
     let cursor = read_sendable_processed_cursor(storage, &app_kind, local_id, document_id, &vv)?;
     let author = exec.author().clone();
@@ -414,7 +431,14 @@ where
     K: ClockPort + ?Sized,
 {
     let app_kind = exec.default_app_kind().to_owned();
-    let recon = reconstruct_document_from_storage(storage, &app_kind, local_id, exec.peer_id())?;
+    let doc_peer_id = resolve_document_peer_id(
+        storage,
+        &app_kind,
+        local_id,
+        exec.peer_id(),
+        &exec.author().signer_user_id,
+    )?;
+    let recon = reconstruct_document_from_storage(storage, &app_kind, local_id, doc_peer_id)?;
     let doc_attachments = list_document_attachments(&recon.doc);
     if doc_attachments.is_empty() {
         return Ok(());
