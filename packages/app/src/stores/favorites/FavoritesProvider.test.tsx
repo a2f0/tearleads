@@ -12,7 +12,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import {
   type EngineHostContextValue,
   EngineProvider,
@@ -225,7 +225,7 @@ test("consumes live Rust EngineClient favorites slice with push invalidations an
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: async () => createEngineClient(transport),
     wsUrl: "ws://localhost:3001/events",

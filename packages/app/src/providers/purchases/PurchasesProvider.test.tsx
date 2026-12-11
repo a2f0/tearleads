@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
 import type { PurchasesCapability } from "@tearleads/client-sdk";
 import { render } from "@testing-library/react";
-import {
-  type CreatePurchasesFn,
-  createAppHostConfig,
-} from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import type { CreatePurchasesFn } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { PurchasesProvider, usePurchases } from "./PurchasesProvider";
 
@@ -27,7 +25,7 @@ function Harness() {
 }
 
 function renderWithHostConfig(createPurchases?: CreatePurchasesFn) {
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     wsUrl: "ws://localhost",
     ...(createPurchases ? { createPurchases } : {}),

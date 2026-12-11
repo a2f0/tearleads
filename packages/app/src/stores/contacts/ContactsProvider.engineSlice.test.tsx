@@ -9,7 +9,7 @@ import {
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import {
   type EngineHostContextValue,
   EngineProvider,
@@ -187,7 +187,7 @@ test("ContactsProvider consumes live Rust contacts slice with push invalidations
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: async () => createEngineClient(transport),
     wsUrl: "ws://localhost:3001/events",
@@ -397,7 +397,7 @@ test("ContactsProvider fails closed read-only when legacy store is unready and a
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: async () => createEngineClient(transport),
     wsUrl: "ws://localhost:3001/events",

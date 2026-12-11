@@ -8,6 +8,6 @@ import { useAppHostConfig } from "./AppHostConfigProvider";
  * Requires the host config: without it every native shell would report "web".
  */
 export function useDetectDeviceDescriptor(): () => Promise<UserDeviceDescriptor> {
-  const target = useAppHostConfig().buildInfo?.target;
+  const target = useAppHostConfig().buildInfo.target;
   return useCallback(() => detectDeviceDescriptor(target), [target]);
 }

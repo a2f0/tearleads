@@ -17,7 +17,6 @@ test("the platform follows the native shell, then the build target", () => {
   expect(describeDevicePlatform("electrobun", null)).toBe("desktop");
   expect(describeDevicePlatform("capacitor", null)).toBe("web");
   expect(describeDevicePlatform("web", null)).toBe("web");
-  expect(describeDevicePlatform(undefined, null)).toBe("web");
 });
 
 test("the operating system reads from the user agent without guessing", () => {
