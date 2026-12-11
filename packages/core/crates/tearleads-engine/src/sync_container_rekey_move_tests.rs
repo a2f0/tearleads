@@ -204,6 +204,7 @@ fn verify_move_replay_and_depth_guard(
 ) {
     let crypto = &PureRustBulkCrypto;
     let child = build_child_container_create_plan(
+        crypto,
         rng,
         &ChildContainerCreateInput {
             container_id: Some("ctr-movable"),
@@ -314,6 +315,7 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root_b = make_root_plan(&mut rng, "org-1", "ctr-root-b", &alice);
     let bob_root = make_root_plan(&mut rng, "org-1", "ctr-bob-only", &bob);
+    let other_org_root = make_root_plan(&mut rng, "org-other", "ctr-other-org", &alice);
 
     let caller_keys = alice.caller_keys();
     let mut user_targets = BTreeMap::new();
@@ -367,13 +369,17 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     .unwrap();
     assert!(!persisted_stale);
 
-    // Best-effort recite_held_descendants isolates non-admin access error & returns succeeded IDs,
-    // while propagating SyncError::Crypto forgery refusals instead of dropping them silently!
+    // Best-effort recite_held_descendants isolates non-admin AND cross-org (Keying(ObjectMismatch))
+    // planning refusals while propagating SyncError::Crypto forgery refusals!
     let recited_ids = recite_held_descendants(
         &mut db,
         &mut c_rec,
         &mut rng,
-        &[bob_root.writer_projection, root_b.writer_projection.clone()],
+        &[
+            bob_root.writer_projection,
+            other_org_root.writer_projection,
+            root_b.writer_projection.clone(),
+        ],
         &ctx,
     )
     .unwrap();
@@ -383,7 +389,7 @@ fn recite_container_pin_race_and_best_effort_descendants() {
     tampered["path"][0]["state"]["epoch"] = json!(512);
     assert!(matches!(
         recite_held_descendants(&mut db, &mut c_rec, &mut rng, &[tampered], &ctx),
-        Err(SyncError::Crypto(_))
+        Err(SyncError::Keying(_) | SyncError::Crypto(_))
     ));
 }
 

@@ -49,8 +49,8 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(4_000);
 
-    let (mid_stale, leaf_stale) =
-        build_stale_three_level_tree(&mut rng, &alice, &root, &ctx, &mut known_keks);
+    let (mid_stale, leaf_stale) = build_stale_three_level_tree(&mut rng, &alice, &root, &ctx);
+    assert!(known_keks.is_empty());
 
     let state = RefCell::new((mid_stale, leaf_stale.clone(), Vec::<String>::new()));
     let mut http = DynamicMockHttp::new(|req| handle_repair_http(&state, req));
@@ -90,7 +90,7 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
         &user_targets,
         &group_policies,
         &signer_keys,
-        &known_keks,
+        &BTreeMap::new(),
         leaf_stale,
     );
 }
@@ -143,10 +143,11 @@ fn build_stale_three_level_tree(
     alice: &UserActor,
     root: &crate::sync::mutations::ContainerCreatePlan,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
 ) -> (Value, Value) {
     let crypto = &PureRustBulkCrypto;
+    let empty_keks = BTreeMap::new();
     let mid = build_child_container_create_plan(
+        crypto,
         rng,
         &ChildContainerCreateInput {
             container_id: Some("ctr-mid"),
@@ -157,12 +158,13 @@ fn build_stale_three_level_tree(
             author: &alice.author,
             caller_keys: ctx.caller_keys,
             group_policies: ctx.group_policies,
-            known_keks,
+            known_keks: &empty_keks,
             signed_at: ctx.now_iso,
         },
     )
     .unwrap();
     let leaf = build_child_container_create_plan(
+        crypto,
         rng,
         &ChildContainerCreateInput {
             container_id: Some("ctr-leaf"),
@@ -173,7 +175,7 @@ fn build_stale_three_level_tree(
             author: &alice.author,
             caller_keys: ctx.caller_keys,
             group_policies: ctx.group_policies,
-            known_keks,
+            known_keks: &empty_keks,
             signed_at: ctx.now_iso,
         },
     )
@@ -188,7 +190,7 @@ fn build_stale_three_level_tree(
             caller_keys: ctx.caller_keys,
             user_targets: ctx.user_targets,
             group_policies: ctx.group_policies,
-            known_keks,
+            known_keks: &empty_keks,
             signed_at: ctx.now_iso,
         },
     )
@@ -206,18 +208,6 @@ fn build_stale_three_level_tree(
     assert_eq!(
         first_stale_kek_level_id(&leaf_stale).as_deref(),
         Some("ctr-mid")
-    );
-    known_keks.insert(
-        root.container_key_epoch_id.clone(),
-        root.container_kek.clone(),
-    );
-    known_keks.insert(
-        mid.container_key_epoch_id.clone(),
-        mid.container_kek.clone(),
-    );
-    known_keks.insert(
-        leaf.container_key_epoch_id.clone(),
-        leaf.container_kek.clone(),
     );
     (mid_stale, leaf_stale)
 }
@@ -268,6 +258,7 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
     // Defensive fallback (server_decides): when leaf carries a real signed direct grant, returns current projection!
     let alice_unwrap_keys = alice.caller_keys();
     let share_bob = build_container_share_plan(
+        crypto,
         rng,
         &leaf_stale,
         &ContainerShareRecipient::User {

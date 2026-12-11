@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::RngPort;
+use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
 
@@ -87,12 +87,13 @@ pub struct ChildContainerCreateInput<'a> {
 /// Returns [`SyncError::ContainerPathTooDeep`] if parent path is already at
 /// `MAX_CONTAINER_PATH_LENGTH`, [`SyncError::ContainerAuthorAccess`] if access
 /// is insufficient, or [`SyncError`] on crypto/unwrap failure.
-pub fn build_child_container_create_plan<R: RngPort + ?Sized>(
+pub fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+    crypto: &C,
     rng: &mut R,
     input: &ChildContainerCreateInput<'_>,
 ) -> Result<ContainerCreatePlan, SyncError> {
     let parent = read_projection_leaf(input.parent_projection)?;
-    let unwrapped = validate_child_create_parent(input, &parent)?;
+    let unwrapped = validate_child_create_parent(crypto, input, &parent)?;
     let container_id = input
         .container_id
         .map_or_else(|| random_uuid_v4(rng), |s| Ok(s.to_owned()))?;
@@ -182,7 +183,8 @@ pub fn build_child_container_create_plan<R: RngPort + ?Sized>(
     })
 }
 
-fn validate_child_create_parent(
+fn validate_child_create_parent<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
     input: &ChildContainerCreateInput<'_>,
     parent: &super::plan_helpers::ProjectionLeaf<'_>,
 ) -> Result<BTreeMap<String, Zeroizing<[u8; 32]>>, SyncError> {
@@ -199,11 +201,12 @@ fn validate_child_create_parent(
     assert_author_access_on_projection(
         input.parent_projection,
         &input.author.signer_user_id,
-        parent.organization_id,
+        &input.author.organization_id,
         min_access,
         &all_policies,
     )?;
     unwrap_container_kek_path_for_mutation(
+        crypto,
         input.parent_projection,
         input.caller_keys,
         input.known_keks,

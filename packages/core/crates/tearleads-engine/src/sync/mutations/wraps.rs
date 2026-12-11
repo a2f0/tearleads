@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::RngPort;
+use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::crypto_kek::{
-    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
+    ContainerKekKeyringWire, compute_container_kek_material_id,
+    derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
     unwrap_container_kek_parent_wrap,
 };
 use super::super::crypto_kek_wrap::{
@@ -211,16 +212,20 @@ pub fn assert_parent_public_key_matches_held_kek(
 }
 
 /// Walks `projection["containerKeks"]` root-to-leaf, unwrapping each level's
-/// KEK from `known_keks`, parent KEK wraps, or caller user/group secret keys,
-/// proving every recovered KEK matches `compute_container_kek_material_id` AND
-/// its derived ML-KEM-1024 public key matches `path[i].state.containerKeyPublicKey`.
+/// KEK from `known_keks`, parent KEK wraps (including historical parent epochs
+/// opened from ancestor `keyring`s so stale children and carried descendants
+/// unwrap with empty `known_keks`), or caller user/group secret keys, proving
+/// every recovered KEK matches `compute_container_kek_material_id` AND its
+/// derived ML-KEM-1024 public key matches `path[i].state.containerKeyPublicKey`.
 ///
 /// # Errors
 /// Returns [`SyncError::ContainerKekTargetUnreachable`] if the target container's
 /// KEK cannot be unwrapped, [`SyncError::Crypto`] if a held/unwrapped KEK disagrees
-/// with the served `containerKeyEpochId` or `containerKeyPublicKey`, or
-/// [`SyncError::Protocol`] if the projection is malformed.
-pub fn unwrap_container_kek_path_for_mutation(
+/// with the served `containerKeyEpochId` or `containerKeyPublicKey` or if a
+/// keyring fails AEAD/material-ID verification, or [`SyncError::Protocol`] if the
+/// projection is malformed.
+pub fn unwrap_container_kek_path_for_mutation<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
     projection: &Value,
     caller_keys: &CallerUnwrapKeys,
     known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
@@ -289,6 +294,17 @@ pub fn unwrap_container_kek_path_for_mutation(
         };
         if let Some(kek) = held_kek.as_ref() {
             verify_bundle_public_key_matches_kek(bundle, container_id, epoch_id, kek)?;
+            if key_epoch >= 2 {
+                collect_level_keyring_history(
+                    crypto,
+                    level,
+                    container_id,
+                    key_epoch,
+                    kek,
+                    &mut unwrapped,
+                    &mut by_epoch_container,
+                )?;
+            }
         }
     }
 
@@ -309,6 +325,51 @@ pub fn unwrap_container_kek_path_for_mutation(
         });
     }
     Ok(unwrapped)
+}
+
+fn collect_level_keyring_history<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    level: &Value,
+    container_id: &str,
+    key_epoch: u32,
+    current_kek: &[u8; 32],
+    unwrapped: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    by_epoch_container: &mut BTreeMap<String, String>,
+) -> Result<(), SyncError> {
+    let Some(kr) = level.get("keyring").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let wire = parse_kek_keyring_wire_value(kr).ok_or_else(|| {
+        SyncError::Protocol(format!("malformed container keyring for {container_id}"))
+    })?;
+    let hist = open_container_kek_keyring(crypto, &wire, key_epoch, current_kek)?;
+    for entry in hist {
+        if compute_container_kek_material_id(container_id, entry.key_epoch, &entry.key_material)?
+            != entry.container_key_epoch_id
+        {
+            return Err(SyncError::Crypto(format!(
+                "container {container_id} keyring entry {} failed material ID check",
+                entry.container_key_epoch_id
+            )));
+        }
+        let _ = by_epoch_container.insert(
+            entry.container_key_epoch_id.clone(),
+            container_id.to_owned(),
+        );
+        let _ = unwrapped.insert(entry.container_key_epoch_id, entry.key_material);
+    }
+    Ok(())
+}
+
+fn parse_kek_keyring_wire_value(val: &Value) -> Option<ContainerKekKeyringWire> {
+    Some(ContainerKekKeyringWire {
+        version: u32::try_from(val.get("version")?.as_u64()?).ok()?,
+        sealing_suite: val.get("sealingSuite")?.as_str()?.to_owned(),
+        container_id: val.get("containerId")?.as_str()?.to_owned(),
+        container_key_epoch_id: val.get("containerKeyEpochId")?.as_str()?.to_owned(),
+        iv: val.get("iv")?.as_str()?.to_owned(),
+        sealed: val.get("sealed")?.as_str()?.to_owned(),
+    })
 }
 
 fn verify_bundle_public_key_matches_kek(

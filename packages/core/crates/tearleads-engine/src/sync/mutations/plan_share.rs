@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::RngPort;
+use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
@@ -64,7 +64,8 @@ pub struct ContainerSharePlan {
 /// [`SyncError::ContainerKekTargetUnreachable`] if target KEK cannot be unwrapped,
 /// or [`SyncError`] on signing/wrapping failure.
 #[allow(clippy::too_many_arguments)]
-pub fn build_container_share_plan<R: RngPort + ?Sized>(
+pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+    crypto: &C,
     rng: &mut R,
     projection: &Value,
     recipient: &ContainerShareRecipient<'_>,
@@ -79,11 +80,12 @@ pub fn build_container_share_plan<R: RngPort + ?Sized>(
     assert_author_access_on_projection(
         projection,
         &author.signer_user_id,
-        leaf.organization_id,
+        &author.organization_id,
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
-    let unwrapped = unwrap_container_kek_path_for_mutation(projection, caller_keys, known_keks)?;
+    let unwrapped =
+        unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, known_keks)?;
     let target_kek = unwrapped.get(leaf.key_epoch_id).ok_or_else(|| {
         SyncError::ContainerKekTargetUnreachable {
             container_id: leaf.container_id.to_owned(),

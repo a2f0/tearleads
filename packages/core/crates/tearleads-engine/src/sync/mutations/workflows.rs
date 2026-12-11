@@ -167,6 +167,7 @@ where
         known_keks,
     )?;
     let ctr_plan = build_child_container_create_plan(
+        crypto,
         rng,
         &ChildContainerCreateInput {
             container_id,
@@ -267,6 +268,7 @@ where
         known_keks,
     )?;
     let plan = build_container_share_plan(
+        crypto,
         rng,
         &projection,
         recipient,
@@ -322,7 +324,12 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_container_writer_projection(projection, &[], ctx.signer_public_keys)?;
+    verify_container_writer_projection(
+        projection,
+        &[],
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )?;
     let plan = build_container_rekey_plan(
         crypto,
         rng,
@@ -371,7 +378,12 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_container_writer_projection(projection, &[], ctx.signer_public_keys)?;
+    verify_container_writer_projection(
+        projection,
+        &[],
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )?;
     let plan = build_container_revoke_plan(
         crypto,
         rng,

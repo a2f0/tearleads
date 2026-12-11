@@ -284,6 +284,9 @@ fn build_verified_kek_level_row(
     let targets = expected_targets_json(&plan.wraps)?;
     let mut sorted_wraps = plan.wraps.clone();
     sort_container_wraps_canonically(&mut sorted_wraps);
+    // Digest-only KEK-level citation cache row (matches `persistVerifiedContainerMutation`
+    // in TS): full container manifest history lives in the `"container"` verified-manifest
+    // rows persisted alongside this row, so `containerManifestHistory` is intentionally empty.
     let level = json!({
         "containerId": plan.container_id,
         "accessManifestHash": plan.manifest_hash,

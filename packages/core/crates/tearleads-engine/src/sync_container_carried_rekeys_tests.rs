@@ -44,14 +44,11 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
         &signer_keys,
     );
     let mut known_keks = BTreeMap::new();
-    known_keks.insert(
-        root.container_key_epoch_id.clone(),
-        root.container_kek.clone(),
-    );
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(5_000);
 
-    let (mid, leaf) = build_three_level_children(&mut rng, &alice, &root, &ctx, &mut known_keks);
+    let (mid, leaf) = build_three_level_children(&mut rng, &alice, &root, &ctx);
+    assert!(known_keks.is_empty());
 
     let (root_s, mid_s, leaf_s) = (
         root.head.state.clone(),
@@ -136,12 +133,14 @@ fn build_three_level_children(
     alice: &UserActor,
     root: &crate::sync::mutations::ContainerCreatePlan,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, zeroize::Zeroizing<[u8; 32]>>,
 ) -> (
     crate::sync::mutations::ContainerCreatePlan,
     crate::sync::mutations::ContainerCreatePlan,
 ) {
+    let crypto = &PureRustBulkCrypto;
+    let empty_keks = BTreeMap::new();
     let mid = build_child_container_create_plan(
+        crypto,
         rng,
         &ChildContainerCreateInput {
             container_id: Some("ctr-mid"),
@@ -152,16 +151,13 @@ fn build_three_level_children(
             author: &alice.author,
             caller_keys: ctx.caller_keys,
             group_policies: ctx.group_policies,
-            known_keks,
+            known_keks: &empty_keks,
             signed_at: ctx.now_iso,
         },
     )
     .unwrap();
-    known_keks.insert(
-        mid.container_key_epoch_id.clone(),
-        mid.container_kek.clone(),
-    );
     let leaf = build_child_container_create_plan(
+        crypto,
         rng,
         &ChildContainerCreateInput {
             container_id: Some("ctr-leaf"),
@@ -172,15 +168,11 @@ fn build_three_level_children(
             author: &alice.author,
             caller_keys: ctx.caller_keys,
             group_policies: ctx.group_policies,
-            known_keks,
+            known_keks: &empty_keks,
             signed_at: ctx.now_iso,
         },
     )
     .unwrap();
-    known_keks.insert(
-        leaf.container_key_epoch_id.clone(),
-        leaf.container_kek.clone(),
-    );
     (mid, leaf)
 }
 

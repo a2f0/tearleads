@@ -23,7 +23,7 @@ use super::document_stale_heal::ResolvedStaleHealMaterial;
 use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use super::document_sync_types::WriterKeyIdentity;
 use super::http::SyncHttpClient;
-use super::mutations::author::ContainerMutationAuthor;
+use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::mutations::projection_verify::verify_document_writer_projection;
 use super::projections::{
     query_document_writer_projections, verify_signed_document_content_key_bundle,
@@ -193,6 +193,7 @@ pub(super) fn fetch_single_document_projection<H: HttpPort + ?Sized, K: ClockPor
     held: &mut HeldProjectionCitations,
     document_id: &str,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
 ) -> Result<Value, SyncError> {
     let ids = vec![document_id.to_owned()];
     let batch = query_document_writer_projections(client, &ids, held)?;
@@ -202,7 +203,7 @@ pub(super) fn fetch_single_document_projection<H: HttpPort + ?Sized, K: ClockPor
                 document_id: did,
                 projection,
             } if did == document_id => {
-                verify_document_writer_projection(&projection, signer_public_keys)?;
+                verify_document_writer_projection(&projection, signer_public_keys, group_policies)?;
                 return Ok(projection);
             }
             DecodedDocumentProjectionItem::Failure {

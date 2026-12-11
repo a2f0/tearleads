@@ -28,7 +28,7 @@ use super::http::SyncHttpClient;
 use super::mutations::ancestor_repair::{
     first_stale_document_container, repair_document_ancestors_standalone,
 };
-use super::mutations::author::ContainerMutationAuthor;
+use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::mutations::projection_verify::verify_document_writer_projection;
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
@@ -99,6 +99,7 @@ pub fn plan_stale_document_content_key_heal<H, K, C, R>(
     caller_keys: &CallerUnwrapKeys,
     known_container_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
     signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError>
 where
@@ -107,7 +108,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_document_writer_projection(doc_projection, signer_public_keys)?;
+    verify_document_writer_projection(doc_projection, signer_public_keys, group_policies)?;
     if let Some(stale) = first_stale_document_container(doc_projection) {
         return Err(SyncError::Protocol(format!(
             "cannot heal document content-key bundle while container {} has a stale KEK path",
@@ -213,6 +214,12 @@ pub struct DocumentHealedPushResult {
     pub healed_material: Option<ResolvedStaleHealMaterial>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PushHealPass {
+    Initial,
+    After409Repair,
+}
+
 /// Coordinates automatic standalone parent-first ancestor KEK repair, stale
 /// document content-key bundle heal, and `POST /documents/{id}/sync` push,
 /// including automatic recovery from `409 document_sync_descendant_rekeys_required`.
@@ -243,30 +250,28 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_document_writer_projection(&initial_doc_projection, ctx.signer_public_keys)?;
+    verify_document_writer_projection(
+        &initial_doc_projection,
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )?;
     let mut doc_projection = initial_doc_projection;
     let mut repaired_containers = Vec::new();
-    let mut did_409_repair = false;
+    let mut pass = PushHealPass::Initial;
 
     loop {
         if first_stale_document_container(&doc_projection).is_some() {
-            let newly = repair_document_ancestors_standalone(
+            doc_projection = repair_and_refresh_document_projection(
                 storage,
                 client,
                 crypto,
                 rng,
                 held,
-                &doc_projection,
-                None,
+                document_id,
+                doc_projection,
                 ctx,
                 known_keks,
-            )?;
-            repaired_containers.extend(newly);
-            doc_projection = fetch_single_document_projection(
-                client,
-                held,
-                document_id,
-                ctx.signer_public_keys,
+                &mut repaired_containers,
             )?;
         }
 
@@ -310,29 +315,28 @@ where
         if matches!(
             outcome,
             DocumentPushOutcome::Conflict(DocumentSyncConflictKind::DescendantRekeysRequired)
-        ) && !did_409_repair
+        ) && pass == PushHealPass::Initial
         {
-            did_409_repair = true;
+            pass = PushHealPass::After409Repair;
             let refreshed = fetch_single_document_projection(
                 client,
                 held,
                 document_id,
                 ctx.signer_public_keys,
+                ctx.group_policies,
             )?;
-            let newly = repair_document_ancestors_standalone(
-                storage, client, crypto, rng, held, &refreshed, None, ctx, known_keks,
+            doc_projection = repair_and_refresh_document_projection(
+                storage,
+                client,
+                crypto,
+                rng,
+                held,
+                document_id,
+                refreshed,
+                ctx,
+                known_keks,
+                &mut repaired_containers,
             )?;
-            if newly.is_empty() {
-                doc_projection = refreshed;
-            } else {
-                repaired_containers.extend(newly);
-                doc_projection = fetch_single_document_projection(
-                    client,
-                    held,
-                    document_id,
-                    ctx.signer_public_keys,
-                )?;
-            }
             continue;
         }
 
@@ -342,6 +346,50 @@ where
             healed_material: active.healed,
         });
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn repair_and_refresh_document_projection<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    document_id: &str,
+    current_projection: Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    repaired_containers: &mut Vec<String>,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let newly = repair_document_ancestors_standalone(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        &current_projection,
+        None,
+        ctx,
+        known_keks,
+    )?;
+    if newly.is_empty() {
+        return Ok(current_projection);
+    }
+    repaired_containers.extend(newly);
+    fetch_single_document_projection(
+        client,
+        held,
+        document_id,
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )
 }
 
 fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
@@ -402,6 +450,7 @@ where
             ctx.caller_keys,
             known_keks,
             ctx.signer_public_keys,
+            ctx.group_policies,
             ctx.now_iso,
         )?;
         let dek = healed.new_dek.clone();

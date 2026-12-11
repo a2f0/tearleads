@@ -408,6 +408,7 @@ fn verify_group_share_and_bob_revoke(
 ) {
     let crypto = &PureRustBulkCrypto;
     let grp_plan = build_container_share_plan(
+        crypto,
         rng,
         &root.writer_projection,
         &ContainerShareRecipient::Group {

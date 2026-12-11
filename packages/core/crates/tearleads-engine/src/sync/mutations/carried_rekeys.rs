@@ -169,7 +169,12 @@ where
                 "missing served writer projection for required descendant {container_id}"
             ))
         })?;
-        verify_container_writer_projection(served, &[], ctx.signer_public_keys)?;
+        verify_container_writer_projection(
+            served,
+            &[],
+            ctx.signer_public_keys,
+            ctx.group_policies,
+        )?;
         let served_leaf = read_projection_leaf(served)?;
         if served_leaf.container_id != container_id {
             return Err(SyncError::Protocol(format!(

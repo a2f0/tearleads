@@ -63,8 +63,18 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_container_writer_projection(source_projection, &[], ctx.signer_public_keys)?;
-    verify_container_writer_projection(dest_projection, &[], ctx.signer_public_keys)?;
+    verify_container_writer_projection(
+        source_projection,
+        &[],
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )?;
+    verify_container_writer_projection(
+        dest_projection,
+        &[],
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )?;
     let outcome = build_container_move_plan(
         crypto,
         rng,
@@ -121,13 +131,19 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let source =
-        fetch_single_container_projection(client, held, container_id, ctx.signer_public_keys)?;
+    let source = fetch_single_container_projection(
+        client,
+        held,
+        container_id,
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )?;
     let dest = fetch_single_container_projection(
         client,
         held,
         destination_parent_id,
         ctx.signer_public_keys,
+        ctx.group_policies,
     )?;
     move_container(
         storage, client, crypto, rng, held, &source, &dest, true, ctx, known_keks,
@@ -154,7 +170,12 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_container_writer_projection(projection, &[], ctx.signer_public_keys)?;
+    verify_container_writer_projection(
+        projection,
+        &[],
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )?;
     let plan =
         build_container_recite_plan(rng, projection, ctx.author, ctx.group_policies, ctx.now_iso)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
@@ -181,13 +202,13 @@ where
 /// Best-effort descendant re-citation (`reciteHeldDescendants` in `recite.ts`):
 /// sorts candidate descendant projections shallowest-first (ties broken
 /// canonically by `containerId`), caps work at `MAX_RECITES_PER_PASS` (`8`),
-/// and isolates non-security per-descendant failures (access, stale/budget,
-/// HTTP) while propagating cryptographic/keying forgery errors so tampered
-/// projections never fail silently.
+/// and isolates non-forgery per-descendant refusals (non-admin access,
+/// exhausted recitation budget, cross-org scope, or HTTP errors) while
+/// propagating projection verification and ack-correlation forgery errors.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] or [`SyncError::Keying`] if any candidate
-/// descendant projection fails cryptographic verification or ack correlation.
+/// Returns [`SyncError`] if any candidate descendant projection fails
+/// cryptographic verification or if the server returns a tampered recite ack.
 pub fn recite_held_descendants<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -216,11 +237,37 @@ where
 
     let mut recited = Vec::new();
     for (_, cid, proj) in ranked.into_iter().take(MAX_RECITES_PER_PASS) {
-        match recite_container(storage, client, rng, proj, ctx) {
-            Ok(_) => recited.push(cid.to_owned()),
-            Err(err @ (SyncError::Crypto(_) | SyncError::Keying(_))) => return Err(err),
-            Err(_) => {}
+        // Forged/tampered projections ALWAYS fail hard before best-effort planning.
+        verify_container_writer_projection(proj, &[], ctx.signer_public_keys, ctx.group_policies)?;
+        let Ok(plan) =
+            build_container_recite_plan(rng, proj, ctx.author, ctx.group_policies, ctx.now_iso)
+        else {
+            continue;
+        };
+        if validate_path_segment(&plan.head.container_id, "containerId").is_err() {
+            continue;
         }
+        let endpoint = format!("/containers/{}/recite", plan.head.container_id);
+        let Ok(resp) = client
+            .post_json(&endpoint, Some(&plan.request), true)
+            .map_err(classify_container_mutation_http_error)
+        else {
+            continue;
+        };
+        let ack = parse_and_verify_container_recite_ack(&plan.head, &resp)?;
+        let pin_refs: Vec<(&str, &str, u64, &str)> = plan
+            .expected_path_pins
+            .iter()
+            .map(|(oid, c, ep, mh)| (oid.as_str(), c.as_str(), *ep, mh.as_str()))
+            .collect();
+        let _ = persist_acknowledged_container_recite_atomically(
+            storage,
+            &plan.head,
+            &ack,
+            &pin_refs,
+            ctx.now_iso,
+        )?;
+        recited.push(cid.to_owned());
     }
     Ok(recited)
 }

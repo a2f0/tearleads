@@ -1,6 +1,7 @@
 //! Cryptographic verification of container writer projections (`path` and
-//! `containerKeks`) via full genesis-to-leaf signed state replay against
-//! trusted `WriterKeyIdentity` ML-DSA-87 keys.
+//! `containerKeks`) delegating full transition and authorization checks to
+//! `tearleads-core`'s [`verify_container_access_manifest`] with iterative
+//! memoization by `manifestHash`.
 
 use std::collections::BTreeMap;
 
@@ -13,8 +14,9 @@ use super::super::crypto_kek_wrap::compute_container_key_epoch_hash;
 use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 use super::ack_verify::req_str;
+use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{
-    ReplayedContainerFacts, replay_container_create, replay_container_transition,
+    VerificationMemo, VerifiedContainerNode, verify_container_bundle_memoized,
 };
 pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
@@ -22,16 +24,35 @@ use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 pub(super) const MAX_HISTORY_CHAIN_STEPS: usize = 512;
 
 /// Cryptographically verifies every manifest bundle and KEK-epoch binding in a
-/// `ContainerWriterProjection` against `signer_public_keys`, replaying the full
-/// signed event chain from `container.create` to leaf for every level.
+/// `ContainerWriterProjection` against `signer_public_keys` and `group_policies`
+/// via `tearleads-core`, enforcing signer `admin`/`write` access, full state
+/// derivation, and `containerKeks` identity + `parentContainerKeyEpochId` parity.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`], [`SyncError::Keying`], or [`SyncError::Protocol`]
-/// if any signature, signer identity, replayed state field, or KEK level binding fails.
+/// if any signature, signer access, transition, or KEK level binding fails.
 pub fn verify_container_writer_projection(
     projection: &Value,
     extra_history: &[Value],
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> Result<(), SyncError> {
+    let mut memo = VerificationMemo::new();
+    verify_container_writer_projection_with_memo(
+        projection,
+        extra_history,
+        signer_public_keys,
+        group_policies,
+        &mut memo,
+    )
+}
+
+pub(super) fn verify_container_writer_projection_with_memo(
+    projection: &Value,
+    extra_history: &[Value],
+    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     let path = projection
         .get("path")
@@ -45,7 +66,12 @@ pub fn verify_container_writer_projection(
         .ok_or_else(|| {
             SyncError::Protocol("projection containerKeks length must match path".to_owned())
         })?;
-    let mut history_by_hash = collect_history_by_hash(extra_history);
+    let mut bundles_by_hash = collect_history_by_hash(extra_history);
+    for b in path {
+        if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
+            let _ = bundles_by_hash.insert(mh.to_owned(), b);
+        }
+    }
     for level in keks {
         if let Some(hist) = level
             .get("containerManifestHistory")
@@ -53,12 +79,18 @@ pub fn verify_container_writer_projection(
         {
             for b in hist {
                 if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
-                    let _ = history_by_hash.insert(mh.to_owned(), b);
+                    let _ = bundles_by_hash.insert(mh.to_owned(), b);
                 }
             }
         }
     }
-    let verified_path = verify_container_manifest_path(path, &history_by_hash, signer_public_keys)?;
+    let verified_path = verify_container_manifest_path(
+        path,
+        &bundles_by_hash,
+        signer_public_keys,
+        group_policies,
+        memo,
+    )?;
     for (verified, level) in verified_path.iter().zip(keks.iter()) {
         verify_kek_level_against_bundle(verified, level)?;
     }
@@ -84,15 +116,23 @@ pub fn verify_container_writer_projection(
 
 pub(super) fn verify_container_manifest_path(
     path: &[Value],
-    history_by_hash: &BTreeMap<String, &Value>,
+    bundles_by_hash: &BTreeMap<String, &Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-) -> Result<Vec<ReplayedContainerFacts>, SyncError> {
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    memo: &mut VerificationMemo,
+) -> Result<Vec<VerifiedContainerNode>, SyncError> {
     let mut verified_nodes = Vec::with_capacity(path.len());
     let mut org_id: Option<String> = None;
     let mut prev_cid: Option<String> = None;
     for (idx, bundle) in path.iter().enumerate() {
-        let verified =
-            verify_container_bundle_chain(bundle, history_by_hash, signer_public_keys, 0)?;
+        let mh = req_str(bundle, "manifestHash", "path bundle")?;
+        let verified = verify_container_bundle_memoized(
+            mh,
+            bundles_by_hash,
+            signer_public_keys,
+            group_policies,
+            memo,
+        )?;
         if let Some(expected_org) = org_id.as_deref() {
             if verified.organization_id != expected_org {
                 return Err(SyncError::Crypto(
@@ -119,56 +159,8 @@ pub(super) fn verify_container_manifest_path(
     Ok(verified_nodes)
 }
 
-fn verify_container_bundle_chain(
-    bundle: &Value,
-    history_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    depth: usize,
-) -> Result<ReplayedContainerFacts, SyncError> {
-    if depth > MAX_HISTORY_CHAIN_STEPS {
-        return Err(SyncError::Crypto(
-            "container manifest history chain exceeded maximum depth".to_owned(),
-        ));
-    }
-    let (raw_event, raw_body, raw_manifest, claimed_hash, state, event_hash) =
-        verify_signed_access_bundle_event(bundle, "container", signer_public_keys)?;
-    if req_str(raw_event, "objectKind", "container event")? != "container" {
-        return Err(SyncError::Crypto(
-            "container bundle event objectKind mismatch".to_owned(),
-        ));
-    }
-    let event_type = req_str(raw_body, "eventType", "container event body")?;
-    if event_type == "container.create" {
-        return replay_container_create(
-            raw_event,
-            raw_body,
-            raw_manifest,
-            claimed_hash,
-            state,
-            &event_hash,
-        );
-    }
-    let prev_hash = req_str(raw_event, "previousManifestHash", "container event")?;
-    let prev_bundle = history_by_hash.get(prev_hash).copied().ok_or_else(|| {
-        SyncError::Crypto(format!(
-            "{event_type} missing verified predecessor manifest {prev_hash}"
-        ))
-    })?;
-    let prev =
-        verify_container_bundle_chain(prev_bundle, history_by_hash, signer_public_keys, depth + 1)?;
-    replay_container_transition(
-        &prev,
-        raw_event,
-        raw_body,
-        raw_manifest,
-        claimed_hash,
-        state,
-        &event_hash,
-    )
-}
-
 fn verify_kek_level_against_bundle(
-    verified: &ReplayedContainerFacts,
+    verified: &VerifiedContainerNode,
     level: &Value,
 ) -> Result<(), SyncError> {
     let cid = verified.container_id.as_str();

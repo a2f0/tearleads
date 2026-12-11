@@ -149,6 +149,7 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
         &caller_keys,
         &known_keks,
         &signer_keys,
+        &BTreeMap::new(),
         now,
     )
     .unwrap();
@@ -191,6 +192,7 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
     let crypto = PureRustBulkCrypto;
     let caller_keys = alice.caller_keys();
     let empty_keks = BTreeMap::new();
+    let no_groups = BTreeMap::new();
 
     // 1. Server swaps linkedContainerPublicPaths containerKeyPublicKey (even recomputing manifestHash!).
     let mut forged = honest_proj.clone();
@@ -219,9 +221,10 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
             &caller_keys,
             &empty_keks,
             signer_keys,
+            &no_groups,
             now,
         ),
-        Err(SyncError::Crypto(_))
+        Err(SyncError::Keying(_) | SyncError::Crypto(_))
     ));
 
     // 2. Untrusted signer on linkedContainerPublicPaths is refused.
@@ -236,6 +239,7 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
             &caller_keys,
             &empty_keks,
             &alice_only_keys,
+            &no_groups,
             now,
         ),
         Err(SyncError::Crypto(_))
@@ -261,6 +265,7 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
             &caller_keys,
             &empty_keks,
             signer_keys,
+            &no_groups,
             now,
         ),
         Err(SyncError::Crypto(_))
@@ -282,6 +287,7 @@ fn assert_forged_public_path_variants_refused<H: tearleads_client::ports::HttpPo
             &caller_keys,
             &bad_keks,
             signer_keys,
+            &no_groups,
             now,
         ),
         Err(SyncError::Crypto(_))
@@ -327,11 +333,12 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     let forged_root = forge_container_public_key(&root.writer_projection);
 
     assert!(matches!(
-        unwrap_container_kek_path_for_mutation(&forged_root, &caller_keys, &known_keks),
+        unwrap_container_kek_path_for_mutation(&crypto, &forged_root, &caller_keys, &known_keks),
         Err(SyncError::Crypto(_))
     ));
     assert!(matches!(
         build_child_container_create_plan(
+            &crypto,
             &mut rng,
             &ChildContainerCreateInput {
                 container_id: Some("ctr-c"),
@@ -364,7 +371,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
                 &ctx,
                 &mut known_keks,
             ),
-            Err(SyncError::Crypto(_))
+            Err(SyncError::Keying(_) | SyncError::Crypto(_))
         ));
     }
     let fr_replay = forged_root.clone();
@@ -384,7 +391,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
                 &ctx,
                 &mut known_keks,
             ),
-            Err(SyncError::Crypto(_))
+            Err(SyncError::Keying(_) | SyncError::Crypto(_))
         ));
     }
 
@@ -443,10 +450,11 @@ fn assert_forged_carried_and_grant_history_refused(
             ctx,
             known_keks,
         ),
-        Err(SyncError::Crypto(_))
+        Err(SyncError::Keying(_) | SyncError::Crypto(_))
     ));
 
     let share_plan = build_container_share_plan(
+        &crypto,
         rng,
         &root.writer_projection,
         &ContainerShareRecipient::User {
@@ -472,7 +480,12 @@ fn assert_forged_carried_and_grant_history_refused(
         "state": share_plan.head.state,
     });
     assert!(matches!(
-        verify_container_writer_projection(&grant_proj, &[], ctx.signer_public_keys),
+        verify_container_writer_projection(
+            &grant_proj,
+            &[],
+            ctx.signer_public_keys,
+            ctx.group_policies
+        ),
         Err(SyncError::Crypto(_))
     ));
 }

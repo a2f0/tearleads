@@ -12,6 +12,7 @@ use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use super::author::GroupPrincipalPolicyRef;
 use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use super::workflows::{ContainerMutationContext, rekey_container};
@@ -86,15 +87,54 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    verify_container_writer_projection(&initial_projection, &[], ctx.signer_public_keys)?;
+    let (projection, _repaired) = repair_projection_ancestors(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        container_id,
+        initial_projection,
+        ctx,
+        known_keks,
+    )?;
+    Ok(projection)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn repair_projection_ancestors<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+    initial_projection: Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<(Value, Vec<String>), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    verify_container_writer_projection(
+        &initial_projection,
+        &[],
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )?;
     let mut projection = initial_projection;
-    let mut repaired = BTreeSet::new();
+    let mut repaired_set = BTreeSet::new();
+    let mut repaired_order = Vec::new();
 
     for _ in 0..MAX_CONTAINER_PATH_LENGTH {
         let Some(stale_level_id) = first_stale_kek_level_id(&projection) else {
-            return Ok(projection);
+            return Ok((projection, repaired_order));
         };
-        if !repaired.insert(stale_level_id.clone()) {
+        if !repaired_set.insert(stale_level_id.clone()) {
             return Err(SyncError::Protocol(format!(
                 "ancestor KEK repair failed to advance stale container {stale_level_id}"
             )));
@@ -108,11 +148,12 @@ where
                 held,
                 &stale_level_id,
                 ctx.signer_public_keys,
+                ctx.group_policies,
             ) {
                 Ok(p) => p,
                 Err(err) if is_repair_inaccessible_error(&err) => {
                     if server_decides {
-                        return Ok(projection);
+                        return Ok((projection, repaired_order));
                     }
                     return Err(SyncError::ContainerKekRepairInaccessible {
                         container_id: stale_level_id,
@@ -135,16 +176,18 @@ where
         );
         match rekey_res {
             Ok(_) => {
+                repaired_order.push(stale_level_id);
                 projection = fetch_single_container_projection(
                     client,
                     held,
                     container_id,
                     ctx.signer_public_keys,
+                    ctx.group_policies,
                 )?;
             }
             Err(err) if is_repair_inaccessible_error(&err) => {
                 if server_decides {
-                    return Ok(projection);
+                    return Ok((projection, repaired_order));
                 }
                 return Err(SyncError::ContainerKekRepairInaccessible {
                     container_id: stale_level_id,
@@ -241,6 +284,7 @@ where
             held,
             &container_id,
             ctx.signer_public_keys,
+            ctx.group_policies,
         ) {
             Ok(p) => p,
             Err(err) if is_repair_inaccessible_error(&err) => {
@@ -248,10 +292,10 @@ where
             }
             Err(err) => return Err(err),
         };
-        if first_stale_kek_level_id(&proj).is_none() && explicit_container_ids.is_none() {
+        if first_stale_kek_level_id(&proj).is_none() {
             continue;
         }
-        let _ = projection_with_current_ancestors(
+        let (_, newly_repaired) = repair_projection_ancestors(
             storage,
             client,
             crypto,
@@ -262,7 +306,11 @@ where
             ctx,
             known_keks,
         )?;
-        repaired.push(container_id);
+        for cid in newly_repaired {
+            if !repaired.contains(&cid) {
+                repaired.push(cid);
+            }
+        }
     }
     Ok(repaired)
 }
@@ -313,6 +361,7 @@ pub(super) fn fetch_single_container_projection<H: HttpPort + ?Sized, K: ClockPo
     held: &mut HeldProjectionCitations,
     container_id: &str,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
 ) -> Result<Value, SyncError> {
     let ids = vec![container_id.to_owned()];
     let batch = query_container_writer_projections(client, &ids, false, held)?;
@@ -323,7 +372,12 @@ pub(super) fn fetch_single_container_projection<H: HttpPort + ?Sized, K: ClockPo
                 projection,
                 ..
             } if cid == container_id => {
-                verify_container_writer_projection(&projection, &[], signer_public_keys)?;
+                verify_container_writer_projection(
+                    &projection,
+                    &[],
+                    signer_public_keys,
+                    group_policies,
+                )?;
                 return Ok(projection);
             }
             DecodedContainerProjectionItem::Failure {

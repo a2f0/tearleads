@@ -10,10 +10,11 @@ use super::super::SyncError;
 use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::projections_verify::verify_signed_document_content_key_bundle;
 use super::ack_verify::req_str;
-use super::author::derive_document_link_set_manifest_from_state;
+use super::author::{GroupPrincipalPolicyRef, derive_document_link_set_manifest_from_state};
+use super::projection_replay::VerificationMemo;
 use super::projection_verify::{
     MAX_HISTORY_CHAIN_STEPS, collect_history_by_hash, resolve_signer_pk,
-    verify_container_manifest_path, verify_container_writer_projection,
+    verify_container_manifest_path, verify_container_writer_projection_with_memo,
     verify_signed_access_bundle_event,
 };
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
@@ -29,6 +30,7 @@ use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 pub fn verify_document_writer_projection(
     doc_projection: &Value,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
     let document_id = req_str(doc_projection, "documentId", "document projection")?;
     let doc_manifest = doc_projection.get("documentManifest").ok_or_else(|| {
@@ -45,8 +47,14 @@ pub fn verify_document_writer_projection(
         signer_public_keys,
     )?;
 
-    let (seen_containers, cited_hashes, history_by_hash) =
-        verify_authorizing_paths(doc_projection, &doc_org_id, signer_public_keys)?;
+    let mut memo = VerificationMemo::new();
+    let (seen_containers, cited_hashes, history_by_hash) = verify_authorizing_paths(
+        doc_projection,
+        &doc_org_id,
+        signer_public_keys,
+        group_policies,
+        &mut memo,
+    )?;
     verify_public_paths(
         doc_projection,
         &doc_org_id,
@@ -54,6 +62,8 @@ pub fn verify_document_writer_projection(
         cited_hashes,
         &history_by_hash,
         signer_public_keys,
+        group_policies,
+        &mut memo,
     )?;
     verify_document_content_key_bundle_in_projection(
         doc_projection,
@@ -68,6 +78,8 @@ fn verify_authorizing_paths<'a>(
     doc_projection: &'a Value,
     doc_org_id: &str,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    memo: &mut VerificationMemo,
 ) -> Result<
     (
         BTreeSet<String>,
@@ -91,12 +103,21 @@ fn verify_authorizing_paths<'a>(
     let mut seen_containers = BTreeSet::new();
     let mut cited_hashes: BTreeMap<String, String> = BTreeMap::new();
     for auth in auth_paths {
-        verify_container_writer_projection(auth, extra_ctr_history, signer_public_keys)?;
+        verify_container_writer_projection_with_memo(
+            auth,
+            extra_ctr_history,
+            signer_public_keys,
+            group_policies,
+            memo,
+        )?;
         let path_arr = auth
             .get("path")
             .and_then(Value::as_array)
             .ok_or_else(|| SyncError::Protocol("authorizing path missing path".to_owned()))?;
         for node in path_arr {
+            if let Some(mh) = node.get("manifestHash").and_then(Value::as_str) {
+                let _ = history_by_hash.insert(mh.to_owned(), node);
+            }
             if let (Some(cid), Some(mh)) = (
                 node.get("state")
                     .and_then(|s| s.get("containerId"))
@@ -147,13 +168,16 @@ fn verify_authorizing_paths<'a>(
     Ok((seen_containers, cited_hashes, history_by_hash))
 }
 
-fn verify_public_paths(
-    doc_projection: &Value,
+#[allow(clippy::too_many_arguments)]
+fn verify_public_paths<'a>(
+    doc_projection: &'a Value,
     doc_org_id: &str,
     mut seen_containers: BTreeSet<String>,
     mut cited_hashes: BTreeMap<String, String>,
-    history_by_hash: &BTreeMap<String, &Value>,
+    history_by_hash: &BTreeMap<String, &'a Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     let Some(public_paths) = doc_projection
         .get("linkedContainerPublicPaths")
@@ -161,6 +185,16 @@ fn verify_public_paths(
     else {
         return Ok(());
     };
+    let mut bundles_by_hash = history_by_hash.clone();
+    for entry in public_paths {
+        if let Some(path) = entry.get("path").and_then(Value::as_array) {
+            for b in path {
+                if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
+                    let _ = bundles_by_hash.insert(mh.to_owned(), b);
+                }
+            }
+        }
+    }
     for entry in public_paths {
         let cid = req_str(entry, "containerId", "linkedContainerPublicPaths entry")?;
         if !seen_containers.insert(cid.to_owned()) {
@@ -172,8 +206,10 @@ fn verify_public_paths(
             entry,
             doc_org_id,
             &mut cited_hashes,
-            history_by_hash,
+            &bundles_by_hash,
             signer_public_keys,
+            group_policies,
+            memo,
         )?;
     }
     Ok(())
@@ -201,12 +237,15 @@ fn verify_document_content_key_bundle_in_projection(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_linked_container_public_path(
     entry: &Value,
     expected_org_id: &str,
     cited_hashes: &mut BTreeMap<String, String>,
-    history_by_hash: &BTreeMap<String, &Value>,
+    bundles_by_hash: &BTreeMap<String, &Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     let cid = req_str(entry, "containerId", "linkedContainerPublicPaths entry")?;
     let claimed_key_epoch = entry
@@ -225,7 +264,13 @@ fn verify_linked_container_public_path(
         .ok_or_else(|| {
             SyncError::Protocol("linkedContainerPublicPaths entry missing valid path".to_owned())
         })?;
-    let verified_path = verify_container_manifest_path(path, history_by_hash, signer_public_keys)?;
+    let verified_path = verify_container_manifest_path(
+        path,
+        bundles_by_hash,
+        signer_public_keys,
+        group_policies,
+        memo,
+    )?;
     for node in &verified_path {
         if node.organization_id != expected_org_id {
             return Err(SyncError::Crypto(format!(

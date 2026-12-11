@@ -33,7 +33,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
     assert_author_access_on_projection(
         input.projection,
         &input.author.signer_user_id,
-        leaf.organization_id,
+        &input.author.organization_id,
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
@@ -54,6 +54,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
         )));
     }
     let unwrapped = unwrap_container_kek_path_for_mutation(
+        crypto,
         input.projection,
         input.caller_keys,
         input.known_keks,

@@ -16,9 +16,6 @@ use super::crypto_dek::{
     unwrap_document_dek_from_targets,
 };
 use super::crypto_dek_seal::DocumentDekKeyringEntryInput;
-use super::crypto_kek::{
-    ContainerKekKeyringWire, compute_container_kek_material_id, open_container_kek_keyring,
-};
 use super::http::SyncHttpClient;
 use super::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
 use super::projections::{fetch_document_dek_log, recover_document_dek_epochs};
@@ -188,7 +185,7 @@ pub(super) fn collect_document_container_keks<C: BulkCryptoPort + ?Sized>(
             SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
         })?;
     for auth_path in paths {
-        match unwrap_container_kek_path_for_mutation(auth_path, caller_keys, &collected) {
+        match unwrap_container_kek_path_for_mutation(crypto, auth_path, caller_keys, &collected) {
             Ok(unwrapped) => {
                 for (k, v) in unwrapped {
                     let _ = collected.insert(k, v);
@@ -196,38 +193,6 @@ pub(super) fn collect_document_container_keks<C: BulkCryptoPort + ?Sized>(
             }
             Err(SyncError::ContainerKekTargetUnreachable { .. }) => {}
             Err(err) => return Err(err),
-        }
-        if let Some(keks) = auth_path.get("containerKeks").and_then(Value::as_array) {
-            for level in keks {
-                if let (Some(cid), Some(ep_id), Some(ep_u64), Some(kr)) = (
-                    level.get("containerId").and_then(Value::as_str),
-                    level.get("containerKeyEpochId").and_then(Value::as_str),
-                    level.get("containerKeyEpoch").and_then(Value::as_u64),
-                    level.get("keyring").filter(|v| !v.is_null()),
-                ) && let Ok(ep) = u32::try_from(ep_u64)
-                    && ep >= 2
-                    && let Some(cur_kek) = collected.get(ep_id).cloned()
-                {
-                    let wire = parse_kek_keyring_wire_opt(kr).ok_or_else(|| {
-                        SyncError::Protocol(format!("malformed container keyring for {cid}"))
-                    })?;
-                    let hist = open_container_kek_keyring(crypto, &wire, ep, &cur_kek)?;
-                    for entry in hist {
-                        if compute_container_kek_material_id(
-                            cid,
-                            entry.key_epoch,
-                            &entry.key_material,
-                        )? != entry.container_key_epoch_id
-                        {
-                            return Err(SyncError::Crypto(format!(
-                                "container {cid} keyring entry {} failed material ID check",
-                                entry.container_key_epoch_id
-                            )));
-                        }
-                        let _ = collected.insert(entry.container_key_epoch_id, entry.key_material);
-                    }
-                }
-            }
         }
     }
     Ok(collected)
@@ -333,13 +298,21 @@ fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
     let Some(kr) = stale_bundle.get("sealedKeyring").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
-    let (Some(iv), Some(sealed)) = (
-        kr.get("iv").and_then(Value::as_str),
-        kr.get("sealed").and_then(Value::as_str),
-    ) else {
-        return Ok(None);
-    };
-    let Ok(opened) = open_document_dek_keyring(
+    let iv = kr
+        .get("iv")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SyncError::Crypto("signed contentKeyBundle sealedKeyring missing iv".to_owned())
+        })?;
+    let sealed = kr
+        .get("sealed")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SyncError::Crypto("signed contentKeyBundle sealedKeyring missing sealed".to_owned())
+        })?;
+    let opened = open_document_dek_keyring(
         crypto,
         document_id,
         stale_epoch,
@@ -347,39 +320,50 @@ fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
         iv,
         sealed,
         prior_dek,
-    ) else {
-        return Ok(None);
-    };
-    if let Some(br) = stale_bundle
+    )?;
+    let br = stale_bundle
         .get("predecessorBridge")
         .filter(|v| !v.is_null())
-        && let (Some(pc), Some(biv), Some(bwk)) = (
-            br.get("predecessorCommitment").and_then(Value::as_str),
-            br.get("iv").and_then(Value::as_str),
-            br.get("wrappedKey").and_then(Value::as_str),
-        )
+        .ok_or_else(|| {
+            SyncError::Crypto("contentKeyBundle past epoch 1 missing predecessorBridge".to_owned())
+        })?;
+    let pc = br
+        .get("predecessorCommitment")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SyncError::Crypto("predecessorBridge missing predecessorCommitment".to_owned())
+        })?;
+    let biv = br
+        .get("iv")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Crypto("predecessorBridge missing iv".to_owned()))?;
+    let bwk = br
+        .get("wrappedKey")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Crypto("predecessorBridge missing wrappedKey".to_owned()))?;
+    let br_dek = open_document_dek_predecessor_bridge(
+        crypto,
+        &DocumentDekPredecessorBridgeInput {
+            document_id,
+            predecessor_epoch: stale_epoch - 1,
+            predecessor_commitment: pc,
+            successor_epoch: stale_epoch,
+            successor_commitment: stale_commitment,
+            iv_b64: biv,
+            wrapped_key_b64: bwk,
+        },
+        prior_dek,
+    )?;
+    if opened
+        .last()
+        .is_none_or(|last| *last.key_material != *br_dek)
     {
-        let br_dek = open_document_dek_predecessor_bridge(
-            crypto,
-            &DocumentDekPredecessorBridgeInput {
-                document_id,
-                predecessor_epoch: stale_epoch - 1,
-                predecessor_commitment: pc,
-                successor_epoch: stale_epoch,
-                successor_commitment: stale_commitment,
-                iv_b64: biv,
-                wrapped_key_b64: bwk,
-            },
-            prior_dek,
-        )?;
-        if opened
-            .last()
-            .is_none_or(|last| *last.key_material != *br_dek)
-        {
-            return Err(SyncError::Crypto(
-                "document DEK keyring disagrees with predecessorBridge".to_owned(),
-            ));
-        }
+        return Err(SyncError::Crypto(
+            "document DEK keyring disagrees with predecessorBridge".to_owned(),
+        ));
     }
     let mut entries: Vec<DocumentDekKeyringEntryInput> = opened
         .into_iter()
@@ -395,17 +379,6 @@ fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
         key_material: prior_dek.clone(),
     });
     Ok(Some(entries))
-}
-
-fn parse_kek_keyring_wire_opt(val: &Value) -> Option<ContainerKekKeyringWire> {
-    Some(ContainerKekKeyringWire {
-        version: u32::try_from(val.get("version")?.as_u64()?).ok()?,
-        sealing_suite: val.get("sealingSuite")?.as_str()?.to_owned(),
-        container_id: val.get("containerId")?.as_str()?.to_owned(),
-        container_key_epoch_id: val.get("containerKeyEpochId")?.as_str()?.to_owned(),
-        iv: val.get("iv")?.as_str()?.to_owned(),
-        sealed: val.get("sealed")?.as_str()?.to_owned(),
-    })
 }
 
 pub(super) fn req_field<'a>(

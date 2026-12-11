@@ -130,6 +130,20 @@ pub fn speculative_projection_from_rotation_plan(
     {
         history.extend(prev_hist.iter().cloned());
     }
+    if ancestors_override.is_some() {
+        let prev_end = prev_leaf.path.len().saturating_sub(1);
+        for anc_bundle in prev_leaf.path.iter().take(prev_end) {
+            history.push(anc_bundle.clone());
+        }
+        for anc_kek in prev_leaf.container_keks.iter().take(prev_end) {
+            if let Some(ah) = anc_kek
+                .get("containerManifestHistory")
+                .and_then(Value::as_array)
+            {
+                history.extend(ah.iter().cloned());
+            }
+        }
+    }
     let next_manifest = json!({
         "event": { "body": head.body, "event": head.event, "eventHash": head.event_hash },
         "manifest": head.manifest,
@@ -203,11 +217,12 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     assert_author_access_on_projection(
         input.projection,
         &input.author.signer_user_id,
-        leaf.organization_id,
+        &input.author.organization_id,
         ContainerAccessLevel::Write,
         &all_policies,
     )?;
     let unwrapped = unwrap_container_kek_path_for_mutation(
+        crypto,
         input.projection,
         input.caller_keys,
         input.known_keks,

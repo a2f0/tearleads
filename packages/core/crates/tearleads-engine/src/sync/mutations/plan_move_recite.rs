@@ -93,24 +93,29 @@ pub fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
     assert_author_access_on_projection(
         input.projection,
         &input.author.signer_user_id,
-        leaf.organization_id,
+        &input.author.organization_id,
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
     assert_author_access_on_projection(
         dest_projection,
         &input.author.signer_user_id,
-        dest.organization_id,
+        &input.author.organization_id,
         ContainerAccessLevel::Write,
         &all_policies,
     )?;
     let unwrapped = unwrap_container_kek_path_for_mutation(
+        crypto,
         input.projection,
         input.caller_keys,
         input.known_keks,
     )?;
-    let unwrapped_all =
-        unwrap_container_kek_path_for_mutation(dest_projection, input.caller_keys, &unwrapped)?;
+    let unwrapped_all = unwrap_container_kek_path_for_mutation(
+        crypto,
+        dest_projection,
+        input.caller_keys,
+        &unwrapped,
+    )?;
     let pred_kek = unwrapped_all.get(leaf.key_epoch_id).ok_or_else(|| {
         SyncError::ContainerKekTargetUnreachable {
             container_id: leaf.container_id.to_owned(),
@@ -191,7 +196,7 @@ pub fn build_container_recite_plan<R: RngPort + ?Sized>(
     assert_author_access_on_projection(
         projection,
         &author.signer_user_id,
-        leaf.organization_id,
+        &author.organization_id,
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
