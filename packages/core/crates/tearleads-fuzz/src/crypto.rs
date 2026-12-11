@@ -183,7 +183,7 @@ fn fuzz_backup_chunk_aead_roundtrip_tamper_and_aad_binding() {
 }
 
 #[test]
-fn fuzz_bip39_seed_phrase_and_untrusted_envelope_inputs() {
+fn fuzz_bip39_seed_phrase_entropy_roundtrip() {
     bolero::check!()
         .with_type::<[u8; SEED_PHRASE_ENTROPY_BYTES]>()
         .for_each(|entropy| {
@@ -199,21 +199,29 @@ fn fuzz_bip39_seed_phrase_and_untrusted_envelope_inputs() {
             assert_eq!(&*decoded_noisy.entropy, entropy);
             assert_eq!(&*decoded_noisy.normalized, &*phrase);
         });
+}
 
+pub(crate) fn check_untrusted_seed_phrase_and_envelope(
+    input: &(String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>),
+) {
+    let (text, a, b, c, d) = input;
+    let _ = normalize_seed_phrase(text);
+    let _ = read_seed_phrase(text);
+    let _ = unwrap_content_key(a, b, c, d);
+    let _ = unwrap_dek(
+        [WrappedDekRef {
+            key_fingerprint: text,
+            kem_ciphertext: b,
+            wrapped_key: c,
+        }],
+        a,
+    );
+    let _ = user_identity_bundle_fingerprint(text, text, a, b);
+}
+
+#[test]
+fn fuzz_untrusted_seed_phrase_and_envelope_inputs() {
     bolero::check!()
         .with_type::<(String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>()
-        .for_each(|(text, a, b, c, d)| {
-            let _ = normalize_seed_phrase(text);
-            let _ = read_seed_phrase(text);
-            let _ = unwrap_content_key(a, b, c, d);
-            let _ = unwrap_dek(
-                [WrappedDekRef {
-                    key_fingerprint: text,
-                    kem_ciphertext: b,
-                    wrapped_key: c,
-                }],
-                a,
-            );
-            let _ = user_identity_bundle_fingerprint(text, text, a, b);
-        });
+        .for_each(check_untrusted_seed_phrase_and_envelope);
 }

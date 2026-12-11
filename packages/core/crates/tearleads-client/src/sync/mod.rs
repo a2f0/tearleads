@@ -5,6 +5,7 @@
 pub mod attention;
 /// Catch-up state machine aligned with `CatchUpCoordination.tla`.
 pub mod catchup;
+mod catchup_phase;
 /// Sync lane run/request state machines and coordinator pump admission.
 pub mod lane;
 /// Organization sync pause read and map state machines.

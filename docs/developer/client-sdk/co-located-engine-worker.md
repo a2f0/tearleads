@@ -132,3 +132,33 @@ and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
   and [`useEngineSyncStatus`](../../../packages/app/src/providers/engine/useEngineSlice.ts)
   connect the active host client into `AppRuntimeProvider` and System Monitor
   Environment.
+
+## Cross-browser benchmarks
+
+Run the head-to-head browser benchmark comparing `/engine-worker.js` against
+[`packages/sqlite-worker`](../../../packages/sqlite-worker/) across Chromium,
+Firefox, and WebKit (using a temporary persistent WebKit profile so OPFS
+`SyncAccessHandle` is enabled):
+
+```sh
+bun run --filter='@tearleads/client-sdk' build
+bun run perf:engine-worker
+# Regenerate the committed baseline from the repository root:
+bun run perf:engine-worker -- \
+  --out-json packages/performance/results/engine-worker/cross-browser-baseline.json \
+  --out-md packages/performance/results/engine-worker/cross-browser-baseline.md
+```
+
+The harness
+([`benchmarkEngineWorker.ts`](../../../packages/app-web/scripts/benchmarkEngineWorker.ts))
+measures fresh-profile cold-init (`open` + schema migration), warm reads
+(`getContainer`, `listDocuments`, `searchDocuments`, `readDocument`),
+multi-statement document save transactions, post-workload WASM linear memory
+and Chromium JS heap usage, and raw/gzip bundle sizes. The committed baseline
+lives in
+[`cross-browser-baseline.md`](../../../packages/performance/results/engine-worker/cross-browser-baseline.md)
+and
+[`cross-browser-baseline.json`](../../../packages/performance/results/engine-worker/cross-browser-baseline.json).
+To inspect `tearleads_engine_wasm.wasm` section and symbol attribution against
+its 1,350,000 B gzip ceiling, run
+`bun run perf:wasm-size -- --engine [--symbols]`.

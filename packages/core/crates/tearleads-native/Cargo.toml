@@ -48,7 +48,7 @@ tearleads-proto = { path = "../tearleads-proto" }
 unsafe_code = "deny"
 missing_debug_implementations = "warn"
 missing_docs = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(fuzzing)', 'cfg(fuzzing_libfuzzer)'] }
 unreachable_pub = "warn"
 unused_crate_dependencies = "warn"
 

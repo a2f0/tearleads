@@ -281,7 +281,7 @@ fn raw_fields_to_json(raw: BTreeMap<String, RawFieldValue>) -> Value {
     for (k, v) in raw {
         let jv = match v {
             RawFieldValue::Null | RawFieldValue::Other => Value::Null,
-            RawFieldValue::String(s) => Value::String(s),
+            RawFieldValue::String(s) | RawFieldValue::NonString(s) => Value::String(s),
             RawFieldValue::Bool(b) => Value::Bool(b),
             RawFieldValue::Integer(n) => Value::from(n),
             RawFieldValue::Float(f) => Value::from(f),

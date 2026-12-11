@@ -23,13 +23,13 @@ Protobuf-generated TypeScript bindings.
 | `crates/tearleads-host/` | Reusable native Rust host runtime (`test:host`) providing production `NativeHttpPort` (`ureq` + OS-native TLS + cross-origin Bearer refusal), `NativeWebSocketPort` (`tungstenite` + non-blocking frame polling), `NativeClock`/`NativeRng`, OS Keychain/Secret Service multi-identity `RecoveryKeyStore`, cross-process `StoreLock` + HKDF-derived `NativeAccountStore` (`ChaCha20` SQLite + HMAC-named encrypted `DiskBlobStore`), and a mountable Virtual Filesystem seam (`vfs` read projection + `vfs_write` in-place sync-ready note updates and safe tree export) for CLI, desktop, and FUSE/`FileProvider` hosts |
 | [`crates/tearleads-cli/`](crates/tearleads-cli/README.md) | Standalone zero-Bun native Rust `tearleads` CLI binary (`test:cli-rust`, `build:cli-rust`) over `tearleads-host`, `tearleads-engine`, `tearleads-client`, and `tearleads-core`, implementing OS Keychain identity lifecycle (`login`/`identities`/`switch`/`logout`), ML-DSA-87 authenticated account queries (`whoami`/`orgs` with mandatory `POST /auth/logout` revocation and `--key-stdin`/`--api-url`), local encrypted folder listing (`ls`), `.tbu` v19 backup/inspect/restore (`backup`/`restore`), lock-guarded storage inspection/cleanup (`storage`), and VFS inspection/export/in-place note updates (`fs`) |
 | `crates/tearleads-bench/` | Native Rust microbenchmark and counting-allocator heap/peak-memory profiler (`bench:rust`, `profile:rust`, root `perf:rust-native`) covering `tearleads-core`, `tearleads-ffi`, `tearleads-client`, `tearleads-viewmodels`, and `tearleads-sqlite` |
-| `crates/tearleads-fuzz/` | Bolero property/fuzz harnesses (`test:fuzz`, also runnable under `cargo bolero test --engine libfuzzer`), Lean 4 backup-anchor/UTF-16 vector replay (`lean_backup_vectors.rs`), and optional local Kani proof harnesses (`kani_proofs.rs`, sharing compiled predicates sampled by Bolero in `cargo test`; `cargo kani` is not yet run in CI) without adding bytes to `tearleads-wasm` |
+| `crates/tearleads-fuzz/` | Single-`check!()` Bolero property/fuzz harnesses (`test:fuzz` and `fuzz:libfuzzer` via `runLibfuzzer.sh`), deterministic UTF-8 `.hex` seed corpora (`seeds/`), Lean 4 backup-anchor/UTF-16 vector replay (`lean_backup_vectors.rs`), and 19 Kani proof harnesses (`kani_proofs*.rs`, verified under CBMC by `check:kani` / `.github/workflows/kani-and-fuzz.yml` and sampled by Bolero in `cargo test`) without adding bytes to `tearleads-wasm` |
 | `crates/tearleads-sim/` | Pure-Rust seeded deterministic multi-device and adversarial-API sync simulator (`test:sim`, also run in `test:rust` with Bolero schedule fuzzing) driving real `SyncEngine`, `tearleads-sqlite` ChaCha20 databases, and `loro` documents under partitions, crashes, clock skew, and dishonest-API faults while asserting TLA+ safety invariants |
 | `native-abi.json` | Single-source-of-truth C ABI manifest checked by `tearleads-native/build.rs` and rendered to [`src/generatedNativeAbi.ts`](src/generatedNativeAbi.ts) and [`include/tearleads_native.h`](include/tearleads_native.h) |
 | `include/tearleads_native.h` | Generated C ABI header consumed by iOS `TearleadsNative.xcframework` and Android `tearleads_jni.c` |
 | `mobile/android/tearleads_jni.c` | C JNI shim compiled into `libtearleads_native_jni.so` for Capacitor Android (`build:mobile:android`) |
 | `src/` | Generated Protobuf TypeScript codecs + synchronous service clients, minimal RPC transport, and `bun:ffi` native bridge (`@tearleads/core/native`) |
-| `scripts/` | Direct `cargo` WASM builds (`buildWasm.sh`, `buildEngineWasm.sh`), native `cdylib` (`buildNative.sh`), mobile native (`buildMobileNative.sh`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
+| `scripts/` | Direct `cargo` WASM builds (`buildWasm.sh`, `buildEngineWasm.sh`), native `cdylib` (`buildNative.sh`), mobile native (`buildMobileNative.sh`), Kani verification (`runKani.sh`), hydrated `libFuzzer` runner (`runLibfuzzer.sh`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
 
 ## Adding a service
 
@@ -314,9 +314,12 @@ bun run --cwd packages/core build:mobile:android
 bun run --cwd packages/core bench:rust
 bun run --cwd packages/core profile:rust -- --filter pqc --duration-ms 5000
 bun run --cwd packages/core profile:wasm-size -- --symbols
+bun run --cwd packages/core profile:wasm-size -- --engine --symbols
 bun run --cwd packages/core build:cli-rust
 bun run --cwd packages/core test:cli-rust
 bun run --cwd packages/core test:fuzz
+bun run --cwd packages/core check:kani
+bun run --cwd packages/core fuzz:libfuzzer
 bun run --cwd packages/core test:host
 bun run --cwd packages/core test:sim
 bun run --cwd packages/core test:all
@@ -327,10 +330,12 @@ Cargo profiles in [`Cargo.toml`](Cargo.toml): `release` (`opt-level = "z"`) keep
 optimizes `tearleads-native` and `tearleads-bench` (`bun run perf:rust-native`)
 for speed, `profiling` adds debug symbols on top of `release-native` for CPU
 sampling (`profile:rust -- --filter <op> --duration-ms 5000` under `sample`,
-`xctrace`, `perf`, or `samply`), and `wasm-profiling` preserves symbols for
+`xctrace`, `perf`, or `samply`), `wasm-profiling` preserves symbols for
 `profile:wasm-size -- --symbols` (`bun run perf:wasm-size`; default mode
 measures the shipped `pkg/tearleads_wasm_bg.wasm` gate, while `--symbols`
-reports crate/function attribution).
+reports crate/function attribution), and `fuzz` (`opt-level = 2`, `debug = 1`,
+`debug-assertions = true`, `overflow-checks = true`) builds `tearleads-fuzz`
+for `cargo-bolero` / `libFuzzer`.
 
 See [Rust core architecture](../../docs/developer/rust-architecture.md) for the
 workspace topology and

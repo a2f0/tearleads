@@ -3,19 +3,18 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::persistence::calendar::{
+use crate::persistence::calendar::{
     NormalizedCalendarProjection, normalize_document_calendar_projection,
 };
 
-use crate::crdt::document_shape::RawFieldValue;
-
-use super::ProjectedDocumentState;
 use super::helpers::{
     DocumentFieldValidationIssue, FieldOption, add_date_only_format_issue, add_date_order_issue,
-    add_format_issue, build_birthday_calendar_item, build_expiration_calendar_item,
-    get_option_label, identifier_ending, read_string_field,
+    add_format_issue, build_birthday_calendar_item, build_expiration_calendar_item, concat2,
+    field_str, get_option_label, identifier_ending, read_named_fields, read_string_field,
 };
 use super::identity_records::extract_contact_calendar;
+use super::search_order::canonical_field_order;
+use super::{ProjectedDocumentState, RawFieldValue};
 
 const INSURANCE_POLICY_TYPE_OPTIONS: &[FieldOption] = &[
     FieldOption {
@@ -91,34 +90,15 @@ const LICENSE_TYPE_OPTIONS: &[FieldOption] = &[
     },
 ];
 
+#[inline(never)]
 pub(super) fn project_insurance_policy(
     text: &str,
-    raw: &BTreeMap<String, RawFieldValue>,
+    raw: &[(String, RawFieldValue)],
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
-    let keys = [
-        "policyType",
-        "insurer",
-        "planName",
-        "policyNumber",
-        "memberId",
-        "groupNumber",
-        "rxBin",
-        "rxPcn",
-        "rxGroup",
-        "policyholder",
-        "insured",
-        "effectiveDate",
-        "expirationDate",
-        "agentName",
-        "agentPhone",
-    ];
-    let mut fields = BTreeMap::new();
-    for key in keys {
-        fields.insert(key.to_owned(), read_string_field(raw, key, &mut issues));
-    }
-    let eff = fields.get("effectiveDate").map_or("", String::as_str);
-    let exp = fields.get("expirationDate").map_or("", String::as_str);
+    let fields = read_named_fields(raw, canonical_field_order("insurance_policy"), &mut issues);
+    let eff = field_str(&fields, "effectiveDate");
+    let exp = field_str(&fields, "expirationDate");
     add_date_only_format_issue(&mut issues, "effectiveDate", eff);
     add_date_only_format_issue(&mut issues, "expirationDate", exp);
     add_date_order_issue(
@@ -128,7 +108,7 @@ pub(super) fn project_insurance_policy(
         "expirationDate",
         "Expected an expiration date on or after the effective date.",
     );
-    let rx_bin_raw = fields.get("rxBin").map_or("", String::as_str);
+    let rx_bin_raw = field_str(&fields, "rxBin");
     let rx_bin = rx_bin_raw.trim();
     let rx_ok =
         rx_bin.is_empty() || (rx_bin.len() == 6 && rx_bin.bytes().all(|b| b.is_ascii_digit()));
@@ -141,13 +121,13 @@ pub(super) fn project_insurance_policy(
         );
     }
 
-    let policy_type = fields.get("policyType").map_or("", String::as_str).trim();
+    let policy_type = field_str(&fields, "policyType").trim();
     let type_label = if policy_type == "other" {
         String::new()
     } else {
         get_option_label(INSURANCE_POLICY_TYPE_OPTIONS, policy_type)
     };
-    let insurer = fields.get("insurer").map_or("", String::as_str).trim();
+    let insurer = field_str(&fields, "insurer").trim();
     let title = if !insurer.is_empty() || !type_label.is_empty() {
         let mut parts = Vec::new();
         if !insurer.is_empty() {
@@ -160,13 +140,13 @@ pub(super) fn project_insurance_policy(
         parts.join(" ")
     } else {
         let ending = identifier_ending(&[
-            fields.get("policyNumber").map_or("", String::as_str),
-            fields.get("memberId").map_or("", String::as_str),
+            field_str(&fields, "policyNumber"),
+            field_str(&fields, "memberId"),
         ]);
         if ending.is_empty() {
             "Untitled insurance policy".to_owned()
         } else {
-            format!("Insurance Policy ending {ending}")
+            concat2("Insurance Policy ending ", &ending)
         }
     };
     ProjectedDocumentState {
@@ -178,30 +158,15 @@ pub(super) fn project_insurance_policy(
     }
 }
 
+#[inline(never)]
 pub(super) fn project_license(
     text: &str,
-    raw: &BTreeMap<String, RawFieldValue>,
+    raw: &[(String, RawFieldValue)],
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
-    let keys = [
-        "licenseType",
-        "holderName",
-        "jurisdiction",
-        "issuer",
-        "licenseNumber",
-        "customerId",
-        "residency",
-        "privileges",
-        "restrictions",
-        "issueDate",
-        "expirationDate",
-    ];
-    let mut fields = BTreeMap::new();
-    for key in keys {
-        fields.insert(key.to_owned(), read_string_field(raw, key, &mut issues));
-    }
-    let issue_date = fields.get("issueDate").map_or("", String::as_str);
-    let exp_date = fields.get("expirationDate").map_or("", String::as_str);
+    let fields = read_named_fields(raw, canonical_field_order("license"), &mut issues);
+    let issue_date = field_str(&fields, "issueDate");
+    let exp_date = field_str(&fields, "expirationDate");
     add_date_only_format_issue(&mut issues, "issueDate", issue_date);
     add_date_only_format_issue(&mut issues, "expirationDate", exp_date);
     add_date_order_issue(
@@ -212,13 +177,13 @@ pub(super) fn project_license(
         "Expected an expiration date on or after the issue date.",
     );
 
-    let license_type = fields.get("licenseType").map_or("", String::as_str).trim();
+    let license_type = field_str(&fields, "licenseType").trim();
     let type_label = if license_type == "other" {
         String::new()
     } else {
         get_option_label(LICENSE_TYPE_OPTIONS, license_type)
     };
-    let jurisdiction = fields.get("jurisdiction").map_or("", String::as_str).trim();
+    let jurisdiction = field_str(&fields, "jurisdiction").trim();
     let title = if !type_label.is_empty() || !jurisdiction.is_empty() {
         let mut parts = Vec::new();
         if !jurisdiction.is_empty() {
@@ -232,13 +197,13 @@ pub(super) fn project_license(
         parts.join(" ")
     } else {
         let ending = identifier_ending(&[
-            fields.get("licenseNumber").map_or("", String::as_str),
-            fields.get("customerId").map_or("", String::as_str),
+            field_str(&fields, "licenseNumber"),
+            field_str(&fields, "customerId"),
         ]);
         if ending.is_empty() {
             "Untitled license".to_owned()
         } else {
-            format!("License ending {ending}")
+            concat2("License ending ", &ending)
         }
     };
     ProjectedDocumentState {
@@ -250,16 +215,19 @@ pub(super) fn project_license(
     }
 }
 
+#[inline(never)]
 pub(super) fn project_organization_profile(
     text: &str,
-    raw: &BTreeMap<String, RawFieldValue>,
+    raw: &[(String, RawFieldValue)],
 ) -> ProjectedDocumentState {
     let mut issues: Vec<DocumentFieldValidationIssue> = Vec::new();
     let mut fields = BTreeMap::new();
-    for key in raw.keys() {
-        fields.insert(key.clone(), read_string_field(raw, key, &mut issues));
+    for (key, _) in raw {
+        if !fields.contains_key(key) {
+            fields.insert(key.clone(), read_string_field(raw, key, &mut issues));
+        }
     }
-    let name = fields.get("name").map_or("", String::as_str).trim();
+    let name = field_str(&fields, "name").trim();
     let title = if name.is_empty() {
         "Organization Profile".to_owned()
     } else {
@@ -274,6 +242,7 @@ pub(super) fn project_organization_profile(
     }
 }
 
+#[inline(never)]
 pub(super) fn extract_identity_calendar(
     kind: &str,
     title: &str,
@@ -282,7 +251,7 @@ pub(super) fn extract_identity_calendar(
     match kind {
         "contact" => Some(extract_contact_calendar(fields)),
         "birth_certificate" => {
-            let subject = fields.get("fullName").map_or("", String::as_str).trim();
+            let subject = field_str(fields, "fullName").trim();
             let items = build_birthday_calendar_item(fields, "dateOfBirth", subject);
             Some(normalize_document_calendar_projection(&items, None))
         }

@@ -1,9 +1,5 @@
-import type {
-  DocumentFieldValidationIssue,
-  DocumentRowSummary,
-} from "@tearleads/client-sdk";
 import type { DocumentFieldOption } from "./documentFieldOptions";
-import { isValidDateOnly } from "./documentFieldUtils";
+import { isValidDateOnly, isValidDatetimeLocal } from "./documentFieldUtils";
 
 // Shared by a kind's projector and its editor, so it imports nothing from the
 // React side of the document types.
@@ -72,8 +68,6 @@ export interface RowLogDefinition {
 
 const DATE_FORMAT_MESSAGE = "Expected a calendar date in YYYY-MM-DD format.";
 const REQUIRED_MESSAGE = "Expected a value.";
-// A datetime-local input's value: a local wall-clock minute, no zone.
-const DATE_TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/u;
 
 /** What is wrong with a filled-in cell, or null when it is acceptable. */
 export function getRowLogFieldIssue(
@@ -87,10 +81,7 @@ export function getRowLogFieldIssue(
   if (field.input === "date" && !isValidDateOnly(trimmed)) {
     return DATE_FORMAT_MESSAGE;
   }
-  if (
-    field.input === "datetime-local" &&
-    !(DATE_TIME_PATTERN.test(trimmed) && isValidDateOnly(trimmed.slice(0, 10)))
-  ) {
+  if (field.input === "datetime-local" && !isValidDatetimeLocal(trimmed)) {
     return "Expected a local date and time in YYYY-MM-DDTHH:MM format.";
   }
   if (
@@ -128,23 +119,6 @@ export function isRowLogEntryComplete(
   return fields.every(
     (field) => getRowLogCellIssue(field, rowLogCell(cells, field.key)) === null,
   );
-}
-
-/** Projector validation: report each stored cell the log would reject. */
-export function addRowLogIssues(
-  rows: ReadonlyArray<DocumentRowSummary> | undefined,
-  fields: ReadonlyArray<RowLogField>,
-  issues: DocumentFieldValidationIssue[],
-): void {
-  (rows ?? []).forEach((row, index) => {
-    for (const field of fields) {
-      const value = row.fields[field.key] ?? "";
-      const message = getRowLogCellIssue(field, value);
-      if (message !== null) {
-        issues.push({ field: `rows[${index}].${field.key}`, message, value });
-      }
-    }
-  });
 }
 
 /** One cell's value, blank when the row has none. */

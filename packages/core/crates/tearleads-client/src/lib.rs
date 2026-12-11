@@ -21,6 +21,9 @@ pub mod persistence;
 /// `WrappingKeyPort`, `KeyringManifestStorePort`).
 pub mod ports;
 mod ports_keyring;
+/// All 26 Tearleads document projectors, validators, search/calendar
+/// extractors, and `contact_projection` row derivation.
+pub mod projectors;
 /// Typed synchronous SQLite repositories (security checkpoints, identity pins,
 /// organization founders & grant retirements, containers, watermarks, intents,
 /// notices, documents, history, attachments, FTS5 search, calendar, and

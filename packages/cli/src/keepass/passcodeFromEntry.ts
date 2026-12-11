@@ -8,7 +8,9 @@ import {
 import type { KeepassEntry } from "@tearleads/keepass";
 
 /** KeePassXC keeps an entry's TOTP setup as this custom field. */
-const KEEPASS_OTP_FIELD = "otp";
+export const KEEPASS_OTP_FIELD = "otp";
+/** A restored passcode's `sourceId`: this, then the entry's KeePass UUID. */
+export const KEEPASS_SOURCE_PREFIX = "keepass:";
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/u;
 
 /**
@@ -57,7 +59,7 @@ export function passcodeFromEntry(entry: KeepassEntry): PasscodeContent {
       otp: otp?.value ?? "",
       tags: entry.tags.join(", "),
       expirationDate: expirationDate(entry.expiresAt),
-      sourceId: `keepass:${entry.id}`,
+      sourceId: `${KEEPASS_SOURCE_PREFIX}${entry.id}`,
       sourceCreatedAt: entry.createdAt ?? "",
       sourceModifiedAt: entry.modifiedAt ?? "",
     }),

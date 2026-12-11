@@ -41,6 +41,7 @@ export type CommandOperands = Pick<
   | "backup"
   | "identity"
   | "keepass"
+  | "keepassExport"
   | "localRestore"
   | "matrixSecrets"
   | "matrixSecretsExport"
@@ -51,6 +52,7 @@ export type CommandOperands = Pick<
 // The commands --name applies to: it names the folder a restore makes, or
 // picks the folder an export reads.
 const NAME_COMMANDS: ReadonlySet<string> = new Set([
+  "export-keepass",
   "export-matrix-secrets",
   "restore-keepass",
   "restore-matrix-secrets",
@@ -87,6 +89,7 @@ const NO_LOCAL_DATA_COMMANDS: ReadonlySet<string> = new Set([
   "logout",
   "register",
   "restore",
+  "export-keepass",
   "export-matrix-secrets",
   "seed-sync-refusals",
   "storage",
@@ -107,6 +110,12 @@ const STORAGE_ACTIONS: readonly StorageAction[] = ["path", "status", "clear"];
 const RESTORE_OPERANDS: Readonly<Record<string, string>> = {
   "restore-keepass": ".kdbx file",
   "restore-matrix-secrets": "matrix-secrets folder",
+};
+
+// What each export command's one operand is, for its usage errors.
+const EXPORT_OPERANDS: Readonly<Record<string, string>> = {
+  "export-keepass": ".kdbx file",
+  "export-matrix-secrets": "folder",
 };
 
 function isStorageAction(value: string | undefined): value is StorageAction {
@@ -256,7 +265,7 @@ function misappliedFlag(
     return "--key-file applies to restore-keepass.";
   }
   if (values.name !== undefined && !NAME_COMMANDS.has(commandName)) {
-    return "--name applies to restore-keepass, restore-matrix-secrets, and export-matrix-secrets.";
+    return "--name applies to restore-keepass, restore-matrix-secrets, export-keepass, and export-matrix-secrets.";
   }
   return misappliedIdentityFlag(commandName, values, operands);
 }
@@ -302,22 +311,27 @@ function restoreOperands(
 }
 
 function exportOperands(
+  commandName: string,
+  operand: string,
   operands: readonly string[],
   values: ParsedValues,
 ): CommandOperands | string {
-  const [directory, ...rest] = operands;
-  if (directory === undefined) {
-    return "export-matrix-secrets needs the folder to export into.";
+  const [path, ...rest] = operands;
+  if (path === undefined) {
+    return `${commandName} needs the ${operand} to export into.`;
   }
   // An empty argument, such as an unset variable, would name the current
   // directory.
-  if (directory.length === 0) {
-    return "export-matrix-secrets needs the folder to export into; got an empty path.";
+  if (path.length === 0) {
+    return `${commandName} needs the ${operand} to export into; got an empty path.`;
   }
   if (rest.length > 0) {
-    return "export-matrix-secrets takes one folder; quote a path that has spaces.";
+    return `${commandName} takes one ${operand}; quote a path that has spaces.`;
   }
-  return { matrixSecretsExport: { directory, folderName: values.name } };
+  const folderName = values.name;
+  return commandName === "export-keepass"
+    ? { keepassExport: { file: path, folderName } }
+    : { matrixSecretsExport: { directory: path, folderName } };
 }
 
 function backupOperands(
@@ -392,8 +406,9 @@ export function commandOperands(
   if (commandName === "restore") {
     return localRestoreOperands(operands, values);
   }
-  if (commandName === "export-matrix-secrets") {
-    return exportOperands(operands, values);
+  const exported = EXPORT_OPERANDS[commandName];
+  if (exported !== undefined) {
+    return exportOperands(commandName, exported, operands, values);
   }
   if (commandName === "storage") {
     const [action, ...extra] = operands;

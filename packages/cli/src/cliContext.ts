@@ -83,6 +83,14 @@ export interface KeepassRestoreOptions {
   readonly keyFile?: string | undefined;
 }
 
+/** `export-keepass <file.kdbx>` and its options. */
+export interface KeepassExportOptions {
+  /** The database to write, which must not exist yet. */
+  readonly file: string;
+  /** `--name`: the folder to export, by its name under the root or its ID. */
+  readonly folderName?: string | undefined;
+}
+
 /** `restore-matrix-secrets <directory>` and its options. */
 export interface MatrixSecretsRestoreOptions {
   /** The matrix-secrets folder, or a project folder inside it. */
@@ -115,6 +123,7 @@ export interface CommandInput {
   readonly identity?: string | undefined;
   readonly keyFromStdin?: boolean;
   readonly keepass?: KeepassRestoreOptions | undefined;
+  readonly keepassExport?: KeepassExportOptions | undefined;
   /** `--label`: optional local label when saving an identity. */
   readonly label?: string | undefined;
   readonly localRestore?: LocalRestoreOptions | undefined;

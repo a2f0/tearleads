@@ -1,3 +1,5 @@
+import { DocumentValueKind } from "@tearleads/core";
+import { validateDocumentValueWithRust } from "../../utils/rustDocumentProjector";
 import {
   getRustDocumentProjectorClient,
   unwrapRustViewModelInvalidArgument,
@@ -7,10 +9,8 @@ import {
 // each row carries a base-62 string that sorts between its neighbours, so
 // moving or inserting an item rewrites only that item's key.
 
-const VALID_ORDER_KEY = /^[0-9A-Za-z]*[1-9A-Za-z]$/u;
-
 export function isValidOrderKey(key: string): boolean {
-  return VALID_ORDER_KEY.test(key);
+  return validateDocumentValueWithRust(DocumentValueKind.ORDER_KEY, key).valid;
 }
 
 /** A stored key usable for comparison; invalid keys sort first, as "". */

@@ -1,9 +1,7 @@
 import {
-  type DocumentFieldValidationIssue,
-  readStringDocumentField,
-  type ValidatedDocumentFields,
-} from "@tearleads/client-sdk";
-import { structuredFieldsProjector } from "../shared/documentFieldUtils";
+  projectDocumentWithRust,
+  readStringFieldValues,
+} from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const JSON_FILE_DOCUMENT_KIND = "json_file";
@@ -13,24 +11,12 @@ export type JsonFileDocumentFields = {
   fileName: string;
 };
 
-function deriveJsonFileTitle(fields: JsonFileDocumentFields): string {
-  return fields.fileName.trim() || JSON_FILE_UNTITLED_TITLE;
-}
-
-function readJsonFileFieldsFromRecord(
-  source: Readonly<Record<string, unknown>>,
-): ValidatedDocumentFields<JsonFileDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  return {
-    fields: { fileName: readStringDocumentField(source, "fileName", issues) },
-    issues,
-  };
-}
-
 export function readJsonFileFields(
   fields: Readonly<Record<string, unknown>>,
 ): JsonFileDocumentFields {
-  return readJsonFileFieldsFromRecord(fields).fields;
+  return readStringFieldValues(fields, (get) => ({
+    fileName: get("fileName"),
+  }));
 }
 
 export const jsonFileDocumentProjectorDefinition: AppDocumentProjectorDefinition =
@@ -38,10 +24,7 @@ export const jsonFileDocumentProjectorDefinition: AppDocumentProjectorDefinition
     createLabel: "JSON File",
     kind: JSON_FILE_DOCUMENT_KIND,
     label: "JSON file",
-    project: structuredFieldsProjector(
-      readJsonFileFieldsFromRecord,
-      deriveJsonFileTitle,
-    ),
+    project: projectDocumentWithRust,
     searchAliases: ["files"],
     untitledTitle: JSON_FILE_UNTITLED_TITLE,
   };

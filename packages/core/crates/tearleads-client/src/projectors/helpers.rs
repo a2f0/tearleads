@@ -3,19 +3,22 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::persistence::calendar::{CalendarItemInput, is_valid_iso_calendar_date};
-use tearleads_client::persistence::projections::{
+use tearleads_core::canonical::format_js_number;
+
+use crate::persistence::calendar::{CalendarItemInput, is_valid_iso_calendar_date};
+use crate::persistence::projections::{
     DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS, DOCUMENT_SEARCH_MAX_BODY_CHARS,
     DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS, DOCUMENT_SEARCH_MAX_TITLE_CHARS,
     NormalizedDocumentSearchProjection, normalize_document_search_text,
 };
 
-use crate::crdt::document_shape::RawFieldValue;
+use super::RawFieldValue;
 
 pub use super::validators::{
-    add_date_only_format_issue, add_date_order_issue, is_valid_amount, is_valid_currency_code,
-    is_valid_date_only, is_valid_datetime_local, is_valid_iana_time_zone, is_valid_order_key,
-    is_valid_reading, is_valid_year_month, year_month_to_last_day_iso,
+    IANA_TIME_ZONES_TEXT, add_date_only_format_issue, add_date_order_issue, is_valid_amount,
+    is_valid_blood_pressure_measurement, is_valid_currency_code, is_valid_date_only,
+    is_valid_datetime_local, is_valid_iana_time_zone, is_valid_order_key, is_valid_reading,
+    is_valid_weight_measurement, is_valid_year_month, year_month_to_last_day_iso,
 };
 
 /// Validation issue surfaced when projecting a structured document.
@@ -27,6 +30,8 @@ pub struct DocumentFieldValidationIssue {
     pub message: String,
     /// Original offending value rendered for diagnostics.
     pub value: String,
+    /// `true` when the raw field failed type checking because it was not a string.
+    pub is_non_string_value: bool,
 }
 
 /// Option value/label pair used for title formatting.
@@ -38,15 +43,16 @@ pub struct FieldOption {
     pub label: &'static str,
 }
 
-/// Reads a string field from raw Loro fields, matching `readStringDocumentField`.
+/// Reads a string field from raw document fields, matching `readStringDocumentField`.
 /// `None` and `RawFieldValue::Null` produce `""` with no issue; any non-string
 /// scalar or container pushes `"Expected a string value."`.
+#[inline(never)]
 pub fn read_string_field(
-    source: &BTreeMap<String, RawFieldValue>,
+    source: &[(String, RawFieldValue)],
     field: &str,
     issues: &mut Vec<DocumentFieldValidationIssue>,
 ) -> String {
-    match source.get(field) {
+    match source.iter().rfind(|(k, _)| k == field).map(|(_, v)| v) {
         None | Some(RawFieldValue::Null) => String::new(),
         Some(RawFieldValue::String(s)) => s.clone(),
         Some(other) => {
@@ -54,25 +60,110 @@ pub fn read_string_field(
                 field: field.to_owned(),
                 message: "Expected a string value.".to_owned(),
                 value: format_raw_value(other),
+                is_non_string_value: true,
             });
             String::new()
         }
     }
 }
 
+/// Reads an ordered slice of field keys from `source` into a projected map.
+#[inline(never)]
+pub(super) fn read_named_fields(
+    source: &[(String, RawFieldValue)],
+    keys: &[&str],
+    issues: &mut Vec<DocumentFieldValidationIssue>,
+) -> BTreeMap<String, String> {
+    let mut fields = BTreeMap::new();
+    for &key in keys {
+        fields.insert(key.to_owned(), read_string_field(source, key, issues));
+    }
+    fields
+}
+
+/// Returns a projected string field or `""` when absent.
+#[must_use]
+pub(super) fn field_str<'a>(fields: &'a BTreeMap<String, String>, key: &str) -> &'a str {
+    fields.get(key).map_or("", String::as_str)
+}
+
+/// Concatenates two strings without pulling `core::fmt` machinery.
+#[inline(never)]
+pub(super) fn concat2(a: &str, b: &str) -> String {
+    let mut s = String::with_capacity(a.len() + b.len());
+    s.push_str(a);
+    s.push_str(b);
+    s
+}
+
+/// Concatenates three strings without pulling `core::fmt` machinery.
+#[inline(never)]
+pub(super) fn concat3(a: &str, b: &str, c: &str) -> String {
+    let mut s = String::with_capacity(a.len() + b.len() + c.len());
+    s.push_str(a);
+    s.push_str(b);
+    s.push_str(c);
+    s
+}
+
+/// Formats `"rows[{idx}].{field}"` without `core::fmt`.
+#[inline(never)]
+pub(super) fn row_field_path(idx: usize, field: &str) -> String {
+    let idx_str = idx.to_string();
+    let mut s = String::with_capacity(7 + idx_str.len() + field.len());
+    s.push_str("rows[");
+    s.push_str(&idx_str);
+    s.push_str("].");
+    s.push_str(field);
+    s
+}
+
+/// Appends a row-scoped validation issue unconditionally.
+#[inline(never)]
+pub(super) fn push_row_issue(
+    issues: &mut Vec<DocumentFieldValidationIssue>,
+    idx: usize,
+    field: &str,
+    message: &str,
+    value: &str,
+) {
+    issues.push(DocumentFieldValidationIssue {
+        field: row_field_path(idx, field),
+        message: message.to_owned(),
+        value: value.to_owned(),
+        is_non_string_value: false,
+    });
+}
+
+/// Appends a row-scoped format issue only when `value` is non-empty.
+#[inline(never)]
+pub(super) fn add_row_format_issue(
+    issues: &mut Vec<DocumentFieldValidationIssue>,
+    idx: usize,
+    field: &str,
+    value: &str,
+    message: &str,
+) {
+    if value.is_empty() {
+        return;
+    }
+    push_row_issue(issues, idx, field, message, value);
+}
+
 fn format_raw_value(value: &RawFieldValue) -> String {
     match value {
         RawFieldValue::Null => "null".to_owned(),
-        RawFieldValue::String(s) => s.clone(),
-        RawFieldValue::Bool(b) => b.to_string(),
+        RawFieldValue::String(s) | RawFieldValue::NonString(s) => s.clone(),
+        RawFieldValue::Bool(b) => if *b { "true" } else { "false" }.to_owned(),
         RawFieldValue::Integer(n) => n.to_string(),
-        RawFieldValue::Float(f) => f.to_string(),
+        RawFieldValue::Float(f) => format_js_number(*f),
         RawFieldValue::Other => "[object]".to_owned(),
     }
 }
 
 /// Appends a format issue only when `value` is non-empty (untrimmed), matching
 /// `addFormatIssue`.
+#[inline(never)]
 pub fn add_format_issue(
     issues: &mut Vec<DocumentFieldValidationIssue>,
     field: &str,
@@ -86,6 +177,7 @@ pub fn add_format_issue(
         field: field.to_owned(),
         message: message.to_owned(),
         value: value.to_owned(),
+        is_non_string_value: false,
     });
 }
 
@@ -249,7 +341,7 @@ pub fn build_expiration_calendar_item(
         end_date: None,
         end_time: None,
         exdates: Vec::new(),
-        item_key: format!("field:{field_key}"),
+        item_key: concat2("field:", field_key),
         location: None,
         notes: None,
         repeat: None,
@@ -259,7 +351,7 @@ pub fn build_expiration_calendar_item(
         start_date: date,
         start_time: None,
         time_zone: None,
-        title: format!("{title}{title_suffix}"),
+        title: concat2(title, title_suffix),
     }]
 }
 
@@ -278,7 +370,7 @@ pub fn build_birthday_calendar_item(
     let title = if clean_subject.is_empty() {
         "Birthday".to_owned()
     } else {
-        format!("{clean_subject}'s Birthday")
+        concat2(clean_subject, "'s Birthday")
     };
     vec![CalendarItemInput {
         all_day: Some(true),
@@ -286,7 +378,7 @@ pub fn build_birthday_calendar_item(
         end_date: None,
         end_time: None,
         exdates: Vec::new(),
-        item_key: format!("field:{field_key}"),
+        item_key: concat2("field:", field_key),
         location: None,
         notes: None,
         repeat: Some("yearly".to_owned()),
@@ -301,12 +393,13 @@ pub fn build_birthday_calendar_item(
 }
 
 /// Copies `avatarPhotoSlotId` into projected `fields` when present on photo-slot kinds.
+#[inline(never)]
 pub fn passthrough_avatar_photo_slot(
-    raw_fields: &BTreeMap<String, RawFieldValue>,
+    raw_fields: &[(String, RawFieldValue)],
     projected: &mut BTreeMap<String, String>,
     issues: &mut Vec<DocumentFieldValidationIssue>,
 ) {
-    if raw_fields.contains_key("avatarPhotoSlotId") {
+    if raw_fields.iter().any(|(k, _)| k == "avatarPhotoSlotId") {
         let val = read_string_field(raw_fields, "avatarPhotoSlotId", issues);
         projected.insert("avatarPhotoSlotId".to_owned(), val);
     }

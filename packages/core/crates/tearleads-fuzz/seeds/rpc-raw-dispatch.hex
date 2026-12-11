@@ -1,0 +1,10 @@
+# target: rpc_dispatch::fuzz_raw_rpc_dispatch_never_panics
+# ByteSliceDriver-encoded Vec<u8> seeds for raw Protobuf RpcRequest dispatch
+# empty
+empty
+# well-formed Canonicalize RpcRequest
+dd0a302f746561726c656164732e636f72652e76312e43616e6f6e6963616c536572766963652f43616e6f6e6963616c697a6512040a027b7d
+# unknown method RpcRequest
+730a172f756e6b6e6f776e2e536572766963652f4d6574686f641202ff01
+# truncated varint wire bytes
+140a80808080

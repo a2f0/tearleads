@@ -1,14 +1,12 @@
-import {
-  type DocumentFieldValidationIssue,
-  readStringDocumentField,
-  type StoredDocumentKind,
-  type ValidatedDocumentFields,
+import type {
+  StoredDocumentKind,
+  ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
-  addDateOnlyFormatIssue,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
+  extractDocumentCalendarWithRust,
+  projectDocumentWithRust,
+  readProjectedFieldsWithRust,
+} from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const DRIVER_LICENSE_DOCUMENT_KIND =
@@ -19,37 +17,26 @@ export type DriverLicenseDocumentFields = {
   licenseId: string;
 };
 
-function deriveDriverLicenseTitle(fields: DriverLicenseDocumentFields): string {
-  const trimmedLicenseId = fields.licenseId.trim();
-  return trimmedLicenseId.length > 0
-    ? `Driver's License ${trimmedLicenseId}`
-    : "Untitled driver's license";
-}
-
 export function readDriverLicenseFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<DriverLicenseDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const fields = {
-    expirationDate: readStringDocumentField(source, "expirationDate", issues),
-    licenseId: readStringDocumentField(source, "licenseId", issues),
-  };
-  addDateOnlyFormatIssue(issues, "expirationDate", fields.expirationDate);
-  return { fields, issues };
+  return readProjectedFieldsWithRust(
+    DRIVER_LICENSE_DOCUMENT_KIND,
+    source,
+    (get) => ({
+      expirationDate: get("expirationDate"),
+      licenseId: get("licenseId"),
+    }),
+  );
 }
 
 export const driverLicenseDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Driver's License",
-    extractCalendarItems: createExpirationCalendarExtractor({
-      fieldKey: "expirationDate",
-    }),
+    extractCalendarItems: extractDocumentCalendarWithRust,
     kind: DRIVER_LICENSE_DOCUMENT_KIND,
     label: "driver's license",
-    project: structuredFieldsProjector(
-      readDriverLicenseFieldsFromRecord,
-      deriveDriverLicenseTitle,
-    ),
+    project: projectDocumentWithRust,
     searchAliases: ["drivers license", "licenses"],
     untitledTitle: "Untitled driver's license",
   };

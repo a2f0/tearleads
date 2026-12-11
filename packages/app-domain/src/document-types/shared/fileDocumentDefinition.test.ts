@@ -1,14 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  createFileDocumentType,
-  readFileDocumentFieldsFromRecord,
-} from "./fileDocumentDefinition";
+import { createFileDocumentType } from "./fileDocumentDefinition";
 
 const definition = createFileDocumentType({
   createLabel: "File",
-  kind: "test_file",
+  kind: "generic_file",
   label: "file",
-  readFields: readFileDocumentFieldsFromRecord,
   untitledTitle: "Untitled file",
 });
 
@@ -19,7 +15,7 @@ function project(fileName: string) {
   }
 
   return projector({
-    documentKind: "test_file",
+    documentKind: "generic_file",
     structuredFields: {
       byteLength: "42",
       fileName,

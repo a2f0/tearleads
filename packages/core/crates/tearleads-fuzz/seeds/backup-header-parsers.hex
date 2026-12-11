@@ -1,0 +1,12 @@
+# target: backup::fuzz_backup_header_parsers_arbitrary_bytes_never_panic
+# ByteSliceDriver-encoded (Vec<u8>, u32) seeds for backup file/chunk header parsers
+# empty
+empty
+# TBU1 v19 file header prefix + expected index 0
+9e5442553100130000000102030405060708090a0b0c0d0e0f000102030405060708090a0b000186a000000000
+# TBU1 truncated magic + index 1
+1854425531001301000000
+# chunk header layout + index 0
+6700000000010000000010aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000000
+# high chunk index boundary
+5fffffffffffffffffffffffffffffffffffffffffffffffffffffffff

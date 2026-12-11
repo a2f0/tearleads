@@ -1,0 +1,8 @@
+# target: client_and_viewmodels::fuzz_catch_up_state_machine_tla_safety_invariants
+# ByteSliceDriver-encoded Vec<(u8, u8, u8, u8, u8)> seeds for catch-up TLA+ safety invariants
+# empty
+empty
+# ack -> listed -> pending -> settle -> turn -> overdue -> stop
+1c0000000000080000000006000000000100000000020000000007000000000900000000
+# stale listed wait_id and gen mismatch then already-owed
+1400010100010802010001040100000208010103020501000002

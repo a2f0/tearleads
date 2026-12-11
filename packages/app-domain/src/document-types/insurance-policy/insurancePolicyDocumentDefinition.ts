@@ -1,22 +1,15 @@
-import {
-  type DocumentFieldValidationIssue,
-  readStringDocumentField,
-  type StoredDocumentKind,
-  type ValidatedDocumentFields,
+import type {
+  StoredDocumentKind,
+  ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import {
+  extractDocumentCalendarWithRust,
+  projectDocumentWithRust,
+  readProjectedFieldsWithRust,
+  readStringFieldValues,
+} from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
-import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
-import {
-  type DocumentFieldOption,
-  getDocumentFieldOptionLabel,
-} from "../shared/documentFieldOptions";
-import {
-  addDateOnlyFormatIssue,
-  addDateOrderIssue,
-  addFormatIssue,
-  identifierEnding,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
+import type { DocumentFieldOption } from "../shared/documentFieldOptions";
 import type { VariantDocumentFieldDefinition } from "../shared/variantDocumentFieldModel";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -70,8 +63,6 @@ export type InsurancePolicyDocumentFields = Record<
   string
 >;
 
-const RX_BIN_PATTERN = /^\d{6}$/u;
-
 const INSURED_LABEL_BY_POLICY_TYPE: Readonly<Record<string, string>> = {
   auto: "Insured Vehicle",
   dental: "Covered Members",
@@ -92,78 +83,45 @@ export function getInsurancePolicyFieldLabel(
     : field.label;
 }
 
-function getInsurancePolicyTypeLabel(policyType: string): string {
-  return getDocumentFieldOptionLabel(INSURANCE_POLICY_TYPE_OPTIONS, policyType);
+function mapInsurancePolicyFields(
+  get: (key: string) => string,
+): InsurancePolicyDocumentFields {
+  return {
+    agentName: get("agentName"),
+    agentPhone: get("agentPhone"),
+    effectiveDate: get("effectiveDate"),
+    expirationDate: get("expirationDate"),
+    groupNumber: get("groupNumber"),
+    insured: get("insured"),
+    insurer: get("insurer"),
+    memberId: get("memberId"),
+    planName: get("planName"),
+    policyNumber: get("policyNumber"),
+    policyType: get("policyType"),
+    policyholder: get("policyholder"),
+    rxBin: get("rxBin"),
+    rxGroup: get("rxGroup"),
+    rxPcn: get("rxPcn"),
+  };
 }
 
 export function readInsurancePolicyFields(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<InsurancePolicyDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const read = (key: string) => readStringDocumentField(source, key, issues);
-  const fields: InsurancePolicyDocumentFields = {
-    policyType: read("policyType"),
-    insurer: read("insurer"),
-    planName: read("planName"),
-    policyNumber: read("policyNumber"),
-    memberId: read("memberId"),
-    groupNumber: read("groupNumber"),
-    rxBin: read("rxBin"),
-    rxPcn: read("rxPcn"),
-    rxGroup: read("rxGroup"),
-    policyholder: read("policyholder"),
-    insured: read("insured"),
-    effectiveDate: read("effectiveDate"),
-    expirationDate: read("expirationDate"),
-    agentName: read("agentName"),
-    agentPhone: read("agentPhone"),
-  };
-
-  addDateOnlyFormatIssue(issues, "effectiveDate", fields.effectiveDate);
-  addDateOnlyFormatIssue(issues, "expirationDate", fields.expirationDate);
-  addDateOrderIssue(issues, {
-    endDate: fields.expirationDate,
-    endField: "expirationDate",
-    message: "Expected an expiration date on or after the effective date.",
-    startDate: fields.effectiveDate,
-  });
-  const rxBin = fields.rxBin.trim();
-  if (rxBin.length > 0 && !RX_BIN_PATTERN.test(rxBin)) {
-    addFormatIssue(issues, "rxBin", fields.rxBin, "Expected a 6-digit Rx BIN.");
-  }
-
-  return { fields, issues };
+  return readProjectedFieldsWithRust(
+    INSURANCE_POLICY_DOCUMENT_KIND,
+    source,
+    mapInsurancePolicyFields,
+  );
 }
 
 export function readInsurancePolicyFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): InsurancePolicyDocumentFields {
-  return readInsurancePolicyFields(source).fields;
+  return readStringFieldValues(source, mapInsurancePolicyFields);
 }
 
 const untitledTitle = "Untitled insurance policy";
-
-// "Acme Mutual Health Insurance", degrading to whichever of insurer and type
-// are set, then to the last four characters of the policy or member number
-// (never a whole identifier: see identifierEnding), then to the untitled title.
-function deriveInsurancePolicyTitle(
-  fields: InsurancePolicyDocumentFields,
-): string {
-  const policyType = fields.policyType.trim();
-  const typeLabel =
-    policyType === "other" ? "" : getInsurancePolicyTypeLabel(policyType);
-  const insurer = fields.insurer.trim();
-  if (insurer.length > 0 || typeLabel.length > 0) {
-    return [insurer, typeLabel, "Insurance"]
-      .filter((part) => part.length > 0)
-      .join(" ");
-  }
-
-  const ending = identifierEnding(fields.policyNumber, fields.memberId);
-  return ending.length > 0
-    ? `Insurance Policy ending ${ending}`
-    : untitledTitle;
-}
 
 export const INSURANCE_POLICY_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
   { label: "Card Front", slotId: "card-front" },
@@ -180,15 +138,10 @@ export const INSURANCE_POLICY_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
 export const insurancePolicyDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Insurance Policy",
-    extractCalendarItems: createExpirationCalendarExtractor({
-      fieldKey: "expirationDate",
-    }),
+    extractCalendarItems: extractDocumentCalendarWithRust,
     kind: INSURANCE_POLICY_DOCUMENT_KIND,
     label: "insurance policy",
-    project: structuredFieldsProjector(
-      readInsurancePolicyFields,
-      deriveInsurancePolicyTitle,
-    ),
+    project: projectDocumentWithRust,
     searchAliases: ["policies"],
     untitledTitle,
   };

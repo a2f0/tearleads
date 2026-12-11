@@ -31,11 +31,19 @@ bun run perf:rust-core -- --record --id <NNN-name> --label '<what changed>' \
 | `--output <path>` | Read and write another ledger file. |
 
 Companion Rust/WASM profiling commands live in [`@tearleads/core`](../core/README.md#commands):
-`bun run perf:wasm-size` (`--symbols --top 40 --out <path> --diff <base.json>`)
-attributes WASM binary sections and crate/function code size against the
-`600,000 B` gzip budget, and `bun run perf:rust-native` (`bench:rust` /
+`bun run perf:wasm-size` (`--symbols --top 40 --out <path> --diff <base.json>`,
+plus `--engine` for `tearleads-engine-wasm`) attributes WASM binary sections
+and crate/function code size against the `600,000 B` (`1,350,000 B` for
+`--engine`) gzip budget, and `bun run perf:rust-native` (`bench:rust` /
 `profile:rust`) measures pure native Rust latency and per-operation heap churn
 (`Allocs/op`, `Alloc B/op`, `Peak Live B`).
+
+For browser OPFS-SAHPool head-to-head benchmarking of `/engine-worker.js`
+against [`packages/sqlite-worker`](../sqlite-worker/) across Chromium, Firefox,
+and WebKit, run `bun run perf:engine-worker`
+([`benchmarkEngineWorker.ts`](../app-web/scripts/benchmarkEngineWorker.ts));
+its committed baseline lives in
+[`results/engine-worker/cross-browser-baseline.md`](results/engine-worker/cross-browser-baseline.md).
 
 There is no backend flag. Each operation declares its backend in its suite
 file, which is the source of truth.

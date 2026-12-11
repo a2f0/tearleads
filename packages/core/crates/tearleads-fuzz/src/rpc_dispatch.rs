@@ -87,43 +87,50 @@ fn discovers_registered_protobuf_rpc_methods() {
     );
 }
 
+pub(crate) fn check_raw_rpc_dispatch(bytes: &[u8]) {
+    assert_valid_rpc_response(&tearleads_core::dispatch_bytes(bytes));
+    assert_valid_rpc_response(&tearleads_client::dispatch_bytes(bytes));
+    assert_valid_rpc_response(&tearleads_viewmodels::dispatch_bytes(bytes));
+    assert_valid_rpc_response(&tearleads_ffi::dispatch_owned_bytes(bytes.to_owned()));
+}
+
 #[test]
 fn fuzz_raw_rpc_dispatch_never_panics() {
-    bolero::check!().with_type::<Vec<u8>>().for_each(|bytes| {
-        assert_valid_rpc_response(&tearleads_core::dispatch_bytes(bytes));
-        assert_valid_rpc_response(&tearleads_client::dispatch_bytes(bytes));
-        assert_valid_rpc_response(&tearleads_viewmodels::dispatch_bytes(bytes));
-        assert_valid_rpc_response(&tearleads_ffi::dispatch_owned_bytes(bytes.clone()));
-    });
+    bolero::check!()
+        .with_type::<Vec<u8>>()
+        .for_each(|bytes| check_raw_rpc_dispatch(bytes));
+}
+
+pub(crate) fn check_registered_rpc_method_payload(input: &(usize, Vec<u8>)) {
+    let (method_idx, payload) = input;
+    let methods = &*ALL_RPC_METHODS;
+    assert_ne!(methods.len(), 0);
+    let method = &methods[*method_idx % methods.len()];
+    // Avoid mutating the process-global ViewModelSession registry in
+    // unrelated random fuzz iterations; ViewModelSession lifecycle and
+    // capacity bounds are fuzzed directly on isolated instances.
+    if method.ends_with("/CreateViewModelSession") {
+        return;
+    }
+    let envelope = RpcRequest {
+        method: method.clone(),
+        payload: payload.clone(),
+    };
+    let encoded = envelope.encode_to_vec();
+    let resp = assert_valid_rpc_response(&tearleads_ffi::dispatch_owned_bytes(encoded));
+    if let Some(rpc_response::Result::Error(ref err)) = resp.result {
+        assert_ne!(
+            err.code,
+            i32::from(ErrorCode::Unimplemented),
+            "registered Protobuf method {method} must be routed by tearleads-ffi"
+        );
+    }
 }
 
 #[test]
 fn fuzz_every_registered_rpc_method_with_arbitrary_payload() {
-    let methods = &*ALL_RPC_METHODS;
-    assert_ne!(methods.len(), 0);
-
+    assert_ne!(ALL_RPC_METHODS.len(), 0);
     bolero::check!()
         .with_type::<(usize, Vec<u8>)>()
-        .for_each(|(method_idx, payload)| {
-            let method = &methods[*method_idx % methods.len()];
-            // Avoid mutating the process-global ViewModelSession registry in
-            // unrelated random fuzz iterations; ViewModelSession lifecycle and
-            // capacity bounds are fuzzed directly on isolated instances.
-            if method.ends_with("/CreateViewModelSession") {
-                return;
-            }
-            let envelope = RpcRequest {
-                method: method.clone(),
-                payload: payload.clone(),
-            };
-            let encoded = envelope.encode_to_vec();
-            let resp = assert_valid_rpc_response(&tearleads_ffi::dispatch_owned_bytes(encoded));
-            if let Some(rpc_response::Result::Error(ref err)) = resp.result {
-                assert_ne!(
-                    err.code,
-                    i32::from(ErrorCode::Unimplemented),
-                    "registered Protobuf method {method} must be routed by tearleads-ffi"
-                );
-            }
-        });
+        .for_each(check_registered_rpc_method_payload);
 }

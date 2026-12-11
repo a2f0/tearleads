@@ -14,6 +14,10 @@ use super::table::{
     require_string, require_timestamp_ms, validate_backup_table_columns,
 };
 use super::{BackupError, DocumentPurgeConflict};
+use crate::repos::checkpoints::{
+    DocumentPurgeCheckpointDecision, DocumentPurgeCheckpointRef,
+    decide_document_purge_checkpoint_transition,
+};
 
 const PURGE_TABLE: &str = "document_purge_checkpoints";
 const PURGE_LABEL: &str = "Document purge checkpoint";
@@ -23,11 +27,6 @@ const PURGE_COLUMNS: &[&str] = &[
     "document_manifest_hash",
     "purge_event_hash",
     "updated_at",
-];
-const PURGE_IMMUTABLE: &[&str] = &[
-    "organization_id",
-    "document_manifest_hash",
-    "purge_event_hash",
 ];
 
 const INCIDENT_TABLE: &str = "security_incidents";
@@ -116,38 +115,32 @@ pub fn merge_document_purge_checkpoints(
             );
             continue;
         };
-        let disagrees = PURGE_IMMUTABLE
-            .iter()
-            .any(|&col| current_row.get(col) != restored_row.get(col));
-        if disagrees {
+        let current_org = require_string(current_row, "organization_id", PURGE_LABEL)?;
+        let current_doc_hash = require_hash(current_row, "document_manifest_hash", PURGE_LABEL)?;
+        let current_purge_hash = require_hash(current_row, "purge_event_hash", PURGE_LABEL)?;
+        let restored_org = require_string(&restored_row, "organization_id", PURGE_LABEL)?;
+        let restored_doc_hash = require_hash(&restored_row, "document_manifest_hash", PURGE_LABEL)?;
+        let restored_purge_hash = require_hash(&restored_row, "purge_event_hash", PURGE_LABEL)?;
+        if decide_document_purge_checkpoint_transition(
+            Some(DocumentPurgeCheckpointRef {
+                organization_id: current_org,
+                document_manifest_hash: current_doc_hash,
+                purge_event_hash: current_purge_hash,
+            }),
+            DocumentPurgeCheckpointRef {
+                organization_id: restored_org,
+                document_manifest_hash: restored_doc_hash,
+                purge_event_hash: restored_purge_hash,
+            },
+        ) == DocumentPurgeCheckpointDecision::Equivocation
+        {
             let conflict = DocumentPurgeConflict {
                 document_id: require_string(current_row, "document_id", PURGE_LABEL)?.to_owned(),
-                organization_id: require_string(current_row, "organization_id", PURGE_LABEL)?
-                    .to_owned(),
-                current_document_manifest_hash: require_hash(
-                    current_row,
-                    "document_manifest_hash",
-                    PURGE_LABEL,
-                )?
-                .to_owned(),
-                current_purge_event_hash: require_hash(
-                    current_row,
-                    "purge_event_hash",
-                    PURGE_LABEL,
-                )?
-                .to_owned(),
-                restored_document_manifest_hash: require_hash(
-                    &restored_row,
-                    "document_manifest_hash",
-                    PURGE_LABEL,
-                )?
-                .to_owned(),
-                restored_purge_event_hash: require_hash(
-                    &restored_row,
-                    "purge_event_hash",
-                    PURGE_LABEL,
-                )?
-                .to_owned(),
+                organization_id: current_org.to_owned(),
+                current_document_manifest_hash: current_doc_hash.to_owned(),
+                current_purge_event_hash: current_purge_hash.to_owned(),
+                restored_document_manifest_hash: restored_doc_hash.to_owned(),
+                restored_purge_event_hash: restored_purge_hash.to_owned(),
             };
             return Err(BackupError::PurgeConflict(Box::new(conflict)));
         }

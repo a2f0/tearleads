@@ -10,6 +10,7 @@ import {
   listLocalCalendarSources,
   queryLocalCalendarItems,
 } from "@tearleads/client-sdk";
+import { DocumentValueKind } from "@tearleads/core";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
@@ -19,7 +20,7 @@ import {
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-projectors/appDocumentProjectors";
-import { yearMonthToLastDayIso } from "./documentCalendarExtractors";
+import { validateDocumentValueWithRust } from "../../utils/rustDocumentProjector";
 
 function findProjector(kind: string) {
   const projector = APP_DOCUMENT_PROJECTOR_DEFINITIONS.find(
@@ -93,11 +94,16 @@ async function seedDocument(
 
 describe("documentCalendarExtractors", () => {
   test("converts YYYY-MM values to last day of month including leap years", () => {
-    expect(yearMonthToLastDayIso("2028-02")).toBe("2028-02-29");
-    expect(yearMonthToLastDayIso("2026-02")).toBe("2026-02-28");
-    expect(yearMonthToLastDayIso("2026-04")).toBe("2026-04-30");
-    expect(yearMonthToLastDayIso("2026-13")).toBeNull();
-    expect(yearMonthToLastDayIso("2026-02-15")).toBeNull();
+    const toLastDay = (value: string) =>
+      validateDocumentValueWithRust(
+        DocumentValueKind.YEAR_MONTH_TO_LAST_DAY_ISO,
+        value,
+      ).normalizedValue;
+    expect(toLastDay("2028-02")).toBe("2028-02-29");
+    expect(toLastDay("2026-02")).toBe("2026-02-28");
+    expect(toLastDay("2026-04")).toBe("2026-04-30");
+    expect(toLastDay("2026-13")).toBeNull();
+    expect(toLastDay("2026-02-15")).toBeNull();
   });
 
   test("extracts calendar items across all 12 dated document kinds and todo lists", () => {

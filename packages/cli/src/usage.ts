@@ -12,6 +12,7 @@ export const usage = `Usage: tearleads <command> [--env production|staging|devel
        tearleads restore <file.tbu> [--inspect] [--force]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
        tearleads restore-matrix-secrets <directory> [--name <folder>]
+       tearleads export-keepass <file.kdbx> [--name <folder>]
        tearleads export-matrix-secrets <directory> [--name <folder>]
        tearleads storage path|status|clear [--env <target>]
 
@@ -46,6 +47,8 @@ Commands:
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
              under your root: one folder per directory, one .env file per .env
              file, and one passcode per other file.
+  export-keepass  Write a folder as a new KeePass (.kdbx) database: one group
+             per folder, one entry per passcode.
   export-matrix-secrets  Write a restored matrix-secrets folder back out to a
              new or empty directory: one directory per folder, one .env file
              per .env file, and one file per passcode with Contents.
@@ -62,16 +65,16 @@ whoami, orgs, ls, seed, backup, and the import restore commands keep each
 identity's data in an encrypted local store between runs, so a later run pulls
 only what changed; restore replaces that local store from a .tbu backup archive.
 --ephemeral makes one of them start from an empty database in memory instead
-and leave nothing behind, as verify-seed, seed-sync-refusals,
-export-matrix-secrets, and any command with --key-stdin or --api-url always
-do. storage shows and clears the store.
+and leave nothing behind, as verify-seed, seed-sync-refusals, the export
+commands, and any command with --key-stdin or --api-url always do. storage
+shows and clears the store.
 
 --key-stdin reads a one-time recovery key for commands that sign in (not
 login, logout, identities, switch, restore, or storage), from the terminal
 without echo or from piped stdin, and keeps it out of the Keychain or keyring.
-It cannot be combined with --identity or --label. backup (without --no-password)
-and restore-keepass also read a password, so with --key-stdin they need a
-terminal to ask for both.
+It cannot be combined with --identity or --label. backup (without --no-password),
+restore-keepass, and export-keepass also read a password, so with --key-stdin
+they need a terminal to ask for both.
 
 Creating an account means agreeing to the Tearleads Privacy Policy and Terms of
 Service. register, and seed --roster for each member account it creates, print
@@ -96,6 +99,13 @@ restore-matrix-secrets reads the folder on this machine first. --name names
 the new folder (default: the directory's name). Comments in .env files, hidden
 entries, symbolic links, and files over 1 MiB are left out; every run makes a
 new folder.
+
+export-keepass picks the folder to export with --name, by its name under your
+root or its ID (default: the file's name without .kdbx), and asks twice for the
+new database's master password. It writes KDBX 4 with Argon2id, keeps the
+KeePass entry IDs of passcodes restore-keepass made, and writes the file 0600;
+it never overwrites, and documents that are not passcodes and attachments are
+left out.
 
 export-matrix-secrets picks the folder to export with --name, by its name
 under your root or its ID (default: the directory's name, as restore names

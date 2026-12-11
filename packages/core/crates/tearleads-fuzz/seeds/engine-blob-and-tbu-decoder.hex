@@ -1,0 +1,10 @@
+# target: engine::fuzz_encrypted_blob_envelope_and_tbu_v19_decoder_never_panic
+# ByteSliceDriver-encoded Vec<u8> seeds for encrypted blob envelope and .tbu v19 archive decoders
+# empty
+empty
+# TBU1 v19 header bytes
+9e5442553100130000000102030405060708090a0b0c0d0e0f000102030405060708090a0b000186a0
+# TLB2 truncated envelope header
+3c544c4232000000087b2276223a327d
+# non-magic binary payload
+2000010203feff807f
