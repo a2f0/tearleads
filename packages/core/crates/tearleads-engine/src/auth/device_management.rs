@@ -22,6 +22,7 @@ use super::device_keys::{
 };
 pub(crate) use super::device_management_ops::persist_chain_head_and_enrollment;
 pub use super::device_management_ops::{remove_user_device, rotate_user_device_key_epoch};
+use super::{copy_zeroized_secrets, is_stale_device_chain_head_key_error};
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, f64_to_u64};
@@ -320,7 +321,7 @@ where
         else {
             continue;
         };
-        let raw: Vec<[u8; 32]> = secrets.iter().map(|s| **s).collect();
+        let raw = copy_zeroized_secrets(&secrets);
         let authored = author_user_device_state(
             crypto,
             rng,
@@ -429,9 +430,9 @@ where
         actor.unwrap_secret_key(),
     ) {
         Ok(recovered) => Ok(Some(recovered.secrets_by_epoch.into_values().collect())),
-        Err(SyncError::Protocol(msg))
+        Err(err)
             if attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS
-                && msg.contains("does not match verified device chain head") =>
+                && is_stale_device_chain_head_key_error(&err) =>
         {
             Ok(None)
         }

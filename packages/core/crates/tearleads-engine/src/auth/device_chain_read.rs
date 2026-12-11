@@ -7,18 +7,20 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
-    advance_user_device_chain_checkpoint, get_user_device_chain_checkpoint,
-    upsert_trusted_user_identity_pin,
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
+    get_user_device_chain_checkpoint,
 };
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{Obligations, read_artifact};
-use tearleads_core::pqc::{
-    ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
+
+pub use super::device_chain_pins::self_pin_root_identity;
+use super::device_chain_pins::{
+    RootPinPolicy, verify_against_stored_checkpoint, verify_root_identity_pin,
+    verify_server_head_agreement,
 };
 
 use super::device_keys::{AuthoredDeviceStateBundle, DevicePublicKeys, PreviousChainContext};
@@ -57,54 +59,19 @@ impl VerifiedDeviceChainSnapshot {
     }
 }
 
-/// Validates root ML-DSA-87 + ML-KEM-1024 public keys and upserts a
-/// [`IdentityPinProvenance::SelfPin`] row in `trusted_user_identity_pins`.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid key lengths/encoding or pin equivocation.
-pub fn self_pin_root_identity<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    now_iso: &str,
-) -> Result<TrustedUserIdentityPin, SyncError> {
-    if root_signing_public_key.len() != ML_DSA87_PUBLIC_KEY_BYTES {
-        return Err(SyncError::Crypto(format!(
-            "root signing public key must be {ML_DSA87_PUBLIC_KEY_BYTES} bytes"
-        )));
-    }
-    if root_recovery_public_key.len() != ML_KEM1024_PUBLIC_KEY_BYTES
-        || !ml_kem1024_is_valid_public_key(root_recovery_public_key)
-    {
-        return Err(SyncError::Crypto(
-            "root recovery public key is not a valid ML-KEM-1024 public key".to_owned(),
-        ));
-    }
-    let pin = TrustedUserIdentityPin {
-        identity_trust_domain: api_origin.to_owned(),
-        user_id: user_id.to_owned(),
-        format_version: 1,
-        signing_suite: "ML-DSA-87".to_owned(),
-        signing_public_key: encode_canonical_base64(root_signing_public_key),
-        signing_key_fingerprint: hex_lower(&sha256_bytes(root_signing_public_key)),
-        encapsulation_suite: "ML-KEM-1024".to_owned(),
-        encapsulation_public_key: encode_canonical_base64(root_recovery_public_key),
-        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(root_recovery_public_key)),
-        first_seen_at: now_iso.to_owned(),
-        provenance: IdentityPinProvenance::SelfPin,
-    };
-    Ok(upsert_trusted_user_identity_pin(storage, &pin)?)
-}
-
 /// Fetches and verifies the full device chain from `GET /auth/device-states/{userId}`,
 /// returning `Ok(None)` when the user has not yet committed genesis (refusing an
 /// empty chain if a local checkpoint already exists).
 ///
+/// The supplied root public keys must match an existing
+/// `trusted_user_identity_pins` row for `(api_origin, user_id)` (established via
+/// [`self_pin_root_identity`]); unpinned or mismatched calls fail closed so
+/// rollback and equivocation protection cannot be silently reset.
+///
 /// # Errors
-/// Returns [`SyncError`] on HTTP failure, signature/keying refusal, rollback,
-/// or equivocation against `user_device_chain_checkpoints`.
+/// Returns [`SyncError`] on missing/conflicting root identity pin, HTTP failure,
+/// signature/keying refusal, rollback, or equivocation against
+/// `user_device_chain_checkpoints`.
 pub fn fetch_optional_verified_device_chain<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -125,14 +92,17 @@ where
         root_signing_public_key,
         root_recovery_public_key,
         now_iso,
+        RootPinPolicy::RequirePinned,
         true,
     )
 }
 
 /// Fetches and cryptographically verifies the user's device chain against any
 /// stored `user_device_chain_checkpoints` row WITHOUT mutating SQLite, so
-/// multi-step workflows (such as pairing finish) can perform additional checks
-/// before committing the checkpoint atomically in a single `SAVEPOINT`.
+/// `finish_device_pairing` can verify chain membership and unwrap user keys
+/// before committing the root pin, checkpoint, and enrollment atomically in a
+/// single `SAVEPOINT`. If a `trusted_user_identity_pins` row already exists for
+/// `(api_origin, user_id)`, the supplied root keys must still match it.
 pub(crate) fn fetch_optional_verified_device_chain_unpersisted<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -153,10 +123,12 @@ where
         root_signing_public_key,
         root_recovery_public_key,
         now_iso,
+        RootPinPolicy::AllowUnpinnedForPairing,
         false,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch_optional_verified_device_chain_inner<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -164,6 +136,7 @@ fn fetch_optional_verified_device_chain_inner<S, H, K>(
     root_signing_public_key: &[u8],
     root_recovery_public_key: &[u8],
     now_iso: &str,
+    pin_policy: RootPinPolicy,
     persist_checkpoint: bool,
 ) -> Result<Option<VerifiedDeviceChainSnapshot>, SyncError>
 where
@@ -174,6 +147,14 @@ where
     validate_path_segment(user_id, "userId")?;
     let root_signing_fp = hex_lower(&sha256_bytes(root_signing_public_key));
     let root_recovery_fp = hex_lower(&sha256_bytes(root_recovery_public_key));
+    verify_root_identity_pin(
+        storage,
+        client.api_origin(),
+        user_id,
+        &root_signing_fp,
+        &root_recovery_fp,
+        pin_policy,
+    )?;
     let stored_cp = get_user_device_chain_checkpoint(
         storage,
         client.api_origin(),
@@ -200,15 +181,12 @@ where
         return Ok(None);
     }
 
-    let identity = RootIdentity::new(user_id, root_signing_public_key, root_recovery_public_key);
-    let mut run = ChainRun::start(&identity, None, ChainMode::Chain)?;
-    let mut obligations = Obligations::new();
-    for link in &fetched.links {
-        let art = artifact_from_json(link)?;
-        read_artifact(Some(&art), "link", |v| run.advance(v, &mut obligations))??;
-    }
-    verify_obligations(&obligations)?;
-    let advance = run.finish()?;
+    let advance = verify_device_chain_links(
+        user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
+        &fetched.links,
+    )?;
     let head_state = advance.head.clone().ok_or_else(|| {
         SyncError::Protocol("verified non-empty device chain missing head state".to_owned())
     })?;
@@ -236,23 +214,6 @@ where
         &advance.state_hashes,
     )?;
 
-    let (devices, device_public_keys) = index_chain_devices(&advance.added_devices)?;
-    let key_epoch_fingerprints = advance
-        .opened_key_epochs
-        .iter()
-        .map(|e| e.user_encryption_key_fingerprint.clone())
-        .collect();
-    let chain = UserDeviceChain {
-        user_id: user_id.to_owned(),
-        root_signing_key_fingerprint: root_signing_fp.clone(),
-        root_recovery_key_fingerprint: root_recovery_fp.clone(),
-        head_version: head_state.version,
-        head_key_epoch: head_state.key_epoch,
-        head_user_encryption_key_fingerprint: head_state.user_encryption_key_fingerprint.clone(),
-        head_state_hash: Some(head_hash.clone()),
-        devices,
-        key_epoch_fingerprints,
-    };
     let candidate_checkpoint = UserDeviceChainCheckpoint {
         identity_trust_domain: client.api_origin().to_owned(),
         user_id: user_id.to_owned(),
@@ -267,38 +228,83 @@ where
     } else {
         candidate_checkpoint
     };
+    Ok(Some(build_verified_snapshot(
+        user_id, head_state, &advance, checkpoint,
+    )?))
+}
 
+fn build_verified_snapshot(
+    user_id: &str,
+    head_state: UserDeviceState,
+    advance: &tearleads_core::keying::device::progress::ChainAdvance,
+    checkpoint: UserDeviceChainCheckpoint,
+) -> Result<VerifiedDeviceChainSnapshot, SyncError> {
+    let (devices, device_public_keys) = index_chain_devices(&advance.added_devices)?;
+    let key_epoch_fingerprints = advance
+        .opened_key_epochs
+        .iter()
+        .map(|e| e.user_encryption_key_fingerprint.clone())
+        .collect();
+    let chain = UserDeviceChain {
+        user_id: user_id.to_owned(),
+        root_signing_key_fingerprint: checkpoint.root_signing_key_fingerprint.clone(),
+        root_recovery_key_fingerprint: checkpoint.root_recovery_key_fingerprint.clone(),
+        head_version: head_state.version,
+        head_key_epoch: head_state.key_epoch,
+        head_user_encryption_key_fingerprint: head_state.user_encryption_key_fingerprint.clone(),
+        head_state_hash: Some(checkpoint.state_hash.clone()),
+        devices,
+        key_epoch_fingerprints,
+    };
     let state_hashes: Vec<String> = advance.state_hashes.iter().map(|h| hex_lower(h)).collect();
-    Ok(Some(VerifiedDeviceChainSnapshot {
+    Ok(VerifiedDeviceChainSnapshot {
         chain,
         head_state,
         state_hashes,
         device_public_keys,
         checkpoint,
-    }))
+    })
 }
 
-fn verify_server_head_agreement(
-    server_head_version: Option<u64>,
-    server_head_hash: Option<&str>,
-    head_version: u64,
-    head_hash: &str,
-) -> Result<(), SyncError> {
-    if let Some(sv) = server_head_version
-        && sv != head_version
-    {
-        return Err(SyncError::Protocol(format!(
-            "device-states server head version {sv} disagreed with verified {head_version}"
-        )));
+fn verify_device_chain_links(
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+    links: &[Value],
+) -> Result<tearleads_core::keying::device::progress::ChainAdvance, SyncError> {
+    let identity = RootIdentity::new(user_id, root_signing_public_key, root_recovery_public_key);
+    let mut run = ChainRun::start(&identity, None, ChainMode::Chain)?;
+    let mut obligations = Obligations::new();
+    let mut advance_err: Option<SyncError> = None;
+    for link in links {
+        let art = match artifact_from_json(link) {
+            Ok(a) => a,
+            Err(err) => {
+                advance_err = Some(err);
+                break;
+            }
+        };
+        let step_res = match read_artifact(Some(&art), "link", |v| run.advance(v, &mut obligations))
+        {
+            Ok(r) => r,
+            Err(err) => {
+                advance_err = Some(err.into());
+                break;
+            }
+        };
+        if let Err(err) = step_res {
+            advance_err = Some(err.into());
+            break;
+        }
     }
-    if let Some(sh) = server_head_hash
-        && sh != head_hash
-    {
-        return Err(SyncError::Protocol(
-            "device-states server head stateHash disagreed with verified head hash".to_owned(),
-        ));
+    // Always settle ML-DSA-87 signature obligations FIRST (matching
+    // `sync/device_chain.rs` and `settleKeyingOutcome`) before surfacing any
+    // structural/transition refusal recorded on a later link.
+    verify_obligations(&obligations)?;
+    if let Some(err) = advance_err {
+        return Err(err);
     }
-    Ok(())
+    Ok(run.finish()?)
 }
 
 fn index_chain_devices(
@@ -367,42 +373,8 @@ where
     Ok(())
 }
 
-fn verify_against_stored_checkpoint(
-    api_origin: &str,
-    user_id: &str,
-    stored_cp: Option<&UserDeviceChainCheckpoint>,
-    head_ver_i64: i64,
-    state_hashes: &[[u8; 32]],
-) -> Result<(), SyncError> {
-    let Some(cp) = stored_cp else {
-        return Ok(());
-    };
-    let scope = format!("user_device_chain:{api_origin}/{user_id}");
-    if head_ver_i64 < cp.version {
-        return Err(RepoError::RollbackDetected {
-            scope,
-            stored_version: cp.version,
-            candidate_version: head_ver_i64,
-        }
-        .into());
-    }
-    let cp_idx = usize::try_from(cp.version - 1).map_err(|_| {
-        SyncError::Protocol("stored device chain checkpoint version invalid".to_owned())
-    })?;
-    let observed = state_hashes.get(cp_idx).map(|h| hex_lower(h));
-    if observed.as_deref() != Some(cp.state_hash.as_str()) {
-        return Err(RepoError::EquivocationDetected {
-            scope,
-            detail: format!(
-                "device chain at version {} forked from stored checkpoint",
-                cp.version
-            ),
-        }
-        .into());
-    }
-    Ok(())
-}
-
+/// Mirrors `sync/device_chain.rs::fetch_device_chain_pages` (`sync/` is kept
+/// untouched in this PR to avoid cross-PR overlap; consolidate once Wave 3 lands).
 struct FetchedDeviceChainLinks {
     links: Vec<Value>,
     head_version: Option<u64>,

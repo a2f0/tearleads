@@ -5,7 +5,10 @@
 //! (`GET /auth/two-factor`, `POST /auth/two-factor/*`), and active session
 //! listing/revocation (`GET /auth/sessions`, `DELETE /auth/sessions/{sessionId}`).
 
+mod device_chain_pins;
 mod device_chain_read;
+#[cfg(test)]
+pub(crate) use device_chain_read::fetch_optional_verified_device_chain_unpersisted;
 /// User device enrollment and verified chain persistence (`PUT /auth/device-state`).
 pub mod device_enrollment;
 mod device_enrollment_helpers;
@@ -381,4 +384,24 @@ pub(crate) fn opt_str(val: &Value, field: &str) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+/// Copies a slice of `Zeroizing<[u8; 32]>` user key-epoch secrets into a
+/// contiguous `Zeroizing<Vec<[u8; 32]>>` so temporary raw-key slices are wiped
+/// on drop.
+pub(crate) fn copy_zeroized_secrets(secrets: &[Zeroizing<[u8; 32]>]) -> Zeroizing<Vec<[u8; 32]>> {
+    Zeroizing::new(secrets.iter().map(|s| **s).collect())
+}
+
+/// Returns `true` when `fetch_and_open_user_device_keys` (`sync/device_keys.rs`)
+/// reported that the server's `/auth/device-state/keys` head moved concurrently
+/// past the chain head we just fetched.
+///
+/// Centralized here rather than adding a new `SyncError` variant because `sync/`
+/// is intentionally left untouched in this PR to preserve cross-PR non-overlap.
+pub(crate) fn is_stale_device_chain_head_key_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::Protocol(msg) if msg.contains("does not match verified device chain head")
+    )
 }

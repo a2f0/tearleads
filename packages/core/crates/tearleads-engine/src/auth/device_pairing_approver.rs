@@ -30,7 +30,7 @@ use super::device_management::{
     DeviceMutationActor, enforce_actor_headroom, persist_chain_head_and_enrollment,
     recover_secrets_for_mutation, require_chain,
 };
-use super::{opt_str, req_str};
+use super::{copy_zeroized_secrets, opt_str, req_str};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 
@@ -295,7 +295,7 @@ where
 struct CommittedPairingHead {
     version: u32,
     state_hash: String,
-    raw_secrets: Vec<[u8; 32]>,
+    raw_secrets: Zeroizing<Vec<[u8; 32]>>,
     root_signing_fp: String,
     root_recovery_fp: String,
 }
@@ -360,7 +360,7 @@ where
             else {
                 continue;
             };
-            let raw: Vec<[u8; 32]> = secrets.iter().map(|s| **s).collect();
+            let raw = copy_zeroized_secrets(&secrets);
             let version = u32::try_from(snap.checkpoint.version).map_err(|_| {
                 SyncError::Protocol("device chain checkpoint version out of u32 range".to_owned())
             })?;
@@ -377,7 +377,7 @@ where
         else {
             continue;
         };
-        let raw: Vec<[u8; 32]> = secrets.iter().map(|s| **s).collect();
+        let raw = copy_zeroized_secrets(&secrets);
         let add_spec = AuthoredDeviceSpec {
             device_id: &candidate.device_id,
             signing_public_key: &candidate.signing_public_key,

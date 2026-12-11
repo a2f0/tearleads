@@ -8,6 +8,7 @@ use tearleads_client::repos::device_enrollments::{
 };
 use zeroize::Zeroizing;
 
+use super::copy_zeroized_secrets;
 pub use super::device_chain_read::{
     VerifiedDeviceChainSnapshot, commit_device_state_bundle, fetch_optional_verified_device_chain,
     self_pin_root_identity,
@@ -177,7 +178,7 @@ where
         else {
             continue;
         };
-        let raw_secrets: Vec<[u8; 32]> = key_epoch_secrets.iter().map(|s| **s).collect();
+        let raw_secrets = copy_zeroized_secrets(&key_epoch_secrets);
         let authored = author_enrollment_transition(
             crypto,
             rng,

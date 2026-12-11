@@ -13,7 +13,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::auth::device_enrollment::{
     DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
-    fetch_optional_verified_device_chain,
+    fetch_optional_verified_device_chain, self_pin_root_identity,
 };
 use crate::auth::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, author_user_device_state,
@@ -46,6 +46,15 @@ fn device_chain_read_refuses_rollback_equivocation_and_server_head_mismatch() {
     let origin = "https://api.tearleads.test";
     let uid = "77777777-7777-4777-8777-777777777777";
     let root = gen_root_keys(&mut rng);
+    self_pin_root_identity(
+        &mut db,
+        origin,
+        uid,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+        "2026-06-01T00:00:00.000Z",
+    )
+    .unwrap();
     let (v1_link, v2_link, v2_fork_link, v3_fork_link, v2_head_hash) =
         build_forkable_two_step_chain(&mut rng, uid, &root);
 
@@ -315,7 +324,7 @@ impl HttpPort for CrashAfterPutHttp {
 }
 
 #[test]
-fn device_enrollment_crash_recovery_from_pending_and_removed_and_non_conflict_409() {
+fn device_enrollment_crash_recovery_from_pending_and_removed() {
     let dir = TempTestDir::new("auth-enroll-crash");
     let mut db = open_chacha_db(&dir, "crash.db", 0x72);
     let mut rng = TestRng(72);

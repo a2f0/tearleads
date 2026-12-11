@@ -13,6 +13,7 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroizing;
 
+use super::copy_zeroized_secrets;
 use super::device_enrollment::{
     MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, commit_device_state_bundle, decode_enrollment_keys,
     encode_key_epoch_secrets, is_device_state_conflict,
@@ -53,7 +54,12 @@ where
     R: RngPort + ?Sized,
 {
     let api_origin = client.api_origin().to_owned();
-    let device_removing_itself = actor.acting_device_id() == Some(target_device_id);
+    let stored_is_target =
+        get_user_device_enrollment(storage, &api_origin, user_id)?.is_some_and(|row| {
+            row.status != DeviceEnrollmentStatus::Removed && row.device_id == target_device_id
+        });
+    let device_removing_itself =
+        actor.acting_device_id() == Some(target_device_id) || stored_is_target;
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
         let snap = require_chain(
@@ -73,7 +79,7 @@ where
         let mut next_secret = Zeroizing::new([0_u8; 32]);
         rng.fill_bytes(&mut *next_secret)?;
         secrets.push(next_secret);
-        let raw: Vec<[u8; 32]> = secrets.iter().map(|s| **s).collect();
+        let raw = copy_zeroized_secrets(&secrets);
         let empty_labels = BTreeMap::new();
         let authored = author_user_device_state(
             crypto,
@@ -187,7 +193,7 @@ where
         let mut next_secret = Zeroizing::new([0_u8; 32]);
         rng.fill_bytes(&mut *next_secret)?;
         secrets.push(next_secret);
-        let raw: Vec<[u8; 32]> = secrets.iter().map(|s| **s).collect();
+        let raw = copy_zeroized_secrets(&secrets);
         let empty_labels = BTreeMap::new();
         let authored = author_user_device_state(
             crypto,

@@ -49,6 +49,8 @@ pub enum InitiatorPairingState {
     Finishing(ApprovedPairingPayload),
     /// Pairing completed and local enrollment persisted (terminal).
     Finished,
+    /// Pairing rendezvous expired on the server (HTTP 404, terminal).
+    Expired,
     /// Pairing rendezvous was cancelled (terminal).
     Cancelled,
 }
@@ -58,6 +60,8 @@ pub enum InitiatorPairingState {
 pub enum InitiatorPairingEvent {
     /// Verified `completed` status payload observed from the server.
     ObserveApproved(ApprovedPairingPayload),
+    /// Server returned `404` for the pairing rendezvous before approval.
+    Expire,
     /// Caller began [`super::device_pairing::finish_device_pairing`].
     BeginFinish,
     /// Finishing succeeded and local enrollment persisted.
@@ -79,6 +83,9 @@ pub fn transition_initiator_pairing(
     match (state, event) {
         (InitiatorPairingState::Pending, InitiatorPairingEvent::ObserveApproved(payload)) => {
             Ok(InitiatorPairingState::Approved(payload))
+        }
+        (InitiatorPairingState::Pending, InitiatorPairingEvent::Expire) => {
+            Ok(InitiatorPairingState::Expired)
         }
         (InitiatorPairingState::Approved(payload), InitiatorPairingEvent::BeginFinish) => {
             Ok(InitiatorPairingState::Finishing(payload.clone()))
@@ -148,6 +155,8 @@ pub enum DevicePairingPollOutcome {
     },
     /// Approving device completed pairing and the HMAC approval tag verified.
     Approved(ApprovedPairingPayload),
+    /// Pairing rendezvous expired or was deleted on the server (HTTP 404).
+    Expired,
 }
 
 /// Result of [`super::device_pairing::finish_device_pairing`] after authenticating,

@@ -25,6 +25,7 @@ use super::device_keys::{
     generate_user_device_keys,
 };
 use super::device_state_author::AuthoredDeviceStateBundle;
+use super::{copy_zeroized_secrets, is_stale_device_chain_head_key_error};
 use crate::sync::SyncError;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
@@ -106,7 +107,7 @@ pub(super) fn persist_enrolled_from_recovered<S: StoragePort + ?Sized>(
     allow_recovery_replacement: bool,
     now_iso: &str,
 ) -> Result<DeviceEnrollmentOutcome, SyncError> {
-    let raw: Vec<[u8; 32]> = key_epoch_secrets.iter().map(|s| **s).collect();
+    let raw = copy_zeroized_secrets(&key_epoch_secrets);
     let version = u32::try_from(snap.checkpoint.version)
         .map_err(|_| SyncError::Protocol("checkpoint version out of u32 range".to_owned()))?;
     let row = build_enrollment_row(
@@ -288,9 +289,9 @@ where
             &root_keys.recovery_secret_key,
         ) {
             Ok(recovered) => Ok(Some(recovered.secrets_by_epoch.into_values().collect())),
-            Err(SyncError::Protocol(msg))
+            Err(err)
                 if attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS
-                    && msg.contains("does not match verified device chain head") =>
+                    && is_stale_device_chain_head_key_error(&err) =>
             {
                 Ok(None)
             }

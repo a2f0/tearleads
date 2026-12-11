@@ -37,8 +37,8 @@ pub use super::device_pairing_types::{
     transition_initiator_pairing,
 };
 use super::{
-    canonical_domain_bytes, canonical_obj, canonical_u64, is_lower_hex_of_len, req_str,
-    send_unauthenticated_json,
+    canonical_domain_bytes, canonical_obj, canonical_u64, copy_zeroized_secrets,
+    is_lower_hex_of_len, req_str, send_unauthenticated_json,
 };
 use crate::sync::auth::{AuthenticateOptions, authenticate_with_signing_key};
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
@@ -176,6 +176,9 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
         InitiatorPairingState::Approved(approved) => {
             return Ok(DevicePairingPollOutcome::Approved(approved.clone()));
         }
+        InitiatorPairingState::Expired => {
+            return Ok(DevicePairingPollOutcome::Expired);
+        }
         other => {
             return Err(SyncError::Protocol(format!(
                 "cannot poll pairing session in state {other:?}"
@@ -187,7 +190,16 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
         name: PAIRING_STATUS_TOKEN_HEADER.to_owned(),
         value: (*session.status_token).clone(),
     }];
-    let resp = send_unauthenticated_json(api_origin, http, HttpMethod::Get, &path, &headers, None)?;
+    let resp =
+        match send_unauthenticated_json(api_origin, http, HttpMethod::Get, &path, &headers, None) {
+            Ok(resp) => resp,
+            Err(SyncError::HttpStatus { status: 404, .. }) => {
+                session.state =
+                    transition_initiator_pairing(&session.state, InitiatorPairingEvent::Expire)?;
+                return Ok(DevicePairingPollOutcome::Expired);
+            }
+            Err(err) => return Err(err),
+        };
     let resp_id = req_str(&resp, "pairingId", "device-pairing status")?;
     if resp_id != session.pairing_id {
         return Err(SyncError::Protocol(
@@ -398,7 +410,7 @@ where
         &session.device_keys.encapsulation_secret_key,
     )?;
     let secrets: Vec<Zeroizing<[u8; 32]>> = recovered.secrets_by_epoch.into_values().collect();
-    let raw: Vec<[u8; 32]> = secrets.iter().map(|s| **s).collect();
+    let raw = copy_zeroized_secrets(&secrets);
     let version = u32::try_from(snap.checkpoint.version)
         .map_err(|_| SyncError::Protocol("checkpoint version out of u32 range".to_owned()))?;
     let row = build_enrollment_row(
