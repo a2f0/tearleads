@@ -48,8 +48,8 @@ multi-linked document independently without a spanning member:
 
 | Surface | Served To | Disclosed For Verification | Never Disclosed |
 | --- | --- | --- | --- |
-| `linkedContainerPublicPaths` | Authorized writers only (omitted for read-only readers) | Current root-to-leaf signed access manifests (`containerId`, `parentContainerId`, `parentManifestHash`, `containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`, `directGrants`, `referencedPrincipalHeads`, `referencedUserDeviceHeads`) plus public principal-policy evidence | Folder cleartext names/metadata, container KEKs, wrapped KEKs, sealed keyrings, predecessor bridges, other document or blob ciphertext, or decryption/mutation authority |
-| `documentContainerManifestHistory` | Authorized writers and read-only readers | Signed predecessor history and cited ancestor heads needed to verify chains from genesis, checkpoints, lineage floors, whole-path KEK currency, and historical writer-signed `signedBundle`s | Same secrecy boundary — public structural manifests only |
+| `linkedContainerPublicPaths` (alongside public principal-policy evidence) | Authorized writers only (omitted for read-only readers) | Current root-to-leaf signed access manifests (`containerId`, `parentContainerId`, `parentManifestHash`, `containerKeyEpochId`, `containerKeyPublicKey`, `metadataDocumentId`, `directGrants`, `referencedPrincipalHeads`, `referencedUserDeviceHeads`) plus public principal-policy evidence | Folder cleartext names/metadata, container KEKs, wrapped KEKs, sealed keyrings, predecessor bridges, other document or blob ciphertext, or decryption/mutation authority |
+| `documentContainerManifestHistory` | Authorized writers (full co-linked chain); read-only readers (historical `signedBundle` citations only) | For writers: signed predecessor history and cited ancestor heads needed to verify chains from genesis, checkpoints, lineage floors, and whole-path KEK currency. For read-only readers: signed structural container manifests cited by historical `signedBundle`s so readers can verify writer-signed content-key bundles | Same secrecy boundary — public structural manifests only |
 
 Combined with carried rekeys for multi-linked containers and their ancestors,
 writers verify that each child's pinned parent manifest carries the current
@@ -146,8 +146,8 @@ writer's. Each document content-key epoch therefore commits to its key (#3194):
 a 32-byte lowercase-hex HKDF-SHA-256 output under salt
 `tearleads.document.content-record-hkdf-salt` in info domain
 `tearleads.document.content-key-commitment` with the document id and epoch. It
-derives no record or plaintext-hash key, so two keys with one commitment would
-require a SHA-256 collision.
+derives no record or plaintext-hash key, and two keys with one commitment would
+be a SHA-256 collision.
 
 - **Epoch registration:** The bundle that opens an epoch declares its
   `contentKeyCommitment`, and the API stores it once with the epoch. Any bundle
