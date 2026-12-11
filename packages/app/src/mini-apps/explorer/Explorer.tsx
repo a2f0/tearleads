@@ -5,7 +5,6 @@ import type {
 import {
   useMiniAppRouteSegments,
   useWindowFileMenuItem,
-  useWindowRefreshMenuItem,
   useWindowSidebar,
 } from "@tearleads/windowing";
 import { useCallback, useEffect } from "react";
@@ -46,6 +45,7 @@ import { usePeerShareAdmission } from "./hooks/usePeerShareAdmission";
 import { EXPLORER_LABELS } from "./labels";
 import { ExplorerModalLayer } from "./modal/view";
 import { ExplorerPurgeProgressModal } from "./purge-progress/ExplorerPurgeProgressModal";
+import { useExplorerRefreshMenuItems } from "./toolbar/useExplorerRefreshMenuItems";
 import { useExplorerSearchBridge } from "./toolbar/useExplorerSearchBridge";
 import { useExplorerToolbarUpload } from "./toolbar/useExplorerToolbarUpload";
 import type { MiniAppWindowPosition } from "./types";
@@ -133,6 +133,11 @@ function explorerDetailModelProps(model: ExplorerModel) {
     hasDetachedRecoveryItems: model.hasDetachedRecoveryItems,
     recoveryActions: model.recoveryActions,
     recoveryCount: model.recoveryCount,
+    refreshRun: {
+      error: model.refreshError,
+      onCancel: model.handleCancelRefresh,
+      refreshing: model.isRefreshing,
+    },
     route: routeState.route,
     setSelectedId: routeState.selectExplorerItem,
   };
@@ -372,12 +377,13 @@ function ExplorerContent() {
     onClick: routeState.openSyncLanesRoute,
     priority: 120,
   });
-  useWindowRefreshMenuItem({
-    disabled: !model.explorer.ready || model.isRefreshing,
+  useExplorerRefreshMenuItems({
     onCancel: model.handleCancelRefresh,
+    onRebuild: model.handleRebuild,
     onRefresh: model.handleRefresh,
-    priority: 100,
+    ready: model.explorer.ready,
     refreshing: model.isRefreshing,
+    showRebuild: routeState.route.view === "sync-lanes",
   });
 
   return (

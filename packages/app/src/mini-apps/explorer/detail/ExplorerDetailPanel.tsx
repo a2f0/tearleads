@@ -52,6 +52,7 @@ import {
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
+import type { ExplorerRefreshRunStatus } from "./sync/ExplorerSyncRefreshStatus";
 import { useExplorerDetailAutoFocus } from "./useExplorerDetailAutoFocus";
 
 interface ExplorerDetailPanelProps {
@@ -145,6 +146,8 @@ interface ExplorerDetailPanelProps {
   recoveryActions?: ExplorerRecoveryActions | undefined;
   recoveryCount?: number | undefined;
   refreshError: string | null;
+  /** Explorer's refresh run, for the diagnostics hub's Sync tab. */
+  refreshRun?: ExplorerRefreshRunStatus | undefined;
   route: ExplorerRoute;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   selectedDocument: DocumentSummary | undefined;
@@ -258,6 +261,7 @@ function renderExplorerRouteDetail(
         openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
         recoveryActions={params.recoveryActions}
         recoveryCount={params.recoveryCount}
+        refreshRun={params.refreshRun}
         route={route}
         selectDocumentProjection={params.selectDocumentProjection}
         uploadManager={params.uploadManager}

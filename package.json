@@ -130,6 +130,7 @@
     "perf:realtime": "bun run --cwd packages/performance realtime",
     "perf:realtime-contention": "bun run --cwd packages/performance realtime:contention",
     "perf:reload": "bun run --cwd packages/performance reload",
+    "perf:refresh": "bun run --cwd packages/performance refresh",
     "perf:hydration": "bun run --cwd packages/performance hydration",
     "perf:rotations": "bun run --cwd packages/performance rotations",
     "perf:baselines": "bun run --cwd packages/performance baselines",

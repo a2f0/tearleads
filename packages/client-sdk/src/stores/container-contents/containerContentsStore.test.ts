@@ -390,7 +390,7 @@ test("refresh re-lists the root lane unwatermarked to surface a newly shared roo
       "peer-root",
     ]);
 
-    // The refresh button (reconcileNow -> refreshTree -> store.refresh()) probes
+    // A full refresh (reconcileNow -> refreshTree -> store.refresh()) probes
     // the root lane WITHOUT the persisted watermark and discovers the share.
     await store.refresh();
 

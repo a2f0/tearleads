@@ -69,7 +69,8 @@ interface ReconciliationService {
   resumeOwedDiscovery(): void;           // lanes an earlier boot left owed
   resetDiscovered(): void;               // re-arm after reconnect/relogin
   reconcileRootContainersNow(o?: RefreshRequestOptions): Promise<void>;
-  reconcileNow(o?: RefreshRequestOptions): Promise<void>;  // explicit "Refresh"
+  reconcileNow(o?: RefreshRequestOptions): Promise<void>;  // "Rebuild Sync State"
+  catchUpNow(o?: RefreshRequestOptions): Promise<void>;    // Explorer "Refresh"
   reconcileAcknowledgedConnection(): Promise<void>;  // catch-up after an ack
   stop(): void;
 }
@@ -173,10 +174,11 @@ The reconciliation service owns discovery scheduling; registered document stores
 own encrypted content sync and attachment hydration. Hint-driven reconciliation
 passes `force` and `documentId` to the content puller, and hints merge their
 targets into one trailing pass that revalidates only the named registered
-stores. A full force without a target, which is an explicit Refresh, revalidates
-every registered store. The catch-up after an acknowledged connection
-(`reconcileAcknowledgedConnection`) lists the owed lanes and forces nothing: a
-listed document the device's processed cursor does not cover is owed a read
+stores. A full force without a target, which is Rebuild Sync State
+(`reconcileNow`), revalidates every registered store. The catch-up after an
+acknowledged connection (`reconcileAcknowledgedConnection`), and Explorer's
+Refresh (`catchUpNow`), list the owed lanes and force nothing: a listed
+document the device's processed cursor does not cover is owed a read
 ([document listing coverage](../../../sync/document-listing-coverage.md)).
 Discovery itself does not open documents.
 
@@ -265,13 +267,13 @@ still the active container.
 Own remote-backed system containers and foreign organization metadata visible
 through `read`/`admin` membership are included in automatic sweeps; local-only
 slots and write-only foreign system shares are excluded. If the user explicitly
-opens a write-shared system folder, a full Refresh still includes that active
-container so its registered document stores can retry.
+opens a write-shared system folder, Rebuild Sync State still includes that
+active container so its registered document stores can retry.
 Discovered system document bodies are pulled eagerly once per remote version
 because Contacts and organization-profile projections may have no document
 window that would open them lazily. The reconciler retains only the latest
 observed version per container/document pair, so historical `updatedAt` values
-do not accumulate for its lifetime. An explicit Refresh can retry the same
+do not accumulate for its lifetime. Rebuild Sync State can retry the same
 version after a failed pull.
 
 A full or root refresh settles only after its tree crawl and document sweep.

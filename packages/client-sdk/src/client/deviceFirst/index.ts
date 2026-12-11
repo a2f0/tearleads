@@ -414,8 +414,8 @@ class DeviceFirstService implements DeviceFirst {
       requestDocumentContentPull,
       ...createListingCoverageHost(runtimeService, domainScope),
       ...createInitialDocumentProbeHost(runtimeService, domainScope, store),
-      crawlTreeForCatchUp: () =>
-        store.getContainerStore().crawlTreeForCatchUp(),
+      crawlTreeForCatchUp: (options) =>
+        store.getContainerStore().crawlTreeForCatchUp(options),
       subscribeConnectionStatus,
       refreshTree: () =>
         refreshContainerTree((onListingUnavailable) =>
