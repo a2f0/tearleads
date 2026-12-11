@@ -15,7 +15,8 @@ use crate::admin::policy_mutations_ops::{
 };
 use crate::admin::policy_types::{
     CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
-    PrincipalMemberEnvelope, PrincipalProjectionEntry,
+    PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
+    encode_organization_authority_descriptor, parse_organization_authority_descriptor,
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
@@ -153,25 +154,8 @@ where
         &ctx.known_member_targets,
         ctx.owner_encryption_target,
     )?;
-    let mut group_heads = vec![
-        ctx.admin_group_head.clone(),
-        ctx.member_group_policy.head.clone(),
-    ];
-    for existing in ctx.existing_custom_groups.values() {
-        if !group_heads
-            .iter()
-            .any(|h| h.principal_id == existing.head.principal_id)
-        {
-            group_heads.push(existing.head.clone());
-        }
-    }
-    group_heads.push(signed_group.head.clone());
-    let next_descriptor = OrganizationAuthorityDescriptor {
-        organization_id: ctx.organization_id.to_owned(),
-        admin_group_id: ctx.admin_group_id.to_owned(),
-        member_group_id: ctx.member_group_id.to_owned(),
-        group_heads,
-    };
+    let (next_descriptor, next_org_payload_ct) =
+        build_next_org_authority_descriptor(ctx, &signed_group.head)?;
     let signed_org = build_organization_directory_successor_policy(
         rng,
         &ctx.signer,
@@ -190,6 +174,7 @@ where
     });
     let _ = client.post_json(&create_path, Some(&body), true)?;
     ctx.organization_policy.head = signed_org.head;
+    ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
     ctx.organization_policy.encapsulation_public_key =
         extract_encapsulation_public_key(&signed_org.request_json)?;
     ctx.organization_policy.member_envelopes = extract_member_envelopes(&signed_org.request_json)?;
@@ -206,6 +191,50 @@ where
         .insert(group_name.to_owned(), created.clone());
     report.groups_created += 1;
     Ok(snapshot_to_policy_ref(&created))
+}
+
+fn build_next_org_authority_descriptor(
+    ctx: &RosterProvisioningContext<'_>,
+    new_group_head: &PrincipalHeadRef,
+) -> Result<(OrganizationAuthorityDescriptor, String), SeedError> {
+    let current =
+        parse_organization_authority_descriptor(&ctx.organization_policy.payload_ciphertext)?;
+    if current.organization_id != ctx.organization_id
+        || current.admin_group_id != ctx.admin_group_id
+        || current.member_group_id != ctx.member_group_id
+    {
+        return Err(SeedError::InvalidSpec(
+            "current organization policy descriptor disagrees with roster context identifiers"
+                .to_owned(),
+        ));
+    }
+    // Preserve every group head from the verified organization directory (even
+    // custom groups omitted from `existing_custom_groups` or sharing a display name).
+    let mut heads_by_id: BTreeMap<String, PrincipalHeadRef> = current
+        .group_heads
+        .into_iter()
+        .map(|h| (h.principal_id.clone(), h))
+        .collect();
+    heads_by_id.insert(
+        ctx.admin_group_head.principal_id.clone(),
+        ctx.admin_group_head.clone(),
+    );
+    heads_by_id.insert(
+        ctx.member_group_policy.head.principal_id.clone(),
+        ctx.member_group_policy.head.clone(),
+    );
+    for existing in ctx.existing_custom_groups.values() {
+        heads_by_id.insert(existing.head.principal_id.clone(), existing.head.clone());
+    }
+    heads_by_id.insert(new_group_head.principal_id.clone(), new_group_head.clone());
+    let next_descriptor = OrganizationAuthorityDescriptor {
+        organization_id: ctx.organization_id.to_owned(),
+        admin_group_id: ctx.admin_group_id.to_owned(),
+        member_group_id: ctx.member_group_id.to_owned(),
+        group_heads: heads_by_id.into_values().collect(),
+    };
+    let encoded = encode_organization_authority_descriptor(&next_descriptor)?;
+    Ok((next_descriptor, encoded))
 }
 
 pub(super) fn extract_encapsulation_public_key(request_json: &Value) -> Result<String, SeedError> {

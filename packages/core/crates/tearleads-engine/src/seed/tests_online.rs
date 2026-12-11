@@ -4,16 +4,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse, RngPort};
+use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::ml_kem1024_keygen;
 
 use crate::admin::http::AdminHttpClient;
-use crate::admin::policy_mutations::wrap_principal_secret_for_members;
 use crate::admin::policy_types::{
-    CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, PrincipalHeadRef,
-    PrincipalProjectionEntry, PrincipalSigner,
+    MemberEncryptionTarget, OrganizationAuthorityDescriptor, PrincipalHeadRef,
+    PrincipalProjectionEntry, PrincipalSigner, encode_organization_authority_descriptor,
+    parse_organization_authority_descriptor,
 };
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::hex_lower;
@@ -26,16 +24,13 @@ use crate::sync_container_test_helpers::{
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
-use super::SeedError;
-use super::roster::{
-    GroupMetadataKey, MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext,
-    decrypt_group_metadata,
-};
+use super::roster::{GroupMetadataKey, RosterProvisioningContext, decrypt_group_metadata};
 use super::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
 };
 use super::spec::MemoryAssetSource;
 use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
+use super::tests_metadata_recovery::{FakeRegistrar, make_policy_snapshot};
 use super::tests_online_resume::{
     doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack, pack_online_source,
 };
@@ -71,64 +66,6 @@ fn build_multi_member_multi_grant_source() -> MemoryAssetSource {
     pack_online_source(seed_json)
 }
 
-struct FakeRegistrar {
-    rng: TestRng,
-    calls: Vec<String>,
-}
-
-impl MemberRegistrar for FakeRegistrar {
-    fn register_member(&mut self, recovery_key: &str) -> Result<RegisteredSeedMember, SeedError> {
-        let idx = self.calls.len() + 1;
-        self.calls.push(recovery_key.to_owned());
-        let actor = UserActor::new(
-            &mut self.rng,
-            &format!("org-member-{idx}"),
-            &format!("user-member-{idx}"),
-            &format!("dev-member-{idx}"),
-        );
-        Ok(RegisteredSeedMember {
-            created: true,
-            user_id: actor.author.signer_user_id,
-            organization_id: actor.author.organization_id,
-            device_id: actor.author.signer_device_id,
-            signing_public_key: actor.author.signer_public_key,
-            encapsulation_public_key: actor.target.public_key,
-            user_device_state_hash: actor.target.user_device_state_hash,
-            user_key_epoch: u64::from(actor.target.user_key_epoch),
-        })
-    }
-}
-
-fn make_policy_snapshot(
-    rng: &mut TestRng,
-    principal_type: &str,
-    principal_id: &str,
-    payload_json: &str,
-    owner_proj: &PrincipalProjectionEntry,
-    owner_enc_target: &MemberEncryptionTarget,
-) -> CurrentPrincipalPolicySnapshot {
-    let mut seed = [0_u8; 64];
-    rng.fill_bytes(&mut seed).unwrap();
-    let (pk, sk) = ml_kem1024_keygen(&seed).unwrap();
-    let envs = wrap_principal_secret_for_members(rng, &sk, std::slice::from_ref(owner_enc_target))
-        .unwrap();
-    CurrentPrincipalPolicySnapshot {
-        head: PrincipalHeadRef {
-            principal_type: principal_type.to_owned(),
-            principal_id: principal_id.to_owned(),
-            version: 1,
-            key_epoch: 1,
-            state_hash: hex_lower(&sha256_bytes(format!("{principal_id}-v1").as_bytes())),
-            key_fingerprint: hex_lower(&sha256_bytes(&pk)),
-        },
-        encapsulation_public_key: encode_canonical_base64(&pk),
-        payload_ciphertext: encode_canonical_base64(payload_json.as_bytes()),
-        projection: vec![owner_proj.clone()],
-        grants: Vec::new(),
-        member_envelopes: envs,
-    }
-}
-
 fn make_roster_ctx<'a>(
     rng: &mut TestRng,
     alice: &'a UserActor,
@@ -137,18 +74,61 @@ fn make_roster_ctx<'a>(
     owner_enc_target: &'a MemberEncryptionTarget,
     group_metadata_key: GroupMetadataKey<'a>,
 ) -> RosterProvisioningContext<'a> {
-    let mut existing_custom = BTreeMap::new();
-    existing_custom.insert(
-        "Family".to_owned(),
-        make_policy_snapshot(
-            rng,
-            "group",
-            "grp-family",
-            "{\"name\":\"Family\"}",
-            owner_proj,
-            owner_enc_target,
-        ),
+    let family_snap = make_policy_snapshot(
+        rng,
+        "group",
+        "grp-family",
+        "{\"name\":\"Family\"}",
+        owner_proj,
+        owner_enc_target,
     );
+    let member_snap = make_policy_snapshot(
+        rng,
+        "group",
+        "grp-members",
+        "{\"name\":\"Members\"}",
+        owner_proj,
+        owner_enc_target,
+    );
+    let admin_head = PrincipalHeadRef {
+        principal_type: "group".to_owned(),
+        principal_id: "grp-admins".to_owned(),
+        version: 1,
+        key_epoch: 1,
+        state_hash: hex_lower(&sha256_bytes(b"admins-v1")),
+        key_fingerprint: hex_lower(&sha256_bytes(b"admins-key")),
+    };
+    // Include an unlisted pre-existing group head to verify directory successor preserves it.
+    let unlisted_head = PrincipalHeadRef {
+        principal_type: "group".to_owned(),
+        principal_id: "grp-preexisting".to_owned(),
+        version: 2,
+        key_epoch: 1,
+        state_hash: hex_lower(&sha256_bytes(b"preexisting-v2")),
+        key_fingerprint: hex_lower(&sha256_bytes(b"preexisting-key")),
+    };
+    let org_desc_ct = encode_organization_authority_descriptor(&OrganizationAuthorityDescriptor {
+        organization_id: "org-1".to_owned(),
+        admin_group_id: "grp-admins".to_owned(),
+        member_group_id: "grp-members".to_owned(),
+        group_heads: vec![
+            admin_head.clone(),
+            member_snap.head.clone(),
+            family_snap.head.clone(),
+            unlisted_head,
+        ],
+    })
+    .unwrap();
+    let mut org_policy = make_policy_snapshot(
+        rng,
+        "organization",
+        "org-1",
+        "{}",
+        owner_proj,
+        owner_enc_target,
+    );
+    org_policy.payload_ciphertext = org_desc_ct;
+    let existing_custom = BTreeMap::from([("Family".to_owned(), family_snap)]);
     RosterProvisioningContext {
         organization_id: "org-1",
         identity_trust_domain: "tearleads.test",
@@ -163,31 +143,10 @@ fn make_roster_ctx<'a>(
             signing_secret_key: &alice.author.signer_secret_key,
         },
         admin_group_id: "grp-admins",
-        admin_group_head: PrincipalHeadRef {
-            principal_type: "group".to_owned(),
-            principal_id: "grp-admins".to_owned(),
-            version: 1,
-            key_epoch: 1,
-            state_hash: hex_lower(&sha256_bytes(b"admins-v1")),
-            key_fingerprint: hex_lower(&sha256_bytes(b"admins-key")),
-        },
+        admin_group_head: admin_head,
         member_group_id: "grp-members",
-        organization_policy: make_policy_snapshot(
-            rng,
-            "organization",
-            "org-1",
-            "{}",
-            owner_proj,
-            owner_enc_target,
-        ),
-        member_group_policy: make_policy_snapshot(
-            rng,
-            "group",
-            "grp-members",
-            "{\"name\":\"Members\"}",
-            owner_proj,
-            owner_enc_target,
-        ),
+        organization_policy: org_policy,
+        member_group_policy: member_snap,
         existing_custom_groups: existing_custom,
         directory_users: Vec::new(),
         group_members: Vec::new(),
@@ -222,8 +181,8 @@ fn assert_online_roster_and_manifest_invariants(
     assert_eq!(roster_rep.member_group_additions, 2);
     assert_eq!(roster_rep.custom_group_additions, 2);
     assert_eq!(registrar_calls, 2);
-    let grp_pol =
-        &admin_policies["https://api.tearleads.test/organizations/org-1/groups"][0]["groupPolicy"];
+    let grp_create = &admin_policies["https://api.tearleads.test/organizations/org-1/groups"][0];
+    let grp_pol = &grp_create["groupPolicy"];
     let raw = grp_pol.to_string();
     assert!(!raw.contains("Medical") && !raw.contains("TWVkaWNhbA=="));
     let gid = grp_pol["state"]["principalId"].as_str().unwrap();
@@ -232,6 +191,18 @@ fn assert_online_roster_and_manifest_invariants(
         decrypt_group_metadata(&crypto, group_meta_key, gid, ct).unwrap(),
         "Medical"
     );
+    let org_ct = grp_create["organizationPolicy"]["encryptedPayload"]["ciphertext"]
+        .as_str()
+        .unwrap();
+    let next_desc = parse_organization_authority_descriptor(org_ct).unwrap();
+    assert!(
+        next_desc
+            .group_heads
+            .iter()
+            .any(|h| h.principal_id == "grp-preexisting"),
+        "organization directory successor dropped an unlisted pre-existing group head"
+    );
+    assert!(next_desc.group_heads.iter().any(|h| h.principal_id == gid));
 
     // Second admission into Members and Family must retain ALL 3 member envelopes.
     for suffix in [

@@ -120,6 +120,7 @@ pub(super) fn ensure_remote_refusal_folder<S, H, K, C, R>(
     parent_projection: &Value,
     folder_id: &str,
     desired_name: &str,
+    allow_moved_on_409: bool,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SeedError>
@@ -172,9 +173,13 @@ where
         mutation_ctx,
         known_keks,
     )? {
-        NamedContainerOutcome::Created(p)
-        | NamedContainerOutcome::ExistingInPlace(p)
-        | NamedContainerOutcome::MovedElsewhere(p) => p,
+        NamedContainerOutcome::Created(p) | NamedContainerOutcome::ExistingInPlace(p) => p,
+        NamedContainerOutcome::MovedElsewhere(p) if allow_moved_on_409 => p,
+        NamedContainerOutcome::MovedElsewhere(_) => {
+            return Err(SeedError::InvalidSpec(format!(
+                "existing refusal folder {folder_id} ({desired_name}) was moved out of its expected parent"
+            )));
+        }
     };
     Ok(proj)
 }

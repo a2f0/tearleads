@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use loro::{
     Container, ContainerID, ContainerType, LoroDoc, LoroValue, TextDelta, ValueOrContainer,
 };
+use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
 use tearleads_client::projectors::{RawFieldValue, project_document_state};
 
 use crate::crdt::document_shape::{
@@ -179,6 +180,15 @@ pub fn stored_seed_rows_match(
     doc: &LoroDoc,
     writer_user_id: &str,
 ) -> bool {
+    stored_seed_rows_match_with_relative_keys(expected, &[], doc, writer_user_id)
+}
+
+fn stored_seed_rows_match_with_relative_keys(
+    expected: &[OrderedFields],
+    relative_row_keys: &[String],
+    doc: &LoroDoc,
+    writer_user_id: &str,
+) -> bool {
     let list = doc.get_list(DOCUMENT_ROWS_LIST_KEY);
     if list.len() != expected.len() {
         return false;
@@ -234,7 +244,8 @@ pub fn stored_seed_rows_match(
         {
             return false;
         }
-        if actual_fields != exp_fields.to_btree_map() {
+        let expected_map = exp_fields.to_btree_map();
+        if !row_fields_match(&actual_fields, &expected_map, relative_row_keys) {
             return false;
         }
         let Some(visible) = projected_rows.get(index) else {
@@ -368,7 +379,11 @@ pub fn check_document_content_with_seed_tag(
     }
 
     let expected_rows = fixture.rows.as_deref().unwrap_or(&[]);
-    if !stored_seed_rows_match(expected_rows, doc, writer_user_id) {
+    let rel_keys = fixture
+        .relative_dates
+        .as_ref()
+        .map_or(&[][..], |r| r.row_keys.as_slice());
+    if !stored_seed_rows_match_with_relative_keys(expected_rows, rel_keys, doc, writer_user_id) {
         return Err(SeedError::VerificationFailed(format!(
             "Fixture content differs: {}",
             fixture.key
@@ -439,4 +454,30 @@ fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
     } else {
         !extra && entries == 2 && kind_ok && schema_ok
     }
+}
+
+fn row_fields_match(
+    actual: &BTreeMap<String, String>,
+    expected: &BTreeMap<String, String>,
+    relative_row_keys: &[String],
+) -> bool {
+    if relative_row_keys.is_empty() {
+        return actual == expected;
+    }
+    if actual.len() != expected.len() {
+        return false;
+    }
+    for (k, exp_v) in expected {
+        let Some(act_v) = actual.get(k) else {
+            return false;
+        };
+        if relative_row_keys.iter().any(|rk| rk == k) {
+            if !is_valid_iso_calendar_date(act_v) {
+                return false;
+            }
+        } else if act_v != exp_v {
+            return false;
+        }
+    }
+    true
 }

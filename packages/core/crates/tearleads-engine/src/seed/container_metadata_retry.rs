@@ -373,8 +373,8 @@ fn derive_effective_access_level(writer_projection: &Value, actor_user_id: &str)
     }
     match best_rank {
         3 => "admin".to_owned(),
-        1 => "read".to_owned(),
-        _ => "write".to_owned(),
+        2 => "write".to_owned(),
+        _ => "read".to_owned(),
     }
 }
 

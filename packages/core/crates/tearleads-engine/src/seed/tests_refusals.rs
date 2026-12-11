@@ -8,10 +8,12 @@ use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, get_document_projection,
 };
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intents::list_all_local_intents;
 use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
 
 use crate::blobs::PureRustBulkCrypto;
+use crate::crdt::{create_document, decode_base64, import_updates};
 use crate::sync::hex_lower;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_test_helpers::{
@@ -101,12 +103,31 @@ fn local_sync_refusals_seeds_all_15_and_16_fixtures_idempotently() {
         0
     );
 
-    // Retained dormant folder must not be in `containers` table.
+    // Retained dormant folder must not be in `containers` table, and its queued
+    // container-metadata outbox update must store `container["name"]`.
     assert!(
         get_container(&mut db, &res.detached_retained_folder_id)
             .unwrap()
             .is_none()
     );
+    let retained_updates = list_queued_history_updates(
+        &mut db,
+        "container-metadata",
+        &res.detached_retained_folder_id,
+    )
+    .unwrap();
+    assert_eq!(retained_updates.len(), 1);
+    let retained_doc = create_document(b"check-retained").unwrap();
+    import_updates(
+        &retained_doc,
+        &[decode_base64(&retained_updates[0].update_data).unwrap()],
+    )
+    .unwrap();
+    assert!(matches!(
+        retained_doc.get_map("container").get("name"),
+        Some(loro::ValueOrContainer::Value(loro::LoroValue::String(s)))
+            if s.as_str() == "Former Team Retained Folder"
+    ));
 
     // Orphans must have `container_id IS NULL`.
     assert!(

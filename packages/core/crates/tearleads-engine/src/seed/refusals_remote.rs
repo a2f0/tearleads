@@ -116,6 +116,7 @@ where
         &input.root_projection,
         &sync_refusals_folder_id,
         SYNC_REFUSALS_FOLDER_NAME,
+        false,
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
@@ -205,6 +206,7 @@ where
         &input.root_projection,
         &trashed_folder_id,
         TRASHED_FOLDER_NAME,
+        true,
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
@@ -346,6 +348,7 @@ where
         collab_root_projection,
         &folder_id,
         READ_ONLY_SHARED_FOLDER_NAME,
+        false,
         collab_mutation_ctx,
         collab_known_keks,
     )?;

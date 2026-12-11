@@ -65,14 +65,20 @@ where
         .find(|cid| input.container_projections.contains_key(cid.as_str()))
         .or_else(|| linked.first())
         .map_or(container_id, String::as_str);
-    let container_proj = input
-        .container_projections
-        .get(target_container_id)
-        .ok_or_else(|| {
-            SeedError::InvalidSpec(format!(
-                "missing container projection for {target_container_id}"
-            ))
-        })?;
+    let fetched_proj;
+    let container_proj = if let Some(cached) = input.container_projections.get(target_container_id)
+    {
+        cached
+    } else {
+        let mut held = HeldProjectionCitations::default();
+        fetched_proj = fetch_verified_container_projection(
+            sync_client,
+            target_container_id,
+            &mut held,
+            &input.mutation_ctx,
+        )?;
+        &fetched_proj
+    };
     let doc_manifest_hash = existing.access_state_hash.as_deref().ok_or_else(|| {
         SeedError::InvalidSpec(format!(
             "existing seeded document {local_id} missing access_state_hash"

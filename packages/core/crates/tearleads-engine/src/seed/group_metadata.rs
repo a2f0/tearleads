@@ -140,7 +140,7 @@ where
 {
     validate_metadata_scope(key, group_id)?;
     let trimmed = name.trim();
-    if trimmed.is_empty() || name.chars().any(is_forbidden_group_name_char) {
+    if trimmed.is_empty() || trimmed.chars().any(is_forbidden_group_name_char) {
         return Err(SeedError::InvalidSpec(
             "Group metadata name is invalid".to_owned(),
         ));
