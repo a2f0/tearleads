@@ -1,9 +1,12 @@
 import type { AvatarChoice } from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
-import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
+import {
+  MiniAppImageViewer,
+  MiniAppStatus,
+} from "../../../components/mini-app/MiniAppLayout";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { AttachmentActionButton } from "../AttachmentActionButton";
 import { AvatarEditorDialog } from "./AvatarEditorDialog";
@@ -20,10 +23,16 @@ const AVATAR_LABELS = {
   replace: "Replace Avatar",
   set: "Set Avatar",
   takePhoto: "Take Photo",
+  view: "View Avatar",
 } as const;
 
 interface AvatarControlProps {
   avatarUrl: string | null | undefined;
+  // The full-size photo the avatar was cropped from, once it has loaded. The
+  // zoomed view shows it, and falls back to the avatar itself until then; a
+  // photo over the automatic-preview size limit never loads here, so it
+  // always zooms into the avatar.
+  zoomUrl?: string | null | undefined;
   canEdit: boolean;
   displayName: string;
   hasAvatar: boolean;
@@ -181,18 +190,41 @@ export function DocumentAvatarControl(props: AvatarControlProps) {
     hasAvatar,
     canEdit,
     onApplyAvatar,
+    zoomUrl,
   } = props;
   const picker = useAvatarPicker();
   const { state, dispatch, save } = picker;
   const editorTitle = hasAvatar ? AVATAR_LABELS.replace : AVATAR_LABELS.set;
+  const alt = `${AVATAR_LABELS.altPrefix} ${displayName}`.trim();
+  const viewerUrl = avatarUrl ? zoomUrl || avatarUrl : null;
+  // A viewer left open on a removed avatar would otherwise reopen on the next.
+  useEffect(() => {
+    if (!viewerUrl) dispatch({ type: "avatar-removed" });
+  }, [viewerUrl, dispatch]);
+  const image = (
+    <DocumentAvatarImage
+      alt={alt}
+      fallbackIcon={fallbackIcon}
+      imageUrl={avatarUrl}
+      size="large"
+    />
+  );
   return (
     <div className="document-avatar-control">
-      <DocumentAvatarImage
-        alt={`${AVATAR_LABELS.altPrefix} ${displayName}`.trim()}
-        fallbackIcon={fallbackIcon}
-        imageUrl={avatarUrl}
-        size="large"
-      />
+      {viewerUrl ? (
+        <button
+          aria-label={AVATAR_LABELS.view}
+          className="document-avatar-control-zoom"
+          disabled={state.status === "loading" || state.status === "editing"}
+          onClick={() => dispatch({ type: "view" })}
+          title={AVATAR_LABELS.view}
+          type="button"
+        >
+          {image}
+        </button>
+      ) : (
+        image
+      )}
       {canEdit && (
         <AvatarActions {...props} picker={picker} editorTitle={editorTitle} />
       )}
@@ -209,6 +241,16 @@ export function DocumentAvatarControl(props: AvatarControlProps) {
           }
           source={state.source.blob}
           title={editorTitle}
+        />
+      ) : null}
+      {state.status === "viewing" && viewerUrl ? (
+        // Keyed on the URL so a replaced photo starts a fresh viewer rather
+        // than keeping the failed load of a revoked one.
+        <MiniAppImageViewer
+          key={viewerUrl}
+          label={alt}
+          onClose={() => dispatch({ type: "close" })}
+          url={viewerUrl}
         />
       ) : null}
     </div>

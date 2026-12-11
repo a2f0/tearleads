@@ -40,7 +40,9 @@ shared matrix-secrets/tearleads folder when one exists.
 
 Before Fastlane starts, the wrapper installs the locked dependencies and builds
 the @tearleads/core WASM bundle, so a checkout pulled since its last install
-builds what it holds. Fastlane's release lane then builds and verifies the
+builds what it holds. It also adds the platform's missing Rust targets and, for
+Android, installs the .mise.toml cargo-ndk pin when none is on PATH. Fastlane's
+release lane then builds and verifies the
 platform's mobile native Rust library (TearleadsNative.xcframework for iOS;
 arm64-v8a and x86_64 jniLibs for Android).
 
@@ -80,8 +82,8 @@ GOOGLE_PLAY_JSON_KEY_FILE (or SUPPLY_JSON_KEY) can override the default
 .secrets/<tier>/google-play-service-account-admin.json key path.
 
 Android release builds invoke \`packages/core\` \`build:mobile:android\` (requiring
-cargo-ndk and an Android NDK via ANDROID_NDK_HOME, ANDROID_NDK_ROOT, or
-ANDROID_HOME/ndk) and verify the resulting AAB bundles libtearleads_native.so
+an Android NDK via ANDROID_NDK_HOME, ANDROID_NDK_ROOT, or ANDROID_HOME/ndk) and
+verify the resulting AAB bundles libtearleads_native.so
 and libtearleads_native_jni.so for arm64-v8a and x86_64.
 EOF
   else
@@ -118,6 +120,14 @@ native_release_ensure_android_wrapper() {
   # shellcheck source=scripts/lib/gradleWrapper.sh
   . "$native_script_dir/../lib/gradleWrapper.sh"
   ensure_gradle_wrapper_jar android
+}
+
+# The release lane builds packages/core's mobile native library, which needs
+# the platform's Rust targets and, for Android, cargo-ndk.
+native_release_ensure_mobile_rust_toolchain() {
+  # shellcheck source=scripts/lib/mobileRustToolchain.sh
+  . "$native_script_dir/../lib/mobileRustToolchain.sh"
+  ensure_mobile_rust_toolchain "$1"
 }
 
 # A fresh clone has no .secrets yet; link it to the shared store before Fastlane
@@ -317,6 +327,7 @@ native_release_main() {
   native_release_guard_environment "$native_platform" "$native_tier"
   native_release_prepare_workspace
   [ "$native_platform" != android ] || native_release_ensure_android_wrapper
+  native_release_ensure_mobile_rust_toolchain "$native_platform"
   native_command="$(native_release_bun_command "$native_platform" "$native_action" "$native_tier")"
   echo "${native_action}ing ${native_tier} ${native_platform} release (NATIVE_RELEASE_TIER=${native_tier})"
   echo "VITE_API_BASE_URL=$VITE_API_BASE_URL"

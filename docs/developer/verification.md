@@ -193,7 +193,7 @@ state.
 - **Core runtimes & Rust/WASM:** `rust`, `bun`, `binaryen`, `buf`, `cargo-deny`
 - **Verification & static analysis:** `java`, `github:tlaplus/tlaplus`,
   `github:leanprover/lean4`, `github:oasdiff/oasdiff`, `shellcheck`, `jq`
-- **Mobile & infrastructure:** `ruby`, `gradle`, `terraform`, `tflint`
+- **Mobile & infrastructure:** `ruby`, `gradle`, `cargo-ndk`, `terraform`, `tflint`
 
 Node is pinned separately in [`.nvmrc`](../../.nvmrc). After cloning, install
 the common check tools (or run `mise install` for the full set):
