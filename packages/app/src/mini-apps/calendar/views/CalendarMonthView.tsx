@@ -142,7 +142,13 @@ export function CalendarMonthView(params: {
   } = params;
 
   const longPress = useLongPress(true, { emulateRightClick: true });
-  const swipeRef = useCalendarSwipeNavigation<HTMLElement>({ onNext, onPrev });
+  // The month grid has no hours to scroll, so a vertical wheel (a mouse
+  // wheel, or two fingers up or down) also steps the month.
+  const swipeRef = useCalendarSwipeNavigation<HTMLElement>({
+    onNext,
+    onPrev,
+    vertical: true,
+  });
   const weekdays = getWeekdayHeaders(weekStartsOn);
   const cells = useMemo(
     () => buildCalendarMonthGrid(anchorDate, todayIso, weekStartsOn),
