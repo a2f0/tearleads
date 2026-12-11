@@ -20,7 +20,7 @@ use super::document_stale_heal_seal::{
 };
 use super::document_stale_heal_support::{
     collect_document_container_keks, recover_prior_document_deks, req_field,
-    resolve_verified_wrap_targets,
+    resolve_verified_wrap_targets, verified_link_set_manifest_hash,
 };
 use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
@@ -138,8 +138,7 @@ where
     let stale_epoch = u32::try_from(stale_epoch_u64)
         .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
     let stale_commitment = req_field(stale_bundle, "contentKeyCommitment", "contentKeyBundle")?;
-    let link_set_manifest_hash =
-        req_field(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
+    let link_set_manifest_hash = verified_link_set_manifest_hash(doc_projection, kek_targets)?;
     let expected_target_hash =
         req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?;
 
@@ -413,7 +412,7 @@ fn build_refreshed_frontier(
     })?;
     let mut frontier = base_frontier.clone();
     frontier.content_key_epoch = content_key_epoch;
-    req_field(kek_targets, "linkSetManifestHash", "documentKekTargets")?
+    verified_link_set_manifest_hash(doc_projection, kek_targets)?
         .clone_into(&mut frontier.expected_link_set_manifest_hash);
     req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?
         .clone_into(&mut frontier.expected_target_hash);

@@ -46,6 +46,19 @@ pub fn verify_document_writer_projection(
         &collect_history_by_hash(doc_history),
         signer_public_keys,
     )?;
+    if let Some(kek_targets) = doc_projection
+        .get("documentKekTargets")
+        .filter(|v| !v.is_null())
+    {
+        let verified_mh = req_str(doc_manifest, "manifestHash", "documentManifest")?;
+        let cited_mh = req_str(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
+        if cited_mh != verified_mh {
+            return Err(SyncError::Crypto(
+                "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
+                    .to_owned(),
+            ));
+        }
+    }
 
     let mut memo = VerificationMemo::new();
     let (seen_containers, cited_hashes, history_by_hash) = verify_authorizing_paths(

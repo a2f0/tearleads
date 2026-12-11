@@ -20,7 +20,9 @@ use super::author::GroupPrincipalPolicyRef;
 use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
 use crate::sync::document_sync_types::WriterKeyIdentity;
 
-const MAX_VERIFICATION_STEPS: usize = 4096;
+/// Total memoized verification step ceiling accommodating full depth-16 paths
+/// where each level may carry up to server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`).
+const MAX_VERIFICATION_STEPS: usize = 16_384;
 
 /// Memoized verified facts for one container manifest bundle.
 #[derive(Clone)]

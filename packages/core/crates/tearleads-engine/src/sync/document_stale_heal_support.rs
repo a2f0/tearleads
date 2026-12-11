@@ -392,6 +392,27 @@ fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
     Ok(Some(entries))
 }
 
+pub(super) fn verified_link_set_manifest_hash<'a>(
+    doc_projection: &'a Value,
+    kek_targets: &'a Value,
+) -> Result<&'a str, SyncError> {
+    let verified_doc_mh = req_field(
+        doc_projection.get("documentManifest").ok_or_else(|| {
+            SyncError::Protocol("doc projection missing documentManifest".to_owned())
+        })?,
+        "manifestHash",
+        "documentManifest",
+    )?;
+    let cited_mh = req_field(kek_targets, "linkSetManifestHash", "documentKekTargets")?;
+    if cited_mh != verified_doc_mh {
+        return Err(SyncError::Crypto(
+            "documentKekTargets linkSetManifestHash disagrees with verified documentManifest"
+                .to_owned(),
+        ));
+    }
+    Ok(cited_mh)
+}
+
 pub(super) fn req_field<'a>(
     val: &'a Value,
     field: &str,

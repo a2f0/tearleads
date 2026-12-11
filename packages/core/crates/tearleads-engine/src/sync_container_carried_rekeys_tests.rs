@@ -7,12 +7,15 @@ use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
+use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
+use crate::sync::document_stale_heal::plan_stale_document_content_key_heal;
 use crate::sync::mutations::{
-    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED,
-    ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
-    MAX_ROTATION_CONTAINER_REKEYS, build_child_container_create_plan, build_container_rekey_plan,
-    parse_descendant_rekeys_required, plan_carried_descendant_rekeys, rebase_on_deepest_ancestor,
-    rekey_container, share_container,
+    CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
+    CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ChildContainerCreateInput,
+    ContainerRotationPlanInput, ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS,
+    build_child_container_create_plan, build_container_rekey_plan,
+    build_metadata_document_create_plan, parse_descendant_rekeys_required,
+    plan_carried_descendant_rekeys, rebase_on_deepest_ancestor, rekey_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_query_helpers::encode_container_query_response;
@@ -346,5 +349,152 @@ fn descendant_409_parser_and_share_target_mismatch_refused() {
             &mut known_keks,
         ),
         Err(SyncError::Protocol(msg)) if msg.contains("disagrees with projection leaf")
+    ));
+}
+
+#[test]
+fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
+    let dir = TempTestDir::new("ctr-r6-guards");
+    let mut db = open_chacha_db(&dir, "client.db", 16);
+    let crypto = PureRustBulkCrypto;
+    let mut rng = TestRng(131);
+    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
+    let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
+    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+    let caller_keys = alice.caller_keys();
+    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
+    let group_policies = BTreeMap::new();
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
+    let mut known_keks = BTreeMap::new();
+    let mut held = HeldProjectionCitations::default();
+    let clock = FixedClock(16_000);
+    let root_v2 = build_container_rekey_plan(
+        &crypto,
+        &mut rng,
+        &ContainerRotationPlanInput {
+            projection: &root.writer_projection,
+            keyring_entries_override: None,
+            author: &alice.author,
+            caller_keys: &caller_keys,
+            user_targets: &user_targets,
+            group_policies: &group_policies,
+            known_keks: &known_keks,
+            signed_at: ctx.now_iso,
+        },
+    )
+    .unwrap();
+    assert_swapped_link_set_manifest_hash_refused(&mut rng, &clock, &alice, &root, &root_v2, &ctx);
+
+    // 2. Carried descendant query Failure preserves HTTP status (403 -> SyncError::HttpStatus).
+    let fail_403 = json!({
+        "bundles": {}, "omittedBundles": [], "policyEvidenceByOrganization": {},
+        "results": [{
+            "containerId": "ctr-mid",
+            "failure": { "error": "forbidden", "code": "container_access_denied", "status": 403 },
+        }],
+    });
+    let mut http_403 = DynamicMockHttp::new(move |_| json_resp(200, &fail_403));
+    {
+        let mut c = authed_mock_client(&mut http_403, &clock);
+        let err = plan_carried_descendant_rekeys(
+            &mut c,
+            &crypto,
+            &mut rng,
+            &mut held,
+            &root_v2,
+            &["ctr-mid".to_owned()],
+            &ctx,
+            &known_keks,
+        )
+        .unwrap_err();
+        assert!(matches!(err, SyncError::HttpStatus { status: 403, .. }));
+    }
+
+    // 3. share_container recovers once from 409 container_ancestor_rekeys_required.
+    let mut first_share = true;
+    let (refreshed_root, prev_state) = (root.writer_projection.clone(), root.head.state.clone());
+    let mut http_share_409 = DynamicMockHttp::new(move |req| {
+        if req.url.ends_with("/containers/writer-projections/query") {
+            return encode_container_query_response(&[&refreshed_root]);
+        }
+        if std::mem::take(&mut first_share) {
+            return status_resp(
+                409,
+                &json!({ "code": CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, "error": "stale" }),
+            );
+        }
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        json_resp(
+            200,
+            &ack_from_mutation_request(&body, Some(&prev_state), None, None, None),
+        )
+    });
+    let mut c_share = authed_mock_client(&mut http_share_409, &clock);
+    let share_ack = share_container(
+        &mut db,
+        &mut c_share,
+        &crypto,
+        &mut rng,
+        &mut held,
+        "ctr-root",
+        root.writer_projection,
+        &ContainerShareRecipient::User {
+            target: &bob.target,
+            access_level: "read",
+        },
+        None,
+        &ctx,
+        &mut known_keks,
+    )
+    .unwrap();
+    assert_eq!(share_ack.manifest_epoch, 2);
+}
+
+fn assert_swapped_link_set_manifest_hash_refused(
+    rng: &mut TestRng,
+    clock: &FixedClock,
+    alice: &UserActor,
+    root: &crate::sync::mutations::ContainerCreatePlan,
+    root_v2: &crate::sync::mutations::ContainerRotationPlan,
+    ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
+) {
+    let doc_plan =
+        build_metadata_document_create_plan(rng, root, &alice.author, ctx.now_iso).unwrap();
+    let targets = json!([{
+        "containerId": "ctr-root",
+        "containerManifestHash": root_v2.head.manifest_hash,
+        "containerKeyEpochId": root_v2.container_key_epoch_id,
+        "containerKeyEpoch": 2,
+    }]);
+    let th = compute_document_content_key_target_hash(&targets).unwrap();
+    let mut ckb = doc_plan.request["contentKeyBundle"].clone();
+    ckb["documentId"] = json!(doc_plan.document_id);
+    let swapped_doc_proj = json!({
+        "documentId": doc_plan.document_id,
+        "documentManifest": doc_plan.manifest_bundle,
+        "authorizingContainerPaths": [root_v2.writer_projection],
+        "linkedContainerPublicPaths": [],
+        "contentKeyBundle": ckb,
+        "documentKekTargets": {
+            "linkSetManifestHash": "b".repeat(64),
+            "documentKeyTargetHash": th,
+            "targets": targets,
+        },
+    });
+    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
+    let mut c = authed_mock_client(&mut http_noop, clock);
+    assert!(matches!(
+        plan_stale_document_content_key_heal(
+            &mut c, &PureRustBulkCrypto, rng, &swapped_doc_proj, &alice.author, ctx.caller_keys,
+            &BTreeMap::new(), ctx.signer_public_keys, ctx.group_policies, ctx.now_iso,
+        ),
+        Err(SyncError::Crypto(msg)) if msg.contains("linkSetManifestHash")
     ));
 }

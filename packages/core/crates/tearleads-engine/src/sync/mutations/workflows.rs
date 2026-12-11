@@ -23,7 +23,9 @@ use super::ack_persist::{
 use super::ack_verify::{
     parse_and_verify_container_create_ack, parse_and_verify_container_mutation_ack,
 };
-use super::ancestor_repair::projection_with_current_ancestors;
+use super::ancestor_repair::{
+    fetch_single_container_projection, projection_with_current_ancestors,
+};
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::carried_rekeys::submit_rotation_carrying_descendants;
 use super::plan_create::{ChildContainerCreateInput, build_child_container_create_plan};
@@ -35,8 +37,8 @@ use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
 use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
-    ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
-    ContainerRotationAck, classify_container_mutation_http_error,
+    CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, ContainerCreateWithMetadataAck, ContainerMutationAck,
+    ContainerMutationPlanHead, ContainerRotationAck, classify_container_mutation_http_error,
 };
 use super::wraps::CallerUnwrapKeys;
 
@@ -56,6 +58,26 @@ pub struct ContainerMutationContext<'a> {
     pub signer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
     /// Current ISO-8601 UTC timestamp for signatures and SQLite rows.
     pub now_iso: &'a str,
+}
+
+impl ContainerMutationContext<'_> {
+    pub(super) fn rotation_input<'b>(
+        &'b self,
+        projection: &'b Value,
+        keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,
+        known_keks: &'b BTreeMap<String, Zeroizing<[u8; 32]>>,
+    ) -> ContainerRotationPlanInput<'b> {
+        ContainerRotationPlanInput {
+            projection,
+            keyring_entries_override,
+            author: self.author,
+            caller_keys: self.caller_keys,
+            user_targets: self.user_targets,
+            group_policies: self.group_policies,
+            known_keks,
+            signed_at: self.now_iso,
+        }
+    }
 }
 
 impl fmt::Debug for ContainerMutationContext<'_> {
@@ -226,10 +248,15 @@ where
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShareAttempt {
+    Initial,
+    AfterAncestor409,
+}
+
 /// Shares a container with a user or group via `POST /containers/{id}/share`,
-/// first running standalone parent-first ancestor KEK repair via
-/// [`projection_with_current_ancestors`], then correlating the ack and
-/// persisting transactionally in SQLite.
+/// running standalone parent-first ancestor KEK repair (and retrying once on
+/// `409 container_ancestor_rekeys_required`), then correlating and persisting.
 ///
 /// # Errors
 /// Returns [`SyncError::ContainerKekRepairInaccessible`] if a required stale
@@ -256,51 +283,75 @@ where
     R: RngPort + ?Sized,
 {
     validate_path_segment(container_id, "containerId")?;
-    let projection = projection_with_current_ancestors(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        container_id,
-        initial_projection,
-        ctx,
-        known_keks,
-    )?;
-    let leaf_cid = super::plan_helpers::read_projection_leaf(&projection)?.container_id;
-    if leaf_cid != container_id {
-        return Err(SyncError::Protocol(format!(
-            "share_container target {container_id} disagrees with projection leaf {leaf_cid}"
-        )));
-    }
-    let plan = build_container_share_plan(
-        crypto,
-        rng,
-        &projection,
-        recipient,
-        ctx.author,
-        ctx.caller_keys,
-        ctx.group_policies,
-        known_keks,
-        ctx.now_iso,
-    )?;
     let path = match read_model_cursor.filter(|s| !s.is_empty()) {
-        Some(cursor) => {
-            let encoded = percent_encode_query_value(cursor);
-            format!("/containers/{container_id}/share?readModelCursor={encoded}")
-        }
+        Some(c) => format!(
+            "/containers/{container_id}/share?readModelCursor={}",
+            percent_encode_query_value(c)
+        ),
         None => format!("/containers/{container_id}/share"),
     };
-    let resp = client
-        .post_json(&path, Some(&plan.request), true)
-        .map_err(classify_container_mutation_http_error)?;
-    let ack = parse_and_verify_container_mutation_ack(&plan.head, &resp)?;
-    persist_acknowledged_container_mutations_atomically(
-        storage,
-        &[(&plan.head, &ack)],
-        ctx.now_iso,
-    )?;
-    Ok(ack)
+    let (mut attempt, mut current_projection) = (ShareAttempt::Initial, initial_projection);
+    loop {
+        let projection = projection_with_current_ancestors(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            container_id,
+            current_projection,
+            ctx,
+            known_keks,
+        )?;
+        let leaf_cid = super::plan_helpers::read_projection_leaf(&projection)?.container_id;
+        if leaf_cid != container_id {
+            return Err(SyncError::Protocol(format!(
+                "share_container target {container_id} disagrees with projection leaf {leaf_cid}"
+            )));
+        }
+        let plan = build_container_share_plan(
+            crypto,
+            rng,
+            &projection,
+            recipient,
+            ctx.author,
+            ctx.caller_keys,
+            ctx.group_policies,
+            known_keks,
+            ctx.now_iso,
+        )?;
+        match client
+            .post_json(&path, Some(&plan.request), true)
+            .map_err(classify_container_mutation_http_error)
+        {
+            Ok(resp) => {
+                let ack = parse_and_verify_container_mutation_ack(&plan.head, &resp)?;
+                persist_acknowledged_container_mutations_atomically(
+                    storage,
+                    &[(&plan.head, &ack)],
+                    ctx.now_iso,
+                )?;
+                return Ok(ack);
+            }
+            Err(SyncError::HttpStatus {
+                status: 409,
+                code: Some(ref code),
+                ..
+            }) if code == CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED
+                && attempt == ShareAttempt::Initial =>
+            {
+                attempt = ShareAttempt::AfterAncestor409;
+                current_projection = fetch_single_container_projection(
+                    client,
+                    held,
+                    container_id,
+                    ctx.signer_public_keys,
+                    ctx.group_policies,
+                )?;
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 /// Rekeys a container via `POST /containers/{id}/rekey` (handling `409
@@ -336,20 +387,8 @@ where
         ctx.signer_public_keys,
         ctx.group_policies,
     )?;
-    let plan = build_container_rekey_plan(
-        crypto,
-        rng,
-        &ContainerRotationPlanInput {
-            projection,
-            keyring_entries_override,
-            author: ctx.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            known_keks,
-            signed_at: ctx.now_iso,
-        },
-    )?;
+    let input = ctx.rotation_input(projection, keyring_entries_override, known_keks);
+    let plan = build_container_rekey_plan(crypto, rng, &input)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
     finish_rotation_workflow(
@@ -390,22 +429,8 @@ where
         ctx.signer_public_keys,
         ctx.group_policies,
     )?;
-    let plan = build_container_revoke_plan(
-        crypto,
-        rng,
-        &ContainerRotationPlanInput {
-            projection,
-            keyring_entries_override: None,
-            author: ctx.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            known_keks,
-            signed_at: ctx.now_iso,
-        },
-        subject_type,
-        subject_id,
-    )?;
+    let input = ctx.rotation_input(projection, None, known_keks);
+    let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/revoke", plan.head.container_id);
     finish_rotation_workflow(
@@ -442,26 +467,24 @@ where
         ctx,
         known_keks,
     )?;
-    let mut entries: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
-        Vec::with_capacity(1 + submitted.carried_plans.len());
-    entries.push((&plan.head, &submitted.ack.primary));
-    for (carried_plan, carried_ack) in submitted
-        .carried_plans
-        .iter()
-        .zip(submitted.ack.carried_rekeys.iter())
-    {
-        entries.push((&carried_plan.head, carried_ack));
-    }
+    let entries: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
+        std::iter::once((&plan.head, &submitted.ack.primary))
+            .chain(
+                submitted
+                    .carried_plans
+                    .iter()
+                    .map(|p| &p.head)
+                    .zip(submitted.ack.carried_rekeys.iter()),
+            )
+            .collect();
     persist_acknowledged_container_mutations_atomically(storage, &entries, ctx.now_iso)?;
-    let _ = known_keks.insert(
-        plan.container_key_epoch_id.clone(),
-        plan.container_kek.clone(),
-    );
-    for carried in &submitted.carried_plans {
-        let _ = known_keks.insert(
-            carried.container_key_epoch_id.clone(),
-            carried.container_kek.clone(),
-        );
+    for (ep_id, kek) in std::iter::once((&plan.container_key_epoch_id, &plan.container_kek)).chain(
+        submitted
+            .carried_plans
+            .iter()
+            .map(|c| (&c.container_key_epoch_id, &c.container_kek)),
+    ) {
+        let _ = known_keks.insert(ep_id.clone(), kek.clone());
     }
     Ok(RotatedContainerResult {
         ack: submitted.ack,
