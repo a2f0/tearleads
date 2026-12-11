@@ -70,6 +70,29 @@ describe("resolveDocumentAttentionBanner", () => {
     });
   });
 
+  test("a refusal built on another writer's changes asks for a retry instead of promising one", () => {
+    const banner = resolveDocumentAttentionBanner(
+      attentionInput({
+        syncState: syncStateWith({
+          category: "sync-problem",
+          refusalCode: "peer_ownership_terminal",
+          status: "error",
+        }),
+      }),
+    );
+
+    // The refusal is terminal: nothing resends it until the user retries.
+    expect(banner).toMatchObject({
+      description:
+        "The server refused this edit because it builds on another writer's changes. Retry after that writer's device syncs, or save a copy.",
+      title: "Sync problem",
+      tone: "error",
+    });
+    expect(banner?.actions).toEqual(
+      expect.arrayContaining(["retry-sync", "save-copy"]),
+    );
+  });
+
   test("offers Move to folder for active-org orphans, but hides Move for detached-org orphans", () => {
     const activeOrg = resolveDocumentAttentionBanner(
       attentionInput({ isOrphaned: true }),

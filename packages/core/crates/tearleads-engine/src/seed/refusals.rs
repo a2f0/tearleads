@@ -1,5 +1,5 @@
 //! Sync-refusals fixture specifications and public entrypoints
-//! (`seedSyncRefusals*.ts` parity): constructs the exact 15 deterministic local
+//! (`seedSyncRefusals*.ts` parity): constructs the exact 16 deterministic local
 //! SQLite refusal/recovery fixtures (+1 optional device-local
 //! `local_sync_notices` row) and the live remote refusal fixtures (Sync Refusals
 //! folder + Guide, Trashed Refusal Note & Folder, and derived read-only
@@ -276,7 +276,7 @@ pub struct SeedSyncRefusalsLocalResult {
     pub detached_retained_folder_id: String,
     /// All 11 seeded document `local_id`s.
     pub document_local_ids: RefusalDocumentLocalIds,
-    /// Total fixtures seeded (`15`, or `16` when `include_local_sync_notice` is true).
+    /// Total fixtures seeded (`16`, or `17` when `include_local_sync_notice` is true).
     pub fixture_count: usize,
     /// Seeded `local_sync_notices` ID when `include_local_sync_notice` is true.
     pub notice_id: Option<String>,

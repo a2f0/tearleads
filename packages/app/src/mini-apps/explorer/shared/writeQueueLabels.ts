@@ -111,7 +111,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   writeQueueRefusalParentNotSynced:
     "Waiting for its parent folder to sync first.",
   writeQueueRefusalPeerOwnershipTerminal:
-    "This edit builds on another writer's changes the server has not committed. It syncs once that writer's device sends them again.",
+    "The server refused this edit because it builds on another writer's changes. Retry after that writer's device syncs, or save a copy.",
   writeQueueRefusalRekeyAttemptsExhausted:
     "Sync could not complete key rotation.",
   writeQueueRefusalRemoteNotFoundUncoded:
