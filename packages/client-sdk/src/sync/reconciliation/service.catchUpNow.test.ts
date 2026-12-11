@@ -120,3 +120,31 @@ test("catchUpNow without a tree-crawl hook rebuilds instead", async () => {
     service.stop();
   }
 });
+
+test("catchUpNow without a crawl hook queues behind a running rebuild", async () => {
+  const firstTree = createGate();
+  let fullTreeRefreshes = 0;
+  const { host } = createOwedLaneHost({
+    owed: () => [],
+    overrides: {
+      refreshTree: async () => {
+        fullTreeRefreshes += 1;
+        if (fullTreeRefreshes === 1) await firstTree.wait;
+      },
+    },
+  });
+  const service = createReconciliationService(host);
+  try {
+    service.start();
+    const rebuild = service.reconcileNow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fullTreeRefreshes).toBe(1);
+    // The running rebuild may have listed before the change behind this call.
+    const catchUp = service.catchUpNow();
+    firstTree.open();
+    await Promise.all([rebuild, catchUp]);
+    expect(fullTreeRefreshes).toBe(2);
+  } finally {
+    service.stop();
+  }
+});

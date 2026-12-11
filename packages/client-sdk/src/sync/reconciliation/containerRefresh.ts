@@ -392,7 +392,7 @@ export function withOpenContainer(
   ) {
     return knownIds;
   }
-  // Explicit refresh also retries an open foreign system container that the
-  // background discovery list excludes.
+  // A full refresh (Rebuild Sync State) also retries an open foreign system
+  // container that the background discovery list excludes.
   return [...knownIds, activeContainerId];
 }

@@ -227,7 +227,8 @@ crawl that the same acknowledgement starts already says which folders moved.
   does, and one whose tree listing request failed then rejects, so Explorer
   reports the failure as it did for the full rebuild. It costs what a
   reconnect costs without its ticket, and it is how a user recovers a hint
-  lost on a socket that stayed connected
+  lost on a socket that stayed connected, except one for access a principal
+  policy changed (below)
   ([Explorer refresh budgets](./request-budgets/explorer-refresh.md)).
 - Outside an acknowledged catch-up. A hint's tree listing, a start's, or a
   retried crawl's owes lanes the same way and lists nothing for them at once.
@@ -248,7 +249,9 @@ crawl that the same acknowledgement starts already says which folders moved.
 - Not covered, before or after. Access gained or lost through a principal
   policy changes a row's effective access level without republishing
   anything, so neither a listing from a watermark nor this mechanism sees it;
-  an access change to the container itself resets its lane.
+  an access change to the container itself resets its lane. Rebuild Sync
+  State re-lists the tree from no watermark and re-reads every registered
+  document, so it is the on-demand action that looks at such rows again.
 
 [DocumentLanePolling](../../formal/tla/document-sync/DocumentLanePolling.md) and
 [CatchUpCoordination](../../formal/tla/document-sync/CatchUpCoordination.md) model

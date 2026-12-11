@@ -12,8 +12,12 @@ hint that was lost while the socket stayed connected. Rebuild Sync State, in
 the File menu while Explorer's Sync Lanes view is open, keeps what Refresh did
 before: it lists every lane from no watermark and revalidates every registered
 document, and the discovered-document primer registers every document the
-device holds. It repairs local sync state; nothing in the protocol needs a
-user to run it.
+device holds. It is the one on-demand action that re-lists the folder tree
+from no watermark and re-reads every registered document. A catch-up lists
+from watermarks, so it does not see access a principal policy changed on a
+row the device already holds, which republishes nothing
+([not covered](../document-listing-coverage.md#which-lanes-a-catch-up-lists)):
+when that change's hint is lost, only Rebuild looks at those rows again.
 
 [`PaneRefreshRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneRefreshRequestVolume.test.tsx)
 uses the

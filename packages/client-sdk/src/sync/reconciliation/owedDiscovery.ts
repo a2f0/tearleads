@@ -143,7 +143,8 @@ export function requestCatchUpRefresh(
   options: RefreshRequestOptions | undefined,
 ): Promise<void> {
   const crawlTree = host.crawlTreeForCatchUp;
-  if (!crawlTree) return requestFullRefresh(host, state, options);
+  if (!crawlTree)
+    return requestFullRefresh(host, state, { ...options, freshListing: true });
   let crawlVouches = false;
   return requestContainerRefresh({
     freshListing: true,
