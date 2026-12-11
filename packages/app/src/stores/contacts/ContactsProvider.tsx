@@ -11,6 +11,8 @@ import type {
   ContainerContentsStore,
   ContainerNode,
   DocumentSummary,
+  EngineSliceParamsMap,
+  EngineSliceView,
 } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
@@ -48,10 +50,15 @@ import {
 import type { ContactsStore } from "./contactStore";
 import { resolveContactsProjectionRootContainerId } from "./contactsSystemSlot";
 import type { ContactsContextValue } from "./types";
+import {
+  mapEngineContactsToEntries,
+  useContactsEngineSlice,
+} from "./useContactsEngineSlice";
 import { useContactsStoreForContainer } from "./useContactsStoreForContainer";
 
 interface ContactsProviderContextValue {
   canWrite: boolean;
+  engineSlice?: EngineSliceView<"contacts"> | null | undefined;
   store: ContactsStore;
 }
 
@@ -377,9 +384,24 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     contactsContainer.id,
     resolveTrashContainerForDocument,
   );
+  const contactsSliceParams = useMemo<
+    EngineSliceParamsMap["contacts"] | undefined
+  >(
+    () =>
+      contactsContainer.id ? { containerId: contactsContainer.id } : undefined,
+    [contactsContainer.id],
+  );
+  // If a ready legacy tree has no Contacts container yet, avoid querying every
+  // container unfiltered; in rust-engine mode (legacy tree disabled/unready),
+  // subscribe without a legacy container id so Rust contacts still populate.
+  const contactsSliceEnabled =
+    contactsContainer.id !== null || !containerContentsSnapshot.ready;
+  const engineSlice = useContactsEngineSlice(contactsSliceParams, {
+    enabled: contactsSliceEnabled,
+  });
   const contextValue = useMemo<ContactsProviderContextValue>(
-    () => ({ canWrite: contactsContainer.canWrite, store }),
-    [contactsContainer.canWrite, store],
+    () => ({ canWrite: contactsContainer.canWrite, engineSlice, store }),
+    [contactsContainer.canWrite, engineSlice, store],
   );
 
   useContactsSystemContainerBootstrap({
@@ -404,16 +426,33 @@ export function useContacts(): ContactsContextValue {
   if (!contextValue) {
     throw new Error("useContacts must be used within a ContactsProvider.");
   }
-  const { canWrite, store } = contextValue;
+  const { canWrite, engineSlice = null, store } = contextValue;
 
   const snapshot = useTearleadsExternalStoreSnapshot(store);
+  // Mutations still target the legacy ContactsStore, so fail closed read-only
+  // while overlaying live Rust engine contacts over an unready legacy store.
+  const effectiveCanWrite =
+    engineSlice?.status === "ready" ? snapshot.ready && canWrite : canWrite;
+  const engineEntries = useMemo(
+    () =>
+      engineSlice?.status === "ready"
+        ? mapEngineContactsToEntries(
+            engineSlice.state.contacts,
+            effectiveCanWrite,
+          )
+        : null,
+    [effectiveCanWrite, engineSlice],
+  );
 
   return useMemo(
     () => ({
       ...projectFacade(store, contactsContextStoreKeys),
       ...snapshot,
-      canWrite,
+      canWrite: effectiveCanWrite,
+      engineSlice,
+      entries: engineEntries ?? snapshot.entries,
+      ready: engineEntries !== null ? true : snapshot.ready,
     }),
-    [canWrite, snapshot, store],
+    [effectiveCanWrite, engineEntries, engineSlice, snapshot, store],
   );
 }

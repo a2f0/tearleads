@@ -1,4 +1,9 @@
-import type { DocumentHistory, Documents } from "@tearleads/client-sdk";
+import type {
+  DocumentHistory,
+  Documents,
+  EngineSliceParamsMap,
+  EngineSliceView,
+} from "@tearleads/client-sdk";
 import {
   type Dispatch,
   useCallback,
@@ -19,11 +24,17 @@ import {
   localDocumentHistory,
   transitionDocumentHistory,
 } from "./documentHistoryMachine";
+import { useDocumentHistoryEngineSlice } from "./useDocumentHistoryEngineSlice";
 
 /** Time each stop stays on screen during playback. */
 const DOCUMENT_HISTORY_PLAY_STEP_MILLISECONDS = 250;
 
 export interface DocumentHistoryControls {
+  /**
+   * Live SQLite-backed Rust `"document-history"` ViewModel slice when
+   * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
+   */
+  readonly engineSlice?: EngineSliceView<"document-history"> | null | undefined;
   /** Reopen the history, picking up edits made since the capture. */
   readonly reload: () => void;
   readonly seek: (index: number) => void;
@@ -297,6 +308,11 @@ function useRetryWhenHistoryArrives(
 export function useDocumentHistory(localId: string): DocumentHistoryControls {
   const { documents } = useTearleads();
   const { infra, state: runtimeState } = useTearleadsRuntime();
+  const historySliceParams = useMemo<EngineSliceParamsMap["document-history"]>(
+    () => ({ localId }),
+    [localId],
+  );
+  const engineSlice = useDocumentHistoryEngineSlice(historySliceParams);
   const [state, send] = useReducer(
     transitionDocumentHistory,
     INITIAL_DOCUMENT_HISTORY,
@@ -318,6 +334,7 @@ export function useDocumentHistory(localId: string): DocumentHistoryControls {
   useRetryWhenHistoryArrives(source, state.status === "unavailable", open);
 
   return {
+    engineSlice,
     reload: open,
     seek: useCallback((index: number) => send({ index, type: "seeked" }), []),
     showLocal: useCallback(() => send({ type: "local-shown" }), []),

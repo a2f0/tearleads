@@ -6,6 +6,8 @@ import {
 import { ensureRosterProfileForUser } from "@tearleads/app-domain/stores/org-manager/rosterProfile";
 import type {
   ContainerNode,
+  EngineSliceParamsMap,
+  EngineSliceView,
   OrganizationDirectoryUser,
   Organizations,
 } from "@tearleads/client-sdk";
@@ -33,6 +35,7 @@ import {
   isOrgManagerOperationScopeActive,
   type OrgManagerOperationScope,
 } from "./orgManagerOperationScope";
+import { useOrgManagerEngineSlice } from "./useOrgManagerEngineSlice";
 
 interface OrgManagerBehavior {
   captureOperationScope: () => OrgManagerOperationScope | null;
@@ -98,6 +101,8 @@ type OrgManagerContextValue = OrgManagerBehavior &
 export const OrgManagerContext = createContext<OrgManagerContextValue | null>(
   null,
 );
+const OrgManagerEngineSliceContext =
+  createContext<EngineSliceView<"org-manager"> | null>(null);
 
 const organizationActionKeys =
   defineFacadeKeys<OrgManagerOrganizationActions>()([
@@ -310,6 +315,25 @@ function useEnsureOrganizationProfileDocument(
   );
 }
 
+function OrgManagerEngineSliceProvider({ children }: PropsWithChildren) {
+  const runtime = useTearleadsRuntime();
+  const orgManagerSliceParams = useMemo<EngineSliceParamsMap["org-manager"]>(
+    () => ({
+      ...(runtime.auth.organizationId
+        ? { organizationId: runtime.auth.organizationId }
+        : {}),
+      ...(runtime.auth.userId ? { requesterUserId: runtime.auth.userId } : {}),
+    }),
+    [runtime.auth.organizationId, runtime.auth.userId],
+  );
+  const engineSlice = useOrgManagerEngineSlice(orgManagerSliceParams);
+  return (
+    <OrgManagerEngineSliceContext.Provider value={engineSlice}>
+      {children}
+    </OrgManagerEngineSliceContext.Provider>
+  );
+}
+
 export function OrgManagerProvider({ children }: PropsWithChildren) {
   const { organizations } = useTearleads();
   const { captureOperationScope, isOperationScopeActive } =
@@ -367,9 +391,18 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
 
   return (
     <OrgManagerContext.Provider value={value}>
-      {children}
+      <OrgManagerEngineSliceProvider>{children}</OrgManagerEngineSliceProvider>
     </OrgManagerContext.Provider>
   );
+}
+
+/**
+ * Live SQLite-backed Rust `"org-manager"` ViewModel slice provided by
+ * `OrgManagerProvider` on its own isolated context so slice invalidations
+ * never fan out to `useOrgManagerActions()` consumers.
+ */
+export function useOrgManagerEngineSliceState(): EngineSliceView<"org-manager"> | null {
+  return useContext(OrgManagerEngineSliceContext);
 }
 
 export function useOrgManagerActions(): OrgManagerContextValue {

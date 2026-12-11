@@ -91,6 +91,7 @@ test("explorer context preserves its exact surface and projected nodes", async (
       "deleteContainer",
       "discardBlockedContainerCreate",
       "emptyTrash",
+      "engineSlice",
       "ensureSystemContainer",
       "ensureTrashContainer",
       "moveContainer",

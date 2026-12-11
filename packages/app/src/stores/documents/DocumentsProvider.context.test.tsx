@@ -22,6 +22,7 @@ const expectedKeys = [
   "documentId",
   "documentKind",
   "effectiveAccessLevel",
+  "engineSlice",
   "fieldValidationIssues",
   "icon",
   "ready",

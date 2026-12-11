@@ -14,7 +14,7 @@ import {
   getRosterProfileDocumentLocalId,
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
 } from "@tearleads/client-sdk";
-import { versionVectorsEqual } from "@tearleads/loro";
+import { versionVectorsEqual } from "../../utils/versionVector";
 import { resolveProfileDocumentIdentity } from "./profileDocumentIdentity";
 
 const PROFILE_DOCUMENT_SYNC_TIMEOUT_MS = 15_000;

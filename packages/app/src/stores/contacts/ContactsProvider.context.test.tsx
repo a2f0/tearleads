@@ -43,6 +43,7 @@ test("contacts context projects only its public store and snapshot surface", () 
       "updateContactAddress",
       "canWrite",
       "createContact",
+      "engineSlice",
       "entries",
       "importVerifiedUser",
       "ready",

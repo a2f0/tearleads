@@ -25,7 +25,6 @@
     "@tearleads/crypto": "workspace:*",
     "@tearleads/diagnostics": "workspace:*",
     "@tearleads/encoding": "workspace:*",
-    "@tearleads/loro": "workspace:*",
     "@tearleads/ui": "workspace:*",
     "@tearleads/validators": "workspace:*",
     "@tearleads/windowing": "workspace:*",
@@ -38,6 +37,7 @@
   "devDependencies": {
     "@happy-dom/global-registrator": "catalog:testing",
     "@testing-library/react": "catalog:testing",
+    "@tearleads/loro": "workspace:*",
     "@tearleads/sqlite-worker": "workspace:*",
     "@tearleads/test-utils": "workspace:*",
     "@types/bun": "catalog:",

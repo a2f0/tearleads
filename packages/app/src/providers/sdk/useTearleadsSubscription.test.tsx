@@ -1,95 +1,147 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
-  createRustSliceStore,
-  createRustViewModelSliceHub,
-} from "@tearleads/app-domain/utils/rustViewModels";
-import { SliceId } from "@tearleads/core";
-import { act, cleanup, renderHook } from "@testing-library/react";
-import { useRustSliceSnapshot } from "./useTearleadsSubscription";
+  createEngineClient,
+  type EngineSliceSnapshot,
+  type EngineTransport,
+  type EngineTransportPushHandlers,
+} from "@tearleads/client-sdk";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { useEngineSliceSnapshot } from "./useTearleadsSubscription";
 
 afterEach(cleanup);
 
-describe("slice-scoped Rust ViewModel subscriptions", () => {
-  it("isolates slice revisions and never re-renders unrelated slice subscribers", () => {
-    const hub = createRustViewModelSliceHub("test-slice-isolation");
-    try {
-      const explorerStore = createRustSliceStore(hub, SliceId.EXPLORER, {
-        count: 0,
-      });
-      const queuesStore = createRustSliceStore(hub, SliceId.SYNC_QUEUES, {
-        pending: 0,
-      });
+describe("live EngineClient ViewModel slice subscriptions", () => {
+  it("isolates slice invalidations, stabilizes inline params, and returns null without a client", async () => {
+    let explorerRevision = 1;
+    let queuesRevision = 1;
+    let explorerContainerCount = 0;
+    let queueNoticeCount = 0;
+    let pushHandlers: EngineTransportPushHandlers | null = null;
+    const requestedKeys: string[] = [];
 
+    const transport: EngineTransport = {
+      async close() {},
+      async execute(command) {
+        if (command.method !== "getSliceSnapshot") {
+          return { kind: "closed" };
+        }
+        requestedKeys.push(
+          `${command.slice}:${JSON.stringify(command.params ?? null)}`,
+        );
+        if (command.slice === "explorer") {
+          const snapshot: EngineSliceSnapshot<"explorer"> = {
+            revision: explorerRevision,
+            slice: "explorer",
+            state: {
+              containers: Array.from(
+                { length: explorerContainerCount },
+                (_, index) => ({
+                  displayName: `Folder ${index}`,
+                  effectiveAccessLevel: "write",
+                  id: `container-${index}`,
+                  localUpdatedAt: "2026-01-01T00:00:00Z",
+                  organizationId: "org-1",
+                  parentId: null,
+                  rootLaneMember: true,
+                  systemSlot: null,
+                }),
+              ),
+              documents: [],
+              searchContainerIds: [],
+              searchDocumentIds: [],
+            },
+          };
+          return { kind: "sliceSnapshot", snapshot };
+        }
+        const snapshot: EngineSliceSnapshot<"sync-queues"> = {
+          revision: queuesRevision,
+          slice: "sync-queues",
+          state: {
+            intents: [],
+            notices: Array.from({ length: queueNoticeCount }, (_, index) => ({
+              createdAt: "2026-01-01T00:00:00Z",
+              id: `notice-${index}`,
+              kind: "refusal",
+              message: "Notice",
+              objectId: `obj-${index}`,
+              organizationId: "org-1",
+              refusalCode: "conflict",
+            })),
+            syncStatus: null,
+          },
+        };
+        return { kind: "sliceSnapshot", snapshot };
+      },
+      subscribePushEvents(handlers) {
+        pushHandlers = handlers;
+        return () => {
+          pushHandlers = null;
+        };
+      },
+    };
+
+    const nullHook = renderHook(() => useEngineSliceSnapshot(null, "explorer"));
+    expect(nullHook.result.current).toBeNull();
+
+    const client = createEngineClient(transport);
+    try {
       let explorerRenders = 0;
       let queuesRenders = 0;
-      const explorerSliceEvents: number[] = [];
-      const queuesSliceEvents: number[] = [];
 
-      const unsubExplorerHub = hub.subscribeSlice(SliceId.EXPLORER, () => {
-        explorerSliceEvents.push(
-          Number(hub.getSliceRevision(SliceId.EXPLORER)),
-        );
-      });
-      const unsubQueuesHub = hub.subscribeSlice(SliceId.SYNC_QUEUES, () => {
-        queuesSliceEvents.push(
-          Number(hub.getSliceRevision(SliceId.SYNC_QUEUES)),
-        );
-      });
-
-      const explorerHook = renderHook(() => {
-        explorerRenders += 1;
-        return useRustSliceSnapshot(explorerStore);
-      });
+      const explorerHook = renderHook(
+        ({ tick }: { readonly tick: number }) => {
+          void tick;
+          explorerRenders += 1;
+          return useEngineSliceSnapshot(client, "explorer", {
+            limit: 10,
+            organizationId: "org-1",
+          });
+        },
+        { initialProps: { tick: 0 } },
+      );
       const queuesHook = renderHook(() => {
         queuesRenders += 1;
-        return useRustSliceSnapshot(queuesStore);
+        return useEngineSliceSnapshot(client, "sync-queues");
       });
 
-      expect(explorerHook.result.current).toEqual({
-        revision: 0n,
-        state: { count: 0 },
+      await waitFor(() => {
+        expect(explorerHook.result.current?.status).toBe("ready");
+        expect(queuesHook.result.current?.status).toBe("ready");
       });
-      expect(queuesHook.result.current).toEqual({
-        revision: 0n,
-        state: { pending: 0 },
-      });
-      expect(explorerRenders).toBe(1);
-      expect(queuesRenders).toBe(1);
 
+      const snapshotCountAfterLoad = requestedKeys.length;
+      explorerHook.rerender({ tick: 1 });
+      expect(requestedKeys.length).toBe(snapshotCountAfterLoad);
+
+      const queuesRendersBeforeExplorerBump = queuesRenders;
+      explorerRevision = 2;
+      explorerContainerCount = 2;
       act(() => {
-        explorerStore.publish({ count: 1 });
+        pushHandlers?.onInvalidateSlices?.(["explorer"]);
       });
 
-      expect(explorerHook.result.current).toEqual({
-        revision: 1n,
-        state: { count: 1 },
+      await waitFor(() => {
+        expect(explorerHook.result.current?.revision).toBe(2);
+        expect(explorerHook.result.current?.state?.containers).toHaveLength(2);
       });
-      expect(explorerRenders).toBe(2);
-      // Unrelated SYNC_QUEUES slice stayed at revision 0 and did not re-render.
-      expect(queuesHook.result.current).toEqual({
-        revision: 0n,
-        state: { pending: 0 },
-      });
-      expect(queuesRenders).toBe(1);
-      expect(explorerSliceEvents).toEqual([1]);
-      expect(queuesSliceEvents).toEqual([]);
+      // Unrelated sync-queues subscriber did not re-render.
+      expect(queuesRenders).toBe(queuesRendersBeforeExplorerBump);
+      expect(queuesHook.result.current?.revision).toBe(1);
 
+      const explorerRendersBeforeQueuesBump = explorerRenders;
+      queuesRevision = 2;
+      queueNoticeCount = 3;
       act(() => {
-        queuesStore.publish({ pending: 3 });
+        pushHandlers?.onInvalidateSlices?.(["sync-queues"]);
       });
 
-      expect(queuesHook.result.current).toEqual({
-        revision: 1n,
-        state: { pending: 3 },
+      await waitFor(() => {
+        expect(queuesHook.result.current?.revision).toBe(2);
+        expect(queuesHook.result.current?.state?.notices).toHaveLength(3);
       });
-      expect(queuesRenders).toBe(2);
-      expect(explorerRenders).toBe(2);
-      expect(queuesSliceEvents).toEqual([1]);
-
-      unsubExplorerHub();
-      unsubQueuesHub();
+      expect(explorerRenders).toBe(explorerRendersBeforeQueuesBump);
     } finally {
-      hub.dispose();
+      await client.close();
     }
   });
 });

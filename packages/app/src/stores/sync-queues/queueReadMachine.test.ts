@@ -3,104 +3,83 @@ import type { PendingDownloadQueueItem } from "@tearleads/client-sdk";
 import {
   getQueueItems,
   INITIAL_QUEUE_READ,
-  type QueueReadState,
   transitionQueueRead,
 } from "./queueReadMachine";
 
-function pending(localId: string): PendingDownloadQueueItem {
-  return {
-    documentId: `remote-${localId}`,
-    lastError: null,
-    localId,
-    objectKind: "document",
-    reason: "initial",
-    title: null,
-  };
-}
+const ROW: PendingDownloadQueueItem = {
+  documentId: "remote-a",
+  lastError: null,
+  localId: "a",
+  objectKind: "document",
+  reason: "initial",
+  title: null,
+};
 
-function settle(
-  state: QueueReadState<PendingDownloadQueueItem>,
-  rows: ReadonlyArray<PendingDownloadQueueItem>,
-): QueueReadState<PendingDownloadQueueItem> {
-  const read = state.read + 1;
-  const started = transitionQueueRead(state, {
-    read,
+// Exhaustive transition edge cases live in `cargo test -p tearleads-viewmodels`
+// (`slices/tests_queues.rs`). This test exercises every status and event variant
+// end-to-end through the TS ↔ proto ↔ Rust ViewModel adapter.
+test("queueReadMachine adapter covers every status/event variant, identity, and getQueueItems", () => {
+  const started = transitionQueueRead(INITIAL_QUEUE_READ, {
+    read: 1,
     type: "read-started",
   });
-  return transitionQueueRead(started, {
-    items: rows,
-    read,
-    type: "read-finished",
-  });
-}
+  expect(started).toEqual({ read: 1, status: "loading" });
+  expect(getQueueItems(started)).toEqual([]);
 
-function ids(state: QueueReadState<PendingDownloadQueueItem>) {
-  return getQueueItems(state).map((item) => item.localId);
-}
-
-test("each read replaces the pending rows", () => {
-  const first = settle(INITIAL_QUEUE_READ, [pending("a"), pending("b")]);
-  expect(first.status).toBe("ready");
-  expect(ids(first)).toEqual(["a", "b"]);
-  expect(ids(settle(first, [pending("b")]))).toEqual(["b"]);
-});
-
-test("a read starting only retags the state", () => {
-  const ready = settle(INITIAL_QUEUE_READ, [pending("a")]);
-  const started = transitionQueueRead(ready, {
-    read: ready.read + 1,
-    type: "read-started",
-  });
-  expect(started).toEqual({ ...ready, read: ready.read + 1 });
-});
-
-test("only the newest read settles, and a failed read keeps the rows", () => {
-  const ready = settle(INITIAL_QUEUE_READ, [pending("a")]);
-  const older = transitionQueueRead(ready, {
-    read: ready.read + 1,
-    type: "read-started",
-  });
-  const newer = transitionQueueRead(older, {
-    read: ready.read + 2,
-    type: "read-started",
-  });
-  expect(
-    transitionQueueRead(newer, {
-      items: [],
-      read: ready.read + 1,
-      type: "read-finished",
-    }),
-  ).toBe(newer);
-  expect(
-    transitionQueueRead(newer, {
-      message: "late",
-      read: ready.read + 1,
-      type: "read-failed",
-    }),
-  ).toBe(newer);
-  // A read cannot start behind the newest one.
-  expect(
-    transitionQueueRead(newer, { read: ready.read, type: "read-started" }),
-  ).toBe(newer);
-
-  const failed = transitionQueueRead(newer, {
-    message: "Storage unavailable",
-    read: newer.read,
+  // Failure from loading yields empty items.
+  const failedFromLoading = transitionQueueRead(started, {
+    message: "Timeout",
+    read: 1,
     type: "read-failed",
   });
-  expect(failed).toMatchObject({
-    message: "Storage unavailable",
+  expect(failedFromLoading).toEqual({
+    items: [],
+    message: "Timeout",
+    read: 1,
     status: "failed",
   });
-  expect(ids(failed)).toEqual(["a"]);
-  expect(ids(settle(failed, []))).toEqual([]);
+  expect(getQueueItems(failedFromLoading)).toEqual([]);
 
-  const neverRead = transitionQueueRead(
-    transitionQueueRead(INITIAL_QUEUE_READ, {
-      read: 1,
-      type: "read-started",
-    }),
-    { message: "Storage unavailable", read: 1, type: "read-failed" },
-  );
-  expect(neverRead).toMatchObject({ items: [], status: "failed" });
+  // Retry from failed retags read while keeping failed state until settled -> ready.
+  const retry = transitionQueueRead(failedFromLoading, {
+    read: 2,
+    type: "read-started",
+  });
+  expect(retry).toEqual({
+    items: [],
+    message: "Timeout",
+    read: 2,
+    status: "failed",
+  });
+  const ready = transitionQueueRead(retry, {
+    items: [ROW],
+    read: 2,
+    type: "read-finished",
+  });
+  expect(ready).toEqual({ items: [ROW], read: 2, status: "ready" });
+  expect(getQueueItems(ready)).toEqual([ROW]);
+
+  // Stale completion preserves exact state reference.
+  expect(
+    transitionQueueRead(ready, { items: [], read: 1, type: "read-finished" }),
+  ).toBe(ready);
+
+  // New read from ready preserves ready items until settled or failed.
+  const refreshing = transitionQueueRead(ready, {
+    read: 3,
+    type: "read-started",
+  });
+  expect(refreshing).toEqual({ items: [ROW], read: 3, status: "ready" });
+  const failed = transitionQueueRead(refreshing, {
+    message: "Storage unavailable",
+    read: 3,
+    type: "read-failed",
+  });
+  expect(failed).toEqual({
+    items: [ROW],
+    message: "Storage unavailable",
+    read: 3,
+    status: "failed",
+  });
+  expect(getQueueItems(failed)).toEqual([ROW]);
 });

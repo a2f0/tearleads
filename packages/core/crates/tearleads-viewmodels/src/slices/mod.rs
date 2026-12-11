@@ -12,3 +12,15 @@ pub mod queues;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_documents;
+#[cfg(test)]
+mod tests_explorer;
+#[cfg(test)]
+mod tests_history;
+#[cfg(test)]
+mod tests_history_verification;
+#[cfg(test)]
+mod tests_org_contacts;
+#[cfg(test)]
+mod tests_queues;

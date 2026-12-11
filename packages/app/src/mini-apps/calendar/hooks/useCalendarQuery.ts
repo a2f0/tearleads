@@ -2,9 +2,10 @@ import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/docume
 import {
   type CalendarQueryScope,
   type DocumentCalendarCategory,
+  type EngineSliceParamsMap,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
-import { type Dispatch, useEffect, useReducer, useRef } from "react";
+import { type Dispatch, useEffect, useMemo, useReducer, useRef } from "react";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -15,6 +16,10 @@ import {
   INITIAL_CALENDAR_QUERY_STATE,
   transitionCalendarQueryState,
 } from "../model/calendarQueryMachine";
+import {
+  projectCalendarEngineSliceToQueryState,
+  useCalendarEngineSlice,
+} from "./useCalendarEngineSlice";
 
 export const APP_CALENDAR_DOCUMENT_KINDS: ReadonlyArray<string> =
   APP_DOCUMENT_PROJECTOR_DEFINITIONS.filter(
@@ -110,12 +115,10 @@ function runCalendarRangeQuery(input: {
     });
 }
 
-/**
- * Queries visible calendar sources and items for the active range, discarding
- * stale completions via request ids and cancelling cleanly on unmount or
- * superseded requests.
- */
-export function useCalendarDataQuery(params: CalendarDataQueryParams) {
+function useLegacyCalendarDataQuery(
+  params: CalendarDataQueryParams,
+  engineActive: boolean,
+) {
   const {
     categories,
     containersReady,
@@ -140,6 +143,9 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   useEffect(() => {
     // Re-run whenever persisted document projections or explicit retries advance.
     void refreshRevision;
+    if (engineActive) {
+      return undefined;
+    }
     let cancelled = false;
     const scopeChanged = lastScopeRef.current !== domainScope;
     if (scopeChanged) {
@@ -178,6 +184,7 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
     containersReady,
     currentOrganizationId,
     domainScope,
+    engineActive,
     rangeEnd,
     rangeStart,
     refreshRevision,
@@ -188,4 +195,28 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   ]);
 
   return queryState;
+}
+
+/**
+ * Queries visible calendar sources and items for the active range, discarding
+ * stale completions via request ids and cancelling cleanly on unmount or
+ * superseded requests.
+ */
+export function useCalendarDataQuery(params: CalendarDataQueryParams) {
+  const { categories, rangeEnd, rangeStart } = params;
+  const calendarSliceParams = useMemo<EngineSliceParamsMap["calendar"]>(
+    () => ({ endDate: rangeEnd, startDate: rangeStart }),
+    [rangeEnd, rangeStart],
+  );
+  const engineSlice = useCalendarEngineSlice(calendarSliceParams);
+  const queryState = useLegacyCalendarDataQuery(params, engineSlice !== null);
+  const engineQueryState = useMemo(
+    () =>
+      engineSlice === null
+        ? null
+        : projectCalendarEngineSliceToQueryState(engineSlice, categories),
+    [categories, engineSlice],
+  );
+
+  return engineQueryState ?? queryState;
 }
