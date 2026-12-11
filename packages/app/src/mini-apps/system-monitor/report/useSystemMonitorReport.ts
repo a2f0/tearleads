@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useSystemStatusSnapshot } from "../../../shell/pane/status/useSystemStatusSnapshot";
-import { useSecurityIncidents } from "../../../stores/security-incidents/useSecurityIncidents";
+import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
 import { useSystemEnvironment } from "../environment/useSystemEnvironment";
 import { useSystemMonitorFeatureFlagRows } from "../feature-flags/useSystemMonitorFeatureFlagRows";
 import { useSystemMonitorLogEntries } from "../log/useSystemMonitorLogEntries";

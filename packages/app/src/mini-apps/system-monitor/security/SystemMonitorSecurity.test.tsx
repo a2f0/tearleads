@@ -53,7 +53,11 @@ test(
       pinSystemMonitor: false,
     });
     openSystemMonitor(view);
-    fireEvent.click(await view.findByRole("tab", { name: "Security" }));
+    // The pane alert repeats the recovery titles, so read the window alone.
+    const monitor = within(
+      await view.findByRole("region", { name: "System Monitor" }),
+    );
+    fireEvent.click(await monitor.findByRole("tab", { name: "Security" }));
     await view.findByText(
       "No security incidents",
       {},
@@ -61,11 +65,11 @@ test(
     );
 
     await recordIncident("hash_mismatch", "hydrate_attachment");
-    await view.findByText("Data failed verification");
-    expect(view.queryByText("Server state went backwards")).toBeNull();
+    await monitor.findByText("Data failed verification");
+    expect(monitor.queryByText("Server state went backwards")).toBeNull();
 
     await recordIncident("rollback", "document.sync");
-    await view.findByText("Server state went backwards");
+    await monitor.findByText("Server state went backwards");
     const table = view.getByRole("table", { name: "Security incidents" });
     await waitFor(() => {
       expect(within(table).getAllByRole("row")).toHaveLength(3);

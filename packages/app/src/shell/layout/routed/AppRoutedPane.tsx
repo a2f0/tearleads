@@ -9,17 +9,20 @@ import type { MiniAppId } from "../../../mini-apps/types";
 import { useAppNavigationActions } from "../../../navigation/AppNavigationProvider";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { AppSystemTray } from "../../../tray-apps/AppSystemTray";
+import { SecurityIncidentPaneBanner } from "../SecurityIncidentPaneBanner";
 import { TestSystemBanner } from "../TestSystemBanner";
 import "./AppRoutedPane.css";
 
 const LAUNCHER_PLACEMENT_STORAGE_KEY = "tearleads.launcher.placement";
 
-function renderTestSystemBanner({
-  keyboardVisible,
-}: {
-  keyboardVisible: boolean;
-}) {
-  return <TestSystemBanner hidden={keyboardVisible} />;
+/** The security-incident alert, then the test-system warning, over the taskbar. */
+function renderAboveTaskbar({ keyboardVisible }: { keyboardVisible: boolean }) {
+  return (
+    <>
+      <SecurityIncidentPaneBanner hidden={keyboardVisible} />
+      <TestSystemBanner hidden={keyboardVisible} />
+    </>
+  );
 }
 
 interface AppRoutedPaneProps {
@@ -32,9 +35,9 @@ interface AppRoutedPaneProps {
 /**
  * The windowing package's routed shell with the app's chrome: the Tearleads
  * logo as its menu button, the system tray's apps in the taskbar's tray, the
- * pinned System Monitor above the active app, and the test-system warning
- * above the taskbar. The launcher offers only the mini-apps the session may
- * see.
+ * pinned System Monitor above the active app, and the security-incident alert
+ * and test-system warning above the taskbar. The launcher offers only the
+ * mini-apps the session may see.
  */
 export function AppRoutedPane({
   className,
@@ -66,7 +69,7 @@ export function AppRoutedPane({
         })
       }
       menuIcon={<TearleadsLogo />}
-      renderAboveTaskbar={renderTestSystemBanner}
+      renderAboveTaskbar={renderAboveTaskbar}
       subscribeKeyboardVisibility={subscribeKeyboardVisibility}
       taskbarStart={taskbarStart}
       taskbarTray={<AppSystemTray />}

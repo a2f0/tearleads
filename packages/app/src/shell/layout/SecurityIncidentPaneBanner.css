@@ -1,0 +1,19 @@
+/*
+ * The security-incident alert docked above the taskbar (and the test-system
+ * strip) in both shells. It reuses the inline notice banner as a full-width
+ * strip: square corners and no side borders, since both ends meet the shell.
+ */
+.security-incident-pane-banner {
+  padding-inline: var(--safe-area-left) var(--safe-area-right);
+  border-top: var(--border-width) solid var(--color-hairline);
+}
+
+.security-incident-pane-banner[hidden] {
+  display: none;
+}
+
+.security-incident-pane-banner > .mini-app-notice-banner {
+  border-block: 0;
+  border-inline-end: 0;
+  border-radius: 0;
+}
