@@ -148,7 +148,7 @@ export interface ReconciliationHost extends InitialDocumentProbeHost {
     | undefined;
   /** Interval between periodic unacknowledged catch-up sweeps (default 60s). */
   unacknowledgedCatchUpIntervalMs?: number | undefined;
-  /** Refresh the container tree from the server (explicit refresh). */
+  /** Re-list the whole container tree from no watermark (full refresh). */
   refreshTree: () => Promise<void>;
   /** Refresh only the top-level root lane from the server. */
   refreshRootTree: () => Promise<void>;

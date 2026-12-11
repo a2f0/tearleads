@@ -222,10 +222,10 @@ crawl that the same acknowledgement starts already says which folders moved.
 - On demand. Explorer's Refresh (`catchUpNow`) runs the unacknowledged
   catch-up below without waiting for a timer: a tree crawl from each lane's
   watermark that lists the root lane from none, then the owed lanes and the
-  reads they owe. It defers nothing, since no acknowledgement is pending. A
-  crawl that did not complete lists every known lane, as the fallback above
-  does, and one whose tree listing request failed then rejects, so Explorer
-  reports the failure as it did for the full rebuild. It costs what a
+  reads they owe. It waits for no acknowledgement. A crawl that did not
+  complete lists every known lane, as the fallback above does, and one whose
+  tree listing request failed then rejects, so Explorer reports the failure
+  as it did for the full rebuild. It costs what a
   reconnect costs without its ticket, and it is how a user recovers a hint
   lost on a socket that stayed connected, except one for access a principal
   policy changed (below)
