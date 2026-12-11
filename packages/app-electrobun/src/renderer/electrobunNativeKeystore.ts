@@ -70,7 +70,7 @@ function createElectrobunKeystoreTransport(
 ): NativeBridgeKeystoreTransport {
   return {
     async delete(scopeHash) {
-      await bridge.postJson(ELECTROBUN_NATIVE_KEYSTORE_DELETE_PATH, {
+      await bridge.postJsonNoContent(ELECTROBUN_NATIVE_KEYSTORE_DELETE_PATH, {
         scopeHash,
       });
     },

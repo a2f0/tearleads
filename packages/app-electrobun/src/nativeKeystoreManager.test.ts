@@ -214,6 +214,31 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
       }),
     ).rejects.toThrow("context does not match");
 
+    // deleteSession removes both manifest and wrapping key via 204 No Content.
+    const deleteScope = { namespace: "tearleads.delete-via-bridge" };
+    const toDelete = await keyring.getOrCreateSession(deleteScope);
+    expect(stubKeychain.store.size).toBe(2);
+    await keyring.deleteSession(deleteScope);
+    expect(stubKeychain.store.size).toBe(1);
+    expect(await keyring.loadSession(deleteScope)).toBeNull();
+    toDelete.dispose();
+
+    // Non-POST requests to keystore endpoints are rejected with 405.
+    const getRes = await handler(
+      new Request(
+        `http://127.0.0.1:3002${ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH}`,
+        {
+          headers: {
+            host: "127.0.0.1:3002",
+            origin: "http://127.0.0.1:3002",
+            [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
+          },
+          method: "GET",
+        },
+      ),
+    );
+    expect(getRes?.status).toBe(405);
+
     // Device reset wipe deletes all tracked OS keychain keys and marker file.
     await bridgeClient.wipeStorage();
     expect(stubKeychain.store.size).toBe(0);

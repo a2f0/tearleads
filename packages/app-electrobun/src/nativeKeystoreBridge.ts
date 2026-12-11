@@ -153,6 +153,9 @@ export async function handleNativeKeystoreRequest(
   req: Request,
   keystoreManager: NativeKeystoreManager | null,
 ): Promise<Response> {
+  if (req.method !== "POST") {
+    return textNoStore("Method not allowed", 405);
+  }
   if (!keystoreManager) {
     return textNoStore("Native OS keystore backend is unavailable.", 503);
   }

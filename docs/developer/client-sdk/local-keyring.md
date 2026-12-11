@@ -84,13 +84,14 @@ derives:
 - additional 32-byte keys through `session.deriveKey(purpose)`
 
 Command-line hosts do not use `WrappingKeyKeystore` or this local keyring:
-`@tearleads/cli` and standalone Rust `tearleads-cli` store saved recovery
-credentials in the native OS keychain (macOS `Security.framework`, Linux D-Bus
-Secret Service, and Windows Credential Manager;
+`@tearleads/cli` stores saved recovery credentials in the native OS keychain via
+`tearleads-native` (macOS `Security.framework`, Linux D-Bus Secret Service, and
+Windows Credential Manager;
 [`keychain_abi.rs`](../../../packages/core/crates/tearleads-native/src/keychain_abi.rs),
-[`recoveryKeyStore.ts`](../../../packages/cli/src/recoveryKeyStore.ts),
-[`keychain.rs`](../../../packages/core/crates/tearleads-host/src/keychain.rs))
-and derive local SQLite and blob keys via HKDF-SHA-256 from the identity's
+[`recoveryKeyStore.ts`](../../../packages/cli/src/recoveryKeyStore.ts)), while
+standalone Rust `tearleads-cli` uses `tearleads-host` (macOS and Linux;
+[`keychain.rs`](../../../packages/core/crates/tearleads-host/src/keychain.rs)),
+and both derive local SQLite and blob keys via HKDF-SHA-256 from the identity's
 signing private key.
 
 The manifest is explicit JSON with format
