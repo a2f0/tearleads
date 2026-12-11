@@ -385,6 +385,13 @@ pub fn founding_seed_matches(
         return false;
     }
     let raw_fields = read_raw_structured_fields(doc);
+    let expected_field_count = expected_document
+        .fields
+        .as_ref()
+        .map_or(0, OrderedFields::len);
+    if raw_fields.len() != expected_field_count {
+        return false;
+    }
     if let Some(ref exp_fields) = expected_document.fields {
         for (k, v) in exp_fields.iter() {
             if raw_fields.get(k) != Some(&RawFieldValue::String(v.to_owned())) {
@@ -403,6 +410,9 @@ pub fn founding_seed_matches(
         .map(|r| r.row_keys.iter().map(String::as_str).collect())
         .unwrap_or_default();
     for (stored, expected) in stored_rows.iter().zip(expected_rows.iter()) {
+        if stored.fields.len() != expected.len() {
+            return false;
+        }
         for (k, v) in expected.iter() {
             let Some(actual) = stored.fields.get(k) else {
                 return false;

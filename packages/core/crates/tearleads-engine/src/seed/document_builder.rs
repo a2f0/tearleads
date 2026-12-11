@@ -44,7 +44,7 @@ pub use super::document_local_helpers::{
 use super::documents::{PreparedAttachment, SeedDocument};
 
 /// Options controlling CRDT snapshot construction for a single seeded document.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SeedDocumentBuildInput<'a> {
     /// Deterministic local document ID (also scopes deterministic row UUIDs and peer ID).
     pub local_id: &'a str,
@@ -62,6 +62,21 @@ pub struct SeedDocumentBuildInput<'a> {
     pub timestamp_iso: &'a str,
     /// When `true` (default), fails if `project_document_state` reports any validation issues.
     pub strict_validation: bool,
+}
+
+impl std::fmt::Debug for SeedDocumentBuildInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SeedDocumentBuildInput")
+            .field("local_id", &self.local_id)
+            .field("document", &self.document)
+            .field("attachment_count", &self.attachments.len())
+            .field("seed_tag", &self.seed_tag)
+            .field("signing_private_key", &"<redacted>")
+            .field("writer_user_id", &self.writer_user_id)
+            .field("timestamp_iso", &self.timestamp_iso)
+            .field("strict_validation", &self.strict_validation)
+            .finish()
+    }
 }
 
 /// Built Loro CRDT document with full-history snapshot, initial updates, and

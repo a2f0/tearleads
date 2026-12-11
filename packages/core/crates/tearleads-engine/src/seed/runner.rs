@@ -16,7 +16,8 @@ use super::SeedError;
 use super::calendar_resolve::{format_utc_iso_date, format_utc_iso_timestamp};
 use super::deterministic::{
     CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
-    derive_contacts_system_slot_v2, derive_stable_document_id, seed_folder_id, seed_local_id,
+    derive_contacts_system_slot_v2, derive_stable_document_id, seed_local_id,
+    seed_system_container_id,
 };
 use super::document_builder::{
     LocalSeedDocumentOutcome, LocalSeedDocumentParams, SeedDocumentBuildInput,
@@ -218,7 +219,7 @@ fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
         return Ok(existing.id.clone());
     }
     let active_slot = v2_slot.unwrap_or(v1_slot);
-    let container_id = seed_folder_id(signing_private_key, root_id, CONTACTS_CONTAINER_NAME)?;
+    let container_id = seed_system_container_id(signing_private_key, root_id, "contacts")?;
     upsert_container(
         storage,
         &ContainerRecord {
@@ -378,6 +379,7 @@ where
                     input.organization_id,
                     &file.additions,
                     input.signing_private_key,
+                    input.writer_user_id,
                     timestamp_iso,
                 )?;
             }

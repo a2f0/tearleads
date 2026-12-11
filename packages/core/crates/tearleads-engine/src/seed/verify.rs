@@ -26,13 +26,15 @@ use super::deterministic::{
     seed_digest_bytes, seed_folder_id, seed_local_id,
 };
 use super::documents::{
-    ContinuityFolder, SeedDocument, continuity_documents, continuity_folders,
+    ContinuityFolder, SeedDocument, continuity_documents, continuity_folders, continuity_seed_tag,
     prepare_continuity_attachments, with_continuity_avatar,
 };
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_assets};
 pub use super::verify_content::{
-    check_document_content, check_seed_roots, check_stored_attachments, stored_seed_rows_match,
+    check_document_content, check_document_content_with_seed_tag, check_seed_roots,
+    check_stored_attachments, stored_seed_rows_match,
 };
+use super::verify_online::{apply_expected_file_additions, apply_expected_note_additions};
 pub use super::verify_online::{verified_seed_storage_keys, verify_document_attachments_online};
 
 const VERIFY_CHUNK_BYTES: usize = 256 * 1024;
@@ -136,6 +138,11 @@ pub struct VerifySeedLocalInput<'a> {
     /// Optional explicit `YYYY-MM-DD` anchor date for verifying folder calendars
     /// (when `Some`, also verifies folder hierarchy and folder documents).
     pub verify_folders_reference_date: Option<&'a str>,
+    /// When `true`, expects collaborative folder note/file additions seeded with
+    /// `SeedContinuityLocalInput::apply_member_additions = true` while still
+    /// verifying the founding `seedTag`. Leave `false` to match owner-only CLI
+    /// `verify-seed`.
+    pub expect_member_additions: bool,
 }
 
 impl std::fmt::Debug for VerifySeedLocalInput<'_> {
@@ -147,6 +154,7 @@ impl std::fmt::Debug for VerifySeedLocalInput<'_> {
                 "verify_folders_reference_date",
                 &self.verify_folders_reference_date,
             )
+            .field("expect_member_additions", &self.expect_member_additions)
             .finish_non_exhaustive()
     }
 }
@@ -197,6 +205,7 @@ where
             blob_store,
             asset_source,
             &assets,
+            &doc_spec,
             &doc_spec,
             expected_folder,
             input,
@@ -250,7 +259,8 @@ fn verify_one_document_local<S, B, A>(
     blob_store: &mut B,
     asset_source: &mut A,
     assets: &LoadedContinuityAssets,
-    doc_spec: &SeedDocument,
+    founding_spec: &SeedDocument,
+    content_spec: &SeedDocument,
     expected_folder: &str,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
@@ -264,42 +274,50 @@ where
         input.signing_private_key,
         input.root_id,
         &assets.dataset_sha256,
-        &doc_spec.key,
+        &founding_spec.key,
     )?;
     let expected_doc_id = derive_stable_document_id(&local_id);
     let doc_row = get_document(storage, "documents", &local_id)?.ok_or_else(|| {
-        SeedError::VerificationFailed(format!("Missing fixture: {}", doc_spec.key))
+        SeedError::VerificationFailed(format!("Missing fixture: {}", founding_spec.key))
     })?;
     if doc_row.document_id.as_deref() != Some(expected_doc_id.as_str()) {
         return Err(SeedError::VerificationFailed(format!(
             "Document ID mismatch: {}",
-            doc_spec.key
+            founding_spec.key
         )));
     }
     let proj = get_document_projection(storage, &local_id)?.ok_or_else(|| {
-        SeedError::VerificationFailed(format!("Missing projection: {}", doc_spec.key))
+        SeedError::VerificationFailed(format!("Missing projection: {}", founding_spec.key))
     })?;
     let links = list_document_container_links(storage, &expected_doc_id)?;
     let discovered_in = proj.container_id.as_deref().unwrap_or("");
     if !has_seed_placement(&links, discovered_in, expected_folder) {
         return Err(SeedError::VerificationFailed(format!(
             "Could not verify seed creator and placement: {}",
-            doc_spec.key
+            founding_spec.key
         )));
     }
     let cp = get_history_checkpoint(storage, "documents", &local_id)?.ok_or_else(|| {
-        SeedError::VerificationFailed(format!("Missing stored content: {}", doc_spec.key))
+        SeedError::VerificationFailed(format!("Missing stored content: {}", founding_spec.key))
     })?;
     let loro_doc = LoroDoc::new();
     import_snapshot(&loro_doc, &decode_base64(&cp.snapshot)?)?;
     let prepared = prepare_continuity_attachments(
         &local_id,
-        doc_spec,
+        founding_spec,
         &assets.manifest_entries,
         asset_source,
     )?;
-    let expected_doc = with_continuity_avatar(doc_spec, &prepared);
-    check_document_content(&expected_doc, &prepared, &loro_doc, input.writer_user_id)?;
+    let founding_with_avatar = with_continuity_avatar(founding_spec, &prepared);
+    let expected_seed_tag = continuity_seed_tag(&founding_with_avatar, &prepared);
+    let content_with_avatar = with_continuity_avatar(content_spec, &prepared);
+    check_document_content_with_seed_tag(
+        &content_with_avatar,
+        &expected_seed_tag,
+        &prepared,
+        &loro_doc,
+        input.writer_user_id,
+    )?;
 
     let held = list_attachment_blob_projections(storage, &local_id)?;
     let by_slot: BTreeMap<&str, &AttachmentBlobProjectionRecord> = held
@@ -308,7 +326,7 @@ where
         .map(|r| (r.slot_id.as_str(), r))
         .collect();
     for att in &prepared {
-        let label = format!("{} / {}", doc_spec.key, att.intent.name);
+        let label = format!("{} / {}", founding_spec.key, att.intent.name);
         let Some(&rec) = by_slot.get(att.intent.slot_id.as_str()) else {
             return Err(SeedError::VerificationFailed(format!(
                 "Missing attachment projection: {label}"
@@ -356,24 +374,36 @@ where
         }
         report.folders_verified += 1;
         for note in &folder.notes {
+            let expected_content = if input.expect_member_additions && !note.additions.is_empty() {
+                apply_expected_note_additions(&note.document, &note.additions)
+            } else {
+                note.document.clone()
+            };
             verify_one_document_local(
                 storage,
                 blob_store,
                 asset_source,
                 assets,
                 &note.document,
+                &expected_content,
                 &folder_id,
                 input,
                 report,
             )?;
         }
         for file in &folder.files {
+            let expected_content = if input.expect_member_additions && !file.additions.is_empty() {
+                apply_expected_file_additions(&file.document, &file.additions)
+            } else {
+                file.document.clone()
+            };
             verify_one_document_local(
                 storage,
                 blob_store,
                 asset_source,
                 assets,
                 &file.document,
+                &expected_content,
                 &folder_id,
                 input,
                 report,
@@ -385,6 +415,7 @@ where
                 blob_store,
                 asset_source,
                 assets,
+                cal,
                 cal,
                 &folder_id,
                 input,

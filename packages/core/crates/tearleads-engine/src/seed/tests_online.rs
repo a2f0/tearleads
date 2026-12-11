@@ -37,7 +37,7 @@ use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningCon
 use super::runner::{SeedContinuityOnlineInput, seed_continuity_online};
 use super::spec::MemoryAssetSource;
 
-fn build_mini_online_source() -> MemoryAssetSource {
+pub(super) fn build_mini_online_source() -> MemoryAssetSource {
     let seed_json = json!({
         "schemaVersion": 8,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -363,7 +363,7 @@ fn handle_online_seed_http(
     handle_attachment_upload_http(req)
 }
 
-fn handle_attachment_upload_http(req: &HttpRequest) -> HttpResponse {
+pub(super) fn handle_attachment_upload_http(req: &HttpRequest) -> HttpResponse {
     if req.url.ends_with("/blobs/stages/multipart") {
         let p: Value = serde_json::from_slice(&req.body).unwrap();
         let fp0 = &p["firstParts"][0];
@@ -418,7 +418,7 @@ fn handle_attachment_upload_http(req: &HttpRequest) -> HttpResponse {
     panic!("unexpected scripted URL in online seed test: {}", req.url);
 }
 
-fn doc_create_ack(req: &Value) -> Value {
+pub(super) fn doc_create_ack(req: &Value) -> Value {
     let ev = &req["event"];
     let body = &req["body"];
     let ev_hash = hex_lower(&keying_domain_hash(

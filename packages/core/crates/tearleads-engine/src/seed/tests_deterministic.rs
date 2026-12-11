@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::crdt::document_shape::DocumentAttachment;
+use crate::sync::hex_lower;
 
 use super::calendar_resolve::{
     format_utc_iso_date, format_utc_iso_timestamp, resolve_seed_calendar_document, seed_tracker_row,
@@ -12,7 +13,7 @@ use super::deterministic::{
     derive_contacts_system_slot_v2, derive_member_recovery_key,
     derive_organization_roster_profile_system_slot, derive_organization_trash_system_slot,
     derive_seed_local_id, derive_seed_uuid, derive_stable_document_id, seed_digest_bytes,
-    seed_folder_id, unique_folder_name,
+    seed_folder_id, seed_system_container_id, sha1_bytes, unique_folder_name,
 };
 use super::documents::{
     CONTACT_PORTRAIT_SLOT_ID, PreparedAttachment, SeedDocument, SeedDocumentAttachment,
@@ -250,6 +251,37 @@ fn ordered_json_preserves_insertion_order_and_escapes() {
     assert_eq!(
         serialized,
         r#"{"z":1,"a":"hello \"world\"\nA😀","m":[true,false,null,-42,3.5]}"#
+    );
+
+    // Integral finite floats must serialize without `.0` to match JS JSON.stringify.
+    let floats = OrderedJson::parse(r#"{"a":3.0,"b":1e2,"c":-0.0,"d":-42.0,"e":3.5}"#).unwrap();
+    assert_eq!(
+        floats.to_json_string(),
+        r#"{"a":3,"b":100,"c":0,"d":-42,"e":3.5}"#
+    );
+}
+
+#[test]
+fn sha1_rfc3174_vectors_and_system_container_id_isolation() {
+    assert_eq!(
+        hex_lower(&sha1_bytes(b"")),
+        "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    );
+    assert_eq!(
+        hex_lower(&sha1_bytes(b"abc")),
+        "a9993e364706816aba3e25717850c26c9cd0d89d"
+    );
+    assert_eq!(
+        hex_lower(&sha1_bytes(
+            b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+        )),
+        "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+    );
+
+    let key = golden_key();
+    assert_ne!(
+        seed_system_container_id(&key, "root-1", "contacts").unwrap(),
+        seed_folder_id(&key, "root-1", "Contacts").unwrap()
     );
 }
 

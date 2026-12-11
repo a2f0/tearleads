@@ -204,6 +204,7 @@ fn local_seed_then_verify_passes_and_detects_every_tamper_class() {
         signing_private_key: &key,
         epoch1_user_encryption_secret_key: Some(&enc_key),
         verify_folders_reference_date: Some("2026-04-01"),
+        expect_member_additions: false,
     };
     let report = verify_seed_local(&mut db, &mut blobs, &mut source, &verify_input).unwrap();
     assert_eq!(report.documents_verified, 10);
@@ -381,4 +382,58 @@ fn verify_document_attachments_online_downloads_and_detects_tampering() {
         ),
         Err(SeedError::VerificationFailed(_))
     ));
+}
+
+#[test]
+fn verify_seed_local_supports_applied_member_additions_flag() {
+    let dir = TempTestDir::new("seed-verify-member-adds");
+    let mut db = open_chacha_db(&dir, "verify-adds.db", 29);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let mut source = build_sample_continuity_source();
+    let key = [17_u8; 32];
+    let enc_key = [18_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+
+    let seeded = seed_continuity_local(
+        &mut db,
+        &mut blobs,
+        &clock,
+        &mut source,
+        &SeedContinuityLocalInput {
+            organization_id: "org-1",
+            root_id: "root-1",
+            writer_user_id: "user-owner",
+            signing_private_key: &key,
+            epoch1_user_encryption_secret_key: Some(&enc_key),
+            reference_date: Some("2026-04-01"),
+            apply_member_additions: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(seeded.note_additions_applied, 1);
+    assert_eq!(seeded.file_additions_applied, 2);
+
+    // Owner-only verification rejects documents mutated by member additions.
+    let owner_only = VerifySeedLocalInput {
+        root_id: "root-1",
+        writer_user_id: "user-owner",
+        signing_private_key: &key,
+        epoch1_user_encryption_secret_key: Some(&enc_key),
+        verify_folders_reference_date: Some("2026-04-01"),
+        expect_member_additions: false,
+    };
+    assert!(matches!(
+        verify_seed_local(&mut db, &mut blobs, &mut source, &owner_only),
+        Err(SeedError::VerificationFailed(_))
+    ));
+
+    // Verification with `expect_member_additions: true` passes cleanly.
+    let with_adds = VerifySeedLocalInput {
+        expect_member_additions: true,
+        ..owner_only
+    };
+    let report = verify_seed_local(&mut db, &mut blobs, &mut source, &with_adds).unwrap();
+    assert_eq!(report.documents_verified, 10);
+    assert_eq!(report.folders_verified, 2);
 }

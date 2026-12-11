@@ -198,7 +198,14 @@ impl OrderedJson {
             Self::Int(n) => out.push_str(&n.to_string()),
             Self::Uint(n) => out.push_str(&n.to_string()),
             Self::Float(f) => {
-                if let Ok(s) = serde_json::to_string(f) {
+                if !f.is_finite() {
+                    out.push_str("null");
+                } else if *f == 0.0 {
+                    out.push('0');
+                } else if f.fract() == 0.0 && f.abs() < 1e21 {
+                    use std::fmt::Write;
+                    let _ = write!(out, "{f:.0}");
+                } else if let Ok(s) = serde_json::to_string(f) {
                     out.push_str(&s);
                 } else {
                     out.push_str("null");

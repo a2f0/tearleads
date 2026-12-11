@@ -185,7 +185,7 @@ impl MemberRegistrar for CollabRegistrar {
     }
 }
 
-fn seed_owner_trash_container(db: &mut impl StoragePort) {
+pub(super) fn seed_owner_trash_container(db: &mut impl StoragePort) {
     seed_container(db, "ctr-root", "org-owner", None, true);
     upsert_container(
         db,
@@ -371,7 +371,7 @@ fn handle_refusal_remote_http(
     panic!("unexpected scripted URL in refusals test: {}", req.url);
 }
 
-fn refusal_doc_ack(req: &Value) -> Value {
+pub(super) fn refusal_doc_ack(req: &Value) -> Value {
     let ev = &req["event"];
     let body = &req["body"];
     let ev_hash = hex_lower(&keying_domain_hash(

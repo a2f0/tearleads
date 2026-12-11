@@ -17,7 +17,11 @@ use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, Writer
 use crate::sync::http::SyncHttpClient;
 
 use super::SeedError;
-use super::documents::PreparedAttachment;
+use super::documents::{
+    PreparedAttachment, SeedDocument, append_note_addition, pending_file_addition,
+};
+use super::ordered_json::OrderedFields;
+use super::spec::{SeedFileAddition, SeedNoteAddition};
 use super::verify::verify_seed_bytes;
 
 /// Checks that remote attachment bindings match expected slots and locally
@@ -162,4 +166,86 @@ where
         total_bytes += att.intent.byte_length;
     }
     Ok(total_bytes)
+}
+
+pub(super) fn apply_expected_note_additions(
+    base: &SeedDocument,
+    additions: &[SeedNoteAddition],
+) -> SeedDocument {
+    let mut expected = base.clone();
+    let mut text = expected.text.unwrap_or_default();
+    for add in additions {
+        if let Some(next) = append_note_addition(&text, &add.text) {
+            text = next;
+        }
+    }
+    expected.text = Some(text);
+    expected
+}
+
+pub(super) fn apply_expected_file_additions(
+    base: &SeedDocument,
+    additions: &[SeedFileAddition],
+) -> SeedDocument {
+    let mut expected = base.clone();
+    let mut fields: BTreeMap<String, String> = expected
+        .fields
+        .take()
+        .map(|f| {
+            f.iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut rows: Vec<BTreeMap<String, String>> = expected
+        .rows
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| {
+            r.iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect()
+        })
+        .collect();
+    for (idx, add) in additions.iter().enumerate() {
+        let later = additions.get(idx + 1..).unwrap_or(&[]);
+        if let Some(pending) = pending_file_addition(&fields, &rows, add, later) {
+            for (k, v) in pending.fields.iter() {
+                fields.insert(k.to_owned(), v.to_owned());
+            }
+            for r in pending.rows {
+                rows.push(
+                    r.iter()
+                        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                        .collect(),
+                );
+            }
+        }
+    }
+    expected.fields = if fields.is_empty() {
+        None
+    } else {
+        let mut out = OrderedFields::new();
+        for (k, v) in fields {
+            out.insert(k, v);
+        }
+        Some(out)
+    };
+    expected.rows = if rows.is_empty() {
+        None
+    } else {
+        Some(
+            rows.into_iter()
+                .map(|r| {
+                    let mut out = OrderedFields::new();
+                    for (k, v) in r {
+                        out.insert(k, v);
+                    }
+                    out
+                })
+                .collect(),
+        )
+    };
+    expected
 }

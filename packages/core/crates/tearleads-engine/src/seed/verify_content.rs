@@ -295,11 +295,28 @@ pub fn check_document_content(
     doc: &LoroDoc,
     writer_user_id: &str,
 ) -> Result<(), SeedError> {
+    let expected_seed_tag = continuity_seed_tag(fixture, prepared);
+    check_document_content_with_seed_tag(fixture, &expected_seed_tag, prepared, doc, writer_user_id)
+}
+
+/// Strictly verifies a stored [`LoroDoc`] against `fixture` while comparing
+/// `content.seedTag` against an explicit `expected_seed_tag` (used when
+/// collaborative member additions mutate text/fields/rows after the founding
+/// `seedTag` was stamped).
+///
+/// # Errors
+/// Returns [`SeedError::VerificationFailed`] on any mismatch or tampering.
+pub fn check_document_content_with_seed_tag(
+    fixture: &SeedDocument,
+    expected_seed_tag: &str,
+    prepared: &[PreparedAttachment],
+    doc: &LoroDoc,
+    writer_user_id: &str,
+) -> Result<(), SeedError> {
     check_seed_roots(&fixture.key, doc)?;
     check_stored_attachments(&fixture.key, prepared, doc)?;
 
-    let expected_seed_tag = continuity_seed_tag(fixture, prepared);
-    if read_seed_tag(doc).as_deref() != Some(expected_seed_tag.as_str()) {
+    if read_seed_tag(doc).as_deref() != Some(expected_seed_tag) {
         return Err(SeedError::VerificationFailed(format!(
             "Fixture content differs: {}",
             fixture.key

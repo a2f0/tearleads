@@ -135,6 +135,24 @@ pub fn seed_folder_id(
     )
 }
 
+/// Deterministic UUID for a Continuity-seeded system container (e.g. `"contacts"`),
+/// derived under a dedicated `/system/` namespace so it can never collide with a
+/// user-declared top-level folder of the same display name.
+///
+/// # Errors
+/// Returns [`SeedError::Crypto`] if HMAC fails.
+pub fn seed_system_container_id(
+    signing_private_key: &[u8],
+    root_id: &str,
+    system_name: &str,
+) -> Result<String, SeedError> {
+    derive_seed_uuid(
+        signing_private_key,
+        CONTINUITY_NAMESPACE,
+        &format!("{root_id}/system/{system_name}"),
+    )
+}
+
 /// Deterministic 24-word BIP-39 recovery key derived via HKDF-SHA256 from
 /// `(owner_signing_private_key, salt, subject_id)` matching `deriveSeedRecoveryKey`.
 ///

@@ -1,12 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeMap;
+
 use tearleads_client::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{DocumentSyncFailure, get_document, upsert_document};
 use tearleads_client::repos::history::get_history_checkpoint;
 
 use crate::blobs::MemoryBlobStore;
-use crate::crdt::document_shape::read_document_text;
+use crate::crdt::document_shape::{
+    list_document_rows, read_document_text, write_structured_fields,
+};
 use crate::crdt::{decode_base64, import_snapshot};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
 
@@ -241,7 +245,7 @@ fn builds_and_projects_all_26_registered_document_kinds_with_zero_issues() {
     for kind in ALL_REGISTERED_DOCUMENT_KINDS {
         let doc_spec = valid_seed_doc_for_kind(kind);
         let tag = continuity_seed_tag(&doc_spec, &[]);
-        let built = build_seeded_loro_document(&SeedDocumentBuildInput {
+        let build_input = SeedDocumentBuildInput {
             local_id: &format!("local-{kind}"),
             document: &doc_spec,
             attachments: &[],
@@ -250,8 +254,14 @@ fn builds_and_projects_all_26_registered_document_kinds_with_zero_issues() {
             writer_user_id: "user-ada",
             timestamp_iso: "2026-04-01T00:00:00.000Z",
             strict_validation: true,
-        })
-        .unwrap_or_else(|err| panic!("kind {kind} failed strict seeding: {err}"));
+        };
+        if *kind == "note" {
+            let dbg = format!("{build_input:?}");
+            assert!(dbg.contains("<redacted>"));
+            assert!(!dbg.contains("[7, 7, 7"));
+        }
+        let built = build_seeded_loro_document(&build_input)
+            .unwrap_or_else(|err| panic!("kind {kind} failed strict seeding: {err}"));
 
         assert_eq!(built.projected.document_kind, *kind);
         assert!(
@@ -262,6 +272,11 @@ fn builds_and_projects_all_26_registered_document_kinds_with_zero_issues() {
         assert_ne!(built.snapshot.len(), 0);
         assert_ne!(built.updates.len(), 0);
         assert!(founding_seed_matches(&built.doc, &doc_spec, &tag, &[]));
+        if *kind == "contact" {
+            let patch = BTreeMap::from([("unexpectedExtra".to_owned(), Some("tamper".to_owned()))]);
+            write_structured_fields(&built.doc, &patch).unwrap();
+            assert!(!founding_seed_matches(&built.doc, &doc_spec, &tag, &[]));
+        }
     }
 }
 
@@ -293,6 +308,38 @@ fn strict_builder_rejects_projector_validation_errors() {
     );
 }
 
+fn assert_local_additions_persisted(
+    db: &mut impl tearleads_client::ports::StoragePort,
+    key: &[u8; 32],
+    dataset_sha256: &str,
+) {
+    let note_local_id = seed_local_id(key, "root-1", dataset_sha256, "folder/0/note/0").unwrap();
+    let note_cp = get_history_checkpoint(db, "documents", &note_local_id)
+        .unwrap()
+        .unwrap();
+    let note_row = get_document(db, "documents", &note_local_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(note_row.snapshot_end_version, note_cp.end_version_vector);
+    assert_eq!(
+        note_row.pending_base_version.as_deref(),
+        Some(note_cp.end_version_vector.as_str())
+    );
+    let note_doc = loro::LoroDoc::new();
+    import_snapshot(&note_doc, &decode_base64(&note_cp.snapshot).unwrap()).unwrap();
+    assert_eq!(read_document_text(&note_doc), "Groceries\n- Milk\n- Coffee");
+
+    let file_local_id = seed_local_id(key, "root-1", dataset_sha256, "folder/0/file/0").unwrap();
+    let file_cp = get_history_checkpoint(db, "documents", &file_local_id)
+        .unwrap()
+        .unwrap();
+    let file_doc = loro::LoroDoc::new();
+    import_snapshot(&file_doc, &decode_base64(&file_cp.snapshot).unwrap()).unwrap();
+    let rows = list_document_rows(&file_doc);
+    assert!(rows.len() >= 2);
+    assert!(rows.iter().all(|r| r.created_by == "user-owner"));
+}
+
 #[test]
 fn local_seeding_is_idempotent_respects_purged_and_moved_folders_and_additions() {
     let dir = TempTestDir::new("seed-local-idem");
@@ -322,16 +369,8 @@ fn local_seeding_is_idempotent_respects_purged_and_moved_folders_and_additions()
     assert_eq!(first.note_additions_applied, 1);
     assert_eq!(first.file_additions_applied, 2);
 
-    // Verify note addition landed in Loro snapshot.
     let loaded = load_continuity_assets(&mut source).unwrap();
-    let note_local_id =
-        seed_local_id(&key, "root-1", &loaded.dataset_sha256, "folder/0/note/0").unwrap();
-    let note_cp = get_history_checkpoint(&mut db, "documents", &note_local_id)
-        .unwrap()
-        .unwrap();
-    let note_doc = loro::LoroDoc::new();
-    import_snapshot(&note_doc, &decode_base64(&note_cp.snapshot).unwrap()).unwrap();
-    assert_eq!(read_document_text(&note_doc), "Groceries\n- Milk\n- Coffee");
+    assert_local_additions_persisted(&mut db, &key, &loaded.dataset_sha256);
 
     // Re-running must be 100% idempotent (0 created, 10 skipped, 0 additions re-applied).
     let second = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();

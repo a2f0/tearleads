@@ -32,9 +32,11 @@ mod documents_prepare;
 mod refusals_local;
 mod refusals_recovery;
 mod refusals_remote;
+mod refusals_remote_helpers;
 mod roster_grants;
 mod runner_local_additions;
 mod runner_online;
+mod runner_online_attachments;
 mod runner_online_docs;
 mod spec_decode;
 mod validate_calendar;
@@ -46,7 +48,11 @@ mod tests_builder;
 #[cfg(test)]
 mod tests_deterministic;
 #[cfg(test)]
+mod tests_idempotency;
+#[cfg(test)]
 mod tests_online;
+#[cfg(test)]
+mod tests_online_resume;
 #[cfg(test)]
 mod tests_refusals;
 #[cfg(test)]

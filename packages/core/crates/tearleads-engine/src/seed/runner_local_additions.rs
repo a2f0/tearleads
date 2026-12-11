@@ -2,11 +2,11 @@
 
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, get_history_checkpoint, save_history_checkpoint_cas,
 };
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::DocumentRowAttribution;
 use crate::crdt::{decode_base64, encode_base64, import_snapshot};
@@ -57,6 +57,7 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     organization_id: &str,
     additions: &[SeedFileAddition],
     signing_private_key: &[u8],
+    writer_user_id: &str,
     timestamp_iso: &str,
 ) -> Result<usize, SeedError> {
     let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
@@ -68,7 +69,7 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     for (idx, add) in additions.iter().enumerate() {
         let later = additions.get(idx + 1..).unwrap_or(&[]);
         let attr = DocumentRowAttribution {
-            user_id: add.author.clone(),
+            user_id: writer_user_id.to_owned(),
             at: timestamp_iso.to_owned(),
         };
         if apply_file_addition_to_doc(&doc, add, later, local_id, idx, signing_private_key, &attr)?
@@ -101,10 +102,10 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
 ) -> Result<(), SeedError> {
     let snapshot = crate::crdt::export_full_history_snapshot(doc)?;
     let vv = crate::crdt::encode_version_vector(doc);
-    let doc_row = get_document(storage, "documents", local_id)?;
-    let document_id = doc_row.and_then(|d| d.document_id);
+    let existing_row = get_document(storage, "documents", local_id)?;
+    let document_id = existing_row.as_ref().and_then(|d| d.document_id.clone());
     run_in_savepoint(storage, "seed_update_local_doc", |tx| {
-        let _ = save_history_checkpoint_cas(
+        let saved = save_history_checkpoint_cas(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
@@ -116,6 +117,17 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
             },
             Some(prev_revision),
         )?;
+        if !saved {
+            return Err(RepoError::Conflict(format!(
+                "history checkpoint CAS conflict updating seeded document {local_id}"
+            )));
+        }
+        if let Some(mut row) = existing_row {
+            row.snapshot_end_version.clone_from(&vv);
+            row.pending_base_version = Some(vv.clone());
+            row.updated_at = timestamp_iso.to_owned();
+            upsert_document(tx, &row)?;
+        }
         let _ = materialize_document_projections(
             tx,
             doc,

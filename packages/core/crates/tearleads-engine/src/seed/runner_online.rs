@@ -19,8 +19,8 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use super::SeedError;
 use super::calendar_resolve::format_utc_iso_date;
 use super::deterministic::{
-    CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1, derive_contacts_system_slot_v2,
-    seed_folder_id,
+    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2, seed_folder_id,
+    seed_system_container_id,
 };
 use super::documents::{
     ContinuityFolder, continuity_documents, continuity_folders, continuity_groups,
@@ -249,11 +249,8 @@ where
         return Ok(existing.id.clone());
     }
     let active_slot = v2_slot.unwrap_or(v1_slot);
-    let contacts_id = seed_folder_id(
-        input.signing_private_key,
-        input.root_id,
-        CONTACTS_CONTAINER_NAME,
-    )?;
+    let contacts_id =
+        seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
     let created = create_container(
         storage,
         sync_client,
