@@ -1,0 +1,353 @@
+//! Idempotent container metadata retry and local `containers` upsert helpers.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, list_queued_history_updates,
+};
+use zeroize::Zeroizing;
+
+use crate::sync::SyncError;
+use crate::sync::document_push::DocumentPushOutcome;
+use crate::sync::document_stale_heal::push_queued_document_updates_with_heal;
+use crate::sync::document_sync_wire::DocumentPullFrontier;
+use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::{ContainerMutationContext, verify_document_writer_projection};
+use crate::sync::projections::query_document_writer_projections;
+use crate::sync::projections_wire::{DecodedDocumentProjectionItem, HeldProjectionCitations};
+
+use super::SeedError;
+use super::container_metadata::{CONTAINER_METADATA_APP_KIND, queue_container_metadata_fields};
+use super::container_metadata_pull::{pull_remote_container_metadata, read_display_from_updates};
+
+/// Ensures a reused or `409`-recovered container has its local `containers` row
+/// and committed metadata display name/icon in sync:
+/// - Performs zero network requests when the local `containers` row already has
+///   `display_name` (and required `icon`) and no metadata update is queued.
+/// - When an unsettled queued `"container-metadata"` update already exists from
+///   a prior failed push, pushes that exact update and persists the name/icon
+///   decoded from the committed CRDT update (never inventing a mismatching name).
+/// - When no update is queued (e.g. `409` on a fresh database), pulls and
+///   verifies any existing remote metadata updates first so user renames are
+///   preserved without overwriting, only pushing missing fields, and always
+///   upserts the local `containers` row from the verified `writer_projection`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ensure_container_metadata_committed<S, H, K, C, R>(
+    storage: &mut S,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    container_id: &str,
+    writer_projection: &Value,
+    display_name: &str,
+    icon: Option<&str>,
+    mutation_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let existing = get_container(storage, container_id)?;
+    let queued = list_queued_history_updates(storage, CONTAINER_METADATA_APP_KIND, container_id)?;
+    let name_missing = existing.as_ref().is_none_or(|c| c.display_name.is_none());
+    let icon_missing = icon.is_some() && existing.as_ref().is_none_or(|c| c.icon.is_none());
+    if !name_missing && !icon_missing && queued.is_empty() {
+        return Ok(());
+    }
+
+    let metadata_doc_id = extract_metadata_document_id(writer_projection, existing.as_ref())?;
+    let doc_projection = fetch_verified_metadata_doc_projection(
+        sync_client,
+        &metadata_doc_id,
+        held_citations,
+        mutation_ctx,
+    )?;
+
+    if let Some(last_queued) = queued.last() {
+        let (queued_name, queued_icon) = read_display_from_updates(&queued)?;
+        let local_vv = queued_end_version_vector(last_queued);
+        push_and_require_settled(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            container_id,
+            &metadata_doc_id,
+            doc_projection,
+            local_vv,
+            mutation_ctx,
+            known_keks,
+        )?;
+        let committed_name = queued_name
+            .or_else(|| existing.as_ref().and_then(|c| c.display_name.clone()))
+            .unwrap_or_else(|| display_name.to_owned());
+        let committed_icon = queued_icon
+            .or_else(|| existing.as_ref().and_then(|c| c.icon.clone()))
+            .or_else(|| icon.map(str::to_owned));
+        return upsert_committed_container_display(
+            storage,
+            container_id,
+            writer_projection,
+            &committed_name,
+            committed_icon.as_deref(),
+            mutation_ctx.now_iso,
+        );
+    }
+
+    // No local queued update: pull and verify committed remote metadata first
+    // so we preserve any remote rename and never push redundant updates.
+    let (remote_name, remote_icon) = pull_remote_container_metadata(
+        storage,
+        sync_client,
+        crypto,
+        rng,
+        container_id,
+        &metadata_doc_id,
+        writer_projection,
+        &doc_projection,
+        mutation_ctx,
+        known_keks,
+    )?;
+    let need_name = remote_name.is_none();
+    let need_icon = icon.is_some() && remote_icon.is_none();
+    if need_name || need_icon {
+        let write_name = need_name.then_some(display_name);
+        let write_icon = need_icon.then_some(icon).flatten();
+        let end_vv = queue_container_metadata_fields(
+            storage,
+            rng,
+            container_id,
+            write_name,
+            write_icon,
+            mutation_ctx.now_iso,
+        )?;
+        push_and_require_settled(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            container_id,
+            &metadata_doc_id,
+            doc_projection,
+            Some(end_vv),
+            mutation_ctx,
+            known_keks,
+        )?;
+    }
+    let final_name = remote_name.unwrap_or_else(|| display_name.to_owned());
+    let final_icon = remote_icon.or_else(|| icon.map(str::to_owned));
+    upsert_committed_container_display(
+        storage,
+        container_id,
+        writer_projection,
+        &final_name,
+        final_icon.as_deref(),
+        mutation_ctx.now_iso,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_and_require_settled<S, H, K, C, R>(
+    storage: &mut S,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    container_id: &str,
+    metadata_doc_id: &str,
+    doc_projection: Value,
+    local_vv: Option<String>,
+    mutation_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let base_frontier = DocumentPullFrontier {
+        document_id: metadata_doc_id.to_owned(),
+        content_key_epoch: 1,
+        expected_link_set_manifest_hash: String::new(),
+        expected_target_hash: String::new(),
+        local_version_vector: local_vv,
+        max_page_updates: None,
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: None,
+    };
+    let pushed = push_queued_document_updates_with_heal(
+        storage,
+        sync_client,
+        crypto,
+        rng,
+        held_citations,
+        CONTAINER_METADATA_APP_KIND,
+        container_id,
+        metadata_doc_id,
+        doc_projection,
+        &base_frontier,
+        0,
+        mutation_ctx,
+        known_keks,
+    )?;
+    match pushed.outcome {
+        DocumentPushOutcome::Synced { settled_count, .. } if settled_count >= 1 => Ok(()),
+        other => Err(SeedError::Sync(SyncError::Protocol(format!(
+            "failed to retry container metadata display name for {container_id}: {other:?}"
+        )))),
+    }
+}
+
+pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    writer_projection: &Value,
+    display_name: &str,
+    icon: Option<&str>,
+    now_iso: &str,
+) -> Result<(), SeedError> {
+    if let Some(mut ctr) = get_container(storage, container_id)? {
+        ctr.display_name = Some(display_name.to_owned());
+        if icon.is_some() {
+            ctr.icon = icon.map(str::to_owned);
+        }
+        now_iso.clone_into(&mut ctr.local_updated_at);
+        upsert_container(storage, &ctr)?;
+        return Ok(());
+    }
+    let leaf_state = writer_projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|leaf| leaf.get("state"))
+        .ok_or_else(|| {
+            SeedError::InvalidSpec("container writer projection missing leaf state".to_owned())
+        })?;
+    let org_id = leaf_state
+        .get("organizationId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SeedError::InvalidSpec("container leaf state missing organizationId".to_owned())
+        })?;
+    let parent_id = leaf_state
+        .get("parentContainerId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let metadata_doc_id = leaf_state
+        .get("metadataDocumentId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let system_slot = leaf_state
+        .get("systemSlot")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    upsert_container(
+        storage,
+        &ContainerRecord {
+            id: container_id.to_owned(),
+            organization_id: org_id.to_owned(),
+            parent_id: parent_id.clone(),
+            metadata_document_id: metadata_doc_id,
+            system_slot,
+            display_name: Some(display_name.to_owned()),
+            icon: icon.map(str::to_owned),
+            effective_access_level: "admin".to_owned(),
+            root_lane_member: parent_id.is_none(),
+            local_created_at: now_iso.to_owned(),
+            local_updated_at: now_iso.to_owned(),
+            server_created_at: Some(now_iso.to_owned()),
+            server_updated_at: Some(now_iso.to_owned()),
+        },
+    )?;
+    Ok(())
+}
+
+fn fetch_verified_metadata_doc_projection<H, K>(
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    metadata_doc_id: &str,
+    held_citations: &mut HeldProjectionCitations,
+    mutation_ctx: &ContainerMutationContext<'_>,
+) -> Result<Value, SeedError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let ids = vec![metadata_doc_id.to_owned()];
+    let batch = query_document_writer_projections(sync_client, &ids, held_citations)?;
+    for item in batch.results {
+        match item {
+            DecodedDocumentProjectionItem::Projection {
+                document_id,
+                projection,
+            } if document_id == metadata_doc_id => {
+                verify_document_writer_projection(
+                    &projection,
+                    mutation_ctx.signer_public_keys,
+                    mutation_ctx.group_policies,
+                )?;
+                return Ok(projection);
+            }
+            DecodedDocumentProjectionItem::Failure {
+                document_id,
+                failure,
+            } if document_id == metadata_doc_id => {
+                return Err(SeedError::Sync(SyncError::HttpStatus {
+                    status: failure.status,
+                    code: failure.code,
+                    message: failure.error,
+                    retry_after_ms: None,
+                    body: None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    Err(SeedError::Sync(SyncError::Protocol(format!(
+        "metadata document projection query omitted {metadata_doc_id}"
+    ))))
+}
+
+fn extract_metadata_document_id(
+    writer_projection: &Value,
+    existing: Option<&ContainerRecord>,
+) -> Result<String, SeedError> {
+    writer_projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|leaf| leaf.get("state"))
+        .and_then(|s| s.get("metadataDocumentId"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| existing.and_then(|c| c.metadata_document_id.clone()))
+        .ok_or_else(|| {
+            SeedError::InvalidSpec(
+                "container writer projection missing metadataDocumentId".to_owned(),
+            )
+        })
+}
+
+fn queued_end_version_vector(row: &DocumentHistoryUpdate) -> Option<String> {
+    match &row.state {
+        HistoryUpdateState::QueuedLocal { partial, .. }
+        | HistoryUpdateState::Outbox { partial, .. } => {
+            partial.as_ref().map(|p| p.end_version_vector.clone())
+        }
+        HistoryUpdateState::SettledTail { .. } => None,
+    }
+}

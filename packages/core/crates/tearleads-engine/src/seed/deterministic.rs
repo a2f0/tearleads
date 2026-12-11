@@ -9,6 +9,7 @@ use tearleads_core::hash::{hkdf_sha256, hmac_sha256, sha256_bytes};
 use tearleads_core::identity::seed_phrase_from_entropy;
 use zeroize::Zeroizing;
 
+pub use crate::auth::{derive_stable_document_id, derive_stable_uuid_v4_shaped};
 use crate::sync::hex_lower;
 
 use super::SeedError;
@@ -204,27 +205,6 @@ pub fn derive_collaborator_recovery_key(
     )
 }
 
-/// Derives a stable RFC 4122 v4-shaped UUID from a 16-byte namespace and name
-/// using SHA-1 (`SHA-1(namespace || name)[..16]` with version=4 and RFC 4122
-/// variant bits), matching `deriveStableUuidV4Shaped` in `stableUuid.ts`.
-#[must_use]
-pub fn derive_stable_uuid_v4_shaped(namespace: &[u8; 16], name: &str) -> String {
-    let mut input = Vec::with_capacity(16 + name.len());
-    input.extend_from_slice(namespace);
-    input.extend_from_slice(name.as_bytes());
-    let digest = sha1_bytes(&input);
-    let mut bytes = [0_u8; 16];
-    bytes.copy_from_slice(&digest[..16]);
-    format_uuid_v4_shaped(bytes)
-}
-
-/// Derives the stable remote `documentId` from `local_id`, matching
-/// `deriveStableDocumentId` in `packages/client-sdk/src/data/documents/shared/stableDocumentId.ts`.
-#[must_use]
-pub fn derive_stable_document_id(local_id: &str) -> String {
-    derive_stable_uuid_v4_shaped(&STABLE_DOCUMENT_ID_NAMESPACE_BYTES, local_id)
-}
-
 /// Derives a `sys_v1_<43 base64url chars>` user system container slot via
 /// HMAC-SHA256, matching `deriveContainerSystemSlot` in `systemSlot.ts`.
 ///
@@ -364,74 +344,4 @@ fn format_container_system_slot(digest: &[u8; 32]) -> String {
         slot.push(base64url_char((b & 0x0f) << 2));
     }
     slot
-}
-
-/// Pure FIPS 180-4 / RFC 3174 SHA-1 used exclusively for RFC 4122 v5-style
-/// deterministic `deriveStableDocumentId` parity with `stableUuid.ts`.
-pub(crate) fn sha1_bytes(input: &[u8]) -> [u8; 20] {
-    let mut h0: u32 = 0x6745_2301;
-    let mut h1: u32 = 0xEFCD_AB89;
-    let mut h2: u32 = 0x98BA_DCFE;
-    let mut h3: u32 = 0x1032_5476;
-    let mut h4: u32 = 0xC3D2_E1F0;
-
-    let bit_len = (input.len() as u64).wrapping_mul(8);
-    let mut padded = Vec::with_capacity(input.len() + 72);
-    padded.extend_from_slice(input);
-    padded.push(0x80);
-    while (padded.len() % 64) != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-
-    let (blocks, _) = padded.as_chunks::<64>();
-    for block in blocks {
-        let mut schedule = [0_u32; 80];
-        let (words, _) = block.as_chunks::<4>();
-        for (dst, src) in schedule.iter_mut().take(16).zip(words.iter()) {
-            *dst = u32::from_be_bytes(*src);
-        }
-        for idx in 16..80 {
-            let mixed = schedule.get(idx - 3).copied().unwrap_or(0)
-                ^ schedule.get(idx - 8).copied().unwrap_or(0)
-                ^ schedule.get(idx - 14).copied().unwrap_or(0)
-                ^ schedule.get(idx - 16).copied().unwrap_or(0);
-            if let Some(slot) = schedule.get_mut(idx) {
-                *slot = mixed.rotate_left(1);
-            }
-        }
-
-        let (mut aa, mut bb, mut cc, mut dd, mut ee) = (h0, h1, h2, h3, h4);
-        for (round, &word) in schedule.iter().enumerate() {
-            let (round_f, round_k) = match round {
-                0..=19 => ((bb & cc) | ((!bb) & dd), 0x5A82_7999_u32),
-                20..=39 => (bb ^ cc ^ dd, 0x6ED9_EBA1_u32),
-                40..=59 => ((bb & cc) | (bb & dd) | (cc & dd), 0x8F1B_BCDC_u32),
-                _ => (bb ^ cc ^ dd, 0xCA62_C1D6_u32),
-            };
-            let temp = aa
-                .rotate_left(5)
-                .wrapping_add(round_f)
-                .wrapping_add(ee)
-                .wrapping_add(round_k)
-                .wrapping_add(word);
-            ee = dd;
-            dd = cc;
-            cc = bb.rotate_left(30);
-            bb = aa;
-            aa = temp;
-        }
-        h0 = h0.wrapping_add(aa);
-        h1 = h1.wrapping_add(bb);
-        h2 = h2.wrapping_add(cc);
-        h3 = h3.wrapping_add(dd);
-        h4 = h4.wrapping_add(ee);
-    }
-
-    let mut out = [0_u8; 20];
-    let state = [h0, h1, h2, h3, h4];
-    for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state.iter()) {
-        *chunk = word.to_be_bytes();
-    }
-    out
 }

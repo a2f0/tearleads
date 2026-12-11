@@ -74,7 +74,7 @@ pub struct SeedContinuityLocalReport {
     pub contacts_container_id: String,
     /// Newly created top-level and folder documents.
     pub documents_created: usize,
-    /// Documents skipped because they were already seeded with matching `seedTag`.
+    /// Documents skipped because a non-purged local document already existed.
     pub documents_skipped_existing: usize,
     /// Documents skipped because they were permanently purged (`remotely_purged`).
     pub documents_skipped_purged: usize,

@@ -27,6 +27,8 @@ pub mod validate;
 pub mod verify;
 
 mod container_metadata;
+mod container_metadata_pull;
+mod container_metadata_retry;
 mod document_create_plan;
 mod document_local_helpers;
 mod documents_prepare;
@@ -53,6 +55,8 @@ mod tests_deterministic;
 mod tests_idempotency;
 #[cfg(test)]
 mod tests_metadata_guards;
+#[cfg(test)]
+mod tests_metadata_recovery;
 #[cfg(test)]
 mod tests_online;
 #[cfg(test)]

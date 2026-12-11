@@ -220,7 +220,7 @@ pub enum LocalSeedDocumentOutcome {
         /// Number of attachment blobs written.
         attachments_written: usize,
     },
-    /// Document already existed with matching `seedTag` and was skipped cleanly.
+    /// Document already existed (non-purged) and was skipped cleanly without overwriting.
     SkippedExisting {
         /// Local document ID.
         local_id: String,

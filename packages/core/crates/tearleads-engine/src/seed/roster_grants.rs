@@ -294,7 +294,7 @@ pub(super) fn collect_projection_targets(
 }
 
 /// Checks whether `existing_grants` already satisfies `(folder_id, group_id, access)`
-/// (a held `"write"` grant already covers `"read"`, matching `grantFolder`).
+/// (an existing `"admin"` grant covers `"read"` and `"write"`, and `"write"` covers `"read"`).
 #[must_use]
 pub fn folder_grant_already_held(
     existing_grants: &[OrgContainerGrantRow],
@@ -306,8 +306,12 @@ pub fn folder_grant_already_held(
         g.container_id == folder_id
             && g.subject.subject_type() == "group"
             && g.subject.subject_id() == group_id
-            && (g.access_level == access.as_str()
-                || (access == SeedFolderAccess::Read && g.access_level == "write"))
+            && match g.access_level.as_str() {
+                "admin" => true,
+                "write" => matches!(access, SeedFolderAccess::Read | SeedFolderAccess::Write),
+                "read" => access == SeedFolderAccess::Read,
+                _ => false,
+            }
     })
 }
 

@@ -33,6 +33,10 @@ use super::refusals_recovery::{
     seed_blocked_folder_creates, seed_quarantined_document, seed_recovery_fixtures,
 };
 
+const BLOCKED_CONTAINER_CREATE_FIXTURES: usize = 2;
+const RECOVERY_FIXTURES: usize = 5;
+const QUARANTINED_DOCUMENT_FIXTURES: usize = 1;
+
 /// Populates all 15 deterministic local SQLite sync-refusal and recovery
 /// fixtures (+1 optional device-local `local_sync_notices` row), idempotently
 /// and structured to stay inert during online sync passes, matching
@@ -86,10 +90,10 @@ where
             None
         };
 
-        let fixture_count = 2
-            + 5
+        let fixture_count = BLOCKED_CONTAINER_CREATE_FIXTURES
+            + RECOVERY_FIXTURES
             + OUTBOUND_DOCUMENT_REFUSALS.len()
-            + 1
+            + QUARANTINED_DOCUMENT_FIXTURES
             + REFUSED_DOCUMENT_MOVES.len()
             + usize::from(notice_id.is_some());
 

@@ -123,7 +123,7 @@ struct MetaGuardServer {
     doc_proj_queries: usize,
 }
 
-fn build_meta_doc_projection(meta_req: &Value, child_proj: &Value) -> (String, Value) {
+pub(super) fn build_meta_doc_projection(meta_req: &Value, child_proj: &Value) -> (String, Value) {
     let ev = &meta_req["event"];
     let body = &meta_req["body"];
     let doc_id = ev["objectId"].as_str().unwrap().to_owned();
