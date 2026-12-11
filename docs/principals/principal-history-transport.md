@@ -178,7 +178,7 @@ The SDK computes the head its own signed state commits to and refuses an
 acknowledgement naming any other head. It then rebuilds the acknowledged current
 from its request plus `createdAt`; container results carry only the hashes of
 what committed (see the [protocol
-specification's](../protocol-specification/container-access.md#container-access-and-kek-protocol)
+specification's](../protocol-specification/container-access.md#acknowledgements-and-conflict-codes)
 container mutation acknowledgements), which the SDK recomputes from its request.
 After those checks, it verifies the signature and successor rule on those same
 bytes and appends one accepted state to its authenticated durable prefix and

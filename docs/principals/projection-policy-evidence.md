@@ -113,7 +113,7 @@ lease, checkpoint and availability contracts.
 
 Writer projections carry each [access-manifest](../glossary/access.md#access-manifest)
 bundle once, cited by hash (see the
-[protocol specification](../protocol-specification/container-access.md#container-access-and-kek-protocol)).
+[protocol specification](../protocol-specification/container-access.md#writer-projections-and-known-citations)).
 After a projection verifies, the SDK stores its verified bundles, as served
 (with the state fields their signed bytes name left off, which a refill fills
 back), in the local
