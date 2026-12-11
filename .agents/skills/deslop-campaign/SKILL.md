@@ -131,7 +131,7 @@ The orchestrator owns everything shared:
   When GitHub reports a conflict, merge the pinned base, take either side of
   the duplication baseline (`git checkout --theirs -- <file>`), and run
   `bun run lint:duplication -- --apply` on the merged tree instead of merging
-  its entries by hand.
+  its entries by hand. Give the reason for each entry it reports as raised.
 
 ## 4. Prove each slice
 
@@ -161,17 +161,20 @@ A campaign slice adds:
 
      ```sh
      git checkout --detach "$(git merge-base <branch> origin/main)"
-     (cd packages/api && API_DATABASE=memory bun test <paths> \
+     (cd packages/api && API_DATABASE=memory bun test <directories> \
        --coverage --coverage-reporter=lcov --coverage-dir=<scratch>/base)
      git checkout <branch>
-     (cd packages/api && API_DATABASE=memory bun test <paths> \
+     (cd packages/api && API_DATABASE=memory bun test <directories> \
        --coverage --coverage-reporter=lcov --coverage-dir=<scratch>/branch)
      ```
 
      `API_DATABASE=memory` is what `packages/api`'s `test` script sets; other
      workspaces need no variable. Build the SDK once before both runs when
-     the tests are API or app tests. Name the same paths on both sides,
-     covering the deleted tests' files on the base. Copy each `lcov.info` to
+     the tests are API or app tests. Pass the directories that hold the
+     slice's tests, such as `src/routes/documents`, so both runs select every
+     test there even though the branch deleted some files. Bun leaves
+     `*.test.ts` files out of its lcov (checked with Bun 1.4.2), so the
+     comparison shows source and helper lines only. Copy each `lcov.info` to
      `base.lcov` and `branch.lcov`, list the lines that stopped running with
      the
      [deslopify-refactor recipe](../deslopify-refactor/SKILL.md#test-suite-and-fixture-consolidation-phase),

@@ -279,7 +279,7 @@ agent-tool's duplication ratchet against
 It counts each directory's duplicated lines: duplicate blocks plus parametric
 clones, test files included, which is the `dup` column of
 `bun run agent-tool deslop --by-dir --include-tests`. A directory fails when it
-passes the larger of its entry and the file's 100-line threshold; one with
+exceeds the larger of its entry and the file's 100-line threshold; one with
 fewer lines than its entry passes and is listed. Counts are per directory, not
 recursive, and come from tracked files as the working tree holds them. A block
 counts in every directory that holds a copy, so copying code also grows the
@@ -294,12 +294,14 @@ its lower counts the same way, so the gain cannot be spent later without
 review; [`deslop-campaign`](../../.claude/skills/deslop-campaign/SKILL.md)
 does this for every slice. When GitHub reports a conflict in the baseline,
 take either side (`git checkout --theirs -- scripts/checks/duplicationBaseline.json`)
-and run `--apply` on the merged tree instead of merging entries by hand.
+and run `--apply` on the merged tree instead of merging entries by hand, then
+give the reason for each entry it reports as raised.
 Merges do not wait for an up-to-date branch, so two pull requests can each
 pass and together grow a directory, such as one under the threshold that both
-add to. Replaying each consecutive pair of the 40 pull requests below as if
-they were concurrent found no such case. If one reaches `main`, record the
-merged counts with `--apply` in a pull request that names the two merges.
+add to. Replaying each consecutive pair of the 40 pull requests described
+below as if they were concurrent found no such case. If one reaches `main`,
+record the merged counts with `--apply` in a pull request that names the two
+merges.
 Until it lands, the check fails on every branch that contains the break, in
 the push gate as in CI, so a branch blocked meanwhile records the same counts
 and names the same merges. Like the gate's Biome and Knip steps, the check
