@@ -29,8 +29,8 @@ Run the smallest command that matches the handoff risk:
 - `bun run check:fast`: formatting, OpenAPI generation and compatibility, API
   migration history, the database schema reference, docs diagram styles,
   bounded protocol models, package assertions, canonical ordering, Knip,
-  architecture, file names, source shape, binary-file, Python usage, ShellCheck,
-  and Markdown checks.
+  architecture, file names, source shape, the duplication ratchet,
+  binary-file, Python usage, ShellCheck, and Markdown checks.
 - `bun run check:protocol-models`: all bounded TLC checks registered in
   `formal/tla/protocol-models.txt`, using the Java and TLA+ tools pinned in
   `.mise.toml`. It and `bun run check:protocol-negative-controls` run two TLC
@@ -261,6 +261,12 @@ Do not edit generated or build output directly:
   baseline intentionally.
 - Do not add `biome-ignore`, `ts-ignore`, `ts-expect-error`, or TODO
   suppressions casually. The source-shape check tracks baseline growth.
+- Reuse code before copying it. `bun run lint:duplication` fails when a
+  directory's duplicated lines grow past
+  `scripts/checks/duplicationBaseline.json`; record a justified rise, or a
+  cleanup's drop, with `bun run lint:duplication -- --apply` as the
+  [duplication ratchet](docs/developer/static-analysis.md#duplication-ratchet)
+  describes.
 - When changing public SDK exports, update `packages/client-sdk/package.json`,
   `packages/client-sdk/src/index.ts`,
   `packages/client-sdk/src/workflows/README.md`, and

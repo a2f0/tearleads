@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "agentToolVersion": "0.1.94",
+  "agentToolVersion": "0.1.95",
   "files": {
     ".agents/skills/cross-agent-review/SKILL.md": "aae97735dcf4a02d76c96968cde0b852428e8eb07752e9c60546299db2d7f17d",
     ".agents/skills/open-pr/SKILL.md": "5d6d45b635ee153a0d53b83ef58d94cbd05bbf5d2933df647909a95b6f5c0bf2",
@@ -72,12 +72,12 @@
     ".claude/skills/optimize-ci/SKILL.md": "f35ce4604322e6caad240cc2175b45c3a32321227ad3b5950a0622c0aff1fc95",
     ".claude/skills/optimize-ci/references/lessons.md": "f84a57f420e4f6de5293c77b2403f8b4635210519172587b27e5b17dde1863fc",
     ".claude/skills/optimize-ci/agents/openai.yaml": "dd9cb2b4c1d7bb826a1cd6bfb971ea22a0c337b171571024462fa4d13fb3de57",
-    ".agents/skills/deslopify-refactor/SKILL.md": "799dff06ae13be5580d01fe49b8ada94e2c8f887648955ff10ba7a15148f1497",
-    ".agents/skills/deslopify-refactor/references/lessons.md": "89df1dab1fb1bd5c9a6dee5d976258904d83076140a1943bcf4353147a8a642f",
+    ".agents/skills/deslopify-refactor/SKILL.md": "1e731b74a8d4b96fe0c0a26995873294d6dada47a58bc3e8c867c254da6e5a7e",
+    ".agents/skills/deslopify-refactor/references/lessons.md": "30b6ba18c4d19ca013fb751e66204a3007febaa62fdc67c5c2f79147c9d7628b",
     ".agents/skills/deslopify-refactor/references/pathology-catalog.md": "9b31b7468f6869754cc372863cca44cf95710ed9fed348fd6ff11c06f4bfaea4",
     ".agents/skills/deslopify-refactor/agents/openai.yaml": "2346c5c6a246fb089e8474c7244d71ce2e121efcb43e7165f7862825701394ab",
-    ".claude/skills/deslopify-refactor/SKILL.md": "799dff06ae13be5580d01fe49b8ada94e2c8f887648955ff10ba7a15148f1497",
-    ".claude/skills/deslopify-refactor/references/lessons.md": "89df1dab1fb1bd5c9a6dee5d976258904d83076140a1943bcf4353147a8a642f",
+    ".claude/skills/deslopify-refactor/SKILL.md": "1e731b74a8d4b96fe0c0a26995873294d6dada47a58bc3e8c867c254da6e5a7e",
+    ".claude/skills/deslopify-refactor/references/lessons.md": "30b6ba18c4d19ca013fb751e66204a3007febaa62fdc67c5c2f79147c9d7628b",
     ".claude/skills/deslopify-refactor/references/pathology-catalog.md": "9b31b7468f6869754cc372863cca44cf95710ed9fed348fd6ff11c06f4bfaea4",
     ".claude/skills/deslopify-refactor/agents/openai.yaml": "2346c5c6a246fb089e8474c7244d71ce2e121efcb43e7165f7862825701394ab"
   }

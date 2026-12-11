@@ -32,9 +32,10 @@ lint, the TypeScript check of [`scripts/`](../../scripts/) and root configs
 (`typecheck:tools`), Knip, file names, skill placeholders, Python usage,
 package assertions, canonical ordering, OpenAPI generation and compatibility,
 API migration history, formal maps, infrastructure parity, Ruby, ShellCheck,
-Markdown, and document links) and a source-shape check of each pushed range
+Markdown, and document links), a source-shape check of each pushed range
 ([`lintPushedSourceShape.ts`](../../scripts/checks/lintPushedSourceShape.ts),
-which reads the push data agent-tool gives each step). A step finishes in
+which reads the push data agent-tool gives each step), and the
+[duplication ratchet](#duplication-ratchet). A step finishes in
 seconds without building anything; `bun run agent-tool push-gate check` fails
 on a step that reaches a test runner, a build, or a dependency install, and on
 a hook that differs from the canonical one. Tests, the workspace TypeScript
@@ -263,12 +264,54 @@ so new copy lands in its area's catalog.
 Generated and tool-owned files are excluded rather than given allowances,
 because their generators and drift checks own their shape, including the OpenAPI
 artifact and its generated types, Drizzle migration outputs, `test-timings.json`
-tables, `subsystemSurfaceBaseline.json`, Lean vector
-fixtures, the Xcode project file, and every skill listed in
+tables, `subsystemSurfaceBaseline.json`, `duplicationBaseline.json`, Lean
+vector fixtures, the Xcode project file, and every skill listed in
 [`.agent-tool-skills.json`](../../.agent-tool-skills.json). Add a new
 generated output to `ignoredPathPatterns` in
 [`scripts/checks/lintSourceShape.ts`](../../scripts/checks/lintSourceShape.ts)
 together with the generator.
+
+## Duplication ratchet
+
+`bun run lint:duplication`, in `check:fast` and the push gate, runs
+agent-tool's duplication ratchet against
+[`scripts/checks/duplicationBaseline.json`](../../scripts/checks/duplicationBaseline.json).
+It counts each directory's duplicated lines: duplicate blocks plus parametric
+clones, test files included, which is the `dup` column of
+`bun run agent-tool deslop --by-dir --include-tests`. A directory fails when it
+passes the larger of its entry and the file's 100-line threshold; one with
+fewer lines than its entry passes and is listed. Counts are per directory, not
+recursive, and come from tracked files as the working tree holds them. A block
+counts in every directory that holds a copy, so copying code also grows the
+directory it came from.
+
+When a directory grows, the report names the files that carry its duplicated
+lines and the code they repeat. Reuse that code when the copies are the same
+concept, with the same lifecycle and error contract. Otherwise record the
+growth with `bun run lint:duplication -- --apply` and give the reason for
+each raised entry in the PR body. A change that removes duplication records
+its lower counts the same way, so the gain cannot be spent later without
+review; [`deslop-campaign`](../../.claude/skills/deslop-campaign/SKILL.md)
+does this for every slice. When GitHub reports a conflict in the baseline,
+take either side (`git checkout --theirs -- scripts/checks/duplicationBaseline.json`)
+and run `--apply` on the merged tree instead of merging entries by hand.
+
+Replayed over the 40 pull requests merged before it (#3858 to #3899), the
+ratchet would have stopped 22, for 120 directory growths: half of them 16 lines
+or fewer, and the largest, about 1,900 lines in one directory, from porting
+engine workflows to the Rust crates under
+[`packages/core/crates`](../../packages/core/crates/). The scan reads every
+tracked source file and takes about 13 seconds, the push gate's longest step
+(ShellCheck, the next, takes about 8), so the gate grows from about 40 seconds
+to about 53, within its 120-second budget. It stays in the gate because a
+growth found there costs a local fix instead of a CI run.
+
+The baseline records the scanner's `countVersion`. An agent-tool upgrade that
+changes how lines are counted raises it, and the check then asks for
+`--apply` in the upgrade pull request instead of comparing counts taken under
+different rules. One blind spot: the scanner stops counting a block once it has
+more than 12 copies, so copying such a block again lowers the counts instead of
+raising them. Review a sharp drop in an entry as closely as a rise.
 
 ## Skill placeholders
 

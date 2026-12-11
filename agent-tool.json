@@ -86,6 +86,10 @@
         "command": ["bun", "scripts/checks/lintPushedSourceShape.ts"]
       },
       {
+        "label": "duplication",
+        "command": ["bun", "run", "lint:duplication"]
+      },
+      {
         "label": "api-migrations",
         "command": ["bun", "run", "lint:api-migrations"]
       },
