@@ -99,6 +99,13 @@ pub(crate) enum Command {
         /// Optional human-friendly local label (`--label`).
         label: Option<String>,
     },
+    /// Register a new account for a recovery key and save it to OS Keychain.
+    Register {
+        /// Optional human-friendly local label (`--label`).
+        label: Option<String>,
+        /// Accept the current Privacy Policy and Terms of Service non-interactively (`--accept-terms`).
+        accept_terms: bool,
+    },
     /// List saved identities for `--env`.
     Identities,
     /// Switch active saved identity for `--env`.

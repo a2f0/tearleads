@@ -11,6 +11,7 @@ mod cmd_identity;
 mod cmd_keepass_export;
 mod cmd_keepass_restore;
 mod cmd_matrix_secrets;
+mod cmd_register;
 mod cmd_storage;
 mod error;
 mod io_ctx;
@@ -55,6 +56,10 @@ mod cli_transfer_mock_state;
 mod cli_transfer_mock_write;
 #[cfg(test)]
 mod cli_transfer_tests;
+#[cfg(test)]
+mod cmd_register_mock_server;
+#[cfg(test)]
+mod cmd_register_tests;
 #[cfg(test)]
 mod keepass_compat_tests;
 #[cfg(test)]
