@@ -16,6 +16,7 @@ import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerRoute } from "../routes";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
+import type { ExplorerRefreshRunStatus } from "./sync/ExplorerSyncRefreshStatus";
 
 afterEach(cleanup);
 
@@ -40,6 +41,7 @@ function renderSectionsPanel(
     openDocumentInfoRoute?: (localId: string, containerId: string) => void;
     openIncomingRoute?: () => void;
     openOutgoingRoute?: (options?: unknown) => void;
+    refreshRun?: ExplorerRefreshRunStatus;
     selectDocumentProjection?: (localId: string, containerId: string) => void;
   } = {},
 ) {
@@ -85,6 +87,7 @@ function renderSectionsPanel(
       openIncomingRoute={overrides.openIncomingRoute ?? (() => undefined)}
       openOutgoingRoute={overrides.openOutgoingRoute ?? (() => undefined)}
       openWriteQueueEntryRoute={() => undefined}
+      refreshRun={overrides.refreshRun}
       route={route}
       selectDocumentProjection={
         overrides.selectDocumentProjection ?? (() => undefined)
@@ -315,4 +318,55 @@ test("a document lane's Label opens the document, not its info", async () => {
     cleanup();
     coordinator.dispose();
   }
+});
+
+test("the Sync tab shows Explorer's running refresh with its Cancel, and its failure", () => {
+  const cancels: string[] = [];
+  const running = renderSectionsPanel(
+    { view: "sync-lanes" },
+    {
+      refreshRun: {
+        error: null,
+        onCancel: () => cancels.push("cancel"),
+        refreshing: true,
+      },
+    },
+  );
+  expect(running.getByRole("status").textContent).toContain(
+    EXPLORER_LABELS.syncLanesRefreshRunning,
+  );
+  fireEvent.click(
+    running.getByRole("button", {
+      name: EXPLORER_LABELS.syncLanesCancelRefresh,
+    }),
+  );
+  expect(cancels).toEqual(["cancel"]);
+  cleanup();
+
+  // A failed Rebuild is reported where it was clicked.
+  const failed = renderSectionsPanel(
+    { view: "sync-lanes" },
+    {
+      refreshRun: {
+        error: "Failed to refresh explorer.",
+        onCancel: () => undefined,
+        refreshing: false,
+      },
+    },
+  );
+  expect(failed.getByText("Failed to refresh explorer.")).toBeTruthy();
+});
+
+test("other hub tabs leave Explorer's refresh to the toolbar", () => {
+  const view = renderSectionsPanel(
+    { view: "outgoing" },
+    {
+      refreshRun: {
+        error: "Failed to refresh explorer.",
+        onCancel: () => undefined,
+        refreshing: false,
+      },
+    },
+  );
+  expect(view.queryByText("Failed to refresh explorer.")).toBe(null);
 });

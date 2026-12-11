@@ -5,6 +5,10 @@ import {
   readMswDeclaredMembershipsRevision,
 } from "./containerInterest";
 import {
+  clearMswServerEventDropRules,
+  shouldDropMswServerEvent,
+} from "./eventDropRules";
+import {
   isMswSubtreeHintEvent,
   readFallbackEventContainerIds,
   readMswEventOrigin,
@@ -24,37 +28,6 @@ export interface MswSocketClient {
 interface MswSocketIdentity {
   sessionId: string;
   userId: string;
-}
-
-type MswServerEventPredicate = (event: Record<string, unknown>) => boolean;
-
-interface MswEventDropRule {
-  droppedCount: number;
-  predicate: MswServerEventPredicate;
-  remainingCount: number;
-}
-
-const eventDropRules: MswEventDropRule[] = [];
-
-/**
- * Test-only fault injection for the MSW websocket router.
- *
- * The production sync contract must tolerate a missed websocket invalidation:
- * websocket events are hints to pull, not the durable source of document data.
- * Regression tests use this hook to drop one matching server event after the
- * writer has successfully committed over HTTP, then assert an explicit refresh
- * or open path can still recover the committed remote state.
- */
-export function dropNextMswServerEventWhere(
-  predicate: MswServerEventPredicate,
-): () => number {
-  const rule: MswEventDropRule = {
-    droppedCount: 0,
-    predicate,
-    remainingCount: 1,
-  };
-  eventDropRules.push(rule);
-  return () => rule.droppedCount;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -141,24 +114,6 @@ function readTicketFromClientUrl(client: MswSocketClient): string | null {
   } catch {
     return null;
   }
-}
-
-function shouldDropServerEvent(event: Record<string, unknown>): boolean {
-  // Evaluate before access_changed/document routing so a test can suppress the
-  // exact server event it is modeling as missed by the websocket transport.
-  for (const [index, rule] of eventDropRules.entries()) {
-    if (!rule.predicate(event)) {
-      continue;
-    }
-    rule.droppedCount += 1;
-    rule.remainingCount -= 1;
-    if (rule.remainingCount <= 0) {
-      eventDropRules.splice(index, 1);
-    }
-    return true;
-  }
-
-  return false;
 }
 
 /**
@@ -436,7 +391,7 @@ export function createMswEventRouter(
 
   return {
     clear: () => {
-      eventDropRules.length = 0;
+      clearMswServerEventDropRules();
       socketInterestByClient.clear();
       organizationInterestByClient.clear();
       absentOrganizationAudienceByClient.clear();
@@ -465,7 +420,7 @@ export function createMswEventRouter(
       });
     },
     publish: async (event: Record<string, unknown>): Promise<void> => {
-      if (shouldDropServerEvent(event)) {
+      if (shouldDropMswServerEvent(event)) {
         return;
       }
 

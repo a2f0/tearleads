@@ -14,8 +14,9 @@ import {
  * crawl did not vouch for the rest. `unacknowledged` performs the same
  * watermarked catch-up without waiting on an acknowledged connection, running
  * its own watermarked tree crawl first so settled folders whose server row
- * moved owe a listing. `full` also refreshes the whole tree from scratch and
- * revalidates every registered document.
+ * moved owe a listing: the periodic catch-up while no connection is
+ * acknowledged, and `catchUpNow` on demand. `full` also refreshes the whole
+ * tree from scratch and revalidates every registered document.
  */
 export type RefreshScope = "root" | "acknowledged" | "unacknowledged" | "full";
 

@@ -1,6 +1,6 @@
 /**
- * Explorer's Refresh, covering both a manual refresh and the open-time
- * catch-up: idle, one refresh running, or the last refresh failed. Each run
+ * Explorer's refresh run, covering Refresh, Rebuild Sync State and the
+ * open-time catch-up: idle, one run in progress, or the last run failed. Each run
  * carries a request tag, so only the run that is current can settle it; a
  * run the user cancelled, or one that a later run replaced, is ignored when
  * it finally settles. A run interrupted by the database going away reports

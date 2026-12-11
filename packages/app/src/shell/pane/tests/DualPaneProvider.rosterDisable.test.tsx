@@ -18,7 +18,7 @@ import {
 import { CapturePeerRuntime } from "../../../../test/helpers/dual-pane/dualPaneMiniAppKit";
 import { importPeerIntoRoster } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
 import { addPeerToAdminsGroup } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventRouter";
+import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,

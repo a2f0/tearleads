@@ -19,15 +19,24 @@ The app subscribes rather than orchestrating network:
   documents: the SDK's discovered-document primer does that whether or not
   Explorer is mounted.
 - [`useExplorerInteractionState.ts`](../../../../packages/app/src/mini-apps/explorer/hooks/useExplorerInteractionState.ts)
-  runs Refresh through `reconciler.reconcileNow()` and open-time catch-up
-  through `reconciler.reconcileRootContainersNow()`, each with a signal. The
-  Refresh button's context menu (or a long press) offers Cancel Refresh while
-  one runs; cancelling withdraws Explorer from the shared refresh. Explorer
+  runs Refresh through `reconciler.catchUpNow()`, the catch-up a reconnect
+  runs, and open-time catch-up through
+  `reconciler.reconcileRootContainersNow()`, each with a signal. Rebuild Sync
+  State, a toolbar action while the Sync Lanes view is open (so both the
+  windowed and the routed shell offer it), runs `reconciler.reconcileNow()`:
+  the folder tree re-listed from no watermark, every known lane listed and
+  every registered document revalidated, a repair rather than a routine
+  action. The Refresh button's context menu (or a long press) offers Cancel
+  Refresh while one runs; cancelling withdraws Explorer from the shared
+  refresh. In the Sync Lanes view the panel's own Refresh keeps the toolbar,
+  so the hub's Sync tab shows Explorer's run there: its progress with Cancel
+  Refresh, and its failure. Explorer
   keeps its run per reconciler, not per window
   ([`explorerRefreshRuns.ts`](../../../../packages/app/src/mini-apps/explorer/model/explorerRefreshRuns.ts)):
   every open Explorer window shows it and can cancel it, closing a window
-  leaves it running, a full Refresh replaces a running root catch-up instead
-  of joining it, and a scope change stops showing the old scope's run.
+  leaves it running, a broader run (root, then Refresh, then Rebuild)
+  replaces a narrower one instead of joining it while a narrower request
+  joins a broader run, and a scope change stops showing the old scope's run.
 
 ### Shared binding across mini-apps (explorer, contacts, org-manager)
 
