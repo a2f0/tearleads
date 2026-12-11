@@ -15,13 +15,15 @@ use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::push_queued_document_updates_with_heal;
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, verify_document_writer_projection};
-use crate::sync::projections::query_document_writer_projections;
-use crate::sync::projections_wire::{DecodedDocumentProjectionItem, HeldProjectionCitations};
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
-use super::container_metadata::{CONTAINER_METADATA_APP_KIND, queue_container_metadata_fields};
-use super::container_metadata_pull::{pull_remote_container_metadata, read_display_from_updates};
+use super::container_metadata::{
+    CONTAINER_METADATA_APP_KIND, queue_container_metadata_fields, read_display_from_updates,
+};
+use super::container_metadata_pull::pull_remote_container_metadata;
+use super::document_online_recovery::fetch_verified_doc_projection;
 
 /// Ensures a reused or `409`-recovered container has its local `containers` row
 /// and committed metadata display name/icon in sync:
@@ -64,12 +66,8 @@ where
     }
 
     let metadata_doc_id = extract_metadata_document_id(writer_projection, existing.as_ref())?;
-    let doc_projection = fetch_verified_metadata_doc_projection(
-        sync_client,
-        &metadata_doc_id,
-        held_citations,
-        mutation_ctx,
-    )?;
+    let doc_projection =
+        fetch_verified_doc_projection(sync_client, &metadata_doc_id, held_citations, mutation_ctx)?;
 
     if let Some(last_queued) = queued.last() {
         return flush_queued_container_metadata(
@@ -142,6 +140,7 @@ where
         &final_name,
         final_icon.as_deref(),
         &mutation_ctx.author.signer_user_id,
+        mutation_ctx.group_policies,
         mutation_ctx.now_iso,
     )
 }
@@ -216,6 +215,7 @@ where
         &committed_name,
         committed_icon.as_deref(),
         &mutation_ctx.author.signer_user_id,
+        mutation_ctx.group_policies,
         mutation_ctx.now_iso,
     )
 }
@@ -241,17 +241,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let base_frontier = DocumentPullFrontier {
-        document_id: metadata_doc_id.to_owned(),
-        content_key_epoch: 1,
-        expected_link_set_manifest_hash: String::new(),
-        expected_target_hash: String::new(),
-        local_version_vector: local_vv,
-        max_page_updates: None,
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
-    };
+    let base_frontier =
+        build_frontier_from_doc_projection(metadata_doc_id, &doc_projection, local_vv)?;
     let pushed = push_queued_document_updates_with_heal(
         storage,
         sync_client,
@@ -279,6 +270,64 @@ where
     }
 }
 
+fn build_frontier_from_doc_projection(
+    document_id: &str,
+    doc_projection: &Value,
+    local_version_vector: Option<String>,
+) -> Result<DocumentPullFrontier, SeedError> {
+    let content_key_epoch = u32::try_from(
+        doc_projection
+            .get("contentKeyBundle")
+            .and_then(|b| b.get("contentKeyEpoch"))
+            .and_then(Value::as_u64)
+            .filter(|&e| e >= 1)
+            .ok_or_else(|| {
+                SeedError::Sync(SyncError::Protocol(
+                    "doc projection missing positive contentKeyEpoch".to_owned(),
+                ))
+            })?,
+    )
+    .map_err(|_| {
+        SeedError::Sync(SyncError::Protocol(
+            "contentKeyEpoch exceeds u32".to_owned(),
+        ))
+    })?;
+    let manifest_hash = doc_projection
+        .get("documentManifest")
+        .and_then(|m| m.get("manifestHash"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SeedError::Sync(SyncError::Protocol(
+                "doc projection missing documentManifest.manifestHash".to_owned(),
+            ))
+        })?
+        .to_owned();
+    let target_hash = doc_projection
+        .get("documentKekTargets")
+        .and_then(|t| t.get("documentKeyTargetHash"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SeedError::Sync(SyncError::Protocol(
+                "doc projection missing documentKekTargets.documentKeyTargetHash".to_owned(),
+            ))
+        })?
+        .to_owned();
+    Ok(DocumentPullFrontier {
+        document_id: document_id.to_owned(),
+        content_key_epoch,
+        expected_link_set_manifest_hash: manifest_hash,
+        expected_target_hash: target_hash,
+        local_version_vector,
+        max_page_updates: None,
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: None,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
@@ -286,6 +335,7 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
     display_name: &str,
     icon: Option<&str>,
     actor_user_id: &str,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<(), SeedError> {
     if let Some(mut ctr) = get_container(storage, container_id)? {
@@ -324,7 +374,8 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
         .get("systemSlot")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let effective_access_level = derive_effective_access_level(writer_projection, actor_user_id);
+    let effective_access_level =
+        derive_effective_access_level(writer_projection, actor_user_id, group_policies);
     upsert_container(
         storage,
         &ContainerRecord {
@@ -346,7 +397,11 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn derive_effective_access_level(writer_projection: &Value, actor_user_id: &str) -> String {
+pub(super) fn derive_effective_access_level(
+    writer_projection: &Value,
+    actor_user_id: &str,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> String {
     let mut best_rank = 0_u8;
     if let Some(path) = writer_projection.get("path").and_then(Value::as_array) {
         for bundle in path {
@@ -356,9 +411,17 @@ fn derive_effective_access_level(writer_projection: &Value, actor_user_id: &str)
                 .and_then(Value::as_array)
             {
                 for g in grants {
-                    if g.get("subjectType").and_then(Value::as_str) == Some("user")
-                        && g.get("subjectId").and_then(Value::as_str) == Some(actor_user_id)
-                    {
+                    let applies = match (
+                        g.get("subjectType").and_then(Value::as_str),
+                        g.get("subjectId").and_then(Value::as_str),
+                    ) {
+                        (Some("user"), Some(uid)) => uid == actor_user_id,
+                        (Some("group"), Some(gid)) => group_policies
+                            .get(gid)
+                            .is_some_and(|p| p.member_user_ids.iter().any(|m| m == actor_user_id)),
+                        _ => false,
+                    };
+                    if applies {
                         let rank = match g.get("accessLevel").and_then(Value::as_str) {
                             Some("admin") => 3,
                             Some("write") => 2,
@@ -376,51 +439,6 @@ fn derive_effective_access_level(writer_projection: &Value, actor_user_id: &str)
         2 => "write".to_owned(),
         _ => "read".to_owned(),
     }
-}
-
-fn fetch_verified_metadata_doc_projection<H, K>(
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    metadata_doc_id: &str,
-    held_citations: &mut HeldProjectionCitations,
-    mutation_ctx: &ContainerMutationContext<'_>,
-) -> Result<Value, SeedError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let ids = vec![metadata_doc_id.to_owned()];
-    let batch = query_document_writer_projections(sync_client, &ids, held_citations)?;
-    for item in batch.results {
-        match item {
-            DecodedDocumentProjectionItem::Projection {
-                document_id,
-                projection,
-            } if document_id == metadata_doc_id => {
-                verify_document_writer_projection(
-                    &projection,
-                    mutation_ctx.signer_public_keys,
-                    mutation_ctx.group_policies,
-                )?;
-                return Ok(projection);
-            }
-            DecodedDocumentProjectionItem::Failure {
-                document_id,
-                failure,
-            } if document_id == metadata_doc_id => {
-                return Err(SeedError::Sync(SyncError::HttpStatus {
-                    status: failure.status,
-                    code: failure.code,
-                    message: failure.error,
-                    retry_after_ms: None,
-                    body: None,
-                }));
-            }
-            _ => {}
-        }
-    }
-    Err(SeedError::Sync(SyncError::Protocol(format!(
-        "metadata document projection query omitted {metadata_doc_id}"
-    ))))
 }
 
 fn extract_metadata_document_id(

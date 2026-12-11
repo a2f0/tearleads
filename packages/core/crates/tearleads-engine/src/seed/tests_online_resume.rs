@@ -95,6 +95,26 @@ fn handle_stateful_online_http(
         let proj = st.projections.get(cid).unwrap();
         return encode_container_query_response(&[proj]);
     }
+    if req.url.ends_with("/documents/writer-projections/query") {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let did = body["documentIds"][0].as_str().unwrap();
+        return status_resp(
+            200,
+            &json!({
+                "bundles": {},
+                "omittedBundles": [],
+                "policyEvidenceByOrganization": {},
+                "results": [{
+                    "documentId": did,
+                    "failure": {
+                        "status": 404,
+                        "code": "not_found",
+                        "error": "remote document projection unavailable"
+                    }
+                }]
+            }),
+        );
+    }
     if req.url.ends_with("/containers/with-metadata-document") {
         st.container_creates += 1;
         let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -290,7 +310,7 @@ fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections()
 }
 
 #[test]
-fn online_seeding_surfaces_409_when_remote_doc_exists_without_local_state() {
+fn online_seeding_fails_cleanly_when_409_doc_projection_is_unavailable() {
     let dir = TempTestDir::new("seed-online-409");
     let mut db = open_chacha_db(&dir, "conflict.db", 95);
     let mut blobs = MemoryBlobStore::new();
@@ -331,7 +351,7 @@ fn online_seeding_surfaces_409_when_remote_doc_exists_without_local_state() {
     .unwrap_err();
     assert!(matches!(
         err,
-        SeedError::Sync(SyncError::HttpStatus { status: 409, .. })
+        SeedError::Sync(SyncError::HttpStatus { status: 404, .. })
     ));
 }
 

@@ -34,6 +34,7 @@ use super::deterministic::{
 use super::document_builder::{
     SeedDocumentBuildInput, build_seeded_document_create_plan, build_seeded_loro_document,
 };
+use super::document_online_recovery::{FoundingContentCheck, recover_409_online_document};
 use super::documents::SeedDocument;
 
 pub(super) fn find_trash_container_id<S: StoragePort + ?Sized>(
@@ -230,12 +231,14 @@ pub(super) fn ensure_remote_refusal_note<S, H, K, C, R>(
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
     container_projection: &Value,
     key: &str,
     text: &str,
     root_id: &str,
     signing_private_key: &[u8],
     mutation_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
     ts: &str,
 ) -> Result<String, SeedError>
 where
@@ -314,8 +317,30 @@ where
             )?;
             Ok(document_id)
         }
-        // Surface 409 (already exists remotely without a synced local row)
-        // consistently with `seed_one_document_online`; treat 410 (purged) as skipped.
+        Err(SyncError::HttpStatus { status: 409, .. }) => {
+            let fallback_ctr =
+                projection_leaf_container_id(container_projection).unwrap_or(root_id);
+            let title_prefix = text.lines().next().unwrap_or("");
+            let _ = recover_409_online_document(
+                storage,
+                sync_client,
+                crypto,
+                rng,
+                held_citations,
+                &local_id,
+                &document_id,
+                fallback_ctr,
+                Some(container_projection),
+                mutation_ctx.author.organization_id.as_str(),
+                &FoundingContentCheck::RefusalNote {
+                    expected_title_prefix: title_prefix,
+                },
+                mutation_ctx,
+                known_keks,
+                ts,
+            )?;
+            Ok(document_id)
+        }
         Err(SyncError::HttpStatus { status: 410, .. }) => Ok(document_id),
         Err(err) => Err(SeedError::Sync(err)),
     }

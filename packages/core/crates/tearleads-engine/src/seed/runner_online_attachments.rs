@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
-    PendingAttachmentRecord, list_attachment_blob_projections, upsert_pending_attachment,
+    PendingAttachmentRecord, delete_pending_attachment, list_attachment_blob_projections,
+    upsert_pending_attachment,
 };
 use tearleads_client::repos::documents::{DocumentRecord, list_document_container_links};
 
@@ -153,17 +154,20 @@ where
             slot_id: att.intent.slot_id.clone(),
             name: att.intent.name.clone(),
             mime_type: att.intent.mime_type.clone(),
-            storage_key,
+            storage_key: storage_key.clone(),
             byte_length: i64::try_from(att.intent.byte_length).unwrap_or(i64::MAX),
             content_sha256: att.intent.content_sha256.clone(),
             created_at: timestamp_iso.to_owned(),
             requeued: false,
             upload: None,
         };
-        upsert_pending_attachment(storage, &pending)?;
+        if let Err(err) = upsert_pending_attachment(storage, &pending) {
+            let _ = blob_store.delete_blob(&storage_key);
+            return Err(err.into());
+        }
         let vv = version_vector.to_owned();
         let mut refresh_held = HeldProjectionCitations::default();
-        let _ = upload_and_bind_document_attachment(
+        let upload_res = upload_and_bind_document_attachment(
             storage,
             sync_client,
             blob_store,
@@ -209,7 +213,12 @@ where
                     processed_through_update_id: None,
                 }))
             },
-        )?;
+        );
+        if let Err(err) = upload_res {
+            let _ = delete_pending_attachment(storage, local_id, &att.intent.slot_id);
+            let _ = blob_store.delete_blob(&storage_key);
+            return Err(SeedError::Sync(err));
+        }
         uploaded += 1;
     }
     Ok(uploaded)

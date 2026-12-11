@@ -15,6 +15,7 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
 use crate::sync::http::SyncHttpClient;
+use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::deterministic::{derive_stable_document_id, seed_local_id};
@@ -22,10 +23,12 @@ use super::document_builder::{
     BuiltSeedDocument, SeedDocumentBuildInput, build_seeded_document_create_plan,
     build_seeded_loro_document,
 };
+use super::document_online_recovery::{FoundingContentCheck, recover_409_online_document};
 use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, prepare_continuity_attachments,
     with_continuity_avatar,
 };
+use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_attachments::{
     resume_existing_doc_vacant_attachments, upload_vacant_seed_attachments,
@@ -40,10 +43,11 @@ pub(super) fn seed_one_document_online<S, B, H, C, R, K, A>(
     crypto: &C,
     rng: &mut R,
     asset_source: &mut A,
+    held_citations: &mut HeldProjectionCitations,
     assets: &LoadedContinuityAssets,
     doc_spec: &SeedDocument,
     container_id: &str,
-    input: &SeedContinuityOnlineInput<'_>,
+    input: &mut SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
@@ -119,13 +123,14 @@ where
     let container_proj = input
         .container_projections
         .get(container_id)
+        .cloned()
         .ok_or_else(|| {
             SeedError::InvalidSpec(format!("missing container projection for {container_id}"))
         })?;
     let plan = build_seeded_document_create_plan(
         crypto,
         rng,
-        container_proj,
+        &container_proj,
         &document_id,
         &built,
         input.mutation_ctx.author,
@@ -137,9 +142,12 @@ where
         sync_client,
         crypto,
         rng,
+        held_citations,
         &local_id,
         container_id,
-        container_proj,
+        &container_proj,
+        &doc_with_avatar,
+        &seed_tag,
         &built,
         &prepared,
         &plan,
@@ -156,13 +164,16 @@ fn submit_and_persist_online_document<S, B, H, C, R, K>(
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
     local_id: &str,
     container_id: &str,
     container_proj: &Value,
+    doc_with_avatar: &SeedDocument,
+    seed_tag: &str,
     built: &BuiltSeedDocument,
     prepared: &[PreparedAttachment],
     plan: &super::document_builder::SeededDocumentCreatePlan,
-    input: &SeedContinuityOnlineInput<'_>,
+    input: &mut SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
@@ -223,15 +234,114 @@ where
             }
             Ok(())
         }
+        Err(SyncError::HttpStatus { status: 409, .. }) => handle_409_recovered_doc(
+            storage,
+            blob_store,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            local_id,
+            &plan.document_id,
+            container_id,
+            container_proj,
+            doc_with_avatar,
+            seed_tag,
+            prepared,
+            input,
+            timestamp_iso,
+            report,
+        ),
         Err(SyncError::HttpStatus { status: 410, .. }) => {
             report.documents_skipped_purged += 1;
             Ok(())
         }
-        // Surface 409 (already exists remotely without a synced local row) instead of
-        // silently counting it as skipped, so callers sync & verify founding content
-        // before attempting attachment uploads.
         Err(err) => Err(SeedError::Sync(err)),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_409_recovered_doc<S, B, H, C, R, K>(
+    storage: &mut S,
+    blob_store: &mut B,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    local_id: &str,
+    document_id: &str,
+    container_id: &str,
+    container_proj: &Value,
+    doc_with_avatar: &SeedDocument,
+    seed_tag: &str,
+    prepared: &[PreparedAttachment],
+    input: &mut SeedContinuityOnlineInput<'_>,
+    timestamp_iso: &str,
+    report: &mut SeedContinuityOnlineReport,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let recovered = recover_409_online_document(
+        storage,
+        sync_client,
+        crypto,
+        rng,
+        held_citations,
+        local_id,
+        document_id,
+        container_id,
+        Some(container_proj),
+        input.organization_id,
+        &FoundingContentCheck::Continuity {
+            doc_spec: doc_with_avatar,
+            seed_tag,
+            prepared,
+        },
+        &input.mutation_ctx,
+        &mut input.known_keks,
+        timestamp_iso,
+    )?;
+    report.documents_skipped_existing += 1;
+    if !prepared.is_empty() {
+        let fetched_proj;
+        let target_proj = if let Some(cached) = input
+            .container_projections
+            .get(&recovered.linked_container_id)
+        {
+            cached
+        } else {
+            fetched_proj = fetch_verified_container_projection(
+                sync_client,
+                &recovered.linked_container_id,
+                held_citations,
+                &input.mutation_ctx,
+            )?;
+            &fetched_proj
+        };
+        report.attachments_uploaded += upload_vacant_seed_attachments(
+            storage,
+            blob_store,
+            sync_client,
+            crypto,
+            rng,
+            local_id,
+            &recovered.document_id,
+            &recovered.manifest_hash,
+            &recovered.version_vector,
+            &recovered.linked_container_id,
+            target_proj,
+            prepared,
+            input,
+            timestamp_iso,
+        )?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

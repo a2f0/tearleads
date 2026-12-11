@@ -129,12 +129,14 @@ where
         sync_client,
         crypto,
         rng,
+        held_citations,
         &sync_refusals_proj,
         "guide",
         &guide_text,
         input.root_id,
         input.signing_private_key,
         &input.mutation_ctx,
+        &mut input.known_keks,
         &ts,
     )?;
 
@@ -183,12 +185,14 @@ where
         sync_client,
         crypto,
         rng,
+        held_citations,
         &input.trash_projection,
         "trashed-refusal-note",
         "Trashed Refusal Note\n\nThis note lives in Trash on the server. Open it in Explorer to verify\nthe \"In Trash — restore to edit.\" banner and read-only lock.",
         input.root_id,
         input.signing_private_key,
         &input.mutation_ctx,
+        &mut input.known_keks,
         ts,
     )?;
 
@@ -216,12 +220,14 @@ where
         sync_client,
         crypto,
         rng,
+        held_citations,
         &trashed_folder_proj,
         "archived-trashed-note",
         "Archived Trashed Note\n\nLives inside Trashed Refusal Folder to verify inherited Trash read-only\nbehavior on nested folder contents.",
         input.root_id,
         input.signing_private_key,
         &input.mutation_ctx,
+        &mut input.known_keks,
         ts,
     )?;
 
@@ -267,13 +273,15 @@ pub struct SeedReadOnlyCollaboratorResult {
 /// `registrar` and shares `"Read-Only Shared Refusals"` (holding `"Read-Only
 /// Shared Spec"`) read-only with `owner_target` via `sync::mutations::share_container`.
 ///
-/// **Account isolation requirement:** `collab_storage` and `collab_sync_client`
-/// MUST belong exclusively to the derived collaborator account (never the
-/// owner's local database or authenticated session), matching the separate
-/// collaborator host in `browserSyncRefusalsSeed.ts`. `collab_storage` must
-/// already hold `collab_root_id` under `collab_mutation_ctx.author.organization_id`,
-/// and `owner_target.user_id` must differ from `collab_mutation_ctx.author.signer_user_id`;
-/// otherwise this function refuses before writing any rows.
+/// **Account isolation requirement:** `collab_storage`, `collab_sync_client`,
+/// and `collab_held_citations` MUST belong exclusively to the derived
+/// collaborator account (never the owner's local database, authenticated
+/// session, or citation cache), matching the separate collaborator host in
+/// `browserSyncRefusalsSeed.ts`. `collab_storage` must already hold
+/// `collab_root_id` under `collab_mutation_ctx.author.organization_id`, and
+/// `owner_target.user_id` must differ from
+/// `collab_mutation_ctx.author.signer_user_id`; otherwise this function refuses
+/// before writing any rows.
 ///
 /// # Errors
 /// Returns [`SeedError`] on owner/collaborator database isolation violations,
@@ -285,7 +293,7 @@ pub fn seed_read_only_collaborator_refusal_share<S, H, K, C, R, M>(
     crypto: &C,
     rng: &mut R,
     registrar: &mut M,
-    held_citations: &mut HeldProjectionCitations,
+    collab_held_citations: &mut HeldProjectionCitations,
     owner_signing_private_key: &[u8],
     owner_target: &UserEncryptionTarget,
     collab_root_id: &str,
@@ -344,7 +352,7 @@ where
         collab_sync_client,
         crypto,
         rng,
-        held_citations,
+        collab_held_citations,
         collab_root_projection,
         &folder_id,
         READ_ONLY_SHARED_FOLDER_NAME,
@@ -358,12 +366,14 @@ where
         collab_sync_client,
         crypto,
         rng,
+        collab_held_citations,
         &folder_proj,
         "readonly-shared-spec",
         "Read-Only Shared Spec\n\nThis folder is owned by a derived collaborator account and shared\nread-only with your account. Open it in Explorer to verify read-only\nbadges, disabled edits, and the \"Save a copy to...\" escape hatch.",
         collab_root_id,
         collab_signing_private_key,
         collab_mutation_ctx,
+        collab_known_keks,
         ts,
     )?;
 
@@ -373,7 +383,7 @@ where
             collab_sync_client,
             crypto,
             rng,
-            held_citations,
+            collab_held_citations,
             &folder_id,
             folder_proj,
             &ContainerShareRecipient::User {

@@ -4,16 +4,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::list_child_containers;
+use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
 use zeroize::Zeroizing;
 
 use crate::crdt::{
-    EngineCrdtError, create_document, encode_base64, export_all_updates, get_import_blob_metadata,
+    EngineCrdtError, create_document, decode_base64, encode_base64, export_all_updates,
+    get_import_blob_metadata, import_updates,
 };
 use crate::sync::SyncError;
 use crate::sync::document_push::{
@@ -22,7 +24,8 @@ use crate::sync::document_push::{
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationAuthor, ContainerMutationContext, CreatedContainerResult, create_container,
+    ContainerMutationAuthor, ContainerMutationContext, CreatedContainerResult,
+    GroupPrincipalPolicyRef, create_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -126,6 +129,7 @@ pub(super) fn push_container_metadata_display_name<S, H, K, C, R>(
     crypto: &C,
     rng: &mut R,
     author: &ContainerMutationAuthor,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
     created: &CreatedContainerResult,
     display_name: &str,
     icon: Option<&str>,
@@ -191,6 +195,7 @@ where
                 display_name,
                 icon,
                 &author.signer_user_id,
+                group_policies,
                 now_iso,
             )
         }
@@ -257,6 +262,7 @@ where
                 crypto,
                 rng,
                 mutation_ctx.author,
+                mutation_ctx.group_policies,
                 &created,
                 display_name,
                 icon,
@@ -324,6 +330,11 @@ where
         input.epoch1_user_encryption_secret_key,
     )?;
     if let Some(existing_id) = existing {
+        if get_container(storage, &existing_id)?.is_some_and(|c| c.metadata_document_id.is_none()) {
+            return Err(SeedError::InvalidSpec(format!(
+                "local seeded Contacts container {existing_id} has no metadata_document_id; offline demo seeding and online API seeding must use separate databases"
+            )));
+        }
         let proj = if let Some(cached) = input.container_projections.get(&existing_id).cloned() {
             cached
         } else {
@@ -418,4 +429,29 @@ pub(super) fn extract_container_path_refs(
     dep_hashes.sort();
     dep_hashes.dedup();
     Ok((path_refs, dep_hashes))
+}
+
+pub(super) fn read_display_from_updates(
+    updates: &[DocumentHistoryUpdate],
+) -> Result<(Option<String>, Option<String>), SeedError> {
+    let doc = create_document(b"container-metadata-queued")?;
+    let decoded: Vec<Vec<u8>> = updates
+        .iter()
+        .map(|row| decode_base64(&row.update_data))
+        .collect::<Result<Vec<_>, _>>()?;
+    if !decoded.is_empty() {
+        import_updates(&doc, &decoded)?;
+    }
+    Ok(read_container_map_display(&doc))
+}
+
+pub(super) fn read_container_map_display(doc: &LoroDoc) -> (Option<String>, Option<String>) {
+    let map = doc.get_map("container");
+    let read_str = |key: &str| match map.get(key) {
+        Some(ValueOrContainer::Value(LoroValue::String(s))) if !s.trim().is_empty() => {
+            Some((*s).clone())
+        }
+        _ => None,
+    };
+    (read_str("name"), read_str("icon"))
 }

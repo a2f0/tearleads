@@ -186,10 +186,11 @@ where
             crypto,
             rng,
             asset_source,
+            held_citations,
             &assets,
             &doc_spec,
             container_id,
-            &input,
+            &mut input,
             &timestamp_iso,
             &mut report,
         )?;
@@ -295,6 +296,7 @@ where
                 crypto,
                 rng,
                 asset_source,
+                held_citations,
                 assets,
                 doc_spec,
                 &folder_id,
@@ -344,6 +346,12 @@ where
 {
     let folder_id = seed_folder_id(input.signing_private_key, parent_id, &folder.name)?;
     if let Some(existing) = get_container(storage, &folder_id)? {
+        if existing.metadata_document_id.is_none() {
+            return Err(SeedError::InvalidSpec(format!(
+                "local seeded folder {folder_id} ({}) has no metadata_document_id; offline demo seeding and online API seeding must use separate databases",
+                folder.name
+            )));
+        }
         if existing.parent_id.as_deref() != Some(parent_id) {
             report.folders_left += 1;
             return Ok(None);

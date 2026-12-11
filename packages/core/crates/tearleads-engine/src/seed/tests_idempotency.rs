@@ -344,7 +344,8 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
     trash_proj: &Value,
     collab_root_proj: &Value,
     registrar: &mut IdemCollabRegistrar,
-    held: &mut HeldProjectionCitations,
+    owner_held: &mut HeldProjectionCitations,
+    collab_held: &mut HeldProjectionCitations,
 ) -> (
     SeedSyncRefusalsOwnerRemoteResult,
     SeedReadOnlyCollaboratorResult,
@@ -366,7 +367,7 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
         client,
         &crypto,
         rng,
-        held,
+        owner_held,
         SeedSyncRefusalsRemoteInput {
             organization_id: "org-owner",
             root_id: "ctr-root",
@@ -399,7 +400,7 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
         &crypto,
         rng,
         registrar,
-        held,
+        collab_held,
         &[21_u8; 32],
         &owner.target,
         "ctr-collab-root",
@@ -448,7 +449,8 @@ fn remote_sync_refusals_owner_and_collaborator_are_idempotent_on_rerun() {
         "user-collab",
         "dev-collab",
     ));
-    let mut held = HeldProjectionCitations::default();
+    let mut owner_held = HeldProjectionCitations::default();
+    let mut collab_held = HeldProjectionCitations::default();
 
     let mut run_pass = || {
         run_owner_and_collab_pass(
@@ -462,7 +464,8 @@ fn remote_sync_refusals_owner_and_collaborator_are_idempotent_on_rerun() {
             &trash.writer_projection,
             &collab_root.writer_projection,
             &mut registrar,
-            &mut held,
+            &mut owner_held,
+            &mut collab_held,
         )
     };
     let (first_owner, first_collab) = run_pass();

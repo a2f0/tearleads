@@ -329,7 +329,6 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
         &mut db,
         &mut client,
         &mut rng,
-        &mut held,
         &owner,
         &collab,
     );
@@ -341,7 +340,6 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
     owner_db: &mut impl StoragePort,
     client: &mut crate::sync::http::SyncHttpClient<'_, H, FixedClock>,
     rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
     owner: &UserActor,
     collab: &UserActor,
 ) {
@@ -365,6 +363,7 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
         collab: UserActor::new(rng, "org-collab", "user-collab", "dev-collab"),
         seen_keys: Vec::new(),
     };
+    let mut collab_held = HeldProjectionCitations::default();
     let mut collaborator_known_keks = BTreeMap::new();
     // Passing the owner's DB instead of a collaborator-scoped DB must be refused.
     assert!(matches!(
@@ -374,7 +373,7 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
             &crypto,
             rng,
             &mut registrar,
-            held,
+            &mut collab_held,
             &[21_u8; 32],
             &owner.target,
             "ctr-collab-root",
@@ -394,7 +393,7 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
         &crypto,
         rng,
         &mut registrar,
-        held,
+        &mut collab_held,
         &[21_u8; 32],
         &owner.target,
         "ctr-collab-root",

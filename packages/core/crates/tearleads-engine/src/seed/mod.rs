@@ -5,7 +5,8 @@
 
 /// Relative calendar date resolution and tracker measurement wall-clock normalization.
 pub mod calendar_resolve;
-/// Deterministic HMAC/HKDF/SHA-1 seed IDs, member recovery keys, and system slots.
+/// Deterministic HMAC-SHA256, HKDF-SHA256, and SHA-256 seed IDs, member recovery
+/// keys, system slots, and re-exported `derive_stable_document_id`.
 pub mod deterministic;
 /// Multi-document CRDT seeding builder across all 26 kinds and signed `POST /documents` plans.
 pub mod document_builder;
@@ -31,6 +32,7 @@ mod container_metadata_pull;
 mod container_metadata_retry;
 mod document_create_plan;
 mod document_local_helpers;
+mod document_online_recovery;
 mod documents_prepare;
 mod group_metadata;
 mod refusals_blocked;
@@ -52,6 +54,8 @@ mod verify_online;
 mod tests_builder;
 #[cfg(test)]
 mod tests_deterministic;
+#[cfg(test)]
+mod tests_doc_recovery;
 #[cfg(test)]
 mod tests_idempotency;
 #[cfg(test)]

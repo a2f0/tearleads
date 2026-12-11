@@ -38,9 +38,10 @@ const RECOVERY_FIXTURES: usize = 5;
 const QUARANTINED_DOCUMENT_FIXTURES: usize = 1;
 
 /// Populates all 15 deterministic local SQLite sync-refusal and recovery
-/// fixtures (+1 optional device-local `local_sync_notices` row), idempotently
-/// and structured to stay inert during online sync passes, matching
-/// `seedSyncRefusalsLocalState` in `seedSyncRefusalsLocal.ts`.
+/// fixtures (+1 optional device-local `local_sync_notices` row), structured to
+/// stay inert during online sync passes, matching `seedSyncRefusalsLocalState`
+/// in `seedSyncRefusalsLocal.ts`. Re-running refreshes deterministic fixture
+/// timestamps and snapshots in place with stable derived IDs.
 ///
 /// # Errors
 /// Returns [`SeedError`] on key derivation, CRDT, or SQLite failure.
@@ -134,7 +135,7 @@ where
     })
 }
 
-fn run_seed_in_savepoint<S, T, F>(
+pub(super) fn run_seed_in_savepoint<S, T, F>(
     storage: &mut S,
     savepoint_name: &str,
     operation: F,

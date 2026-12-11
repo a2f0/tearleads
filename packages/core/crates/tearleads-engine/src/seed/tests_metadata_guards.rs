@@ -351,24 +351,20 @@ fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixi
     drop(run_pass);
     assert_local_online_db_mixing_rejected(
         &dir,
-        &mut sync_client,
         &mut rng,
         &clock,
         &mut source,
-        &mut held,
         &alice,
         &root.writer_projection,
     );
 }
 
 #[allow(clippy::too_many_arguments)]
-fn assert_local_online_db_mixing_rejected<H: tearleads_client::ports::HttpPort>(
+fn assert_local_online_db_mixing_rejected(
     dir: &TempTestDir,
-    sync_client: &mut crate::sync::http::SyncHttpClient<'_, H, FixedClock>,
     rng: &mut TestRng,
     clock: &FixedClock,
     source: &mut MemoryAssetSource,
-    held: &mut HeldProjectionCitations,
     alice: &UserActor,
     root_projection: &Value,
 ) {
@@ -392,6 +388,16 @@ fn assert_local_online_db_mixing_rejected<H: tearleads_client::ports::HttpPort>(
         },
     )
     .unwrap();
+    // Use an offline mock that panics on any HTTP call to prove the upfront
+    // `metadata_document_id.is_none()` guard fires BEFORE any network query.
+    let mut no_http = DynamicMockHttp::new(|req: &HttpRequest| -> HttpResponse {
+        panic!(
+            "local/online DB mixing must fail before any HTTP call, got {}",
+            req.url
+        )
+    });
+    let mut no_http_client = authed_mock_client(&mut no_http, clock);
+    let mut mixed_held = HeldProjectionCitations::default();
     let caller_keys = alice.caller_keys();
     let mut user_targets = BTreeMap::new();
     user_targets.insert("user-alice".to_owned(), alice.target.clone());
@@ -400,12 +406,12 @@ fn assert_local_online_db_mixing_rejected<H: tearleads_client::ports::HttpPort>(
     let err = seed_continuity_online(
         &mut mixed_db,
         &mut mixed_blobs,
-        sync_client,
+        &mut no_http_client,
         &crypto,
         rng,
         clock,
         source,
-        held,
+        &mut mixed_held,
         SeedContinuityOnlineInput {
             organization_id: "org-1",
             root_id: "ctr-root",
