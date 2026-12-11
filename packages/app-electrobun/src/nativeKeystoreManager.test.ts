@@ -311,7 +311,7 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
     expect(unauthed?.status).toBe(403);
   });
 
-  test("fails closed when the keystore state marker file is corrupt without orphaning keychain entries", async () => {
+  test("fails closed on ensure when the keystore state marker file is corrupt, while wipeAll recovers", async () => {
     const stateFilePath = join(rootDir, ELECTROBUN_KEYSTORE_STATE_FILE);
     await writeFile(stateFilePath, "{corrupt json", "utf8");
     const manager = new NativeKeystoreManager({
@@ -322,8 +322,10 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
     });
     await expect(manager.ensure("c".repeat(64))).rejects.toThrow(/corrupt/u);
     expect(stubKeychain.setCount).toBe(0);
-    await expect(manager.wipeAll()).rejects.toThrow(/corrupt/u);
     expect(await readFile(stateFilePath, "utf8")).toBe("{corrupt json");
+    // Device reset must still succeed even if the state marker was corrupted.
+    await manager.wipeAll();
+    expect(existsSync(stateFilePath)).toBe(false);
   });
 
   test("rolls back state marker when keychain.set fails", async () => {

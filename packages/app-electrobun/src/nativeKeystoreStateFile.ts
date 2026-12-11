@@ -5,6 +5,70 @@ import { dirname } from "node:path";
 export const ELECTROBUN_KEYSTORE_STATE_FILE = "native-keystore-keys.json";
 export const ELECTROBUN_KEYSTORE_MODE_FILE = "native-keystore-mode.json";
 
+type NativeKeystoreErrorCode =
+  | "invalid"
+  | "not-found"
+  | "crypto"
+  | "unavailable"
+  | "locked"
+  | "io";
+
+export class NativeKeystoreError extends Error {
+  readonly code: NativeKeystoreErrorCode;
+  readonly status: number;
+
+  constructor(code: NativeKeystoreErrorCode, message: string, status: number) {
+    super(message);
+    this.name = "NativeKeystoreError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const CANONICAL_BASE64_PATTERN =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
+
+export function decodeCanonicalBase64(
+  encoded: string,
+  label: string,
+  maxBytes: number,
+): Uint8Array<ArrayBuffer> {
+  if (
+    encoded.length > Math.ceil(maxBytes / 3) * 4 + 4 ||
+    !CANONICAL_BASE64_PATTERN.test(encoded)
+  ) {
+    throw new NativeKeystoreError(
+      "invalid",
+      `${label} must be valid canonical base64.`,
+      400,
+    );
+  }
+  const buf = Buffer.from(encoded, "base64");
+  if (buf.toString("base64") !== encoded) {
+    throw new NativeKeystoreError(
+      "invalid",
+      `${label} must be valid canonical base64.`,
+      400,
+    );
+  }
+  if (buf.byteLength > maxBytes) {
+    throw new NativeKeystoreError(
+      "invalid",
+      `${label} exceeds ${maxBytes} bytes.`,
+      400,
+    );
+  }
+  const out = new Uint8Array(buf.byteLength);
+  out.set(buf);
+  return out;
+}
+
+export function encodeBase64(bytes: Uint8Array): string {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
+    "base64",
+  );
+}
+
 export type ElectrobunKeystoreMode = "os-keychain" | "browser-indexeddb";
 
 export type LinuxKeystoreModeState =

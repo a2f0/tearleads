@@ -8,12 +8,15 @@ import {
   nativeAes256GcmSeal,
 } from "@tearleads/core/native";
 import {
+  decodeCanonicalBase64,
   ELECTROBUN_KEYSTORE_STATE_FILE,
+  encodeBase64,
+  NativeKeystoreError,
   readKeystoreStateFile,
   writeKeystoreStateFile,
 } from "./nativeKeystoreStateFile";
 
-export { ELECTROBUN_KEYSTORE_STATE_FILE };
+export { ELECTROBUN_KEYSTORE_STATE_FILE, NativeKeystoreError };
 export const ELECTROBUN_KEYSTORE_PROVIDER = "electrobun-os-keychain";
 export const ELECTROBUN_KEYSTORE_ALGORITHM = "aes-256-gcm";
 
@@ -24,28 +27,6 @@ const MAX_AAD_BYTES = 16 * 1024;
 const MAX_PLAINTEXT_BYTES = 64 * 1024;
 const SCOPE_HASH_PATTERN = /^[0-9a-f]{64}$/u;
 const KEY_ID_PATTERN = /^electrobun-os-keychain:v1:[0-9a-f]{64}$/u;
-const CANONICAL_BASE64_PATTERN =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
-
-export type NativeKeystoreErrorCode =
-  | "invalid"
-  | "not-found"
-  | "crypto"
-  | "unavailable"
-  | "locked"
-  | "io";
-
-export class NativeKeystoreError extends Error {
-  readonly code: NativeKeystoreErrorCode;
-  readonly status: number;
-
-  constructor(code: NativeKeystoreErrorCode, message: string, status: number) {
-    super(message);
-    this.name = "NativeKeystoreError";
-    this.code = code;
-    this.status = status;
-  }
-}
 
 export interface NativeKeystoreAead {
   open(input: {
@@ -98,47 +79,6 @@ export interface NativeKeystoreUnwrapInput {
 
 export interface NativeKeystoreUnwrapResult {
   readonly plaintextBase64: string;
-}
-
-function decodeCanonicalBase64(
-  encoded: string,
-  label: string,
-  maxBytes: number,
-): Uint8Array<ArrayBuffer> {
-  if (
-    encoded.length > Math.ceil(maxBytes / 3) * 4 + 4 ||
-    !CANONICAL_BASE64_PATTERN.test(encoded)
-  ) {
-    throw new NativeKeystoreError(
-      "invalid",
-      `${label} must be valid canonical base64.`,
-      400,
-    );
-  }
-  const buf = Buffer.from(encoded, "base64");
-  if (buf.toString("base64") !== encoded) {
-    throw new NativeKeystoreError(
-      "invalid",
-      `${label} must be valid canonical base64.`,
-      400,
-    );
-  }
-  if (buf.byteLength > maxBytes) {
-    throw new NativeKeystoreError(
-      "invalid",
-      `${label} exceeds ${maxBytes} bytes.`,
-      400,
-    );
-  }
-  const out = new Uint8Array(buf.byteLength);
-  out.set(buf);
-  return out;
-}
-
-function encodeBase64(bytes: Uint8Array): string {
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
-    "base64",
-  );
 }
 
 function assertScopeHash(scopeHash: string): void {
@@ -219,6 +159,7 @@ export class NativeKeystoreManager {
   private readonly service: string;
   private readonly stateFilePath: string;
   private readonly locksByKeyId = new Map<string, Promise<void>>();
+  private activeWipe: Promise<void> | null = null;
   private stateQueue: Promise<void> = Promise.resolve();
   private knownKeyIds = new Set<string>();
   private stateLoaded = false;
@@ -383,18 +324,41 @@ export class NativeKeystoreManager {
   }
 
   async wipeAll(): Promise<void> {
-    await this.runSerializedState(async () => {
-      await this.loadStateLocked();
-      for (const keyId of [...this.knownKeyIds]) {
+    while (this.activeWipe) {
+      await this.activeWipe;
+    }
+    const { promise: wipeGate, resolve: finishWipe } =
+      Promise.withResolvers<void>();
+    this.activeWipe = wipeGate;
+    try {
+      await Promise.allSettled([...this.locksByKeyId.values()]);
+      await this.runSerializedState(async () => {
         try {
-          this.keychain.delete(this.service, keyId);
+          await this.loadStateLocked();
         } catch (error) {
-          throw classifyKeychainError(error);
+          console.warn(
+            "electrobun: clearing corrupt native keystore state marker during device reset",
+            error instanceof Error ? error.message : String(error),
+          );
+          this.knownKeyIds.clear();
+          this.stateLoaded = true;
+          await rm(this.stateFilePath, { force: true });
+          return;
         }
-        this.knownKeyIds.delete(keyId);
-      }
-      await rm(this.stateFilePath, { force: true });
-    });
+        for (const keyId of [...this.knownKeyIds]) {
+          try {
+            this.keychain.delete(this.service, keyId);
+          } catch (error) {
+            throw classifyKeychainError(error);
+          }
+          this.knownKeyIds.delete(keyId);
+        }
+        await rm(this.stateFilePath, { force: true });
+      });
+    } finally {
+      this.activeWipe = null;
+      finishWipe();
+    }
   }
 
   private readKeyOrThrow(keyId: string): Uint8Array<ArrayBuffer> {
@@ -418,6 +382,9 @@ export class NativeKeystoreManager {
     keyId: string,
     fn: () => Promise<T>,
   ): Promise<T> {
+    while (this.activeWipe) {
+      await this.activeWipe;
+    }
     const previous = this.locksByKeyId.get(keyId) ?? Promise.resolve();
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     const chain = previous.then(() => gate);

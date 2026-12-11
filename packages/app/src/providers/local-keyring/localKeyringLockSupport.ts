@@ -105,16 +105,13 @@ export function isLocalKeyringPinSupported(input: {
   readonly createWrappingKeyKeystore?: (() => WrappingKeyKeystore) | undefined;
   readonly storage: BrowserStorage | null;
 }): boolean {
-  if (
-    input.createWrappingKeyKeystore &&
-    input.createLocalKeyringManifestStore
-  ) {
-    return true;
+  // PIN-enabled boot state is persisted in `storage`, so PIN locking requires
+  // browser storage even when the host supplies a native keystore/manifest store.
+  if (input.storage === null) {
+    return false;
   }
   if (input.createWrappingKeyKeystore) {
-    return (
-      typeof globalThis.indexedDB !== "undefined" || input.storage !== null
-    );
+    return true;
   }
   return isBrowserKeyringSupported(input.storage);
 }

@@ -1,7 +1,4 @@
-import {
-  createBrowserLocalKeyringManifestStore,
-  type LocalKeyringManifestStore,
-} from "@tearleads/client-sdk";
+import { createBrowserLocalKeyringManifestStore } from "@tearleads/client-sdk";
 import {
   createContext,
   type Dispatch,
@@ -47,40 +44,6 @@ const LocalKeyringLockContext =
   createContext<LocalKeyringLockContextValue | null>(null);
 const DEFAULT_PIN_CODE_CONFIG_NAMESPACE = "default";
 
-/**
- * Browser manifest store wrapper that opens and closes its IndexedDB handle
- * per operation. Keeping no persistent connection on the provider avoids both
- * WKWebView connection-churn hangs and React `<StrictMode>` double-mount
- * closing a memoized `IndexedDbStoreConnection` out from under later reads.
- */
-function createAutoClosingBrowserManifestStore(): LocalKeyringManifestStore {
-  async function withStore<T>(
-    run: (store: LocalKeyringManifestStore) => Promise<T>,
-  ): Promise<T> {
-    const store = createBrowserLocalKeyringManifestStore();
-    try {
-      return await run(store);
-    } finally {
-      store.close?.();
-    }
-  }
-  return {
-    createManifestIfAbsent: (manifest) =>
-      withStore((store) =>
-        store.createManifestIfAbsent
-          ? store.createManifestIfAbsent(manifest)
-          : store
-              .saveManifest(manifest)
-              .then(() => ({ created: true, manifest })),
-      ),
-    deleteManifest: (scope) =>
-      withStore((store) => store.deleteManifest(scope)),
-    loadManifest: (scope) => withStore((store) => store.loadManifest(scope)),
-    saveManifest: (manifest) =>
-      withStore((store) => store.saveManifest(manifest)),
-  };
-}
-
 function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
   const hostConfig = useAppHostConfig();
   const storage = useMemo(() => getBrowserStorage(), []);
@@ -111,7 +74,7 @@ function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
       canManagePinCode
         ? hostCreateLocalKeyringManifestStore
           ? hostCreateLocalKeyringManifestStore()
-          : createAutoClosingBrowserManifestStore()
+          : createBrowserLocalKeyringManifestStore()
         : null,
     [canManagePinCode, hostCreateLocalKeyringManifestStore],
   );

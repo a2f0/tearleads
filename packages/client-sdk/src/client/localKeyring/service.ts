@@ -232,6 +232,19 @@ class LocalKeyringService implements LocalKeyring {
       }),
       updatedAt: this.options.now().toISOString(),
     };
+    // Re-check the persisted manifest before writing so a concurrent
+    // setPinCode/clearPinCode rewrap is never silently overwritten by migration.
+    const current = await this.options.manifestStore.loadManifest(
+      manifest.scope,
+    );
+    if (
+      !current ||
+      current.rootKeyEnvelope.provider !== manifest.rootKeyEnvelope.provider ||
+      current.rootKeyEnvelope.keyId !== manifest.rootKeyEnvelope.keyId ||
+      current.rootKeyEnvelope.ciphertext !== manifest.rootKeyEnvelope.ciphertext
+    ) {
+      return current ?? manifest;
+    }
     await this.options.manifestStore.saveManifest(migratedManifest);
     await this.options.keystore
       .cleanupMigratedWrappingKey?.(manifest.scope, manifest.rootKeyEnvelope)
