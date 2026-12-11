@@ -62,7 +62,7 @@ resolve_android_ndk_clang() {
 
 build_android() {
   if ! command -v cargo-ndk >/dev/null 2>&1; then
-    echo "error: Android native builds require cargo-ndk and the Android NDK." >&2
+    echo "error: Android native builds require cargo-ndk (run \`mise install\` from the repo root) and the Android NDK." >&2
     exit 1
   fi
   cd "$PKG_ROOT"

@@ -297,7 +297,10 @@ run that enabled a capability but failed before the profile was made.
 `android build_release` requires `tearleads-upload.keystore` and both keystore
 passwords, builds and verifies `packages/core`'s Android native Rust `.so`
 libraries (`build:mobile:android`, auto-discovering `ANDROID_NDK_HOME` from
-`ANDROID_HOME/ndk` when unset), runs a release Capacitor sync, and builds
+`ANDROID_HOME/ndk` when unset; the `scripts/release` wrappers first provision
+`cargo-ndk` and the Rust Android targets through
+[`mobileRustToolchain.sh`](../../scripts/lib/mobileRustToolchain.sh)), runs a
+release Capacitor sync, and builds
 `android/app/build/outputs/bundle/release/app-release.aab` (staging:
 `bundle/staging/app-staging.aab`) with `jniLibs` packaged from
 `packages/core/pkg/mobile/android/jniLibs`, `abiFilters` pinned to `arm64-v8a`

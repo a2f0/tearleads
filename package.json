@@ -106,7 +106,7 @@
     "test:architecture": "bun scripts/testing/testArchitecture.ts",
     "test:step-timings": "cd scripts/lib && bun test stepTimings.test.ts",
     "test:screenshots-store": "cd scripts/lib && bun test screenshotsStore.test.ts",
-    "test:clone-setup": "cd scripts/lib && bun test secretsStore.test.ts secretsLoader.test.ts gradleWrapper.test.ts ../git/postinstall.test.ts",
+    "test:clone-setup": "cd scripts/lib && bun test secretsStore.test.ts secretsLoader.test.ts gradleWrapper.test.ts mobileRustToolchain.test.ts ../git/postinstall.test.ts",
     "test:soft-reset": "bun test ./scripts/deploy/softReset/",
     "test:database-reference": "bun test ./scripts/docs/",
     "test:dev-scripts": "bun test ./scripts/dev/backup.test.ts ./scripts/dev/exportKeepass.test.ts ./scripts/dev/exportMatrixSecrets.test.ts ./scripts/dev/restore.test.ts ./scripts/dev/restoreKeepass.test.ts ./scripts/dev/restoreMatrixSecrets.test.ts ./scripts/dev/seedFromContinuity.test.ts ./scripts/dev/seedSyncRefusals.test.ts",
