@@ -144,7 +144,7 @@ fn device_chain_read_refuses_rollback_equivocation_and_server_head_mismatch() {
     ));
 }
 
-fn chain_device_for(
+pub(crate) fn chain_device_for(
     bundle: &crate::auth::device_keys::AuthoredDeviceStateBundle,
     dev: &crate::auth::device_keys::GeneratedDeviceKeys,
 ) -> tearleads_core::keying::device::progress::ChainDevice {

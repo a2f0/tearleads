@@ -15,6 +15,7 @@ import { Hono } from "hono";
 import type { SessionEnv, UserSessionSummary } from "../../middleware/session";
 import {
   getIdentity,
+  getIdentityDeviceChain,
   getIdentityOrganizations,
   listIdentities,
   RootIdentityError,
@@ -36,6 +37,21 @@ function toSessionResponse(
     lastActiveIp: session.lastActiveIp,
     signingKeyFingerprint: session.fingerprint,
   };
+}
+
+/** An identity with its device chain size and live sessions; 404 when missing. */
+async function loadIdentityDetail(
+  runtime: RootRouterDeps["runtime"],
+  listUserSessions: RootRouterDeps["listUserSessions"],
+  userId: string,
+): Promise<RootIdentityDetailResponse> {
+  const identity = await getIdentity(runtime, userId);
+  const [deviceChain, sessions] = await Promise.all([
+    getIdentityDeviceChain(runtime, userId),
+    // No token belongs to the operator here, so no session is "current".
+    listUserSessions({ currentToken: "", userId }),
+  ]);
+  return { deviceChain, identity, sessions: sessions.map(toSessionResponse) };
 }
 
 export function createRootIdentitiesRoute({
@@ -101,13 +117,9 @@ export function createRootIdentitiesRoute({
           action: getRootIdentityOperation.id,
           targetUserId: userId,
         });
-        const identity = await getIdentity(runtime, userId);
-        // No token belongs to the operator here, so no session is "current".
-        const sessions = await listUserSessions({ currentToken: "", userId });
-        return c.json<RootIdentityDetailResponse>({
-          identity,
-          sessions: sessions.map(toSessionResponse),
-        });
+        return c.json<RootIdentityDetailResponse>(
+          await loadIdentityDetail(runtime, listUserSessions, userId),
+        );
       } catch (error) {
         return respondToStatusError(c, error, RootIdentityError);
       }

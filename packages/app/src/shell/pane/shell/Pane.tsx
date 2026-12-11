@@ -35,6 +35,7 @@ import { useStartScreen } from "../../../navigation/StartScreenProvider";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import { AppSystemTray } from "../../../tray-apps/AppSystemTray";
 import { AppRoutedPane } from "../../layout/routed/AppRoutedPane";
+import { SecurityIncidentPaneBanner } from "../../layout/SecurityIncidentPaneBanner";
 import { TestSystemBanner } from "../../layout/TestSystemBanner";
 import { PaneFooter } from "../footer/PaneFooter";
 import "./Pane.css";
@@ -94,6 +95,7 @@ function PaneInner({
           />
         ))}
       </div>
+      <SecurityIncidentPaneBanner />
       <TestSystemBanner />
       <PaneFooter
         onOpenStartMenuSettings={() =>

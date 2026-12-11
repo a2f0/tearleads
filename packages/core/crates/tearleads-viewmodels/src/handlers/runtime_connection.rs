@@ -202,6 +202,7 @@ fn decode_seed_kind(raw: i32) -> Result<SeedActionKind, ViewModelError> {
     match ProtoSeedKind::try_from(raw) {
         Ok(ProtoSeedKind::Continuity) => Ok(SeedActionKind::Continuity),
         Ok(ProtoSeedKind::SyncRefusals) => Ok(SeedActionKind::SyncRefusals),
+        Ok(ProtoSeedKind::DisasterRecovery) => Ok(SeedActionKind::DisasterRecovery),
         _ => Err(invalid("invalid SeedActionKind")),
     }
 }
@@ -210,6 +211,7 @@ const fn encode_seed_kind(kind: SeedActionKind) -> ProtoSeedKind {
     match kind {
         SeedActionKind::Continuity => ProtoSeedKind::Continuity,
         SeedActionKind::SyncRefusals => ProtoSeedKind::SyncRefusals,
+        SeedActionKind::DisasterRecovery => ProtoSeedKind::DisasterRecovery,
     }
 }
 

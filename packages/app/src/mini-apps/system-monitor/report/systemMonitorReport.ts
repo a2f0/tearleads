@@ -23,10 +23,12 @@ import {
   STATUS_LABELS,
   type SystemStatusSnapshot,
 } from "../../../shell/pane/status/useSystemStatusSnapshot";
+import type { SecurityIncidentsState } from "../../../stores/security-incidents/securityIncidentsState";
 import { BILLING_PURCHASE_TRACE_FRAGMENT } from "../../../utils/billingPurchaseTrace";
 import { formatDurationMs } from "../../../utils/formatDurationMs";
 import type { EnvironmentRow } from "../environment/useSystemEnvironment";
 import { formatApiRequestReport } from "../requests/apiRequestReport";
+import { formatSecurityIncidentSection } from "../security/securityIncidentReport";
 import {
   formatHeadingText,
   formatMetadataValue,
@@ -82,6 +84,8 @@ interface SystemMonitorReportInput {
   readonly featureFlags?: ReadonlyArray<SystemMonitorReportFlag> | undefined;
   readonly logEntries: ReadonlyArray<PaneLogEntry>;
   readonly recovery?: SystemMonitorRecoveryReport | undefined;
+  /** The Security tab's incident ledger; `undefined` omits the section. */
+  readonly securityIncidents?: SecurityIncidentsState | undefined;
   readonly status: SystemStatusSnapshot;
   /**
    * Identity-wide durable write queue. Omitted entirely (`undefined`) when the
@@ -472,6 +476,13 @@ export function formatSystemMonitorReport(
 
   if (input.recovery !== undefined) {
     sections.push(...formatRecoverySection(input.recovery), "");
+  }
+
+  if (input.securityIncidents !== undefined) {
+    sections.push(
+      ...formatSecurityIncidentSection(input.securityIncidents),
+      "",
+    );
   }
 
   if (input.apiRequests !== undefined) {

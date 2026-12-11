@@ -50,6 +50,14 @@ export const rootConsoleHandlers = [
         return HttpResponse.json({ error: "User not found" }, { status: 404 });
       }
       return HttpResponse.json<RootIdentityDetailResponse>({
+        deviceChain: {
+          activeDeviceCount: 2,
+          byteLength: 4710,
+          headStoredAt: "2026-09-05T12:00:00.000Z",
+          keyEpoch: 2,
+          length: 5,
+          removedDeviceCount: 1,
+        },
         identity: withRootTestSuspension(identity),
         sessions: [
           {

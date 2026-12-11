@@ -23,8 +23,23 @@ local database clears them, which also discards that device's unsent edits
 and its security history
 ([trusted user identity](../client-sdk/trusted-user-identity.md)).
 
-The app does not list security incidents. A user with a stranded device sees
+Each device lists its incidents in System Monitor's Security tab, with what
+each code means and what to do about it. A `rollback` or `equivocation` asks
+the user to confirm with whoever runs the server that it was restored. If it
+was, the user exports local changes from Backup / Restore, then removes the
+identity in Identity Manager and restores it from its recovery key, which
+purges the stranded local database. If it was not, the user reports possible
+tampering and keeps the device, whose checkpoints detected it. Other codes ask
+the user to report the incident. The System Monitor support report includes
+the ledger's codes and object references but no evidence hashes. A restore
+can also strand a device without recording an incident; its user only sees
 edits that do not sync.
+
+Where the Seed tab is shown (the demo profile, or developer mode), its
+Disaster Recovery Fixtures section seeds a folder and notes and records the
+incidents the restore and tampering scenarios produce against them, so the
+Security tab can be reviewed without staging an attack. They look exactly like
+real incidents, and only purging the device's local database removes them.
 
 ## Where state lives
 

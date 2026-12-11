@@ -18,7 +18,7 @@ export type RootIdentitiesPage = RootIdentitiesResponse;
 /** A live session of an inspected identity (wire shape). */
 export type RootIdentitySession = RootIdentitySessionResponse;
 
-/** An identity with its live sessions (wire shape). */
+/** An identity with its live sessions and device chain size (wire shape). */
 export type RootIdentityDetail = RootIdentityDetailResponse;
 
 /** One organization the identity belongs to, with roster and billing state. */

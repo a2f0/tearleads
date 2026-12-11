@@ -91,7 +91,7 @@ unreadable work.
 | `organizations` | Platform organization administration | Transactional local directory, group-summary, group-membership, grant, policy-head, user-detail, and separately reconciled durable data-usage projections; a read-only on-device data-usage measurement; [admin-only pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots); opaque feed cursors; exact-head history from verified principal-policy storage; ID-only user membership mutations; the session user's own membership list and per-organization sync pauses, which hold a paused organization's uploads and downloads and keep its local copy until the user resumes; verified principal-policy mutation helpers; organization-scoped system-container slot helpers; sync-billing reads; direct Stripe checkout; server-authoritative native-purchase eligibility; and verified, explicitly organization-scoped native-subscription claims chosen after receipt verification by the atomic `PurchasesCapability.moveNativeSubscription` flow. Its destination-preparation callback runs outside the bounded server-claim deadline and durably replays one fresh restore organization across reloads until completion. Org Manager screens and labels belong in [`packages/app`](../../../app/). |
 | `principals` | Platform runtime | Verified online/offline policies with durable identity trust and [history recovery](../../../../docs/developer/principals/principal-history-recovery.md). |
 | `registration` | Platform runtime | Atomic bootstrap. A provisioned container’s `slotNamespace` and organization ID determine its system slot. `RegistrationApi.registerUser` requires the organization metadata container at argument 13; omitted roster arguments 11–12 and arguments 14–15 are `undefined`; argument 16 is the agreed `acceptedLegalTermsVersion`, and a refused revision throws `LegalTermsOutdatedError` when the optional `getRequestFailure` reports it. |
-| `root` | Platform operator administration | Root-only identity lookups for internal staff: identities by fingerprint prefix, user ID, or root flag, identity detail with live sessions, each identity's organizations, organizations by exact ID, organization detail with persisted billing/provider state and the latest 50 billing events, paged organization rosters linking back to identities, synced data usage and organization usage reports, [pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots), a cross-organization ops-health report of seat-sync, trial-expiry and purge trouble, scheduled jobs with their schedules, run history, and each run's steps and captured output (`listRootJobs`, `listRootJobRuns`, `loadRootJobRun`), each organization's stored RevenueCat webhook deliveries and a report of unmatched or ignored ones, the paged root audit trail, optionally narrowed to one identity or organization, and suspending or lifting a non-root identity (`suspendRootIdentity`, `liftRootIdentitySuspension`). Locally gated on the session's server-reported root flag; the API enforces access. Root console screens belong in [`packages/app`](../../../app/). |
+| `root` | Platform operator administration | Root-only identity lookups for internal staff: identities by fingerprint prefix, user ID, or root flag, identity detail with live sessions and device chain size, each identity's organizations, organizations by exact ID, organization detail with persisted billing/provider state and the latest 50 billing events, paged organization rosters linking back to identities, synced data usage and organization usage reports, [pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots), a cross-organization ops-health report of seat-sync, trial-expiry and purge trouble, scheduled jobs with their schedules, run history, and each run's steps and captured output (`listRootJobs`, `listRootJobRuns`, `loadRootJobRun`), each organization's stored RevenueCat webhook deliveries and a report of unmatched or ignored ones, the paged root audit trail, optionally narrowed to one identity or organization, and suspending or lifting a non-root identity (`suspendRootIdentity`, `liftRootIdentitySuspension`). Locally gated on the session's server-reported root flag; the API enforces access. Root console screens belong in [`packages/app`](../../../app/). |
 | `sync` | Platform runtime | Shared sync coordinator helpers and organization-scoped remote-state reset/recovery inputs. `SyncLaneConfig.priority()` ranks eligible work within a phase: lower finite values first, default zero, with fair rotation among ties. A throw or nonfinite result uses zero. |
 
 Name SDK facades after platform state; keep product names in the app. For
@@ -592,19 +592,18 @@ types describe batch inputs and signed-grant retirements.
 
 ## Devices And Pairing
 
-`tearleads.devices` manages the signed-in user's device chain (`list`,
-`rename`, `updateDescriptor`, `remove`), public-key pairing approval (`inspectPairing`,
+`tearleads.devices` manages the signed-in user's device chain (`list`, `rename`,
+`updateDescriptor`, `remove`), public-key pairing approval (`inspectPairing`,
 `approvePairing`), seedless pairing initiation (`startPairing`, `pollPairing`,
 `finishPairing`, `cancelPairing`), and explicit seed-phrase cold recovery
-(`recoverWithSeedPhrase`). Each device may carry a sealed
-`UserDeviceDescriptor` (platform and operating system) that pairing reports,
-approval confirms, and registration and recovery set for the install itself;
-any active device may correct it later. Private device keys generated for
-pairing remain inside the SDK; paired and recovered installs persist a v2
-`DeviceBackedIdentityKeyPackage` (`RootPublicIdentity`,
-`RootIdentityKeyPackage`, `DeviceBackedIdentityKeyPackage`) with no root
-private keys or recovery phrase. See
-[public API](../../../../docs/developer/client-sdk/public-api.md#devices).
+(`recoverWithSeedPhrase`). Each device may carry a sealed `UserDeviceDescriptor`
+(platform and operating system) that pairing reports, approval confirms, and
+registration and recovery set for the install itself; any active device may
+correct it later. Private device keys generated for pairing remain inside the
+SDK; paired and recovered installs persist a v2 `DeviceBackedIdentityKeyPackage`
+(`RootPublicIdentity`, `RootIdentityKeyPackage`,
+`DeviceBackedIdentityKeyPackage`) with no root private keys or recovery phrase.
+See [public API](../../../../docs/developer/client-sdk/public-api.md#devices).
 
 ## API Request Counts
 

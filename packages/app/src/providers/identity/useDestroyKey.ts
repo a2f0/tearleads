@@ -1,6 +1,7 @@
 import { purgeOpfsBlobStore, type Tearleads } from "@tearleads/client-sdk";
 import { type MutableRefObject, useCallback, useState } from "react";
 import { clearLocalFavoritesForScope } from "../../stores/favorites/localFavoritesStorage";
+import { clearSecurityIncidentAcknowledgement } from "../../stores/security-incidents/securityIncidentAcknowledgement";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 import type {
   LocalIdentityRepository,
@@ -55,6 +56,7 @@ export function useDestroyKey(input: {
         await purgeIdentityDatabase(signingFingerprint);
         await purgeOpfsBlobStore(signingFingerprint);
         clearLocalFavoritesForScope(signingFingerprint);
+        clearSecurityIncidentAcknowledgement(signingFingerprint);
         onIdentityRemoved(signingFingerprint);
         const identities = await localPersistence?.remove(signingFingerprint);
         if (identities) {
