@@ -45,7 +45,11 @@ pub(crate) fn cmd_install_blob_key(
     Ok(json!({ "installed": true }))
 }
 
-pub(crate) fn cmd_clear_session(state: &mut WasmEngineState) -> Value {
+pub(crate) fn cmd_clear_session<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+) -> Value {
+    state.backup_sessions.cleanup_all(host);
     state.clear();
     json!({ "cleared": true })
 }

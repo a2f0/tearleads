@@ -2,6 +2,8 @@
 //! encryption key (installed once on open and zeroized on close/dispose) and
 //! the persistent step-driven [`WasmSyncRuntime`].
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
@@ -9,15 +11,37 @@ use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_viewmodels::slice::{SliceId, SliceRevision};
 use zeroize::{Zeroize as _, Zeroizing};
 
+use crate::backup_stream_store::BackupStreamSessionStore;
 use crate::commands::req_str;
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Blob encryption key + namespace installed once per WASM instance.
+#[derive(Clone)]
 pub struct InstalledBlobEncryption {
     key: Zeroizing<[u8; 32]>,
     namespace: String,
+}
+
+impl InstalledBlobEncryption {
+    pub(crate) fn new(key: Zeroizing<[u8; 32]>, namespace: String) -> Self {
+        Self { key, namespace }
+    }
+
+    pub(crate) fn open_store<'a, H: EngineHostCallbacks>(
+        &self,
+        host: &'a H,
+    ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
+        EncryptedBlobStore::new(
+            HostBlobStore::new(host),
+            PureRustBulkCrypto,
+            HostRng::new(host),
+            self.namespace.clone(),
+            EncryptedBlobKey::RawKey(self.key.clone()),
+        )
+        .map_err(|e| ("blob_error", e.to_string()))
+    }
 }
 
 impl std::fmt::Debug for InstalledBlobEncryption {
@@ -29,6 +53,50 @@ impl std::fmt::Debug for InstalledBlobEncryption {
     }
 }
 
+const MAX_CACHED_BADGE_ORGS: usize = 16;
+
+/// Revision-keyed cache for `(pendingDownloadCount, recoveryFolderCount)` so
+/// hot `explorer` and `sync-queues` snapshots skip repeated `COUNT(*)` scans
+/// while their revisions remain unchanged.
+#[derive(Debug, Default)]
+pub(crate) struct SliceBadgeCountCache {
+    revision_key: Option<(u64, u64, u64)>,
+    by_org: BTreeMap<Option<String>, (usize, usize)>,
+}
+
+impl SliceBadgeCountCache {
+    pub(crate) fn clear(&mut self) {
+        self.revision_key = None;
+        self.by_org.clear();
+    }
+
+    pub(crate) fn get(
+        &self,
+        rev_key: (u64, u64, u64),
+        org: Option<&str>,
+    ) -> Option<(usize, usize)> {
+        if self.revision_key != Some(rev_key) {
+            return None;
+        }
+        self.by_org.get(&org.map(str::to_owned)).copied()
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        rev_key: (u64, u64, u64),
+        org: Option<&str>,
+        counts: (usize, usize),
+    ) {
+        if self.revision_key != Some(rev_key) {
+            self.revision_key = Some(rev_key);
+            self.by_org.clear();
+        } else if self.by_org.len() >= MAX_CACHED_BADGE_ORGS {
+            self.by_org.clear();
+        }
+        self.by_org.insert(org.map(str::to_owned), counts);
+    }
+}
+
 /// Mutable per-WASM-instance state owned by `wasm_abi.rs` (single-threaded
 /// `RefCell` on `wasm32`) or by callers in native unit tests.
 #[derive(Debug, Default)]
@@ -36,7 +104,9 @@ pub struct WasmEngineState {
     pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
     pub(crate) sync: Option<WasmSyncRuntime>,
     pub(crate) editing_sessions: DocumentSessionManager,
+    pub(crate) backup_sessions: BackupStreamSessionStore,
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
+    pub(crate) slice_badge_counts: SliceBadgeCountCache,
 }
 
 impl WasmEngineState {
@@ -58,6 +128,8 @@ impl WasmEngineState {
         self.blob_encryption = None;
         self.sync = None;
         self.editing_sessions.clear();
+        self.backup_sessions.clear_metadata_only();
+        self.slice_badge_counts.clear();
     }
 
     /// Returns the monotonic revision counter for `slice`.
@@ -80,6 +152,12 @@ impl WasmEngineState {
                 *slot = true;
                 if let Some(rev) = self.slice_revisions.get_mut(idx) {
                     *rev = rev.next();
+                }
+                if matches!(
+                    slice,
+                    SliceId::Explorer | SliceId::SyncQueues | SliceId::DocumentSession
+                ) {
+                    self.slice_badge_counts.clear();
                 }
             }
         }
@@ -105,30 +183,23 @@ impl WasmEngineState {
     /// # Errors
     /// Returns `("invalid_params" | "blob_error", message)` if no valid 32-byte
     /// key and non-empty namespace are available.
+    pub(crate) fn resolve_blob_encryption(
+        &self,
+        params: &Value,
+    ) -> Result<InstalledBlobEncryption, (&'static str, String)> {
+        if let Some(ref installed) = self.blob_encryption {
+            return Ok(installed.clone());
+        }
+        let (key, namespace) = decode_blob_key_params(params)?;
+        Ok(InstalledBlobEncryption::new(key, namespace))
+    }
+
     pub(crate) fn open_encrypted_blob_store<'a, H: EngineHostCallbacks>(
         &self,
         host: &'a H,
         params: &Value,
     ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
-        if let Some(ref installed) = self.blob_encryption {
-            return EncryptedBlobStore::new(
-                HostBlobStore::new(host),
-                PureRustBulkCrypto,
-                HostRng::new(host),
-                installed.namespace.clone(),
-                EncryptedBlobKey::RawKey(installed.key.clone()),
-            )
-            .map_err(|e| ("blob_error", e.to_string()));
-        }
-        let (key, namespace) = decode_blob_key_params(params)?;
-        EncryptedBlobStore::new(
-            HostBlobStore::new(host),
-            PureRustBulkCrypto,
-            HostRng::new(host),
-            namespace,
-            EncryptedBlobKey::RawKey(key),
-        )
-        .map_err(|e| ("blob_error", e.to_string()))
+        self.resolve_blob_encryption(params)?.open_store(host)
     }
 }
 

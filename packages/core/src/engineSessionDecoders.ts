@@ -299,7 +299,7 @@ function decodeTextBlame(
   };
 }
 
-function decodeBlameReport(value: unknown): EngineDocumentBlameReport {
+export function decodeBlameReport(value: unknown): EngineDocumentBlameReport {
   const b = asRecord(value, "blameReport");
   return {
     contributors: asArray(prop(b, "contributors"), "blame.contributors").map(

@@ -1,6 +1,6 @@
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
-import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
+import type { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { deriveSeedLocalId, deriveSeedUuid } from "./seedAccount";
 import { type SeedSession, throwIfSeedAborted } from "./seedSession";
 import { SYNC_REFUSALS_NAMESPACE } from "./seedSyncRefusalsRemote";
@@ -115,13 +115,15 @@ async function seedDetachedRetainedFolder(
   input: {
     readonly detachedOrganizationId: string;
     readonly rootId: string;
+    readonly scope: ReturnType<typeof captureContinuityScope>;
     readonly signingPrivateKey: Uint8Array;
     readonly timestamp: string;
   },
 ): Promise<string> {
   const tree = await openReadyContainerTree(
     session.sdk,
-    captureContinuityScope(session.sdk),
+    input.scope,
+    session.signal,
   );
   const folderId = deriveSeedUuid(
     input.signingPrivateKey,
@@ -206,13 +208,15 @@ async function seedDetachedPendingFolderMove(
   input: {
     readonly detachedOrganizationId: string;
     readonly rootId: string;
+    readonly scope: ReturnType<typeof captureContinuityScope>;
     readonly signingPrivateKey: Uint8Array;
     readonly timestamp: string;
   },
 ): Promise<string> {
   const tree = await openReadyContainerTree(
     session.sdk,
-    captureContinuityScope(session.sdk),
+    input.scope,
+    session.signal,
   );
   const folderId = deriveSeedUuid(
     input.signingPrivateKey,
@@ -340,6 +344,7 @@ export async function seedRecoveryFixtures(
   input: SeedSyncRefusalsLocalInput,
   detachedOrganizationId: string,
   timestamp: string,
+  scope: ReturnType<typeof captureContinuityScope>,
   assertActive: () => void = () => throwIfSeedAborted(session.signal),
 ) {
   const { organizationId, rootId, signingPrivateKey, targetFolderId } = input;
@@ -387,13 +392,13 @@ export async function seedRecoveryFixtures(
   const detachedRetainedFolderId = await seedDetachedRetainedFolder(
     session,
     execSql,
-    { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
+    { detachedOrganizationId, rootId, scope, signingPrivateKey, timestamp },
   );
   assertActive();
   const detachedPendingFolderMoveId = await seedDetachedPendingFolderMove(
     session,
     execSql,
-    { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
+    { detachedOrganizationId, rootId, scope, signingPrivateKey, timestamp },
   );
   const remotelyPurgedLocalId = await seedRemotelyPurgedFixture(
     session,

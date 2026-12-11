@@ -309,6 +309,10 @@ export interface DirtySliceSaveHints {
   readonly processedContainers?: number | undefined;
   readonly prunedDocumentOrphans?: number | undefined;
   readonly prunedContainerOrphans?: number | undefined;
+  /** For `discardRecoveryFolder` / `discardUnreadablePolicyJournal`: whether a row was discarded. */
+  readonly discarded?: boolean | undefined;
+  /** For `abandonPolicyJournal`: whether a row was abandoned. */
+  readonly abandoned?: boolean | undefined;
 }
 
 function dirtySlicesForSaveDocument(
@@ -341,40 +345,126 @@ function dirtySlicesForSaveDocument(
   return slices;
 }
 
+const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
+  Record<string, ReadonlyArray<string>>
+> = {
+  clearSession: ALL_SLICE_AND_LEGACY_KEYS,
+  deleteBlob: ["blobs"],
+  deleteContainers: [
+    "explorer",
+    "document-session",
+    "favorites",
+    "contacts",
+    "org-manager",
+    "sync-queues",
+    "system-monitor",
+    "containers",
+  ],
+  deleteDocument: [
+    "explorer",
+    "document-session",
+    "document-history",
+    "calendar",
+    "favorites",
+    "contacts",
+    "sync-queues",
+    "system-monitor",
+    "documents",
+  ],
+  finishBackupRestore: ALL_SLICE_AND_LEGACY_KEYS,
+  migrateSchema: ALL_SLICE_AND_LEGACY_KEYS,
+  recordContainerTombstone: [
+    "explorer",
+    "favorites",
+    "org-manager",
+    "system-monitor",
+    "containers",
+  ],
+  remoteAuthWorkflow: ["runtime", "sync-queues", "system-monitor"],
+  remoteContainerMutation: ["runtime", "sync-queues", "system-monitor"],
+  remoteOrgWorkflow: ["runtime", "sync-queues", "system-monitor"],
+  remoteRootAdmin: ["runtime", "sync-queues", "system-monitor"],
+  restoreBackup: ALL_SLICE_AND_LEGACY_KEYS,
+  setContainerPrimaryDocument: [
+    "explorer",
+    "favorites",
+    "sync-queues",
+    "system-monitor",
+  ],
+  setDocumentContainerLinks: [
+    "explorer",
+    "document-session",
+    "favorites",
+    "contacts",
+    "documents",
+  ],
+  setOrgSyncPause: ["runtime", "org-manager", "sync-queues", "system-monitor"],
+  syncLogout: ["runtime", "sync-queues", "system-monitor"],
+  syncNow: ["runtime", "sync-queues", "system-monitor"],
+  syncSetSession: ["runtime", "sync-queues", "system-monitor"],
+  syncStart: ["runtime", "sync-queues", "system-monitor"],
+  upsertContainer: [
+    "explorer",
+    "favorites",
+    "org-manager",
+    "system-monitor",
+    "containers",
+  ],
+  writeBlob: ["blobs"],
+};
+
+function dirtySlicesForBackfill(
+  saveHints?: DirtySliceSaveHints,
+): ReadonlyArray<string> {
+  const changed =
+    saveHints?.backfillChanged === true ||
+    (saveHints?.processedDocuments ?? 0) > 0 ||
+    (saveHints?.processedContainers ?? 0) > 0 ||
+    (saveHints?.prunedDocumentOrphans ?? 0) > 0 ||
+    (saveHints?.prunedContainerOrphans ?? 0) > 0;
+  return changed ? ["explorer", "calendar", "system-monitor"] : [];
+}
+
 /**
  * Computes canonical {@link EngineSliceId} keys (plus backward-compatible
  * coarse tokens `"containers"`, `"documents"`, `"blobs"`) invalidated by a
  * succeeded Rust engine command. Mirrors `dirty_slices_for_command` in Rust.
+ *
+ * Note: for `remote*` workflow commands, dynamic domain invalidations emitted
+ * in `status.effects` (`invalidateSlices`) are delivered through the sync
+ * effect runner and `listSliceRevisions()` diffs in direct/remote transports
+ * in addition to these baseline sync-runtime slice keys.
  */
 export function dirtyEngineSlicesForMethod(
   method: string,
   saveHints?: DirtySliceSaveHints,
 ): ReadonlyArray<string> {
+  const staticSlices = Object.hasOwn(STATIC_DIRTY_SLICES_BY_METHOD, method)
+    ? STATIC_DIRTY_SLICES_BY_METHOD[method]
+    : undefined;
+  if (staticSlices !== undefined) {
+    return staticSlices;
+  }
   switch (method) {
-    case "migrateSchema":
-    case "restoreBackup":
-    case "clearSession":
-      return ALL_SLICE_AND_LEGACY_KEYS;
-    case "upsertContainer":
-    case "recordContainerTombstone":
-      return [
-        "explorer",
-        "favorites",
-        "org-manager",
-        "system-monitor",
-        "containers",
-      ];
-    case "deleteContainers":
-      return [
-        "explorer",
-        "document-session",
-        "favorites",
-        "contacts",
-        "org-manager",
-        "sync-queues",
-        "system-monitor",
-        "containers",
-      ];
+    case "discardRecoveryFolder":
+      return saveHints?.discarded === false
+        ? []
+        : [
+            "explorer",
+            "document-session",
+            "favorites",
+            "org-manager",
+            "sync-queues",
+            "system-monitor",
+          ];
+    case "abandonPolicyJournal":
+      return saveHints?.abandoned === false
+        ? []
+        : ["org-manager", "system-monitor"];
+    case "discardUnreadablePolicyJournal":
+      return saveHints?.discarded === false
+        ? []
+        : ["org-manager", "system-monitor"];
     case "saveDocument":
       return dirtySlicesForSaveDocument(saveHints);
     case "openDocumentSession":
@@ -385,45 +475,8 @@ export function dirtyEngineSlicesForMethod(
       return saveHints?.persisted === false
         ? ["document-session"]
         : dirtySlicesForSaveDocument(saveHints);
-    case "runIndexBackfillBatch": {
-      const changed =
-        saveHints?.backfillChanged === true ||
-        (saveHints?.processedDocuments ?? 0) > 0 ||
-        (saveHints?.processedContainers ?? 0) > 0 ||
-        (saveHints?.prunedDocumentOrphans ?? 0) > 0 ||
-        (saveHints?.prunedContainerOrphans ?? 0) > 0;
-      return changed ? ["explorer", "calendar", "system-monitor"] : [];
-    }
-    case "deleteDocument":
-      return [
-        "explorer",
-        "document-session",
-        "document-history",
-        "calendar",
-        "favorites",
-        "contacts",
-        "sync-queues",
-        "system-monitor",
-        "documents",
-      ];
-    case "setDocumentContainerLinks":
-      return [
-        "explorer",
-        "document-session",
-        "favorites",
-        "contacts",
-        "documents",
-      ];
-    case "setOrgSyncPause":
-      return ["runtime", "org-manager", "sync-queues", "system-monitor"];
-    case "writeBlob":
-    case "deleteBlob":
-      return ["blobs"];
-    case "syncStart":
-    case "syncSetSession":
-    case "syncNow":
-    case "syncLogout":
-      return ["runtime", "sync-queues", "system-monitor"];
+    case "runIndexBackfillBatch":
+      return dirtySlicesForBackfill(saveHints);
     default:
       return [];
   }

@@ -40,6 +40,23 @@ pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Valu
             "documentId": p.document_id,
             "error": "sync logged out while request was in flight",
         })),
+        PendingHttpOp::RemoteWorkflow(r) => {
+            let committed = r.server_may_have_committed();
+            let code = if committed {
+                "logout_cancelled_outcome_unknown"
+            } else {
+                "logout_cancelled"
+            };
+            Some(json!({
+                "kind": r.workflow_kind(),
+                "operation": r.operation_name(),
+                "requestId": r.workflow_id(),
+                "ok": false,
+                "error": "sync logged out while request was in flight",
+                "errorCode": code,
+                "serverMayHaveCommitted": committed,
+            }))
+        }
         PendingHttpOp::MintWsTicket { .. }
         | PendingHttpOp::ParentLanePage(_)
         | PendingHttpOp::DocumentLanePage(_)

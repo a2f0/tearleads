@@ -2,18 +2,24 @@ import {
   dispatchEngineSliceSnapshot,
   type EngineDomainMethods,
   type EngineSliceMethods,
+  type EngineWasmSyncMethods,
+  type EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import type {
   CoLocatedRustEngineExtraCommand,
   CoLocatedRustEngineExtraResultPayload,
 } from "./coLocatedRustEngineExtraProtocol";
+import { dispatchWorkflowEngineCommand } from "./coLocatedRustEngineWorkflowDispatch";
+import type { CoLocatedRustEngineWorkflowCommand } from "./coLocatedRustEngineWorkflowProtocol";
+import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 type ExtraDispatchResult =
   | CoLocatedRustEngineExtraResultPayload
   | {
       readonly kind: "containers";
       readonly containers: ReturnType<EngineDomainMethods["listContainers"]>;
-    };
+    }
+  | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
 
 type ContainerDocExtraRequest = Extract<
   CoLocatedRustEngineExtraCommand,
@@ -34,7 +40,7 @@ type ContainerDocExtraRequest = Extract<
 
 type OrgSliceExtraRequest = Exclude<
   CoLocatedRustEngineExtraCommand,
-  ContainerDocExtraRequest
+  ContainerDocExtraRequest | CoLocatedRustEngineWorkflowCommand
 >;
 
 function dispatchContainerDocExtra(
@@ -190,8 +196,9 @@ function dispatchOrgSliceExtra(
 }
 
 export function dispatchExtraEngineCommand(
-  engine: EngineDomainMethods & EngineSliceMethods,
+  engine: EngineDomainMethods & EngineSliceMethods & EngineWasmSyncMethods,
   request: CoLocatedRustEngineExtraCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
 ): ExtraDispatchResult {
   switch (request.method) {
     case "getContainer":
@@ -205,6 +212,28 @@ export function dispatchExtraEngineCommand(
     case "listDocumentHistory":
     case "listContacts":
       return dispatchContainerDocExtra(engine, request);
+    case "beginBackupExport":
+    case "readBackupExportChunk":
+    case "finishBackupExport":
+    case "beginBackupRestore":
+    case "appendBackupRestoreChunk":
+    case "finishBackupRestore":
+    case "abortBackupSession":
+    case "setContainerPrimaryDocument":
+    case "listRecoveryFolders":
+    case "discardRecoveryFolder":
+    case "listPendingDownloads":
+    case "inspectDocumentBlame":
+    case "measureOrgDeviceDataUsage":
+    case "getPolicyJournalStatus":
+    case "abandonPolicyJournal":
+    case "discardUnreadablePolicyJournal":
+    case "remoteContainerMutation":
+    case "remoteAuthWorkflow":
+    case "remoteOrgWorkflow":
+    case "remoteRootAdmin":
+    case "takeRemoteWorkflowResult":
+      return dispatchWorkflowEngineCommand(engine, request, syncRunner);
     default:
       return dispatchOrgSliceExtra(engine, request);
   }

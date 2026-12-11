@@ -55,6 +55,17 @@ export type {
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
 export type {
+  EngineRemoteAuthWorkflowInput,
+  EngineRemoteContainerMutationAuthorInput,
+  EngineRemoteContainerMutationBaseInput,
+  EngineRemoteContainerMutationInput,
+  EngineRemoteDeviceActorInput,
+  EngineRemoteDeviceDescriptorInput,
+  EngineRemoteOrgWorkflowInput,
+  EngineRemoteRootAdminInput,
+  EngineRemoteRootKeysInput,
+} from "./engineRemoteWorkflowTypes";
+export type {
   EngineApplyDocumentSessionEditInput,
   EngineCloseDocumentSessionOptions,
   EngineCloseDocumentSessionResult,
@@ -151,6 +162,7 @@ export type {
   EngineWasmPullDocumentPageInput,
   EngineWasmPullPageSummary,
   EngineWasmRealtimeState,
+  EngineWasmRemoteWorkflowKind,
   EngineWasmSyncConfig,
   EngineWasmSyncHttpHeader,
   EngineWasmSyncHttpResponse,
@@ -181,6 +193,34 @@ export type {
   EngineWasmSaveDocumentResult,
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
+export type {
+  EngineAbandonPolicyJournalInput,
+  EngineAuthoredPrincipalMutation,
+  EngineBackupStreamAbortResult,
+  EngineBackupStreamAppendChunkResult,
+  EngineBackupStreamBeginExportOptions,
+  EngineBackupStreamBeginExportResult,
+  EngineBackupStreamBeginRestoreOptions,
+  EngineBackupStreamBeginRestoreResult,
+  EngineBackupStreamFinishExportResult,
+  EngineBackupStreamReadChunkResult,
+  EngineDiscardRecoveryFolderResult,
+  EngineDiscardUnreadablePolicyJournalInput,
+  EngineInspectDocumentBlameInput,
+  EngineInspectDocumentBlameResult,
+  EngineOrgDeviceDataUsageResult,
+  EngineOrgDeviceDocumentUsageBreakdown,
+  EnginePendingDownloadItem,
+  EnginePolicyJournalDeviceSignerScope,
+  EnginePolicyJournalScope,
+  EnginePolicyJournalStatusResult,
+  EngineProjectionContainerNode,
+  EngineRecoveryFolderSummary,
+  EngineRemoteWorkflowClaimResult,
+  EngineSetContainerPrimaryDocumentInput,
+  EngineSetContainerPrimaryDocumentResult,
+  EngineWorkflowMethods,
+} from "./engineWorkflowTypes";
 
 class EngineWasmHostImpl {
   private readonly nowMs: () => number;

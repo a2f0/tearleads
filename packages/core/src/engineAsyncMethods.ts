@@ -48,6 +48,7 @@ import {
   reqString,
 } from "./engineWasmDecoders";
 import { assertBoundedPayload } from "./engineWasmState";
+import { createAsyncWorkflowMethods } from "./engineWorkflowMethods";
 
 export type AsyncEngineCallJson = (
   method: string,
@@ -428,6 +429,7 @@ export function createAsyncEngineHost(
     ...createAsyncContainerMethods(callJson),
     ...createAsyncDocumentMethods(callJson, peerSeed),
     ...createAsyncSessionMethods(callJson, peerSeed),
+    ...createAsyncWorkflowMethods(callJson, peerSeed),
     ...createAsyncProjectionAndOrgMethods(callJson),
     ...createAsyncSyncMethods(callJson),
   };

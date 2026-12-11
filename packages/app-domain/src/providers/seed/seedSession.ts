@@ -1,4 +1,11 @@
 import type { Tearleads } from "@tearleads/client-sdk";
+import {
+  createAbortError,
+  sleepWithAbort as sleepWithAbortBase,
+  throwIfAborted,
+} from "../../utils/abortable";
+
+const SEED_ABORT_MESSAGE = "Seeding was cancelled.";
 
 export type ExpectedSeedFailure =
   | "verified purge"
@@ -38,7 +45,7 @@ export interface SeedProgressUpdate {
 export type SeedProgressCallback = (update: SeedProgressUpdate) => void;
 
 export function createSeedAbortError(): DOMException {
-  return new DOMException("Seeding was cancelled.", "AbortError");
+  return createAbortError(SEED_ABORT_MESSAGE);
 }
 
 export function isSeedAbortError(error: unknown): boolean {
@@ -49,9 +56,7 @@ export function isSeedAbortError(error: unknown): boolean {
 }
 
 export function throwIfSeedAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) {
-    throw createSeedAbortError();
-  }
+  throwIfAborted(signal, SEED_ABORT_MESSAGE);
 }
 
 /** Browser- and Bun-safe abortable delay (replaces `Bun.sleep`). */
@@ -59,20 +64,7 @@ export function sleepWithAbort(
   ms: number,
   signal?: AbortSignal | undefined,
 ): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(createSeedAbortError());
-  }
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(createSeedAbortError());
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
+  return sleepWithAbortBase(ms, signal, SEED_ABORT_MESSAGE);
 }
 
 /**

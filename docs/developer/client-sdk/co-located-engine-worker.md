@@ -133,6 +133,39 @@ and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
   connect the active host client into `AppRuntimeProvider` and System Monitor
   Environment.
 
+## Engine workflow command bus
+
+[`CoLocatedRustEngineWorkflowCommand`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol.ts)
+extends the unified WASM and native `EngineClient` command bus with three
+workflow families:
+
+- **Chunked streaming `.tbu` v19 backups** (`beginBackupExport`,
+  `readBackupExportChunk`, `finishBackupExport`, `beginBackupRestore`,
+  `appendBackupRestoreChunk`, `finishBackupRestore`, `abortBackupSession`):
+  lifts the single-envelope 256 MiB base64 limit with bounded 4 MiB chunks, a
+  4 GiB restore cap, idempotent previous-chunk re-read, and crash-orphan
+  sweeping via `tearleads-backup-stream:index` on `migrateSchema`.
+- **Local projection, recovery, blame, and policy-journal commands**
+  (`setContainerPrimaryDocument`, `listRecoveryFolders`,
+  `discardRecoveryFolder`, `listPendingDownloads`, `inspectDocumentBlame`,
+  `measureOrgDeviceDataUsage`, `getPolicyJournalStatus`,
+  `abandonPolicyJournal`, `discardUnreadablePolicyJournal`): backed directly by
+  `tearleads-engine` SQLite/Loro pipelines and surfaced on `explorer` and
+  `sync-queues` slice snapshots.
+- **Step-driven remote workflows** (`remoteContainerMutation`,
+  `remoteAuthWorkflow`, `remoteOrgWorkflow`, `remoteRootAdmin`,
+  `takeRemoteWorkflowResult`): share the single in-flight HTTP slot
+  (`sync_http_busy` while occupied), preserve a stable workflow ID across
+  multi-step exchanges, verify canonical request digests on replay (reporting
+  `replay_diverged_outcome_unknown` with `serverMayHaveCommitted: true` if a
+  mutating request already succeeded or returned an ambiguous status), and
+  redact secret outputs (`secret`, `otpauthUri`, `recoveryCodes`,
+  `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`) from
+  broadcast `syncStatus.lastWorkflowResult` for one-shot retrieval via
+  `takeRemoteWorkflowResult`, requiring an initiator-supplied `claimToken` nonce
+  (16–256 chars, verified in constant time) up front on every secret-returning
+  operation before any HTTP request is emitted.
+
 ## Cross-browser benchmarks
 
 Run the head-to-head browser benchmark comparing `/engine-worker.js` against
@@ -160,5 +193,5 @@ lives in
 and
 [`cross-browser-baseline.json`](../../../packages/performance/results/engine-worker/cross-browser-baseline.json).
 To inspect `tearleads_engine_wasm.wasm` section and symbol attribution against
-its 1,350,000 B gzip ceiling, run
+its 1,750,000 B gzip ceiling, run
 `bun run perf:wasm-size -- --engine [--symbols]`.

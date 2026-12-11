@@ -1,0 +1,243 @@
+import type {
+  EngineDomainMethods,
+  EngineWasmSyncMethods,
+  EngineWasmSyncStatus,
+} from "@tearleads/core/engine-wasm";
+import type {
+  CoLocatedRustEngineWorkflowCommand,
+  CoLocatedRustEngineWorkflowResultPayload,
+} from "./coLocatedRustEngineWorkflowProtocol";
+import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
+
+export type WorkflowDispatchResult =
+  | CoLocatedRustEngineWorkflowResultPayload
+  | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
+
+type BackupStreamCommand = Extract<
+  CoLocatedRustEngineWorkflowCommand,
+  {
+    readonly method:
+      | "beginBackupExport"
+      | "readBackupExportChunk"
+      | "finishBackupExport"
+      | "beginBackupRestore"
+      | "appendBackupRestoreChunk"
+      | "finishBackupRestore"
+      | "abortBackupSession";
+  }
+>;
+
+type ProjectionAndRemoteCommand = Exclude<
+  CoLocatedRustEngineWorkflowCommand,
+  BackupStreamCommand
+>;
+
+function dispatchBackupStreamCommand(
+  engine: EngineDomainMethods,
+  request: BackupStreamCommand,
+): WorkflowDispatchResult {
+  switch (request.method) {
+    case "beginBackupExport":
+      return {
+        kind: "backupExportStarted",
+        result: engine.beginBackupExport(request.options),
+      };
+    case "readBackupExportChunk":
+      return {
+        kind: "backupExportChunk",
+        result: engine.readBackupExportChunk(
+          request.sessionId,
+          request.chunkIndex,
+        ),
+      };
+    case "finishBackupExport":
+      return {
+        kind: "backupExportFinished",
+        result: engine.finishBackupExport(request.sessionId),
+      };
+    case "beginBackupRestore":
+      return {
+        kind: "backupRestoreStarted",
+        result: engine.beginBackupRestore(request.options),
+      };
+    case "appendBackupRestoreChunk":
+      return {
+        kind: "backupRestoreChunkAppended",
+        result: engine.appendBackupRestoreChunk(
+          request.sessionId,
+          request.bytes,
+          request.chunkIndex,
+        ),
+      };
+    case "finishBackupRestore":
+      return {
+        kind: "backupRestored",
+        result: engine.finishBackupRestore(request.sessionId),
+      };
+    case "abortBackupSession":
+      return {
+        kind: "backupSessionAborted",
+        result: engine.abortBackupSession(request.sessionId),
+      };
+  }
+}
+
+function pickPrimaryDocParams(
+  params: Extract<
+    ProjectionAndRemoteCommand,
+    { readonly method: "setContainerPrimaryDocument" }
+  >["params"],
+) {
+  return {
+    containerId: params.containerId,
+    ...(params.documentId !== undefined
+      ? { documentId: params.documentId }
+      : {}),
+    ...(params.userId !== undefined ? { userId: params.userId } : {}),
+  };
+}
+
+type RemoteWorkflowCommand = Extract<
+  ProjectionAndRemoteCommand,
+  {
+    readonly method:
+      | "remoteContainerMutation"
+      | "remoteAuthWorkflow"
+      | "remoteOrgWorkflow"
+      | "remoteRootAdmin"
+      | "takeRemoteWorkflowResult";
+  }
+>;
+
+function dispatchRemoteWorkflowCommand(
+  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  request: RemoteWorkflowCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): WorkflowDispatchResult {
+  switch (request.method) {
+    case "remoteContainerMutation": {
+      const status = engine.remoteContainerMutation(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteAuthWorkflow": {
+      const status = engine.remoteAuthWorkflow(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteOrgWorkflow": {
+      const status = engine.remoteOrgWorkflow(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteRootAdmin": {
+      const status = engine.remoteRootAdmin(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "takeRemoteWorkflowResult":
+      return {
+        kind: "remoteWorkflowResult",
+        result: engine.takeRemoteWorkflowResult(
+          request.workflowId,
+          request.claimToken,
+        ),
+      };
+  }
+}
+
+function dispatchProjectionAndRemoteCommand(
+  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  request: ProjectionAndRemoteCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): WorkflowDispatchResult {
+  switch (request.method) {
+    case "remoteContainerMutation":
+    case "remoteAuthWorkflow":
+    case "remoteOrgWorkflow":
+    case "remoteRootAdmin":
+    case "takeRemoteWorkflowResult":
+      return dispatchRemoteWorkflowCommand(engine, request, syncRunner);
+    case "setContainerPrimaryDocument":
+      return {
+        kind: "containerPrimaryDocumentUpdated",
+        result: engine.setContainerPrimaryDocument(
+          pickPrimaryDocParams(request.params),
+        ),
+      };
+    case "listRecoveryFolders":
+      return {
+        kind: "recoveryFolders",
+        recoveryFolders: engine.listRecoveryFolders({
+          ...(request.currentOrganizationId !== undefined
+            ? { currentOrganizationId: request.currentOrganizationId }
+            : {}),
+          ...(request.accessibleOrganizationIds !== undefined
+            ? { accessibleOrganizationIds: request.accessibleOrganizationIds }
+            : {}),
+        }),
+      };
+    case "discardRecoveryFolder":
+      return {
+        kind: "recoveryFolderDiscarded",
+        result: engine.discardRecoveryFolder(
+          request.containerId,
+          request.organizationId,
+          request.expectedRevision,
+        ),
+      };
+    case "listPendingDownloads":
+      return {
+        items: engine.listPendingDownloads(),
+        kind: "pendingDownloads",
+      };
+    case "inspectDocumentBlame":
+      return {
+        kind: "documentBlame",
+        result: engine.inspectDocumentBlame(request.params),
+      };
+    case "measureOrgDeviceDataUsage":
+      return {
+        kind: "orgDeviceDataUsage",
+        usage: engine.measureOrgDeviceDataUsage(request.organizationId),
+      };
+    case "getPolicyJournalStatus":
+      return {
+        kind: "policyJournalStatus",
+        status: engine.getPolicyJournalStatus(
+          request.scope,
+          request.signingPublicKeyBase64,
+        ),
+      };
+    case "abandonPolicyJournal":
+      return {
+        abandoned: engine.abandonPolicyJournal(request.params).abandoned,
+        kind: "policyJournalAbandoned",
+      };
+    case "discardUnreadablePolicyJournal":
+      return {
+        discarded: engine.discardUnreadablePolicyJournal(request.params)
+          .discarded,
+        kind: "policyJournalDiscarded",
+      };
+  }
+}
+
+export function dispatchWorkflowEngineCommand(
+  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  request: CoLocatedRustEngineWorkflowCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): WorkflowDispatchResult {
+  switch (request.method) {
+    case "beginBackupExport":
+    case "readBackupExportChunk":
+    case "finishBackupExport":
+    case "beginBackupRestore":
+    case "appendBackupRestoreChunk":
+    case "finishBackupRestore":
+    case "abortBackupSession":
+      return dispatchBackupStreamCommand(engine, request);
+    default:
+      return dispatchProjectionAndRemoteCommand(engine, request, syncRunner);
+  }
+}

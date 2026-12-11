@@ -1,0 +1,206 @@
+//! Deterministic per-command dirty [`SliceId`] attribution across all 10
+//! canonical `ViewModel` slices for `tearleads-engine-wasm`.
+
+use serde_json::Value;
+use tearleads_viewmodels::slice::SliceId;
+
+use crate::commands_projection::dirty_slices_for_projection_command;
+use crate::commands_remote_org_local::dirty_slices_for_policy_journal_command;
+use crate::commands_sessions::dirty_slices_for_session_command;
+
+fn expand_legacy_key(raw_key: &str, out: &mut Vec<SliceId>) {
+    match raw_key {
+        "containers" => out.extend([
+            SliceId::Explorer,
+            SliceId::Favorites,
+            SliceId::OrgManager,
+            SliceId::SystemMonitor,
+        ]),
+        "documents" => out.extend([
+            SliceId::Explorer,
+            SliceId::DocumentSession,
+            SliceId::DocumentHistory,
+            SliceId::Calendar,
+            SliceId::Favorites,
+            SliceId::Contacts,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ]),
+        "blobs" => out.extend([SliceId::DocumentSession, SliceId::SystemMonitor]),
+        _ => {}
+    }
+}
+
+fn push_effect_slices(result: &Value, out: &mut Vec<SliceId>) {
+    let Some(effects) = result.get("effects").and_then(Value::as_array) else {
+        return;
+    };
+    for eff in effects {
+        if eff.get("type").and_then(Value::as_str) != Some("invalidateSlices") {
+            continue;
+        }
+        let Some(keys) = eff.get("sliceKeys").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut has_canonical = false;
+        for raw_key in keys.iter().filter_map(Value::as_str) {
+            if let Some(slice) = SliceId::parse_key(raw_key) {
+                has_canonical = true;
+                out.push(slice);
+            }
+        }
+        if !has_canonical {
+            for raw_key in keys.iter().filter_map(Value::as_str) {
+                expand_legacy_key(raw_key, out);
+            }
+        }
+    }
+}
+
+pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
+    let mut slices = vec![
+        SliceId::Explorer,
+        SliceId::DocumentSession,
+        SliceId::DocumentHistory,
+        SliceId::Favorites,
+        SliceId::SyncQueues,
+        SliceId::SystemMonitor,
+    ];
+    let kind = params
+        .get("documentKind")
+        .or_else(|| result.get("documentKind"))
+        .and_then(Value::as_str);
+    let contact_touched = result
+        .get("contactChanged")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || result
+            .get("contactProjected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        || kind == Some("contact");
+    if contact_touched {
+        slices.push(SliceId::Contacts);
+    }
+    let calendar_touched = result
+        .get("calendarChanged")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || result
+            .get("calendarItemCount")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n > 0)
+        || kind == Some("calendar")
+        || kind == Some("event");
+    if calendar_touched {
+        slices.push(SliceId::Calendar);
+    }
+    slices
+}
+
+/// Computes the exact set of [`SliceId`] values affected by a succeeded command.
+#[must_use]
+pub(crate) fn dirty_slices_for_command(
+    method: &str,
+    params: &Value,
+    result: &Value,
+    sync_status_changed: bool,
+) -> Vec<SliceId> {
+    match method {
+        "migrateSchema" | "restoreBackup" | "finishBackupRestore" | "clearSession" => {
+            SliceId::ALL.to_vec()
+        }
+        "upsertContainer" | "recordContainerTombstone" => vec![
+            SliceId::Explorer,
+            SliceId::Favorites,
+            SliceId::OrgManager,
+            SliceId::SystemMonitor,
+        ],
+        "deleteContainers" => vec![
+            SliceId::Explorer,
+            SliceId::DocumentSession,
+            SliceId::Favorites,
+            SliceId::Contacts,
+            SliceId::OrgManager,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ],
+        "saveDocument" => dirty_slices_for_save_document(params, result),
+        "openDocumentSession" | "applyDocumentSessionEdit" | "runIndexBackfillBatch" => {
+            dirty_slices_for_session_command(method, result)
+        }
+        "setContainerPrimaryDocument" | "discardRecoveryFolder" => {
+            dirty_slices_for_projection_command(method, result)
+        }
+        "abandonPolicyJournal" | "discardUnreadablePolicyJournal" => {
+            dirty_slices_for_policy_journal_command(method, result)
+        }
+        "deleteDocument" => vec![
+            SliceId::Explorer,
+            SliceId::DocumentSession,
+            SliceId::DocumentHistory,
+            SliceId::Calendar,
+            SliceId::Favorites,
+            SliceId::Contacts,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ],
+        "setDocumentContainerLinks" => vec![
+            SliceId::Explorer,
+            SliceId::DocumentSession,
+            SliceId::Favorites,
+            SliceId::Contacts,
+        ],
+        "setOrgSyncPause" => vec![
+            SliceId::Runtime,
+            SliceId::OrgManager,
+            SliceId::SyncQueues,
+            SliceId::SystemMonitor,
+        ],
+        "syncInit" | "syncSetSession" | "syncLogout" => {
+            vec![
+                SliceId::Runtime,
+                SliceId::SyncQueues,
+                SliceId::SystemMonitor,
+            ]
+        }
+        "syncRequestCrawl"
+        | "syncRequestDocumentSync"
+        | "syncRequestAttachmentSync"
+        | "syncPullDocumentPage"
+        | "syncFetchPurgeProof"
+        | "syncQueryContainerProjections"
+        | "syncListDocumentAttachments"
+        | "remoteContainerMutation"
+        | "remoteAuthWorkflow"
+        | "remoteOrgWorkflow"
+        | "remoteRootAdmin" => {
+            let mut slices = vec![
+                SliceId::Runtime,
+                SliceId::SyncQueues,
+                SliceId::SystemMonitor,
+            ];
+            push_effect_slices(result, &mut slices);
+            slices
+        }
+        "syncStep"
+        | "syncDeliverHttpResponse"
+        | "syncDeliverHttpError"
+        | "syncOnWsOpen"
+        | "syncOnWsFrame"
+        | "syncOnWsClose"
+        | "syncOnTimer" => {
+            let mut slices = Vec::new();
+            push_effect_slices(result, &mut slices);
+            if sync_status_changed || !slices.is_empty() {
+                slices.extend([
+                    SliceId::Runtime,
+                    SliceId::SyncQueues,
+                    SliceId::SystemMonitor,
+                ]);
+            }
+            slices
+        }
+        _ => Vec::new(),
+    }
+}

@@ -11,6 +11,7 @@ import {
   useReducer,
   useRef,
 } from "react";
+import { useAccountBootstrapPhase } from "../../identity/useAccountBootstrapProgress";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
@@ -105,10 +106,14 @@ function resolveLocalOnlySeedBlockReason(input: {
   readonly hasOrganization: boolean;
   readonly hasRoot: boolean;
   readonly inOtherOrganization: boolean;
+  readonly signingIn: boolean;
 }): string | null {
   if (!input.dbReady) return "Waiting for local database to finish loading.";
   if (!input.hasIdentity || !input.hasRoot || !input.hasOrganization) {
     return "Waiting for a registered personal organization and root folder.";
+  }
+  if (input.signingIn) {
+    return "Waiting for account sign-in to finish.";
   }
   if (input.inOtherOrganization) {
     return "Switch back to your personal organization before seeding.";
@@ -144,6 +149,7 @@ function useAbortSeedOnIdentityChange(
 }
 
 function useSeedPreconditions(state: SeedRunnerState) {
+  const accountBootstrapPhase = useAccountBootstrapPhase();
   const hostConfig = useAppHostConfig();
   const database = useDatabase();
   const sdk = useTearleads();
@@ -170,6 +176,12 @@ function useSeedPreconditions(state: SeedRunnerState) {
     runtime.auth.defaultOrganizationId !== null &&
     runtime.auth.organizationId !== null &&
     runtime.auth.organizationId !== runtime.auth.defaultOrganizationId;
+  // Registration commits the personal organization before `/auth/verify` lands.
+  // Hold local-only seeding until automatic registration/sign-in settles so the
+  // session-boundary rotation on sign-in does not retire the seed writer scope.
+  const signingIn =
+    accountBootstrapPhase === "signing-in" ||
+    accountBootstrapPhase === "creating-account";
   const syncRefusalsLocalBlockedReason = resolveLocalOnlySeedBlockReason({
     dbReady,
     hasIdentity: Boolean(runtime.crypto.signingFingerprint),
@@ -178,6 +190,7 @@ function useSeedPreconditions(state: SeedRunnerState) {
     ),
     hasRoot: Boolean(runtime.auth.rootContainerId ?? sdk.session.containerId),
     inOtherOrganization,
+    signingIn,
   });
   const isBusy = isSeedRunnerBusy(state);
   const signingFingerprint = runtime.crypto.signingFingerprint;

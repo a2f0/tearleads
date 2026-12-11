@@ -21,6 +21,7 @@ use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
+use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::sync_effects::{
     EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
 };
@@ -42,6 +43,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) driver: WasmSyncDriverState,
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
+    pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
 }
 
 impl WasmSyncRuntime {
@@ -51,6 +53,7 @@ impl WasmSyncRuntime {
             driver: WasmSyncDriverState::new(),
             pending_document_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
+            sensitive_workflow_results: SensitiveWorkflowStash::default(),
         }
     }
 
@@ -58,9 +61,15 @@ impl WasmSyncRuntime {
         &mut self,
         session: SessionContext,
     ) -> Result<(), (&'static str, String)> {
+        let session_actor_changed = self.engine.session().map(|prev| prev.user_id.as_str())
+            != Some(session.user_id.as_str());
         self.engine
             .set_session(session)
             .map_err(|e| ("sync_error", e.to_string()))?;
+        if session_actor_changed {
+            // Wipe any unclaimed sensitive workflow results from a prior session/pre-login state.
+            self.sensitive_workflow_results.clear();
+        }
         let mut ignored = Vec::new();
         self.driver
             .transition(DriverEvent::SessionUpdated, &mut ignored);
@@ -258,6 +267,7 @@ impl WasmSyncRuntime {
                 });
             }
         }
+        self.sensitive_workflow_results.clear();
         self.engine.enter_logged_out();
         self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
     }
@@ -296,6 +306,9 @@ impl WasmSyncRuntime {
             }
             PendingHttpOp::DocumentAttachmentsList(op) => {
                 Some(self.finish_document_attachments_list(host, &op, response))
+            }
+            PendingHttpOp::RemoteWorkflow(op) => {
+                self.deliver_remote_workflow(host, *op, response, &mut effects)
             }
             PendingHttpOp::Logout { .. } => None,
         };

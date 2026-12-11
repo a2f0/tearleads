@@ -15,6 +15,10 @@ import type {
   EngineSliceSnapshot,
   EngineWasmContainerSummary,
 } from "@tearleads/core/engine-wasm";
+import type {
+  CoLocatedRustEngineWorkflowRequest,
+  CoLocatedRustEngineWorkflowResultPayload,
+} from "./coLocatedRustEngineWorkflowProtocol";
 
 export type CoLocatedRustGetSliceSnapshotRequest = {
   readonly [K in EngineSliceId]: {
@@ -120,7 +124,8 @@ export type CoLocatedRustEngineExtraRequest =
       readonly userId: string;
     }
   | { readonly id: number; readonly method: "listSliceRevisions" }
-  | CoLocatedRustGetSliceSnapshotRequest;
+  | CoLocatedRustGetSliceSnapshotRequest
+  | CoLocatedRustEngineWorkflowRequest;
 
 type OmitRequestId<T> = T extends { readonly id: number }
   ? Omit<T, "id">
@@ -196,4 +201,5 @@ export type CoLocatedRustEngineExtraResultPayload =
   | {
       readonly kind: "sliceSnapshot";
       readonly snapshot: EngineSliceSnapshot;
-    };
+    }
+  | CoLocatedRustEngineWorkflowResultPayload;

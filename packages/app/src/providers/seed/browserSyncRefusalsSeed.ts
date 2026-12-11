@@ -120,6 +120,7 @@ function assertRunStillActive(
 async function resolveLocalOnlyTarget(
   sdk: Tearleads,
   scope: CapturedSeedScope,
+  signal: AbortSignal,
 ): Promise<ResolvedLocalRefusalTarget> {
   const runtime = sdk.runtime.input();
   const rootId = runtime.auth.rootContainerId ?? sdk.session.containerId;
@@ -136,7 +137,7 @@ async function resolveLocalOnlyTarget(
       "Switch back to your personal organization before seeding.",
     );
   }
-  const tree = await openReadyContainerTree(sdk, scope);
+  const tree = await openReadyContainerTree(sdk, scope, signal);
   const nodes = tree.getSnapshot().nodes;
   const rootNode = nodes.find((node) => node.id === rootId);
   const organizationId =
@@ -227,7 +228,11 @@ async function prepareSyncRefusalsTarget(input: {
     step: "Resolving local personal root",
     total: input.steps.total,
   });
-  const target = await resolveLocalOnlyTarget(input.sdk, input.scope);
+  const target = await resolveLocalOnlyTarget(
+    input.sdk,
+    input.scope,
+    input.signal,
+  );
   input.trace?.phase("account-ready");
   const session: SeedSession = {
     assertNoFailures() {},
@@ -336,7 +341,7 @@ async function refreshViewsAfterLocalRefusals(input: {
     step: "Refreshing local views",
     total: steps.total,
   });
-  const tree = await openReadyContainerTree(sdk, scope);
+  const tree = await openReadyContainerTree(sdk, scope, signal);
   assertRunStillActive(sdk, signingFingerprint, scope, signal);
   await tree.refreshLocalContainers();
   assertRunStillActive(sdk, signingFingerprint, scope, signal);

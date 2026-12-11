@@ -149,8 +149,14 @@ where
     R: RngPort + ?Sized,
 {
     let mut sink = VecBackupSink::new();
-    let streamed =
-        export_local_backup_to_sink(storage, blob_store, crypto, rng, options, &mut sink)?;
+    let streamed = export_local_backup_to_sink(
+        storage,
+        blob_store,
+        crypto,
+        rng,
+        options,
+        &mut sink as &mut dyn BackupByteSink,
+    )?;
     Ok(ExportLocalBackupResult {
         file_name: streamed.file_name,
         manifest: streamed.manifest,
@@ -445,5 +451,12 @@ where
     K: ClockPort + ?Sized,
 {
     let source = SliceBlobSource(archive_bytes);
-    restore_local_backup_from_source(storage, blob_store, crypto, clock, &source, options)
+    restore_local_backup_from_source(
+        storage,
+        blob_store,
+        crypto,
+        clock,
+        &source as &dyn BlobByteSource,
+        options,
+    )
 }

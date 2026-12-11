@@ -13,6 +13,11 @@ use crate::commands_backup::{
     cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
     cmd_write_blob,
 };
+use crate::commands_backup_stream::{
+    cmd_abort_backup_session, cmd_append_backup_restore_chunk, cmd_begin_backup_export,
+    cmd_begin_backup_restore, cmd_finish_backup_export, cmd_finish_backup_restore,
+    cmd_read_backup_export_chunk,
+};
 use crate::commands_containers::{
     cmd_delete_containers, cmd_get_container, cmd_list_child_containers, cmd_list_containers,
     cmd_record_container_tombstone, cmd_search_containers, cmd_upsert_container,
@@ -30,6 +35,18 @@ use crate::commands_org::{
     cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
     cmd_set_org_sync_pause,
 };
+use crate::commands_projection::{
+    cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
+    cmd_list_recovery_folders, cmd_set_container_primary_document,
+};
+use crate::commands_remote::{
+    cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
+    cmd_remote_root_admin,
+};
+use crate::commands_remote_org_local::{
+    cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
+    cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
+};
 use crate::commands_sessions::{
     cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
     cmd_open_document_session, cmd_run_index_backfill_batch,
@@ -45,6 +62,7 @@ use crate::commands_sync::{
     cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::remote_secrets::cmd_take_remote_workflow_result;
 use crate::session_state::WasmEngineState;
 
 /// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`].
@@ -97,8 +115,10 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
             "registeredKinds": ALL_REGISTERED_DOCUMENT_KINDS,
         })),
         "installBlobKey" => cmd_install_blob_key(state, params),
-        "clearSession" => Ok(cmd_clear_session(state)),
-        "migrateSchema" => cmd_migrate_schema(host),
+        "clearSession" => Ok(cmd_clear_session(host, state)),
+        "migrateSchema" => {
+            cmd_migrate_schema(host).inspect(|_| state.backup_sessions.sweep_orphaned_chunks(host))
+        }
         "upsertContainer" => cmd_upsert_container(host, params),
         "getContainer" => cmd_get_container(host, params),
         "listContainers" => cmd_list_containers(host, params),
@@ -106,6 +126,11 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "deleteContainers" => cmd_delete_containers(host, state, params),
         "searchContainers" => cmd_search_containers(host, params),
         "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
+        "setContainerPrimaryDocument" => cmd_set_container_primary_document(host, params),
+        "listRecoveryFolders" => cmd_list_recovery_folders(host, params),
+        "discardRecoveryFolder" => cmd_discard_recovery_folder(host, params),
+        "listPendingDownloads" => cmd_list_pending_downloads(host),
+        "inspectDocumentBlame" => cmd_inspect_document_blame(host, params),
         "saveDocument" => cmd_save_document_guarded(host, state, params),
         "readDocument" => cmd_read_document(host, params),
         "deleteDocument" => cmd_delete_document(host, state, params),
@@ -122,6 +147,10 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "queryCalendar" => cmd_query_calendar(host, params),
         "listContacts" => cmd_list_contacts(host, params),
         "getOrgReadModel" => cmd_get_org_read_model(host, params),
+        "measureOrgDeviceDataUsage" => cmd_measure_org_device_data_usage(host, params),
+        "getPolicyJournalStatus" => cmd_get_policy_journal_status(host, params),
+        "abandonPolicyJournal" => cmd_abandon_policy_journal(host, params),
+        "discardUnreadablePolicyJournal" => cmd_discard_unreadable_policy_journal(host, params),
         "listOrgSyncPauses" => cmd_list_org_sync_pauses(host),
         "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
         "listLocalIntents" => cmd_list_local_intents(host, params),
@@ -136,6 +165,34 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "exportBackup" => cmd_export_backup(host, state, params),
         "inspectBackup" => cmd_inspect_backup(params),
         "restoreBackup" => cmd_restore_backup(host, state, params),
+        "beginBackupExport" => cmd_begin_backup_export(host, state, params),
+        "readBackupExportChunk" => cmd_read_backup_export_chunk(host, state, params),
+        "finishBackupExport" => cmd_finish_backup_export(host, state, params),
+        "beginBackupRestore" => cmd_begin_backup_restore(host, state, params),
+        "appendBackupRestoreChunk" => cmd_append_backup_restore_chunk(host, state, params),
+        "finishBackupRestore" => cmd_finish_backup_restore(host, state, params),
+        "abortBackupSession" => cmd_abort_backup_session(host, state, params),
+        other => dispatch_sync_or_remote_method(host, state, other, params),
+    };
+
+    match outcome {
+        Ok(result) => {
+            let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
+            finalize_command_slices(host, method, params, &result, sync_changed, state);
+            serde_json::to_vec(&json!({ "ok": true, "result": result }))
+                .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
+        }
+        Err((code, message)) => err_json(code, &message),
+    }
+}
+
+fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    match method {
         "syncInit" => cmd_sync_init(state, params),
         "syncSetSession" => cmd_sync_set_session(state, params),
         "syncRequestCrawl" => cmd_sync_request_crawl(state, params),
@@ -147,6 +204,11 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
             cmd_sync_query_container_projections(host, state, params)
         }
         "syncListDocumentAttachments" => cmd_sync_list_document_attachments(host, state, params),
+        "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
+        "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
+        "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
+        "remoteRootAdmin" => cmd_remote_root_admin(host, state, params),
+        "takeRemoteWorkflowResult" => cmd_take_remote_workflow_result(state, params),
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
         "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),
@@ -160,16 +222,6 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
             "unknown_method",
             format!("unknown tearleads-engine-wasm method '{other}'"),
         )),
-    };
-
-    match outcome {
-        Ok(result) => {
-            let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
-            finalize_command_slices(host, method, params, &result, sync_changed, state);
-            serde_json::to_vec(&json!({ "ok": true, "result": result }))
-                .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
-        }
-        Err((code, message)) => err_json(code, &message),
     }
 }
 
@@ -225,12 +277,13 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .get("localId")
             .and_then(Value::as_str)
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
-        "restoreBackup" => {
+        "restoreBackup" | "finishBackupRestore" => {
             let had_open = !state.editing_sessions.is_empty();
             state.editing_sessions.clear();
             had_open
         }
         "setDocumentContainerLinks"
+        | "discardRecoveryFolder"
         | "syncStep"
         | "syncDeliverHttpResponse"
         | "syncOnWsFrame"
@@ -247,12 +300,14 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
     }
 }
 
+#[inline(never)]
 pub(crate) fn err_json(code: &str, message: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({ "ok": false, "code": code, "message": message })).unwrap_or_else(
         |_| b"{\"ok\":false,\"code\":\"encode_error\",\"message\":\"encode failed\"}".to_vec(),
     )
 }
 
+#[inline(never)]
 pub(crate) fn req_str<'a>(
     params: &'a Value,
     field: &str,
@@ -269,6 +324,7 @@ pub(crate) fn req_str<'a>(
         })
 }
 
+#[inline(never)]
 pub(crate) fn opt_str<'a>(
     params: &'a Value,
     field: &str,
@@ -294,6 +350,7 @@ pub(crate) fn opt_str<'a>(
     Ok(Some(s))
 }
 
+#[inline(never)]
 pub(crate) fn opt_bool(
     params: &Value,
     field: &str,
@@ -310,6 +367,7 @@ pub(crate) fn opt_bool(
     }
 }
 
+#[inline(never)]
 pub(crate) fn opt_limit(
     params: &Value,
     field: &str,

@@ -94,24 +94,209 @@ pub struct ParsedOrgReadModelPage {
     pub organization_policy: Option<OrgGroupVerifiedState>,
 }
 
+/// Next step produced by [`OrgReadModelReconciler`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrgReadModelStep {
+    /// Issue an authenticated `GET` against `path_and_query` and feed the
+    /// response back via [`OrgReadModelReconciler::apply_page_result`].
+    FetchPage {
+        /// Canonical API path and query string (`/organizations/{id}/read-model...`).
+        path_and_query: String,
+    },
+    /// Reconciliation reached a terminal outcome.
+    Complete(OrgReadModelReconcileOutcome),
+}
+
+/// Step-driven per-page state machine backing [`reconcile_organization_read_model`]
+/// so Sans-I/O runtimes (`tearleads-engine-wasm`) can fetch one page at a time
+/// without replaying previously committed SQLite pages.
+#[derive(Debug, Clone)]
+pub struct OrgReadModelReconciler {
+    organization_id: String,
+    requester_user_id: String,
+    state: ReconcileState,
+    pages_fetched: usize,
+}
+
+impl OrgReadModelReconciler {
+    /// Validates `organization_id`, loads any persisted cursor/denial state,
+    /// and prepares the initial read-model page request.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on invalid `organization_id` or storage failure.
+    pub fn start<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        organization_id: &str,
+        requester_user_id: &str,
+    ) -> Result<Self, SyncError> {
+        validate_path_segment(organization_id, "organizationId")?;
+        let started_denied = has_org_presentation_denial(
+            storage,
+            organization_id,
+            requester_user_id,
+            OrgPresentationProjection::ReadModel,
+        )?;
+        let initial_cursor = if started_denied {
+            None
+        } else {
+            load_applied_org_read_model_cursor(storage, organization_id, requester_user_id)?
+        };
+        let expected_local_cursor = if started_denied {
+            load_org_read_model_state(storage, organization_id)?.map(|s| s.cursor)
+        } else {
+            initial_cursor.clone()
+        };
+        Ok(Self {
+            organization_id: organization_id.to_owned(),
+            requester_user_id: requester_user_id.to_owned(),
+            state: ReconcileState {
+                request_cursor: initial_cursor,
+                expected_local_cursor,
+                recovery: RecoveryBudget::Full,
+                stale_retries: 0,
+                pages_applied: 0,
+            },
+            pages_fetched: 0,
+        })
+    }
+
+    /// Returns the authenticated `GET` path-and-query string for the next page.
+    #[must_use]
+    pub fn next_request_path(&self) -> String {
+        let mut path = format!("/organizations/{}/read-model", self.organization_id);
+        if let Some(c) = self.state.request_cursor.as_deref() {
+            push_query_param(&mut path, "cursor", c);
+        }
+        path
+    }
+
+    /// Applies one fetched page outcome (`Ok(json)` or HTTP `Err(sync_error)`),
+    /// persisting changes transactionally and returning either the next page
+    /// path or the terminal [`OrgReadModelReconcileOutcome`].
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on non-recoverable HTTP/protocol/storage failure
+    /// or when pagination exceeds `MAX_READ_MODEL_PAGES`.
+    pub fn apply_page_result<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        page_result: Result<Value, SyncError>,
+        now_iso: &str,
+    ) -> Result<OrgReadModelStep, SyncError> {
+        self.pages_fetched += 1;
+        let resp = match page_result {
+            Ok(v) => v,
+            Err(err) if is_presentation_access_denied(&err) => {
+                record_org_presentation_denials(
+                    storage,
+                    &self.organization_id,
+                    &self.requester_user_id,
+                    &[
+                        OrgPresentationProjection::ReadModel,
+                        OrgPresentationProjection::Usage,
+                    ],
+                    now_iso,
+                )?;
+                purge_org_access_projection(
+                    storage,
+                    &self.organization_id,
+                    &self.requester_user_id,
+                )?;
+                return Ok(OrgReadModelStep::Complete(
+                    OrgReadModelReconcileOutcome::AccessDenied,
+                ));
+            }
+            Err(err) if is_invalid_cursor_error(&err) => {
+                match transition_reconcile(self.state.clone(), ReconcileEvent::InvalidCursor(err))?
+                {
+                    ReconcileStep::Continue(next) => {
+                        self.state = next;
+                        return self.check_budget_and_continue();
+                    }
+                    ReconcileStep::PurgeAndContinue(_) | ReconcileStep::Complete { .. } => {
+                        return Err(SyncError::Protocol(
+                            "unexpected reconcile transition on invalid cursor".to_owned(),
+                        ));
+                    }
+                }
+            }
+            Err(err) => return Err(err),
+        };
+
+        let page = parse_org_read_model_page(&resp, &self.organization_id)?;
+        if page.has_more
+            && Some(page.next_cursor.as_str()) == self.state.expected_local_cursor.as_deref()
+        {
+            return Err(SyncError::Protocol(
+                "organization read-model page did not advance its cursor".to_owned(),
+            ));
+        }
+
+        let apply_input = build_apply_input(
+            storage,
+            &page,
+            &self.requester_user_id,
+            self.state.expected_local_cursor.clone(),
+            now_iso,
+        )?;
+        let event = match apply_org_read_model_response(storage, &apply_input) {
+            Ok(ApplyOrgReadModelOutcome::Stale) => ReconcileEvent::Stale {
+                refreshed_cursor: load_org_read_model_state(storage, &self.organization_id)?
+                    .map(|s| s.cursor),
+            },
+            Ok(ApplyOrgReadModelOutcome::Applied | ApplyOrgReadModelOutcome::AlreadyApplied) => {
+                ReconcileEvent::Applied {
+                    refreshed_cursor: load_org_read_model_state(storage, &self.organization_id)?
+                        .map(|s| s.cursor),
+                    next_cursor: page.next_cursor,
+                    has_more: page.has_more,
+                }
+            }
+            Err(err @ RepoError::CorruptRow { .. }) => ReconcileEvent::BindingCorruption(err),
+            Err(err) => return Err(SyncError::Repo(err)),
+        };
+        match transition_reconcile(self.state.clone(), event)? {
+            ReconcileStep::Continue(next) => {
+                self.state = next;
+                self.check_budget_and_continue()
+            }
+            ReconcileStep::PurgeAndContinue(next) => {
+                purge_org_read_model_projection(storage, &self.organization_id)?;
+                self.state = next;
+                self.check_budget_and_continue()
+            }
+            ReconcileStep::Complete { pages_applied } => {
+                let snapshot = load_org_read_model_snapshot(storage, &self.organization_id)?;
+                Ok(OrgReadModelStep::Complete(
+                    OrgReadModelReconcileOutcome::Reconciled {
+                        pages_applied,
+                        snapshot: Box::new(snapshot),
+                    },
+                ))
+            }
+        }
+    }
+
+    fn check_budget_and_continue(&self) -> Result<OrgReadModelStep, SyncError> {
+        if self.pages_fetched >= MAX_READ_MODEL_PAGES {
+            return Err(SyncError::Protocol(
+                "organization read-model reconciliation exceeded page limit".to_owned(),
+            ));
+        }
+        Ok(OrgReadModelStep::FetchPage {
+            path_and_query: self.next_request_path(),
+        })
+    }
+}
+
 /// Reconciles an organization's v6 read model against
-/// `GET /organizations/{organization_id}/read-model` and persists all lanes
-/// transactionally into SQLite via `tearleads-client`.
+/// `GET /organizations/{organization_id}/read-model` via [`OrgReadModelReconciler`].
 ///
-/// Mirrors `reconcileOrganizationDirectoryAndGroups` in `@tearleads/client-sdk`:
-/// - On `403`/`404` with `code = "organization_presentation_access_denied"`,
-///   records durable denials for both `readModel` and `usage` BEFORE purging
-///   requester-scoped local projections.
-/// - On `400` with `code = "organization_read_model_cursor_invalid"`, retries
-///   once with an unconditional snapshot request.
-/// - On membership binding corruption (`RepoError::CorruptRow`),
-///   purges the corrupted shared projection once and restarts from a snapshot.
-/// - Caps pagination at `MAX_READ_MODEL_PAGES` (100) and refuses non-advancing
-///   `hasMore` cursors.
+/// Handles durable presentation-denial recording (`403`/`404`), invalid-cursor
+/// snapshot fallback (`400`), binding-corruption recovery, and page limits.
 ///
 /// # Errors
-/// Returns [`SyncError`] on invalid org ID, HTTP failure, protocol violation,
-/// or unrecoverable storage failure.
+/// Returns [`SyncError`] on invalid org ID, HTTP/protocol failure, or storage error.
 pub fn reconcile_organization_read_model<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
@@ -124,145 +309,15 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    validate_path_segment(organization_id, "organizationId")?;
-    let started_denied = has_org_presentation_denial(
-        storage,
-        organization_id,
-        requester_user_id,
-        OrgPresentationProjection::ReadModel,
-    )?;
-    let initial_cursor = if started_denied {
-        None
-    } else {
-        load_applied_org_read_model_cursor(storage, organization_id, requester_user_id)?
-    };
-    let expected_local_cursor = if started_denied {
-        load_org_read_model_state(storage, organization_id)?.map(|s| s.cursor)
-    } else {
-        initial_cursor.clone()
-    };
-    let mut state = ReconcileState {
-        request_cursor: initial_cursor,
-        expected_local_cursor,
-        recovery: RecoveryBudget::Full,
-        stale_retries: 0,
-        pages_applied: 0,
-    };
-
-    for _ in 0..MAX_READ_MODEL_PAGES {
-        let resp = match fetch_read_model_page(
-            storage,
-            client,
-            organization_id,
-            requester_user_id,
-            state.request_cursor.as_deref(),
-            now_iso,
-        ) {
-            Ok(Some(v)) => v,
-            Ok(None) => return Ok(OrgReadModelReconcileOutcome::AccessDenied),
-            Err(err) if is_invalid_cursor_error(&err) => {
-                match transition_reconcile(state, ReconcileEvent::InvalidCursor(err))? {
-                    ReconcileStep::Continue(next) => {
-                        state = next;
-                        continue;
-                    }
-                    ReconcileStep::PurgeAndContinue(_) | ReconcileStep::Complete { .. } => {
-                        return Err(SyncError::Protocol(
-                            "unexpected reconcile transition on invalid cursor".to_owned(),
-                        ));
-                    }
-                }
-            }
-            Err(err) => return Err(err),
-        };
-
-        let page = parse_org_read_model_page(&resp, organization_id)?;
-        if page.has_more
-            && Some(page.next_cursor.as_str()) == state.expected_local_cursor.as_deref()
-        {
-            return Err(SyncError::Protocol(
-                "organization read-model page did not advance its cursor".to_owned(),
-            ));
+    let mut reconciler =
+        OrgReadModelReconciler::start(storage, organization_id, requester_user_id)?;
+    let mut path = reconciler.next_request_path();
+    loop {
+        let page_result = client.get_json(&path, true);
+        match reconciler.apply_page_result(storage, page_result, now_iso)? {
+            OrgReadModelStep::FetchPage { path_and_query } => path = path_and_query,
+            OrgReadModelStep::Complete(outcome) => return Ok(outcome),
         }
-
-        let apply_input = build_apply_input(
-            storage,
-            &page,
-            requester_user_id,
-            state.expected_local_cursor.clone(),
-            now_iso,
-        )?;
-        let event = match apply_org_read_model_response(storage, &apply_input) {
-            Ok(ApplyOrgReadModelOutcome::Stale) => ReconcileEvent::Stale {
-                refreshed_cursor: load_org_read_model_state(storage, organization_id)?
-                    .map(|s| s.cursor),
-            },
-            Ok(ApplyOrgReadModelOutcome::Applied | ApplyOrgReadModelOutcome::AlreadyApplied) => {
-                ReconcileEvent::Applied {
-                    refreshed_cursor: load_org_read_model_state(storage, organization_id)?
-                        .map(|s| s.cursor),
-                    next_cursor: page.next_cursor,
-                    has_more: page.has_more,
-                }
-            }
-            Err(err @ RepoError::CorruptRow { .. }) => ReconcileEvent::BindingCorruption(err),
-            Err(err) => return Err(SyncError::Repo(err)),
-        };
-        match transition_reconcile(state, event)? {
-            ReconcileStep::Continue(next) => state = next,
-            ReconcileStep::PurgeAndContinue(next) => {
-                purge_org_read_model_projection(storage, organization_id)?;
-                state = next;
-            }
-            ReconcileStep::Complete { pages_applied } => {
-                let snapshot = load_org_read_model_snapshot(storage, organization_id)?;
-                return Ok(OrgReadModelReconcileOutcome::Reconciled {
-                    pages_applied,
-                    snapshot: Box::new(snapshot),
-                });
-            }
-        }
-    }
-
-    Err(SyncError::Protocol(
-        "organization read-model reconciliation exceeded page limit".to_owned(),
-    ))
-}
-
-fn fetch_read_model_page<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    organization_id: &str,
-    requester_user_id: &str,
-    cursor: Option<&str>,
-    now_iso: &str,
-) -> Result<Option<Value>, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let mut path = format!("/organizations/{organization_id}/read-model");
-    if let Some(c) = cursor {
-        push_query_param(&mut path, "cursor", c);
-    }
-    match client.get_json(&path, true) {
-        Ok(v) => Ok(Some(v)),
-        Err(err) if is_presentation_access_denied(&err) => {
-            record_org_presentation_denials(
-                storage,
-                organization_id,
-                requester_user_id,
-                &[
-                    OrgPresentationProjection::ReadModel,
-                    OrgPresentationProjection::Usage,
-                ],
-                now_iso,
-            )?;
-            purge_org_access_projection(storage, organization_id, requester_user_id)?;
-            Ok(None)
-        }
-        Err(err) => Err(err),
     }
 }
 

@@ -226,3 +226,193 @@ fn native_engine_persistent_encrypts_sqlite_and_disk_blobs_across_reopen() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[allow(unsafe_code)]
+fn open_seeded_memory_handle(key_b64: &str) -> u64 {
+    let mut handle = 0_u64;
+    let mut err_ptr = 0_u64;
+    let mut err_len = 0_u64;
+    assert_eq!(
+        unsafe {
+            tearleads_native_engine_open_memory(&raw mut handle, &raw mut err_ptr, &raw mut err_len)
+        },
+        0
+    );
+    assert_eq!(call_engine(handle, "migrateSchema", &json!({}))["ok"], true);
+    assert_eq!(
+        call_engine(
+            handle,
+            "installBlobKey",
+            &json!({ "blobKeyBase64": key_b64, "blobNamespace": "native-wf" })
+        )["ok"],
+        true
+    );
+    handle
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn native_engine_projection_and_remote_root_guards() {
+    let key_b64 = encode_canonical_base64(&[0x33_u8; 32]);
+    let handle = open_seeded_memory_handle(&key_b64);
+    assert_eq!(
+        call_engine(
+            handle,
+            "upsertContainer",
+            &json!({ "id": "ctr-n1", "organizationId": "org-n1", "displayName": "Native" })
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        call_engine(
+            handle,
+            "saveDocument",
+            &json!({
+                "localId": "doc-n1",
+                "containerId": "ctr-n1",
+                "runtimePeerSeed": "native-wf-seed",
+                "text": "native projection payload",
+            })
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        call_engine(
+            handle,
+            "listRecoveryFolders",
+            &json!({ "currentOrganizationId": "org-n1" }),
+        )["result"]["recoveryFolders"],
+        json!([])
+    );
+    assert_eq!(
+        call_engine(handle, "listPendingDownloads", &json!({}))["result"]["items"],
+        json!([])
+    );
+    let usage = call_engine(
+        handle,
+        "measureOrgDeviceDataUsage",
+        &json!({ "organizationId": "org-n1" }),
+    );
+    assert!(
+        usage["result"]["documents"]["documentCount"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+
+    assert_eq!(
+        call_engine(
+            handle,
+            "syncInit",
+            &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" })
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        call_engine(
+            handle,
+            "syncSetSession",
+            &json!({ "userId": "u-1", "token": "tok-1", "issuedAtMs": 1_775_044_800_000_u64 })
+        )["ok"],
+        true
+    );
+    let root_denied = call_engine(
+        handle,
+        "remoteRootAdmin",
+        &json!({ "isRoot": false, "operation": "listJobs" }),
+    );
+    assert_eq!(root_denied["ok"], true);
+    assert_eq!(root_denied["result"]["lastWorkflowResult"]["ok"], false);
+    assert_eq!(root_denied["result"]["lastWorkflowResult"]["status"], 403);
+    assert_eq!(
+        root_denied["result"]["lastWorkflowResult"]["errorCode"],
+        "root_access_required"
+    );
+    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn native_engine_streaming_backup_round_trip() {
+    let key_b64 = encode_canonical_base64(&[0x33_u8; 32]);
+    let src = open_seeded_memory_handle(&key_b64);
+    assert_eq!(
+        call_engine(
+            src,
+            "upsertContainer",
+            &json!({ "id": "ctr-n1", "organizationId": "org-n1", "displayName": "Native" })
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        call_engine(
+            src,
+            "saveDocument",
+            &json!({
+                "localId": "doc-n1",
+                "containerId": "ctr-n1",
+                "runtimePeerSeed": "native-wf-seed",
+                "text": "native streaming payload ".repeat(80),
+            })
+        )["ok"],
+        true
+    );
+    let begin_exp = call_engine(
+        src,
+        "beginBackupExport",
+        &json!({ "allowUnencrypted": true, "includeBlobs": false, "chunkSizeBytes": 1024 }),
+    );
+    let exp_id = begin_exp["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut chunks: Vec<String> = Vec::new();
+    loop {
+        let ch = call_engine(
+            src,
+            "readBackupExportChunk",
+            &json!({ "sessionId": exp_id }),
+        );
+        chunks.push(ch["result"]["dataBase64"].as_str().unwrap().to_owned());
+        if ch["result"]["done"].as_bool().unwrap() {
+            break;
+        }
+    }
+    assert!(chunks.len() >= 2);
+    assert_eq!(
+        call_engine(src, "finishBackupExport", &json!({ "sessionId": exp_id }))["result"]["completed"],
+        true
+    );
+
+    let dst = open_seeded_memory_handle(&key_b64);
+    let begin_rest = call_engine(
+        dst,
+        "beginBackupRestore",
+        &json!({ "allowUnencrypted": true }),
+    );
+    let rest_id = begin_rest["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (idx, b64) in chunks.iter().enumerate() {
+        assert_eq!(
+            call_engine(
+                dst,
+                "appendBackupRestoreChunk",
+                &json!({ "sessionId": rest_id, "chunkIndex": idx, "dataBase64": b64 })
+            )["ok"],
+            true
+        );
+    }
+    assert_eq!(
+        call_engine(dst, "finishBackupRestore", &json!({ "sessionId": rest_id }))["ok"],
+        true
+    );
+    let read = call_engine(dst, "readDocument", &json!({ "localId": "doc-n1" }));
+    assert_eq!(
+        read["result"]["text"].as_str().unwrap(),
+        "native streaming payload ".repeat(80)
+    );
+    assert_eq!(unsafe { tearleads_native_engine_close(src) }, 0);
+    assert_eq!(unsafe { tearleads_native_engine_close(dst) }, 0);
+}

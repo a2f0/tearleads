@@ -22,6 +22,27 @@ export function dirtySlicesForRustCommand(
       documentKind: command.params.documentKind,
     });
   }
+  if (command.method === "discardRecoveryFolder") {
+    const discarded =
+      payload?.kind === "recoveryFolderDiscarded"
+        ? payload.result.discarded
+        : undefined;
+    return dirtyEngineSlicesForMethod(command.method, { discarded });
+  }
+  if (command.method === "abandonPolicyJournal") {
+    const abandoned =
+      payload?.kind === "policyJournalAbandoned"
+        ? payload.abandoned
+        : undefined;
+    return dirtyEngineSlicesForMethod(command.method, { abandoned });
+  }
+  if (command.method === "discardUnreadablePolicyJournal") {
+    const discarded =
+      payload?.kind === "policyJournalDiscarded"
+        ? payload.discarded
+        : undefined;
+    return dirtyEngineSlicesForMethod(command.method, { discarded });
+  }
   return dirtyEngineSlicesForMethod(command.method);
 }
 

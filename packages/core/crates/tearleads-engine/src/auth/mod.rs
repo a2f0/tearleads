@@ -64,6 +64,7 @@ pub(crate) const SYSTEM_CONTAINER_ID_NAMESPACE: [u8; 16] = [
 ];
 
 /// Builds a canonical JSON object from `(key, value)` pairs.
+#[inline(never)]
 pub(crate) fn canonical_obj<'a>(
     entries: Vec<(&'a str, CanonicalJson<'a>)>,
 ) -> Result<CanonicalObject<'a>, SyncError> {
@@ -76,6 +77,7 @@ pub(crate) fn canonical_obj<'a>(
 }
 
 /// Encodes a domain-separated canonical JSON envelope `{ domain, payload }` as UTF-8 bytes.
+#[inline(never)]
 pub(crate) fn canonical_domain_bytes(
     domain: &str,
     payload: CanonicalObject<'_>,
@@ -90,6 +92,7 @@ pub(crate) fn canonical_domain_bytes(
 }
 
 /// Encodes a JS-safe non-negative integer as [`CanonicalJson`].
+#[inline(never)]
 pub(crate) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>, SyncError> {
     if val > MAX_SAFE_JS_INTEGER {
         return Err(SyncError::Crypto(format!(
@@ -104,6 +107,7 @@ pub(crate) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>, SyncErro
 }
 
 /// Derives a 32-byte HKDF-SHA-256 key wrapped in [`Zeroizing`].
+#[inline(never)]
 pub(crate) fn hkdf_32(
     ikm: &[u8],
     salt: &[u8],
@@ -372,6 +376,7 @@ fn classify_http_response(resp: &HttpResponse) -> SyncError {
     }
 }
 
+#[inline(never)]
 pub(crate) fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
     val.get(field)
         .and_then(Value::as_str)
@@ -379,6 +384,7 @@ pub(crate) fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing string field {field}")))
 }
 
+#[inline(never)]
 pub(crate) fn opt_str(val: &Value, field: &str) -> Option<String> {
     val.get(field)
         .and_then(Value::as_str)

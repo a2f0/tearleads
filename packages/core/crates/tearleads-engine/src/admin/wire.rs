@@ -82,27 +82,36 @@ pub(crate) fn validate_root_job_id(value: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
+#[inline(never)]
+fn field_err(ctx: &str, key: &str, detail: &str) -> SyncError {
+    SyncError::Protocol(format!("{ctx}: field '{key}' {detail}"))
+}
+
+#[inline(never)]
 pub(crate) fn req_obj<'a>(val: &'a Value, ctx: &str) -> Result<&'a Map<String, Value>, SyncError> {
     val.as_object()
         .ok_or_else(|| SyncError::Protocol(format!("{ctx}: expected JSON object")))
 }
 
+#[inline(never)]
 pub(crate) fn req_field<'a>(
     obj: &'a Map<String, Value>,
     key: &str,
     ctx: &str,
 ) -> Result<&'a Value, SyncError> {
     obj.get(key)
-        .ok_or_else(|| SyncError::Protocol(format!("{ctx}: missing required field '{key}'")))
+        .ok_or_else(|| field_err(ctx, key, "is required"))
 }
 
+#[inline(never)]
 pub(crate) fn req_str(obj: &Map<String, Value>, key: &str, ctx: &str) -> Result<String, SyncError> {
     req_field(obj, key, ctx)?
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| SyncError::Protocol(format!("{ctx}: field '{key}' must be a string")))
+        .ok_or_else(|| field_err(ctx, key, "must be a string"))
 }
 
+#[inline(never)]
 pub(crate) fn req_non_empty_str(
     obj: &Map<String, Value>,
     key: &str,
@@ -110,13 +119,12 @@ pub(crate) fn req_non_empty_str(
 ) -> Result<String, SyncError> {
     let s = req_str(obj, key, ctx)?;
     if s.is_empty() {
-        return Err(SyncError::Protocol(format!(
-            "{ctx}: field '{key}' must be non-empty"
-        )));
+        return Err(field_err(ctx, key, "must be non-empty"));
     }
     Ok(s)
 }
 
+#[inline(never)]
 pub(crate) fn opt_str(
     obj: &Map<String, Value>,
     key: &str,
@@ -125,12 +133,11 @@ pub(crate) fn opt_str(
     match obj.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(SyncError::Protocol(format!(
-            "{ctx}: field '{key}' must be a string or null"
-        ))),
+        Some(_) => Err(field_err(ctx, key, "must be a string or null")),
     }
 }
 
+#[inline(never)]
 pub(crate) fn opt_non_empty_str(
     obj: &Map<String, Value>,
     key: &str,
@@ -138,31 +145,30 @@ pub(crate) fn opt_non_empty_str(
 ) -> Result<Option<String>, SyncError> {
     match opt_str(obj, key, ctx)? {
         None => Ok(None),
-        Some(s) if s.is_empty() => Err(SyncError::Protocol(format!(
-            "{ctx}: field '{key}' must be non-empty when present"
-        ))),
+        Some(s) if s.is_empty() => Err(field_err(ctx, key, "must be non-empty when present")),
         Some(s) => Ok(Some(s)),
     }
 }
 
+#[inline(never)]
 pub(crate) fn req_bool(obj: &Map<String, Value>, key: &str, ctx: &str) -> Result<bool, SyncError> {
     req_field(obj, key, ctx)?
         .as_bool()
-        .ok_or_else(|| SyncError::Protocol(format!("{ctx}: field '{key}' must be a boolean")))
+        .ok_or_else(|| field_err(ctx, key, "must be a boolean"))
 }
 
+#[inline(never)]
 pub(crate) fn req_u64(obj: &Map<String, Value>, key: &str, ctx: &str) -> Result<u64, SyncError> {
     let n = req_field(obj, key, ctx)?
         .as_u64()
-        .ok_or_else(|| SyncError::Protocol(format!("{ctx}: field '{key}' must be an integer")))?;
+        .ok_or_else(|| field_err(ctx, key, "must be an integer"))?;
     if n > MAX_SAFE_JS_INTEGER {
-        return Err(SyncError::Protocol(format!(
-            "{ctx}: field '{key}' exceeds safe JS integer"
-        )));
+        return Err(field_err(ctx, key, "exceeds safe JS integer"));
     }
     Ok(n)
 }
 
+#[inline(never)]
 pub(crate) fn opt_u64(
     obj: &Map<String, Value>,
     key: &str,
@@ -174,19 +180,19 @@ pub(crate) fn opt_u64(
     }
 }
 
+#[inline(never)]
 pub(crate) fn req_i64(obj: &Map<String, Value>, key: &str, ctx: &str) -> Result<i64, SyncError> {
     let n = req_field(obj, key, ctx)?
         .as_i64()
-        .ok_or_else(|| SyncError::Protocol(format!("{ctx}: field '{key}' must be an integer")))?;
+        .ok_or_else(|| field_err(ctx, key, "must be an integer"))?;
     let max = i64::try_from(MAX_SAFE_JS_INTEGER).unwrap_or(i64::MAX);
     if n < -max || n > max {
-        return Err(SyncError::Protocol(format!(
-            "{ctx}: field '{key}' exceeds safe JS integer range"
-        )));
+        return Err(field_err(ctx, key, "exceeds safe JS integer range"));
     }
     Ok(n)
 }
 
+#[inline(never)]
 pub(crate) fn opt_i64(
     obj: &Map<String, Value>,
     key: &str,
@@ -198,6 +204,7 @@ pub(crate) fn opt_i64(
     }
 }
 
+#[inline(never)]
 pub(crate) fn req_array<'a>(
     obj: &'a Map<String, Value>,
     key: &str,
@@ -206,5 +213,5 @@ pub(crate) fn req_array<'a>(
     req_field(obj, key, ctx)?
         .as_array()
         .map(Vec::as_slice)
-        .ok_or_else(|| SyncError::Protocol(format!("{ctx}: field '{key}' must be an array")))
+        .ok_or_else(|| field_err(ctx, key, "must be an array"))
 }
