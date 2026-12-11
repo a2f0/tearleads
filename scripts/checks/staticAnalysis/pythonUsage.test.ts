@@ -13,7 +13,10 @@ import { fixture } from "./fixture.testUtils";
 const repoRoot = resolve(import.meta.dir, "../../..");
 const linter = resolve(import.meta.dir, "../lintPythonUsage.ts");
 
-function lintFixture(files: Record<string, string>, untracked = {}) {
+function lintFixture(
+  files: Record<string, string>,
+  untracked: Record<string, string> = {},
+) {
   const repo = fixture();
   try {
     for (const [path, content] of Object.entries(files)) {
@@ -21,7 +24,7 @@ function lintFixture(files: Record<string, string>, untracked = {}) {
     }
     repo.git("add", ".");
     for (const [path, content] of Object.entries(untracked)) {
-      repo.write(path, String(content));
+      repo.write(path, content);
     }
     const result = Bun.spawnSync(
       [process.execPath, linter, "--check-root", repo.cwd],
@@ -63,11 +66,20 @@ test("Python files and project manifests are recognized by name", () => {
     "notebooks/a.ipynb",
     "pyproject.toml",
     "tools/requirements.txt",
+    "requirements-dev.txt",
+    "requirements/base.txt",
+    "poetry.lock",
+    "lib/fast.pyx",
     ".python-version",
   ]) {
     expect(isPythonFile(path), path).toBe(true);
   }
-  for (const path of ["setup.pyc.md", "copy.txt", "python/README.md"]) {
+  for (const path of [
+    "setup.pyc.md",
+    "copy.txt",
+    "python/README.md",
+    "docs/requirements.md",
+  ]) {
     expect(isPythonFile(path), path).toBe(false);
   }
 });
@@ -82,7 +94,9 @@ test("tracked Python files, commands, and setup fail the check", () => {
     ".github/workflows/ci.yml":
       "steps:\n  - uses: actions/setup-python@v5\n  - run: pip install requests\n",
     "docs/runbook.md":
-      "```python\nprint(1)\n```\n\nRun `/usr/bin/python3.12.1 x`.\n",
+      "```python\nprint(1)\n```\n\nRun `/usr/bin/python3.12.1 x`.\nThen run python3.\n",
+    "tools/setup.sh":
+      "apt-get install -y python3-pip\npipx install ruff\nuv run tool.py\n",
     ".claude/skills/local/SKILL.md": "```python\nprint(1)\n```\n",
   });
 
@@ -98,6 +112,10 @@ test("tracked Python files, commands, and setup fail the check", () => {
     ".github/workflows/ci.yml:3:",
     "docs/runbook.md:1:",
     "docs/runbook.md:5:",
+    "docs/runbook.md:6:",
+    "tools/setup.sh:1:",
+    "tools/setup.sh:2:",
+    "tools/setup.sh:3:",
     ".claude/skills/local/SKILL.md:1:",
   ]) {
     expect(result.output).toContain(location);
@@ -109,7 +127,7 @@ test("prose, identifiers, untracked files, and managed skills pass", () => {
   const result = lintFixture(
     {
       "docs/notes.md":
-        "Vectors were computed with Python hashlib.\nSee python.org, a pythonic style, and setup.py.\n",
+        "Vectors were computed with Python hashlib.\nSee python.org, a pythonic style, and setup.py.\nRun `bun run lint:python-usage`.\n",
       "ansible/hosts.yml": "ansible_python_interpreter: auto\n",
       ".gitignore": "freeline.py\n__pycache__/\n",
       [managedSkill]: "```python\nprint(1)\n```\n",

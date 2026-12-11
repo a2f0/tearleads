@@ -24,23 +24,46 @@ export const pythonUsageExceptions = new Map([
 /** Skill copies `agent-tool` manages; change them upstream, not here. */
 const managedSkillsManifest = ".agent-tool-skills.json";
 
-const pythonExtensions = [".py", ".pyw", ".pyi", ".ipynb"];
+const pythonExtensions = [
+  ".py",
+  ".pyc",
+  ".pyd",
+  ".pyi",
+  ".pyw",
+  ".pyx",
+  ".ipynb",
+];
 const pythonManifests = new Set([
   ".python-version",
   "Pipfile",
   "Pipfile.lock",
+  "poetry.lock",
   "pyproject.toml",
-  "requirements.txt",
+  "setup.cfg",
+  "tox.ini",
+  "uv.lock",
 ]);
+const requirementsFile = /(^|\/)requirements([\w.-]*\.txt|\/[^/]+\.txt)$/;
 
 /**
- * A lowercase interpreter name (`python`, `python3`, `python3.12.1`) or
- * `pip install` standing alone, so `setup.py` text, `python.org`, and
- * identifiers such as `ansible_python_interpreter` are left alone; plus the
- * setup-python action. Prose that capitalizes the language passes.
+ * Lowercase commands that run Python or install its packages: an interpreter
+ * (`python`, `python3`, `python3.12.1`), a distribution package such as
+ * `python3-pip`, and pip, pipx, uv, or poetry installs. Each must stand alone,
+ * so `setup.py` text, `python.org`, the `lint:python-usage` name, and
+ * identifiers such as `ansible_python_interpreter` are left alone; a trailing
+ * period counts only at the end of a sentence. Prose that capitalizes the
+ * language passes. The setup-python action is matched anywhere.
  */
-const pythonCommandPattern =
-  "(^|[^A-Za-z0-9_.-])(python([23](\\.[0-9]+)*)?|pip3?[[:space:]]+install)([^A-Za-z0-9_.-]|$)|setup-python";
+const commandWords = [
+  "python([23](\\.[0-9]+)*)?",
+  "python[23]?-(dev|full|is-python3|pip|venv)",
+  "pip3?[[:space:]]+install",
+  "pipx",
+  "uvx",
+  "uv[[:space:]]+(pip|run|tool|venv)",
+  "poetry[[:space:]]+(add|install|run)",
+];
+const pythonCommandPattern = `(^|[^A-Za-z0-9_.-])(${commandWords.join("|")})([^A-Za-z0-9_.-]|\\.([^A-Za-z0-9]|$)|$)|setup-python`;
 
 export interface PythonUsageViolation {
   readonly column?: number;
@@ -49,6 +72,8 @@ export interface PythonUsageViolation {
   readonly text: string;
 }
 
+// Git inherits this process's environment: callers pass a root from checkRoot,
+// which drops a hook's GIT_* variables so Git reads that checkout.
 function git(root: string, args: readonly string[]) {
   const result = spawnSync("git", args, {
     cwd: root,
@@ -79,6 +104,7 @@ export function isPythonFile(filePath: string): boolean {
   const name = basename(filePath);
   return (
     pythonManifests.has(name) ||
+    requirementsFile.test(filePath) ||
     pythonExtensions.some((extension) => name.endsWith(extension))
   );
 }
