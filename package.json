@@ -83,6 +83,7 @@
     "lint:openapi": "bun run --cwd packages/validators lint:openapi",
     "lint:openapi:compatibility": "sh scripts/checks/checkOpenApiCompatibility.sh",
     "lint:package-assertions": "bun scripts/checks/lintPackageAssertions.ts",
+    "lint:python-usage": "bun scripts/checks/lintPythonUsage.ts",
     "lint:ruby": "sh scripts/checks/checkRuby.sh",
     "lint:scripts": "bun scripts/checks/lintScripts.ts",
     "lint:skill-placeholders": "bun scripts/checks/lintSkillPlaceholders.ts",
