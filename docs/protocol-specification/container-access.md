@@ -98,7 +98,8 @@ Part of the [protocol specification](../protocol-specification.md)
   projections are gated by current access and **MUST** return the sealed
   keyring for each path epoch (`null` exactly at epoch 1), without returning
   superseded recipient envelopes or filtering historical epochs by requester
-  membership era. `GET /containers/:containerId/kek-log` serves the append-only
+  membership era. Consequently, current document access includes retained
+  history. `GET /containers/:containerId/kek-log` serves the append-only
   rotation log paged at `256` epochs per page (`CONTAINER_KEK_LOG_PAGE_LIMIT`;
   see [limits-hard.md](../limits-hard.md#container-keying)) — returning each
   epoch's write-once bridge, retained cross-epoch wraps, and at most one
@@ -222,7 +223,7 @@ statement text):
 | `409 container_manifest_already_exists` | Stable-id create retry hit committed container | Proves container committed; **MAY** adopt lost response |
 | `409 document_manifest_already_exists` | Compound create conflicted on document manifest | **MUST** treat as terminal unless client independently verifies both remote artifacts (conflict can roll back newly created container) |
 | `409` with `systemSlotTaken: true` (uncoded) | Organization already holds requested `systemSlot` | Terminal; **MUST NOT** retry create; fold local copy into listed container |
-| `404` / `409 container_unavailable` | Target container unavailable / absent | Terminal refusal on mutation |
+| `409 container_unavailable` | Cited path element's `containers` row was deleted (distinct from `404 container_not_found`, `TLP-03-R11`) | Terminal refusal on mutation |
 
 ## Document Link And Sync Protocol
 
