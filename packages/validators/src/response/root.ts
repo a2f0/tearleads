@@ -4,6 +4,8 @@ import {
   loosePlainObject,
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
+  positiveIntegerSchema,
+  safeNonNegativeIntegerSchema,
   sha256HexStringSchema,
 } from "../schema";
 import { OrganizationBillingStatusSchema } from "./organizationBilling";
@@ -59,7 +61,40 @@ export type RootIdentitySessionResponse = z.infer<
   typeof RootIdentitySessionResponseSchema
 >;
 
+/**
+ * The size of an identity's signed device chain, measured from its stored
+ * states. The chain is append-only from version 1, so its length is the
+ * head's version.
+ */
+export const RootIdentityDeviceChainResponseSchema = loosePlainObject({
+  /** Devices the head state names. */
+  activeDeviceCount: safeNonNegativeIntegerSchema,
+  /**
+   * Compact JSON bytes of every stored state, plus the head's key envelopes
+   * and sealed keyring. It can undercount slightly when a string value holds
+   * ", " or ": ".
+   */
+  byteLength: safeNonNegativeIntegerSchema,
+  /** When the head state was stored. */
+  headStoredAt: z.string(),
+  /** The head state's key epoch. */
+  keyEpoch: positiveIntegerSchema,
+  /** The number of stored states. */
+  length: positiveIntegerSchema,
+  /** Devices the chain held and later removed. */
+  removedDeviceCount: safeNonNegativeIntegerSchema,
+});
+
+export type RootIdentityDeviceChainResponse = z.infer<
+  typeof RootIdentityDeviceChainResponseSchema
+>;
+
 export const RootIdentityDetailResponseSchema = loosePlainObject({
+  /**
+   * Null when the identity stores no chain state. Registration stores the
+   * genesis state, so only an identity written some other way has none.
+   */
+  deviceChain: RootIdentityDeviceChainResponseSchema.nullable(),
   identity: RootIdentitySummaryResponseSchema,
   sessions: arraySchema(RootIdentitySessionResponseSchema),
 });

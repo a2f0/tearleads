@@ -5417,10 +5417,29 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description One identity with its live sessions. */
+        /** @description One identity with its live sessions and device chain size. */
         RootIdentityDetailResponse: {
+            /** @description The identity's device chain size, or null when it stores no chain state. */
+            deviceChain: components["schemas"]["RootIdentityDeviceChainResponse"] | null;
             identity: components["schemas"]["RootIdentitySummaryResponse"];
             sessions: components["schemas"]["RootIdentitySessionResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description The size of an identity's signed device chain. */
+        RootIdentityDeviceChainResponse: {
+            /** @description Devices the head state names. */
+            activeDeviceCount: number;
+            /** @description Compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring. */
+            byteLength: number;
+            /** @description When the head state was stored. */
+            headStoredAt: string;
+            /** @description The head state's key epoch. */
+            keyEpoch: number;
+            /** @description The number of stored states, which is the head's version. */
+            length: number;
+            /** @description Devices the chain held and later removed. */
+            removedDeviceCount: number;
         } & {
             [key: string]: unknown;
         };

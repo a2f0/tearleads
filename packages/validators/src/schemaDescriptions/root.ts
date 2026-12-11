@@ -7,6 +7,7 @@ import {
   RootDataUsageReportResponseSchema,
   RootIdentitiesResponseSchema,
   RootIdentityDetailResponseSchema,
+  RootIdentityDeviceChainResponseSchema,
   RootIdentityOrganizationBillingResponseSchema,
   RootIdentityOrganizationResponseSchema,
   RootIdentityOrganizationsResponseSchema,
@@ -49,8 +50,26 @@ describeSchema(
 );
 
 describeSchema(
+  RootIdentityDeviceChainResponseSchema,
+  "The size of an identity's signed device chain.",
+  {
+    activeDeviceCount: "Devices the head state names.",
+    byteLength:
+      "Compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring.",
+    headStoredAt: "When the head state was stored.",
+    keyEpoch: "The head state's key epoch.",
+    length: "The number of stored states, which is the head's version.",
+    removedDeviceCount: "Devices the chain held and later removed.",
+  },
+);
+
+describeSchema(
   RootIdentityDetailResponseSchema,
-  "One identity with its live sessions.",
+  "One identity with its live sessions and device chain size.",
+  {
+    deviceChain:
+      "The identity's device chain size, or null when it stores no chain state.",
+  },
 );
 
 describeSchema(
