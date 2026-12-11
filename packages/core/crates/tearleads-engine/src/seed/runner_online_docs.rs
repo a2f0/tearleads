@@ -71,6 +71,11 @@ where
             return Ok(());
         }
         if let Some(existing_doc_id) = existing.document_id.as_deref() {
+            if existing.access_state_hash.is_none() {
+                return Err(SeedError::InvalidSpec(format!(
+                    "local seeded document {local_id} ({existing_doc_id}) has no synced access_state_hash; offline demo seeding and online API seeding must use separate databases"
+                )));
+            }
             report.documents_skipped_existing += 1;
             report.attachments_uploaded += resume_existing_doc_vacant_attachments(
                 storage,

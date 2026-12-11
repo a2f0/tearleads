@@ -29,7 +29,7 @@ use super::SeedError;
 use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
 use super::runner::{SeedContinuityOnlineInput, seed_continuity_online};
 use super::tests_idempotency::child_projection_from_create;
-use super::tests_online::build_mini_online_source;
+use super::tests_metadata_guards::build_mini_online_source;
 
 struct UnusedRegistrar;
 
@@ -92,6 +92,9 @@ fn handle_stateful_online_http(
                 "metadataDocument": doc_create_ack(&body["metadataDocument"]),
             }),
         );
+    }
+    if req.url.ends_with("/sync") && req.url.contains("/documents/") {
+        return handle_document_sync_ack(req);
     }
     if req.url.ends_with("/documents") {
         st.doc_posts += 1;
@@ -303,6 +306,39 @@ fn online_seeding_surfaces_409_when_remote_doc_exists_without_local_state() {
         err,
         SeedError::Sync(SyncError::HttpStatus { status: 409, .. })
     ));
+}
+
+pub(super) fn handle_document_sync_ack(req: &HttpRequest) -> HttpResponse {
+    let body: Value = serde_json::from_slice(&req.body).unwrap();
+    let doc_id = req
+        .url
+        .split("/documents/")
+        .nth(1)
+        .unwrap()
+        .strip_suffix("/sync")
+        .unwrap();
+    let accepted: Vec<Value> = body
+        .get("outgoingUpdates")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().map(|u| u["id"].clone()).collect())
+        .unwrap_or_default();
+    status_resp(
+        200,
+        &json!({
+            "documentId": doc_id,
+            "commitLsn": "0/16B3749",
+            "commitLsnMode": "tracked",
+            "acceptedOutgoingUpdateIds": accepted,
+            "contentKeyBundles": [],
+            "pullPage": {
+                "hasMore": false,
+                "nextCursor": Value::Null,
+                "throughUpdateCount": 0,
+                "throughUpdateId": Value::Null,
+            },
+            "updates": [],
+        }),
+    )
 }
 
 pub(super) fn handle_attachment_upload_http(req: &HttpRequest) -> HttpResponse {

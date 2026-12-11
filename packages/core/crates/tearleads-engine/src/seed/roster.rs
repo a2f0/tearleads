@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
 use tearleads_client::repos::org_read_model::{
     OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole, OrgGroupMemberRow,
 };
@@ -26,6 +26,10 @@ use crate::sync::validate_path_segment;
 use super::SeedError;
 use super::deterministic::derive_member_recovery_key;
 use super::documents::ContinuityGroup;
+pub use super::group_metadata::{
+    GROUP_METADATA_FORMAT, GroupMetadataKey, decrypt_group_metadata, encrypt_group_metadata,
+    is_forbidden_group_name_char,
+};
 use super::roster_grants::{
     collect_projection_targets, ensure_custom_group_with_members, extract_encapsulation_public_key,
     extract_member_envelopes,
@@ -207,6 +211,9 @@ pub struct RosterProvisioningContext<'a> {
     pub known_member_targets: BTreeMap<String, MemberEncryptionTarget>,
     /// Optional pre-created roster profile document IDs keyed by `contact_id`.
     pub profile_document_ids: BTreeMap<String, String>,
+    /// Optional container KEK material (`group-metadata-v1`) required to encrypt
+    /// custom group display names whenever a new custom group is created.
+    pub group_metadata_key: Option<GroupMetadataKey<'a>>,
     /// Canonical ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS.sssZ`).
     pub signed_at: &'a str,
 }
@@ -252,8 +259,9 @@ pub struct RosterSeedReport {
 /// # Errors
 /// Returns [`SeedError`] on invalid IDs, registration failure, policy authoring
 /// failure, or HTTP error.
-pub fn provision_roster_groups<H, K, R, M>(
+pub fn provision_roster_groups<H, K, C, R, M>(
     client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
     rng: &mut R,
     registrar: &mut M,
     groups: &[ContinuityGroup],
@@ -262,6 +270,7 @@ pub fn provision_roster_groups<H, K, R, M>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
@@ -295,6 +304,7 @@ where
 
         let policy_ref = ensure_custom_group_with_members(
             client,
+            crypto,
             rng,
             &group.name,
             &group_member_refs,

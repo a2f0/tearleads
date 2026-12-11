@@ -297,7 +297,8 @@ pub fn resolve_seed_calendar_document(
 /// out-of-range offset (e.g. `+25:00`).
 pub fn seed_tracker_row(row: &OrderedFields) -> Result<OrderedFields, SeedError> {
     let source = row.get("measuredAt").unwrap_or("");
-    let (wall_clock, offset_ok) = strip_iso_tz_offset(source);
+    let (raw_wall_clock, offset_ok) = strip_iso_tz_offset(source);
+    let wall_clock = raw_wall_clock.trim();
     if !offset_ok || !is_valid_tracker_wall_clock(wall_clock) {
         return Err(SeedError::InvalidSpec(format!(
             "Invalid seed tracker measurement time: {source}"
@@ -334,8 +335,7 @@ fn strip_iso_tz_offset(source: &str) -> (&str, bool) {
 
 /// Validates `YYYY-MM-DDTHH:MM[:SS[.fff]]` with real Gregorian calendar bounds,
 /// matching `trackerGraphTimestamp`.
-fn is_valid_tracker_wall_clock(value: &str) -> bool {
-    let trimmed = value.trim();
+fn is_valid_tracker_wall_clock(trimmed: &str) -> bool {
     if trimmed.len() < 16 || trimmed.as_bytes().get(10) != Some(&b'T') {
         return false;
     }

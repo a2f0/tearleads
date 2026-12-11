@@ -96,6 +96,9 @@ pub struct SeedContinuityLocalReport {
 /// deterministic IDs, full Loro CRDT snapshots across all document kinds,
 /// materialized search/calendar/contact projections, and idempotent re-run skips.
 ///
+/// Offline demo seeding and online API seeding
+/// ([`seed_continuity_online`]) must use separate SQLite databases.
+///
 /// # Errors
 /// Returns [`SeedError`] on asset validation, CRDT, projection, or storage failure.
 pub fn seed_continuity_local<S, B, K, A>(

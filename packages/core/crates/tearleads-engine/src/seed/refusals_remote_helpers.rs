@@ -18,13 +18,12 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{
-    ContainerMutationContext, create_container, verify_container_writer_projection,
-};
+use crate::sync::mutations::{ContainerMutationContext, verify_container_writer_projection};
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 
 use super::SeedError;
+use super::container_metadata::{create_or_fetch_named_container, unique_child_folder_name};
 use super::deterministic::{
     SYNC_REFUSALS_NAMESPACE, TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME,
     derive_organization_trash_system_slot, derive_seed_local_id, derive_stable_document_id,
@@ -117,6 +116,7 @@ pub(super) fn ensure_remote_refusal_folder<S, H, K, C, R>(
     held_citations: &mut HeldProjectionCitations,
     parent_projection: &Value,
     folder_id: &str,
+    desired_name: &str,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SeedError>
@@ -135,29 +135,26 @@ where
             mutation_ctx,
         );
     }
-    match create_container(
+    let display_name = if let Some(parent_id) = projection_leaf_container_id(parent_projection) {
+        unique_child_folder_name(storage, parent_id, desired_name)?
+    } else {
+        desired_name.to_owned()
+    };
+    let (proj, _) = create_or_fetch_named_container(
         storage,
         sync_client,
         crypto,
         rng,
         held_citations,
         parent_projection.clone(),
-        Some(folder_id),
+        folder_id,
         None,
+        &display_name,
         None,
-        &[],
         mutation_ctx,
         known_keks,
-    ) {
-        Ok(created) => Ok(created.writer_projection),
-        Err(SyncError::HttpStatus { status: 409, .. }) => fetch_verified_container_projection(
-            sync_client,
-            folder_id,
-            held_citations,
-            mutation_ctx,
-        ),
-        Err(err) => Err(SeedError::Sync(err)),
-    }
+    )?;
+    Ok(proj)
 }
 
 pub(super) fn projection_leaf_parent_id(projection: &Value) -> Option<&str> {

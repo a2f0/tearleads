@@ -19,7 +19,10 @@ use super::SeedError;
 use super::deterministic::{
     SYNC_REFUSALS_NAMESPACE, derive_collaborator_recovery_key, derive_seed_uuid,
 };
-use super::refusals::default_sync_refusals_guide_text;
+use super::refusals::{
+    READ_ONLY_SHARED_FOLDER_NAME, SYNC_REFUSALS_FOLDER_NAME, TRASHED_FOLDER_NAME,
+    default_sync_refusals_guide_text,
+};
 use super::refusals_remote_helpers::{
     ensure_remote_refusal_folder, ensure_remote_refusal_note, find_trash_container_id,
     has_direct_user_read_grant, projection_leaf_parent_id,
@@ -112,6 +115,7 @@ where
         held_citations,
         &input.root_projection,
         &sync_refusals_folder_id,
+        SYNC_REFUSALS_FOLDER_NAME,
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
@@ -200,6 +204,7 @@ where
         held_citations,
         &input.root_projection,
         &trashed_folder_id,
+        TRASHED_FOLDER_NAME,
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
@@ -313,6 +318,7 @@ where
         held_citations,
         collab_root_projection,
         &folder_id,
+        READ_ONLY_SHARED_FOLDER_NAME,
         collab_mutation_ctx,
         collab_known_keks,
     )?;

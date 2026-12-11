@@ -27,38 +27,19 @@ use crate::sync_container_test_helpers::{
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::SeedError;
-use super::deterministic::seed_digest_bytes;
-use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
+use super::roster::{
+    GroupMetadataKey, MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext,
+    decrypt_group_metadata,
+};
 use super::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
 };
 use super::spec::MemoryAssetSource;
 use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
-use super::tests_online_resume::{doc_create_ack, handle_attachment_upload_http};
-
-pub(super) fn build_mini_online_source() -> MemoryAssetSource {
-    let seed_json = json!({
-        "schemaVersion": 8,
-        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-        "contacts": [
-            { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } }
-        ],
-        "notes": [{ "text": "Welcome Note" }],
-        "files": [{
-            "kind": "pdf",
-            "fields": { "title": "Receipt" },
-            "attachments": [{ "file": "receipt.pdf", "mimeType": "application/pdf" }]
-        }],
-        "groups": [{ "name": "Family", "members": ["rosa"] }],
-        "folders": [{
-            "name": "SharedDocs",
-            "grants": [{ "group": "Family", "access": "write" }],
-            "notes": [{ "text": "Shared folder note" }]
-        }]
-    })
-    .to_string();
-    pack_online_source(seed_json)
-}
+use super::tests_metadata_guards::pack_online_source;
+use super::tests_online_resume::{
+    doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
+};
 
 fn build_multi_member_multi_grant_source() -> MemoryAssetSource {
     let seed_json = json!({
@@ -89,25 +70,6 @@ fn build_multi_member_multi_grant_source() -> MemoryAssetSource {
     })
     .to_string();
     pack_online_source(seed_json)
-}
-
-fn pack_online_source(seed_json: String) -> MemoryAssetSource {
-    let pdf = b"%PDF-1.7-SEED-RECEIPT".to_vec();
-    let expectations = r#"{"schemaVersion":1}"#.to_owned();
-    let manifest = json!({
-        "files": [
-            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_bytes(seed_json.as_bytes()) },
-            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": seed_digest_bytes(expectations.as_bytes()) },
-            { "path": "tearleads/receipt.pdf", "bytes": pdf.len(), "sha256": seed_digest_bytes(&pdf) }
-        ]
-    })
-    .to_string();
-    let mut src = MemoryAssetSource::new();
-    src.insert("manifest.json", manifest.into_bytes());
-    src.insert("tearleads/seed.json", seed_json.into_bytes());
-    src.insert("tearleads/expectations.json", expectations.into_bytes());
-    src.insert("tearleads/receipt.pdf", pdf);
-    src
 }
 
 struct FakeRegistrar {
@@ -174,6 +136,7 @@ fn make_roster_ctx<'a>(
     owner_signing_private_key: &'a [u8],
     owner_proj: &'a PrincipalProjectionEntry,
     owner_enc_target: &'a MemberEncryptionTarget,
+    group_metadata_key: GroupMetadataKey<'a>,
 ) -> RosterProvisioningContext<'a> {
     let mut existing_custom = BTreeMap::new();
     existing_custom.insert(
@@ -231,6 +194,7 @@ fn make_roster_ctx<'a>(
         group_members: Vec::new(),
         known_member_targets: BTreeMap::new(),
         profile_document_ids: BTreeMap::new(),
+        group_metadata_key: Some(group_metadata_key),
         signed_at: "2026-04-01T00:00:00.000Z",
     }
 }
@@ -246,6 +210,8 @@ fn assert_online_roster_and_manifest_invariants(
     registrar_calls: usize,
     admin_policies: &BTreeMap<String, Vec<Value>>,
     srv: &StrictOnlineServer,
+    crypto: PureRustBulkCrypto,
+    group_meta_key: &GroupMetadataKey<'_>,
 ) {
     assert_eq!(report.documents_created, 5);
     assert_eq!(report.folders_created, 1);
@@ -257,6 +223,16 @@ fn assert_online_roster_and_manifest_invariants(
     assert_eq!(roster_rep.member_group_additions, 2);
     assert_eq!(roster_rep.custom_group_additions, 2);
     assert_eq!(registrar_calls, 2);
+    let grp_pol =
+        &admin_policies["https://api.tearleads.test/organizations/org-1/groups"][0]["groupPolicy"];
+    let raw = grp_pol.to_string();
+    assert!(!raw.contains("Medical") && !raw.contains("TWVkaWNhbA=="));
+    let gid = grp_pol["state"]["principalId"].as_str().unwrap();
+    let ct = grp_pol["encryptedPayload"]["ciphertext"].as_str().unwrap();
+    assert_eq!(
+        decrypt_group_metadata(&crypto, group_meta_key, gid, ct).unwrap(),
+        "Medical"
+    );
 
     // Second admission into Members and Family must retain ALL 3 member envelopes.
     for suffix in [
@@ -300,6 +276,22 @@ fn owner_roster_entries(alice: &UserActor) -> (PrincipalProjectionEntry, MemberE
     (proj, target)
 }
 
+fn make_admin_client<'a, H: tearleads_client::ports::HttpPort>(
+    http: &'a mut H,
+    clock: &'a FixedClock,
+) -> AdminHttpClient<'a, H, FixedClock> {
+    let mut client = AdminHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
+    client
+        .set_session(SessionContext {
+            user_id: "alice".to_owned(),
+            token: "tok-admin".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    client
+}
+
 #[test]
 fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
     let dir = TempTestDir::new("seed-online-full");
@@ -313,8 +305,7 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
     seed_container(&mut db, "ctr-root", "org-1", None, true);
 
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
+    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
     let group_policies = BTreeMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let mutation_ctx = make_ctx(
@@ -325,9 +316,21 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
         &signer_keys,
     );
     let (owner_proj, owner_enc_target) = owner_roster_entries(&alice);
-    let owner_key = [5_u8; 32];
-    let mut roster_ctx =
-        make_roster_ctx(&mut rng, &alice, &owner_key, &owner_proj, &owner_enc_target);
+    let (owner_key, meta_kek) = ([5_u8; 32], [9_u8; 32]);
+    let group_meta_key = GroupMetadataKey {
+        organization_id: "org-1",
+        container_id: "ctr-root",
+        container_key_epoch_id: "epoch-root-1",
+        key_material: &meta_kek,
+    };
+    let mut roster_ctx = make_roster_ctx(
+        &mut rng,
+        &alice,
+        &owner_key,
+        &owner_proj,
+        &owner_enc_target,
+        group_meta_key,
+    );
 
     let admin_policies: RefCell<BTreeMap<String, Vec<Value>>> = RefCell::new(BTreeMap::new());
     let mut admin_http = DynamicMockHttp::new(|req: &HttpRequest| {
@@ -339,19 +342,9 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
             .push(body);
         status_resp(200, &json!({ "ok": true }))
     });
-    let mut admin_client =
-        AdminHttpClient::new("https://api.tearleads.test", &mut admin_http, &clock).unwrap();
-    admin_client
-        .set_session(SessionContext {
-            user_id: "alice".to_owned(),
-            token: "tok-admin".to_owned(),
-            issued_at_ms: clock.0,
-            login_ws_ticket: None,
-        })
-        .unwrap();
+    let mut admin_client = make_admin_client(&mut admin_http, &clock);
 
-    let mut initial_projs = BTreeMap::new();
-    initial_projs.insert("ctr-root".to_owned(), root.writer_projection.clone());
+    let initial_projs = BTreeMap::from([("ctr-root".to_owned(), root.writer_projection.clone())]);
     let srv = RefCell::new(StrictOnlineServer {
         projections: initial_projs,
         share_count: 0,
@@ -398,6 +391,8 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
         registrar.calls.len(),
         &admin_policies.borrow(),
         &srv.borrow(),
+        crypto,
+        &group_meta_key,
     );
 }
 
@@ -455,6 +450,9 @@ fn handle_online_seed_http(req: &HttpRequest, srv: &mut StrictOnlineServer) -> H
         srv.projections.insert(cid, next_proj);
         srv.share_count += 1;
         return status_resp(200, &ack);
+    }
+    if req.url.ends_with("/sync") && req.url.contains("/documents/") {
+        return handle_document_sync_ack(req);
     }
     if req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();

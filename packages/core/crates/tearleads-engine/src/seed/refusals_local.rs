@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::ports::{ClockPort, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
@@ -14,6 +13,7 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::set_document_text;
 use crate::crdt::{
@@ -53,77 +53,104 @@ where
     let key = input.signing_private_key;
     let detached_org = derive_seed_uuid(key, SYNC_REFUSALS_NAMESPACE, "detached-former-team-org")?;
 
-    let (foreign_parent, path_too_deep) = seed_blocked_folder_creates(storage, input, &ts)?;
-    let (active_orphan, detached_orphan, retained_folder, pending_move, remotely_purged) =
-        seed_recovery_fixtures(storage, input, &detached_org, &ts)?;
+    run_seed_in_savepoint(storage, "seed_sync_refusals_local", |tx| {
+        let (foreign_parent, path_too_deep) = seed_blocked_folder_creates(tx, input, &ts)?;
+        let (active_orphan, detached_orphan, retained_folder, pending_move, remotely_purged) =
+            seed_recovery_fixtures(tx, input, &detached_org, &ts)?;
 
-    let mut outbound_ids =
-        seed_outbound_refusals(storage, &path_too_deep, input.organization_id, key, &ts)?;
-    let incoming_quarantined =
-        seed_quarantined_document(storage, &path_too_deep, input.organization_id, key, &ts)?;
-    let mut move_ids = seed_refused_document_moves(storage, input, key, &ts)?;
+        let mut outbound_ids =
+            seed_outbound_refusals(tx, &path_too_deep, input.organization_id, key, &ts)?;
+        let incoming_quarantined =
+            seed_quarantined_document(tx, &path_too_deep, input.organization_id, key, &ts)?;
+        let mut move_ids = seed_refused_document_moves(tx, input, key, &ts)?;
 
-    let notice_id = if input.include_local_sync_notice {
-        Some(seed_local_sync_notice(
-            storage,
-            input.organization_id,
-            &path_too_deep,
-            key,
-            &ts,
-        )?)
-    } else {
-        let stale_nid = derive_seed_uuid(
-            key,
-            SYNC_REFUSALS_NAMESPACE,
-            "notice/container-move-reverted",
-        )?;
-        exec_raw(
-            storage,
-            r#"DELETE FROM "local_sync_notices" WHERE id = ?1"#,
-            vec![SqlValue::Text(stale_nid)],
-        )?;
-        None
-    };
+        let notice_id = if input.include_local_sync_notice {
+            Some(seed_local_sync_notice(
+                tx,
+                input.organization_id,
+                &path_too_deep,
+                key,
+                &ts,
+            )?)
+        } else {
+            let stale_nid = derive_seed_uuid(
+                key,
+                SYNC_REFUSALS_NAMESPACE,
+                "notice/container-move-reverted",
+            )?;
+            exec_raw(
+                tx,
+                r#"DELETE FROM "local_sync_notices" WHERE id = ?1"#,
+                vec![SqlValue::Text(stale_nid)],
+            )?;
+            None
+        };
 
-    let fixture_count = 2
-        + 5
-        + OUTBOUND_DOCUMENT_REFUSALS.len()
-        + 1
-        + REFUSED_DOCUMENT_MOVES.len()
-        + usize::from(notice_id.is_some());
+        let fixture_count = 2
+            + 5
+            + OUTBOUND_DOCUMENT_REFUSALS.len()
+            + 1
+            + REFUSED_DOCUMENT_MOVES.len()
+            + usize::from(notice_id.is_some());
 
-    Ok(SeedSyncRefusalsLocalResult {
-        blocked_container_create_ids: BlockedContainerCreateIds {
-            foreign_parent,
-            path_too_deep,
-        },
-        detached_organization_id: detached_org,
-        detached_pending_folder_move_id: pending_move,
-        detached_retained_folder_id: retained_folder,
-        document_local_ids: RefusalDocumentLocalIds {
-            active_orphan,
-            detached_orphan,
-            incoming_quarantined,
-            move_access_denied: move_ids.remove("move_access_denied").unwrap_or_default(),
-            move_destination_deleted: move_ids.remove("destination_deleted").unwrap_or_default(),
-            move_partially_applied: move_ids
-                .remove("move_partially_applied")
-                .unwrap_or_default(),
-            rekey_exhausted: outbound_ids
-                .remove("rekey_attempts_exhausted")
-                .unwrap_or_default(),
-            remotely_purged,
-            request_too_large: outbound_ids.remove("request_too_large").unwrap_or_default(),
-            two_factor_required: outbound_ids
-                .remove("two_factor_required")
-                .unwrap_or_default(),
-            write_access_denied: outbound_ids
-                .remove("write_access_denied")
-                .unwrap_or_default(),
-        },
-        fixture_count,
-        notice_id,
+        Ok(SeedSyncRefusalsLocalResult {
+            blocked_container_create_ids: BlockedContainerCreateIds {
+                foreign_parent,
+                path_too_deep,
+            },
+            detached_organization_id: detached_org.clone(),
+            detached_pending_folder_move_id: pending_move,
+            detached_retained_folder_id: retained_folder,
+            document_local_ids: RefusalDocumentLocalIds {
+                active_orphan,
+                detached_orphan,
+                incoming_quarantined,
+                move_access_denied: move_ids.remove("move_access_denied").unwrap_or_default(),
+                move_destination_deleted: move_ids
+                    .remove("destination_deleted")
+                    .unwrap_or_default(),
+                move_partially_applied: move_ids
+                    .remove("move_partially_applied")
+                    .unwrap_or_default(),
+                rekey_exhausted: outbound_ids
+                    .remove("rekey_attempts_exhausted")
+                    .unwrap_or_default(),
+                remotely_purged,
+                request_too_large: outbound_ids.remove("request_too_large").unwrap_or_default(),
+                two_factor_required: outbound_ids
+                    .remove("two_factor_required")
+                    .unwrap_or_default(),
+                write_access_denied: outbound_ids
+                    .remove("write_access_denied")
+                    .unwrap_or_default(),
+            },
+            fixture_count,
+            notice_id,
+        })
     })
+}
+
+fn run_seed_in_savepoint<S, T, F>(
+    storage: &mut S,
+    savepoint_name: &str,
+    operation: F,
+) -> Result<T, SeedError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<T, SeedError>,
+{
+    let mut deferred_err: Option<SeedError> = None;
+    match run_in_savepoint(storage, savepoint_name, |tx| match operation(tx) {
+        Ok(val) => Ok(val),
+        Err(SeedError::Repo(repo_err)) => Err(repo_err),
+        Err(other) => {
+            deferred_err = Some(other);
+            Err(RepoError::InvalidInput("seed savepoint aborted".to_owned()))
+        }
+    }) {
+        Ok(val) => Ok(val),
+        Err(repo_err) => Err(deferred_err.unwrap_or(SeedError::Repo(repo_err))),
+    }
 }
 
 fn seed_outbound_refusals<S: StoragePort + ?Sized>(

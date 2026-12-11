@@ -12,14 +12,16 @@ use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
-use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef, create_container};
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::calendar_resolve::format_utc_iso_date;
-use super::deterministic::{seed_folder_id, seed_system_container_id};
+use super::container_metadata::{create_or_fetch_named_container, unique_child_folder_name};
+use super::deterministic::{
+    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_folder_id, seed_system_container_id,
+};
 use super::documents::{
     ContinuityFolder, continuity_documents, continuity_folders, continuity_groups,
 };
@@ -99,6 +101,9 @@ pub struct SeedContinuityOnlineReport {
 /// `ClockPort`, and `SeedAssetSource`, with optional `--roster` provisioning
 /// via `admin::policy_mutations_ops` and `sync::mutations::share_container`.
 ///
+/// Offline demo seeding ([`super::runner::seed_continuity_local`]) and online
+/// API seeding must use separate SQLite databases.
+///
 /// # Errors
 /// Returns [`SeedError`] on asset validation, HTTP/protocol, crypto, or storage error.
 #[allow(clippy::too_many_arguments)]
@@ -144,7 +149,8 @@ where
     let mut group_policies_by_name: BTreeMap<String, GroupPrincipalPolicyRef> = BTreeMap::new();
     let roster_report = if let Some((admin_client, registrar, roster_ctx)) = roster_opt.as_mut() {
         let groups = continuity_groups(&assets.spec)?;
-        let r = provision_roster_groups(admin_client, rng, *registrar, &groups, roster_ctx)?;
+        let r =
+            provision_roster_groups(admin_client, crypto, rng, *registrar, &groups, roster_ctx)?;
         group_policies_by_name = r.group_policies_by_name.clone();
         Some(r)
     } else {
@@ -254,29 +260,20 @@ where
     }
     let contacts_id =
         seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
-    let proj = match create_container(
+    let (proj, _) = create_or_fetch_named_container(
         storage,
         sync_client,
         crypto,
         rng,
         held_citations,
         input.root_projection.clone(),
-        Some(&contacts_id),
-        None,
+        &contacts_id,
         Some(&active_slot),
-        &[],
+        CONTACTS_CONTAINER_NAME,
+        Some(CONTACTS_CONTAINER_ICON),
         &input.mutation_ctx,
         &mut input.known_keks,
-    ) {
-        Ok(created) => created.writer_projection,
-        Err(SyncError::HttpStatus { status: 409, .. }) => fetch_verified_container_projection(
-            sync_client,
-            &contacts_id,
-            held_citations,
-            &input.mutation_ctx,
-        )?,
-        Err(err) => return Err(SeedError::Sync(err)),
-    };
+    )?;
     input
         .container_projections
         .insert(contacts_id.clone(), proj);
@@ -441,35 +438,26 @@ where
                 "missing parent container projection for {parent_id}"
             ))
         })?;
-    let proj = match create_container(
+    let display_name = unique_child_folder_name(storage, parent_id, &folder.name)?;
+    let (proj, created_new) = create_or_fetch_named_container(
         storage,
         sync_client,
         crypto,
         rng,
         held_citations,
         parent_proj,
-        Some(&folder_id),
+        &folder_id,
         None,
+        &display_name,
         None,
-        &[],
         &input.mutation_ctx,
         &mut input.known_keks,
-    ) {
-        Ok(created) => {
-            report.folders_created += 1;
-            created.writer_projection
-        }
-        Err(SyncError::HttpStatus { status: 409, .. }) => {
-            report.folders_existing += 1;
-            fetch_verified_container_projection(
-                sync_client,
-                &folder_id,
-                held_citations,
-                &input.mutation_ctx,
-            )?
-        }
-        Err(err) => return Err(SeedError::Sync(err)),
-    };
+    )?;
+    if created_new {
+        report.folders_created += 1;
+    } else {
+        report.folders_existing += 1;
+    }
     input
         .container_projections
         .insert(folder_id.clone(), proj.clone());

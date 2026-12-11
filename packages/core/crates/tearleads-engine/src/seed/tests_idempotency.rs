@@ -26,6 +26,7 @@ use super::refusals::{
     seed_read_only_collaborator_refusal_share, seed_sync_refusals_owner_remote,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
+use super::tests_online_resume::handle_document_sync_ack;
 use super::tests_refusals::{refusal_doc_ack, seed_owner_trash_container};
 
 struct RefusalServerState {
@@ -301,6 +302,10 @@ fn handle_idempotent_refusal_http(
         );
         st.projections.insert(cid, next_proj);
         return status_resp(200, &ack);
+    }
+    if req.url.ends_with("/sync") && req.url.contains("/documents/") {
+        st.calls.push("sync-metadata".to_owned());
+        return handle_document_sync_ack(req);
     }
     if req.url.ends_with("/documents") {
         st.calls.push("create-document".to_owned());

@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
@@ -27,12 +26,14 @@ use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
+use super::group_metadata::encrypt_group_metadata;
 use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::spec::{SeedFolderAccess, SeedFolderGrant};
 
-pub(super) fn ensure_custom_group_with_members<H, K, R>(
+pub(super) fn ensure_custom_group_with_members<H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
     rng: &mut R,
     group_name: &str,
     members: &[RegisteredSeedMember],
@@ -42,10 +43,11 @@ pub(super) fn ensure_custom_group_with_members<H, K, R>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
     let Some(mut snapshot) = ctx.existing_custom_groups.get(group_name).cloned() else {
-        return create_new_custom_group(client, rng, group_name, members, ctx, report);
+        return create_new_custom_group(client, crypto, rng, group_name, members, ctx, report);
     };
 
     for m in members {
@@ -93,8 +95,9 @@ where
     Ok(snapshot_to_policy_ref(&snapshot))
 }
 
-fn create_new_custom_group<H, K, R>(
+fn create_new_custom_group<H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
     rng: &mut R,
     group_name: &str,
     members: &[RegisteredSeedMember],
@@ -104,8 +107,18 @@ fn create_new_custom_group<H, K, R>(
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let meta_key = ctx.group_metadata_key.ok_or_else(|| {
+        SeedError::InvalidSpec("Group metadata encryption context is unavailable".to_owned())
+    })?;
+    if meta_key.organization_id != ctx.organization_id {
+        return Err(SeedError::InvalidSpec(format!(
+            "Group metadata encryption key organization ({}) does not match roster organization ({})",
+            meta_key.organization_id, ctx.organization_id
+        )));
+    }
     let group_id = derive_seed_uuid(
         ctx.owner_signing_private_key,
         CONTINUITY_NAMESPACE,
@@ -121,7 +134,7 @@ where
             init_targets.push(m.to_encryption_target());
         }
     }
-    let payload_ct = encode_canonical_base64(json!({ "name": group_name }).to_string().as_bytes());
+    let payload_ct = encrypt_group_metadata(crypto, rng, &meta_key, &group_id, group_name)?;
     let signed_group = build_initial_group_policy(
         rng,
         &ctx.signer,

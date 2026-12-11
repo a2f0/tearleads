@@ -26,9 +26,11 @@ pub mod validate;
 /// `verify-seed` local and online content, placement, binding, and byte-level verifier.
 pub mod verify;
 
+mod container_metadata;
 mod document_create_plan;
 mod document_local_helpers;
 mod documents_prepare;
+mod group_metadata;
 mod refusals_local;
 mod refusals_recovery;
 mod refusals_remote;
@@ -49,6 +51,8 @@ mod tests_builder;
 mod tests_deterministic;
 #[cfg(test)]
 mod tests_idempotency;
+#[cfg(test)]
+mod tests_metadata_guards;
 #[cfg(test)]
 mod tests_online;
 #[cfg(test)]

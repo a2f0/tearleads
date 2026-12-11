@@ -286,9 +286,19 @@ where
 
     let built = build_seeded_loro_document(build_input)?;
     let mut blob_records = Vec::with_capacity(build_input.attachments.len());
+    let mut newly_written_keys: Vec<String> = Vec::new();
     for att in build_input.attachments {
         let storage_key = format!("blob-seed-{}", att.intent.content_sha256);
-        blob_store.write_blob(&storage_key, &att.bytes)?;
+        let existed = blob_store.read_blob(&storage_key)?.is_some();
+        if let Err(err) = blob_store.write_blob(&storage_key, &att.bytes) {
+            for key in newly_written_keys.iter().rev() {
+                let _ = blob_store.delete_blob(key);
+            }
+            return Err(SeedError::Blob(err));
+        }
+        if !existed {
+            newly_written_keys.push(storage_key.clone());
+        }
         blob_records.push(AttachmentBlobProjectionRecord {
             local_id: params.local_id.to_owned(),
             slot_id: att.intent.slot_id.clone(),
@@ -302,7 +312,12 @@ where
         });
     }
 
-    persist_seeded_document_local(storage, params, &built, &blob_records)?;
+    if let Err(err) = persist_seeded_document_local(storage, params, &built, &blob_records) {
+        for key in newly_written_keys.iter().rev() {
+            let _ = blob_store.delete_blob(key);
+        }
+        return Err(err);
+    }
 
     Ok(LocalSeedDocumentOutcome::Created {
         local_id: params.local_id.to_owned(),

@@ -35,6 +35,7 @@ use super::refusals::{
     seed_sync_refusals_owner_remote,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
+use super::tests_online_resume::handle_document_sync_ack;
 
 fn count_rows(db: &mut impl StoragePort, sql: &str) -> i64 {
     let res = db
@@ -223,6 +224,37 @@ pub(super) fn seed_owner_trash_container(db: &mut impl StoragePort) {
     .unwrap();
 }
 
+fn assert_remote_owner_refusals(
+    db: &mut impl StoragePort,
+    owner_res: &super::refusals::SeedSyncRefusalsOwnerRemoteResult,
+) {
+    assert_eq!(owner_res.trash_container_id, "ctr-trash");
+    assert_eq!(
+        get_container(db, &owner_res.sync_refusals_folder_id)
+            .unwrap()
+            .unwrap()
+            .display_name
+            .as_deref(),
+        Some(super::refusals::SYNC_REFUSALS_FOLDER_NAME)
+    );
+    assert_eq!(
+        get_container(db, &owner_res.trashed_folder_id)
+            .unwrap()
+            .unwrap()
+            .display_name
+            .as_deref(),
+        Some(super::refusals::TRASHED_FOLDER_NAME)
+    );
+    assert_ne!(
+        owner_res.sync_refusals_folder_id,
+        owner_res.trashed_folder_id
+    );
+    assert_ne!(
+        owner_res.guide_document_id,
+        owner_res.trashed_note_document_id
+    );
+}
+
 #[test]
 fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     let dir = TempTestDir::new("seed-sync-refusals-remote");
@@ -243,8 +275,7 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     });
     let mut client = authed_mock_client(&mut http, &clock);
     let owner_keys = owner.caller_keys();
-    let mut owner_targets = BTreeMap::new();
-    owner_targets.insert("user-owner".to_owned(), owner.target.clone());
+    let owner_targets = BTreeMap::from([("user-owner".to_owned(), owner.target.clone())]);
     let empty_groups = BTreeMap::new();
     let owner_signers = signer_keys_for(&[&owner]);
     let owner_ctx = make_ctx(
@@ -274,21 +305,14 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
         },
     )
     .unwrap();
-    assert_eq!(owner_res.trash_container_id, "ctr-trash");
-    assert_ne!(
-        owner_res.sync_refusals_folder_id,
-        owner_res.trashed_folder_id
-    );
-    assert_ne!(
-        owner_res.guide_document_id,
-        owner_res.trashed_note_document_id
-    );
+    assert_remote_owner_refusals(&mut db, &owner_res);
 
     let collab_root = make_root_plan(&mut rng, "org-collab", "ctr-collab-root", &collab);
     let collab_keys = collab.caller_keys();
-    let mut collab_targets = BTreeMap::new();
-    collab_targets.insert("user-collab".to_owned(), collab.target.clone());
-    collab_targets.insert("user-owner".to_owned(), owner.target.clone());
+    let collab_targets = BTreeMap::from([
+        ("user-collab".to_owned(), collab.target.clone()),
+        ("user-owner".to_owned(), owner.target.clone()),
+    ]);
     let collab_signers = signer_keys_for(&[&collab]);
     let collab_ctx = make_ctx(
         &collab,
@@ -319,6 +343,14 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     )
     .unwrap();
     assert_eq!(collab_res.collaborator_user_id, "user-collab");
+    assert_eq!(
+        get_container(&mut db, &collab_res.read_only_shared_folder_id)
+            .unwrap()
+            .unwrap()
+            .display_name
+            .as_deref(),
+        Some(super::refusals::READ_ONLY_SHARED_FOLDER_NAME)
+    );
     assert_eq!(registrar.seen_keys.len(), 1);
     assert_eq!(
         registrar
@@ -378,6 +410,9 @@ fn handle_refusal_remote_http(
         let kr_opt = (!prev_kr.is_null()).then_some(prev_kr);
         let ack = ack_from_mutation_request(&body, Some(prev_state), kr_opt, None, None);
         return status_resp(200, &ack);
+    }
+    if req.url.ends_with("/sync") && req.url.contains("/documents/") {
+        return handle_document_sync_ack(req);
     }
     if req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
