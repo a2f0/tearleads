@@ -29,9 +29,9 @@ adds. It then runs the steps that the `pushGate` section of
 [`agent-tool.json`](../../agent-tool.json) declares, in order, stopping at the
 first failure: the quick static checks from `check:fast` (Biome formatting and
 lint, the TypeScript check of [`scripts/`](../../scripts/) and root configs
-(`typecheck:tools`), Knip, file names, skill placeholders, package
-assertions, canonical ordering, OpenAPI generation and compatibility, API
-migration history, formal maps, infrastructure parity, Ruby, ShellCheck,
+(`typecheck:tools`), Knip, file names, skill placeholders, Python usage,
+package assertions, canonical ordering, OpenAPI generation and compatibility,
+API migration history, formal maps, infrastructure parity, Ruby, ShellCheck,
 Markdown, and document links) and a source-shape check of each pushed range
 ([`lintPushedSourceShape.ts`](../../scripts/checks/lintPushedSourceShape.ts),
 which reads the push data agent-tool gives each step). A step finishes in
@@ -282,6 +282,25 @@ with arguments, while the file on disk still looks correct. Use `cut`, `sed`,
 or named variables instead; these skills read their arguments from the
 appended argument block. `bun run lint:skill-placeholders`, in `check:fast`,
 enforces it.
+
+## Python usage
+
+The repository's tooling is TypeScript run by Bun, or shell, and nothing it
+builds, tests, deploys, or documents needs a Python interpreter.
+`bun run lint:python-usage`, in `check:fast` and the push gate, fails on
+tracked Python sources and notebooks, on Python project manifests such as
+`pyproject.toml`, `requirements.txt`, `Pipfile`, and `.python-version`, and on
+tracked text that runs Python or installs it or its packages: an interpreter
+command or shebang, a Python code fence, an operating-system package of the
+interpreter or its tools, a package install or run through pip, uv, poetry, or
+a similar tool, or the GitHub Action that sets up Python. Prose that
+capitalizes the language's name passes; the lowercase spelling counts as a
+command. The patterns, and the few files allowed to contain them with the
+reason for each,
+live in [`scripts/checks/pythonUsage.ts`](../../scripts/checks/pythonUsage.ts).
+Managed skill copies listed in
+[`.agent-tool-skills.json`](../../.agent-tool-skills.json) are skipped: change
+those upstream.
 
 ## Canonical ordering
 
