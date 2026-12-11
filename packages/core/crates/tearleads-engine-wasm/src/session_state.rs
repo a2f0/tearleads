@@ -5,6 +5,7 @@
 use serde_json::Value;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
+use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_viewmodels::slice::{SliceId, SliceRevision};
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -34,6 +35,7 @@ impl std::fmt::Debug for InstalledBlobEncryption {
 pub struct WasmEngineState {
     pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
     pub(crate) sync: Option<WasmSyncRuntime>,
+    pub(crate) editing_sessions: DocumentSessionManager,
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
 }
 
@@ -55,6 +57,7 @@ impl WasmEngineState {
     pub fn clear(&mut self) {
         self.blob_encryption = None;
         self.sync = None;
+        self.editing_sessions.clear();
     }
 
     /// Returns the monotonic revision counter for `slice`.

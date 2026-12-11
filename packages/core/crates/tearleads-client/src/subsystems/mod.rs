@@ -5,6 +5,9 @@
 /// Container hydration, reconnect refresh, tree catch-up, and connect-attempt
 /// wait state machines.
 pub mod containers;
+/// Local document search & calendar index maintenance state machine.
+pub mod document_index;
+mod document_index_coordinator;
 /// Document attachment held-copy, owed listing read, and removed-slot detach
 /// state machines.
 pub mod documents;
@@ -17,6 +20,8 @@ pub mod keyring;
 /// single-update isolation state machines (`#3194`).
 pub mod loro;
 
+#[cfg(test)]
+mod document_index_tests;
 #[cfg(test)]
 mod tests;
 

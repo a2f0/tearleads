@@ -16,6 +16,7 @@ import type {
   EngineContainerTombstoneResult,
   EngineDomainMethods,
 } from "./engineCommandTypes";
+import { createAsyncSessionMethods } from "./engineSessionMethods";
 import {
   decodeSliceRevisions,
   decodeSliceSnapshot,
@@ -416,6 +417,7 @@ export function createAsyncEngineHost(
     ...createAsyncBlobAndBackupMethods(callJson),
     ...createAsyncContainerMethods(callJson),
     ...createAsyncDocumentMethods(callJson, peerSeed),
+    ...createAsyncSessionMethods(callJson, peerSeed),
     ...createAsyncProjectionAndOrgMethods(callJson),
     ...createAsyncSyncMethods(callJson),
   };

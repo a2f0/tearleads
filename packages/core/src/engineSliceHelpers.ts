@@ -366,7 +366,11 @@ export function dirtyEngineSlicesForMethod(
         "containers",
       ];
     case "saveDocument":
+    case "openDocumentSession":
+    case "applyDocumentSessionEdit":
       return dirtySlicesForSaveDocument(saveHints);
+    case "runIndexBackfillBatch":
+      return ["explorer", "calendar", "system-monitor"];
     case "deleteDocument":
       return [
         "explorer",

@@ -30,6 +30,10 @@ use crate::commands_org::{
     cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
     cmd_set_org_sync_pause,
 };
+use crate::commands_sessions::{
+    cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
+    cmd_open_document_session, cmd_run_index_backfill_batch,
+};
 use crate::commands_slices::{
     cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command,
 };
@@ -105,6 +109,11 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "saveDocument" => cmd_save_document(host, state, params),
         "readDocument" => cmd_read_document(host, params),
         "deleteDocument" => cmd_delete_document(host, state, params),
+        "openDocumentSession" => cmd_open_document_session(host, state, params),
+        "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
+        "closeDocumentSession" => cmd_close_document_session(state, params),
+        "inspectDocumentHistory" => cmd_inspect_document_history(host, params),
+        "runIndexBackfillBatch" => cmd_run_index_backfill_batch(host, params),
         "setDocumentContainerLinks" => cmd_set_document_container_links(host, params),
         "listDocumentContainerLinks" => cmd_list_document_container_links(host, params),
         "listDocumentHistory" => cmd_list_document_history(host, params),
@@ -155,6 +164,7 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
 
     match outcome {
         Ok(result) => {
+            evict_stale_editing_sessions(method, params, state);
             let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
             let dirty = dirty_slices_for_command(method, params, &result, sync_changed);
             if !dirty.is_empty() {
@@ -164,6 +174,20 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
                 .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
         }
         Err((code, message)) => err_json(code, &message),
+    }
+}
+
+fn evict_stale_editing_sessions(method: &str, params: &Value, state: &mut WasmEngineState) {
+    match method {
+        "saveDocument" | "deleteDocument" => {
+            if let Some(local_id) = params.get("localId").and_then(Value::as_str) {
+                let _ = state.editing_sessions.close_session(local_id);
+            }
+        }
+        "restoreBackup" | "deleteContainers" => {
+            state.editing_sessions.clear();
+        }
+        _ => {}
     }
 }
 

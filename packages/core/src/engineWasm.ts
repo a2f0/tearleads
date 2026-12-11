@@ -55,6 +55,30 @@ export type {
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
 export type {
+  EngineApplyDocumentSessionEditInput,
+  EngineCloseDocumentSessionResult,
+  EngineDocumentAttributionInterval,
+  EngineDocumentBlameReport,
+  EngineDocumentFieldBlame,
+  EngineDocumentFoundingUpdate,
+  EngineDocumentHistoryChange,
+  EngineDocumentHistoryStop,
+  EngineDocumentHistoryView,
+  EngineDocumentSessionAttachment,
+  EngineDocumentSessionCommitMode,
+  EngineDocumentSessionEdit,
+  EngineDocumentSessionRow,
+  EngineDocumentSessionSnapshot,
+  EngineDocumentSessionWriteAccess,
+  EngineDocumentValidationIssue,
+  EngineIndexBackfillBatchResult,
+  EngineInspectDocumentHistoryInput,
+  EngineInspectDocumentHistoryResult,
+  EngineOpenDocumentSessionInput,
+  EnginePeerWriterAttribution,
+  EngineSessionMethods,
+} from "./engineSessionTypes";
+export type {
   DirtySliceSaveHints,
   EngineGetSliceSnapshotInput,
 } from "./engineSliceHelpers";

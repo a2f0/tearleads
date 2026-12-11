@@ -1,3 +1,4 @@
+import type { EngineSessionMethods } from "./engineSessionTypes";
 import type { EngineWasmHostState } from "./engineWasmState";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type {
@@ -197,7 +198,7 @@ export interface EngineDeviceEnrollmentSummary {
   readonly updatedAt: string;
 }
 
-export interface EngineDomainMethods {
+export interface EngineDomainMethods extends EngineSessionMethods {
   version(): EngineWasmVersionInfo;
   migrateSchema(): EngineWasmMigrateResult;
   upsertContainer(params: EngineWasmContainerInput): { readonly id: string };

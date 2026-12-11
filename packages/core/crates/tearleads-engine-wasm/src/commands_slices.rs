@@ -84,7 +84,7 @@ fn push_effect_slices(result: &Value, out: &mut Vec<SliceId>) {
     }
 }
 
-fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
+pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
     let mut slices = vec![
         SliceId::Explorer,
         SliceId::DocumentSession,
@@ -93,7 +93,10 @@ fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId
         SliceId::SyncQueues,
         SliceId::SystemMonitor,
     ];
-    let kind = params.get("documentKind").and_then(Value::as_str);
+    let kind = params
+        .get("documentKind")
+        .or_else(|| result.get("documentKind"))
+        .and_then(Value::as_str);
     let contact_touched = result
         .get("contactChanged")
         .and_then(Value::as_bool)
@@ -148,6 +151,9 @@ pub(crate) fn dirty_slices_for_command(
             SliceId::SystemMonitor,
         ],
         "saveDocument" => dirty_slices_for_save_document(params, result),
+        "openDocumentSession" | "applyDocumentSessionEdit" | "runIndexBackfillBatch" => {
+            crate::commands_sessions::dirty_slices_for_session_command(method, result)
+        }
         "deleteDocument" => vec![
             SliceId::Explorer,
             SliceId::DocumentSession,
