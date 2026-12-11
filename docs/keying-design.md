@@ -42,6 +42,7 @@ boundaries.
   - [Verification, Recovery, And Threat Boundaries](./keying-design/container-keks.md#verification-recovery-and-threat-boundaries)
 - [Content keys](./keying-design/content-keys.md)
   - [Document Content Keys](./keying-design/content-keys.md#document-content-keys)
+  - [Content-Key And KEK Wrapping Suites](./keying-design/content-keys.md#content-key-and-kek-wrapping-suites)
   - [Blob Content Keys](./keying-design/content-keys.md#blob-content-keys)
   - [Local-First Create Intents](./keying-design/content-keys.md#local-first-create-intents)
 - [Verification](./keying-design/verification.md)
