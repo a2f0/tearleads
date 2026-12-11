@@ -1,0 +1,101 @@
+//! Continuity and demo dataset seeding, deterministic identifier/key
+//! derivation, multi-document CRDT builder across all 26 document kinds,
+//! roster/group-grant provisioning, `verify-seed` verifier, and
+//! `seed-sync-refusals` fixture generator.
+
+/// Relative calendar date resolution and tracker measurement wall-clock normalization.
+pub mod calendar_resolve;
+/// Deterministic HMAC/HKDF/SHA-1 seed IDs, member recovery keys, and system slots.
+pub mod deterministic;
+/// Multi-document CRDT seeding builder across all 26 kinds and signed `POST /documents` plans.
+pub mod document_builder;
+/// Continuity document/folder/group projections, slot resolution, and `continuitySeedTag`.
+pub mod documents;
+/// Insertion-order-preserving JSON value and serializer for bit-exact `seedTag` parity.
+pub mod ordered_json;
+/// Deterministic local and remote `seed-sync-refusals` fixture generator.
+pub mod refusals;
+/// Continuity roster, group, and folder-grant provisioning with pluggable [`roster::MemberRegistrar`].
+pub mod roster;
+/// Local/demo and online API Continuity seeding orchestrators and founding-seed check.
+pub mod runner;
+/// Continuity schema-v8 dataset model, manifest verification, and [`spec::SeedAssetSource`].
+pub mod spec;
+/// Strict Continuity schema-v8 specification validator.
+pub mod validate;
+/// `verify-seed` local and online content, placement, binding, and byte-level verifier.
+pub mod verify;
+
+mod document_create_plan;
+mod document_local_helpers;
+mod documents_prepare;
+mod refusals_local;
+mod refusals_recovery;
+mod refusals_remote;
+mod roster_grants;
+mod runner_local_additions;
+mod runner_online;
+mod runner_online_docs;
+mod spec_decode;
+mod validate_calendar;
+mod verify_content;
+mod verify_online;
+
+#[cfg(test)]
+mod tests_builder;
+#[cfg(test)]
+mod tests_deterministic;
+#[cfg(test)]
+mod tests_online;
+#[cfg(test)]
+mod tests_refusals;
+#[cfg(test)]
+mod tests_spec;
+#[cfg(test)]
+mod tests_verify_local;
+
+use tearleads_client::repos::RepoError;
+use thiserror::Error;
+
+use crate::blobs::BlobError;
+use crate::crdt::EngineCrdtError;
+use crate::sync::SyncError;
+
+/// Unified error type returned by Continuity seeding, verification, and refusal helpers.
+#[derive(Debug, Error)]
+pub enum SeedError {
+    /// Continuity `seed.json` failed JSON parsing or schema/semantic validation.
+    #[error("invalid seed specification: {0}")]
+    InvalidSpec(String),
+    /// Missing, invalid, empty, or manifest-mismatched fixture asset.
+    #[error("seed asset error: {0}")]
+    Asset(String),
+    /// Cryptographic derivation (HMAC, HKDF, BIP-39) failed.
+    #[error("seed crypto error: {0}")]
+    Crypto(String),
+    /// Built document failed `tearleads-client::projectors::project_document_state` validation.
+    #[error("seeded document {key} ({kind}) failed projector validation: {issues}")]
+    ProjectorValidation {
+        /// Continuity document positional key.
+        key: String,
+        /// Document kind.
+        kind: String,
+        /// Formatted validation issue summary.
+        issues: String,
+    },
+    /// `verify-seed` detected missing, misplaced, or tampered content/attachments.
+    #[error("seed verification failed: {0}")]
+    VerificationFailed(String),
+    /// Loro CRDT runtime failure.
+    #[error(transparent)]
+    Crdt(#[from] EngineCrdtError),
+    /// Local SQLite repository failure.
+    #[error(transparent)]
+    Repo(#[from] RepoError),
+    /// Encrypted blob store failure.
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+    /// Online sync/admin transport or cryptographic verification failure.
+    #[error(transparent)]
+    Sync(#[from] SyncError),
+}

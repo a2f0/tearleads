@@ -1,0 +1,347 @@
+//! Custom group creation/membership updates and idempotent folder group grants.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
+use tearleads_core::keying::base64::encode_canonical_base64;
+use zeroize::Zeroizing;
+
+use crate::admin::http::AdminHttpClient;
+use crate::admin::policy_mutations_ops::{
+    AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput,
+    OrgDirectorySuccessorInput, build_add_group_member_policy, build_initial_group_policy,
+    build_organization_directory_successor_policy,
+};
+use crate::admin::policy_types::{
+    CurrentPrincipalPolicySnapshot, MemberEncryptionTarget, OrganizationAuthorityDescriptor,
+    PrincipalMemberEnvelope, PrincipalProjectionEntry,
+};
+use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::{
+    ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef, share_container,
+};
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::validate_path_segment;
+
+use super::SeedError;
+use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
+use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
+use super::spec::{SeedFolderAccess, SeedFolderGrant};
+
+pub(super) fn ensure_custom_group_with_members<H, K, R>(
+    client: &mut AdminHttpClient<'_, H, K>,
+    rng: &mut R,
+    group_name: &str,
+    members: &[RegisteredSeedMember],
+    ctx: &mut RosterProvisioningContext<'_>,
+    report: &mut RosterSeedReport,
+) -> Result<GroupPrincipalPolicyRef, SeedError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let Some(mut snapshot) = ctx.existing_custom_groups.get(group_name).cloned() else {
+        return create_new_custom_group(client, rng, group_name, members, ctx, report);
+    };
+
+    for m in members {
+        if snapshot.projection.iter().any(|p| p.user_id == m.user_id) {
+            continue;
+        }
+        validate_path_segment(&snapshot.head.principal_id, "groupId")?;
+        let current_targets = collect_projection_targets(
+            &snapshot.projection,
+            &ctx.known_member_targets,
+            ctx.owner_encryption_target,
+        )?;
+        let target_proj = m.to_member_projection(ctx.identity_trust_domain);
+        let target_enc = m.to_encryption_target();
+        let signed = build_add_group_member_policy(
+            rng,
+            &ctx.signer,
+            &AddGroupMemberInput {
+                context: GroupPolicyUpdateContext {
+                    current: &snapshot,
+                    external_authority: Some(&ctx.admin_group_head),
+                    signed_at: ctx.signed_at,
+                    container_mutations: None,
+                },
+                target_member: &target_proj,
+                target_encryption: &target_enc,
+                current_member_targets: &current_targets,
+                signer_encryption_secret_key: ctx.owner_encryption_secret_key,
+            },
+        )?;
+        let path = format!(
+            "/organizations/{}/groups/{}/policies",
+            ctx.organization_id, snapshot.head.principal_id
+        );
+        let _ = client.post_json(&path, Some(&signed.request_json), true)?;
+        let pk_b64 = extract_encapsulation_public_key(&signed.request_json);
+        if !pk_b64.is_empty() {
+            snapshot.encapsulation_public_key = pk_b64;
+        }
+        snapshot.head = signed.head;
+        snapshot.projection.push(target_proj);
+        report.custom_group_additions += 1;
+    }
+    ctx.existing_custom_groups
+        .insert(group_name.to_owned(), snapshot.clone());
+    Ok(snapshot_to_policy_ref(&snapshot))
+}
+
+fn create_new_custom_group<H, K, R>(
+    client: &mut AdminHttpClient<'_, H, K>,
+    rng: &mut R,
+    group_name: &str,
+    members: &[RegisteredSeedMember],
+    ctx: &mut RosterProvisioningContext<'_>,
+    report: &mut RosterSeedReport,
+) -> Result<GroupPrincipalPolicyRef, SeedError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let group_id = derive_seed_uuid(
+        ctx.owner_signing_private_key,
+        CONTINUITY_NAMESPACE,
+        &format!("{}/group/{group_name}", ctx.organization_id),
+    )?;
+    let mut init_proj = vec![ctx.owner_projection.clone()];
+    let mut init_targets = vec![ctx.owner_encryption_target.clone()];
+    let mut seen = BTreeSet::new();
+    seen.insert(ctx.owner_projection.user_id.clone());
+    for m in members {
+        if seen.insert(m.user_id.clone()) {
+            init_proj.push(m.to_member_projection(ctx.identity_trust_domain));
+            init_targets.push(m.to_encryption_target());
+        }
+    }
+    let payload_ct = encode_canonical_base64(json!({ "name": group_name }).to_string().as_bytes());
+    let signed_group = build_initial_group_policy(
+        rng,
+        &ctx.signer,
+        &InitialGroupPolicyInput {
+            group_id: &group_id,
+            payload_ciphertext: &payload_ct,
+            initial_projection: &init_proj,
+            initial_member_targets: &init_targets,
+            initial_grants: &[],
+            external_authority: Some(&ctx.admin_group_head),
+            signed_at: ctx.signed_at,
+        },
+    )?;
+    let org_targets = collect_projection_targets(
+        &ctx.organization_policy.projection,
+        &ctx.known_member_targets,
+        ctx.owner_encryption_target,
+    )?;
+    let mut group_heads = vec![
+        ctx.admin_group_head.clone(),
+        ctx.member_group_policy.head.clone(),
+    ];
+    for existing in ctx.existing_custom_groups.values() {
+        if !group_heads
+            .iter()
+            .any(|h| h.principal_id == existing.head.principal_id)
+        {
+            group_heads.push(existing.head.clone());
+        }
+    }
+    group_heads.push(signed_group.head.clone());
+    let next_descriptor = OrganizationAuthorityDescriptor {
+        organization_id: ctx.organization_id.to_owned(),
+        admin_group_id: ctx.admin_group_id.to_owned(),
+        member_group_id: ctx.member_group_id.to_owned(),
+        group_heads,
+    };
+    let signed_org = build_organization_directory_successor_policy(
+        rng,
+        &ctx.signer,
+        &OrgDirectorySuccessorInput {
+            current: &ctx.organization_policy,
+            next_descriptor: &next_descriptor,
+            admin_projection: &ctx.organization_policy.projection,
+            admin_targets: &org_targets,
+            signed_at: ctx.signed_at,
+        },
+    )?;
+    let create_path = format!("/organizations/{}/groups", ctx.organization_id);
+    let body = json!({
+        "groupPolicy": signed_group.request_json,
+        "organizationPolicy": signed_org.request_json,
+    });
+    let _ = client.post_json(&create_path, Some(&body), true)?;
+    ctx.organization_policy.head = signed_org.head;
+    let pk_b64 = extract_encapsulation_public_key(&signed_group.request_json);
+    let created = CurrentPrincipalPolicySnapshot {
+        head: signed_group.head,
+        encapsulation_public_key: pk_b64,
+        payload_ciphertext: payload_ct,
+        projection: init_proj,
+        grants: Vec::new(),
+        member_envelopes: extract_member_envelopes(&signed_group.request_json),
+    };
+    ctx.existing_custom_groups
+        .insert(group_name.to_owned(), created.clone());
+    report.groups_created += 1;
+    Ok(snapshot_to_policy_ref(&created))
+}
+
+fn extract_encapsulation_public_key(request_json: &Value) -> String {
+    request_json
+        .get("state")
+        .and_then(|s| s.get("encapsulationPublicKey"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn extract_member_envelopes(request_json: &Value) -> Vec<PrincipalMemberEnvelope> {
+    let Some(items) = request_json
+        .get("memberEnvelopes")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            Some(PrincipalMemberEnvelope {
+                user_id: item.get("userId")?.as_str()?.to_owned(),
+                user_device_state_hash: item.get("userDeviceStateHash")?.as_str()?.to_owned(),
+                user_key_epoch: item.get("userKeyEpoch")?.as_u64()?,
+                member_key_fingerprint: item.get("memberKeyFingerprint")?.as_str()?.to_owned(),
+                kem_cipher_text: item.get("kemCipherText")?.as_str()?.to_owned(),
+                wrapped_key: item.get("wrappedKey")?.as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn snapshot_to_policy_ref(snapshot: &CurrentPrincipalPolicySnapshot) -> GroupPrincipalPolicyRef {
+    GroupPrincipalPolicyRef {
+        principal_id: snapshot.head.principal_id.clone(),
+        version: snapshot.head.version,
+        key_epoch: snapshot.head.key_epoch,
+        state_hash: snapshot.head.state_hash.clone(),
+        key_fingerprint: snapshot.head.key_fingerprint.clone(),
+        encapsulation_public_key_b64: snapshot.encapsulation_public_key.clone(),
+        member_user_ids: snapshot
+            .projection
+            .iter()
+            .map(|p| p.user_id.clone())
+            .collect(),
+        historical_heads: Vec::new(),
+    }
+}
+
+pub(super) fn collect_projection_targets(
+    projection: &[PrincipalProjectionEntry],
+    known_targets: &BTreeMap<String, MemberEncryptionTarget>,
+    owner_target: &MemberEncryptionTarget,
+) -> Result<Vec<MemberEncryptionTarget>, SeedError> {
+    let mut out = Vec::with_capacity(projection.len());
+    for entry in projection {
+        if let Some(t) = known_targets.get(&entry.user_id) {
+            out.push(t.clone());
+        } else if entry.user_id == owner_target.user_id {
+            out.push(owner_target.clone());
+        } else {
+            return Err(SeedError::InvalidSpec(format!(
+                "missing encryption target for principal member {}",
+                entry.user_id
+            )));
+        }
+    }
+    Ok(out)
+}
+
+/// Checks whether `existing_grants` already satisfies `(folder_id, group_id, access)`
+/// (a held `"write"` grant already covers `"read"`, matching `grantFolder`).
+#[must_use]
+pub fn folder_grant_already_held(
+    existing_grants: &[OrgContainerGrantRow],
+    folder_id: &str,
+    group_id: &str,
+    access: SeedFolderAccess,
+) -> bool {
+    existing_grants.iter().any(|g| {
+        g.container_id == folder_id
+            && g.subject.subject_type() == "group"
+            && g.subject.subject_id() == group_id
+            && (g.access_level == access.as_str()
+                || (access == SeedFolderAccess::Read && g.access_level == "write"))
+    })
+}
+
+/// Applies declared folder group grants idempotently via
+/// [`crate::sync::mutations::share_container`], returning the count of newly
+/// created grants (`grantFolder` parity).
+///
+/// # Errors
+/// Returns [`SeedError`] if a referenced group is missing or `share_container` fails.
+#[allow(clippy::too_many_arguments)]
+pub fn grant_folder_groups<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    folder_id: &str,
+    folder_projection: Value,
+    grants: &[SeedFolderGrant],
+    group_policies_by_name: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    existing_grants: &[OrgContainerGrantRow],
+    mutation_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<usize, SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut granted = 0_usize;
+    let projection = folder_projection;
+    for grant in grants {
+        let Some(policy_ref) = group_policies_by_name.get(&grant.group) else {
+            return Err(SeedError::InvalidSpec(format!(
+                "The group {} does not exist.",
+                grant.group
+            )));
+        };
+        if folder_grant_already_held(
+            existing_grants,
+            folder_id,
+            &policy_ref.principal_id,
+            grant.access,
+        ) {
+            continue;
+        }
+        let recipient = ContainerShareRecipient::Group {
+            policy: policy_ref,
+            access_level: grant.access.as_str(),
+        };
+        let _ = share_container(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            folder_id,
+            projection.clone(),
+            &recipient,
+            None,
+            mutation_ctx,
+            known_keks,
+        )?;
+        granted += 1;
+    }
+    Ok(granted)
+}

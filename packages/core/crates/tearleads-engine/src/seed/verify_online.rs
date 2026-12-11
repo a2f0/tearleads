@@ -1,0 +1,165 @@
+//! Online attachment binding and hydration verification (`verifySeedDownloads.ts` parity).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::attachments::{
+    AttachmentBlobProjectionRecord, list_attachment_blob_projections,
+};
+use zeroize::Zeroizing;
+
+use crate::blobs::BlobStorePort;
+use crate::sync::attachments::{
+    BlobAttachmentSummaryWire, DocumentAttachmentSlotIntent, HydrateAttachmentsInput,
+    hydrate_document_attachments, list_document_attachments as list_remote_document_attachments,
+};
+use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
+use crate::sync::http::SyncHttpClient;
+
+use super::SeedError;
+use super::documents::PreparedAttachment;
+use super::verify::verify_seed_bytes;
+
+/// Checks that remote attachment bindings match expected slots and locally
+/// persisted non-detached blob projections 1-to-1, returning `slot_id -> storage_key`
+/// (`verifiedSeedStorageKeys`).
+///
+/// # Errors
+/// Returns [`SeedError::VerificationFailed`] if any slot is missing, duplicated,
+/// or mismatched.
+pub fn verified_seed_storage_keys(
+    label: &str,
+    expected_slots: &[&str],
+    bindings: &[BlobAttachmentSummaryWire],
+    held: &[AttachmentBlobProjectionRecord],
+) -> Result<BTreeMap<String, String>, SeedError> {
+    let mut remaining: BTreeSet<&str> = expected_slots.iter().copied().collect();
+    let by_slot: BTreeMap<&str, &AttachmentBlobProjectionRecord> = held
+        .iter()
+        .filter(|row| row.detached_at.is_none())
+        .map(|row| (row.slot_id.as_str(), row))
+        .collect();
+    let mut storage_keys = BTreeMap::new();
+    for binding in bindings {
+        if !remaining.remove(binding.slot_id.as_str()) {
+            return Err(SeedError::VerificationFailed(format!(
+                "Attachment bindings differ: {label}"
+            )));
+        }
+        let Some(&copy) = by_slot.get(binding.slot_id.as_str()) else {
+            return Err(SeedError::VerificationFailed(format!(
+                "Attachment bindings differ: {label}"
+            )));
+        };
+        if copy.blob_id.as_deref() != Some(binding.blob_id.as_str()) {
+            return Err(SeedError::VerificationFailed(format!(
+                "Attachment bindings differ: {label}"
+            )));
+        }
+        storage_keys.insert(binding.slot_id.clone(), copy.storage_key.clone());
+    }
+    if !remaining.is_empty() {
+        return Err(SeedError::VerificationFailed(format!(
+            "Attachment bindings differ: {label}"
+        )));
+    }
+    Ok(storage_keys)
+}
+
+/// Verifies attachment bindings and downloads/hydrates every attachment for a
+/// synced document via `sync::attachments::list_document_attachments` and
+/// `hydrate_document_attachments`, checking SHA-256 and every plaintext byte.
+///
+/// # Errors
+/// Returns [`SeedError`] on missing binding, signature/decryption refusal, or
+/// byte mismatch.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_document_attachments_online<S, B, H, K, C>(
+    storage: &mut S,
+    blob_store: &mut B,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    local_id: &str,
+    document_id: &str,
+    organization_id: &str,
+    fixture_key: &str,
+    prepared: &[PreparedAttachment],
+    document_authorization: &DocumentWriteAuthorizationEvidence,
+    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    container_keks_by_epoch_id: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    now_iso: &str,
+) -> Result<u64, SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let slots: Vec<DocumentAttachmentSlotIntent> = prepared
+        .iter()
+        .map(|att| DocumentAttachmentSlotIntent {
+            slot_id: att.intent.slot_id.clone(),
+            mime_type: att.intent.mime_type.clone(),
+            content_sha256: att.intent.content_sha256.clone(),
+            max_encrypted_bytes: None,
+        })
+        .collect();
+    let held_before = list_attachment_blob_projections(storage, local_id)?;
+    let held_map: BTreeMap<String, (String, Option<String>)> = held_before
+        .iter()
+        .filter(|r| r.detached_at.is_none())
+        .map(|r| {
+            (
+                r.slot_id.clone(),
+                (r.storage_key.clone(), r.blob_id.clone()),
+            )
+        })
+        .collect();
+    let mut rejected = BTreeSet::new();
+    let _ = hydrate_document_attachments(
+        storage,
+        sync_client,
+        blob_store,
+        crypto,
+        HydrateAttachmentsInput {
+            local_id,
+            document_id,
+            organization_id,
+            slots: &slots,
+            held_slots: &held_map,
+            document_authorization,
+            signer_public_keys,
+            container_keks_by_epoch_id,
+            rejected_served_bindings: &mut rejected,
+            now_iso,
+        },
+    )?;
+
+    let remote_bindings = list_remote_document_attachments(sync_client, document_id)?;
+    let held_after = list_attachment_blob_projections(storage, local_id)?;
+    let expected_slot_ids: Vec<&str> = prepared.iter().map(|p| p.intent.slot_id.as_str()).collect();
+    let storage_keys = verified_seed_storage_keys(
+        fixture_key,
+        &expected_slot_ids,
+        &remote_bindings,
+        &held_after,
+    )?;
+    let mut total_bytes = 0_u64;
+    for att in prepared {
+        let label = format!("{fixture_key} / {}", att.intent.name);
+        let Some(storage_key) = storage_keys.get(&att.intent.slot_id) else {
+            return Err(SeedError::VerificationFailed(format!(
+                "Attachment storage key differs: {label}"
+            )));
+        };
+        let Some(source) = blob_store.open_byte_source(storage_key)? else {
+            return Err(SeedError::VerificationFailed(format!(
+                "Missing attachment bytes: {label}"
+            )));
+        };
+        verify_seed_bytes(&*source, &att.bytes, &label)?;
+        total_bytes += att.intent.byte_length;
+    }
+    Ok(total_bytes)
+}

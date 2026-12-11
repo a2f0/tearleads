@@ -18,6 +18,9 @@ pub mod materializer;
 /// All 26 Tearleads document projectors (titles, validation, search, calendar,
 /// and `contact_projection` row extraction).
 pub mod projectors;
+/// Continuity & demo dataset seeding, deterministic derivations, `verify-seed`,
+/// and `seed-sync-refusals` fixture generation.
+pub mod seed;
 /// Target-neutral imperative sync transport, PQC/AEAD/HKDF crypto codecs,
 /// authentication/device-chain verification, and principal policy sync.
 pub mod sync;
