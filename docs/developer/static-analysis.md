@@ -297,10 +297,11 @@ records its lower counts the same way;
 for every slice. Like the gate's Biome and Knip steps, the check reads the
 working tree, so uncommitted edits count too.
 
-When GitHub reports a conflict in the baseline, take either side
-(`git checkout --theirs -- scripts/checks/duplicationBaseline.json`) and run
-`--apply` on the merged tree instead of merging entries by hand, then give the
-reason for each entry it reports as raised.
+When GitHub reports a conflict in the baseline, merge the base, take its side
+(`git checkout --theirs -- scripts/checks/duplicationBaseline.json`), and run
+`--apply` on the merged tree instead of merging entries by hand. Starting from
+the base's entries, the recording reports the branch's own rises; give the
+reason for each.
 
 Merges do not wait for an up-to-date branch, so two pull requests can each
 pass and together grow a directory, such as one under the threshold that both

@@ -380,5 +380,6 @@ Shipping rules on top of the shared skills:
   pass's PRs have merged, record and publish them with
   `bun run metrics:lines --pr <number> --agent "<agent>" --effort "<effort>"`
   as [cleanup passes](packages/metrics/README.md#cleanup-passes) describes;
-  `greenfield-reset` does the same for its scrub. `metrics:lines` also records
-  the API surface, so ship every changed `packages/metrics/data/` file.
+  `greenfield-reset` does the same for its scrub, and `deslop-campaign` does
+  it once, after its last wave. `metrics:lines` also records the API surface,
+  so ship every changed `packages/metrics/data/` file.

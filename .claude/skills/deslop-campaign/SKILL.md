@@ -128,10 +128,11 @@ The orchestrator owns everything shared:
   [duplicationBaseline.json](../../../scripts/checks/duplicationBaseline.json)
   and often
   [sourceShapeBaseline.json](../../../scripts/checks/sourceShapeBaseline.json).
-  When GitHub reports a conflict, merge the pinned base, take either side of
-  the duplication baseline (`git checkout --theirs -- <file>`), and run
+  When GitHub reports a conflict, merge the pinned base, take the base's side
+  of the duplication baseline (`git checkout --theirs -- <file>`), and run
   `bun run lint:duplication -- --apply` on the merged tree instead of merging
-  its entries by hand. Give the reason for each entry it reports as raised.
+  its entries by hand. Starting from the base's entries, the recording reports
+  the slice's own rises; give the reason for each.
 
 ## 4. Prove each slice
 
@@ -173,8 +174,8 @@ A campaign slice adds:
      the tests are API or app tests. Pass the directories that hold the
      slice's tests, such as `src/routes/documents`, so both runs select every
      test there even though the branch deleted some files. Bun leaves
-     `*.test.ts` files out of its lcov (checked with the pinned Bun 1.4.3), so the
-     comparison shows source and helper lines only. Copy each `lcov.info` to
+     `*.test.ts` files out of its lcov (checked with the pinned Bun 1.4.3), so
+     the comparison shows source and helper lines only. Copy each `lcov.info` to
      `base.lcov` and `branch.lcov`, list the lines that stopped running with
      the
      [deslopify-refactor recipe](../deslopify-refactor/SKILL.md#test-suite-and-fixture-consolidation-phase),
