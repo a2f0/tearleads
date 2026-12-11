@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useEffectEvent, useRef } from "react";
+import { flushSync } from "react-dom";
 import {
   type CalendarSwipeDelta,
   type CalendarSwipeDirection,
@@ -51,16 +52,18 @@ function canScroll(
 
 /**
  * Whether a vertical wheel may step the period here, and the scrollers under
- * the pointer that are already at their end in its direction.
+ * the pointer that are already at their end in its direction. Only a mostly
+ * vertical movement can step, so no other wheel reads the layout.
  */
 function readVerticalStep(params: {
-  readonly deltaY: number;
+  readonly delta: CalendarSwipeDelta;
   readonly surface: HTMLElement;
   readonly target: EventTarget | null;
   readonly vertical: boolean;
 }): { readonly scrollers: Element[]; readonly stepsVertically: boolean } {
-  const { deltaY, surface, target, vertical } = params;
-  if (!vertical || deltaY === 0) {
+  const { delta, surface, target, vertical } = params;
+  const { deltaX, deltaY } = delta;
+  if (!vertical || deltaY === 0 || Math.abs(deltaX) > Math.abs(deltaY)) {
     return { scrollers: [], stepsVertically: false };
   }
   const direction = deltaY > 0 ? 1 : -1;
@@ -121,7 +124,7 @@ export function useCalendarSwipeNavigation<T extends HTMLElement>(params: {
         deltaY: wheelDeltaToPixels(event.deltaY, event.deltaMode),
       };
       const { scrollers, stepsVertically } = readVerticalStep({
-        deltaY: delta.deltaY,
+        delta,
         surface: element,
         target: event.target,
         vertical,
@@ -139,7 +142,11 @@ export function useCalendarSwipeNavigation<T extends HTMLElement>(params: {
       }
       if (direction === null) return;
       if (next.status === "navigated" && next.axis === "vertical") {
+        // Render the new period first: a month whose last row overflows
+        // further has a different bottom than the one it replaces.
+        flushSync(() => step(direction));
         scrollToEnteredEnd(scrollers, direction);
+        return;
       }
       step(direction);
     };

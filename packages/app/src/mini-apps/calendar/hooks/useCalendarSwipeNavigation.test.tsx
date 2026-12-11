@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
+import { useState } from "react";
 import { CALENDAR_SWIPE_GESTURE_GAP_MS } from "../model/calendarSwipeMachine";
 import { useCalendarSwipeNavigation } from "./useCalendarSwipeNavigation";
 
@@ -150,4 +151,43 @@ test("with vertical, wheeling past the grid's end shows the new period from the 
   wheel(inner, { deltaY: -40, timeStamp: CALENDAR_SWIPE_GESTURE_GAP_MS + 1 });
   expect(calls).toEqual(["next", "prev"]);
   expect(scroller.scrollTop).toBe(200);
+});
+
+// The scroller's content height follows its rendered period, as a month
+// whose last row overflows further than another's does.
+function GrowingSurface() {
+  const [rows, setRows] = useState(3);
+  const ref = useCalendarSwipeNavigation<HTMLDivElement>({
+    onNext: () => setRows((count) => count - 1),
+    onPrev: () => setRows((count) => count + 1),
+    vertical: true,
+  });
+  return (
+    <div ref={ref}>
+      <div
+        data-rows={rows}
+        data-testid="scroller"
+        style={{ overflowY: "auto" }}
+      >
+        <button type="button">inner</button>
+      </div>
+    </div>
+  );
+}
+
+test("with vertical, stepping back lands at the bottom of the period it rendered", () => {
+  const view = render(<GrowingSurface />);
+  const scroller = view.getByTestId("scroller");
+  Object.defineProperty(scroller, "scrollHeight", {
+    get: () => Number(scroller.getAttribute("data-rows")) * 100,
+  });
+  Object.defineProperty(scroller, "clientHeight", { value: 100 });
+  act(() => {
+    wheel(view.getByRole("button", { name: "inner" }), {
+      deltaY: -40,
+      timeStamp: 0,
+    });
+  });
+  expect(scroller.getAttribute("data-rows")).toBe("4");
+  expect(scroller.scrollTop).toBe(300);
 });
