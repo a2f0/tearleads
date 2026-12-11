@@ -33,11 +33,12 @@ import { useUnreadableDatabaseRecovery } from "./useUnreadableDatabaseRecovery";
 import { useWarnBeforeUnloadWithPendingDocumentWrites } from "./useWarnBeforeUnloadWithPendingDocumentWrites";
 
 type SQLiteRuntimeStatus = DatabaseStatus;
+type DatabaseContextStatus = DatabaseStatus | "disabled";
 
 export interface DatabaseContextValue {
   id: string | null;
   client: DatabaseSnapshot["client"];
-  status: SQLiteRuntimeStatus;
+  status: DatabaseContextStatus;
   /**
    * Clear the current database (→ idle). A reusable host closes it and renews
    * the connection while retaining the physical worker; other hosts terminate.

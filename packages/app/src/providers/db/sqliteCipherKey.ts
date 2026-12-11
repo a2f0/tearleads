@@ -36,17 +36,18 @@ export type ResolveSqliteCipherKey = () => Promise<string>;
  * masked the desync by silently encrypting with a key the keyring can never
  * reproduce. Failing hard surfaces the missing keyring loudly instead.
  */
+export const MISSING_LOCAL_KEYRING_SQLITE_ERROR =
+  "A local keyring is required to encrypt the persistent SQLite database. " +
+  "Refusing to fall back to a development key (the database would later " +
+  "fail to decrypt once a keyring becomes available).";
+
 export function createSqliteCipherKeyResolver(
   createLocalKeyring: LocalKeyringFactory | undefined,
   derivationTimeoutMs = CIPHER_KEY_DERIVATION_TIMEOUT_MS,
 ): ResolveSqliteCipherKey {
   if (!createLocalKeyring) {
     return async () => {
-      throw new Error(
-        "A local keyring is required to encrypt the persistent SQLite database. " +
-          "Refusing to fall back to a development key (the database would later " +
-          "fail to decrypt once a keyring becomes available).",
-      );
+      throw new Error(MISSING_LOCAL_KEYRING_SQLITE_ERROR);
     };
   }
 

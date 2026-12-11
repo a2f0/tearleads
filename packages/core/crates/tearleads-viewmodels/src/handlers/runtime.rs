@@ -3,24 +3,30 @@
 //! and system bootstrap).
 
 use tearleads_proto::viewmodels::v1::{
-    self as proto, DeviceResetGateEventKind as ProtoResetEvent,
-    DeviceResetGateStatus as ProtoResetStatus, PaneRuntimePolicy as ProtoPanePolicy,
-    PreferredNavigationMode as ProtoNavMode, ProvisionedPullEventKind as ProtoPullEvent,
-    ProvisionedPullStatus as ProtoPullStatus, ResolveAppHostProfileRequest,
-    ResolveAppHostProfileResponse, RootBootstrapEventKind as ProtoRootEvent,
-    RootBootstrapStatus as ProtoRootStatus, SystemBootstrapEventKind as ProtoSysEvent,
-    SystemBootstrapStatus as ProtoSysStatus, TransitionContainerInterestBindingRequest,
-    TransitionContainerInterestBindingResponse, TransitionDeviceResetGateRequest,
-    TransitionDeviceResetGateResponse, TransitionProvisionedPullRequest,
-    TransitionProvisionedPullResponse, TransitionReconciliationPassRequest,
-    TransitionReconciliationPassResponse, TransitionRootBootstrapRequest,
-    TransitionRootBootstrapResponse, TransitionSeedRunnerRequest, TransitionSeedRunnerResponse,
-    TransitionServerEventsConnectionRequest, TransitionServerEventsConnectionResponse,
-    TransitionSystemBootstrapRequest, TransitionSystemBootstrapResponse,
+    self as proto, AppRuntimeEffect as ProtoAppRuntimeEffect,
+    AppRuntimeEventKind as ProtoAppRuntimeEvent, AppRuntimeStatus as ProtoAppRuntimeStatus,
+    DeviceResetGateEventKind as ProtoResetEvent, DeviceResetGateStatus as ProtoResetStatus,
+    PaneRuntimePolicy as ProtoPanePolicy, PreferredNavigationMode as ProtoNavMode,
+    ProvisionedPullEventKind as ProtoPullEvent, ProvisionedPullStatus as ProtoPullStatus,
+    ResolveAppHostProfileRequest, ResolveAppHostProfileResponse,
+    RootBootstrapEventKind as ProtoRootEvent, RootBootstrapStatus as ProtoRootStatus,
+    SystemBootstrapEventKind as ProtoSysEvent, SystemBootstrapStatus as ProtoSysStatus,
+    TransitionAppRuntimeRequest, TransitionAppRuntimeResponse,
+    TransitionContainerInterestBindingRequest, TransitionContainerInterestBindingResponse,
+    TransitionDeviceResetGateRequest, TransitionDeviceResetGateResponse,
+    TransitionProvisionedPullRequest, TransitionProvisionedPullResponse,
+    TransitionReconciliationPassRequest, TransitionReconciliationPassResponse,
+    TransitionRootBootstrapRequest, TransitionRootBootstrapResponse, TransitionSeedRunnerRequest,
+    TransitionSeedRunnerResponse, TransitionServerEventsConnectionRequest,
+    TransitionServerEventsConnectionResponse, TransitionSystemBootstrapRequest,
+    TransitionSystemBootstrapResponse,
 };
 
 use super::runtime_connection;
 use crate::ViewModelError;
+use crate::runtime::app_runtime::{
+    AppRuntimeEffect, AppRuntimeEvent, AppRuntimeSnapshot, AppRuntimeStatus, transition_app_runtime,
+};
 use crate::runtime::bootstrap::{
     DeviceResetGateEvent, DeviceResetGateState, ProvisionedPullEvent, ProvisionedPullStatus,
     RootBootstrapEvent, RootBootstrapStatus, transition_device_reset_gate,
@@ -289,6 +295,85 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
             busy_retry_pending: out.busy_retry_pending,
             wake_pending: out.wake_pending,
             use_event_run: out.use_event_run,
+            use_event_error: out.use_event_error,
+            changed: out.changed,
+        })
+    }
+
+    fn transition_app_runtime(
+        &self,
+        req: TransitionAppRuntimeRequest,
+    ) -> Result<TransitionAppRuntimeResponse, Self::Error> {
+        let status = match ProtoAppRuntimeStatus::try_from(req.status) {
+            Ok(ProtoAppRuntimeStatus::Locked) => AppRuntimeStatus::Locked,
+            Ok(ProtoAppRuntimeStatus::Keyless) => AppRuntimeStatus::Keyless,
+            Ok(ProtoAppRuntimeStatus::OpeningEngine) => AppRuntimeStatus::OpeningEngine,
+            Ok(ProtoAppRuntimeStatus::RestoringSession) => AppRuntimeStatus::RestoringSession,
+            Ok(ProtoAppRuntimeStatus::Bootstrapping) => AppRuntimeStatus::Bootstrapping,
+            Ok(ProtoAppRuntimeStatus::Ready) => AppRuntimeStatus::Ready,
+            Ok(ProtoAppRuntimeStatus::Error) => AppRuntimeStatus::Error,
+            _ => return Err(invalid("invalid AppRuntimeStatus")),
+        };
+        let event = match ProtoAppRuntimeEvent::try_from(req.event_kind) {
+            Ok(ProtoAppRuntimeEvent::Lock) => AppRuntimeEvent::Lock,
+            Ok(ProtoAppRuntimeEvent::Unlock) => AppRuntimeEvent::Unlock {
+                has_identity: req.has_identity,
+            },
+            Ok(ProtoAppRuntimeEvent::IdentitySelected) => AppRuntimeEvent::IdentitySelected,
+            Ok(ProtoAppRuntimeEvent::IdentitySwitched) => AppRuntimeEvent::IdentitySwitched,
+            Ok(ProtoAppRuntimeEvent::IdentityCleared) => AppRuntimeEvent::IdentityCleared,
+            Ok(ProtoAppRuntimeEvent::EngineOpened) => AppRuntimeEvent::EngineOpened {
+                generation: req.event_generation,
+            },
+            Ok(ProtoAppRuntimeEvent::EngineOpenFailed) => AppRuntimeEvent::EngineOpenFailed {
+                generation: req.event_generation,
+            },
+            Ok(ProtoAppRuntimeEvent::SessionRestored) => AppRuntimeEvent::SessionRestored {
+                generation: req.event_generation,
+            },
+            Ok(ProtoAppRuntimeEvent::SessionRestoreFailed) => {
+                AppRuntimeEvent::SessionRestoreFailed {
+                    generation: req.event_generation,
+                }
+            }
+            Ok(ProtoAppRuntimeEvent::BootstrapCompleted) => AppRuntimeEvent::BootstrapCompleted {
+                generation: req.event_generation,
+            },
+            Ok(ProtoAppRuntimeEvent::BootstrapFailed) => AppRuntimeEvent::BootstrapFailed {
+                generation: req.event_generation,
+            },
+            Ok(ProtoAppRuntimeEvent::Retry) => AppRuntimeEvent::Retry {
+                has_identity: req.has_identity,
+            },
+            _ => return Err(invalid("invalid AppRuntimeEventKind")),
+        };
+        let out = transition_app_runtime(
+            AppRuntimeSnapshot {
+                status,
+                generation: req.generation,
+            },
+            event,
+        );
+        let next_status = match out.status {
+            AppRuntimeStatus::Locked => ProtoAppRuntimeStatus::Locked,
+            AppRuntimeStatus::Keyless => ProtoAppRuntimeStatus::Keyless,
+            AppRuntimeStatus::OpeningEngine => ProtoAppRuntimeStatus::OpeningEngine,
+            AppRuntimeStatus::RestoringSession => ProtoAppRuntimeStatus::RestoringSession,
+            AppRuntimeStatus::Bootstrapping => ProtoAppRuntimeStatus::Bootstrapping,
+            AppRuntimeStatus::Ready => ProtoAppRuntimeStatus::Ready,
+            AppRuntimeStatus::Error => ProtoAppRuntimeStatus::Error,
+        };
+        let effect = match out.effect {
+            AppRuntimeEffect::None => ProtoAppRuntimeEffect::None,
+            AppRuntimeEffect::OpenEngine => ProtoAppRuntimeEffect::OpenEngine,
+            AppRuntimeEffect::CloseEngine => ProtoAppRuntimeEffect::CloseEngine,
+            AppRuntimeEffect::RestoreSession => ProtoAppRuntimeEffect::RestoreSession,
+            AppRuntimeEffect::BootstrapSystem => ProtoAppRuntimeEffect::BootstrapSystem,
+        };
+        Ok(TransitionAppRuntimeResponse {
+            status: next_status.into(),
+            generation: out.generation,
+            effect: effect.into(),
             use_event_error: out.use_event_error,
             changed: out.changed,
         })

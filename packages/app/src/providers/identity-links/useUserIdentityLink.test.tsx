@@ -99,6 +99,6 @@ test("a failed lookup reports its message", async () => {
 
 test("useUserIdentityLink requires its resolver provider", () => {
   expect(() => renderHook(() => useUserIdentityLink("ada"))).toThrow(
-    "useIdentityLinkResolver must be used within an IdentityLinkResolverProvider.",
+    "useIdentityLinkResolver must be used within an AppRuntimeProvider or IdentityLinkResolverContext.",
   );
 });

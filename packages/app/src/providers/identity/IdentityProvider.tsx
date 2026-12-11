@@ -116,6 +116,7 @@ interface IdentityProviderActionsInput {
   ) => void;
   readonly persistSessionBeforeIdentityTransition: () => Promise<void>;
   readonly setTransitionInFlight: (inFlight: boolean) => void;
+  readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
   readonly tearleads: ReturnType<typeof useTearleads>;
   readonly transitionInFlightRef: MutableRefObject<boolean>;
 }
@@ -157,6 +158,14 @@ function useLocalIdentitySwitcherActions(
   );
 }
 
+function clearPersistedIdentityArtifacts(
+  namespace: string | null,
+  signingFingerprint: string,
+): void {
+  clearPersistedCryptoSessionForIdentity({ namespace, signingFingerprint });
+  clearPersistedAccountNamingForIdentity({ namespace, signingFingerprint });
+}
+
 function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   const {
     purgeIdentityDatabase,
@@ -178,6 +187,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
     generationIdRef,
     generationInFlight,
     persistLocalIdentity,
+    skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
     tearleads,
   });
   const { destroyKey, identityDestroyed } = useDestroyKey({
@@ -188,16 +198,11 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
     generationInFlight,
     localPersistence,
     onIdentitiesChanged,
-    onIdentityRemoved: (signingFingerprint) => {
-      clearPersistedCryptoSessionForIdentity({
-        namespace: localIdentityNamespace,
+    onIdentityRemoved: (signingFingerprint) =>
+      clearPersistedIdentityArtifacts(
+        localIdentityNamespace,
         signingFingerprint,
-      });
-      clearPersistedAccountNamingForIdentity({
-        namespace: localIdentityNamespace,
-        signingFingerprint,
-      });
-    },
+      ),
     tearleads,
   });
 
@@ -342,6 +347,7 @@ function usePersistCurrentSession(input: {
 export function IdentityProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
   const {
+    status: databaseStatus,
     purgeIdentityDatabase,
     clearWorker: clearDatabaseForIdentitySwitch,
     ensureIdentityReady: ensureIdentityDatabaseReady,
@@ -397,6 +403,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     onIdentitiesChanged: setIdentities,
     persistSessionBeforeIdentityTransition,
     setTransitionInFlight: setIdentityTransitionInFlight,
+    skipLegacyDatabaseBootstrap: databaseStatus === "disabled",
     tearleads,
     transitionInFlightRef,
   });

@@ -3,6 +3,7 @@ import {
   createEngineClient,
   type EngineSliceSnapshot,
   type EngineTransport,
+  type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
@@ -18,6 +19,7 @@ import {
   type EngineHostContextValue,
   useOptionalEngineHost,
 } from "../../../providers/engine/EngineProvider";
+import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import {
   ENVIRONMENT_LABELS,
   useSystemEnvironment,
@@ -298,6 +300,154 @@ test("useSystemEnvironment surfaces live Rust engine version and schema once rea
   await waitFor(() => {
     expect(captured.rustEngineValue).toBe(
       "Ready (v0.4.2 · schema v25 · 74 tables · sync active)",
+    );
+  });
+
+  view.unmount();
+});
+
+test("useSystemEnvironment integrates AppRuntimeMachine lifecycle with live runtime and system-monitor slices", async () => {
+  let monitorRevision = 1;
+  let intentCount = 1;
+  let pushHandlers: EngineTransportPushHandlers | null = null;
+  const runtimeSnapshot: EngineSliceSnapshot<"runtime"> = {
+    revision: 1,
+    slice: "runtime",
+    state: {
+      authenticated: true,
+      lifecycle: "active",
+      pausedOrganizationCount: 1,
+      realtimeState: "acknowledged",
+      schemaVersion: 25,
+      syncInitialized: true,
+      tableCount: 74,
+      treeReady: true,
+      version: "0.4.2",
+    },
+  };
+  const transport: EngineTransport = {
+    async close() {},
+    async execute(command) {
+      if (command.method === "migrateSchema") {
+        return {
+          kind: "migrated",
+          result: { schemaVersion: 25, tableCount: 74 },
+        };
+      }
+      if (command.method !== "getSliceSnapshot") {
+        return { kind: "closed" };
+      }
+      if (command.slice === "runtime") {
+        return { kind: "sliceSnapshot", snapshot: runtimeSnapshot };
+      }
+      if (command.slice === "system-monitor") {
+        const snapshot: EngineSliceSnapshot<"system-monitor"> = {
+          revision: monitorRevision,
+          slice: "system-monitor",
+          state: {
+            pausedOrganizationIds: ["org-paused"],
+            recentIncidents: [],
+            recentIntents: Array.from({ length: intentCount }, (_, idx) => ({
+              createdAt: "2026-01-01T00:00:00Z",
+              failureCode: null,
+              holdKind: null,
+              holdSince: null,
+              id: `intent-${idx}`,
+              intentType: "document_push",
+              lane: "document",
+              lastError: null,
+              localId: `doc-${idx}`,
+              sourceContainerId: null,
+              subjectId: `doc-${idx}`,
+              syncStatus: "pending",
+              targetContainerId: "folder-1",
+              updatedAt: "2026-01-01T00:00:00Z",
+            })),
+            recentNotices: [],
+            schemaVersion: 25,
+            syncStatus: null,
+            tableCount: 74,
+            version: "0.4.2",
+          },
+        };
+        return { kind: "sliceSnapshot", snapshot };
+      }
+      return { kind: "closed" };
+    },
+    subscribePushEvents(handlers) {
+      pushHandlers = handlers;
+      return () => {
+        pushHandlers = null;
+      };
+    },
+  };
+
+  const captured: {
+    generateKey: (() => Promise<boolean>) | null;
+    rustEngineValue: string;
+    rustMonitorValue: string | null;
+  } = {
+    generateKey: null,
+    rustEngineValue: "",
+    rustMonitorValue: null,
+  };
+
+  function Probe() {
+    captured.generateKey = useIdentity().generateKey;
+    const rows = useSystemEnvironment();
+    captured.rustEngineValue =
+      rows.find((row) => row.label === ENVIRONMENT_LABELS.rustEngine)?.value ??
+      "";
+    captured.rustMonitorValue =
+      rows.find((row) => row.label === ENVIRONMENT_LABELS.rustEngineMonitor)
+        ?.value ?? null;
+    return null;
+  }
+
+  const hostConfig = createTestHostConfig().withOverrides({
+    createEngineClient: async () => createEngineClient(transport),
+    disableLocalIdentityPersistence: true,
+    storagePersistence: {
+      databasePersistence: "memory",
+      requestPersistentStorage: false,
+    },
+  });
+
+  const view = render(
+    <AppRuntimeProvider
+      autoProvisionEnabled={false}
+      engineRuntimeMode="rust-engine"
+      hostConfig={hostConfig}
+    >
+      <Probe />
+    </AppRuntimeProvider>,
+  );
+
+  expect(captured.rustEngineValue).toBe("Keyless");
+  expect(captured.rustMonitorValue).toBeNull();
+
+  await act(async () => {
+    await captured.generateKey?.();
+  });
+
+  await waitFor(() => {
+    expect(captured.rustEngineValue).toBe(
+      "Ready (v0.4.2 · schema v25 · 74 tables · sync active)",
+    );
+    expect(captured.rustMonitorValue).toBe(
+      "1 intents · 0 notices · 0 incidents · 1 paused orgs",
+    );
+  });
+
+  monitorRevision = 2;
+  intentCount = 3;
+  act(() => {
+    pushHandlers?.onInvalidateSlices?.(["system-monitor"]);
+  });
+
+  await waitFor(() => {
+    expect(captured.rustMonitorValue).toBe(
+      "3 intents · 0 notices · 0 incidents · 1 paused orgs",
     );
   });
 

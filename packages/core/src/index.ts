@@ -190,6 +190,9 @@ export {
   type RuntimeViewModelServiceClient,
 } from "./generated/tearleads/viewmodels/v1/runtime_client";
 export {
+  AppRuntimeEffect as CoreAppRuntimeEffect,
+  AppRuntimeEventKind,
+  AppRuntimeStatus as CoreAppRuntimeStatus,
   ContainerInterestBindingEffect as CoreContainerInterestBindingEffect,
   ContainerInterestBindingEventKind,
   ContainerInterestBindingStatus,

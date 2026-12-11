@@ -20,7 +20,25 @@ import { usePersistentStoragePolicy } from "./usePersistentStoragePolicy";
 
 const DatabaseContext = createContext<DatabaseContextValue | null>(null);
 
-export function DatabaseProvider({ children }: PropsWithChildren) {
+const DISABLED_DATABASE_PURGE_ERROR =
+  "Cannot purge the local SQLite database while legacy DatabaseProvider is disabled (rust-engine mode).";
+
+async function rejectDisabledDatabasePurge(): Promise<never> {
+  throw new Error(DISABLED_DATABASE_PURGE_ERROR);
+}
+
+const DISABLED_DATABASE_CONTEXT: DatabaseContextValue = {
+  clearWorker: () => {},
+  client: null,
+  ensureIdentityReady: async () => undefined,
+  id: null,
+  purgeIdentityDatabase: rejectDisabledDatabasePurge,
+  purgeWorker: rejectDisabledDatabasePurge,
+  status: "disabled",
+  waitingForAnotherTab: false,
+};
+
+function ManagedDatabaseProvider({ children }: PropsWithChildren) {
   const {
     createSQLiteRuntime = createDefaultSQLiteRuntime,
     reuseDatabaseWorker = false,
@@ -55,6 +73,27 @@ export function DatabaseProvider({ children }: PropsWithChildren) {
       {children}
     </DatabaseContext.Provider>
   );
+}
+
+/**
+ * Owns the legacy SQLite worker database runtime.
+ *
+ * `disabled` is fixed for the lifetime of an `AppRuntimeProvider` mount (when
+ * `engineRuntimeMode === "rust-engine"`): toggling it after mount intentionally
+ * remounts the subtree so legacy and Rust engine handles are never mixed.
+ */
+export function DatabaseProvider({
+  children,
+  disabled = false,
+}: PropsWithChildren<{ readonly disabled?: boolean | undefined }>) {
+  if (disabled) {
+    return (
+      <DatabaseContext.Provider value={DISABLED_DATABASE_CONTEXT}>
+        {children}
+      </DatabaseContext.Provider>
+    );
+  }
+  return <ManagedDatabaseProvider>{children}</ManagedDatabaseProvider>;
 }
 
 export function useDatabase(): DatabaseContextValue {

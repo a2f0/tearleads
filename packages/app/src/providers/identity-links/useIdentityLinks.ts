@@ -1,3 +1,4 @@
+import type { Tearleads } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
@@ -5,6 +6,23 @@ import {
   identityLinkAppUrl,
   identityLinkFromToken,
 } from "./identityLinkAppUrl";
+
+/** Shared helper used by both `useIdentityLinks` and `useIdentityLinkResolver`. */
+export async function createIdentityLinkForUser(input: {
+  readonly apiBaseUrl: string;
+  readonly identityLinkWebUrl: string | undefined;
+  readonly sdk: Tearleads;
+  readonly userId: string;
+}): Promise<string | null> {
+  return input.sdk.userIdentities.createLinkFor(
+    input.userId,
+    identityLinkAppUrl({
+      apiBaseUrl: input.apiBaseUrl,
+      configuredUrl: input.identityLinkWebUrl,
+      currentHref: window.location.href,
+    }),
+  );
+}
 
 export function useIdentityLinks() {
   const sdk = useTearleads();
@@ -24,9 +42,14 @@ export function useIdentityLinks() {
   );
   const createLinkFor = useCallback(
     // Async so an unconfigured app URL rejects instead of throwing.
-    async (userId: string) =>
-      sdk.userIdentities.createLinkFor(userId, appUrl()),
-    [appUrl, sdk],
+    (userId: string) =>
+      createIdentityLinkForUser({
+        apiBaseUrl,
+        identityLinkWebUrl,
+        sdk,
+        userId,
+      }),
+    [apiBaseUrl, identityLinkWebUrl, sdk],
   );
   const linkFromToken = useCallback(
     (token: string) =>
