@@ -14,6 +14,9 @@ pub mod backup;
 pub mod blobs;
 /// Native and `wasm32` Loro CRDT runtime and structured document shape helpers.
 pub mod crdt;
+/// Interactive CRDT document editing sessions, history timeline replay & blame,
+/// bounded FTS5/calendar/container backfill, and device-first local projections.
+pub mod editing;
 /// Local keyring persistence, HKDF purpose derivation, and PIN double-wrapping.
 pub mod keyring;
 /// Transactional SQLite projection materializer over `StoragePort`.
@@ -71,6 +74,20 @@ mod backup_tests;
 mod blobs_tests;
 #[cfg(test)]
 mod crdt_interop_tests;
+#[cfg(test)]
+mod editing_backfill_projection_tests;
+#[cfg(test)]
+mod editing_history_blame_tests;
+#[cfg(test)]
+mod editing_local_projection_tests;
+#[cfg(test)]
+mod editing_projection_edge_tests;
+#[cfg(test)]
+mod editing_session_guards_tests;
+#[cfg(test)]
+mod editing_session_sync_tests;
+#[cfg(test)]
+mod editing_sessions_tests;
 #[cfg(test)]
 mod keyring_tests;
 #[cfg(test)]

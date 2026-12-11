@@ -1,0 +1,225 @@
+//! JSON response encoders for interactive document session, history, blame,
+//! and index backfill commands in `tearleads-engine-wasm`.
+
+use serde_json::{Map, Value, json};
+use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRow};
+use tearleads_engine::editing::{
+    DocumentBlameReport, DocumentFoundingUpdate, DocumentHistoryChange, DocumentHistoryStop,
+    DocumentHistoryView, DocumentSessionSnapshot, DocumentSessionWriteAccess,
+    IndexBackfillBatchResult,
+};
+use tearleads_engine::projectors::DocumentFieldValidationIssue;
+
+const fn write_access_str(access: DocumentSessionWriteAccess) -> &'static str {
+    match access {
+        DocumentSessionWriteAccess::Writable => "writable",
+        DocumentSessionWriteAccess::ReadOnly => "read_only",
+        DocumentSessionWriteAccess::RelinkedElsewhere => "relinked_elsewhere",
+        DocumentSessionWriteAccess::RemotelyPurged => "remotely_purged",
+    }
+}
+
+fn encode_rows(rows: &[DocumentRow]) -> Vec<Value> {
+    rows.iter()
+        .map(|row| {
+            let rf: Map<String, Value> = row
+                .fields
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                .collect();
+            json!({
+                "id": row.id,
+                "fields": rf,
+                "createdBy": row.created_by,
+                "createdAt": row.created_at,
+                "updatedBy": row.updated_by,
+                "updatedAt": row.updated_at,
+            })
+        })
+        .collect()
+}
+
+fn encode_attachments(attachments: &[DocumentAttachment]) -> Vec<Value> {
+    attachments
+        .iter()
+        .map(|a| {
+            json!({
+                "slotId": a.slot_id,
+                "name": a.name,
+                "mimeType": a.mime_type,
+                "byteLength": a.byte_length,
+                "contentSha256": a.content_sha256,
+            })
+        })
+        .collect()
+}
+
+fn encode_validation_issues(issues: &[DocumentFieldValidationIssue]) -> Vec<Value> {
+    issues
+        .iter()
+        .map(|i| {
+            json!({
+                "field": i.field,
+                "message": i.message,
+                "value": i.value,
+                "isNonStringValue": i.is_non_string_value,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn encode_session_snapshot(snap: &DocumentSessionSnapshot) -> Value {
+    let fields: Map<String, Value> = snap
+        .structured_fields
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+        .collect();
+    json!({
+        "localId": snap.local_id,
+        "documentId": snap.document_id,
+        "containerId": snap.container_id,
+        "documentKind": snap.document_kind,
+        "title": snap.title,
+        "icon": snap.icon,
+        "seedTag": snap.seed_tag,
+        "text": snap.text,
+        "structuredFields": fields,
+        "rows": encode_rows(&snap.rows),
+        "attachments": encode_attachments(&snap.attachments),
+        "fieldValidationIssues": encode_validation_issues(&snap.field_validation_issues),
+        "effectiveAccessLevel": snap.effective_access_level,
+        "writeAccess": write_access_str(snap.write_access),
+        "canWrite": snap.can_write(),
+        "relinkedElsewhere": snap.relinked_elsewhere(),
+        "deferInitialUpdate": snap.defer_initial_update,
+        "hasPendingLocalWrites": snap.has_pending_local_writes,
+        "unsavedLocalEdits": snap.unsaved_local_edits,
+        "versionVector": snap.version_vector,
+        "pendingBaseVersion": snap.pending_base_version,
+        "queuedUpdateId": snap.queued_update_id,
+        "contactChanged": snap.slice_changes.contact,
+        "calendarChanged": snap.slice_changes.calendar,
+    })
+}
+
+pub(crate) fn encode_history_stop(stop: &DocumentHistoryStop) -> Value {
+    json!({
+        "index": stop.index,
+        "peerId": stop.peer_id.to_string(),
+        "startCounter": stop.start_counter,
+        "endCounter": stop.end_counter,
+        "lamport": stop.lamport,
+        "timestamp": stop.timestamp,
+        "committedAtMs": stop.committed_at_ms,
+    })
+}
+
+pub(crate) fn encode_history_view(view: &DocumentHistoryView) -> Value {
+    json!({
+        "documentKind": view.document_kind,
+        "title": view.title,
+        "icon": view.icon,
+        "seedTag": view.seed_tag,
+        "text": view.text,
+        "structuredFields": view.structured_fields,
+        "rows": encode_rows(&view.rows),
+        "attachments": encode_attachments(&view.attachments),
+        "fieldValidationIssues": encode_validation_issues(&view.field_validation_issues),
+    })
+}
+
+pub(crate) fn encode_history_change(diff: &DocumentHistoryChange) -> Value {
+    json!({
+        "kindChanged": diff.kind_changed,
+        "fields": diff.fields,
+        "text": diff.text.as_ref().map(|t| json!({
+            "start": t.start,
+            "removedLength": t.removed_length,
+            "insertedLength": t.inserted_length,
+        })),
+        "rows": {
+            "added": diff.rows.added,
+            "removed": diff.rows.removed,
+            "changed": diff.rows.changed.iter().map(|c| json!({
+                "id": c.id,
+                "fields": c.fields,
+            })).collect::<Vec<_>>(),
+        },
+        "attachments": {
+            "added": diff.attachments.added,
+            "removed": diff.attachments.removed,
+            "replaced": diff.attachments.replaced,
+        },
+    })
+}
+
+pub(crate) fn encode_founding_update(founding: &DocumentFoundingUpdate) -> Value {
+    json!({
+        "content": encode_history_view(&founding.content),
+        "seedTag": founding.seed_tag,
+        "writerUserId": founding.writer_user_id,
+    })
+}
+
+pub(crate) fn encode_blame_report(report: &DocumentBlameReport) -> Value {
+    json!({
+        "documentKind": report.document_kind,
+        "contributors": report.contributors.iter().map(|c| json!({
+            "writerUserId": c.writer_user_id,
+            "writerKeyFingerprint": c.writer_key_fingerprint,
+            "opCount": c.op_count,
+        })).collect::<Vec<_>>(),
+        "textBlame": report.text_blame.as_ref().map(|tb| json!({
+            "totalCharacterCount": tb.character_blame.total_character_count,
+            "unattributedCharacterCount": tb.character_blame.unattributed_character_count,
+            "writers": tb.character_blame.writers.iter().map(|w| json!({
+                "writerUserId": w.writer_user_id,
+                "writerKeyFingerprint": w.writer_key_fingerprint,
+                "characterCount": w.character_count,
+            })).collect::<Vec<_>>(),
+            "ranges": tb.blame_ranges.iter().map(|r| json!({
+                "startIndex": r.start_index,
+                "endIndex": r.end_index,
+                "text": r.text,
+                "writerUserId": r.writer_user_id,
+                "writerKeyFingerprint": r.writer_key_fingerprint,
+                "authorityKind": r.authority_kind,
+            })).collect::<Vec<_>>(),
+        })),
+        "fieldBlame": report.field_blame.iter().map(|f| json!({
+            "fieldKey": f.field_key,
+            "writerUserId": f.writer_user_id,
+            "writerKeyFingerprint": f.writer_key_fingerprint,
+        })).collect::<Vec<_>>(),
+        "rowBlame": report.row_blame.iter().map(|r| json!({
+            "rowId": r.row_id,
+            "createdBy": r.created_by.as_ref().map(|w| json!({
+                "writerUserId": w.writer_user_id,
+                "writerKeyFingerprint": w.writer_key_fingerprint,
+            })),
+            "updatedBy": r.updated_by.as_ref().map(|w| json!({
+                "writerUserId": w.writer_user_id,
+                "writerKeyFingerprint": w.writer_key_fingerprint,
+            })),
+            "fieldBlame": r.field_blame.iter().map(|f| json!({
+                "fieldKey": f.field_key,
+                "writerUserId": f.writer_user_id,
+                "writerKeyFingerprint": f.writer_key_fingerprint,
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+pub(crate) fn encode_backfill_result(res: &IndexBackfillBatchResult) -> Value {
+    json!({
+        "processedDocuments": res.processed_documents,
+        "failedDocuments": res.failed_documents,
+        "processedContainers": res.processed_containers,
+        "prunedDocumentOrphans": res.pruned_document_orphans,
+        "prunedContainerOrphans": res.pruned_container_orphans,
+        "remainingDocuments": res.remaining_documents,
+        "remainingContainers": res.remaining_containers,
+        "nextDocumentCursor": res.next_document_cursor,
+        "done": res.done,
+    })
+}

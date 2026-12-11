@@ -299,6 +299,16 @@ export interface DirtySliceSaveHints {
   readonly contactChanged?: boolean | undefined;
   readonly calendarItemCount?: number | undefined;
   readonly calendarChanged?: boolean | undefined;
+  /** For `openDocumentSession`: `true` iff a new document was persisted to SQLite. */
+  readonly created?: boolean | undefined;
+  /** For `applyDocumentSessionEdit`: `false` for `stageOnly` / `markRelinkedElsewhere`. */
+  readonly persisted?: boolean | undefined;
+  /** For `runIndexBackfillBatch`: explicit override, or derived from processed/pruned counts. */
+  readonly backfillChanged?: boolean | undefined;
+  readonly processedDocuments?: number | undefined;
+  readonly processedContainers?: number | undefined;
+  readonly prunedDocumentOrphans?: number | undefined;
+  readonly prunedContainerOrphans?: number | undefined;
 }
 
 function dirtySlicesForSaveDocument(
@@ -367,6 +377,23 @@ export function dirtyEngineSlicesForMethod(
       ];
     case "saveDocument":
       return dirtySlicesForSaveDocument(saveHints);
+    case "openDocumentSession":
+      return saveHints?.created === true
+        ? dirtySlicesForSaveDocument(saveHints)
+        : [];
+    case "applyDocumentSessionEdit":
+      return saveHints?.persisted === false
+        ? ["document-session"]
+        : dirtySlicesForSaveDocument(saveHints);
+    case "runIndexBackfillBatch": {
+      const changed =
+        saveHints?.backfillChanged === true ||
+        (saveHints?.processedDocuments ?? 0) > 0 ||
+        (saveHints?.processedContainers ?? 0) > 0 ||
+        (saveHints?.prunedDocumentOrphans ?? 0) > 0 ||
+        (saveHints?.prunedContainerOrphans ?? 0) > 0;
+      return changed ? ["explorer", "calendar", "system-monitor"] : [];
+    }
     case "deleteDocument":
       return [
         "explorer",

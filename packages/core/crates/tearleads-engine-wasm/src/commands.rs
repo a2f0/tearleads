@@ -30,6 +30,10 @@ use crate::commands_org::{
     cmd_list_local_sync_notices, cmd_list_org_sync_pauses, cmd_list_security_incidents,
     cmd_set_org_sync_pause,
 };
+use crate::commands_sessions::{
+    cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
+    cmd_open_document_session, cmd_run_index_backfill_batch,
+};
 use crate::commands_slices::{
     cmd_get_slice_snapshot, cmd_list_slice_revisions, dirty_slices_for_command,
 };
@@ -102,9 +106,14 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "deleteContainers" => cmd_delete_containers(host, state, params),
         "searchContainers" => cmd_search_containers(host, params),
         "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
-        "saveDocument" => cmd_save_document(host, state, params),
+        "saveDocument" => cmd_save_document_guarded(host, state, params),
         "readDocument" => cmd_read_document(host, params),
         "deleteDocument" => cmd_delete_document(host, state, params),
+        "openDocumentSession" => cmd_open_document_session(host, state, params),
+        "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
+        "closeDocumentSession" => cmd_close_document_session(state, params),
+        "inspectDocumentHistory" => cmd_inspect_document_history(host, params),
+        "runIndexBackfillBatch" => cmd_run_index_backfill_batch(host, params),
         "setDocumentContainerLinks" => cmd_set_document_container_links(host, params),
         "listDocumentContainerLinks" => cmd_list_document_container_links(host, params),
         "listDocumentHistory" => cmd_list_document_history(host, params),
@@ -156,14 +165,85 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
     match outcome {
         Ok(result) => {
             let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
-            let dirty = dirty_slices_for_command(method, params, &result, sync_changed);
-            if !dirty.is_empty() {
-                state.bump_slices(&dirty);
-            }
+            finalize_command_slices(host, method, params, &result, sync_changed, state);
             serde_json::to_vec(&json!({ "ok": true, "result": result }))
                 .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
         }
         Err((code, message)) => err_json(code, &message),
+    }
+}
+
+fn finalize_command_slices<H: EngineHostCallbacks>(
+    host: &H,
+    method: &str,
+    params: &Value,
+    result: &Value,
+    sync_changed: bool,
+    state: &mut WasmEngineState,
+) {
+    let sessions_invalidated = reconcile_editing_sessions(host, method, params, state);
+    let mut dirty = dirty_slices_for_command(method, params, result, sync_changed);
+    if sessions_invalidated
+        && !dirty.contains(&tearleads_viewmodels::slice::SliceId::DocumentSession)
+    {
+        dirty.push(tearleads_viewmodels::slice::SliceId::DocumentSession);
+    }
+    if !dirty.is_empty() {
+        state.bump_slices(&dirty);
+    }
+}
+
+fn cmd_save_document_guarded<H: EngineHostCallbacks>(
+    host: &H,
+    state: &WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    if let Some(lid) = params.get("localId").and_then(Value::as_str)
+        && state
+            .editing_sessions
+            .get(lid)
+            .is_some_and(tearleads_engine::editing::DocumentSession::unsaved_local_edits)
+    {
+        return Err((
+            "unsaved_session_edits",
+            format!(
+                "document session '{lid}' has unflushed stageOnly edits; flush or close it before calling saveDocument"
+            ),
+        ));
+    }
+    cmd_save_document(host, state, params)
+}
+
+fn reconcile_editing_sessions<H: EngineHostCallbacks>(
+    host: &H,
+    method: &str,
+    params: &Value,
+    state: &mut WasmEngineState,
+) -> bool {
+    match method {
+        "saveDocument" | "deleteDocument" => params
+            .get("localId")
+            .and_then(Value::as_str)
+            .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
+        "restoreBackup" => {
+            let had_open = !state.editing_sessions.is_empty();
+            state.editing_sessions.clear();
+            had_open
+        }
+        "setDocumentContainerLinks"
+        | "syncStep"
+        | "syncDeliverHttpResponse"
+        | "syncOnWsFrame"
+        | "syncPullDocumentPage"
+        | "syncFetchPurgeProof"
+            if !state.editing_sessions.is_empty() =>
+        {
+            let before_count = state.editing_sessions.len();
+            let mut storage = HostStoragePort::new(host);
+            let failures = state.editing_sessions.sync_refresh_all(&mut storage);
+            !failures.is_empty() || state.editing_sessions.len() != before_count
+        }
+        _ => false,
     }
 }
 

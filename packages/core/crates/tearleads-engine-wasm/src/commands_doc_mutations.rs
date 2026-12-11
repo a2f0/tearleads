@@ -61,6 +61,9 @@ pub(crate) fn build_doc_record(
         if next.document_id.is_none() {
             next.document_id = document_id;
         }
+        if next.pending_base_version.is_some() {
+            next.pending_base_version = Some(end_vv.to_owned());
+        }
         end_vv.clone_into(&mut next.snapshot_end_version);
         now_iso.clone_into(&mut next.updated_at);
         return Ok(next);
@@ -88,7 +91,7 @@ pub(crate) fn build_doc_record(
     })
 }
 
-fn parse_byte_length(att: &Value) -> Result<u64, (&'static str, String)> {
+pub(crate) fn parse_byte_length(att: &Value) -> Result<u64, (&'static str, String)> {
     match att.get("byteLength") {
         None => Ok(0),
         Some(v) => v.as_u64().ok_or_else(|| {

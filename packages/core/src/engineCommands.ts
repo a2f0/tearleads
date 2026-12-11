@@ -12,6 +12,7 @@ import type {
   EngineContainerTombstoneResult,
   EngineDomainMethods,
 } from "./engineCommandTypes";
+import { createEngineSessionMethods } from "./engineSessionMethods";
 import {
   decodeSliceRevisions,
   decodeSliceSnapshot,
@@ -59,8 +60,18 @@ function createContainerMethods(callJson: EngineCallJson) {
         ids: [...ids],
         ...(options?.force !== undefined ? { force: options.force } : {}),
       });
+      const rawRetained = prop(res, "retainedSessionIds");
       return {
         deletedCount: reqNumber(res, "deletedCount", "deleteContainers"),
+        ...(rawRetained !== undefined && rawRetained !== null
+          ? {
+              retainedSessionIds: decodeStringArray(
+                res,
+                "retainedSessionIds",
+                "deleteContainers.retainedSessionIds",
+              ),
+            }
+          : {}),
       };
     },
     getContainer(id: string) {
@@ -361,6 +372,7 @@ export function createEngineDomainMethods(
     ...createBlobAndBackupMethods(callJson),
     ...createContainerMethods(callJson),
     ...createDocumentMethods(callJson, runtimePeerSeed),
+    ...createEngineSessionMethods(callJson, runtimePeerSeed),
     ...createOrgAndRuntimeMethods(callJson),
     ...createProjectionQueryMethods(callJson),
   };

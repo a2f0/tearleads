@@ -18,7 +18,7 @@ use tearleads_engine::crdt::document_shape::{
 };
 use tearleads_engine::crdt::{
     create_document_with_peer_id, derive_peer_id, encode_base64, encode_encoded_version_vector,
-    encode_version_vector, export_updates_since,
+    encode_version_vector, export_updates_since, merge_version_vectors,
 };
 use tearleads_engine::materializer::{
     DocumentMaterializationInput, materialize_document_projections,
@@ -69,10 +69,21 @@ fn load_or_init_document<H: EngineHostCallbacks>(
     peer_id: u64,
     existing: Option<&DocumentRecord>,
 ) -> Result<(LoroDoc, Option<String>), (&'static str, String)> {
-    if existing.is_some() {
+    if let Some(prev) = existing {
         let rec = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)
             .map_err(|e| ("crdt_error", e.to_string()))?;
-        let before = encode_encoded_version_vector(&rec.doc.oplog_vv());
+        let pending_base = prev
+            .pending_base_version
+            .as_deref()
+            .filter(|s| !s.is_empty());
+        let committed = prev.committed_version.as_deref().filter(|s| !s.is_empty());
+        let before = match (pending_base, committed) {
+            (Some(pb), Some(cv)) => {
+                merge_version_vectors(&[pb, cv]).map_err(|e| ("crdt_error", e.to_string()))?
+            }
+            (Some(pb), None) => pb.to_owned(),
+            (None, _) => encode_encoded_version_vector(&rec.doc.oplog_vv()),
+        };
         Ok((rec.doc, Some(before)))
     } else {
         let fresh =
