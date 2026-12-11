@@ -97,9 +97,9 @@ for nonce uniqueness. Every encrypted content record uses the suite
 `aes-256-gcm-hkdf-sha256-record-key` under a verifier-enforced encryption
 domain:
 
-1. assign a globally unique, high-entropy `contentRecordId` for each encrypted
-   update, blob version, or replacement object (a UUIDv4 or another identifier
-   with at least 128 bits of CSPRNG randomness);
+1. assign a globally unique UUIDv4 `contentRecordId` (at least 128 bits of
+   CSPRNG randomness) for each encrypted update, blob version, or replacement
+   object;
 2. derive a per-record AEAD key with domain-separated HKDF inputs that include
    protocol version, organization id, object kind, object id, content-key
    epoch, encryption suite, and `contentRecordId`;
@@ -122,7 +122,10 @@ pair for two different plaintexts.
   lets authorized readers verify plaintext integrity before importing into
   [Loro](../sync/loro-e2ee-sync-protocol.md) without giving the server an
   offline plaintext-confirmation oracle (it binds against server or storage
-  substitution, not against a malicious authorized reader).
+  substitution, not against a malicious authorized reader). Retained history
+  thereby keeps a keyed identity for an authored plaintext while retaining its
+  ciphertext, provided the signed header, original content-record id and epoch,
+  and corresponding content key remain available.
 - **Additive vs. shrinking target changes:** For additive changes, the document
   content key may be reused and wrapped to a new target if the target set only
   grows. For shrink or stale-bundle heal, subsequent writes open a new document
@@ -353,11 +356,12 @@ suite, a canonical base64 1,568-byte `kemCipherText`, and a canonical base64
   stored material cannot be resubmitted unchanged.
 - **Validation precedence:** When a bundle submission is both malformed and
   stale, staleness usually wins:
-  1. target hash and current-target checks run first (for a blob rewrap, which
-     has no preceding target-hash check and recomputes the hash afterward,
-     epoch and coverage checks run first);
+  1. target hash and current-target checks run first;
   2. envelope shape checks run next;
   3. target-set comparison runs after envelope shape checks.
+- **Blob rewrap precedence:** A blob rewrap has no preceding target-hash check
+  (it recomputes the hash afterward), so its epoch and coverage checks run
+  first before envelope shape checks.
 - **Availability boundary:** These checks validate structure only; only a
   recipient holding the KEK can authenticate the ciphertext and recover the
   key. An authorized writer can still submit well-shaped, undecryptable
@@ -394,7 +398,7 @@ restaging immutable blob bytes:
 | --- | --- | --- | --- |
 | **Active bindings grow** | Same epoch | Unchanged | Wrap the existing blob content key to the expanded target set |
 | **Container KEK rotates (bindings unchanged)** | Same epoch | Unchanged | Rewrap the existing blob content key to the new current container KEK targets; the latest stored bundle remains source material for any retained authorized client that can unwrap one target |
-| **Access shrink requiring forward secrecy on future use** | New epoch (new blob) | Replace or re-encrypt | Do not silently rotate the content-key epoch on immutable bytes; replace or re-encrypt the blob so the encrypted record and write header remain bound to the key epoch that decrypts them |
+| **Access shrink where future use should not depend on the old blob key** | New epoch on replaced or re-encrypted bytes | Replace or re-encrypt | Do not silently rotate the content-key epoch on immutable bytes; replace or re-encrypt the blob so the encrypted record and write header remain bound to the key epoch that decrypts them |
 
 ## Local-First Create Intents
 

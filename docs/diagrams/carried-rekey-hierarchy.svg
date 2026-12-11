@@ -45,7 +45,7 @@
   <path d="M164 100 V156" class="kedge" marker-end="url(#key-arrow)"/>
   <path d="M448 100 V156" class="kedge" marker-end="url(#key-arrow)"/>
   <text x="176" y="136" class="klabel">carried atomically</text>
-  <text x="460" y="136" class="klabel">carried atomically</text>
+  <text x="458" y="136" class="klabel">carried (+ ancestors)</text>
 
   <text x="16" y="136" class="colhead">2. OWED VS. LAZY</text>
 
