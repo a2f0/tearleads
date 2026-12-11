@@ -38,8 +38,9 @@ const REPORT: DocumentHistoryVerificationReport = {
 
 // Exhaustive verification transition table and effect matrix live in
 // `cargo test -p tearleads-viewmodels` (`slices/tests_history_verification.rs`).
-// This test verifies JS handle references (signed replay, report, progress, abort).
-test("documentHistoryVerificationMachine adapter preserves signed handle references and teardown effects", () => {
+// This test exercises every status, result kind, event variant, JS handle, and
+// teardown effect end-to-end through the TS ↔ proto ↔ Rust ViewModel adapter.
+test("documentHistoryVerificationMachine adapter covers every status, event, handle, and effect", () => {
   const signedA = makeReplay();
   const signedB = makeReplay();
 
@@ -47,6 +48,12 @@ test("documentHistoryVerificationMachine adapter preserves signed handle referen
     IDLE_DOCUMENT_HISTORY_VERIFICATION,
     { captureVersion: CAPTURE, run: 1, type: "requested" },
   );
+  expect(checking.state).toEqual({
+    captureVersion: CAPTURE,
+    progress: null,
+    run: 1,
+    status: "checking",
+  });
   const progressed = transitionDocumentHistoryVerification(checking.state, {
     progress: { updatesRead: 10, updatesTotal: 20 },
     run: 1,
@@ -59,6 +66,54 @@ test("documentHistoryVerificationMachine adapter preserves signed handle referen
     status: "checking",
   });
 
+  // verified, unavailable (plain, epoch_key_unreachable, null->interrupted, outdated), failed
+  expect(
+    transitionDocumentHistoryVerification(progressed.state, {
+      result: { ...REPORT, status: "verified" },
+      run: 1,
+      type: "settled",
+    }).state,
+  ).toEqual({ report: REPORT, run: 1, status: "verified" });
+  expect(
+    transitionDocumentHistoryVerification(progressed.state, {
+      result: { reason: "offline", status: "unavailable" },
+      run: 1,
+      type: "settled",
+    }).state,
+  ).toEqual({ reason: "offline", run: 1, status: "unavailable" });
+  expect(
+    transitionDocumentHistoryVerification(progressed.state, {
+      result: {
+        contentKeyEpoch: 4,
+        error: {} as never,
+        reason: "epoch_key_unreachable",
+        status: "unavailable",
+      },
+      run: 1,
+      type: "settled",
+    }).state,
+  ).toEqual({
+    contentKeyEpoch: 4,
+    reason: "epoch_key_unreachable",
+    run: 1,
+    status: "unavailable",
+  });
+  expect(
+    transitionDocumentHistoryVerification(progressed.state, {
+      result: null,
+      run: 1,
+      type: "settled",
+    }).state,
+  ).toEqual({ reason: "interrupted", run: 1, status: "unavailable" });
+  expect(
+    transitionDocumentHistoryVerification(progressed.state, {
+      message: "network error",
+      run: 1,
+      type: "failed",
+    }).state,
+  ).toEqual({ message: "network error", run: 1, status: "failed" });
+
+  // mismatch retains signedA; stale mismatch closes signedB; capture-changed closes signedA.
   const mismatch = transitionDocumentHistoryVerification(progressed.state, {
     result: { ...REPORT, signed: signedA, status: "mismatch" },
     run: 1,
@@ -69,7 +124,6 @@ test("documentHistoryVerificationMachine adapter preserves signed handle referen
     signedA,
   );
 
-  // Stale mismatch closes the late event's signed handle, never the held one.
   const stale = transitionDocumentHistoryVerification(mismatch.state, {
     result: { ...REPORT, signed: signedB, status: "mismatch" },
     run: 7,
@@ -78,7 +132,6 @@ test("documentHistoryVerificationMachine adapter preserves signed handle referen
   expect(stale.state).toBe(mismatch.state);
   expect(stale.effects).toEqual([{ signed: signedB, type: "close-signed" }]);
 
-  // Capture change closes the held signed handle and returns IDLE singleton.
   const cleared = transitionDocumentHistoryVerification(mismatch.state, {
     type: "capture-changed",
   });

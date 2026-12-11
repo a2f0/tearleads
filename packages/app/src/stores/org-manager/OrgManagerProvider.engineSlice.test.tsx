@@ -19,7 +19,11 @@ import { LocalKeyringLockProvider } from "../../providers/local-keyring/LocalKey
 import { LogProvider } from "../../providers/logging/LogProvider";
 import { TearleadsProvider } from "../../providers/sdk/TearleadsProvider";
 import * as DeviceFirstProvider from "../device-first/DeviceFirstProvider";
-import { OrgManagerProvider, useOrgManagerActions } from "./OrgManagerProvider";
+import {
+  OrgManagerProvider,
+  useOrgManagerActions,
+  useOrgManagerEngineSliceState,
+} from "./OrgManagerProvider";
 
 const restorers: Array<() => void> = [];
 
@@ -96,7 +100,6 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
   ).mockReturnValue({
     containerStore: legacyStore,
     documentIndexes: {} as never,
-    engineSlice: null,
     reconciler: {} as never,
     runtime: {} as never,
     view: {} as never,
@@ -104,16 +107,25 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
   restorers.push(() => deviceFirstSpy.mockRestore());
 
   const captured: {
+    engineSlice: ReturnType<typeof useOrgManagerEngineSliceState>;
     host: EngineHostContextValue | null;
     orgManager: ReturnType<typeof useOrgManagerActions> | null;
   } = {
+    engineSlice: null,
     host: null,
     orgManager: null,
   };
+  let actionsRenders = 0;
 
-  function Probe() {
-    captured.host = useOptionalEngineHost();
+  function ActionsProbe() {
+    actionsRenders += 1;
     captured.orgManager = useOrgManagerActions();
+    return null;
+  }
+
+  function SliceProbe() {
+    captured.host = useOptionalEngineHost();
+    captured.engineSlice = useOrgManagerEngineSliceState();
     return null;
   }
 
@@ -131,7 +143,8 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
             <TearleadsProvider>
               <EngineProvider>
                 <OrgManagerProvider>
-                  <Probe />
+                  <ActionsProbe />
+                  <SliceProbe />
                 </OrgManagerProvider>
               </EngineProvider>
             </TearleadsProvider>
@@ -142,7 +155,7 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
   );
 
   // Legacy mode: engineSlice is null, org actions remain bound.
-  expect(captured.orgManager?.engineSlice).toBeNull();
+  expect(captured.engineSlice).toBeNull();
   expect(typeof captured.orgManager?.createGroup).toBe("function");
 
   await act(async () => {
@@ -155,16 +168,19 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
   });
 
   await waitFor(() => {
-    expect(captured.orgManager?.engineSlice?.status).toBe("ready");
-    expect(
-      captured.orgManager?.engineSlice?.state?.pausedOrganizationIds,
-    ).toEqual(["org-paused-1"]);
-    expect(
-      captured.orgManager?.engineSlice?.state?.readModel?.directoryUsers,
-    ).toHaveLength(1);
+    expect(captured.engineSlice?.status).toBe("ready");
+    expect(captured.engineSlice?.state?.pausedOrganizationIds).toEqual([
+      "org-paused-1",
+    ]);
+    expect(captured.engineSlice?.state?.readModel?.directoryUsers).toHaveLength(
+      1,
+    );
   });
 
-  // Push invalidation refreshes org-manager slice reactively.
+  // Push invalidation refreshes org-manager slice without re-rendering
+  // useOrgManagerActions() consumers.
+  const rendersBeforeInvalidation = actionsRenders;
+  const actionsBeforeInvalidation = captured.orgManager;
   revision = 2;
   pausedOrganizationIds = [];
   memberCount = 3;
@@ -173,20 +189,20 @@ test("OrgManagerProvider consumes live Rust org-manager slice with push invalida
   });
 
   await waitFor(() => {
-    expect(captured.orgManager?.engineSlice?.revision).toBe(2);
-    expect(
-      captured.orgManager?.engineSlice?.state?.pausedOrganizationIds,
-    ).toEqual([]);
-    expect(
-      captured.orgManager?.engineSlice?.state?.readModel?.directoryUsers,
-    ).toHaveLength(3);
+    expect(captured.engineSlice?.revision).toBe(2);
+    expect(captured.engineSlice?.state?.pausedOrganizationIds).toEqual([]);
+    expect(captured.engineSlice?.state?.readModel?.directoryUsers).toHaveLength(
+      3,
+    );
   });
+  expect(actionsRenders).toBe(rendersBeforeInvalidation);
+  expect(captured.orgManager).toBe(actionsBeforeInvalidation);
 
   // Closing the Rust engine clears engineSlice seamlessly.
   await act(async () => {
     await captured.host?.close();
   });
-  expect(captured.orgManager?.engineSlice).toBeNull();
+  expect(captured.engineSlice).toBeNull();
 
   view.unmount();
 });

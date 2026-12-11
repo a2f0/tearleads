@@ -4,6 +4,7 @@ import {
   releaseHeldOrganizationReadModelHint,
   subscribeOrganizationReadModelRealtime,
 } from "../../../providers/sdk/organizationReadModelRealtime";
+import { useOrgManagerEngineSliceState } from "../../../stores/org-manager/OrgManagerProvider";
 import type {
   DirectoryRefreshOptions,
   DirectoryRefreshResult,
@@ -26,6 +27,47 @@ interface OrgManagerDirectorySyncInput {
   readonly tearleads: Tearleads;
 }
 
+function useOrgManagerEngineRefreshEffect(input: {
+  readonly canLoadAuthenticatedOrgData: boolean;
+  readonly mutatingRef: { readonly current: boolean };
+  readonly refreshDirectoryAndGroupsRef: {
+    readonly current: (
+      options?: DirectoryRefreshOptions,
+    ) => Promise<DirectoryRefreshResult>;
+  };
+}): void {
+  const engineSlice = useOrgManagerEngineSliceState();
+  const engineRevision =
+    engineSlice?.status === "ready" ? engineSlice.revision : null;
+  const lastEngineRevisionRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (engineRevision === null) {
+      lastEngineRevisionRef.current = null;
+      return;
+    }
+    const previous = lastEngineRevisionRef.current;
+    lastEngineRevisionRef.current = engineRevision;
+    if (
+      previous !== null &&
+      previous !== engineRevision &&
+      !input.mutatingRef.current &&
+      input.canLoadAuthenticatedOrgData
+    ) {
+      void input.refreshDirectoryAndGroupsRef.current({
+        clearError: true,
+        localOnly: true,
+        manageLoading: false,
+      });
+    }
+  }, [
+    engineRevision,
+    input.canLoadAuthenticatedOrgData,
+    input.mutatingRef,
+    input.refreshDirectoryAndGroupsRef,
+  ]);
+}
+
 /**
  * Immediate local load plus demand-scoped background reconciliation. Returns
  * whether the roster's catch-up is still outstanding: until it settles, an
@@ -38,6 +80,11 @@ export function useOrgManagerDirectorySync(
   const refreshDirectoryAndGroupsRef = useRef(input.refreshDirectoryAndGroups);
   mutatingRef.current = input.mutating;
   refreshDirectoryAndGroupsRef.current = input.refreshDirectoryAndGroups;
+  useOrgManagerEngineRefreshEffect({
+    canLoadAuthenticatedOrgData: input.canLoadAuthenticatedOrgData,
+    mutatingRef,
+    refreshDirectoryAndGroupsRef,
+  });
   const catchUpKey =
     input.canLoadAuthenticatedOrgData && input.online && input.organizationId
       ? input.scopeKey

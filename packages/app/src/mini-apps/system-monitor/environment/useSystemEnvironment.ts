@@ -8,6 +8,7 @@ import {
   useOptionalEngineSlice,
 } from "../../../providers/engine/useEngineSlice";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
+import { useDeviceFirstRuntimeSlice } from "../../../stores/device-first/DeviceFirstProvider";
 import {
   applyHighEntropyHints,
   formatIdentity,
@@ -168,7 +169,7 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
   const hostConfig = useAppHostConfig();
   const runtimeLifecycle = useOptionalAppRuntimeLifecycle();
   const engineHost = useOptionalEngineHost();
-  const runtimeSlice = useOptionalEngineSlice("runtime");
+  const runtimeSlice = useDeviceFirstRuntimeSlice();
   const systemMonitorSlice = useOptionalEngineSlice("system-monitor");
   const syncStatus = useEngineSyncStatus();
   const theme = useOptionalTheme();

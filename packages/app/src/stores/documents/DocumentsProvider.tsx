@@ -265,17 +265,19 @@ export function useDocument(): AppDocumentContextValue {
     [engineSlice, snapshot],
   );
 
+  const legacyWritable = engineSlice === null || snapshot.ready;
+
   return useMemo(
     () => ({
       ...projectFacade(store, documentContextStoreKeys),
       ...effectiveSnapshot,
-      // Fold the host read-only flag into both write gates so every editor and
-      // attachment control (which all derive from these two booleans) goes
-      // read-only for a trashed document even though the viewer still owns it.
-      canAttach: effectiveSnapshot.canAttach && !readOnly,
-      canWrite: effectiveSnapshot.canWrite && !readOnly,
+      // Fold the host read-only flag and legacy write-store readiness into both
+      // write gates so trashed documents and rust-engine read-only overlays
+      // never present write controls against a closed legacy store.
+      canAttach: effectiveSnapshot.canAttach && !readOnly && legacyWritable,
+      canWrite: effectiveSnapshot.canWrite && !readOnly && legacyWritable,
       engineSlice,
     }),
-    [effectiveSnapshot, engineSlice, readOnly, store],
+    [effectiveSnapshot, engineSlice, legacyWritable, readOnly, store],
   );
 }

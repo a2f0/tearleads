@@ -90,6 +90,19 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
         parentId: null,
         syncState: syncedContainerDocumentObjectSyncState,
       },
+      {
+        id: "folder-projects",
+        kind: "container" as const,
+        name: "Projects",
+        organizationId: "org-1",
+        parentId: null,
+        primaryDocumentId: "doc-readme-1",
+        syncState: {
+          ...syncedContainerDocumentObjectSyncState,
+          pendingUpdateCount: 2,
+          status: "pending" as const,
+        },
+      },
     ],
     ready: true,
   };
@@ -121,7 +134,6 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
   ).mockReturnValue({
     containerStore: legacyStore,
     documentIndexes: {} as never,
-    engineSlice: null,
     reconciler: {} as never,
     runtime: {
       auth: {
@@ -180,10 +192,11 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
     </AppHostConfigProvider>,
   );
 
-  // Legacy mode: engine closed, legacy folder renders.
+  // Legacy mode: engine closed, legacy folders render.
   expect(captured.explorer?.engineSlice).toBeNull();
   expect(captured.explorer?.nodes.map((node) => node.name)).toEqual([
     "Legacy Folder",
+    "Projects",
   ]);
 
   await act(async () => {
@@ -202,6 +215,10 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
     ]);
   });
   expect(requestedOrgIds.at(-1)).toBe("org-1");
+  // Matching legacy node metadata (`primaryDocumentId`, `syncState`) is preserved.
+  expect(captured.explorer?.nodes[0]?.primaryDocumentId).toBe("doc-readme-1");
+  expect(captured.explorer?.nodes[0]?.syncState.status).toBe("pending");
+  expect(captured.explorer?.nodes[0]?.effectiveAccessLevel).toBe("write");
 
   // Push invalidation refreshes the live explorer nodes.
   revision = 2;
@@ -237,7 +254,160 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
   expect(captured.explorer?.engineSlice).toBeNull();
   expect(captured.explorer?.nodes.map((node) => node.name)).toEqual([
     "Legacy Folder",
+    "Projects",
   ]);
+
+  view.unmount();
+});
+
+test("ExplorerProvider fails closed read-only when overlaying live Rust slice over unready legacy store", async () => {
+  const transport: EngineTransport = {
+    async close() {},
+    async execute(command) {
+      if (
+        command.method === "getSliceSnapshot" &&
+        command.slice === "explorer"
+      ) {
+        const snapshot: EngineSliceSnapshot<"explorer"> = {
+          revision: 1,
+          slice: "explorer",
+          state: {
+            containers: [
+              {
+                displayName: "Projects",
+                effectiveAccessLevel: "admin",
+                id: "folder-projects",
+                localUpdatedAt: "2026-01-01T00:00:00Z",
+                organizationId: "org-1",
+                parentId: null,
+                rootLaneMember: true,
+                systemSlot: null,
+              },
+            ],
+            documents: [],
+            searchContainerIds: [],
+            searchDocumentIds: [],
+          },
+        };
+        return { kind: "sliceSnapshot", snapshot };
+      }
+      return { kind: "closed" };
+    },
+    subscribePushEvents: () => () => undefined,
+  };
+
+  const unreadySnapshot = { nodes: [], ready: false };
+  let ensureCalls = 0;
+  const unused = async () => undefined;
+  const legacyStore = {
+    cancelContainerMove: unused,
+    createChild: unused,
+    deleteContainer: unused,
+    discardBlockedContainerCreate: unused,
+    emptyTrash: unused,
+    ensureSystemContainer: async () => {
+      ensureCalls += 1;
+      return null;
+    },
+    getSnapshot: () => unreadySnapshot,
+    moveContainer: unused,
+    purgeContainer: unused,
+    refresh: unused,
+    refreshRootLane: unused,
+    renameContainer: unused,
+    requestSync: unused,
+    setContainerIcon: unused,
+    setContainerPrimaryDocument: unused,
+    shareWithGroup: unused,
+    shareWithUser: unused,
+    subscribe: () => () => undefined,
+  } as unknown as ContainerContentsStore;
+
+  const deviceFirstSpy = spyOn(
+    DeviceFirstProvider,
+    "useDeviceFirstContainerContents",
+  ).mockReturnValue({
+    containerStore: legacyStore,
+    documentIndexes: {} as never,
+    reconciler: {} as never,
+    runtime: {
+      auth: {
+        defaultOrganizationId: "org-1",
+        isAuthenticated: true,
+        organizationId: "org-1",
+      },
+      state: { containerId: "root" },
+    } as never,
+    view: {} as never,
+  });
+  const sysContainersSpy = spyOn(
+    UserSystemContainers,
+    "useUserSystemContainers",
+  ).mockReturnValue([
+    {
+      icon: "trash",
+      kind: "trash",
+      name: "Trash",
+      systemSlot: "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
+    } as never,
+  ]);
+  restorers.push(
+    () => deviceFirstSpy.mockRestore(),
+    () => sysContainersSpy.mockRestore(),
+  );
+
+  const captured: {
+    explorer: ReturnType<typeof useExplorer> | null;
+    host: EngineHostContextValue | null;
+  } = { explorer: null, host: null };
+
+  function Probe() {
+    captured.host = useOptionalEngineHost();
+    captured.explorer = useExplorer();
+    return null;
+  }
+
+  const hostConfig = createAppHostConfig({
+    apiBaseUrl: "http://localhost:3001",
+    createEngineClient: async () => createEngineClient(transport),
+    wsUrl: "ws://localhost:3001/events",
+  });
+
+  const view = render(
+    <AppHostConfigProvider value={hostConfig}>
+      <AppCapabilitiesProvider>
+        <LocalKeyringLockProvider>
+          <LogProvider>
+            <TearleadsProvider>
+              <EngineProvider>
+                <ExplorerProvider>
+                  <Probe />
+                </ExplorerProvider>
+              </EngineProvider>
+            </TearleadsProvider>
+          </LogProvider>
+        </LocalKeyringLockProvider>
+      </AppCapabilitiesProvider>
+    </AppHostConfigProvider>,
+  );
+
+  await act(async () => {
+    await captured.host?.open({
+      dbName: "explorer-readonly-test",
+      key: "k",
+      persistence: "memory",
+      scopeKey: "alice",
+    });
+  });
+
+  await waitFor(() => {
+    expect(captured.explorer?.engineSlice?.status).toBe("ready");
+    expect(captured.explorer?.nodes.map((n) => n.name)).toEqual(["Projects"]);
+  });
+  expect(captured.explorer?.nodes[0]?.effectiveAccessLevel).toBe("read");
+  expect(captured.explorer?.canResolveTrashContainer).toBe(false);
+  expect(await captured.explorer?.ensureTrashContainer()).toBeNull();
+  expect(ensureCalls).toBe(0);
 
   view.unmount();
 });

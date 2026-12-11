@@ -19,29 +19,46 @@ function parseAccessLevel(value: string): ContainerAccessLevel | undefined {
 /**
  * Projects Rust `"explorer"` slice container summaries into the `ContainerNode`
  * representation expected by Explorer presentation and provisioning helpers.
+ *
+ * When `options.readOnly` is true (mutations still target the legacy store
+ * while legacy SQLite is disabled), nodes clamp to `"read"` so UI write
+ * controls fail closed. Matching legacy nodes preserve `primaryDocumentId` and
+ * `syncState` until `EngineWasmContainerSummary` carries those fields directly.
  */
 export function mapEngineContainersToExplorerNodes(
   containers: EngineSliceStateMap["explorer"]["containers"],
+  options?: {
+    readonly legacyNodesById?: ReadonlyMap<string, ContainerNode> | undefined;
+    readonly readOnly?: boolean | undefined;
+  },
 ): ReadonlyArray<ContainerNode> {
-  return containers.map((summary) => ({
-    createdAt: summary.localCreatedAt ?? null,
-    effectiveAccessLevel: parseAccessLevel(summary.effectiveAccessLevel),
-    icon: summary.icon ?? null,
-    id: summary.id,
-    kind: "container",
-    metadataDocumentId: summary.metadataDocumentId ?? null,
-    metadataReady: summary.displayName !== null,
-    name: summary.displayName ?? "",
-    organizationId: summary.organizationId,
-    parentId: summary.parentId,
-    rootLaneMember: summary.rootLaneMember,
-    syncState: syncedContainerDocumentObjectSyncState,
-    systemSlot:
-      summary.systemSlot !== null && isContainerSystemSlot(summary.systemSlot)
-        ? summary.systemSlot
-        : null,
-    updatedAt: summary.localUpdatedAt,
-  }));
+  const readOnly = options?.readOnly === true;
+  const legacyNodesById = options?.legacyNodesById;
+  return containers.map((summary) => {
+    const legacy = legacyNodesById?.get(summary.id);
+    return {
+      createdAt: summary.localCreatedAt ?? null,
+      effectiveAccessLevel: readOnly
+        ? "read"
+        : parseAccessLevel(summary.effectiveAccessLevel),
+      icon: summary.icon ?? null,
+      id: summary.id,
+      kind: "container",
+      metadataDocumentId: summary.metadataDocumentId ?? null,
+      metadataReady: summary.displayName !== null,
+      name: summary.displayName ?? "",
+      organizationId: summary.organizationId,
+      parentId: summary.parentId,
+      primaryDocumentId: legacy?.primaryDocumentId ?? null,
+      rootLaneMember: summary.rootLaneMember,
+      syncState: legacy?.syncState ?? syncedContainerDocumentObjectSyncState,
+      systemSlot:
+        summary.systemSlot !== null && isContainerSystemSlot(summary.systemSlot)
+          ? summary.systemSlot
+          : null,
+      updatedAt: summary.localUpdatedAt,
+    };
+  });
 }
 
 /**

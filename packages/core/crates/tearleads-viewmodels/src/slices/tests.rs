@@ -351,3 +351,89 @@ fn documents_contacts_and_org_slice_machines_round_trip_and_validate() {
     );
     assert_eq!(err, i32::from(ErrorCode::InvalidArgument));
 }
+
+#[test]
+fn slice_proto_handlers_preserve_optional_some_and_none_boundaries() {
+    let copy_confirm: TransitionDocumentHistoryCopyResponse = call_rpc(
+        "tearleads.viewmodels.v1.SliceViewModelService/TransitionDocumentHistoryCopy",
+        &TransitionDocumentHistoryCopyRequest {
+            status: DocHistoryCopyStatus::Idle.into(),
+            current_index: None,
+            current_version_time: None,
+            current_run: 0.0,
+            event_kind: DocHistoryCopyEventKind::Requested.into(),
+            event_index: Some(2.0),
+            event_version_time: Some("12:00".to_owned()),
+            event_run: 0.0,
+            event_has_copy: false,
+        },
+    );
+    assert!(
+        copy_confirm
+            .index
+            .is_some_and(|v| (v - 2.0).abs() < f64::EPSILON)
+    );
+    assert_eq!(copy_confirm.version_time.as_deref(), Some("12:00"));
+
+    let restore_done: TransitionDocumentHistoryRestoreResponse = call_rpc(
+        "tearleads.viewmodels.v1.SliceViewModelService/TransitionDocumentHistoryRestore",
+        &TransitionDocumentHistoryRestoreRequest {
+            status: DocHistoryRestoreStatus::Restoring.into(),
+            current_index: 1.0,
+            current_version_time: Some("12:00".to_owned()),
+            current_run: 4.0,
+            current_failed_count: 0.0,
+            event_kind: DocHistoryRestoreEventKind::Finished.into(),
+            event_index: 0.0,
+            event_version_time: None,
+            event_run: 4.0,
+            event_restored: true,
+            event_failed_attachments: None,
+        },
+    );
+    assert_eq!(
+        restore_done.status,
+        i32::from(DocHistoryRestoreStatus::Idle)
+    );
+
+    let ver_epoch: TransitionDocumentHistoryVerificationResponse = call_rpc(
+        "tearleads.viewmodels.v1.SliceViewModelService/TransitionDocumentHistoryVerification",
+        &TransitionDocumentHistoryVerificationRequest {
+            status: DocHistoryVerificationStatus::Checking.into(),
+            current_run: 2.0,
+            current_capture_version: vec![],
+            current_reason: String::new(),
+            current_content_key_epoch: None,
+            current_message: String::new(),
+            event_kind: DocHistoryVerificationEventKind::Settled.into(),
+            event_run: 2.0,
+            event_result_kind: DocHistoryVerificationResultKind::UnavailableEpochUnreachable.into(),
+            event_local_version: vec![],
+            event_unavailable_reason: "epoch_key_unreachable".to_owned(),
+            event_content_key_epoch: Some(7.0),
+            event_message: String::new(),
+        },
+    );
+    assert_eq!(ver_epoch.reason, "epoch_key_unreachable");
+    assert!(
+        ver_epoch
+            .content_key_epoch
+            .is_some_and(|v| (v - 7.0).abs() < f64::EPSILON)
+    );
+
+    let roster_inactive: TransitionOrganizationRosterNamesResponse = call_rpc(
+        "tearleads.viewmodels.v1.SliceViewModelService/TransitionOrganizationRosterNames",
+        &TransitionOrganizationRosterNamesRequest {
+            status: OrgRosterNamesStatus::Loading.into(),
+            current_scope_key: "org-1".to_owned(),
+            event_kind: OrgRosterNamesEventKind::ScopeChanged.into(),
+            event_scope_key: None,
+            event_has_directory: false,
+        },
+    );
+    assert_eq!(
+        roster_inactive.status,
+        i32::from(OrgRosterNamesStatus::Inactive)
+    );
+    assert_eq!(roster_inactive.scope_key, "");
+}

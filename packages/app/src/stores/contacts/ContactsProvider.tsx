@@ -391,7 +391,15 @@ export function ContactsProvider({ children }: PropsWithChildren) {
       contactsContainer.id ? { containerId: contactsContainer.id } : undefined,
     [contactsContainer.id],
   );
-  const engineSlice = useContactsEngineSlice(contactsSliceParams);
+  // If a ready legacy tree has no Contacts container yet, avoid querying every
+  // container unfiltered; in rust-engine mode (legacy tree disabled/unready),
+  // subscribe without a legacy container id so Rust contacts still populate.
+  const contactsSliceEnabled =
+    contactsContainer.id !== null || !containerContentsSnapshot.ready;
+  const engineSlice = useContactsEngineSlice(
+    contactsSliceParams,
+    contactsSliceEnabled,
+  );
   const contextValue = useMemo<ContactsProviderContextValue>(
     () => ({ canWrite: contactsContainer.canWrite, engineSlice, store }),
     [contactsContainer.canWrite, engineSlice, store],
@@ -422,23 +430,30 @@ export function useContacts(): ContactsContextValue {
   const { canWrite, engineSlice = null, store } = contextValue;
 
   const snapshot = useTearleadsExternalStoreSnapshot(store);
+  // Mutations still target the legacy ContactsStore, so fail closed read-only
+  // while overlaying live Rust engine contacts over an unready legacy store.
+  const effectiveCanWrite =
+    engineSlice?.status === "ready" ? snapshot.ready && canWrite : canWrite;
   const engineEntries = useMemo(
     () =>
       engineSlice?.status === "ready"
-        ? mapEngineContactsToEntries(engineSlice.state.contacts, canWrite)
+        ? mapEngineContactsToEntries(
+            engineSlice.state.contacts,
+            effectiveCanWrite,
+          )
         : null,
-    [canWrite, engineSlice],
+    [effectiveCanWrite, engineSlice],
   );
 
   return useMemo(
     () => ({
       ...projectFacade(store, contactsContextStoreKeys),
       ...snapshot,
-      canWrite,
+      canWrite: effectiveCanWrite,
       engineSlice,
       entries: engineEntries ?? snapshot.entries,
       ready: engineEntries !== null ? true : snapshot.ready,
     }),
-    [canWrite, engineEntries, engineSlice, snapshot, store],
+    [effectiveCanWrite, engineEntries, engineSlice, snapshot, store],
   );
 }

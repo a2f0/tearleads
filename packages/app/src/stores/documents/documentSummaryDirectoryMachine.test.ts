@@ -5,8 +5,9 @@ import {
 } from "./documentSummaryDirectoryMachine";
 
 // Exhaustive 20-case matrix and coalescing live in `cargo test -p tearleads-viewmodels`
-// (`slices/tests_explorer.rs`). This test checks the JS↔Rust adapter and idle singleton.
-test("documentSummaryDirectoryMachine adapter round-trips through Rust and returns DIRECTORY_IDLE", () => {
+// (`slices/tests_explorer.rs`). This test exercises all 4 statuses and all 5
+// event variants end-to-end through the TS ↔ proto ↔ Rust ViewModel adapter.
+test("documentSummaryDirectoryMachine adapter covers every status, event, and singleton", () => {
   const loading = transitionDocumentSummaryDirectory(DIRECTORY_IDLE, {
     type: "load-requested",
   });
@@ -20,7 +21,20 @@ test("documentSummaryDirectoryMachine adapter round-trips through Rust and retur
     transitionDocumentSummaryDirectory(reload, { type: "persisted" }),
   ).toBe(reload);
 
+  const nextPass = transitionDocumentSummaryDirectory(reload, {
+    type: "pass-started",
+  });
+  expect(nextPass).toEqual({ status: "loading" });
+
   expect(
-    transitionDocumentSummaryDirectory(reload, { type: "loop-finished" }),
+    transitionDocumentSummaryDirectory(nextPass, { type: "loop-finished" }),
   ).toBe(DIRECTORY_IDLE);
+
+  const disposed = transitionDocumentSummaryDirectory(reload, {
+    type: "disposed",
+  });
+  expect(disposed).toEqual({ status: "disposed" });
+  expect(
+    transitionDocumentSummaryDirectory(disposed, { type: "load-requested" }),
+  ).toBe(disposed);
 });

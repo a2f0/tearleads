@@ -19,15 +19,22 @@ import { useDeviceFirstEngineSlice } from "./useDeviceFirstEngineSlice";
 import { useDocumentIndexMaintenance } from "./useDocumentIndexMaintenance";
 
 interface DeviceFirstContextValue extends DeviceFirstContainerContents {
-  /**
-   * Live SQLite-backed Rust `"runtime"` ViewModel slice when `EngineProvider`
-   * has an open `EngineClient`, or `null` when running in legacy mode.
-   */
-  readonly engineSlice: EngineSliceView<"runtime"> | null;
   readonly runtime: ContainerContentsStoreRuntime;
 }
 
 const DeviceFirstContext = createContext<DeviceFirstContextValue | null>(null);
+const DeviceFirstRuntimeSliceContext = createContext<
+  EngineSliceView<"runtime"> | null | undefined
+>(undefined);
+
+function DeviceFirstRuntimeSliceProvider({ children }: PropsWithChildren) {
+  const runtimeSlice = useDeviceFirstEngineSlice();
+  return (
+    <DeviceFirstRuntimeSliceContext.Provider value={runtimeSlice}>
+      {children}
+    </DeviceFirstRuntimeSliceContext.Provider>
+  );
+}
 
 export function DeviceFirstProvider({ children }: PropsWithChildren) {
   const appData = useTearleadsRuntime();
@@ -41,18 +48,31 @@ export function DeviceFirstProvider({ children }: PropsWithChildren) {
     logLabel: "Container contents",
     runtime,
   });
-  const engineSlice = useDeviceFirstEngineSlice();
   useDocumentIndexMaintenance(deviceFirst.documentIndexes);
   const value = useMemo(
-    () => ({ ...deviceFirst, engineSlice, runtime }),
-    [deviceFirst, engineSlice, runtime],
+    () => ({ ...deviceFirst, runtime }),
+    [deviceFirst, runtime],
   );
 
   return (
     <DeviceFirstContext.Provider value={value}>
-      {children}
+      <DeviceFirstRuntimeSliceProvider>
+        {children}
+      </DeviceFirstRuntimeSliceProvider>
     </DeviceFirstContext.Provider>
   );
+}
+
+/**
+ * Live SQLite-backed Rust `"runtime"` ViewModel slice provided by
+ * `DeviceFirstProvider` on its own isolated context so runtime slice updates
+ * never fan out to `useDeviceFirstContainerContents()` consumers. Falls back to
+ * a direct `"runtime"` subscription when rendered outside `DeviceFirstProvider`.
+ */
+export function useDeviceFirstRuntimeSlice(): EngineSliceView<"runtime"> | null {
+  const fromContext = useContext(DeviceFirstRuntimeSliceContext);
+  const direct = useDeviceFirstEngineSlice(fromContext === undefined);
+  return fromContext !== undefined ? fromContext : direct;
 }
 
 export function useDeviceFirstContainerContents(): DeviceFirstContextValue {

@@ -58,6 +58,9 @@ function mapEngineCalendarItem(
 /**
  * Projects a live Rust `"calendar"` ViewModel slice view into the
  * {@link CalendarQueryState} consumed by the Calendar mini-app controller.
+ *
+ * Projected items are intentionally read-only (`canWrite: false`, `sources: []`)
+ * until `EngineWasmCalendarItem` carries container/source write metadata.
  */
 export function projectCalendarEngineSliceToQueryState(
   slice: EngineSliceView<"calendar">,

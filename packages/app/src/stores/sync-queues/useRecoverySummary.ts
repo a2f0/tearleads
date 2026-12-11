@@ -87,6 +87,12 @@ export interface RecoverySummaryReadState {
    */
   readonly engineSlice?: EngineSliceView<"sync-queues"> | null | undefined;
   readonly loaded: boolean;
+  /**
+   * True when derived from the Rust `"sync-queues"` slice while legacy SQLite
+   * is disabled (`orphanedDocumentCount` and `retainedFolderCount` are not yet
+   * carried by `"sync-queues"`).
+   */
+  readonly partial?: boolean | undefined;
   readonly summary: RecoverySummary;
 }
 
@@ -123,7 +129,7 @@ function useLegacyRecoverySummary(params: {
     "getRecoverySummary"
   >;
   readonly domainScope: DomainScope;
-  readonly engineActive: boolean;
+  readonly engineRevision: number | null;
   readonly revision: number;
   readonly stableAccessibleIds: ReadonlyArray<string> | undefined;
 }): RecoverySummaryReadState {
@@ -133,7 +139,7 @@ function useLegacyRecoverySummary(params: {
     defaultOrganizationId,
     documentQueries,
     domainScope,
-    engineActive,
+    engineRevision,
     revision,
     stableAccessibleIds,
   } = params;
@@ -142,11 +148,8 @@ function useLegacyRecoverySummary(params: {
   );
 
   useEffect(() => {
-    if (
-      engineActive ||
-      !dbReady ||
-      typeof documentQueries.getRecoverySummary !== "function"
-    ) {
+    void engineRevision;
+    if (!dbReady || typeof documentQueries.getRecoverySummary !== "function") {
       setState(INITIAL_RECOVERY_SUMMARY_STATE);
       return;
     }
@@ -209,14 +212,14 @@ function useLegacyRecoverySummary(params: {
     defaultOrganizationId,
     documentQueries,
     domainScope,
-    engineActive,
+    engineRevision,
     revision,
     stableAccessibleIds,
   ]);
 
   return dbReady
-    ? { ...state, engineSlice: null }
-    : { ...INITIAL_RECOVERY_SUMMARY_STATE, engineSlice: null };
+    ? { ...state, partial: false }
+    : { ...INITIAL_RECOVERY_SUMMARY_STATE, partial: false };
 }
 
 /**
@@ -249,13 +252,15 @@ export function useRecoverySummary(params: {
     accessibleOrganizationIds,
   );
   const engineSlice = useSyncQueuesEngineSlice();
+  const engineRevision =
+    engineSlice?.status === "ready" ? engineSlice.revision : null;
   const legacyReadState = useLegacyRecoverySummary({
     currentOrganizationId,
     dbReady,
     defaultOrganizationId,
     documentQueries,
     domainScope,
-    engineActive: engineSlice !== null,
+    engineRevision,
     revision,
     stableAccessibleIds,
   });
@@ -271,21 +276,24 @@ export function useRecoverySummary(params: {
   );
 
   const engineReadState = useMemo<RecoverySummaryReadState | null>(() => {
-    if (engineSlice === null) {
+    // Prefer the full SQLite summary whenever legacy SQLite is open so
+    // orphaned-document and retained-folder counts are never under-counted.
+    if (dbReady || engineSlice === null) {
       return null;
     }
     if (engineSlice.status !== "ready") {
-      return { ...INITIAL_RECOVERY_SUMMARY_STATE, engineSlice };
+      return { ...INITIAL_RECOVERY_SUMMARY_STATE, engineSlice, partial: true };
     }
     return {
       engineSlice,
       loaded: true,
+      partial: true,
       summary: projectSyncQueuesEngineRecoverySummary(engineSlice.state, {
         accessibleOrganizationIds: resolvedAccessible,
         currentOrganizationId,
       }),
     };
-  }, [currentOrganizationId, engineSlice, resolvedAccessible]);
+  }, [currentOrganizationId, dbReady, engineSlice, resolvedAccessible]);
 
-  return engineReadState ?? legacyReadState;
+  return engineReadState ?? { ...legacyReadState, engineSlice };
 }

@@ -121,14 +121,11 @@ function useEnsureExplorerTrashContainer(
     }
 
     const currentSnapshot = store.getSnapshot();
-    const ready = engineSlice?.status === "ready" || currentSnapshot.ready;
-    if (!ready) {
-      return null;
-    }
-
     const currentNodes =
       engineSlice?.status === "ready"
-        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers)
+        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers, {
+            readOnly: !currentSnapshot.ready,
+          })
         : currentSnapshot.nodes;
     const currentTrashNode = findExplorerSystemNode(
       currentNodes,
@@ -138,6 +135,12 @@ function useEnsureExplorerTrashContainer(
     );
     if (currentTrashNode) {
       return currentTrashNode;
+    }
+
+    // Mutations still go through the legacy ContainerContentsStore; fail closed
+    // when overlaying a live Rust slice over an unready legacy store.
+    if (engineSlice !== null && !currentSnapshot.ready) {
+      return null;
     }
 
     try {
@@ -154,6 +157,27 @@ function useEnsureExplorerTrashContainer(
     store,
     trashSystemSlot,
   ]);
+}
+
+function useEngineProjectedExplorerNodes(
+  engineSlice: EngineSliceView<"explorer"> | null,
+  legacyNodes: ReadonlyArray<ContainerNode>,
+  legacyReady: boolean,
+): ReadonlyArray<ContainerNode> | null {
+  const legacyNodesById = useMemo(
+    () => new Map(legacyNodes.map((node) => [node.id, node])),
+    [legacyNodes],
+  );
+  return useMemo(
+    () =>
+      engineSlice?.status === "ready"
+        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers, {
+            legacyNodesById,
+            readOnly: !legacyReady,
+          })
+        : null,
+    [engineSlice, legacyNodesById, legacyReady],
+  );
 }
 
 export function ExplorerProvider({
@@ -180,13 +204,12 @@ export function ExplorerProvider({
     [runtime.auth.organizationId, runtime.state.containerId],
   );
   const engineSlice = useExplorerEngineSlice(explorerSliceParams);
-  const activeNodes = useMemo(
-    () =>
-      engineSlice?.status === "ready"
-        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers)
-        : storeSnapshot.nodes,
-    [engineSlice, storeSnapshot.nodes],
+  const engineNodes = useEngineProjectedExplorerNodes(
+    engineSlice,
+    storeSnapshot.nodes,
+    storeSnapshot.ready,
   );
+  const activeNodes = engineNodes ?? storeSnapshot.nodes;
   const isPersonalOrganization = runtime.auth.isAuthenticated
     ? runtime.auth.organizationId !== null &&
       runtime.auth.organizationId === runtime.auth.defaultOrganizationId
@@ -260,12 +283,10 @@ export function useExplorer(): ExplorerContextValue {
   } = context;
   const snapshot = useTearleadsExternalStoreSnapshot(store);
   const ensureTrashContainer = useEnsureExplorerTrashContainer(context);
-  const engineNodes = useMemo(
-    () =>
-      engineSlice?.status === "ready"
-        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers)
-        : null,
-    [engineSlice],
+  const engineNodes = useEngineProjectedExplorerNodes(
+    engineSlice,
+    snapshot.nodes,
+    snapshot.ready,
   );
   const sourceNodes = engineNodes ?? snapshot.nodes;
   const ready = engineNodes !== null ? true : snapshot.ready;
@@ -280,8 +301,12 @@ export function useExplorer(): ExplorerContextValue {
       ...projectFacade(store, explorerContextStoreKeys),
       ...snapshot,
       builtInSystemContainers,
+      // Trash creation still writes through the legacy ContainerContentsStore;
+      // gate resolution on legacy store readiness when overlaying a Rust slice
+      // so rust-engine read-only mode never offers a broken write path.
       canResolveTrashContainer:
-        ready && canResolveExplorerTrashContainer(trashSystemSlot),
+        (engineSlice === null || snapshot.ready) &&
+        canResolveExplorerTrashContainer(trashSystemSlot),
       contactsSystemSlot,
       engineSlice,
       ensureTrashContainer,

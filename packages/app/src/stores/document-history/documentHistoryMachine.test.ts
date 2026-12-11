@@ -50,14 +50,38 @@ function makeHistory(stopCount: number): DocumentHistory {
 
 // Exhaustive transport, clamping, playback, and guard coverage lives in
 // `cargo test -p tearleads-viewmodels` (`slices/tests_history.rs`).
-// This test checks JS handle swapping, shown-stop identity, and TS selectors.
-test("documentHistoryMachine adapter preserves DocumentHistory handles, shown stop, and selectors", () => {
+// This test exercises every status, event variant, handle swap, and selector
+// end-to-end through the TS ↔ proto ↔ Rust ViewModel adapter.
+test("documentHistoryMachine adapter covers every status, event, handle swap, and selector", () => {
   const local = makeHistory(3);
   const signed = makeHistory(5);
   const opening = transitionDocumentHistory(INITIAL_DOCUMENT_HISTORY, {
     run: 1,
     type: "open-started",
   });
+  // opened(null) & opened(0 stops) -> unavailable; open-failed -> failed.
+  expect(
+    transitionDocumentHistory(opening, {
+      history: null,
+      run: 1,
+      type: "opened",
+    }),
+  ).toEqual({ run: 1, status: "unavailable" });
+  expect(
+    transitionDocumentHistory(opening, {
+      history: makeHistory(0),
+      run: 1,
+      type: "opened",
+    }),
+  ).toEqual({ run: 1, status: "unavailable" });
+  expect(
+    transitionDocumentHistory(opening, {
+      message: "db locked",
+      run: 1,
+      type: "open-failed",
+    }),
+  ).toEqual({ message: "db locked", run: 1, status: "failed" });
+
   const ready = transitionDocumentHistory(opening, {
     history: local,
     run: 1,
@@ -71,23 +95,71 @@ test("documentHistoryMachine adapter preserves DocumentHistory handles, shown st
   expect(isCurrentDocumentVersion(ready, 2)).toBe(true);
   expect(isCurrentDocumentVersion(ready, 1)).toBe(false);
 
+  // seeked (clamp & NaN), stepped, play-toggled, tick, newer-found
+  const seeked0 = transitionDocumentHistory(ready, {
+    index: -5,
+    type: "seeked",
+  });
+  expect(seeked0.status === "ready" && seeked0.selectedIndex).toBe(0);
+  expect(
+    transitionDocumentHistory(seeked0, { index: Number.NaN, type: "seeked" }),
+  ).toBe(seeked0);
+  const stepped = transitionDocumentHistory(seeked0, {
+    delta: 1,
+    type: "stepped",
+  });
+  expect(stepped.status === "ready" && stepped.selectedIndex).toBe(1);
+  const stop1: ShownDocumentHistoryStop = {
+    change: EMPTY_CHANGE,
+    index: 1,
+    view: makeView("stop 1"),
+  };
+  const shownStop1 = transitionDocumentHistory(stepped, {
+    history: local,
+    stop: stop1,
+    type: "shown",
+  });
+  const playing = transitionDocumentHistory(shownStop1, {
+    type: "play-toggled",
+  });
+  expect(playing.status === "ready" && playing.playing).toBe(true);
+  const ticked = transitionDocumentHistory(playing, { type: "tick" });
+  expect(ticked.status === "ready" && ticked.selectedIndex).toBe(2);
+  expect(ticked.status === "ready" && ticked.playing).toBe(false);
+  const withNewer = transitionDocumentHistory(ticked, {
+    run: 1,
+    type: "newer-found",
+  });
+  expect(withNewer.status === "ready" && withNewer.newerAvailable).toBe(true);
+
   const stop: ShownDocumentHistoryStop = {
     change: EMPTY_CHANGE,
     index: 2,
     view: makeView("stop 2"),
   };
-  const withStop = transitionDocumentHistory(ready, {
+  const withStop = transitionDocumentHistory(withNewer, {
     history: local,
     stop,
     type: "shown",
   });
   expect(withStop.status === "ready" && withStop.shown).toBe(stop);
   expect(
-    transitionDocumentHistory(ready, { history: signed, stop, type: "shown" }),
-  ).toBe(ready);
+    transitionDocumentHistory(withNewer, {
+      history: signed,
+      stop,
+      type: "shown",
+    }),
+  ).toBe(withNewer);
+  expect(
+    transitionDocumentHistory(withStop, {
+      history: local,
+      message: "corrupt stop",
+      type: "replay-failed",
+    }),
+  ).toEqual({ message: "corrupt stop", run: 1, status: "failed" });
 
   // Swap to signed replay retains underlying local handle and marks stops non-current.
-  const onSigned = transitionDocumentHistory(ready, {
+  const onSigned = transitionDocumentHistory(withStop, {
     signed,
     type: "signed-shown",
   });

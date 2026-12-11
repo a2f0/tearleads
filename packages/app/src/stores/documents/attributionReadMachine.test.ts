@@ -54,6 +54,27 @@ test("attributionReadMachine adapter forwards request/result payloads and preser
   expect(
     transitionAttributionRead(ready, { request: other, type: "request" }),
   ).toEqual({ prior: { kind: "first" }, request: other, status: "loading" });
+
+  // Failed from first load yields unavailable(null); failed from refreshing holds previous.
+  expect(
+    transitionAttributionRead(loading, { request: first, type: "failed" }),
+  ).toEqual({ previous: null, request: first, status: "unavailable" });
+  const unavailableWithPrior = transitionAttributionRead(refreshing, {
+    request: refresh,
+    type: "failed",
+  });
+  expect(unavailableWithPrior).toEqual({
+    previous: "a",
+    request: refresh,
+    status: "unavailable",
+  });
+  // Null request resets to idle.
+  expect(
+    transitionAttributionRead(unavailableWithPrior, {
+      request: null,
+      type: "request",
+    }),
+  ).toEqual({ status: "idle" });
 });
 
 test("attribution selectors isolate scopes and distinguish current vs held results", () => {

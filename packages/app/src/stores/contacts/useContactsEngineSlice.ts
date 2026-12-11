@@ -37,6 +37,7 @@ export function mapEngineContactsToEntries(
  */
 export function useContactsEngineSlice(
   params?: EngineSliceParamsMap["contacts"],
+  enabled = true,
 ): EngineSliceView<"contacts"> | null {
-  return useOptionalEngineSlice("contacts", params);
+  return useOptionalEngineSlice("contacts", params, enabled);
 }

@@ -25,7 +25,7 @@ import {
 
 afterEach(cleanup);
 
-test("useRecoverySummary and useQueueRead consume live Rust sync-queues slice with push invalidations and fallback when closed", async () => {
+test("useRecoverySummary projects partial live Rust sync-queues slice when legacy SQLite is disabled", async () => {
   let revision = 1;
   let intents: EngineSliceSnapshot<"sync-queues">["state"]["intents"] = [
     {
@@ -92,33 +92,16 @@ test("useRecoverySummary and useQueueRead consume live Rust sync-queues slice wi
   };
 
   const domainScope = createDomainScope();
-  const getRecoverySummary = mock(async () => ({
-    ...EMPTY_RECOVERY_SUMMARY,
-    activeOrgItemCount: 7,
-    orphanedDocumentCount: 7,
-    totalCount: 7,
-  }));
+  const getRecoverySummary = mock(async () => EMPTY_RECOVERY_SUMMARY);
   const documentQueries = {
     getRecoverySummary,
   } as unknown as Pick<ContainerDocumentQueries, "getRecoverySummary">;
 
-  let queueReads = 0;
-  const queueStore = createQueueReadStore<string, string>({
-    coalesceMs: 10,
-    read: async () => {
-      queueReads += 1;
-      return [`read-${queueReads}`];
-    },
-    subscribeToChanges: () => () => undefined,
-  });
-
   const captured: {
     host: EngineHostContextValue | null;
-    queueItems: ReadonlyArray<string>;
     recovery: RecoverySummaryReadState | null;
   } = {
     host: null,
-    queueItems: [],
     recovery: null,
   };
 
@@ -127,12 +110,10 @@ test("useRecoverySummary and useQueueRead consume live Rust sync-queues slice wi
     captured.recovery = useRecoverySummary({
       accessibleOrganizationIds: ["org-1"],
       currentOrganizationId: "org-1",
-      dbReady: true,
+      dbReady: false,
       documentQueries,
       domainScope,
     });
-    const queueState = useQueueRead(queueStore, "db");
-    captured.queueItems = queueState.status === "ready" ? queueState.items : [];
     return null;
   }
 
@@ -150,16 +131,12 @@ test("useRecoverySummary and useQueueRead consume live Rust sync-queues slice wi
     </AppHostConfigProvider>,
   );
 
-  // Legacy mode: reads from legacy documentQueries.
-  await waitFor(() => {
-    expect(captured.recovery?.loaded).toBe(true);
-    expect(captured.recovery?.summary.totalCount).toBe(7);
-    expect(captured.queueItems).toEqual(["read-1"]);
-  });
+  // Legacy mode with dbReady=false: not loaded, engineSlice is null.
   expect(captured.recovery?.engineSlice).toBeNull();
+  expect(captured.recovery?.loaded).toBe(false);
+  expect(captured.recovery?.partial).toBe(false);
 
-  // Open Rust engine: recovery switches to live sync-queues slice without extra legacy reads.
-  const legacyReadsBeforeOpen = getRecoverySummary.mock.calls.length;
+  // Open Rust engine: recovery projects live sync-queues slice and marks partial=true.
   await act(async () => {
     await captured.host?.open({
       dbName: "sync-queues-slice-test",
@@ -171,6 +148,7 @@ test("useRecoverySummary and useQueueRead consume live Rust sync-queues slice wi
 
   await waitFor(() => {
     expect(captured.recovery?.engineSlice?.status).toBe("ready");
+    expect(captured.recovery?.partial).toBe(true);
     expect(captured.recovery?.summary).toEqual({
       activeOrgItemCount: 2,
       detachedOrgItemCount: 1,
@@ -181,9 +159,9 @@ test("useRecoverySummary and useQueueRead consume live Rust sync-queues slice wi
       totalCount: 3,
     });
   });
-  expect(getRecoverySummary.mock.calls.length).toBe(legacyReadsBeforeOpen);
+  expect(getRecoverySummary.mock.calls.length).toBe(0);
 
-  // Push invalidation refreshes both recovery summary and watched queue store.
+  // Push invalidation refreshes partial recovery summary reactively.
   revision = 2;
   intents = [];
   notices = [
@@ -212,18 +190,152 @@ test("useRecoverySummary and useQueueRead consume live Rust sync-queues slice wi
       retainedFolderCount: 0,
       totalCount: 1,
     });
-    expect(captured.queueItems).toEqual(["read-2"]);
   });
 
-  // Closing the Rust engine seamlessly falls back to legacy SQLite recovery.
+  // Closing the Rust engine clears engineSlice and resets to unloaded legacy state.
   await act(async () => {
     await captured.host?.close();
   });
-
   await waitFor(() => {
     expect(captured.recovery?.engineSlice).toBeNull();
-    expect(captured.recovery?.summary.totalCount).toBe(7);
+    expect(captured.recovery?.loaded).toBe(false);
+    expect(captured.recovery?.partial).toBe(false);
   });
+
+  view.unmount();
+});
+
+test("useRecoverySummary preserves full SQLite counts when dbReady and useQueueRead deduplicates shared refreshes", async () => {
+  let revision = 1;
+  let pushHandlers: EngineTransportPushHandlers | null = null;
+
+  const transport: EngineTransport = {
+    async close() {},
+    async execute(command) {
+      if (
+        command.method === "getSliceSnapshot" &&
+        command.slice === "sync-queues"
+      ) {
+        const snapshot: EngineSliceSnapshot<"sync-queues"> = {
+          revision,
+          slice: "sync-queues",
+          state: { intents: [], notices: [], syncStatus: null },
+        };
+        return { kind: "sliceSnapshot", snapshot };
+      }
+      return { kind: "closed" };
+    },
+    subscribePushEvents(handlers) {
+      pushHandlers = handlers;
+      return () => {
+        pushHandlers = null;
+      };
+    },
+  };
+
+  const domainScope = createDomainScope();
+  let orphanCount = 7;
+  const getRecoverySummary = mock(async () => ({
+    ...EMPTY_RECOVERY_SUMMARY,
+    activeOrgItemCount: orphanCount,
+    orphanedDocumentCount: orphanCount,
+    totalCount: orphanCount,
+  }));
+  const documentQueries = {
+    getRecoverySummary,
+  } as unknown as Pick<ContainerDocumentQueries, "getRecoverySummary">;
+
+  let queueReads = 0;
+  const queueStore = createQueueReadStore<string, string>({
+    coalesceMs: 10,
+    read: async () => {
+      queueReads += 1;
+      return [`read-${queueReads}`];
+    },
+    subscribeToChanges: () => () => undefined,
+  });
+
+  const captured: {
+    host: EngineHostContextValue | null;
+    queueItemsA: ReadonlyArray<string>;
+    queueItemsB: ReadonlyArray<string>;
+    recovery: RecoverySummaryReadState | null;
+  } = {
+    host: null,
+    queueItemsA: [],
+    queueItemsB: [],
+    recovery: null,
+  };
+
+  function Probe() {
+    captured.host = useOptionalEngineHost();
+    captured.recovery = useRecoverySummary({
+      accessibleOrganizationIds: ["org-1"],
+      currentOrganizationId: "org-1",
+      dbReady: true,
+      documentQueries,
+      domainScope,
+    });
+    const queueA = useQueueRead(queueStore, "db");
+    const queueB = useQueueRead(queueStore, "db");
+    captured.queueItemsA = queueA.status === "ready" ? queueA.items : [];
+    captured.queueItemsB = queueB.status === "ready" ? queueB.items : [];
+    return null;
+  }
+
+  const hostConfig = createAppHostConfig({
+    apiBaseUrl: "http://localhost:3001",
+    createEngineClient: async () => createEngineClient(transport),
+    wsUrl: "ws://localhost:3001/events",
+  });
+
+  const view = render(
+    <AppHostConfigProvider value={hostConfig}>
+      <EngineProvider>
+        <Probe />
+      </EngineProvider>
+    </AppHostConfigProvider>,
+  );
+
+  await waitFor(() => {
+    expect(captured.recovery?.loaded).toBe(true);
+    expect(captured.recovery?.summary.orphanedDocumentCount).toBe(7);
+    expect(captured.recovery?.partial).toBe(false);
+    expect(captured.queueItemsA).toEqual(["read-1"]);
+    expect(captured.queueItemsB).toEqual(["read-1"]);
+  });
+
+  await act(async () => {
+    await captured.host?.open({
+      dbName: "sync-queues-dual-read-test",
+      key: "k",
+      persistence: "memory",
+      scopeKey: "alice",
+    });
+  });
+
+  await waitFor(() => {
+    expect(captured.recovery?.engineSlice?.status).toBe("ready");
+  });
+  // Full SQLite counts remain intact (not overwritten with 0 orphans).
+  expect(captured.recovery?.partial).toBe(false);
+  expect(captured.recovery?.summary.orphanedDocumentCount).toBe(7);
+
+  // Invalidation refreshes SQLite recovery and triggers ONLY ONE queue read across
+  // both mounted useQueueRead consumers sharing the store.
+  orphanCount = 4;
+  revision = 2;
+  act(() => {
+    pushHandlers?.onInvalidateSlices?.(["sync-queues"]);
+  });
+
+  await waitFor(() => {
+    expect(captured.recovery?.engineSlice?.revision).toBe(2);
+    expect(captured.recovery?.summary.orphanedDocumentCount).toBe(4);
+    expect(captured.queueItemsA).toEqual(["read-2"]);
+    expect(captured.queueItemsB).toEqual(["read-2"]);
+  });
+  expect(queueReads).toBe(2);
 
   view.unmount();
 });

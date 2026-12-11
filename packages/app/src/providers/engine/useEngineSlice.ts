@@ -17,9 +17,14 @@ import { useOptionalEngineHost } from "./EngineProvider";
 export function useOptionalEngineSlice<K extends EngineSliceId>(
   slice: K,
   params?: EngineSliceParamsMap[K],
+  enabled = true,
 ): EngineSliceView<K> | null {
   const engineHost = useOptionalEngineHost();
-  return useEngineSliceSnapshot(engineHost?.client ?? null, slice, params);
+  return useEngineSliceSnapshot(
+    enabled ? (engineHost?.client ?? null) : null,
+    slice,
+    params,
+  );
 }
 
 /**

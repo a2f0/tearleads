@@ -20,6 +20,7 @@ import { TearleadsProvider } from "../../providers/sdk/TearleadsProvider";
 import {
   DeviceFirstProvider,
   useDeviceFirstContainerContents,
+  useDeviceFirstRuntimeSlice,
 } from "./DeviceFirstProvider";
 
 afterEach(cleanup);
@@ -67,14 +68,23 @@ test("DeviceFirstProvider consumes live Rust runtime slice with push invalidatio
   const captured: {
     deviceFirst: ReturnType<typeof useDeviceFirstContainerContents> | null;
     host: EngineHostContextValue | null;
+    runtimeSlice: ReturnType<typeof useDeviceFirstRuntimeSlice>;
   } = {
     deviceFirst: null,
     host: null,
+    runtimeSlice: null,
   };
+  let containerContentsRenders = 0;
 
-  function Probe() {
-    captured.host = useOptionalEngineHost();
+  function ContainerContentsProbe() {
+    containerContentsRenders += 1;
     captured.deviceFirst = useDeviceFirstContainerContents();
+    return null;
+  }
+
+  function RuntimeSliceProbe() {
+    captured.host = useOptionalEngineHost();
+    captured.runtimeSlice = useDeviceFirstRuntimeSlice();
     return null;
   }
 
@@ -92,7 +102,8 @@ test("DeviceFirstProvider consumes live Rust runtime slice with push invalidatio
             <TearleadsProvider>
               <EngineProvider>
                 <DeviceFirstProvider>
-                  <Probe />
+                  <ContainerContentsProbe />
+                  <RuntimeSliceProbe />
                 </DeviceFirstProvider>
               </EngineProvider>
             </TearleadsProvider>
@@ -102,8 +113,8 @@ test("DeviceFirstProvider consumes live Rust runtime slice with push invalidatio
     </AppHostConfigProvider>,
   );
 
-  // Legacy mode: engine closed, engineSlice is null, legacy binding works.
-  expect(captured.deviceFirst?.engineSlice).toBeNull();
+  // Legacy mode: engine closed, runtimeSlice is null, legacy binding works.
+  expect(captured.runtimeSlice).toBeNull();
   expect(captured.deviceFirst?.containerStore).toBeDefined();
 
   await act(async () => {
@@ -116,15 +127,16 @@ test("DeviceFirstProvider consumes live Rust runtime slice with push invalidatio
   });
 
   await waitFor(() => {
-    expect(captured.deviceFirst?.engineSlice?.status).toBe("ready");
+    expect(captured.runtimeSlice?.status).toBe("ready");
   });
-  expect(captured.deviceFirst?.engineSlice?.revision).toBe(1);
-  expect(captured.deviceFirst?.engineSlice?.state?.treeReady).toBe(false);
-  expect(
-    captured.deviceFirst?.engineSlice?.state?.pausedOrganizationCount,
-  ).toBe(0);
+  expect(captured.runtimeSlice?.revision).toBe(1);
+  expect(captured.runtimeSlice?.state?.treeReady).toBe(false);
+  expect(captured.runtimeSlice?.state?.pausedOrganizationCount).toBe(0);
 
-  // Push invalidation refreshes the runtime slice snapshot reactively.
+  // Push invalidation refreshes the runtime slice without re-rendering
+  // DeviceFirstContext consumers.
+  const rendersBeforeInvalidation = containerContentsRenders;
+  const deviceFirstBeforeInvalidation = captured.deviceFirst;
   revision = 2;
   treeReady = true;
   pausedOrganizationCount = 2;
@@ -133,18 +145,18 @@ test("DeviceFirstProvider consumes live Rust runtime slice with push invalidatio
   });
 
   await waitFor(() => {
-    expect(captured.deviceFirst?.engineSlice?.revision).toBe(2);
-    expect(captured.deviceFirst?.engineSlice?.state?.treeReady).toBe(true);
-    expect(
-      captured.deviceFirst?.engineSlice?.state?.pausedOrganizationCount,
-    ).toBe(2);
+    expect(captured.runtimeSlice?.revision).toBe(2);
+    expect(captured.runtimeSlice?.state?.treeReady).toBe(true);
+    expect(captured.runtimeSlice?.state?.pausedOrganizationCount).toBe(2);
   });
+  expect(containerContentsRenders).toBe(rendersBeforeInvalidation);
+  expect(captured.deviceFirst).toBe(deviceFirstBeforeInvalidation);
 
-  // Closing the Rust engine clears engineSlice seamlessly.
+  // Closing the Rust engine clears runtimeSlice seamlessly.
   await act(async () => {
     await captured.host?.close();
   });
-  expect(captured.deviceFirst?.engineSlice).toBeNull();
+  expect(captured.runtimeSlice).toBeNull();
   expect(captured.deviceFirst?.containerStore).toBeDefined();
 
   view.unmount();
