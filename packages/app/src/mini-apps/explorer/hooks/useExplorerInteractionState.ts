@@ -48,11 +48,17 @@ export function useExplorerInteractionState(params: {
 }
 
 /**
- * Manual refresh and open catch-up both drive the reconciler's full-sweep
- * entry points, which share one in-flight sweep at the service layer. Route
- * them through one run here too, shared by every Explorer window of this
- * scope (`explorerRefreshRuns.ts`), so Refresh is disabled (via
+ * Refresh, Rebuild and the open catch-up drive the reconciler's sweeps,
+ * which run one at a time at the service layer. Route them through one run
+ * here too, shared by every Explorer window of this scope
+ * (`explorerRefreshRuns.ts`), so Refresh and Rebuild are disabled (via
  * isRefreshing) for the whole sweep in every window.
+ *
+ * Refresh is the catch-up a reconnect runs (`catchUpNow`): it recovers a
+ * change whose realtime hint was lost, and costs one tree crawl on a quiet
+ * tree. Rebuild (`reconcileNow`) lists and revalidates everything, at a
+ * cost that grows with the account, so it is offered only as a repair in
+ * Sync Lanes.
  *
  * Cancelling withdraws Explorer from the sweep at once. The reconciler stops
  * the sweep at its next safe boundary only if no other caller, such as the
@@ -71,6 +77,17 @@ export function useExplorerRefreshActions(
   );
 
   const handleRefresh = useCallback(
+    (): Promise<boolean> =>
+      runExplorerRefresh({
+        key: reconciler,
+        logError,
+        scope: "catch-up",
+        sweep: (signal) => reconciler.catchUpNow({ signal }),
+      }),
+    [logError, reconciler],
+  );
+
+  const handleRebuild = useCallback(
     (): Promise<boolean> =>
       runExplorerRefresh({
         key: reconciler,
@@ -99,6 +116,7 @@ export function useExplorerRefreshActions(
   return {
     handleCancelRefresh,
     handleOpenCatchup,
+    handleRebuild,
     handleRefresh,
     isRefreshing: state.status === "refreshing",
     refreshError: state.status === "failed" ? state.message : null,

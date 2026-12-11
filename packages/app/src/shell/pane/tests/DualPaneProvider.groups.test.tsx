@@ -49,7 +49,7 @@ import {
   requestPath,
   summarizeProxiedApiRequests,
 } from "../../../../test/helpers/dualPaneRequestSummary";
-import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventRouter";
+import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,

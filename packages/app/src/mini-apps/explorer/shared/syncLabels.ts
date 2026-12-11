@@ -8,6 +8,7 @@ export const EXPLORER_SYNC_LABELS = {
   syncLanesBooleanYes: "yes",
   syncLanesBytesRow: "Bytes",
   syncLanesClearCompletedAction: "Clear completed sync lanes",
+  syncLanesRebuildAction: "Rebuild Sync State",
   syncLanesCompleteMetric: "Complete",
   syncLanesCoordinatorHeading: "Coordinator",
   syncLanesCompactBlobUpload: "Blob upload",

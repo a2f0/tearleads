@@ -19,15 +19,20 @@ The app subscribes rather than orchestrating network:
   documents: the SDK's discovered-document primer does that whether or not
   Explorer is mounted.
 - [`useExplorerInteractionState.ts`](../../../../packages/app/src/mini-apps/explorer/hooks/useExplorerInteractionState.ts)
-  runs Refresh through `reconciler.reconcileNow()` and open-time catch-up
-  through `reconciler.reconcileRootContainersNow()`, each with a signal. The
+  runs Refresh through `reconciler.catchUpNow()`, the catch-up a reconnect
+  runs, and open-time catch-up through
+  `reconciler.reconcileRootContainersNow()`, each with a signal. Rebuild Sync
+  State, in the File menu while the Sync Lanes view is open, runs
+  `reconciler.reconcileNow()`: every lane listed from no watermark and every
+  registered document revalidated, a repair rather than a routine action. The
   Refresh button's context menu (or a long press) offers Cancel Refresh while
   one runs; cancelling withdraws Explorer from the shared refresh. Explorer
   keeps its run per reconciler, not per window
   ([`explorerRefreshRuns.ts`](../../../../packages/app/src/mini-apps/explorer/model/explorerRefreshRuns.ts)):
   every open Explorer window shows it and can cancel it, closing a window
-  leaves it running, a full Refresh replaces a running root catch-up instead
-  of joining it, and a scope change stops showing the old scope's run.
+  leaves it running, a broader run (root, then Refresh, then Rebuild)
+  replaces a narrower one instead of joining it while a narrower request
+  joins a broader run, and a scope change stops showing the old scope's run.
 
 ### Shared binding across mini-apps (explorer, contacts, org-manager)
 

@@ -5,7 +5,6 @@ import type {
 import {
   useMiniAppRouteSegments,
   useWindowFileMenuItem,
-  useWindowRefreshMenuItem,
   useWindowSidebar,
 } from "@tearleads/windowing";
 import { useCallback, useEffect } from "react";
@@ -42,6 +41,7 @@ import type { ExplorerAttributionProfileHydrationRequester } from "./hooks/explo
 import { useExplorerDocumentDownload } from "./hooks/useExplorerDocumentDownload";
 import { useExplorerModel } from "./hooks/useExplorerModel";
 import { useExplorerOrganizationPresentation } from "./hooks/useExplorerOrganizationPresentation";
+import { useExplorerRefreshMenuItems } from "./hooks/useExplorerRefreshMenuItems";
 import { usePeerShareAdmission } from "./hooks/usePeerShareAdmission";
 import { EXPLORER_LABELS } from "./labels";
 import { ExplorerModalLayer } from "./modal/view";
@@ -371,12 +371,13 @@ function ExplorerContent() {
     onClick: routeState.openSyncLanesRoute,
     priority: 120,
   });
-  useWindowRefreshMenuItem({
-    disabled: !model.explorer.ready || model.isRefreshing,
+  useExplorerRefreshMenuItems({
     onCancel: model.handleCancelRefresh,
+    onRebuild: model.handleRebuild,
     onRefresh: model.handleRefresh,
-    priority: 100,
+    ready: model.explorer.ready,
     refreshing: model.isRefreshing,
+    showRebuild: routeState.route.view === "sync-lanes",
   });
 
   return (
