@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="516" viewBox="0 0 600 516" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Container KEK hierarchy and wrap edges</title>
+  <desc>Direct user/device key epochs and group or organization principal key epochs wrap the parent container KEK via ML-KEM-1024. Child container KEKs wrap to the parent container's derived ML-KEM-1024 wrapping public key (and any direct grants on the child), so additive ancestor shares add one wrap at the ancestor without rewriting descendants. Document and blob content keys wrap only to current linked container KEK targets, never directly to users.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <style>
+      .canvas,.box,.kbox { fill: #fff; }
+      .band { fill: #f8fafc; }
+      .box,.edge { stroke: #4b5563; }
+      .kbox,.kedge { stroke: #b45309; stroke-dasharray: 5 3; }
+      .box,.kbox,.edge,.kedge { stroke-width: 1.25; }
+      .edge,.kedge { fill: none; }
+      .arrowhead { fill: #4b5563; }
+      .arrowhead-key { fill: #b45309; }
+      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+      .name { font-size: 14px; font-weight: 600; }
+      .colhead,.name { fill: #111827; }
+      .meta { fill: #4b5563; font-size: 12px; }
+      .mono { fill: #374151; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .klabel { fill: #92400e; font-size: 12px; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .colhead,.name { fill: #fafafa; }
+        .meta,.arrowhead { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+        .klabel { fill: #fbbf24; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox,.kedge { stroke: #fbbf24; }
+        .arrowhead-key { fill: #fbbf24; }
+      }
+    </style>
+  </defs>
+  <rect width="600" height="516" class="canvas"/>
+  <rect y="130" width="600" height="236" class="band"/>
+
+  <text x="16" y="24" class="colhead">1. RECIPIENT KEY EPOCHS</text>
+
+  <rect x="16" y="36" width="272" height="62" rx="4" class="box"/>
+  <text x="28" y="56" class="name">Direct user / device key</text>
+  <text x="28" y="73" class="mono">recipientKind: "user"</text>
+  <text x="28" y="89" class="meta">User encapsulation key epoch</text>
+
+  <rect x="312" y="36" width="272" height="62" rx="4" class="box"/>
+  <text x="324" y="56" class="name">Group / principal key</text>
+  <text x="324" y="73" class="mono">recipientKind: "group"</text>
+  <text x="324" y="89" class="meta">Managed principal key epoch</text>
+
+  <path d="M152 98 V120 H260 V162" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M448 98 V120 H340 V162" class="kedge" marker-end="url(#key-arrow)"/>
+  <text x="300" y="114" text-anchor="middle" class="klabel">ML-KEM-1024 wraps (wrapManifestHash)</text>
+
+  <text x="16" y="150" class="colhead">2. CONTAINER KEK CHAIN</text>
+
+  <rect x="16" y="164" width="568" height="72" rx="4" class="kbox"/>
+  <text x="28" y="184" class="name">Parent container KEK (epoch e_p)</text>
+  <text x="28" y="202" class="mono">id: tearleads.container-kek.v2.sha256:&lt;hash&gt;</text>
+  <text x="28" y="222" class="meta">Additive share adds 1 wrap here; ancestor KEK is the subtree blast-radius boundary.</text>
+
+  <path d="M52 236 V280" class="kedge" marker-end="url(#key-arrow)"/>
+  <text x="64" y="256" class="klabel">ML-KEM-1024 wrap to parent derived pubkey</text>
+  <text x="64" y="272" class="mono">recipientKind: "container" · inherited access flows downward</text>
+
+  <rect x="16" y="282" width="568" height="70" rx="4" class="kbox"/>
+  <text x="28" y="302" class="name">Child container KEK (epoch e_c)</text>
+  <text x="28" y="320" class="mono">parentContainerKeyEpochId + signed parentManifestHash citation</text>
+  <text x="28" y="339" class="meta">Also holds wraps for direct grants on the child; rotates on revoke, rekey, or move.</text>
+
+  <text x="16" y="386" class="colhead">3. CONTENT KEYS</text>
+
+  <path d="M300 352 V388 H152 V414" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M300 388 H448 V414" class="kedge" marker-end="url(#key-arrow)"/>
+  <text x="300" y="406" text-anchor="middle" class="klabel">ML-KEM-1024 to containerKeyPublicKey</text>
+
+  <rect x="16" y="416" width="272" height="62" rx="4" class="box"/>
+  <text x="28" y="436" class="name">Document content keys</text>
+  <text x="28" y="454" class="meta">Wrapped to every linked container's</text>
+  <text x="28" y="469" class="meta">current KEK epoch (1 bundle/epoch)</text>
+
+  <rect x="312" y="416" width="272" height="62" rx="4" class="box"/>
+  <text x="324" y="436" class="name">Blob content keys</text>
+  <text x="324" y="454" class="meta">Wrapped to union of active binding</text>
+  <text x="324" y="469" class="meta">containers; encrypted bytes immutable</text>
+
+  <text x="16" y="502" class="meta">Never wrapped directly to users. Rotations after epoch 1 add a bridge and keyring.</text>
+</svg>
