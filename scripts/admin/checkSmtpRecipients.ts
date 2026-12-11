@@ -145,9 +145,15 @@ function openTcp(host: string, port: number): Promise<Socket> {
 function upgradeToTls(socket: Socket, host: string): Promise<TLSSocket> {
   return new Promise((resolve, reject) => {
     const secure = connectTls({ servername: host, socket }, () => {
+      secure.setTimeout(0);
+      secure.off("timeout", onTimeout);
       secure.off("error", reject);
       resolve(secure);
     });
+    const onTimeout = () =>
+      secure.destroy(new Error("TLS handshake did not finish in time"));
+    secure.setTimeout(timeoutMs);
+    secure.once("timeout", onTimeout);
     secure.once("error", reject);
   });
 }
@@ -177,14 +183,16 @@ async function checkRecipients(
     expectReply(reply, [250, 251], `${recipient}: RCPT TO`);
     console.log(`${host} accepts ${recipient}`);
   }
-  await reader.command("QUIT");
+  // Every check has passed; like smtplib, ignore a server that hangs up
+  // instead of answering QUIT.
+  await reader.command("QUIT").catch(() => undefined);
   secure.end();
 }
 
-const [address, ...recipients] = process.argv.slice(2);
-const [host, portText = "25"] = (address ?? "").split(":");
+const [address = "", ...recipients] = process.argv.slice(2);
+const [, host, portText = "25"] = /^([^:]+)(?::(\d+))?$/.exec(address) ?? [];
 const port = Number(portText);
-if (!host || !Number.isInteger(port) || recipients.length === 0) {
+if (!host || recipients.length === 0) {
   fail("usage: checkSmtpRecipients.ts <host[:port]> <recipient>...");
 }
 await checkRecipients(host, port, recipients).catch((error: unknown) =>
