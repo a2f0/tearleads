@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use serde_json::Value;
 use tearleads_engine::backup::{BackupByteSink, EngineBackupError};
 use tearleads_engine::blobs::{BlobByteSource, BlobError, BlobStorePort};
 use tearleads_engine::sync::hex_lower;
@@ -27,6 +28,50 @@ pub(crate) fn export_chunk_key(session_id: &str, chunk_index: usize) -> String {
 
 pub(crate) fn restore_chunk_key(session_id: &str, chunk_index: usize) -> String {
     format!("tearleads-backup-stream:restore:{session_id}:{chunk_index}")
+}
+
+pub(crate) fn parse_chunk_size(params: &Value) -> Result<usize, (&'static str, String)> {
+    match params.get("chunkSizeBytes") {
+        None | Some(Value::Null) => Ok(DEFAULT_STREAM_CHUNK_BYTES),
+        Some(raw) => {
+            let n = raw.as_u64().ok_or_else(|| {
+                (
+                    "invalid_params",
+                    "'chunkSizeBytes' must be a positive integer".to_owned(),
+                )
+            })?;
+            usize::try_from(n)
+                .ok()
+                .filter(|v| (MIN_STREAM_CHUNK_BYTES..=MAX_STREAM_CHUNK_BYTES).contains(v))
+                .ok_or_else(|| {
+                    (
+                        "invalid_params",
+                        format!(
+                            "'chunkSizeBytes' must be in {MIN_STREAM_CHUNK_BYTES}..={MAX_STREAM_CHUNK_BYTES}"
+                        ),
+                    )
+                })
+        }
+    }
+}
+
+pub(crate) fn parse_optional_chunk_index(
+    params: &Value,
+) -> Result<Option<usize>, (&'static str, String)> {
+    match params.get("chunkIndex") {
+        None | Some(Value::Null) => Ok(None),
+        Some(raw) => {
+            let n = raw.as_u64().ok_or_else(|| {
+                (
+                    "invalid_params",
+                    "'chunkIndex' must be a non-negative integer".to_owned(),
+                )
+            })?;
+            Ok(Some(usize::try_from(n).map_err(|_| {
+                ("invalid_params", "'chunkIndex' out of range".to_owned())
+            })?))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -161,7 +206,7 @@ pub(crate) fn cleanup_session_chunks<H: EngineHostCallbacks>(
     match session {
         BackupStreamSession::Export(exp) => {
             if let Ok(mut store) = exp.blob_encryption.open_store(host) {
-                for idx in exp.next_chunk_index..exp.chunk_count {
+                for idx in 0..exp.chunk_count {
                     let _ = store.delete_blob(&export_chunk_key(session_id, idx));
                 }
             }

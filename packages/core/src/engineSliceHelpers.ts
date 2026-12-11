@@ -429,6 +429,11 @@ function dirtySlicesForBackfill(
  * Computes canonical {@link EngineSliceId} keys (plus backward-compatible
  * coarse tokens `"containers"`, `"documents"`, `"blobs"`) invalidated by a
  * succeeded Rust engine command. Mirrors `dirty_slices_for_command` in Rust.
+ *
+ * Note: for `remote*` workflow commands, dynamic domain invalidations emitted
+ * in `status.effects` (`invalidateSlices`) are delivered through the sync
+ * effect runner and `listSliceRevisions()` diffs in direct/remote transports
+ * in addition to these baseline sync-runtime slice keys.
  */
 export function dirtyEngineSlicesForMethod(
   method: string,

@@ -16,10 +16,10 @@ use tearleads_engine::blobs::{BlobByteSource, BlobStorePort, PureRustBulkCrypto}
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::backup_stream_store::{
-    BackupStreamSession, DEFAULT_STREAM_CHUNK_BYTES, ExportBackupSession,
-    MAX_STREAM_CHUNK_BASE64_LEN, MAX_STREAM_CHUNK_BYTES, MAX_STREAM_TOTAL_CHUNKS,
-    MIN_STREAM_CHUNK_BYTES, RestoreBackupSession, StagedExportSink, StagedRestoreByteSource,
-    StagedRestoreChunk, cleanup_session_chunks, export_chunk_key, restore_chunk_key,
+    BackupStreamSession, ExportBackupSession, MAX_STREAM_CHUNK_BASE64_LEN, MAX_STREAM_CHUNK_BYTES,
+    MAX_STREAM_TOTAL_CHUNKS, RestoreBackupSession, StagedExportSink, StagedRestoreByteSource,
+    StagedRestoreChunk, cleanup_session_chunks, export_chunk_key, parse_chunk_size,
+    parse_optional_chunk_index, restore_chunk_key,
 };
 use crate::commands::{opt_str, req_str};
 use crate::commands_backup::{parse_optional_bool, parse_optional_kdf_iterations};
@@ -27,48 +27,6 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 use crate::session_state::WasmEngineState;
-
-fn parse_chunk_size(params: &Value) -> Result<usize, (&'static str, String)> {
-    match params.get("chunkSizeBytes") {
-        None | Some(Value::Null) => Ok(DEFAULT_STREAM_CHUNK_BYTES),
-        Some(raw) => {
-            let n = raw.as_u64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "'chunkSizeBytes' must be a positive integer".to_owned(),
-                )
-            })?;
-            let val = usize::try_from(n)
-                .ok()
-                .filter(|v| (MIN_STREAM_CHUNK_BYTES..=MAX_STREAM_CHUNK_BYTES).contains(v));
-            val.ok_or_else(|| {
-                (
-                    "invalid_params",
-                    format!(
-                        "'chunkSizeBytes' must be in {MIN_STREAM_CHUNK_BYTES}..={MAX_STREAM_CHUNK_BYTES}"
-                    ),
-                )
-            })
-        }
-    }
-}
-
-fn parse_optional_chunk_index(params: &Value) -> Result<Option<usize>, (&'static str, String)> {
-    match params.get("chunkIndex") {
-        None | Some(Value::Null) => Ok(None),
-        Some(raw) => {
-            let n = raw.as_u64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "'chunkIndex' must be a non-negative integer".to_owned(),
-                )
-            })?;
-            Ok(Some(usize::try_from(n).map_err(|_| {
-                ("invalid_params", "'chunkIndex' out of range".to_owned())
-            })?))
-        }
-    }
-}
 
 pub(crate) fn cmd_begin_backup_export<H: EngineHostCallbacks>(
     host: &H,
@@ -185,7 +143,10 @@ pub(crate) fn cmd_read_backup_export_chunk<H: EngineHostCallbacks>(
             format!("no active backup export session '{session_id}'"),
         ));
     };
+    let retry_prev = expected_idx
+        .is_some_and(|req| sess.next_chunk_index > 0 && req == sess.next_chunk_index - 1);
     if let Some(req_idx) = expected_idx
+        && !retry_prev
         && req_idx != sess.next_chunk_index
     {
         return Err((
@@ -196,7 +157,7 @@ pub(crate) fn cmd_read_backup_export_chunk<H: EngineHostCallbacks>(
             ),
         ));
     }
-    if sess.next_chunk_index >= sess.chunk_count {
+    if !retry_prev && sess.next_chunk_index >= sess.chunk_count {
         return Ok(json!({
             "sessionId": session_id,
             "chunkIndex": sess.next_chunk_index,
@@ -208,7 +169,11 @@ pub(crate) fn cmd_read_backup_export_chunk<H: EngineHostCallbacks>(
         }));
     }
 
-    let idx = sess.next_chunk_index;
+    let idx = if retry_prev {
+        sess.next_chunk_index - 1
+    } else {
+        sess.next_chunk_index
+    };
     let key = export_chunk_key(session_id, idx);
     let mut store = sess.blob_encryption.open_store(host)?;
     let Some(mut bytes) = store
@@ -220,15 +185,19 @@ pub(crate) fn cmd_read_backup_export_chunk<H: EngineHostCallbacks>(
             format!("staged backup export chunk {idx} is missing"),
         ));
     };
-    let _ = store.delete_blob(&key);
+    if !retry_prev && idx > 0 {
+        let _ = store.delete_blob(&export_chunk_key(session_id, idx - 1));
+    }
     let byte_length = bytes.len();
     let encoded = encode_canonical_base64(&bytes);
     bytes.zeroize();
 
-    sess.next_chunk_index += 1;
-    sess.bytes_read = sess
-        .bytes_read
-        .saturating_add(u64::try_from(byte_length).unwrap_or(0));
+    if !retry_prev {
+        sess.next_chunk_index += 1;
+        sess.bytes_read = sess
+            .bytes_read
+            .saturating_add(u64::try_from(byte_length).unwrap_or(0));
+    }
     Ok(json!({
         "sessionId": session_id,
         "chunkIndex": idx,

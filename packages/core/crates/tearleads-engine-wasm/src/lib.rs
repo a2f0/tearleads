@@ -64,6 +64,10 @@ mod tests_projection;
 #[cfg(test)]
 mod tests_remote;
 #[cfg(test)]
+mod tests_remote_divergence;
+#[cfg(test)]
+mod tests_remote_mutations;
+#[cfg(test)]
 mod tests_security;
 #[cfg(test)]
 mod tests_sessions;

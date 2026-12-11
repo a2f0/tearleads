@@ -133,6 +133,7 @@ where
         &org_metadata_container_id,
     )?;
 
+    let commit_ts_secs = i64::try_from(client.now_ms() / 1_000).unwrap_or(0);
     let root_container = build_root_container_plan(
         rng,
         &ctx,
@@ -142,7 +143,8 @@ where
         &admin_policy,
         None,
     )?;
-    let (root_meta_upd, root_meta_vv) = build_container_metadata_loro_update(rng, "/", None)?;
+    let (root_meta_upd, root_meta_vv) =
+        build_container_metadata_loro_update(rng, "/", None, commit_ts_secs)?;
     let root_meta_doc = build_provisioned_document(
         crypto,
         rng,
@@ -166,7 +168,7 @@ where
         Some(&member_policy),
     )?;
     let (org_meta_upd, org_meta_vv) =
-        build_container_metadata_loro_update(rng, "Organization Metadata", None)?;
+        build_container_metadata_loro_update(rng, "Organization Metadata", None, commit_ts_secs)?;
     let org_meta_doc = build_provisioned_document(
         crypto,
         rng,
@@ -185,6 +187,7 @@ where
         &org_meta_container,
         &org_profile_local_id,
         input.organization_profile_name,
+        commit_ts_secs,
     )?;
 
     let roster_slot =
@@ -199,7 +202,7 @@ where
         &admin_policy,
     )?;
     let (roster_meta_upd, roster_meta_vv) =
-        build_container_metadata_loro_update(rng, "Roster Profiles", None)?;
+        build_container_metadata_loro_update(rng, "Roster Profiles", None, commit_ts_secs)?;
     let roster_meta_doc = build_provisioned_document(
         crypto,
         rng,
@@ -219,6 +222,7 @@ where
         &roster_container,
         &roster_profile_local_id,
         input.roster_profile_nickname,
+        commit_ts_secs,
     )?;
 
     let mut custom_containers: Vec<(
@@ -237,8 +241,12 @@ where
             &root_container,
             &admin_policy,
         )?;
-        let (upd, vv) =
-            build_container_metadata_loro_update(rng, &spec.name, spec.icon.as_deref())?;
+        let (upd, vv) = build_container_metadata_loro_update(
+            rng,
+            &spec.name,
+            spec.icon.as_deref(),
+            commit_ts_secs,
+        )?;
         let doc = build_provisioned_document(
             crypto,
             rng,
@@ -389,6 +397,7 @@ fn build_org_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     org_meta_container: &BuiltContainerPlan,
     local_id: &str,
     org_profile_name: Option<&str>,
+    commit_ts_secs: i64,
 ) -> Result<BuiltSeededDocument, SyncError> {
     let doc_id = derive_stable_document_id(local_id);
     let mut fields = BTreeMap::new();
@@ -396,7 +405,8 @@ fn build_org_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         "name".to_owned(),
         Some(org_profile_name.unwrap_or("Personal Org").to_owned()),
     );
-    let (upd, vv) = build_structured_profile_loro_update(rng, "organization_profile", &fields)?;
+    let (upd, vv) =
+        build_structured_profile_loro_update(rng, "organization_profile", &fields, commit_ts_secs)?;
     build_provisioned_document(
         crypto,
         rng,
@@ -409,6 +419,7 @@ fn build_org_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_roster_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
@@ -417,6 +428,7 @@ fn build_roster_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     roster_container: &BuiltContainerPlan,
     local_id: &str,
     nickname: Option<&str>,
+    commit_ts_secs: i64,
 ) -> Result<BuiltSeededDocument, SyncError> {
     let doc_id = derive_stable_document_id(local_id);
     let mut fields = BTreeMap::new();
@@ -430,7 +442,7 @@ fn build_roster_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         "nickname".to_owned(),
         Some(nickname.unwrap_or("You").to_owned()),
     );
-    let (upd, vv) = build_structured_profile_loro_update(rng, "contact", &fields)?;
+    let (upd, vv) = build_structured_profile_loro_update(rng, "contact", &fields, commit_ts_secs)?;
     build_provisioned_document(
         crypto,
         rng,

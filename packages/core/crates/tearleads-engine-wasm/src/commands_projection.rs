@@ -257,13 +257,15 @@ pub(crate) fn count_recovery_folders<H: EngineHostCallbacks>(
         Some(org_id) => SqlQuery {
             sql: r#"SELECT COUNT(*) AS cnt FROM "dormant_container_metadata" d
                     WHERE d.organization_id = ?1
+                      AND d.container_id <> ''
                       AND NOT EXISTS (SELECT 1 FROM "containers" c WHERE c.id = d.container_id)"#
                 .to_owned(),
             bindings: vec![SqlValue::Text(org_id.to_owned())],
         },
         None => SqlQuery {
             sql: r#"SELECT COUNT(*) AS cnt FROM "dormant_container_metadata" d
-                    WHERE NOT EXISTS (SELECT 1 FROM "containers" c WHERE c.id = d.container_id)"#
+                    WHERE d.container_id <> '' AND d.organization_id <> ''
+                      AND NOT EXISTS (SELECT 1 FROM "containers" c WHERE c.id = d.container_id)"#
                 .to_owned(),
             bindings: Vec::new(),
         },

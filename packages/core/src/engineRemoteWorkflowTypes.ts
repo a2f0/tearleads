@@ -268,6 +268,11 @@ export type EngineRemoteOrgWorkflowInput =
     };
 
 export interface EngineRemoteRootAdminInput {
+  /**
+   * Client-side fail-closed guard matching `RootAdminContext` so non-root
+   * sessions fail locally without emitting `/root/*` traffic. The API server
+   * enforces the authoritative root authorization check.
+   */
   readonly isRoot: boolean;
   readonly operation:
     | "listIdentities"

@@ -144,15 +144,37 @@ fn export_all_chunks(
     );
     assert!(begin["result"]["blobCount"].as_u64().unwrap() >= 1);
 
+    let has_staged_export_chunks = |h: &NativeCallbackHost| {
+        h.blobs
+            .borrow()
+            .keys()
+            .any(|k| k.starts_with("tearleads-backup-stream:export:"))
+    };
+    assert!(
+        has_staged_export_chunks(host),
+        "staged export chunks must exist before reading/finishing"
+    );
+
     let mut chunks: Vec<Vec<u8>> = Vec::new();
     let mut accumulated = 0_u64;
     loop {
+        let idx = chunks.len();
         let read = call_ok(
             host,
             state,
             "readBackupExportChunk",
-            &json!({ "sessionId": export_id }),
+            &json!({ "sessionId": export_id, "chunkIndex": idx }),
         );
+        // Verify idempotent re-read of the just-read chunk succeeds (lost-reply safety).
+        let reread = call_ok(
+            host,
+            state,
+            "readBackupExportChunk",
+            &json!({ "sessionId": export_id, "chunkIndex": idx }),
+        );
+        assert_eq!(reread["result"]["dataBase64"], read["result"]["dataBase64"]);
+        assert_eq!(reread["result"]["bytesRead"], read["result"]["bytesRead"]);
+
         let bytes = decode_canonical_base64(read["result"]["dataBase64"].as_str().unwrap())
             .expect("valid base64");
         assert_eq!(
@@ -181,12 +203,8 @@ fn export_all_chunks(
         total_bytes
     );
     assert!(
-        !host
-            .blobs
-            .borrow()
-            .keys()
-            .any(|k| k.contains("__backup_stream")),
-        "staged export chunks must be cleaned up"
+        !has_staged_export_chunks(host),
+        "staged export chunks must be cleaned up after finishBackupExport"
     );
     (chunks, total_bytes)
 }
@@ -326,7 +344,14 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
     let blob_key_b64 = encode_canonical_base64(&[0x77_u8; 32]);
     let (host, mut state) = seed_host_with_blob(&blob_key_b64);
 
-    // Start an unencrypted export, then abort and verify cleanup.
+    let has_staged_stream_chunks = |h: &NativeCallbackHost| {
+        h.blobs
+            .borrow()
+            .keys()
+            .any(|k| k.starts_with("tearleads-backup-stream:"))
+    };
+
+    // Start an unencrypted export, verify staged chunks exist, then abort and verify cleanup.
     let exp = call_ok(
         &host,
         &mut state,
@@ -335,6 +360,7 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
     );
     let exp_id = exp["result"]["sessionId"].as_str().unwrap().to_owned();
     assert!(state.backup_sessions.sessions.contains_key(&exp_id));
+    assert!(has_staged_stream_chunks(&host));
 
     let aborted = call_ok(
         &host,
@@ -344,6 +370,7 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
     );
     assert_eq!(aborted["result"]["aborted"], true);
     assert!(!state.backup_sessions.sessions.contains_key(&exp_id));
+    assert!(!has_staged_stream_chunks(&host));
 
     // Aborting again returns aborted: false (idempotent).
     let aborted_again = call_ok(
@@ -395,7 +422,11 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
         "appendBackupRestoreChunk",
         &json!({ "sessionId": active_restore_id, "dataBase64": encode_canonical_base64(b"staged-chunk") }),
     );
-    assert!(!host.blobs.borrow().is_empty());
+    assert!(has_staged_stream_chunks(&host));
     let _ = call_ok(&host, &mut state, "clearSession", &json!({}));
     assert!(state.backup_sessions.sessions.is_empty());
+    assert!(
+        !has_staged_stream_chunks(&host),
+        "clearSession must delete staged backup chunks"
+    );
 }

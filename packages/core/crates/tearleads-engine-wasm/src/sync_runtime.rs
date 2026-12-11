@@ -54,6 +54,19 @@ impl WasmSyncRuntime {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn held_bundle_count(&mut self) -> usize {
+        self.engine.held_citations_mut().bundles.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_held_bundle(&mut self, hash: String, bundle: Value) {
+        self.engine
+            .held_citations_mut()
+            .bundles
+            .insert(hash, bundle);
+    }
+
     pub(crate) fn set_session(
         &mut self,
         session: SessionContext,

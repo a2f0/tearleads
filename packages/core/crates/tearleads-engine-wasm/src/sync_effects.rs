@@ -16,7 +16,7 @@ use tearleads_engine::sync::containers::{
 use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 
-use crate::remote_tape::RemoteWorkflowOpState;
+use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState, http_request_digest};
 
 /// In-flight state for a step-driven multi-page container parent-lane crawl.
 #[derive(Debug)]
@@ -123,9 +123,10 @@ pub(crate) enum StepHttpPort {
         response: Option<Result<HttpResponse, PortError>>,
     },
     Tape {
-        completed: Vec<Result<HttpResponse, PortError>>,
+        completed: Vec<RecordedHttpStep>,
         cursor: usize,
         captured: Option<HttpRequest>,
+        diverged: bool,
     },
 }
 
@@ -140,11 +141,12 @@ impl StepHttpPort {
         }
     }
 
-    pub(crate) const fn tape(completed: Vec<Result<HttpResponse, PortError>>) -> Self {
+    pub(crate) const fn tape(completed: Vec<RecordedHttpStep>) -> Self {
         Self::Tape {
             completed,
             cursor: 0,
             captured: None,
+            diverged: false,
         }
     }
 
@@ -157,15 +159,16 @@ impl StepHttpPort {
 
     pub(crate) fn into_tape_parts(
         self,
-    ) -> (Vec<Result<HttpResponse, PortError>>, Option<HttpRequest>) {
+    ) -> (Vec<RecordedHttpStep>, Option<HttpRequest>, usize, bool) {
         match self {
             Self::Tape {
                 completed,
+                cursor,
                 captured,
-                ..
-            } => (completed, captured),
-            Self::Capture { captured } => (Vec::new(), captured),
-            Self::Replay { .. } => (Vec::new(), None),
+                diverged,
+            } => (completed, captured, cursor, diverged),
+            Self::Capture { captured } => (Vec::new(), captured, 0, false),
+            Self::Replay { .. } => (Vec::new(), None, 0, false),
         }
     }
 }
@@ -188,10 +191,23 @@ impl HttpPort for StepHttpPort {
                 completed,
                 cursor,
                 captured,
+                diverged,
             } => {
+                if *diverged {
+                    return Err(PortError::InvalidInput(
+                        "remote workflow replay diverged after local state change".to_owned(),
+                    ));
+                }
                 if let Some(entry) = completed.get(*cursor) {
+                    if http_request_digest(request) != entry.request_digest {
+                        *diverged = true;
+                        return Err(PortError::InvalidInput(
+                            "remote workflow replay diverged: request mismatch after local state change"
+                                .to_owned(),
+                        ));
+                    }
                     *cursor += 1;
-                    return entry.clone();
+                    return entry.response.clone();
                 }
                 if captured.is_none() {
                     *captured = Some(request.clone());

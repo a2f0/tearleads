@@ -5,11 +5,14 @@
 use std::fmt;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError, SqlQuery, StoragePort};
+use tearleads_client::ports::{
+    HttpMethod, HttpRequest, HttpResponse, PortError, SqlQuery, StoragePort,
+};
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
 use tearleads_engine::sync::SyncError;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationSpec;
@@ -20,12 +23,61 @@ use crate::commands_remote_root::RootAdminSpec;
 pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = 32;
 const REMOTE_SAVEPOINT_NAME: &str = "tearleads_remote_wf_step";
 
+/// One recorded HTTP exchange bound to the canonical SHA-256 digest of its
+/// originating request. Response body bytes are zeroized automatically on drop
+/// so secrets (e.g. 2FA setup secrets or recovery codes) do not linger in memory.
+#[derive(Debug)]
+pub(crate) struct RecordedHttpStep {
+    pub(crate) request_digest: [u8; 32],
+    pub(crate) response: Result<HttpResponse, PortError>,
+}
+
+impl Drop for RecordedHttpStep {
+    fn drop(&mut self) {
+        if let Ok(resp) = &mut self.response {
+            resp.body.zeroize();
+        }
+    }
+}
+
+/// Computes a canonical length-prefixed SHA-256 digest of an outgoing HTTP
+/// request (`method`, `url`, `headers`, `body`) to detect replay divergence.
+pub(crate) fn http_request_digest(req: &HttpRequest) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(req.url.len() + req.body.len() + 64);
+    let push_bytes = |dst: &mut Vec<u8>, bytes: &[u8]| {
+        dst.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+        dst.extend_from_slice(bytes);
+    };
+    let method = match req.method {
+        HttpMethod::Get => b"GET".as_slice(),
+        HttpMethod::Post => b"POST".as_slice(),
+        HttpMethod::Put => b"PUT".as_slice(),
+        HttpMethod::Patch => b"PATCH".as_slice(),
+        HttpMethod::Delete => b"DELETE".as_slice(),
+    };
+    push_bytes(&mut buf, method);
+    push_bytes(&mut buf, req.url.as_bytes());
+    buf.extend_from_slice(&(req.headers.len() as u64).to_be_bytes());
+    for h in &req.headers {
+        push_bytes(&mut buf, h.name.as_bytes());
+        push_bytes(&mut buf, h.value.as_bytes());
+    }
+    push_bytes(&mut buf, &req.body);
+    let digest = sha256_bytes(&buf);
+    buf.zeroize();
+    digest
+}
+
 /// Terminal or intermediate step returned by a remote workflow execution pass.
 #[derive(Debug)]
 pub(crate) enum RemoteStepOutcome {
     /// Workflow needs the host to perform an HTTP request and resume via
     /// `syncDeliverHttpResponse` / `syncDeliverHttpError`.
     Yield(HttpRequest),
+    /// Replayed workflow diverged from recorded HTTP requests (e.g. local
+    /// SQLite changed between steps); savepoint is rolled back and no further
+    /// HTTP requests are sent.
+    Diverged(String),
     /// Workflow completed (success or structured error) and committed any
     /// SQLite mutations.
     Finished {
@@ -86,9 +138,10 @@ pub(crate) struct OrgReadModelSyncOpState {
 pub(crate) enum RemoteWorkflowOpState {
     Tape {
         request_id: u64,
+        pending_request_digest: [u8; 32],
         now_ms: u64,
         now_iso: String,
-        completed: Vec<Result<HttpResponse, PortError>>,
+        completed: Vec<RecordedHttpStep>,
         rng_tape: Zeroizing<Vec<u8>>,
         spec: RemoteTapeSpec,
     },
@@ -161,7 +214,7 @@ where
     }
     let outcome = f(storage);
     match &outcome {
-        RemoteStepOutcome::Yield(_) => {
+        RemoteStepOutcome::Yield(_) | RemoteStepOutcome::Diverged(_) => {
             let _ = storage.exec(&SqlQuery {
                 sql: format!("ROLLBACK TO SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
                 bindings: Vec::new(),
@@ -260,6 +313,34 @@ pub(crate) fn encode_remote_workflow_result(
         map.insert("error".to_owned(), payload);
     }
     Value::Object(map)
+}
+
+/// Encodes a terminal `replay_diverged` error workflow result.
+pub(crate) fn encode_diverged_result(
+    kind: &'static str,
+    operation: &'static str,
+    request_id: Option<u64>,
+    msg: &str,
+) -> Value {
+    encode_remote_workflow_result(
+        kind,
+        operation,
+        request_id,
+        false,
+        json!({ "error": msg, "errorCode": "replay_diverged" }),
+    )
+}
+
+/// Appends an `InvalidateSlices` host effect when `slice_keys` is non-empty.
+pub(crate) fn push_invalidation_effect(
+    effects: &mut Vec<tearleads_client::execution::HostEffect>,
+    slice_keys: &[&'static str],
+) {
+    if !slice_keys.is_empty() {
+        effects.push(tearleads_client::execution::HostEffect::InvalidateSlices {
+            slice_keys: slice_keys.iter().map(|s| (*s).to_owned()).collect(),
+        });
+    }
 }
 
 /// Decodes a required canonical-base64 byte field.

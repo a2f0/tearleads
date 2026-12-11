@@ -1,0 +1,282 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::policy_journal::{
+    AuthoredPrincipalMutation, JournalSigningKeypair, PrincipalMutationJournalScope,
+    submit_journaled_principal_mutation,
+};
+use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
+
+use crate::commands::dispatch_engine_command_with_state;
+use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
+use crate::session_state::WasmEngineState;
+use crate::test_host::NativeCallbackHost;
+
+struct AlwaysFailHttp;
+
+impl HttpPort for AlwaysFailHttp {
+    fn send(&mut self, _request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        Err(PortError::Io("simulated network outage".to_owned()))
+    }
+}
+
+fn call_ok(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Value {
+    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
+    let resp = dispatch_engine_command_with_state(host, state, &req);
+    let val: Value = serde_json::from_slice(&resp).unwrap();
+    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
+    val
+}
+
+fn setup_authed_sync() -> (NativeCallbackHost, WasmEngineState) {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncInit",
+        &json!({ "apiOrigin": "https://api.example", "userId": "alice", "deviceId": "dev-a" }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncSetSession",
+        &json!({
+            "userId": "alice",
+            "token": "tok-1",
+            "issuedAtMs": 1_775_044_800_000_u64,
+            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
+        }),
+    );
+    (host, state)
+}
+
+fn first_send_http_id(val: &Value) -> u64 {
+    let eff = val["result"]["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "sendHttp")
+        .expect("expected sendHttp effect");
+    if let Some(b64) = eff["bodyBase64"].as_str() {
+        let _ = decode_canonical_base64(b64).unwrap();
+    }
+    eff["requestId"].as_u64().unwrap()
+}
+
+fn deliver_json(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    request_id: u64,
+    status: u16,
+    body: &Value,
+) -> Value {
+    let bytes = serde_json::to_vec(body).unwrap();
+    call_ok(
+        host,
+        state,
+        "syncDeliverHttpResponse",
+        &json!({
+            "requestId": request_id,
+            "status": status,
+            "headers": [{ "name": "content-type", "value": "application/json" }],
+            "bodyBase64": encode_canonical_base64(&bytes),
+        }),
+    )
+}
+
+fn sample_group_delete_request(scope: &PrincipalMutationJournalScope) -> Value {
+    json!({
+        "organizationPolicy": {
+            "state": {
+                "principalType": "organization",
+                "principalId": scope.organization_id,
+                "signerUserId": scope.user_id,
+                "signerDeviceId": "root",
+                "signerUserKeyFingerprint": scope.signing_fingerprint,
+            }
+        }
+    })
+}
+
+struct JournalFixture {
+    scope: PrincipalMutationJournalScope,
+    scope_json: Value,
+    pub_key: Vec<u8>,
+    sec_key: Vec<u8>,
+    pub_b64: String,
+}
+
+impl JournalFixture {
+    fn new(seed: u8) -> Self {
+        let (pub_key, sec_key) = ml_dsa87_keygen(&[seed; 32]).unwrap();
+        let fp = hex_lower(&sha256_bytes(&pub_key));
+        let scope = PrincipalMutationJournalScope {
+            identity_trust_domain: "api.example".to_owned(),
+            organization_id: "org-div".to_owned(),
+            user_id: "alice".to_owned(),
+            signing_fingerprint: fp.clone(),
+            device_signer: None,
+        };
+        let scope_json = json!({
+            "identityTrustDomain": "api.example",
+            "organizationId": "org-div",
+            "userId": "alice",
+            "signingFingerprint": fp,
+        });
+        let pub_b64 = encode_canonical_base64(&pub_key);
+        Self {
+            scope,
+            scope_json,
+            pub_key,
+            sec_key,
+            pub_b64,
+        }
+    }
+
+    fn seed_pending(&self, host: &NativeCallbackHost, group_id: &str) {
+        let mut storage = HostStoragePort::new(host);
+        let mut http = AlwaysFailHttp;
+        let clock = FixedClock(1_775_044_800_000);
+        let mut sync_client =
+            SyncHttpClient::new("https://api.example", &mut http, &clock).unwrap();
+        sync_client
+            .set_session(SessionContext {
+                user_id: "alice".to_owned(),
+                token: "tok-1".to_owned(),
+                issued_at_ms: 1_775_044_800_000,
+                login_ws_ticket: None,
+            })
+            .unwrap();
+        let mut admin = AdminHttpClient::from_sync_client(sync_client);
+        let mut rng = HostRng::new(host);
+        let mutation = AuthoredPrincipalMutation::GroupDelete {
+            group_id: group_id.to_owned(),
+            request: sample_group_delete_request(&self.scope),
+        };
+        let _ = submit_journaled_principal_mutation(
+            &mut storage,
+            &mut admin,
+            &mut rng,
+            &self.scope,
+            &mutation,
+            JournalSigningKeypair {
+                public_key: &self.pub_key,
+                secret_key: &self.sec_key,
+            },
+            None,
+        )
+        .unwrap();
+    }
+
+    fn abandon_pending(
+        &self,
+        host: &NativeCallbackHost,
+        state: &mut WasmEngineState,
+        group_id: &str,
+    ) {
+        let _ = call_ok(
+            host,
+            state,
+            "abandonPolicyJournal",
+            &json!({
+                "scope": self.scope_json,
+                "signingPublicKeyBase64": self.pub_b64,
+                "expectedMutation": {
+                    "kind": "group-delete",
+                    "groupId": group_id,
+                    "request": sample_group_delete_request(&self.scope),
+                },
+                "acknowledgeUnknownOutcome": true,
+            }),
+        );
+    }
+}
+
+#[test]
+fn remote_workflow_replay_divergence_aborts_on_request_mismatch() {
+    let (host, mut state) = setup_authed_sync();
+    let fx = JournalFixture::new(0x71);
+    let orig_group = "11111111-1111-4111-8111-111111111111";
+    let next_group = "22222222-2222-4222-8222-222222222222";
+
+    // Local SQLite mutates the pending journal entry between HTTP step 1 and delivery,
+    // changing the outgoing HTTP request body -> digest mismatch aborts with replay_diverged!
+    fx.seed_pending(&host, orig_group);
+    let start = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "policyJournalRecover",
+            "scope": fx.scope_json,
+            "signingPublicKeyBase64": fx.pub_b64,
+        }),
+    );
+    let req_id = first_send_http_id(&start);
+
+    fx.abandon_pending(&host, &mut state, orig_group);
+    fx.seed_pending(&host, next_group);
+
+    let res = deliver_json(&host, &mut state, req_id, 200, &json!({ "ok": true }));
+    let wf = &res["result"]["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false);
+    assert_eq!(wf["errorCode"], "replay_diverged");
+    assert!(
+        !res["result"]["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["type"] == "sendHttp"),
+        "diverged replay must never emit follow-up HTTP requests"
+    );
+    // Journal for next_group must remain intact (savepoint rolled back).
+    let status = call_ok(
+        &host,
+        &mut state,
+        "getPolicyJournalStatus",
+        &json!({ "scope": fx.scope_json, "signingPublicKeyBase64": fx.pub_b64 }),
+    );
+    assert_eq!(status["result"]["status"], "pending");
+    assert_eq!(status["result"]["mutation"]["groupId"], next_group);
+}
+
+#[test]
+fn remote_workflow_replay_divergence_aborts_on_early_return() {
+    let (host, mut state) = setup_authed_sync();
+    let fx = JournalFixture::new(0x72);
+    let group_id = "22222222-2222-4222-8222-222222222222";
+
+    // Local SQLite clears the pending journal before delivery -> workflow skips
+    // request #0 and returns NothingPending early -> caught as replay_diverged!
+    fx.seed_pending(&host, group_id);
+    let start = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "policyJournalRecover",
+            "scope": fx.scope_json,
+            "signingPublicKeyBase64": fx.pub_b64,
+        }),
+    );
+    let req_id = first_send_http_id(&start);
+    fx.abandon_pending(&host, &mut state, group_id);
+
+    let res = deliver_json(&host, &mut state, req_id, 200, &json!({ "ok": true }));
+    let wf = &res["result"]["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false);
+    assert_eq!(wf["errorCode"], "replay_diverged");
+}
