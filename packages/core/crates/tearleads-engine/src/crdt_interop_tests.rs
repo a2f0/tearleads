@@ -7,7 +7,7 @@ use crate::crdt::document_shape::{
     initialize_document_kind, list_document_attachments, list_document_rows,
     list_recorded_attachment_slot_ids, read_document_kind, read_document_text, read_seed_tag,
     remove_document_attachments, serialize_document_attachment_names, set_document_text,
-    upsert_document_row, write_seed_tag, write_structured_fields,
+    to_projector_rows, upsert_document_row, write_seed_tag, write_structured_fields,
 };
 use crate::crdt::{
     EngineCrdtError, ImportBlobMode, ImportKind, create_document, create_document_with_peer_id,
@@ -68,8 +68,13 @@ fn js_loro_1_19_1_snapshot_and_incremental_update_round_trip_in_rust() {
         Some("ada@analytical.engine")
     );
 
-    let search =
-        extract_document_search_projection(&state_v1, &["portrait.png".to_owned()], &rows).unwrap();
+    let projector_rows = to_projector_rows(&rows);
+    let search = extract_document_search_projection(
+        &state_v1,
+        &["portrait.png".to_owned()],
+        &projector_rows,
+    )
+    .unwrap();
     assert!(search.structured_text.contains("Ada"));
     assert!(search.structured_text.contains("ada@analytical.engine"));
     assert!(!search.structured_text.contains("secret-pk"));

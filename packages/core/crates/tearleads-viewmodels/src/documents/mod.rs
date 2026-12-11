@@ -12,6 +12,8 @@ pub mod iso_date;
 /// Structured document editing and to-do list view state machines.
 pub mod machines;
 #[cfg(test)]
+mod projector_rpc_tests;
+#[cfg(test)]
 mod tests;
 /// Fractional base-62 to-do order keys and to-do recurrence arithmetic.
 pub mod todo;

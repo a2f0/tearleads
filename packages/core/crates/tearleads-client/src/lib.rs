@@ -19,6 +19,9 @@ pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
 /// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
 pub mod ports;
+/// All 26 Tearleads document projectors, validators, search/calendar
+/// extractors, and `contact_projection` row derivation.
+pub mod projectors;
 /// Typed synchronous SQLite repositories (security checkpoints, identity pins,
 /// organization founders & grant retirements, containers, watermarks, intents,
 /// notices, documents, history, attachments, FTS5 search, calendar, and

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, PeerID, ValueOrContainer};
+use tearleads_client::projectors::ProjectorRow;
 use tearleads_core::canonical::{CanonicalJson, CanonicalObject, compare_canonical_strings};
 
 use super::EngineCrdtError;
@@ -62,6 +63,23 @@ pub struct DocumentRow {
     pub created_by_peer: Option<PeerID>,
     /// Per-cell last-editor peers keyed identically to `fields`.
     pub field_editors: BTreeMap<String, Option<PeerID>>,
+}
+
+impl DocumentRow {
+    /// Converts this Loro row into a minimal Loro-free [`ProjectorRow`].
+    #[must_use]
+    pub fn to_projector_row(&self) -> ProjectorRow {
+        ProjectorRow {
+            id: self.id.clone(),
+            fields: self.fields.clone(),
+        }
+    }
+}
+
+/// Converts a slice of [`DocumentRow`]s into Loro-free [`ProjectorRow`]s.
+#[must_use]
+pub fn to_projector_rows(rows: &[DocumentRow]) -> Vec<ProjectorRow> {
+    rows.iter().map(DocumentRow::to_projector_row).collect()
 }
 
 fn read_map_non_negative_u64(map: &LoroMap, key: &str) -> Option<u64> {

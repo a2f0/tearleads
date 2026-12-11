@@ -1,20 +1,10 @@
+import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import {
-  type DocumentFieldValidationIssue,
-  type DocumentProjection,
-  type DocumentProjectorInput,
-  readStringDocumentField,
-  type StoredDocumentKind,
-  type ValidatedDocumentFields,
-} from "@tearleads/client-sdk";
+  projectDocumentWithRust,
+  readStringFieldValues,
+} from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
-import {
-  addDateOnlyFormatIssue,
-  addDateOrderIssue,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
-import { addRowLogIssues } from "../shared/rowLogModel";
 import type { AppDocumentProjectorDefinition } from "../types";
-import { MEDICATION_INTAKE_LOG } from "./medicationIntakeLog";
 
 export const MEDICATION_DOCUMENT_KIND =
   "medication" satisfies StoredDocumentKind;
@@ -46,77 +36,35 @@ export const MEDICATION_FIELDS = [
 type MedicationFieldKey = (typeof MEDICATION_FIELDS)[number]["key"];
 export type MedicationDocumentFields = Record<MedicationFieldKey, string>;
 
-function readMedicationFields(
-  source: Readonly<Record<string, unknown>>,
-): ValidatedDocumentFields<MedicationDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const read = (key: string) => readStringDocumentField(source, key, issues);
-  const fields: MedicationDocumentFields = {
-    medicationName: read("medicationName"),
-    strength: read("strength"),
-    dosageForm: read("dosageForm"),
-    directions: read("directions"),
-    patientName: read("patientName"),
-    prescriber: read("prescriber"),
-    pharmacy: read("pharmacy"),
-    prescriptionNumber: read("prescriptionNumber"),
-    startDate: read("startDate"),
-    endDate: read("endDate"),
-  };
-
-  addDateOnlyFormatIssue(issues, "startDate", fields.startDate);
-  addDateOnlyFormatIssue(issues, "endDate", fields.endDate);
-  addDateOrderIssue(issues, {
-    endDate: fields.endDate,
-    endField: "endDate",
-    message: "Expected an end date on or after the start date.",
-    startDate: fields.startDate,
-  });
-
-  return { fields, issues };
-}
-
 export function readMedicationFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): MedicationDocumentFields {
-  return readMedicationFields(source).fields;
+  return readStringFieldValues(source, (get) => ({
+    directions: get("directions"),
+    dosageForm: get("dosageForm"),
+    endDate: get("endDate"),
+    medicationName: get("medicationName"),
+    patientName: get("patientName"),
+    pharmacy: get("pharmacy"),
+    prescriber: get("prescriber"),
+    prescriptionNumber: get("prescriptionNumber"),
+    startDate: get("startDate"),
+    strength: get("strength"),
+  }));
 }
 
 const untitledTitle = "Untitled medication";
-
-// "Lisinopril 10 mg": the name with its strength, which together tell two
-// prescriptions of one drug apart.
-function deriveMedicationTitle(fields: MedicationDocumentFields): string {
-  const name = fields.medicationName.trim();
-  if (name.length === 0) {
-    return untitledTitle;
-  }
-  const strength = fields.strength.trim();
-  return strength.length > 0 ? `${name} ${strength}` : name;
-}
 
 export const MEDICATION_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
   { label: "Label", slotId: "label" },
   { accept: "image-or-pdf", label: "Prescription", slotId: "prescription" },
 ];
 
-const projectMedicationFields = structuredFieldsProjector(
-  readMedicationFields,
-  deriveMedicationTitle,
-);
-
-function projectMedication(input: DocumentProjectorInput): DocumentProjection {
-  const projection = projectMedicationFields(input);
-  const issues = [...projection.fieldValidationIssues];
-  addRowLogIssues(input.rows, MEDICATION_INTAKE_LOG.fields, issues);
-  return { ...projection, fieldValidationIssues: issues };
-}
-
 export const medicationDocumentProjectorDefinition = {
   createLabel: "Medication",
   kind: MEDICATION_DOCUMENT_KIND,
   label: "medication",
-  project: projectMedication,
+  project: projectDocumentWithRust,
   searchAliases: ["medications"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

@@ -1,9 +1,5 @@
 import type { DocumentClientProjectionDefinition } from "@tearleads/client-sdk";
-import { readContactFieldsFromRecord } from "../document-types/contact/contactDocumentDefinition";
-import {
-  isTruthyStructuredField,
-  nullableField,
-} from "../document-types/shared/documentFieldUtils";
+import { extractContactProjectionWithRust } from "../utils/rustDocumentProjector";
 import { contactProjection } from "./contactProjectionSchema";
 import { createDocumentSqlProjection } from "./createDocumentSqlProjection";
 
@@ -11,18 +7,20 @@ export const contactClientProjection: DocumentClientProjectionDefinition =
   createDocumentSqlProjection(
     contactProjection,
     (input) => {
-      const fields = readContactFieldsFromRecord(input.structuredFields).fields;
+      const projected = extractContactProjectionWithRust(
+        input.structuredFields,
+      );
       return {
         localId: input.localId,
         documentId: input.documentId,
         containerId: input.containerId,
-        firstName: fields.firstName,
-        lastName: fields.lastName,
-        nickname: fields.nickname,
-        birthday: fields.birthday,
-        userId: nullableField(fields.userId),
-        encapsulationPublicKey: nullableField(fields.encapsulationPublicKey),
-        isSelf: isTruthyStructuredField(fields.isSelf) ? 1 : 0,
+        firstName: projected.firstName,
+        lastName: projected.lastName,
+        nickname: projected.nickname,
+        birthday: projected.birthday,
+        userId: projected.userId,
+        encapsulationPublicKey: projected.encapsulationPublicKey,
+        isSelf: projected.isSelf ? 1 : 0,
         updatedAt: input.updatedAt,
       };
     },

@@ -3,76 +3,77 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::persistence::calendar::{
-    is_valid_calendar_clock_time, is_valid_iso_calendar_date,
-};
-use tearleads_client::persistence::projections::{
+use crate::persistence::calendar::{is_valid_calendar_clock_time, is_valid_iso_calendar_date};
+use crate::persistence::projections::{
     DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS, DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
     NormalizedDocumentSearchProjection,
 };
 
-use crate::crdt::document_shape::{DocumentRow, RawFieldValue};
-
-use super::ProjectedDocumentState;
 use super::helpers::{
     DocumentFieldValidationIssue, add_date_only_format_issue, add_date_order_issue,
-    add_format_issue, cap_search_projection, is_valid_iana_time_zone, is_valid_order_key,
-    join_search_parts, read_string_field,
+    add_format_issue, add_row_format_issue, cap_search_projection, field_str,
+    is_valid_iana_time_zone, is_valid_order_key, join_search_parts, push_row_issue,
+    read_named_fields, row_field_path,
 };
 use super::secrets_health::row_cell;
+use super::{ProjectedDocumentState, ProjectorRow, RawFieldValue};
 
 pub(super) const CALENDAR_COLORS: &[&str] = &[
     "blue", "green", "amber", "red", "purple", "teal", "pink", "slate",
 ];
 pub(super) const RECURRENCES: &[&str] = &["", "daily", "weekdays", "weekly", "monthly", "yearly"];
 
+#[inline(never)]
 pub(super) fn project_todo_list(
     text: &str,
-    raw: &BTreeMap<String, RawFieldValue>,
-    rows: &[DocumentRow],
+    raw: &[(String, RawFieldValue)],
+    rows: &[ProjectorRow],
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
-    let description = read_string_field(raw, "description", &mut issues);
-    let list_name = read_string_field(raw, "listName", &mut issues);
+    let fields = read_named_fields(raw, &["description", "listName"], &mut issues);
     for (idx, row) in rows.iter().enumerate() {
-        let due = row_cell(row, "dueDate");
-        add_date_only_format_issue(&mut issues, &format!("rows[{idx}].dueDate"), due);
+        add_date_only_format_issue(
+            &mut issues,
+            &row_field_path(idx, "dueDate"),
+            row_cell(row, "dueDate"),
+        );
         let priority = row_cell(row, "priority");
         if !matches!(priority, "" | "low" | "medium" | "high") {
-            add_format_issue(
+            add_row_format_issue(
                 &mut issues,
-                &format!("rows[{idx}].priority"),
+                idx,
+                "priority",
                 priority,
                 "Expected a priority of low, medium, or high.",
             );
         }
         let repeat = row_cell(row, "repeat");
         if !RECURRENCES.contains(&repeat) {
-            add_format_issue(
+            add_row_format_issue(
                 &mut issues,
-                &format!("rows[{idx}].repeat"),
+                idx,
+                "repeat",
                 repeat,
                 "Expected a repeat of daily, weekdays, weekly, monthly, or yearly.",
             );
         }
         let order = row_cell(row, "order");
         if !order.is_empty() && !is_valid_order_key(order) {
-            add_format_issue(
+            add_row_format_issue(
                 &mut issues,
-                &format!("rows[{idx}].order"),
+                idx,
+                "order",
                 order,
                 "Expected a base-62 order key.",
             );
         }
     }
-    let title = if list_name.trim().is_empty() {
+    let list_name = field_str(&fields, "listName").trim();
+    let title = if list_name.is_empty() {
         "Untitled to-do list".to_owned()
     } else {
-        list_name.trim().to_owned()
+        list_name.to_owned()
     };
-    let mut fields = BTreeMap::new();
-    fields.insert("description".to_owned(), description);
-    fields.insert("listName".to_owned(), list_name);
     ProjectedDocumentState {
         document_kind: "todo_list".to_owned(),
         title,
@@ -82,43 +83,43 @@ pub(super) fn project_todo_list(
     }
 }
 
+#[inline(never)]
 pub(super) fn project_calendar(
     text: &str,
-    raw: &BTreeMap<String, RawFieldValue>,
-    rows: &[DocumentRow],
+    raw: &[(String, RawFieldValue)],
+    rows: &[ProjectorRow],
 ) -> ProjectedDocumentState {
     let mut issues = Vec::new();
-    let calendar_name = read_string_field(raw, "calendarName", &mut issues);
-    let color = read_string_field(raw, "color", &mut issues);
-    let description = read_string_field(raw, "description", &mut issues);
-    let time_zone = read_string_field(raw, "timeZone", &mut issues);
+    let fields = read_named_fields(
+        raw,
+        &["calendarName", "color", "description", "timeZone"],
+        &mut issues,
+    );
+    let color = field_str(&fields, "color");
     if !color.trim().is_empty() && !CALENDAR_COLORS.contains(&color.trim()) {
         add_format_issue(
             &mut issues,
             "color",
-            &color,
+            color,
             "Expected a supported calendar color token.",
         );
     }
+    let time_zone = field_str(&fields, "timeZone");
     if !time_zone.trim().is_empty() && !is_valid_iana_time_zone(time_zone.trim()) {
         add_format_issue(
             &mut issues,
             "timeZone",
-            &time_zone,
+            time_zone,
             "Expected a valid IANA time zone identifier.",
         );
     }
     validate_calendar_rows(rows, &mut issues);
-    let title = if calendar_name.trim().is_empty() {
+    let calendar_name = field_str(&fields, "calendarName").trim();
+    let title = if calendar_name.is_empty() {
         "Untitled calendar".to_owned()
     } else {
-        calendar_name.trim().to_owned()
+        calendar_name.to_owned()
     };
-    let mut fields = BTreeMap::new();
-    fields.insert("calendarName".to_owned(), calendar_name);
-    fields.insert("color".to_owned(), color);
-    fields.insert("description".to_owned(), description);
-    fields.insert("timeZone".to_owned(), time_zone);
     ProjectedDocumentState {
         document_kind: "calendar".to_owned(),
         title,
@@ -128,33 +129,37 @@ pub(super) fn project_calendar(
     }
 }
 
-fn validate_calendar_rows(rows: &[DocumentRow], issues: &mut Vec<DocumentFieldValidationIssue>) {
+fn validate_calendar_rows(rows: &[ProjectorRow], issues: &mut Vec<DocumentFieldValidationIssue>) {
     for (idx, row) in rows.iter().enumerate() {
         let start = row_cell(row, "startDate");
         if start.trim().is_empty() {
-            issues.push(DocumentFieldValidationIssue {
-                field: format!("rows[{idx}].startDate"),
-                message: "Expected a start date in YYYY-MM-DD format.".to_owned(),
-                value: start.to_owned(),
-            });
+            push_row_issue(
+                issues,
+                idx,
+                "startDate",
+                "Expected a start date in YYYY-MM-DD format.",
+                start,
+            );
         } else {
-            add_date_only_format_issue(issues, &format!("rows[{idx}].startDate"), start);
+            add_date_only_format_issue(issues, &row_field_path(idx, "startDate"), start);
         }
         let end = row_cell(row, "endDate");
-        add_date_only_format_issue(issues, &format!("rows[{idx}].endDate"), end);
+        let end_path = row_field_path(idx, "endDate");
+        add_date_only_format_issue(issues, &end_path, end);
         add_date_order_issue(
             issues,
             start,
             end,
-            &format!("rows[{idx}].endDate"),
+            &end_path,
             "Expected an end date on or after the start date.",
         );
         for key in ["startTime", "endTime"] {
             let val = row_cell(row, key);
             if !val.trim().is_empty() && !is_valid_calendar_clock_time(val.trim()) {
-                add_format_issue(
+                add_row_format_issue(
                     issues,
-                    &format!("rows[{idx}].{key}"),
+                    idx,
+                    key,
                     val,
                     "Expected a 24-hour time in HH:MM format.",
                 );
@@ -162,9 +167,10 @@ fn validate_calendar_rows(rows: &[DocumentRow], issues: &mut Vec<DocumentFieldVa
         }
         let repeat = row_cell(row, "repeat");
         if !RECURRENCES.contains(&repeat.trim()) {
-            add_format_issue(
+            add_row_format_issue(
                 issues,
-                &format!("rows[{idx}].repeat"),
+                idx,
+                "repeat",
                 repeat,
                 "Expected a repeat of daily, weekdays, weekly, monthly, or yearly.",
             );
@@ -177,16 +183,17 @@ fn validate_calendar_rows(rows: &[DocumentRow], issues: &mut Vec<DocumentFieldVa
                     .parse::<u32>()
                     .is_ok_and(|n| (1..=999).contains(&n)));
         if !interval_ok {
-            add_format_issue(
+            add_row_format_issue(
                 issues,
-                &format!("rows[{idx}].repeatInterval"),
+                idx,
+                "repeatInterval",
                 interval,
                 "Expected a whole repeat interval between 1 and 999.",
             );
         }
         add_date_only_format_issue(
             issues,
-            &format!("rows[{idx}].repeatUntil"),
+            &row_field_path(idx, "repeatUntil"),
             row_cell(row, "repeatUntil"),
         );
         let exdates = row_cell(row, "exdates");
@@ -197,9 +204,10 @@ fn validate_calendar_rows(rows: &[DocumentRow], issues: &mut Vec<DocumentFieldVa
                 .filter(|s| !s.is_empty())
                 .any(|s| !is_valid_iso_calendar_date(s))
         {
-            add_format_issue(
+            add_row_format_issue(
                 issues,
-                &format!("rows[{idx}].exdates"),
+                idx,
+                "exdates",
                 exdates,
                 "Expected comma-separated YYYY-MM-DD dates.",
             );
@@ -207,18 +215,19 @@ fn validate_calendar_rows(rows: &[DocumentRow], issues: &mut Vec<DocumentFieldVa
     }
 }
 
+#[inline(never)]
 pub(super) fn extract_custom_tracker_search(
     kind: &str,
     title: &str,
     text: &str,
     attachments: &[String],
     fields: &BTreeMap<String, String>,
-    rows: &[DocumentRow],
+    rows: &[ProjectorRow],
 ) -> Option<NormalizedDocumentSearchProjection> {
     let attachment_text = join_search_parts(attachments, DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS);
     match kind {
         "env_file" => {
-            let mut parts: Vec<&str> = vec![fields.get("fileName").map_or("", String::as_str)];
+            let mut parts: Vec<&str> = vec![field_str(fields, "fileName")];
             for row in rows {
                 parts.push(row_cell(row, "key"));
             }
@@ -232,12 +241,12 @@ pub(super) fn extract_custom_tracker_search(
         }
         "passcode" => {
             let mut parts: Vec<&str> = vec![
-                fields.get("title").map_or("", String::as_str),
-                fields.get("username").map_or("", String::as_str),
-                fields.get("url").map_or("", String::as_str),
-                fields.get("tags").map_or("", String::as_str),
-                fields.get("notes").map_or("", String::as_str),
-                fields.get("expirationDate").map_or("", String::as_str),
+                field_str(fields, "title"),
+                field_str(fields, "username"),
+                field_str(fields, "url"),
+                field_str(fields, "tags"),
+                field_str(fields, "notes"),
+                field_str(fields, "expirationDate"),
             ];
             for row in rows {
                 parts.push(row_cell(row, "name"));
@@ -255,8 +264,8 @@ pub(super) fn extract_custom_tracker_search(
         }
         "todo_list" => {
             let mut parts: Vec<&str> = vec![
-                fields.get("listName").map_or("", String::as_str),
-                fields.get("description").map_or("", String::as_str),
+                field_str(fields, "listName"),
+                field_str(fields, "description"),
             ];
             for row in rows {
                 parts.push(row_cell(row, "text"));
@@ -272,8 +281,8 @@ pub(super) fn extract_custom_tracker_search(
         }
         "calendar" => {
             let mut parts: Vec<&str> = vec![
-                fields.get("calendarName").map_or("", String::as_str),
-                fields.get("description").map_or("", String::as_str),
+                field_str(fields, "calendarName"),
+                field_str(fields, "description"),
             ];
             for row in rows {
                 parts.push(row_cell(row, "title"));
