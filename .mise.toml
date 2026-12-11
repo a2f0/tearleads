@@ -9,6 +9,7 @@ shellcheck = "0.11.0"
 "aqua:WebAssembly/binaryen" = "133"
 "aqua:bufbuild/buf" = "1.76.0"
 "aqua:jqlang/jq" = "1.8.2"
+"cargo:cargo-ndk" = "4.1.2"
 "github:oasdiff/oasdiff" = "1.35.0"
 "github:tlaplus/tlaplus" = { version = "1.7.4", asset_pattern = "tla2tools.jar" }
 "github:leanprover/lean4" = "4.35.0"
