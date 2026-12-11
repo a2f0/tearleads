@@ -1,0 +1,158 @@
+name: Release Rust CLI
+
+on:
+  push:
+    tags:
+      - "cli-v*"
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: Optional version label for artifact filenames (defaults to Cargo version)
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build CLI (${{ matrix.target_label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_label: macos-arm64
+            os: macos-15
+          - target_label: linux-x64
+            os: ubuntu-24.04
+          - target_label: windows-x64
+            os: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preserve shell script line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
+          rustup default 1.99.1
+          echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "packages/core -> target"
+          shared-key: cli-release-${{ matrix.target_label }}
+          cache-bin: false
+
+      - name: Build, smoke-test, and package native CLI binary
+        env:
+          TARGET_LABEL: ${{ matrix.target_label }}
+          INPUT_VERSION_TAG: ${{ inputs.version_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          version_tag="$INPUT_VERSION_TAG"
+          args=(--target-label "$TARGET_LABEL" --out-dir "dist/cli/$TARGET_LABEL")
+          if [ -z "$version_tag" ] && [ "$REF_TYPE" = "tag" ]; then
+            version_tag="${REF_NAME#cli-}"
+            args+=(--require-version-match)
+          fi
+          if [ -n "$version_tag" ]; then
+            args+=(--version-tag "$version_tag")
+          fi
+          bash packages/core/scripts/packageCliBinary.sh "${args[@]}"
+
+      - name: Upload packaged CLI artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tearleads-cli-${{ matrix.target_label }}
+          path: dist/cli/${{ matrix.target_label }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download packaged CLI artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tearleads-cli-*
+          path: dist/release-incoming
+          merge-multiple: false
+
+      - name: Verify per-target checksums and build combined SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          shopt -s nullglob
+          target_dirs=(dist/release-incoming/tearleads-cli-*)
+          if [ "${#target_dirs[@]}" -eq 0 ]; then
+            echo "error: no packaged CLI artifacts were downloaded" >&2
+            exit 1
+          fi
+          for dir in "${target_dirs[@]}"; do
+            (cd "$dir" && sha256sum -c SHA256SUMS.txt)
+            for asset in "$dir"/*.tar.gz "$dir"/*.zip; do
+              cp "$asset" dist/release/
+            done
+          done
+          (
+            cd dist/release
+            assets=(*.tar.gz *.zip)
+            if [ "${#assets[@]}" -eq 0 ]; then
+              echo "error: no CLI archives staged for release" >&2
+              exit 1
+            fi
+            LC_ALL=C sha256sum -- "${assets[@]}" | LC_ALL=C sort -k2 > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          cat dist/release/SHA256SUMS.txt
+
+      - name: Upload combined release bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tearleads-cli-release-bundle
+          path: dist/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Create or update GitHub Release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/release/* --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/release/* \
+              --title "Tearleads CLI $RELEASE_TAG" \
+              --generate-notes
+          fi

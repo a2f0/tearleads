@@ -24,6 +24,7 @@ use crate::io_ctx::{CliIo, HttpPortFactory};
 pub(crate) struct MockIo {
     pub(crate) secrets: VecDeque<String>,
     pub(crate) lines: VecDeque<String>,
+    pub(crate) prompts: Vec<String>,
     pub(crate) stdin_body: String,
     pub(crate) is_tty: bool,
     pub(crate) stdout: Vec<u8>,
@@ -35,6 +36,7 @@ impl MockIo {
         Self {
             secrets: VecDeque::new(),
             lines: VecDeque::new(),
+            prompts: Vec::new(),
             stdin_body: String::new(),
             is_tty: false,
             stdout: Vec::new(),
@@ -71,7 +73,8 @@ impl CliIo for MockIo {
             .ok_or_else(|| CliError::Runtime("no mock secret queued".to_owned()))
     }
 
-    fn read_line(&mut self, _prompt: &str) -> Result<String, CliError> {
+    fn read_line(&mut self, prompt: &str) -> Result<String, CliError> {
+        self.prompts.push(prompt.to_owned());
         self.lines
             .pop_front()
             .ok_or_else(|| CliError::Runtime("no mock line queued".to_owned()))

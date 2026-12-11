@@ -1,8 +1,8 @@
 //! Flag-scoping and global flag combination validation for [`crate::args`].
 
 use crate::args::{
-    Command, FLAG_ALL, FLAG_ENV_SET, FLAG_FORCE, FLAG_INSPECT, FLAG_NO_BLOBS, FLAG_NO_PASSWORD,
-    FLAG_OFFLINE, FlagValues,
+    Command, FLAG_ACCEPT_TERMS, FLAG_ALL, FLAG_ENV_SET, FLAG_FORCE, FLAG_INSPECT, FLAG_NO_BLOBS,
+    FLAG_NO_PASSWORD, FLAG_OFFLINE, FlagValues,
 };
 use crate::error::CliError;
 
@@ -69,7 +69,8 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
     if p.global.ephemeral
         && !matches!(
             command,
-            Command::Whoami
+            Command::Register { .. }
+                | Command::Whoami
                 | Command::Orgs
                 | Command::Ls { .. }
                 | Command::Backup { .. }
@@ -78,14 +79,15 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
         )
     {
         return Err(CliError::Usage(
-            "--ephemeral is only supported on whoami, orgs, ls, backup, restore-keepass, and restore-matrix-secrets"
+            "--ephemeral is only supported on register, whoami, orgs, ls, backup, restore-keepass, and restore-matrix-secrets"
                 .to_owned(),
         ));
     }
     if p.global.key_stdin
         && !matches!(
             command,
-            Command::Whoami
+            Command::Register { .. }
+                | Command::Whoami
                 | Command::Orgs
                 | Command::Ls { .. }
                 | Command::Backup { .. }
@@ -96,7 +98,7 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
         )
     {
         return Err(CliError::Usage(
-            "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
+            "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
                 .to_owned(),
         ));
     }
@@ -120,10 +122,22 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
 }
 
 fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    if p.label.is_some() && !matches!(command, Command::Login { .. }) {
+    if p.has(FLAG_ACCEPT_TERMS) && !matches!(command, Command::Register { .. }) {
         return Err(CliError::Usage(
-            "--label is only supported on `login`".to_owned(),
+            "--accept-terms is only supported on `register`".to_owned(),
         ));
+    }
+    if p.label.is_some() {
+        if !matches!(command, Command::Login { .. } | Command::Register { .. }) {
+            return Err(CliError::Usage(
+                "--label is only supported on `login` and `register`".to_owned(),
+            ));
+        }
+        if p.global.key_stdin {
+            return Err(CliError::Usage(
+                "--label cannot be combined with --key-stdin".to_owned(),
+            ));
+        }
     }
     if p.name.is_some()
         && !matches!(
