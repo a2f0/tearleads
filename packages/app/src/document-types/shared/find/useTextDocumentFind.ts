@@ -30,6 +30,7 @@ import { useDocumentFindToolbarAction } from "./useDocumentFindToolbarAction";
 export interface TextDocumentFindModel {
   readonly activeIndex: number;
   readonly activeMatch: TextMatchRange | null;
+  readonly available: boolean;
   readonly close: (reason?: DocumentFindCloseReason) => void;
   readonly focusRevision: number;
   readonly isOpen: boolean;
@@ -391,10 +392,11 @@ export function useTextDocumentFind(
     stateRef,
     textRef,
   });
+  const disabled = (params.disabled ?? false) || !findActive;
   useTextFindHostBindings({
     actions,
     containerRef: params.containerRef,
-    disabled: (params.disabled ?? false) || !findActive,
+    disabled,
     getSelectedText: params.getSelectedText,
     isOpen,
     registerToolbarAction: (params.registerToolbarAction ?? true) && findActive,
@@ -405,6 +407,7 @@ export function useTextDocumentFind(
     ...actions,
     activeIndex,
     activeMatch,
+    available: !disabled,
     focusRevision: isOpen ? state.focusRevision : 0,
     isOpen,
     matchCase,

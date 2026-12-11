@@ -43,6 +43,7 @@ import {
   type ExplorerDocumentBannerControls,
   ExplorerDocumentDetail,
 } from "./document/ExplorerDocumentDetail";
+import type { ExplorerDocumentMenuOpener } from "./document/ExplorerDocumentHeader";
 import { ExplorerNewStructuredDocumentRoutePanel } from "./document/ExplorerNewStructuredDocumentPanel";
 import {
   ExplorerDocumentRouteDetail,
@@ -112,6 +113,7 @@ interface ExplorerDetailPanelProps {
     event: MouseEvent<HTMLElement>,
     containerId: string,
   ) => void;
+  onDocumentContextMenu: ExplorerDocumentMenuOpener;
   onItemContextMenu: (
     event: MouseEvent<HTMLElement>,
     row: ContainerItemRow,
@@ -383,6 +385,7 @@ function renderExplorerRouteDetail(
         inTrash={selectedDocumentInTrash}
         logError={params.logError}
         nodes={params.nodes}
+        onOpenMenu={params.onDocumentContextMenu}
         online={params.online}
         initialEditing={params.initialEditingSelectedDocument}
         initialFindQuery={params.initialFindQuery}

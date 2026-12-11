@@ -4,10 +4,8 @@ import {
   useDocument,
 } from "../../stores/documents/DocumentsProvider";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
-import {
-  DocumentFindBar,
-  type DocumentFindCloseReason,
-} from "../shared/find/DocumentFindBar";
+import { DocumentFind } from "../shared/find/DocumentFind";
+import type { DocumentFindCloseReason } from "../shared/find/DocumentFindBar";
 import {
   HighlightedTextSpans,
   readElementSelectionText,
@@ -115,22 +113,7 @@ export function DefaultLoroDocumentFields(params: {
       <StructuredDocumentReadFields fields={fieldRows} />
       <section className="default-loro-document-serialized">
         <strong>Serialized Data</strong>
-        {find.isOpen ? (
-          <DocumentFindBar
-            activeIndex={find.activeIndex}
-            className="default-loro-find-bar"
-            focusRevision={find.focusRevision}
-            matchCase={find.matchCase}
-            matchCount={find.matchCount}
-            onClose={find.close}
-            onNext={find.next}
-            onPrevious={find.previous}
-            onQueryChange={find.setQuery}
-            onToggleMatchCase={find.toggleMatchCase}
-            query={find.query}
-            truncated={find.truncated}
-          />
-        ) : null}
+        <DocumentFind className="default-loro-find-bar" find={find} />
         <pre ref={preRef} tabIndex={-1}>
           {showHighlights ? (
             <HighlightedTextSpans

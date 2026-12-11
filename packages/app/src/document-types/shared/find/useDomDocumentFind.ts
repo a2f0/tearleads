@@ -32,6 +32,7 @@ import { useDocumentFindToolbarAction } from "./useDocumentFindToolbarAction";
 
 export interface DomDocumentFindModel {
   readonly activeIndex: number;
+  readonly available: boolean;
   readonly close: (reason?: DocumentFindCloseReason) => void;
   readonly focusRevision: number;
   readonly isOpen: boolean;
@@ -440,6 +441,7 @@ export function useDomDocumentFind(params: {
   return {
     ...actions,
     activeIndex,
+    available: findActive,
     focusRevision: isOpen ? state.focusRevision : 0,
     isOpen,
     matchCase: state.matchCase,

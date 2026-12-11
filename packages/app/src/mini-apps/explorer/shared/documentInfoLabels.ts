@@ -1,4 +1,6 @@
 export const EXPLORER_DOCUMENT_INFO_LABELS = {
+  // The folder header's counterpart: distinct from its row's "Actions for".
+  documentHeaderActionsLabel: "Document actions",
   documentIconAvatarPrecedenceNotice:
     "This document has an avatar photo, which takes precedence over its assigned icon.",
   documentIconHeading: "Icon",

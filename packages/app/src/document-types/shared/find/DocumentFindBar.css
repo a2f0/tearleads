@@ -93,3 +93,53 @@
   width: var(--control-icon-size);
   height: var(--control-icon-size);
 }
+
+/*
+ * In a host header the bar is a search box beside the pane's other header
+ * controls: no band of its own, its controls kept on the header's row, and a
+ * glyph inside the box as on Explorer's folder search.
+ */
+.document-find-bar--header {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  padding: 0;
+  border-bottom: none;
+  background: none;
+}
+
+.document-find-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 16rem;
+  width: 16rem;
+  min-width: 8rem;
+}
+
+.document-find-glyph {
+  position: absolute;
+  left: var(--space-sm);
+  pointer-events: none;
+  opacity: var(--opacity-muted);
+}
+
+.document-find-bar--header .document-find-input {
+  flex: 1 1 auto;
+  width: 100%;
+  padding-left: calc(var(--space-sm) + 1.25rem);
+}
+
+.document-find-bar--header .document-find-count {
+  min-width: 0;
+}
+
+/* On a phone the box shares its row with the pane menu alone. */
+.routed-pane--mobile .document-find-bar--header {
+  flex: 1 1 auto;
+}
+
+.routed-pane--mobile .document-find-field {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 6rem;
+}

@@ -30,6 +30,12 @@ export type ExplorerContextMenuTarget =
 export type ExplorerContextMenuState =
   ContextMenuState<ExplorerContextMenuTarget>;
 
+/** A document a menu opens for; a null container is the Recovery collection. */
+export interface ExplorerMenuDocument {
+  readonly containerId: string | null;
+  readonly localId: string;
+}
+
 export type ExplorerContainerContextMenuVariant =
   | "contacts"
   | "default"
@@ -188,6 +194,18 @@ export function useExplorerContextMenu(
     [openContextMenu],
   );
 
+  // An open document's own header menu: the same menu as its row in a listing.
+  const handleDocumentContextMenu = useCallback(
+    (event: MouseEvent<HTMLElement>, document: ExplorerMenuDocument) => {
+      openContextMenu(event, {
+        kind: "document",
+        containerId: explorerDocumentRouteContainerId(document.containerId),
+        localId: document.localId,
+      });
+    },
+    [openContextMenu],
+  );
+
   const contextMenuNode = contextMenu?.id
     ? contextMenu.id.kind === "container"
       ? nodesById.get(contextMenu.id.containerId)
@@ -223,6 +241,7 @@ export function useExplorerContextMenu(
     closeContextMenu,
     contextMenu,
     handleContainerContextMenu,
+    handleDocumentContextMenu,
     handleItemContextMenu,
   };
 }

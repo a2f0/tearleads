@@ -25,7 +25,7 @@ import {
   DocumentContext,
   useDocumentReadOnly,
 } from "../../stores/documents/DocumentsProvider";
-import { DocumentFindBar } from "./find/DocumentFindBar";
+import { DocumentFind } from "./find/DocumentFind";
 import { useDomDocumentFind } from "./find/useDomDocumentFind";
 import "./StructuredDocument.css";
 import {
@@ -113,22 +113,7 @@ export function StructuredDocument(params: StructuredDocumentProps) {
 
   return (
     <div className="structured-document" ref={rootRef} tabIndex={-1}>
-      {find.isOpen ? (
-        <DocumentFindBar
-          activeIndex={find.activeIndex}
-          className="structured-document-find-bar"
-          focusRevision={find.focusRevision}
-          matchCase={find.matchCase}
-          matchCount={find.matchCount}
-          onClose={find.close}
-          onNext={find.next}
-          onPrevious={find.previous}
-          onQueryChange={find.setQuery}
-          onToggleMatchCase={find.toggleMatchCase}
-          query={find.query}
-          truncated={find.truncated}
-        />
-      ) : null}
+      <DocumentFind className="structured-document-find-bar" find={find} />
       {leading ?? null}
       {fields}
       {attachments ?? null}

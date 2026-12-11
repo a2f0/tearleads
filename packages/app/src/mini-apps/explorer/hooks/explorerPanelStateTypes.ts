@@ -11,6 +11,7 @@ import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExp
 import type {
   ExplorerContainerContextMenuVariant,
   ExplorerContextMenuState,
+  ExplorerMenuDocument,
 } from "../context-menu/ExplorerContextMenu";
 import type { ExplorerDocumentVersionCopy } from "../detail/history/useExplorerDocumentVersionCopy";
 import type { ExplorerRecoveryActions } from "../detail/recovery/useExplorerRecoveryDocumentActions";
@@ -38,6 +39,10 @@ export interface ExplorerContextMenuModel {
   handleContainerContextMenu: (
     event: MouseEvent<HTMLElement>,
     nodeId: string,
+  ) => void;
+  handleDocumentContextMenu: (
+    event: MouseEvent<HTMLElement>,
+    document: ExplorerMenuDocument,
   ) => void;
   handleItemContextMenu: (
     event: MouseEvent<HTMLElement>,

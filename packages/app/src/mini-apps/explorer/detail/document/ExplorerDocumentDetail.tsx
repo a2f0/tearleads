@@ -1,4 +1,3 @@
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type {
   ContainerDocumentObjectSyncState,
   ContainerDocumentQueries,
@@ -8,14 +7,11 @@ import {
   createContainerDocumentObjectSyncState,
   DEFAULT_DOCUMENT_KIND,
   type DocumentSummary,
-  getStoredDocumentTypeLabel,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MiniAppButton,
-  MiniAppHeader,
-  MiniAppHeaderCopy,
   MiniAppNoticeBanner,
   MiniAppPanel,
   MiniAppStatus,
@@ -25,12 +21,10 @@ import {
   type DocumentFindInitialQueryContextValue,
   DocumentFindInitialQueryProvider,
 } from "../../../../document-types/shared/find/DocumentFindInitialQuery";
+import { DocumentFindHeaderSlotProvider } from "../../../../document-types/shared/find/DocumentFindScope";
 import { getViewerRelativeContactDocumentLabel } from "../../../../stores/contacts/contactLabels";
 import { isIgnorableDatabaseWorkerError } from "../../../../stores/explorer/documentRuntime";
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
-import { isAttentionSyncStatus } from "../../../shared/explorer-items/ObjectSyncStateBadge";
-import { getExplorerDocumentSubtitle } from "../../labels";
-import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
 import {
   type DocumentAttentionBanner,
   type DocumentBannerActionId,
@@ -39,6 +33,10 @@ import {
 } from "../../shared/syncAttentionPresentation";
 import type { ExplorerRecoveryActions } from "../recovery/useExplorerRecoveryDocumentActions";
 import { getDocumentWriteQueueEntryKey } from "../sync/writeQueueItems";
+import {
+  ExplorerDocumentHeader,
+  type ExplorerDocumentMenuOpener,
+} from "./ExplorerDocumentHeader";
 
 export { getLinkedContainerDetails } from "./ExplorerLinkedContainers";
 
@@ -282,41 +280,6 @@ function useIsDetachedOrphanedDocument(params: {
   return state.localId === selectedDocument.id && state.detached;
 }
 
-function ExplorerDocumentHeader(params: {
-  containerName: string | null;
-  documentKind: string;
-  online: boolean;
-  showHeaderSyncIndicator: boolean;
-  syncState: ContainerDocumentObjectSyncState;
-  title: string;
-}) {
-  const showSyncBadge =
-    params.showHeaderSyncIndicator ||
-    isAttentionSyncStatus(params.syncState.status);
-  return (
-    <MiniAppHeader>
-      <MiniAppHeaderCopy>
-        <strong>{params.title}</strong>
-        <span>
-          {getExplorerDocumentSubtitle({
-            containerName: params.containerName,
-            documentTypeLabel: getStoredDocumentTypeLabel(
-              params.documentKind,
-              APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-            ),
-          })}
-        </span>
-      </MiniAppHeaderCopy>
-      {showSyncBadge ? (
-        <ExplorerSyncStateBadge
-          online={params.online}
-          syncState={params.syncState}
-        />
-      ) : null}
-    </MiniAppHeader>
-  );
-}
-
 function buildDocumentAttentionBanner(params: {
   bannerControls?: ExplorerDocumentBannerControls | undefined;
   inTrash: boolean;
@@ -361,6 +324,7 @@ interface ExplorerDocumentDetailProps {
   logError: (message: string | Error, cause?: unknown) => void;
   nodes: ReadonlyArray<ContainerNode>;
   onInitialEditingConsumed: (localId: string) => void;
+  onOpenMenu: ExplorerDocumentMenuOpener;
   online: boolean;
   readOnly: boolean;
   refreshError: string | null;
@@ -380,6 +344,40 @@ function useConsumeInitialDocumentEditing(params: {
       onInitialEditingConsumed(localId);
     }
   }, [initialEditing, localId, onInitialEditingConsumed, ready]);
+}
+
+// The document's own app. Its Find box draws into the header's slot, and a
+// folder search that opened it hands Find its query.
+function ExplorerDocumentBody(params: {
+  document: DocumentSummary;
+  findSlot: HTMLElement | null;
+  initialEditing: boolean;
+  initialFindQuery: DocumentFindInitialQueryContextValue | null;
+  readOnly: boolean;
+}) {
+  const { document } = params;
+  const DocumentApp = getDocumentTypeDefinition(
+    getDocumentSummaryKind(document),
+  ).App;
+  return (
+    <div className="explorer-inline-note">
+      <DocumentFindHeaderSlotProvider target={params.findSlot}>
+        <DocumentFindInitialQueryProvider value={params.initialFindQuery}>
+          <DocumentApp
+            initialEditing={params.initialEditing}
+            localId={document.id}
+            readOnly={params.readOnly}
+            {...(document.containerId === null
+              ? {}
+              : { containerId: document.containerId })}
+            {...(document.documentId === null
+              ? {}
+              : { documentId: document.documentId })}
+          />
+        </DocumentFindInitialQueryProvider>
+      </DocumentFindHeaderSlotProvider>
+    </div>
+  );
 }
 
 export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
@@ -423,8 +421,7 @@ export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
     syncStateLoaded || params.selectedDocument.documentId === null;
   const effectiveInitialEditing =
     !effectiveReadOnly && params.initialEditing && editStateReady;
-  const SelectedDocumentApp =
-    getDocumentTypeDefinition(selectedDocumentKind).App;
+  const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
   useConsumeInitialDocumentEditing({
     initialEditing: params.initialEditing,
     localId: params.selectedDocument.id,
@@ -439,8 +436,14 @@ export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
     >
       <ExplorerDocumentHeader
         containerName={selectedDocumentContainer?.name ?? null}
+        document={{
+          containerId: params.selectedDocument.containerId,
+          localId: params.selectedDocument.id,
+        }}
         documentKind={selectedDocumentKind}
+        findSlotRef={setFindSlot}
         online={params.online}
+        onOpenMenu={params.onOpenMenu}
         showHeaderSyncIndicator={params.showHeaderSyncIndicator}
         syncState={selectedDocumentSyncState}
         title={selectedDocumentTitle}
@@ -455,23 +458,13 @@ export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
         controls={params.bannerControls}
         documentId={params.selectedDocument.id}
       />
-      <div className="explorer-inline-note">
-        <DocumentFindInitialQueryProvider
-          value={params.initialFindQuery ?? null}
-        >
-          <SelectedDocumentApp
-            initialEditing={effectiveInitialEditing}
-            localId={params.selectedDocument.id}
-            readOnly={effectiveReadOnly}
-            {...(params.selectedDocument.containerId === null
-              ? {}
-              : { containerId: params.selectedDocument.containerId })}
-            {...(params.selectedDocument.documentId === null
-              ? {}
-              : { documentId: params.selectedDocument.documentId })}
-          />
-        </DocumentFindInitialQueryProvider>
-      </div>
+      <ExplorerDocumentBody
+        document={params.selectedDocument}
+        findSlot={findSlot}
+        initialEditing={effectiveInitialEditing}
+        initialFindQuery={params.initialFindQuery ?? null}
+        readOnly={effectiveReadOnly}
+      />
     </MiniAppPanel>
   );
 }

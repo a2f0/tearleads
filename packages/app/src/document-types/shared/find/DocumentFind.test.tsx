@@ -1,0 +1,165 @@
+import { afterEach, expect, test } from "bun:test";
+import type { JsonFileDocumentFields } from "@tearleads/app-domain/document-types/json-file/jsonFileDocumentDefinition";
+import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  within,
+} from "@testing-library/react";
+import { type ReactNode, useState } from "react";
+import { JsonFileFields } from "../../json-file/JsonFileDocument";
+import {
+  StructuredDocument,
+  StructuredDocumentReadFields,
+} from "../StructuredDocument";
+import {
+  DocumentFindHeaderSlotProvider,
+  DocumentFindInBody,
+} from "./DocumentFindScope";
+
+afterEach(cleanup);
+
+// A pane whose header holds the document's Find box, as Explorer's does.
+function HeaderHost({ children }: { readonly children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  return (
+    <WindowMenuProvider>
+      <WindowToolBar />
+      <div data-testid="pane-header" ref={setSlot} />
+      <div data-testid="pane-body">
+        <DocumentFindHeaderSlotProvider target={slot}>
+          {children}
+        </DocumentFindHeaderSlotProvider>
+      </div>
+    </WindowMenuProvider>
+  );
+}
+
+const acmeFields = (
+  <StructuredDocumentReadFields
+    fields={[
+      { label: "Issuer", value: "Acme Bank" },
+      { label: "Account", value: "ACME-4200" },
+      { label: "Notes", value: "Primary acme card" },
+    ]}
+  />
+);
+
+test("a header slot keeps Find's box in the header: focus opens Find and Escape empties the box", () => {
+  const view = render(
+    <HeaderHost>
+      <StructuredDocument fields={acmeFields} />
+    </HeaderHost>,
+  );
+  const header = within(view.getByTestId("pane-header"));
+  const input = header.getByLabelText("Find text") as HTMLInputElement;
+  // The box replaces the toolbar toggle and the bar atop the document.
+  expect(view.queryByRole("button", { name: "Find" })).toBeNull();
+  expect(
+    within(view.getByTestId("pane-body")).queryByLabelText("Find text"),
+  ).toBeNull();
+  // Closed, the box is a bare search field.
+  expect(header.queryByRole("button", { name: "Next match" })).toBeNull();
+
+  act(() => input.focus());
+  expect(header.getByRole("button", { name: "Next match" })).toBeTruthy();
+  fireEvent.change(input, { target: { value: "acme" } });
+  expect(header.getByText("1 of 3")).toBeTruthy();
+  expect(
+    view.container.querySelectorAll('[data-dom-find-match="true"]'),
+  ).toHaveLength(3);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(header.getByText("2 of 3")).toBeTruthy();
+
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(header.getByLabelText("Find text")).toBe(input);
+  expect(input.value).toBe("");
+  expect(header.queryByRole("button", { name: "Next match" })).toBeNull();
+  expect(
+    view.container.querySelectorAll('[data-dom-find-match="true"]'),
+  ).toHaveLength(0);
+  expect(document.activeElement).toBe(
+    view.container.querySelector(".structured-document"),
+  );
+
+  // Focusing the box again reopens Find on the last query.
+  act(() => input.focus());
+  expect(input.value).toBe("acme");
+  expect(header.getByText("1 of 3")).toBeTruthy();
+});
+
+const jsonFields: JsonFileDocumentFields = { fileName: "config.json" };
+const sampleJson =
+  '{\n  "alpha": 1,\n  "beta": "ALPHA",\n  "gamma": "alpha"\n}';
+
+function JsonInHeaderHost({ ready }: { readonly ready: boolean }) {
+  return (
+    <HeaderHost>
+      <JsonFileFields
+        contentInputId="json-header-find-content"
+        fields={jsonFields}
+        fileNameInputId="json-header-find-name"
+        onChangeFields={() => undefined}
+        onChangeText={() => undefined}
+        onToggleEditing={() => undefined}
+        ready={ready}
+        text={sampleJson}
+      />
+    </HeaderHost>
+  );
+}
+
+test("Cmd+F in a text document focuses the header box, whose matches mark the document", () => {
+  const view = render(<JsonInHeaderHost ready />);
+  const header = within(view.getByTestId("pane-header"));
+  const input = header.getByLabelText("Find text") as HTMLInputElement;
+  const pre = view.container.querySelector<HTMLPreElement>(
+    ".json-file-content-view",
+  );
+  if (!pre) {
+    throw new Error("JSON content view did not render");
+  }
+
+  fireEvent.keyDown(pre, { key: "f", metaKey: true });
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: "alpha" } });
+  expect(header.getByText("1 of 3")).toBeTruthy();
+  expect(pre.querySelectorAll("mark")).toHaveLength(3);
+
+  fireEvent.click(header.getByRole("button", { name: "Close find" }));
+  expect(input.value).toBe("");
+  expect(pre.querySelectorAll("mark")).toHaveLength(0);
+  expect(document.activeElement).toBe(pre);
+});
+
+test("the header box waits until the document's Find can open", () => {
+  const view = render(<JsonInHeaderHost ready={false} />);
+  expect(
+    within(view.getByTestId("pane-header")).queryByLabelText("Find text"),
+  ).toBeNull();
+
+  view.rerender(<JsonInHeaderHost ready />);
+  expect(
+    within(view.getByTestId("pane-header")).getByLabelText("Find text"),
+  ).toBeTruthy();
+});
+
+test("a viewer embedded in a document keeps its Find in its own body", () => {
+  const view = render(
+    <HeaderHost>
+      <DocumentFindInBody>
+        <StructuredDocument fields={acmeFields} />
+      </DocumentFindInBody>
+    </HeaderHost>,
+  );
+  expect(
+    within(view.getByTestId("pane-header")).queryByLabelText("Find text"),
+  ).toBeNull();
+
+  fireEvent.click(view.getByRole("button", { name: "Find" }));
+  expect(
+    within(view.getByTestId("pane-body")).getByLabelText("Find text"),
+  ).toBeTruthy();
+});

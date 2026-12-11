@@ -1,7 +1,8 @@
-import { type KeyboardEvent, useEffect, useRef } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  MagnifyingGlassIcon,
   XIcon,
 } from "../../../components/icons/themedIcons";
 import { MiniAppInput } from "../../../components/mini-app/MiniAppLayout";
@@ -23,14 +24,20 @@ export interface DocumentFindBarProps {
   readonly ariaLabel?: string | undefined;
   readonly className?: string | undefined;
   readonly focusRevision: number;
+  /** False only in the header, where the box stays while Find is closed. */
+  readonly isOpen?: boolean | undefined;
   readonly matchCase: boolean;
   readonly matchCount: number;
+  /** Opens Find when the closed header box takes focus. */
+  readonly onActivate?: (() => void) | undefined;
   readonly onClose: (reason?: DocumentFindCloseReason) => void;
   readonly onNext: () => void;
   readonly onPrevious: () => void;
   readonly onQueryChange: (query: string) => void;
   readonly onToggleMatchCase: () => void;
   readonly pending?: boolean | undefined;
+  /** `header` draws a search box with a glyph for a host pane's header row. */
+  readonly placement?: "body" | "header" | undefined;
   readonly query: string;
   readonly showMatchCase?: boolean | undefined;
   readonly truncated?: boolean | undefined;
@@ -166,32 +173,59 @@ function DocumentFindBarActions(params: {
   );
 }
 
-/**
- * Compact in-document Find bar shared across document surfaces (Notes, plain-
- * text files, PDFs, structured documents). Focuses and selects its query input
- * whenever `focusRevision` advances, steps matches on Enter / Shift+Enter, and
- * closes on Escape.
- */
-export function DocumentFindBar(props: DocumentFindBarProps) {
-  const {
-    activeIndex,
-    ariaLabel = DOCUMENT_FIND_LABELS.barAriaLabel,
-    className,
-    focusRevision,
-    matchCase,
-    matchCount,
-    onClose,
-    onNext,
-    onPrevious,
-    onQueryChange,
-    onToggleMatchCase,
-    pending = false,
-    query,
-    showMatchCase = true,
-    truncated = false,
-  } = props;
-  const inputRef = useRef<HTMLInputElement>(null);
+function DocumentFindQueryInput(params: {
+  readonly inputRef: RefObject<HTMLInputElement | null>;
+  readonly isOpen: boolean;
+  readonly onActivate?: (() => void) | undefined;
+  readonly onClose: (reason?: DocumentFindCloseReason) => void;
+  readonly onNext: () => void;
+  readonly onPrevious: () => void;
+  readonly onQueryChange: (query: string) => void;
+  readonly placement: "body" | "header";
+  readonly query: string;
+}) {
+  const input = (
+    <MiniAppInput
+      aria-label={DOCUMENT_FIND_LABELS.inputAriaLabel}
+      className="document-find-input"
+      onChange={(event) => params.onQueryChange(event.target.value)}
+      onFocus={params.isOpen ? undefined : params.onActivate}
+      onKeyDown={
+        params.isOpen
+          ? (event) => handleFindInputKeyDown(event, params)
+          : undefined
+      }
+      placeholder={DOCUMENT_FIND_LABELS.inputPlaceholder}
+      ref={params.inputRef}
+      spellCheck={false}
+      type="search"
+      value={params.query}
+    />
+  );
+  if (params.placement === "body") {
+    return input;
+  }
+  return (
+    <span className="document-find-field">
+      <MagnifyingGlassIcon
+        aria-hidden="true"
+        className="document-find-glyph"
+        focusable="false"
+        size={16}
+      />
+      {input}
+    </span>
+  );
+}
 
+// Focus and select the query whenever Find is opened or re-requested. A header
+// box that outlives its Find lets go of focus on close, so the next focus on it
+// opens Find again instead of typing into a closed one.
+function useDocumentFindInputFocus(
+  inputRef: RefObject<HTMLInputElement | null>,
+  focusRevision: number,
+  isOpen: boolean,
+): void {
   useEffect(() => {
     if (focusRevision <= 0) {
       return;
@@ -202,7 +236,44 @@ export function DocumentFindBar(props: DocumentFindBarProps) {
     }
     input.focus();
     input.select();
-  }, [focusRevision]);
+  }, [focusRevision, inputRef]);
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!isOpen && input && input.ownerDocument.activeElement === input) {
+      input.blur();
+    }
+  }, [inputRef, isOpen]);
+}
+
+/**
+ * Compact in-document Find bar shared across document surfaces (Notes, plain-
+ * text files, PDFs, structured documents). Focuses and selects its query input
+ * whenever `focusRevision` advances, steps matches on Enter / Shift+Enter, and
+ * closes on Escape. In a host header it stays as a closed search box that
+ * opens Find when it takes focus.
+ */
+export function DocumentFindBar(props: DocumentFindBarProps) {
+  const {
+    activeIndex,
+    ariaLabel = DOCUMENT_FIND_LABELS.barAriaLabel,
+    className,
+    focusRevision,
+    isOpen = true,
+    matchCase,
+    matchCount,
+    onClose,
+    onNext,
+    onPrevious,
+    onToggleMatchCase,
+    pending = false,
+    placement = "body",
+    query,
+    showMatchCase = true,
+    truncated = false,
+  } = props;
+  const inputRef = useRef<HTMLInputElement>(null);
+  useDocumentFindInputFocus(inputRef, focusRevision, isOpen);
 
   const countLabel = formatDocumentFindMatchCount({
     activeIndex,
@@ -217,41 +288,49 @@ export function DocumentFindBar(props: DocumentFindBarProps) {
   return (
     <search
       aria-label={ariaLabel}
-      className={classNames("document-find-bar", className)}
-      onKeyDown={(event) => handleFindBarKeyDown(event, onClose)}
+      className={classNames(
+        "document-find-bar",
+        placement === "header" && "document-find-bar--header",
+        className,
+      )}
+      onKeyDown={
+        isOpen ? (event) => handleFindBarKeyDown(event, onClose) : undefined
+      }
     >
-      <MiniAppInput
-        aria-label={DOCUMENT_FIND_LABELS.inputAriaLabel}
-        className="document-find-input"
-        onChange={(event) => onQueryChange(event.target.value)}
-        onKeyDown={(event) =>
-          handleFindInputKeyDown(event, { onClose, onNext, onPrevious })
-        }
-        placeholder={DOCUMENT_FIND_LABELS.inputPlaceholder}
-        ref={inputRef}
-        spellCheck={false}
-        type="search"
-        value={query}
-      />
-      <span
-        aria-atomic="true"
-        aria-live="polite"
-        className={classNames(
-          "document-find-count",
-          noMatches && "document-find-count--empty",
-        )}
-      >
-        {countLabel}
-      </span>
-      <DocumentFindBarActions
-        hasMatches={hasMatches}
-        matchCase={matchCase}
+      <DocumentFindQueryInput
+        inputRef={inputRef}
+        isOpen={isOpen}
+        onActivate={props.onActivate}
         onClose={onClose}
         onNext={onNext}
         onPrevious={onPrevious}
-        onToggleMatchCase={onToggleMatchCase}
-        showMatchCase={showMatchCase}
+        onQueryChange={props.onQueryChange}
+        placement={placement}
+        query={query}
       />
+      {isOpen ? (
+        <span
+          aria-atomic="true"
+          aria-live="polite"
+          className={classNames(
+            "document-find-count",
+            noMatches && "document-find-count--empty",
+          )}
+        >
+          {countLabel}
+        </span>
+      ) : null}
+      {isOpen ? (
+        <DocumentFindBarActions
+          hasMatches={hasMatches}
+          matchCase={matchCase}
+          onClose={onClose}
+          onNext={onNext}
+          onPrevious={onPrevious}
+          onToggleMatchCase={onToggleMatchCase}
+          showMatchCase={showMatchCase}
+        />
+      ) : null}
     </search>
   );
 }

@@ -10,6 +10,7 @@ import {
   FileDocumentPdfPreviewPanel,
   useFileDocumentPdfPreview,
 } from "../shared/FileDocumentPdfPreview";
+import { DocumentFindInBody } from "../shared/find/DocumentFindScope";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
 
 // Mount only for the opened attachment, so a note with several PDFs reads and
@@ -32,7 +33,12 @@ function NoteAttachmentPdfPreview({
     logError,
   });
 
-  return preview ? <FileDocumentPdfPreviewPanel preview={preview} /> : null;
+  // The pane header's Find box searches the note, so the PDF keeps its own.
+  return preview ? (
+    <DocumentFindInBody>
+      <FileDocumentPdfPreviewPanel preview={preview} />
+    </DocumentFindInBody>
+  ) : null;
 }
 
 export function NoteAttachmentPreviewStage({
