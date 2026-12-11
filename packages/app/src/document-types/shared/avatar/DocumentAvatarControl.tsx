@@ -1,6 +1,6 @@
 import type { AvatarChoice } from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
 import {
@@ -29,7 +29,9 @@ const AVATAR_LABELS = {
 interface AvatarControlProps {
   avatarUrl: string | null | undefined;
   // The full-size photo the avatar was cropped from, once it has loaded. The
-  // zoomed view shows it, and falls back to the avatar itself until then.
+  // zoomed view shows it, and falls back to the avatar itself until then; a
+  // photo over the automatic-preview size limit never loads here, so it
+  // always zooms into the avatar.
   zoomUrl?: string | null | undefined;
   canEdit: boolean;
   displayName: string;
@@ -79,43 +81,6 @@ function AvatarPhotoSelect({
         if (photo) choose(photo);
       }}
     />
-  );
-}
-
-// Mounted only while an avatar picture is showing, so the viewer's open state
-// goes with it: an avatar removed under an open viewer cannot reopen it later.
-function AvatarZoomButton({
-  children,
-  label,
-  url,
-}: {
-  children: ReactNode;
-  label: string;
-  url: string;
-}) {
-  const [viewerOpen, setViewerOpen] = useState(false);
-  return (
-    <>
-      <button
-        aria-label={AVATAR_LABELS.view}
-        className="document-avatar-control-zoom"
-        onClick={() => setViewerOpen(true)}
-        title={AVATAR_LABELS.view}
-        type="button"
-      >
-        {children}
-      </button>
-      {viewerOpen ? (
-        // Keyed on the URL so a replaced photo starts a fresh viewer rather
-        // than keeping the failed load of a revoked one.
-        <MiniAppImageViewer
-          key={url}
-          label={label}
-          onClose={() => setViewerOpen(false)}
-          url={url}
-        />
-      ) : null}
-    </>
   );
 }
 
@@ -231,6 +196,11 @@ export function DocumentAvatarControl(props: AvatarControlProps) {
   const { state, dispatch, save } = picker;
   const editorTitle = hasAvatar ? AVATAR_LABELS.replace : AVATAR_LABELS.set;
   const alt = `${AVATAR_LABELS.altPrefix} ${displayName}`.trim();
+  const viewerUrl = avatarUrl ? zoomUrl || avatarUrl : null;
+  // A viewer left open on a removed avatar would otherwise reopen on the next.
+  useEffect(() => {
+    if (!viewerUrl) dispatch({ type: "avatar-removed" });
+  }, [viewerUrl, dispatch]);
   const image = (
     <DocumentAvatarImage
       alt={alt}
@@ -241,10 +211,17 @@ export function DocumentAvatarControl(props: AvatarControlProps) {
   );
   return (
     <div className="document-avatar-control">
-      {avatarUrl ? (
-        <AvatarZoomButton label={alt} url={zoomUrl || avatarUrl}>
+      {viewerUrl ? (
+        <button
+          aria-label={AVATAR_LABELS.view}
+          className="document-avatar-control-zoom"
+          disabled={state.status === "loading" || state.status === "editing"}
+          onClick={() => dispatch({ type: "view" })}
+          title={AVATAR_LABELS.view}
+          type="button"
+        >
           {image}
-        </AvatarZoomButton>
+        </button>
       ) : (
         image
       )}
@@ -264,6 +241,16 @@ export function DocumentAvatarControl(props: AvatarControlProps) {
           }
           source={state.source.blob}
           title={editorTitle}
+        />
+      ) : null}
+      {state.status === "viewing" && viewerUrl ? (
+        // Keyed on the URL so a replaced photo starts a fresh viewer rather
+        // than keeping the failed load of a revoked one.
+        <MiniAppImageViewer
+          key={viewerUrl}
+          label={alt}
+          onClose={() => dispatch({ type: "close" })}
+          url={viewerUrl}
         />
       ) : null}
     </div>

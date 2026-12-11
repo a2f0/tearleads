@@ -17,6 +17,10 @@
   cursor: zoom-in;
 }
 
+.document-avatar-control-zoom:disabled {
+  cursor: default;
+}
+
 .document-avatar-control-actions {
   display: flex;
   flex-wrap: wrap;

@@ -6,6 +6,7 @@ import {
   ScannerPhotoCleanupError,
 } from "../../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
+import type { AvatarSource } from "./avatarPickerMachine";
 import { DocumentAvatarControl } from "./DocumentAvatarControl";
 
 afterEach(cleanup);
@@ -75,6 +76,64 @@ test("offers no zoom while the fallback glyph shows", () => {
   const view = renderControl({ avatarUrl: null, hasAvatar: true });
 
   expect(view.queryByRole("button", { name: "View Avatar" })).toBeNull();
+});
+
+test("a photo arriving under the open viewer replaces a failed load and keeps focus", () => {
+  const view = renderControl({ avatarUrl: "blob:crop", hasAvatar: true });
+  const open = view.getByRole("button", { name: "View Avatar" });
+  open.focus();
+  fireEvent.click(open);
+  const failed = view.getByRole("dialog").querySelector("img");
+  if (!failed) throw new Error("The viewer must show the avatar.");
+  fireEvent.error(failed);
+  expect(view.getByText("Could not display this image.")).toBeTruthy();
+
+  view.rerender(
+    controlTree({
+      avatarUrl: "blob:crop",
+      hasAvatar: true,
+      zoomUrl: "blob:original",
+    }),
+  );
+  expect(viewerImageSource(view)).toBe("blob:original");
+
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(open);
+});
+
+test("a photo loading for the crop editor keeps the viewer shut", async () => {
+  const photo = {
+    byteLength: 10,
+    contentSha256: "a".repeat(64),
+    mimeType: "image/jpeg",
+    name: "portrait.jpg",
+    slotId: "photos:1",
+  };
+  let finishLoad: (source: AvatarSource) => void = () => undefined;
+  const view = renderControl({
+    avatarUrl: "blob:crop",
+    hasAvatar: true,
+    onChoosePhoto: () =>
+      new Promise((resolve) => {
+        finishLoad = resolve;
+      }),
+    photos: [photo],
+  });
+  fireEvent.click(view.getByRole("combobox", { name: "Avatar photo" }));
+  fireEvent.click(view.getByRole("option", { name: "Photo 1 · portrait.jpg" }));
+
+  const zoom = view.getByRole("button", {
+    name: "View Avatar",
+  }) as HTMLButtonElement;
+  expect(zoom.disabled).toBe(true);
+  fireEvent.click(zoom);
+  finishLoad({ blob: new Blob(["photo"], { type: "image/jpeg" }), photo });
+
+  await waitFor(() =>
+    expect(view.getByRole("dialog", { name: "Replace Avatar" })).toBeTruthy(),
+  );
+  expect(view.getAllByRole("dialog")).toHaveLength(1);
 });
 
 test("an avatar removed under the open viewer does not reopen it later", () => {
