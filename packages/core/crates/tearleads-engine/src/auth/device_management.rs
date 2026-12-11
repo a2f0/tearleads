@@ -1,10 +1,8 @@
-//! Device listing, renaming, removal, and key-epoch rotation workflows over
+//! Device listing, removal, and key-epoch rotation workflows over
 //! `GET /auth/device-states/{userId}`, `GET /auth/device-state/keys`, and
 //! `PUT /auth/device-state`.
 
-use std::collections::BTreeMap;
-
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_core::keying::limits::{
     MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION, MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
@@ -14,15 +12,17 @@ use zeroize::Zeroizing;
 
 use super::device_enrollment::{
     MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial, VerifiedDeviceChainSnapshot,
-    commit_device_state_bundle, fetch_optional_verified_device_chain, is_device_state_conflict,
+    fetch_optional_verified_device_chain,
+};
+pub use super::device_field_update::{
+    DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, update_user_device_field,
 };
 use super::device_keys::{
-    AuthorDeviceStateInput, DeviceStateSigner, UserDeviceDescriptor, author_user_device_state,
-    open_user_device_descriptor, open_user_device_label,
+    DeviceStateSigner, UserDeviceDescriptor, open_user_device_descriptor, open_user_device_label,
 };
 pub(crate) use super::device_management_ops::persist_chain_head_and_enrollment;
 pub use super::device_management_ops::{remove_user_device, rotate_user_device_key_epoch};
-use super::{copy_zeroized_secrets, is_stale_device_chain_head_key_error};
+use super::is_stale_device_chain_head_key_error;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, f64_to_u64};
@@ -108,19 +108,6 @@ pub struct UserDeviceSummary {
     pub descriptor: Option<UserDeviceDescriptor>,
     /// Whether this entry matches the caller's `current_device_id`.
     pub is_current_device: bool,
-}
-
-/// Result of [`rename_user_device`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RenameUserDeviceOutcome {
-    /// Target device UUID.
-    pub device_id: String,
-    /// Normalized label stored (`None` when cleared).
-    pub label: Option<String>,
-    /// Committed chain version.
-    pub version: u32,
-    /// Committed chain state hash (64-hex).
-    pub state_hash: String,
 }
 
 /// Result of [`remove_user_device`].
@@ -272,102 +259,6 @@ where
         });
     }
     Ok(out)
-}
-
-/// Renames (or clears the label of) an active device in the verified chain via
-/// `PUT /auth/device-state`, retrying up to 3 times on `409` conflicts.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid target/actor, conflict exhaustion, or HTTP/storage error.
-#[allow(clippy::too_many_arguments)]
-pub fn rename_user_device<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    actor: DeviceMutationActor<'_>,
-    target_device_id: &str,
-    new_label: Option<&str>,
-    now_iso: &str,
-) -> Result<RenameUserDeviceOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let normalized = new_label
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let mut updates = BTreeMap::new();
-    updates.insert(target_device_id.to_owned(), normalized.clone());
-
-    for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
-        let snap = require_chain(
-            storage,
-            client,
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            now_iso,
-        )?;
-        enforce_actor_headroom(&snap.chain, actor, false, false)?;
-        let Some(secrets) = recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
-        else {
-            continue;
-        };
-        let raw = copy_zeroized_secrets(&secrets);
-        let authored = author_user_device_state(
-            crypto,
-            rng,
-            &AuthorDeviceStateInput {
-                user_id,
-                root_signing_public_key,
-                root_recovery_public_key,
-                previous: Some(snap.as_previous_context()),
-                add_devices: &[],
-                remove_device_ids: &[],
-                update_device_labels: &updates,
-                key_epoch_secrets: &raw,
-                signer: actor.as_signer(),
-                signed_at: now_iso,
-            },
-        )?;
-        match commit_device_state_bundle(client, &authored) {
-            Ok(()) => {
-                persist_chain_head_and_enrollment(
-                    storage,
-                    client.api_origin(),
-                    user_id,
-                    &authored.head_state.root_signing_key_fingerprint,
-                    &authored.head_state.root_recovery_key_fingerprint,
-                    authored.version,
-                    &authored.state_hash,
-                    &raw,
-                    None,
-                    now_iso,
-                )?;
-                return Ok(RenameUserDeviceOutcome {
-                    device_id: target_device_id.to_owned(),
-                    label: normalized,
-                    version: authored.version,
-                    state_hash: authored.state_hash,
-                });
-            }
-            Err(err)
-                if is_device_state_conflict(&err)
-                    && attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Err(SyncError::Protocol(
-        "rename device exceeded maximum conflict retry attempts".to_owned(),
-    ))
 }
 
 pub(crate) fn require_chain<S, H, K>(

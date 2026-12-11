@@ -1,0 +1,190 @@
+//! Sealed device field updates (label or descriptor) over
+//! `PUT /auth/device-state`, matching `deviceFieldUpdate.ts`.
+
+use std::collections::BTreeMap;
+
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::keying::limits::MAX_USER_DEVICE_LABEL_BYTES;
+
+use super::copy_zeroized_secrets;
+use super::device_enrollment::{
+    MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, commit_device_state_bundle, is_device_state_conflict,
+};
+use super::device_keys::{AuthorDeviceStateInput, UserDeviceDescriptor, author_user_device_state};
+use super::device_management::{
+    DeviceMutationActor, enforce_actor_headroom, persist_chain_head_and_enrollment,
+    recover_secrets_for_mutation, require_chain,
+};
+use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
+
+/// A new value for one sealed field of an active device's entry; `None` clears it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceFieldUpdate {
+    /// Display label (`1..=128` UTF-8 bytes once trimmed).
+    Label(Option<String>),
+    /// Platform and operating system claim.
+    Descriptor(Option<UserDeviceDescriptor>),
+}
+
+impl DeviceFieldUpdate {
+    /// The value to seal: a label or operating system trimmed, an empty one
+    /// read as `None`, and one that cannot be sealed refused before anything
+    /// is read or signed (matching `normalizeDeviceLabel` and
+    /// `prepareDeviceDescriptor`).
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] when the value cannot be sealed.
+    pub fn normalized(self) -> Result<Self, SyncError> {
+        match self {
+            Self::Label(label) => {
+                let label = label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if label
+                    .as_ref()
+                    .is_some_and(|l| l.len() > MAX_USER_DEVICE_LABEL_BYTES)
+                {
+                    return Err(SyncError::Protocol(format!(
+                        "device label must be at most {MAX_USER_DEVICE_LABEL_BYTES} UTF-8 bytes"
+                    )));
+                }
+                Ok(Self::Label(label))
+            }
+            Self::Descriptor(None) => Ok(Self::Descriptor(None)),
+            Self::Descriptor(Some(descriptor)) => {
+                let descriptor = UserDeviceDescriptor {
+                    os: descriptor
+                        .os
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    platform: descriptor.platform,
+                };
+                descriptor.encode_canonical()?;
+                Ok(Self::Descriptor(Some(descriptor)))
+            }
+        }
+    }
+}
+
+/// Result of [`update_user_device_field`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateUserDeviceFieldOutcome {
+    /// Target device UUID.
+    pub device_id: String,
+    /// The normalized value committed.
+    pub update: DeviceFieldUpdate,
+    /// Committed chain version.
+    pub version: u32,
+    /// Committed chain state hash (64-hex).
+    pub state_hash: String,
+}
+
+/// Seals `update` into an active device's entry under the current key epoch
+/// and commits the successor state via `PUT /auth/device-state`, reading the
+/// chain again on up to 3 `409` conflicts. Any active device, or the root, may
+/// write any active device's label or descriptor.
+///
+/// # Errors
+/// Returns [`SyncError`] on a value that cannot be sealed, an inactive target,
+/// actor refusal, conflict exhaustion, or HTTP/storage error.
+#[allow(clippy::too_many_arguments)]
+pub fn update_user_device_field<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+    actor: DeviceMutationActor<'_>,
+    target_device_id: &str,
+    update: DeviceFieldUpdate,
+    now_iso: &str,
+) -> Result<UpdateUserDeviceFieldOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let update = update.normalized()?;
+    let mut labels = BTreeMap::new();
+    let mut descriptors = BTreeMap::new();
+    match &update {
+        DeviceFieldUpdate::Label(label) => {
+            labels.insert(target_device_id.to_owned(), label.clone());
+        }
+        DeviceFieldUpdate::Descriptor(descriptor) => {
+            descriptors.insert(target_device_id.to_owned(), descriptor.clone());
+        }
+    }
+
+    for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
+        let snap = require_chain(
+            storage,
+            client,
+            user_id,
+            root_signing_public_key,
+            root_recovery_public_key,
+            now_iso,
+        )?;
+        enforce_actor_headroom(&snap.chain, actor, false, false)?;
+        let Some(secrets) = recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
+        else {
+            continue;
+        };
+        let raw = copy_zeroized_secrets(&secrets);
+        let authored = author_user_device_state(
+            crypto,
+            rng,
+            &AuthorDeviceStateInput {
+                user_id,
+                root_signing_public_key,
+                root_recovery_public_key,
+                previous: Some(snap.as_previous_context()),
+                add_devices: &[],
+                remove_device_ids: &[],
+                update_device_labels: &labels,
+                update_device_descriptors: &descriptors,
+                key_epoch_secrets: &raw,
+                signer: actor.as_signer(),
+                signed_at: now_iso,
+            },
+        )?;
+        match commit_device_state_bundle(client, &authored) {
+            Ok(()) => {
+                persist_chain_head_and_enrollment(
+                    storage,
+                    client.api_origin(),
+                    user_id,
+                    &authored.head_state.root_signing_key_fingerprint,
+                    &authored.head_state.root_recovery_key_fingerprint,
+                    authored.version,
+                    &authored.state_hash,
+                    &raw,
+                    None,
+                    now_iso,
+                )?;
+                return Ok(UpdateUserDeviceFieldOutcome {
+                    device_id: target_device_id.to_owned(),
+                    update,
+                    version: authored.version,
+                    state_hash: authored.state_hash,
+                });
+            }
+            Err(err)
+                if is_device_state_conflict(&err)
+                    && attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(SyncError::Protocol(
+        "device field update exceeded maximum conflict retry attempts".to_owned(),
+    ))
+}

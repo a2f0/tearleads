@@ -19,8 +19,9 @@ use crate::auth::device_enrollment::{
 };
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
-    DeviceMutationActor, list_user_devices, remove_user_device, rename_user_device,
+    DeviceFieldUpdate, DeviceMutationActor, list_user_devices, remove_user_device,
     requires_root_for_device_chain_mutation, rotate_user_device_key_epoch,
+    update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -333,7 +334,7 @@ fn exercise_rename_and_rotate(
     ctx.http.remaining_put_conflicts = 1;
     let mut client = SyncHttpClient::new(ctx.origin, ctx.http, ctx.clock).unwrap();
     client.set_session(make_session(ctx.user_id)).unwrap();
-    let renamed = rename_user_device(
+    let renamed = update_user_device_field(
         db_a,
         &mut client,
         &crypto,
@@ -343,13 +344,13 @@ fn exercise_rename_and_rotate(
         &ctx.root.recovery_public_key,
         actor_a,
         second_device_id,
-        Some("Work iPhone"),
+        DeviceFieldUpdate::Label(Some(" Work iPhone ".to_owned())),
         "2026-06-01T00:03:00.000Z",
     )
     .unwrap();
     assert_eq!(
-        (renamed.version, renamed.label.as_deref()),
-        (3, Some("Work iPhone"))
+        (renamed.version, renamed.update),
+        (3, DeviceFieldUpdate::Label(Some("Work iPhone".to_owned())))
     );
     let rotated = rotate_user_device_key_epoch(
         db_a,
