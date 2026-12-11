@@ -56,7 +56,7 @@ this exact decision matrix:
 
 | Local Checkpoint State vs. Purge Proof | Normative Client Action |
 | --- | --- |
-| Exact local document pin or signed transitions from pin/genesis (with caller observation permitting full history or exact earlier checkpoint) | Commit terminal purge checkpoint and delete local document row + side state in one SQLite transaction (stale generation, identity replacement, cleanup failure, or interruption rolls back both for safe retry) |
+| Exact local document pin or signed transitions from pin/genesis | Commit terminal purge checkpoint and delete local document row + side state in one SQLite transaction (stale generation, identity replacement, cleanup failure, or interruption rolls back both for safe retry) |
 | Missing history with no local checkpoint | Defer deletion without recording a security incident |
 | Conflicting document checkpoint | Record a security incident; snapshots **MUST NOT** advance a conflicting checkpoint |
 | Newer checkpoint anywhere on authorizing path (ancestors included) | Withhold deletion without incidents or retry loops (ancestry cannot order the purge signature) |
@@ -78,7 +78,8 @@ only, never authority for encryption targets or access proofs (`TLP-06-R05`):
 
 | Failure Class | Wire Signal | Normative Handling |
 | --- | --- | --- |
-| **Schema / syntax error** | `400` validation error (plus coded `400 organization_read_model_cursor_invalid`, `400 document_sync_content_key_epoch_ahead`) | Reject before persistence; clients **MUST NOT** infer recovery from uncoded `error` text |
+| **Schema / syntax error** | Uncoded `400` validation error | Reject before persistence; clients **MUST NOT** infer recovery from uncoded `error` text |
+| **Coded semantic `400`** | Exact `400 organization_read_model_cursor_invalid` or `400 document_sync_content_key_epoch_ahead` | Follow exact coded recovery: restart cursor pagination (`TLP-02-R07`) or refresh projection once (`TLP-04-R10`); unknown `400` codes are terminal |
 | **Auth / authority refusal** | `401` (`session_refresh_required`, `two_factor_required`, `two_factor_invalid`), `429` (`two_factor_locked`), `403` (`organization_two_factor_required` or signer/session mismatch), or `403`/`404` (`organization_presentation_access_denied`) | Fail closed; refresh session only on exact `401 session_refresh_required`; keep local org copy on `403 organization_two_factor_required`; hide/purge local presentation projection only on exact `403`/`404 organization_presentation_access_denied` ([`TLP-02-R07`](./identity-and-policy.md#session-and-read-model-error-codes-tlp-02-r07)) |
 | **Coded permanent absence** | Exact `404 container_not_found`, `404 document_not_found`, or `404 multipart_blob_stage_not_found` | Sole authority for anti-resurrection fences, local teardown / purge-proof fetch, or stage replacement; bare `404` **MUST** fail closed without destructive action |
 | **Coded conflict** | Exact `409` codes in `TLP-02` – `TLP-05` (stale state, carried rekeys, peer ownership, uncommitted dependencies, version preconditions, expired stage) | Follow exact coded recovery (replan, rebase onto fresh peer or relay missing ops per [peer ownership](../sync/peer-ownership.md#billing-purge-recovery), adopt on exact `*_manifest_already_exists`); missing or unknown codes are terminal |

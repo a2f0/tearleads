@@ -109,6 +109,8 @@ carrying:
 - optional `documentSync` (deferred first update from an empty start, no
   container rekeys, within sync request limits).
 
+Normative bind verification and acknowledgement rules:
+
 - **`TLP-05-R05` (Bind verification & atomic commit):** The API **MUST** verify
   signer/session agreement, active document manifest and authorizing paths,
   referenced principal policies, `expectedBindingId`, the
@@ -217,12 +219,18 @@ replace a slot, binds and detaches carry `documentVersionVector` (and optional
   from `documentVersionVector` **or** if the binding's stored
   `bind_document_version` holds an op no committed update declares (protecting
   an uploader who bound before pushing its slot-recording update; once that
-  update commits or is voided, ordinary checks govern). Any device with write
-  access that durably recorded seeing the slot and now reads it removed
-  detaches the binding (persisting observed slots in local SQLite across
-  restarts, dropping them on record delete/rebind). After a refusal, the client
-  requests one pull and retries only at a newer version still lacking the slot;
-  that wait is held in memory, so a restart sends the refused detach once more.
+  update commits or is voided, ordinary checks govern, so a bind version naming
+  ops every reader voided never holds its binding, and one naming a counter no
+  update ever commits holds only its own binding, whose bytes stay reachable
+  through it alone). Once a client's synced document holds no entry for a
+  listed binding's slot (readable or not), a device that held the bytes settles
+  its removal marker first, and any device with write access that durably
+  recorded seeing the slot and now reads it removed — including one that
+  removed the slot before the bind arrived — detaches the binding (persisting
+  observed slots in local SQLite across restarts, dropping them on record
+  delete/rebind). After a refusal, the client requests one pull and retries
+  only at a newer version still lacking the slot; that wait is held in memory,
+  so a restart sends the refused detach once more.
 - **`TLP-05-R11` (Plaintext `contentSha256` & guarded hydration):** Every
   encrypted Loro attachment entry **MUST** carry `slotId` and required
   lowercase SHA-256 `contentSha256` of intended plaintext. Resumable uploads

@@ -39,15 +39,14 @@ and shared `@tearleads/*` packages for identity, access,
 
 ## Executable Contract Layers
 
-This specification is backed by four executable layers rather than duplicating
-every JSON schema by hand:
+This specification is backed by three executable contract pillars rather than
+duplicating every JSON schema by hand:
 
-| Layer | Location | Authority |
+| Pillar | Location | Authority |
 | --- | --- | --- |
 | **Wire grammar & HTTP metadata** | [`packages/validators/src/request`](../packages/validators/src/request/), [`response`](../packages/validators/src/response/), and [`operation`](../packages/validators/src/operation/) | Normative runtime schemas deriving TypeScript types and [`openapi.json`](./openapi.json); parsing never coerces, defaults, strips, or replaces signed input. Every `x-tearleads-runtime-refinements` OpenAPI gap requires an executable OpenAPI-accepts/Zod-rejects witness. |
 | **Cryptographic trust kernel** | [`packages/core/crates/tearleads-core/`](../packages/core/crates/tearleads-core/) and [`packages/crypto/src/keying`](../packages/crypto/src/keying/index.ts) | Canonical serialization, domain-separated hashing, ML-KEM-1024 / ML-DSA-87 verification, and deterministic vector suites. |
-| **Server transactions** | [`packages/api/src/workflows`](../packages/api/src/workflows/) | Authorized atomic PostgreSQL transitions and lock ordering. |
-| **Client decisions & proofs** | [`packages/client-sdk/src/workflows`](../packages/client-sdk/src/workflows/) and [`formal/`](../formal/README.md) | Local fail-closed verification, TLA+ models, unbounded Lean 4 proofs, and Kani/Bolero harnesses. |
+| **Formal proofs & reference workflows** | [`formal/`](../formal/README.md), [`packages/api/src/workflows`](../packages/api/src/workflows/), and [`packages/client-sdk/src/workflows`](../packages/client-sdk/src/workflows/) | TLA+ models, unbounded Lean 4 proofs, Kani/Bolero harnesses, authorized atomic PostgreSQL transitions, and fail-closed client verification. |
 
 For document sync,
 [`DocumentSyncRequestSchema`](../packages/validators/src/request/documentSyncSchema.ts),
