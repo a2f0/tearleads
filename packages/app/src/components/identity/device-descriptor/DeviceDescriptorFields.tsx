@@ -13,23 +13,23 @@ import {
 } from "./deviceDescriptorText";
 
 /**
- * Asks the user to confirm or correct the platform and operating system a new
- * device reported before it is sealed into their device chain.
+ * Asks the user to confirm or correct the platform and operating system of a
+ * device before they are sealed into their device chain.
  */
 export function DeviceDescriptorFields({
   disabled,
   draft,
   onChange,
+  note,
   problem,
-  reported,
 }: {
   readonly disabled: boolean;
   readonly draft: DeviceDescriptorDraft;
   readonly onChange: (draft: DeviceDescriptorDraft) => void;
+  /** Where the prefilled values came from, read before the privacy note. */
+  readonly note: string;
   /** Why the draft cannot be sealed, from `deviceDescriptorDraftProblem`. */
   readonly problem: string | null;
-  /** Whether the new device reported a descriptor to prefill. */
-  readonly reported: boolean;
 }) {
   const platformId = useId();
   const osId = useId();
@@ -74,12 +74,7 @@ export function DeviceDescriptorFields({
           {problem}
         </MiniAppStatus>
       )}
-      <MiniAppStatus>
-        {reported
-          ? "The new device reported this. Correct it if it is wrong."
-          : "The new device did not report its platform."}{" "}
-        Only your own devices can read it.
-      </MiniAppStatus>
+      <MiniAppStatus>{note} Only your own devices can read it.</MiniAppStatus>
     </>
   );
 }

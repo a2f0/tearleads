@@ -139,3 +139,68 @@ test("remove confirmation allows cancel before submit and blocks cancel while re
     status: "ready",
   });
 });
+
+test("editing a descriptor saves once, ignores a stale finish, and holds while saving", () => {
+  const load = Symbol("load");
+  let state = transitionDevicesState(
+    transitionDevicesState(createInitialDevicesState(), {
+      request: load,
+      type: "load",
+    }),
+    { devices: [laptop], request: load, type: "loaded" },
+  );
+  state = transitionDevicesState(state, {
+    deviceId: laptop.deviceId,
+    initialDraft: { os: "", platform: null },
+    type: "start-describe",
+  });
+  // Only one mutation at a time: a rename cannot start over the edit.
+  expect(
+    transitionDevicesState(state, {
+      deviceId: laptop.deviceId,
+      initialLabel: "",
+      type: "start-rename",
+    }),
+  ).toBe(state);
+  state = transitionDevicesState(state, {
+    draft: { os: "macOS 26", platform: "desktop" },
+    type: "change-descriptor-draft",
+  });
+  const save = Symbol("save");
+  state = transitionDevicesState(state, {
+    request: save,
+    type: "submit-describe",
+  });
+  expect(state).toMatchObject({
+    mutation: {
+      deviceId: laptop.deviceId,
+      draft: { os: "macOS 26", platform: "desktop" },
+      request: save,
+      status: "saving-descriptor",
+    },
+  });
+  // Neither cancelling nor reloading interrupts the save.
+  expect(transitionDevicesState(state, { type: "cancel-mutation" })).toBe(
+    state,
+  );
+  expect(
+    transitionDevicesState(state, { request: Symbol("load"), type: "load" }),
+  ).toBe(state);
+  expect(
+    transitionDevicesState(state, {
+      error: null,
+      request: Symbol("stale"),
+      type: "describe-finished",
+    }),
+  ).toBe(state);
+  state = transitionDevicesState(state, {
+    error: "Could not update device: offline",
+    request: save,
+    type: "describe-finished",
+  });
+  expect(state).toMatchObject({
+    error: "Could not update device: offline",
+    mutation: { status: "idle" },
+    status: "ready",
+  });
+});

@@ -29,6 +29,7 @@ import {
   FIXTURE_DEVICE_DESCRIPTOR,
   refusalCodeOf,
 } from "./userDeviceState.testFixtures";
+import { authorUserDeviceState } from "./userDeviceStateAuthoring";
 import {
   createUserKeyEpochSecret,
   deriveUserDeviceDescriptorKey,
@@ -260,6 +261,8 @@ test("a descriptor re-seals across a key epoch and opens only there", async () =
 });
 
 test("a descriptor that does not open cannot block removing its writer", async () => {
+  // Any active device may rewrite another's descriptor, as with a label, and
+  // the verifier sees only ciphertext, so the phone's garbage is accepted.
   const { chain, laptop, phone, rotated } =
     await createRotatedUserDeviceChain();
   const { head } = rotated.progress;
@@ -300,6 +303,57 @@ test("a descriptor that does not open cannot block removing its writer", async (
       encryptedDescriptor: null,
     }),
   ]);
+});
+
+test("any active device may rewrite or clear another's descriptor", async () => {
+  const { chain, laptop, phone } = await createRotatedUserDeviceChain();
+  const describe = (
+    updates: Readonly<Record<string, UserDeviceDescriptor | null>>,
+  ) =>
+    authorUserDeviceState({
+      addDevices: [],
+      identity: chain.identity,
+      keyEpochSecrets: chain.secrets,
+      progress: chain.verified,
+      removeDeviceIds: [],
+      signedAt: chain.nextSignedAt(),
+      signer: chain.signerFor(phone),
+      updateDeviceDescriptors: updates,
+    });
+  const laptopEntry = (head: typeof chain.verified.head) =>
+    head.devices.find((device) => device.deviceId === laptop.deviceId);
+  const before = laptopEntry(chain.verified.head);
+
+  const corrected = await describe({
+    [laptop.deviceId]: { platform: "ios", os: "iPadOS 19" },
+  });
+  const after = laptopEntry(corrected.progress.head);
+  expect(
+    await openUserDeviceDescriptor({
+      deviceId: laptop.deviceId,
+      encryptedDescriptor: after?.encryptedDescriptor ?? "",
+      secret: chain.secrets.at(-1) ?? new Uint8Array(),
+      userId: chain.identity.userId,
+    }),
+  ).toEqual({ platform: "ios", os: "iPadOS 19" });
+  // Only the descriptor changes: the label is carried as it was.
+  expect(after?.encryptedLabel).toBe(before?.encryptedLabel ?? "");
+  chain.progress = corrected.progress;
+  chain.bundles.push(corrected.bundle);
+
+  const cleared = await describe({ [laptop.deviceId]: null });
+  expect(laptopEntry(cleared.progress.head)?.encryptedDescriptor).toBeNull();
+
+  expect(
+    await refusalCodeOf(
+      describe({ [crypto.randomUUID()]: FIXTURE_DEVICE_DESCRIPTOR }),
+    ),
+  ).toBe("missing_dependency");
+  expect(
+    await refusalCodeOf(
+      describe({ [laptop.deviceId]: { platform: "web", os: "a\u202eb" } }),
+    ),
+  ).toBe("invalid_shape");
 });
 
 test("a state names a sealed descriptor or null for every device", async () => {

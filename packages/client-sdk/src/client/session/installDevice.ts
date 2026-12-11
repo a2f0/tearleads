@@ -1,4 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
+import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import {
   runWithSecurityIncidentReporting,
   type SecurityIncidentReporter,
@@ -8,6 +9,10 @@ import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnav
 import type { LocalUserIdentityCandidate } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
+import {
+  type UpdateUserDeviceDescriptorOutcome,
+  updateUserDeviceDescriptor,
+} from "./deviceDescriptorUpdate";
 import {
   listUserDevices,
   type RemoveUserDeviceOutcome,
@@ -66,6 +71,15 @@ export interface UserDevices {
     deviceId: string,
     label: string | null,
   ): Promise<RenameUserDeviceOutcome>;
+  /**
+   * Corrects an active device's platform and operating system (or clears
+   * them when null), sealed like its label. Any active device may rewrite
+   * another's; it is a claim, not an attestation.
+   */
+  updateDescriptor(
+    deviceId: string,
+    descriptor: UserDeviceDescriptor | null,
+  ): Promise<UpdateUserDeviceDescriptorOutcome>;
   /**
    * Approving device: parses a scanned or pasted pairing token, fetches the
    * pending rendezvous, and verifies the new device's self-signature and
@@ -354,6 +368,8 @@ export function createUserDevices(
     rename: (deviceId, label) =>
       report(() => renameUserDevice(input(), deviceId, label)),
     startPairing: initiator.startPairing,
+    updateDescriptor: (deviceId, descriptor) =>
+      report(() => updateUserDeviceDescriptor(input(), deviceId, descriptor)),
   };
 }
 
@@ -375,6 +391,7 @@ export type {
   StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
+  UpdateUserDeviceDescriptorOutcome,
   UserDeviceSummary,
 };
 export { createInstallDeviceHooks };
