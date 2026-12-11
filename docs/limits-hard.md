@@ -102,7 +102,7 @@ O(log N) per lineage query; see
 The sealed [keyring](./glossary/keys.md#container-kek-keyring) is 64 bytes per
 retained epoch and is never truncated, so at the epoch cap it is about 4 MB;
 that is why the KEK log serves at most one historical keyring per request. See
-[keying-design.md](./keying-design/container-keks.md#additive-versus-subtractive-changes)
+[keying-design.md](./keying-design/container-keks.md#performance-batching-and-epoch-cap)
 for the cost model and
 [protocol-specification.md](./protocol-specification/container-access.md#container-access-and-kek-protocol)
 for the exact-length rule.

@@ -38,6 +38,8 @@ boundaries.
 - [Container KEKs](./keying-design/container-keks.md)
   - [Container KEK Hierarchy](./keying-design/container-keks.md#container-kek-hierarchy)
   - [Additive Versus Subtractive Changes](./keying-design/container-keks.md#additive-versus-subtractive-changes)
+  - [History-Inclusive Access And Cost Model](./keying-design/container-keks.md#history-inclusive-access-and-cost-model)
+  - [Verification, Recovery, And Threat Boundaries](./keying-design/container-keks.md#verification-recovery-and-threat-boundaries)
 - [Content keys](./keying-design/content-keys.md)
   - [Document Content Keys](./keying-design/content-keys.md#document-content-keys)
   - [Blob Content Keys](./keying-design/content-keys.md#blob-content-keys)
