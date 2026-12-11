@@ -44,21 +44,29 @@ stores). Hosts that need custom storage can compose
 [`createIndexedDbWrappingKeyKeystore(...)`](../../../packages/client-sdk/src/client/localKeyring/indexedDbKeystore.ts)
 with an explicit manifest store.
 
-WKWebView-based shells that cannot structured-clone `CryptoKey` objects into
-IndexedDB can use
+Native shells (Electrobun and Capacitor) inject a host-backed
+[`WrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
+built with
+[`createNativeBridgeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeKeystore.ts)
+through `createWrappingKeyKeystore` in
+[`AppHostConfig`](../../../packages/app/src/host/AppHostConfig.ts) — using
+macOS Keychain, Windows Credential Manager, Linux D-Bus Secret Service, iOS
+Keychain, or Android Keystore — so raw wrapping-key bytes never enter WebView
+IndexedDB while `LocalKeyringLockProvider` keeps optional PIN locking enabled.
+On upgrade from an earlier `"raw-bytes"` install, the native bridge keystore
+lazily unwraps pre-existing `"browser-indexeddb"` manifests (plain or
+PIN-locked), atomically re-wraps them onto the OS keystore, and deletes the
+superseded IndexedDB raw-bytes key; fresh installs never open the legacy
+IndexedDB wrapping-key store. On Linux, Electrobun pins its resolved keystore
+mode (`os-keychain` vs headless `browser-indexeddb`) across boots until a
+device reset. Legacy `"webview"`-pinned Capacitor installs (and WKWebView-only
+shells lacking a native keystore bridge) retain
 [`createWebViewLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts)
-directly, or — in [`packages/app`](../../../packages/app/) shells such as
-Electrobun and Capacitor — pass `localKeyringKeyMaterialStorage: "raw-bytes"` in
-[`AppHostConfig`](../../../packages/app/src/host/AppHostConfig.ts) instead of a
-custom `createLocalKeyring` so `LocalKeyringLockProvider` keeps optional PIN
-locking enabled. Both use the same manifest and wrapping-key ids as
-`createBrowserLocalKeyring()`, writing new wrapping keys as raw AES-256 bytes to
-avoid the WebKit keychain clone path. Their records do not interchange with the
-browser `CryptoKey` mode, so hosts must choose a storage mode before creating
-local identity data. Raw-byte storage is weaker at rest: keep the default
-`createBrowserLocalKeyring()` when `CryptoKey` cloning works. [Soft
-limits](../../limits-soft.md#keyring-and-indexeddb) lists WKWebView's other
-IndexedDB constraint.
+and `localKeyringKeyMaterialStorage: "raw-bytes"` so WebKit never throws
+`DataCloneError` on non-extractable `CryptoKey` writes. Raw-byte storage is
+weaker at rest and does not interchange with `CryptoKey` or native OS keystore
+records. [Soft limits](../../limits-soft.md#keyring-and-indexeddb) lists
+WKWebView's other IndexedDB constraint.
 
 [`createPinCodeBrowserLocalKeyring({ pinCode })`](../../../packages/client-sdk/src/client/localKeyring/localKeyringPinCode.ts)
 enables opt-in PIN locking.
@@ -76,13 +84,14 @@ derives:
 - additional 32-byte keys through `session.deriveKey(purpose)`
 
 Command-line hosts do not use `WrappingKeyKeystore` or this local keyring:
-`@tearleads/cli` and standalone Rust `tearleads-cli` store saved recovery
-credentials in the native OS keychain (macOS `Security.framework` and Linux
-D-Bus Secret Service;
+`@tearleads/cli` stores saved recovery credentials in the native OS keychain via
+`tearleads-native` (macOS `Security.framework`, Linux D-Bus Secret Service, and
+Windows Credential Manager;
 [`keychain_abi.rs`](../../../packages/core/crates/tearleads-native/src/keychain_abi.rs),
-[`recoveryKeyStore.ts`](../../../packages/cli/src/recoveryKeyStore.ts),
-[`keychain.rs`](../../../packages/core/crates/tearleads-host/src/keychain.rs))
-and derive local SQLite and blob keys via HKDF-SHA-256 from the identity's
+[`recoveryKeyStore.ts`](../../../packages/cli/src/recoveryKeyStore.ts)), while
+standalone Rust `tearleads-cli` uses `tearleads-host` (macOS and Linux;
+[`keychain.rs`](../../../packages/core/crates/tearleads-host/src/keychain.rs)),
+and both derive local SQLite and blob keys via HKDF-SHA-256 from the identity's
 signing private key.
 
 The manifest is explicit JSON with format

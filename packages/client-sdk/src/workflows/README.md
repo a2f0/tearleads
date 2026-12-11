@@ -34,7 +34,14 @@ TypeScript interfaces, pinned in the same transaction as current policies,
 retained history, and checkpoint-only updates. Persisted group evidence without
 an owner refuses scoped purge and requires a full local reset. Native purchase
 providers invoke the supplied `onProviderPresented` callback exactly when their
-UI becomes uncancellable; there is no capability-negotiation fallback.
+UI becomes uncancellable; there is no capability-negotiation fallback. Native
+desktop and mobile hosts construct their OS-keychain `WrappingKeyKeystore`
+through
+[`createNativeBridgeWrappingKeyKeystore`](../client/localKeyring/nativeBridgeKeystore.ts)
+(with optional lazy `legacyKeystore` fallback and `needsRewrap` /
+`cleanupMigratedWrappingKey` hooks on `WrappingKeyKeystore` so pre-existing
+raw-bytes manifests migrate onto the OS keystore without exposing wrapping-key
+bytes to WebView JS).
 
 Membership writes bind `expectedGroupName` to decrypted group metadata before
 recipient key use. Custom names require `readEncryptedName`; creation requires

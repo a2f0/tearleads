@@ -4,6 +4,7 @@ export interface TearleadsEngineCapabilities {
   readonly hasNativeData: boolean;
   readonly nativeBlobs: boolean;
   readonly nativeEngine?: boolean | undefined;
+  readonly nativeKeystore?: boolean | undefined;
   readonly nativeSqlite: boolean;
 }
 
@@ -24,6 +25,23 @@ export interface TearleadsEngineBlobWriteBeginResponse {
 
 export interface TearleadsEngineSqliteRpcResponse {
   readonly responseJson: string;
+}
+
+export interface TearleadsEngineKeystoreEnsureResponse {
+  readonly keyId: string;
+  readonly provider: string;
+}
+
+export interface TearleadsEngineKeystoreWrapResponse {
+  readonly algorithm: string;
+  readonly ciphertextBase64: string;
+  readonly ivBase64: string;
+  readonly keyId: string;
+  readonly provider: string;
+}
+
+export interface TearleadsEngineKeystoreUnwrapResponse {
+  readonly plaintextBase64: string;
 }
 
 export interface TearleadsEnginePlugin {
@@ -62,6 +80,21 @@ export interface TearleadsEnginePlugin {
     readonly paramsJson?: string;
   }): Promise<TearleadsEngineSqliteRpcResponse>;
   getCapabilities(): Promise<TearleadsEngineCapabilities>;
+  keystoreDelete(options: { readonly scopeHash: string }): Promise<void>;
+  keystoreEnsure(options: {
+    readonly scopeHash: string;
+  }): Promise<TearleadsEngineKeystoreEnsureResponse>;
+  keystoreUnwrap(options: {
+    readonly aadBase64: string;
+    readonly ciphertextBase64: string;
+    readonly ivBase64: string;
+    readonly keyId: string;
+  }): Promise<TearleadsEngineKeystoreUnwrapResponse>;
+  keystoreWrap(options: {
+    readonly aadBase64: string;
+    readonly keyId: string;
+    readonly plaintextBase64: string;
+  }): Promise<TearleadsEngineKeystoreWrapResponse>;
   sqliteRpc(options: {
     readonly connectionId: string;
     readonly method: string;
@@ -213,12 +246,14 @@ export async function resolveCapacitorNativeEngineCapabilities(
   const hasNativeData = Reflect.get(raw, "hasNativeData");
   const nativeBlobs = Reflect.get(raw, "nativeBlobs");
   const rawNativeEngine = Reflect.get(raw, "nativeEngine");
+  const rawNativeKeystore = Reflect.get(raw, "nativeKeystore");
   const nativeSqlite = Reflect.get(raw, "nativeSqlite");
   if (
     typeof hasNativeData !== "boolean" ||
     typeof nativeBlobs !== "boolean" ||
     typeof nativeSqlite !== "boolean" ||
-    (rawNativeEngine !== undefined && typeof rawNativeEngine !== "boolean")
+    (rawNativeEngine !== undefined && typeof rawNativeEngine !== "boolean") ||
+    (rawNativeKeystore !== undefined && typeof rawNativeKeystore !== "boolean")
   ) {
     throw new Error(
       "TearleadsEngine.getCapabilities returned malformed flags.",
@@ -228,6 +263,7 @@ export async function resolveCapacitorNativeEngineCapabilities(
     hasNativeData,
     nativeBlobs,
     nativeEngine: rawNativeEngine ?? false,
+    nativeKeystore: rawNativeKeystore ?? false,
     nativeSqlite,
   };
 }

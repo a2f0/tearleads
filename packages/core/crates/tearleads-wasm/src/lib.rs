@@ -186,7 +186,7 @@ mod tests {
             "tearleads.client.v1.ClientEngineService/GetEngineInfo",
             &GetEngineInfoRequest {},
         );
-        assert_eq!(info.supported_ports.len(), 7);
+        assert_eq!(info.supported_ports.len(), 9);
 
         let created: CreateViewModelSessionResponse = call(
             "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",

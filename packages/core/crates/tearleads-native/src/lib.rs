@@ -17,6 +17,8 @@ mod engine_blobs;
 mod engine_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod keychain_abi;
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", test)))]
+mod keychain_windows;
 #[cfg(not(target_arch = "wasm32"))]
 mod sqlite_abi;
 #[cfg(all(test, not(target_arch = "wasm32")))]

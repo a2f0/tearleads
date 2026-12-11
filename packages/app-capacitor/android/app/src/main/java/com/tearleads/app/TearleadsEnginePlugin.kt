@@ -29,6 +29,7 @@ class TearleadsEnginePlugin : Plugin() {
     private lateinit var sqliteDir: File
     private var initializedOnIo = false
     private lateinit var blobStore: TearleadsNativeBlobStore
+    private lateinit var keystore: TearleadsNativeKeystore
     private var engineManager: TearleadsNativeEngineManager? = null
     private var sqliteManager: TearleadsNativeSqliteManager? = null
 
@@ -42,6 +43,7 @@ class TearleadsEnginePlugin : Plugin() {
     private fun ensureInitializedOnIo() {
         if (initializedOnIo) return
         blobStore = TearleadsNativeBlobStore(blobsDir)
+        keystore = TearleadsNativeKeystore()
         sqliteManager = if (TearleadsNativeSqliteBridge.isAvailable) {
             TearleadsNativeSqliteManager(
                 sqliteDir = sqliteDir,
@@ -104,6 +106,7 @@ class TearleadsEnginePlugin : Plugin() {
                     .put("hasNativeData", hasNativeData)
                     .put("nativeBlobs", true)
                     .put("nativeEngine", engineManager != null)
+                    .put("nativeKeystore", true)
                     .put("nativeSqlite", sqliteManager != null),
             )
         }
@@ -295,6 +298,77 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun keystoreEnsure(call: PluginCall) {
+        val scopeHash = call.getString("scopeHash")
+        if (scopeHash == null) {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            val result = keystore.ensure(scopeHash)
+            call.resolve(
+                JSObject()
+                    .put("keyId", result.keyId)
+                    .put("provider", result.provider),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun keystoreWrap(call: PluginCall) {
+        val keyId = call.getString("keyId")
+        val aadBase64 = call.getString("aadBase64")
+        val plaintextBase64 = call.getString("plaintextBase64")
+        if (keyId == null || aadBase64 == null || plaintextBase64 == null) {
+            call.reject("keyId, aadBase64, and plaintextBase64 are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            val result = keystore.wrap(keyId, aadBase64, plaintextBase64)
+            call.resolve(
+                JSObject()
+                    .put("algorithm", result.algorithm)
+                    .put("ciphertextBase64", result.ciphertextBase64)
+                    .put("ivBase64", result.ivBase64)
+                    .put("keyId", result.keyId)
+                    .put("provider", result.provider),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun keystoreUnwrap(call: PluginCall) {
+        val keyId = call.getString("keyId")
+        val aadBase64 = call.getString("aadBase64")
+        val ivBase64 = call.getString("ivBase64")
+        val ciphertextBase64 = call.getString("ciphertextBase64")
+        if (keyId == null || aadBase64 == null || ivBase64 == null || ciphertextBase64 == null) {
+            call.reject(
+                "keyId, aadBase64, ivBase64, and ciphertextBase64 are required.",
+                "INVALID_ARGUMENT",
+            )
+            return
+        }
+        runOnIo(call) {
+            val plaintextBase64 = keystore.unwrap(keyId, aadBase64, ivBase64, ciphertextBase64)
+            call.resolve(JSObject().put("plaintextBase64", plaintextBase64))
+        }
+    }
+
+    @PluginMethod
+    fun keystoreDelete(call: PluginCall) {
+        val scopeHash = call.getString("scopeHash")
+        if (scopeHash == null) {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            keystore.delete(scopeHash)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun storageWipe(call: PluginCall) {
         runOnIo(call) {
             engineManager?.wipeOwnStorage()
@@ -302,6 +376,7 @@ class TearleadsEnginePlugin : Plugin() {
             sqliteManager?.wipeOwnStorage()
                 ?: tearleadsDeleteDirectoryRecursively(sqliteDir)
             blobStore.wipeAll()
+            keystore.wipeAll()
             call.resolve()
         }
     }

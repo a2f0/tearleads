@@ -11,7 +11,10 @@ import { planSaveFileRequest } from "../saveFileHandler";
 import { planTelemetryConsentRequest } from "../telemetryConsentHandler";
 import { installApplicationMenu } from "./applicationMenu";
 import { attachExternalLinkHandler } from "./externalLinks";
-import { createElectrobunNativeHost } from "./nativeHost";
+import {
+  createElectrobunNativeHost,
+  DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE,
+} from "./nativeHost";
 import { resolvePdfAssetPath } from "./pdfAssetPaths";
 
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
@@ -35,9 +38,15 @@ let telemetryEnabled = false;
 const mainDiagnostics = configureMainProcessDiagnostics(import.meta.url, {
   enabled: () => telemetryEnabled,
 });
+const keychainService =
+  typeof TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE === "string" &&
+  TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE.length > 0
+    ? TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE
+    : DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE;
 const nativeHost = createElectrobunNativeHost({
   allowedHost: allowedBridgeHost,
   allowedOrigin: allowedBridgeOrigin,
+  keychainService,
   packageDir: process.env[packageDirEnvName],
   requireNativeStorage,
   userDataDir: Utils.paths.userData,

@@ -14,6 +14,12 @@ const appName =
   process.platform === "darwin" && releaseTier === "staging"
     ? "TL Staging"
     : "Tearleads";
+const keychainService =
+  releaseTier === "staging"
+    ? "com.tearleads.app.staging.local-keyring"
+    : releaseTier === "production"
+      ? "com.tearleads.app.local-keyring"
+      : "com.tearleads.app.dev.local-keyring";
 
 export default {
   app: {
@@ -62,6 +68,7 @@ export default {
       define: {
         ...createMainProcessSentryDefine(process.env),
         TEARLEADS_ELECTROBUN_APP_NAME: JSON.stringify(appName),
+        TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE: JSON.stringify(keychainService),
         TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED: JSON.stringify(true),
       },
       ...(sourceMapDir ? { sourcemap: "external" as const } : {}),
