@@ -28,6 +28,7 @@ import {
   saveUserDeviceEnrollment,
   validateUserIdentityKeys,
 } from "../../data/trustedUserIdentity";
+import { prepareDeviceDescriptor } from "../shared/deviceDescriptorInput";
 import { deriveRegistrationOrganizationId } from "./bootstrapRootContainer";
 import {
   isLegalTermsOutdatedFailure,
@@ -124,7 +125,11 @@ export interface RegisterIdentityInput {
    * demo host passes each pane's peer-labeled self name ("Peer 1 (You)").
    */
   rosterProfileNickname?: string | undefined;
-  /** What this install is, sealed into its genesis device entry; null for none. */
+  /**
+   * What this install is, sealed into its genesis device entry; null for
+   * none. Its operating system is trimmed, and one that still cannot be
+   * sealed rejects with a RangeError before anything is generated or sent.
+   */
   deviceDescriptor?: UserDeviceDescriptor | null | undefined;
   signingKeyFingerprint?: string | null | undefined;
   signingKeyPair: SigningKeyPair;
@@ -175,6 +180,7 @@ async function submitRegistration(
 async function authorRegistrationGenesisDeviceState(
   input: RegisterIdentityInput,
   newUserId: string,
+  descriptor: UserDeviceDescriptor | null,
 ) {
   const genesisDevice = generateUserDeviceKeys();
   const epoch1Secret = createUserKeyEpochSecret();
@@ -191,7 +197,7 @@ async function authorRegistrationGenesisDeviceState(
         signingPublicKey: genesisDevice.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: genesisDevice.encapsulationKeyPair.publicKey,
         label: null,
-        descriptor: input.deviceDescriptor ?? null,
+        descriptor,
       },
     ],
     removeDeviceIds: [],
@@ -263,9 +269,14 @@ async function persistRegisteredDeviceEnrollment(input: {
   });
 }
 
-export async function registerIdentity(
+/**
+ * Refuses what registration cannot use, before anything is generated or sent,
+ * and returns the descriptor to seal into genesis.
+ */
+async function checkRegistrationInput(
   input: RegisterIdentityInput,
-): Promise<RegistrationResponse | null> {
+): Promise<UserDeviceDescriptor | null> {
+  const deviceDescriptor = prepareDeviceDescriptor(input.deviceDescriptor);
   input.log?.("Registering identity...");
   await validateUserIdentityKeys({
     candidate: {
@@ -274,7 +285,13 @@ export async function registerIdentity(
       signingPublicKey: input.signingKeyPair.signingPublicKey,
     },
   });
+  return deviceDescriptor;
+}
 
+export async function registerIdentity(
+  input: RegisterIdentityInput,
+): Promise<RegistrationResponse | null> {
+  const deviceDescriptor = await checkRegistrationInput(input);
   const newUserId = crypto.randomUUID();
   const {
     authoredDeviceState,
@@ -282,7 +299,11 @@ export async function registerIdentity(
     genesisDevice,
     userEncryptionKey,
     userEncryptionKeyPair,
-  } = await authorRegistrationGenesisDeviceState(input, newUserId);
+  } = await authorRegistrationGenesisDeviceState(
+    input,
+    newUserId,
+    deviceDescriptor,
+  );
   const artifacts = await buildOrganizationProvisioningArtifacts({
     organizationId: await deriveRegistrationOrganizationId(input.containerId),
     identityTrustDomain: input.identityTrustDomain,

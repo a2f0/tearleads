@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES } from "@tearleads/validators/util";
 import { KeyingVerificationError } from "../core/verificationError";
@@ -15,6 +17,7 @@ import {
   sealUserDeviceDescriptor,
   USER_DEVICE_PLATFORMS,
   type UserDeviceDescriptor,
+  userDeviceDescriptorRefusal,
 } from "./userDeviceDescriptor";
 import {
   normalizeUnsignedUserDeviceState,
@@ -68,6 +71,24 @@ test("a descriptor names a known platform and a bounded operating system", () =>
     ["an empty name", { platform: "web", os: "" }, "invalid_shape"],
     ["an untrimmed name", { platform: "web", os: " macOS" }, "invalid_shape"],
     ["a control character", { platform: "web", os: "a\nb" }, "invalid_shape"],
+    ["a C1 control", { platform: "web", os: "a\u0085b" }, "invalid_shape"],
+    ["a bidi override", { platform: "web", os: "a\u202eb" }, "invalid_shape"],
+    ["a bidi isolate", { platform: "web", os: "a\u2066b" }, "invalid_shape"],
+    [
+      "a zero-width space",
+      { platform: "web", os: "a\u200bb" },
+      "invalid_shape",
+    ],
+    [
+      "a zero-width joiner",
+      { platform: "web", os: "a\u200db" },
+      "invalid_shape",
+    ],
+    [
+      "a byte order mark",
+      { platform: "web", os: "\ufeffmacOS" },
+      "invalid_shape",
+    ],
     ["a missing name", { platform: "web" }, "invalid_shape"],
     [
       "an extra field",
@@ -80,6 +101,88 @@ test("a descriptor names a known platform and a bounded operating system", () =>
       `${name}: ${refusal(() => normalizeUserDeviceDescriptor(value))}`,
     ).toBe(`${name}: ${code}`);
   }
+});
+
+test("a refusal says why the descriptor cannot seal", () => {
+  const refusalOf = (os: string | null, platform = "desktop") =>
+    userDeviceDescriptorRefusal({ os, platform });
+  expect(refusalOf("macOS 26")).toBeNull();
+  expect(refusalOf(null)).toBeNull();
+  expect(refusalOf(null, "tv")).toBe("unsupported_platform");
+  expect(refusalOf("")).toBe("os_not_plain_text");
+  expect(refusalOf(" macOS")).toBe("os_not_plain_text");
+  expect(refusalOf("mac\u202eOS")).toBe("os_not_plain_text");
+  // Thirty CJK characters are 30 UTF-16 code units but 90 UTF-8 bytes.
+  expect(refusalOf("\u6f22".repeat(30))).toBe("too_long");
+  expect(refusalOf("\u6f22".repeat(21))).toBeNull();
+  // Escapes count against the encoded bound, not only the name's own bytes.
+  expect(refusalOf('"'.repeat(MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES))).toBe(
+    "too_long",
+  );
+});
+
+/** Every range of code points `pattern` matches, outside the surrogates. */
+function matchedRanges(pattern: RegExp): number[][] {
+  const ranges: number[][] = [];
+  let start: number | null = null;
+  for (let code = 0; code <= 0x110000; code += 1) {
+    const matches =
+      code <= 0x10ffff &&
+      (code < 0xd800 || code > 0xdfff) &&
+      pattern.test(String.fromCodePoint(code));
+    if (matches && start === null) start = code;
+    if (!matches && start !== null) {
+      ranges.push([start, code - 1]);
+      start = null;
+    }
+  }
+  return ranges;
+}
+
+test("an operating system name refuses exactly the control and format characters", () => {
+  const refused = /^[\p{Cc}\p{Cf}]$/u;
+  // Control and format characters sit in planes 0, 1, and 14 only; the next
+  // test still reads every plane for format characters.
+  const planes = [
+    [0, 0x3ffff],
+    [0xe0000, 0xeffff],
+  ] as const;
+  for (const code of planes.flatMap(([low, high]) =>
+    Array.from({ length: high - low + 1 }, (_, offset) => low + offset),
+  )) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    const character = String.fromCodePoint(code);
+    const os = `a${character}b`;
+    const expected = refused.test(character) ? "os_not_plain_text" : null;
+    const actual = userDeviceDescriptorRefusal({ os, platform: "cli" });
+    if (actual !== expected) {
+      expect(`U+${code.toString(16)}: ${actual}`).toBe(
+        `U+${code.toString(16)}: ${expected}`,
+      );
+    }
+  }
+});
+
+test("the Rust engine lists the same format characters", () => {
+  // `tearleads-engine` refuses names with its own copy of the table; read
+  // here so a copy that drifts from this runtime's Unicode fails.
+  const source = readFileSync(
+    resolve(
+      import.meta.dir,
+      "../../../../core/crates/tearleads-engine/src/auth/device_keys.rs",
+    ),
+    "utf8",
+  );
+  const table = /const FORMAT_CHAR_RANGES[^=]*= &\[([^\]]*)\];/.exec(source);
+  const listed = [
+    ...(table?.[1] ?? "").matchAll(
+      /\('\\u\{([0-9a-f]+)\}', '\\u\{([0-9a-f]+)\}'\)/g,
+    ),
+  ].map(([, low, high]) => [
+    Number.parseInt(low ?? "", 16),
+    Number.parseInt(high ?? "", 16),
+  ]);
+  expect(listed).toEqual(matchedRanges(/^\p{Cf}$/u));
 });
 
 test("a descriptor encodes as canonical JSON and decodes only from it", () => {
