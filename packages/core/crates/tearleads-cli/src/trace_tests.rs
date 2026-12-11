@@ -220,6 +220,14 @@ fn format_endpoint_label_normalizes_templates_and_redacts_signed_urls() {
         ),
         "GET /widgets/:id/status"
     );
+    assert_eq!(
+        format_endpoint_label(
+            HttpMethod::Get,
+            "http://127.0.0.1:41234/secret/path",
+            "http://127.0.0.1:4123"
+        ),
+        "GET /blobs/signed-url"
+    );
 }
 
 #[test]

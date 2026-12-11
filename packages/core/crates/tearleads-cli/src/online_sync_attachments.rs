@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use loro::PeerID;
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::document_shape::list_document_attachments;
 use tearleads_engine::sync::SyncError;
@@ -19,7 +20,9 @@ use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
 use crate::online_sync_containers::verify_and_unwrap_container_path;
-use crate::online_sync_docs::{PullVerifiedDocumentInput, verify_and_pull_document};
+use crate::online_sync_docs::{
+    PullVerifiedDocumentInput, read_container_metadata_from_doc, verify_and_pull_document,
+};
 use crate::online_sync_keys::SyncKeyContext;
 use crate::trace::Tracer;
 
@@ -205,4 +208,84 @@ where
         input.doc_index
     ));
     Ok(hydrated.len())
+}
+
+const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
+
+/// Parameters for pulling a container's verified metadata Loro document.
+pub(crate) struct PullContainerMetadataInput<'a> {
+    pub(crate) meta_doc_id: &'a str,
+    pub(crate) meta_doc: &'a Value,
+    pub(crate) verified_paths: &'a [Vec<Value>],
+    pub(crate) own_peer_id: u64,
+    pub(crate) now_iso: &'a str,
+}
+
+/// Pulls, decrypts, and applies a container's metadata Loro document (`name`, `icon`).
+pub(crate) fn pull_container_metadata_doc<S, H, K>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: PureRustBulkCrypto,
+    ctr: &mut ContainerRecord,
+    input: &PullContainerMetadataInput<'_>,
+) -> Result<(), CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let doc_manifest = input.meta_doc.get("documentManifest").ok_or_else(|| {
+        SyncError::Protocol("metadataDocument missing documentManifest".to_owned())
+    })?;
+    let doc_kek_targets = input.meta_doc.get("documentKekTargets").ok_or_else(|| {
+        SyncError::Protocol("metadataDocument missing documentKekTargets".to_owned())
+    })?;
+    let content_key_bundle = input.meta_doc.get("contentKeyBundle").ok_or_else(|| {
+        SyncError::Protocol("metadataDocument missing contentKeyBundle".to_owned())
+    })?;
+    let history: &[Value] = input
+        .meta_doc
+        .get("documentManifestHistory")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice);
+    let _ = verify_and_pull_document(
+        keys,
+        storage,
+        client,
+        &crypto,
+        &PullVerifiedDocumentInput {
+            app_kind: CONTAINER_METADATA_APP_KIND,
+            local_id: &ctr.id,
+            document_id: input.meta_doc_id,
+            organization_id: &ctr.organization_id,
+            primary_container_id: &ctr.id,
+            own_peer_id: input.own_peer_id,
+            doc_manifest,
+            doc_manifest_history: history,
+            doc_kek_targets,
+            content_key_bundle,
+            verified_paths: input.verified_paths,
+            materialize: false,
+            now_iso: input.now_iso,
+        },
+    )?;
+    let recon = reconstruct_document_from_storage(
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        &ctr.id,
+        input.own_peer_id,
+    )?;
+    let (name, icon) = read_container_metadata_from_doc(&recon.doc);
+    if name.is_some() || icon.is_some() {
+        if name.is_some() {
+            ctr.display_name = name;
+        }
+        if icon.is_some() {
+            ctr.icon = icon;
+        }
+        input.now_iso.clone_into(&mut ctr.local_updated_at);
+        upsert_container(storage, ctr)?;
+    }
+    Ok(())
 }

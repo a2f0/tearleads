@@ -26,10 +26,12 @@ use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
-use crate::online_sync_attachments::{SyncSingleDocInput, sync_single_document_projection};
+use crate::online_sync_attachments::{
+    PullContainerMetadataInput, SyncSingleDocInput, pull_container_metadata_doc,
+    sync_single_document_projection,
+};
 use crate::online_sync_containers::{
-    PullContainerMetadataInput, crawl_target_container_tree, pull_container_metadata_doc,
-    verify_and_unwrap_container_path,
+    crawl_target_container_tree, verify_and_unwrap_container_path,
 };
 use crate::online_sync_keys::SyncKeyContext;
 use crate::online_sync_orgs::{

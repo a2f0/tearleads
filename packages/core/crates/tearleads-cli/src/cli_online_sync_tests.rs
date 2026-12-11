@@ -20,7 +20,7 @@ use crate::online_sync_mock_server::OnlineSyncMockServer;
 use crate::runner::{NativeHttpFactory, run_cli};
 use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv, make_identity};
 
-fn make_loopback_env(
+pub(crate) fn make_loopback_env(
     data_dir: Option<PathBuf>,
     server: &OnlineSyncMockServer,
     fill: u8,
@@ -301,6 +301,7 @@ fn online_backup_no_blobs_and_org_filter_and_paused_org_refusal() -> Result<(), 
     )?;
     assert!(ls_team.stdout_str().contains("Team Space"));
     assert!(!ls_team.stdout_str().contains("My Vault"));
+    assert!(!ls_team.stdout_str().contains("ctr-root"));
 
     // 3. Explicit --org on a paused organization refuses cleanly and still logs out.
     server.reset_counters();

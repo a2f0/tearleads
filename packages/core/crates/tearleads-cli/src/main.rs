@@ -19,6 +19,7 @@ mod online_sync_keys;
 mod online_sync_orgs;
 mod runner;
 mod trace;
+mod trace_http;
 
 #[cfg(test)]
 mod args_tests;

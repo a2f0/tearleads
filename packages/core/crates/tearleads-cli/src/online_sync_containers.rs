@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{
-    ContainerRecord, get_container, list_all_containers, upsert_container,
+    ContainerRecord, delete_containers_cascade, get_container, list_all_containers,
 };
+use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sync_watermark};
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::crawl_container_parent_lane;
 use tearleads_engine::sync::crypto_kek::{
@@ -25,16 +25,10 @@ use tearleads_engine::sync::projections::{
     verify_container_manifest_bundle,
 };
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
-use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
-use crate::online_sync_docs::{
-    PullVerifiedDocumentInput, read_container_metadata_from_doc, verify_and_pull_document,
-};
 use crate::online_sync_keys::{DecodedEnv, SyncKeyContext, decode_envelope_refs, req_str, req_u32};
-
-const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
 
 const MAX_CONTAINERS_PER_SYNC: usize = 100_000;
 
@@ -53,6 +47,10 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let pre_existing_ids: BTreeSet<String> = list_all_containers(storage)?
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
     let rev = random_uuid_v4(rng)?;
     let root_outcome = crawl_container_parent_lane(storage, client, None, &rev, now_iso)?;
     if let Some(failure) = root_outcome.lane_failure {
@@ -60,6 +58,24 @@ where
             "failed to discover root containers (HTTP {}): {}",
             failure.status, failure.error
         )));
+    }
+
+    // The root parent lane returns root containers across every organization.
+    // Remove newly inserted roots belonging to non-target or paused orgs so
+    // `--org <id>` and paused-org skipping never leak them into the store or
+    // exported archive, and reset the root watermark so a future unfiltered
+    // sync can discover them cleanly.
+    let out_of_scope_roots: Vec<String> = list_all_containers(storage)?
+        .into_iter()
+        .filter(|c| {
+            !target_org_ids.contains(&c.organization_id) && !pre_existing_ids.contains(&c.id)
+        })
+        .map(|c| c.id)
+        .collect();
+    if !out_of_scope_roots.is_empty() {
+        let refs: Vec<&str> = out_of_scope_roots.iter().map(String::as_str).collect();
+        delete_containers_cascade(storage, &refs)?;
+        let _ = delete_container_sync_watermark(storage, &ContainerSyncLane::Parent(None))?;
     }
 
     let mut queue = VecDeque::new();
@@ -272,6 +288,21 @@ where
 {
     let epoch_id = req_str(kek_level, "containerKeyEpochId", "container KEK level")?;
     let epoch = req_u32(kek_level, "containerKeyEpoch", "container KEK level")?;
+    let signed_epoch_id = bundle
+        .pointer("/state/containerKeyEpochId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "container manifest state for {container_id} missing containerKeyEpochId"
+            ))
+        })?;
+    if epoch_id != signed_epoch_id {
+        return Err(SyncError::Crypto(format!(
+            "container KEK level epoch {epoch_id} disagrees with signed state {signed_epoch_id}"
+        ))
+        .into());
+    }
     if keys.container_keks_by_epoch_id.contains_key(epoch_id) {
         return Ok(());
     }
@@ -412,83 +443,4 @@ pub(crate) fn manifest_path_entry(bundle: &Value) -> Value {
         // Principal membership is resolved via the inline `principalPolicies` directory.
         "principals": [],
     })
-}
-
-/// Parameters for pulling a container's verified metadata Loro document.
-pub(crate) struct PullContainerMetadataInput<'a> {
-    pub(crate) meta_doc_id: &'a str,
-    pub(crate) meta_doc: &'a Value,
-    pub(crate) verified_paths: &'a [Vec<Value>],
-    pub(crate) own_peer_id: u64,
-    pub(crate) now_iso: &'a str,
-}
-
-/// Pulls, decrypts, and applies a container's metadata Loro document (`name`, `icon`).
-pub(crate) fn pull_container_metadata_doc<S, H, K>(
-    keys: &mut SyncKeyContext,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: PureRustBulkCrypto,
-    ctr: &mut ContainerRecord,
-    input: &PullContainerMetadataInput<'_>,
-) -> Result<(), CliError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let doc_manifest = input.meta_doc.get("documentManifest").ok_or_else(|| {
-        SyncError::Protocol("metadataDocument missing documentManifest".to_owned())
-    })?;
-    let doc_kek_targets = input.meta_doc.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("metadataDocument missing documentKekTargets".to_owned())
-    })?;
-    let content_key_bundle = input.meta_doc.get("contentKeyBundle").ok_or_else(|| {
-        SyncError::Protocol("metadataDocument missing contentKeyBundle".to_owned())
-    })?;
-    let history: &[Value] = input
-        .meta_doc
-        .get("documentManifestHistory")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice);
-    let _ = verify_and_pull_document(
-        keys,
-        storage,
-        client,
-        &crypto,
-        &PullVerifiedDocumentInput {
-            app_kind: CONTAINER_METADATA_APP_KIND,
-            local_id: &ctr.id,
-            document_id: input.meta_doc_id,
-            organization_id: &ctr.organization_id,
-            primary_container_id: &ctr.id,
-            own_peer_id: input.own_peer_id,
-            doc_manifest,
-            doc_manifest_history: history,
-            doc_kek_targets,
-            content_key_bundle,
-            verified_paths: input.verified_paths,
-            materialize: false,
-            now_iso: input.now_iso,
-        },
-    )?;
-    if let Ok(recon) = reconstruct_document_from_storage(
-        storage,
-        CONTAINER_METADATA_APP_KIND,
-        &ctr.id,
-        input.own_peer_id,
-    ) {
-        let (name, icon) = read_container_metadata_from_doc(&recon.doc);
-        if name.is_some() || icon.is_some() {
-            if name.is_some() {
-                ctr.display_name = name;
-            }
-            if icon.is_some() {
-                ctr.icon = icon;
-            }
-            input.now_iso.clone_into(&mut ctr.local_updated_at);
-            upsert_container(storage, ctr)?;
-        }
-    }
-    Ok(())
 }
