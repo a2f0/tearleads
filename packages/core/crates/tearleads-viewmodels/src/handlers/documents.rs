@@ -10,16 +10,18 @@ use tearleads_proto::viewmodels::v1::{
     ComputeTodoRecurrenceResponse, ExpandCalendarOccurrencesRequest,
     ExpandCalendarOccurrencesResponse, InferFileMimeTypeRequest, InferFileMimeTypeResponse,
     OrderKeyBetweenRequest, OrderKeyBetweenResponse, OrderedSiblingMessage,
-    PlanOrderPlacementRequest, PlanOrderPlacementResponse, ResolveRepresentativeOccurrenceRequest,
+    PlanOrderPlacementRequest, PlanOrderPlacementResponse, ProjectDocumentRequest,
+    ProjectDocumentResponse, ResolveRepresentativeOccurrenceRequest,
     ResolveRepresentativeOccurrenceResponse, TodoDueStatus as ProtoDueStatus,
     TransitionCalendarDocumentViewRequest, TransitionCalendarDocumentViewResponse,
     TransitionPdfPreviewRequest, TransitionPdfPreviewResponse,
     TransitionPrimaryDocumentSaveRequest, TransitionPrimaryDocumentSaveResponse,
     TransitionStructuredDocumentEditingRequest, TransitionStructuredDocumentEditingResponse,
-    TransitionTodoListViewRequest, TransitionTodoListViewResponse,
+    TransitionTodoListViewRequest, TransitionTodoListViewResponse, ValidateDocumentValueRequest,
+    ValidateDocumentValueResponse,
 };
 
-use super::documents_machines;
+use super::{documents_machines, documents_projectors};
 use crate::ViewModelError;
 use crate::documents::calendar::{
     CalendarRepeat, CalendarSeriesInput, expand_calendar_occurrences,
@@ -55,6 +57,20 @@ impl proto::DocumentProjectorServiceHandler for DocumentProjectorHandler {
             is_file_backed: out.is_file_backed,
             is_creatable: out.is_creatable,
         })
+    }
+
+    fn project_document(
+        &self,
+        req: ProjectDocumentRequest,
+    ) -> Result<ProjectDocumentResponse, Self::Error> {
+        documents_projectors::handle_project_document(req)
+    }
+
+    fn validate_document_value(
+        &self,
+        req: ValidateDocumentValueRequest,
+    ) -> Result<ValidateDocumentValueResponse, Self::Error> {
+        documents_projectors::handle_validate_document_value(&req)
     }
 
     fn infer_file_mime_type(

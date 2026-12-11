@@ -3,20 +3,23 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CalendarDateMathResponse, ClassifyDocumentFileImportResponse, ClassifyDocumentKindResponse, ComputeTodoRecurrenceResponse, ExpandCalendarOccurrencesResponse, InferFileMimeTypeResponse, OrderKeyBetweenResponse, PlanOrderPlacementResponse, ResolveRepresentativeOccurrenceResponse, TransitionCalendarDocumentViewResponse, TransitionPdfPreviewResponse, TransitionPrimaryDocumentSaveResponse, TransitionStructuredDocumentEditingResponse, TransitionTodoListViewResponse } from "./documents_pb";
-import { CalendarDateMathRequestSchema, CalendarDateMathResponseSchema, ClassifyDocumentFileImportRequestSchema, ClassifyDocumentFileImportResponseSchema, ClassifyDocumentKindRequestSchema, ClassifyDocumentKindResponseSchema, ComputeTodoRecurrenceRequestSchema, ComputeTodoRecurrenceResponseSchema, ExpandCalendarOccurrencesRequestSchema, ExpandCalendarOccurrencesResponseSchema, InferFileMimeTypeRequestSchema, InferFileMimeTypeResponseSchema, OrderKeyBetweenRequestSchema, OrderKeyBetweenResponseSchema, PlanOrderPlacementRequestSchema, PlanOrderPlacementResponseSchema, ResolveRepresentativeOccurrenceRequestSchema, ResolveRepresentativeOccurrenceResponseSchema, TransitionCalendarDocumentViewRequestSchema, TransitionCalendarDocumentViewResponseSchema, TransitionPdfPreviewRequestSchema, TransitionPdfPreviewResponseSchema, TransitionPrimaryDocumentSaveRequestSchema, TransitionPrimaryDocumentSaveResponseSchema, TransitionStructuredDocumentEditingRequestSchema, TransitionStructuredDocumentEditingResponseSchema, TransitionTodoListViewRequestSchema, TransitionTodoListViewResponseSchema } from "./documents_pb";
+import type { CalendarDateMathResponse, ClassifyDocumentFileImportResponse, ClassifyDocumentKindResponse, ComputeTodoRecurrenceResponse, ExpandCalendarOccurrencesResponse, InferFileMimeTypeResponse, OrderKeyBetweenResponse, PlanOrderPlacementResponse, ProjectDocumentResponse, ResolveRepresentativeOccurrenceResponse, TransitionCalendarDocumentViewResponse, TransitionPdfPreviewResponse, TransitionPrimaryDocumentSaveResponse, TransitionStructuredDocumentEditingResponse, TransitionTodoListViewResponse, ValidateDocumentValueResponse } from "./documents_pb";
+import { CalendarDateMathRequestSchema, CalendarDateMathResponseSchema, ClassifyDocumentFileImportRequestSchema, ClassifyDocumentFileImportResponseSchema, ClassifyDocumentKindRequestSchema, ClassifyDocumentKindResponseSchema, ComputeTodoRecurrenceRequestSchema, ComputeTodoRecurrenceResponseSchema, ExpandCalendarOccurrencesRequestSchema, ExpandCalendarOccurrencesResponseSchema, InferFileMimeTypeRequestSchema, InferFileMimeTypeResponseSchema, OrderKeyBetweenRequestSchema, OrderKeyBetweenResponseSchema, PlanOrderPlacementRequestSchema, PlanOrderPlacementResponseSchema, ProjectDocumentRequestSchema, ProjectDocumentResponseSchema, ResolveRepresentativeOccurrenceRequestSchema, ResolveRepresentativeOccurrenceResponseSchema, TransitionCalendarDocumentViewRequestSchema, TransitionCalendarDocumentViewResponseSchema, TransitionPdfPreviewRequestSchema, TransitionPdfPreviewResponseSchema, TransitionPrimaryDocumentSaveRequestSchema, TransitionPrimaryDocumentSaveResponseSchema, TransitionStructuredDocumentEditingRequestSchema, TransitionStructuredDocumentEditingResponseSchema, TransitionTodoListViewRequestSchema, TransitionTodoListViewResponseSchema, ValidateDocumentValueRequestSchema, ValidateDocumentValueResponseSchema } from "./documents_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
 /**
- * Headless Rust document-type catalog, calendar recurrence engine, to-do
- * fractional ordering/recurrence, and document view/editing state machines
- * (`SliceId::DocumentSession` / `SliceId::Calendar`).
+ * Headless Rust document-type catalog, all 26 document projectors & field
+ * validators, calendar recurrence engine, to-do fractional ordering/recurrence,
+ * and document view/editing state machines (`SliceId::DocumentSession` /
+ * `SliceId::Calendar`).
  *
  * @generated from service tearleads.viewmodels.v1.DocumentProjectorService
  */
 export interface DocumentProjectorServiceClient {
   readonly classifyDocumentKind: (request?: MessageInitShape<typeof ClassifyDocumentKindRequestSchema>) => ClassifyDocumentKindResponse;
+  readonly projectDocument: (request?: MessageInitShape<typeof ProjectDocumentRequestSchema>) => ProjectDocumentResponse;
+  readonly validateDocumentValue: (request?: MessageInitShape<typeof ValidateDocumentValueRequestSchema>) => ValidateDocumentValueResponse;
   readonly inferFileMimeType: (request?: MessageInitShape<typeof InferFileMimeTypeRequestSchema>) => InferFileMimeTypeResponse;
   readonly classifyDocumentFileImport: (request?: MessageInitShape<typeof ClassifyDocumentFileImportRequestSchema>) => ClassifyDocumentFileImportResponse;
   readonly calendarDateMath: (request?: MessageInitShape<typeof CalendarDateMathRequestSchema>) => CalendarDateMathResponse;
@@ -36,6 +39,12 @@ export function createDocumentProjectorServiceClient(transport: CoreWasmTranspor
   return {
     classifyDocumentKind(request) {
       return callCoreRpc(transport, "tearleads.viewmodels.v1.DocumentProjectorService/ClassifyDocumentKind", ClassifyDocumentKindRequestSchema, ClassifyDocumentKindResponseSchema, request);
+    },
+    projectDocument(request) {
+      return callCoreRpc(transport, "tearleads.viewmodels.v1.DocumentProjectorService/ProjectDocument", ProjectDocumentRequestSchema, ProjectDocumentResponseSchema, request);
+    },
+    validateDocumentValue(request) {
+      return callCoreRpc(transport, "tearleads.viewmodels.v1.DocumentProjectorService/ValidateDocumentValue", ValidateDocumentValueRequestSchema, ValidateDocumentValueResponseSchema, request);
     },
     inferFileMimeType(request) {
       return callCoreRpc(transport, "tearleads.viewmodels.v1.DocumentProjectorService/InferFileMimeType", InferFileMimeTypeRequestSchema, InferFileMimeTypeResponseSchema, request);

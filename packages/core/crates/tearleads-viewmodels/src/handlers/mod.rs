@@ -2,6 +2,7 @@
 
 mod documents;
 mod documents_machines;
+mod documents_projectors;
 mod runtime;
 mod runtime_connection;
 mod slices;

@@ -18,6 +18,7 @@ import {
   createMemoryBlobStore,
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
+  createNativeBridgeWrappingKeyKeystore,
   createPinCodeBrowserLocalKeyring,
   createPinCodeWrappingKeyKeystore,
   createWebViewLocalKeyring,
@@ -82,6 +83,7 @@ test("root entrypoint exposes public facade symbols", () => {
   expect(createLocalStorageLocalKeyringManifestStore).toBeFunction();
   expect(createMemoryLocalKeyringManifestStore).toBeFunction();
   expect(createMemoryWrappingKeyKeystore).toBeFunction();
+  expect(createNativeBridgeWrappingKeyKeystore).toBeFunction();
   expect(createPinCodeBrowserLocalKeyring).toBeFunction();
   expect(createPinCodeWrappingKeyKeystore).toBeFunction();
   expect(createWebViewLocalKeyring).toBeFunction();
@@ -243,6 +245,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createMemoryBlobStore",
   "createMemoryLocalKeyringManifestStore",
   "createMemoryWrappingKeyKeystore",
+  "createNativeBridgeWrappingKeyKeystore",
   "createOrganizationGroup",
   "createPinCodeBrowserLocalKeyring",
   "createPinCodeWrappingKeyKeystore",

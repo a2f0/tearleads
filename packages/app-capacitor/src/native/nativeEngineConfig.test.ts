@@ -25,6 +25,7 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
     "TearleadsNativeBlobStore.swift",
     "TearleadsNativeEngineBackend.swift",
     "TearleadsNativeEngineManager.swift",
+    "TearleadsNativeKeystore.swift",
     "TearleadsNativeSqliteManager.swift",
   ]) {
     expect(project).toMatch(
@@ -41,6 +42,9 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
   );
   expect(project).toContain(
     "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift;",
+  );
+  expect(project).toContain(
+    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeKeystore.swift;",
   );
   expect(project).toContain(
     "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeSqliteManager.swift;",

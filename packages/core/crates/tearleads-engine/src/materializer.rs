@@ -19,11 +19,12 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::{
     list_document_attachments, list_document_rows, serialize_document_attachment_names,
+    to_projector_rows,
 };
 use crate::crdt::encode_version_vector;
 use crate::projectors::{
     DocumentFieldValidationIssue, extract_contact_projection, extract_document_calendar_projection,
-    extract_document_search_projection, project_loro_document_with_rows,
+    extract_document_search_projection, project_loro_document_with_projector_rows,
 };
 
 /// Current document search index schema version (`DOCUMENT_SEARCH_INDEX_VERSION`).
@@ -150,8 +151,8 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
     doc: &LoroDoc,
     input: &DocumentMaterializationInput<'_>,
 ) -> Result<DocumentMaterializationSummary, RepoError> {
-    let rows = list_document_rows(doc);
-    let state = project_loro_document_with_rows(doc, &rows);
+    let rows = to_projector_rows(&list_document_rows(doc));
+    let state = project_loro_document_with_projector_rows(doc, &rows);
     let attachments = list_document_attachments(doc);
     let attachment_names: Vec<String> = attachments.iter().map(|a| a.name.clone()).collect();
     // Always write a JSON object string (`"{}"` when empty) because `NULL` is

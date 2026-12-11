@@ -2,12 +2,21 @@ syntax = "proto3";
 
 package tearleads.viewmodels.v1;
 
-// Headless Rust document-type catalog, calendar recurrence engine, to-do
-// fractional ordering/recurrence, and document view/editing state machines
-// (`SliceId::DocumentSession` / `SliceId::Calendar`).
+import "tearleads/client/v1/persistence.proto";
+
+// Headless Rust document-type catalog, all 26 document projectors & field
+// validators, calendar recurrence engine, to-do fractional ordering/recurrence,
+// and document view/editing state machines (`SliceId::DocumentSession` /
+// `SliceId::Calendar`).
 service DocumentProjectorService {
   // Classifies a stored document kind (upload-only, file-backed, creatable).
   rpc ClassifyDocumentKind(ClassifyDocumentKindRequest) returns (ClassifyDocumentKindResponse);
+
+  // Projects document state, search text, calendar items, or contact row.
+  rpc ProjectDocument(ProjectDocumentRequest) returns (ProjectDocumentResponse);
+
+  // Validates (and optionally normalizes) a single document field or row value.
+  rpc ValidateDocumentValue(ValidateDocumentValueRequest) returns (ValidateDocumentValueResponse);
 
   // Infers canonical MIME type from a file name and declared MIME string.
   rpc InferFileMimeType(InferFileMimeTypeRequest) returns (InferFileMimeTypeResponse);
@@ -361,4 +370,95 @@ message TransitionPrimaryDocumentSaveResponse {
   string error = 2;
   bool use_event_request = 3;
   bool changed = 4;
+}
+
+enum DocumentProjectionMode {
+  DOCUMENT_PROJECTION_MODE_UNSPECIFIED = 0;
+  DOCUMENT_PROJECTION_MODE_STATE = 1;
+  DOCUMENT_PROJECTION_MODE_SEARCH = 2;
+  DOCUMENT_PROJECTION_MODE_CALENDAR = 3;
+  DOCUMENT_PROJECTION_MODE_CONTACT = 4;
+}
+
+enum ProjectorRawFieldKind {
+  PROJECTOR_RAW_FIELD_KIND_UNSPECIFIED = 0;
+  PROJECTOR_RAW_FIELD_KIND_NULL = 1;
+  PROJECTOR_RAW_FIELD_KIND_STRING = 2;
+  PROJECTOR_RAW_FIELD_KIND_NON_STRING = 3;
+}
+
+message ProjectorRawFieldEntry {
+  string key = 1;
+  ProjectorRawFieldKind kind = 2;
+  string value = 3;
+}
+
+message ProjectorRowMessage {
+  string id = 1;
+  repeated tearleads.client.v1.DocumentSearchStringField fields = 2;
+}
+
+message DocumentFieldValidationIssueMessage {
+  string field = 1;
+  string message = 2;
+  string value = 3;
+  bool is_non_string_value = 4;
+}
+
+message ProjectDocumentRequest {
+  DocumentProjectionMode mode = 1;
+  string document_kind = 2;
+  string title = 3;
+  string text = 4;
+  repeated ProjectorRawFieldEntry raw_fields = 5;
+  repeated tearleads.client.v1.DocumentSearchStringField structured_fields = 6;
+  repeated ProjectorRowMessage rows = 7;
+  repeated string attachment_names = 8;
+}
+
+message ProjectDocumentResponse {
+  string title = 1;
+  repeated tearleads.client.v1.DocumentSearchStringField structured_fields = 2;
+  repeated DocumentFieldValidationIssueMessage field_validation_issues = 3;
+  bool hidden = 4;
+  string body_text = 5;
+  string structured_text = 6;
+  string attachment_text = 7;
+  string type_text = 8;
+  bool has_calendar_projection = 9;
+  repeated tearleads.client.v1.NormalizedCalendarItemMessage calendar_items = 10;
+  optional tearleads.client.v1.CalendarSourceMetadataMessage calendar_source = 11;
+  string first_name = 12;
+  string last_name = 13;
+  string nickname = 14;
+  string birthday = 15;
+  optional string user_id = 16;
+  optional string encapsulation_public_key = 17;
+  bool is_self = 18;
+}
+
+enum DocumentValueKind {
+  DOCUMENT_VALUE_KIND_UNSPECIFIED = 0;
+  DOCUMENT_VALUE_KIND_DATE_ONLY = 1;
+  DOCUMENT_VALUE_KIND_YEAR_MONTH = 2;
+  DOCUMENT_VALUE_KIND_AMOUNT = 3;
+  DOCUMENT_VALUE_KIND_CURRENCY_CODE = 4;
+  DOCUMENT_VALUE_KIND_READING = 5;
+  DOCUMENT_VALUE_KIND_DATETIME_LOCAL = 6;
+  DOCUMENT_VALUE_KIND_ORDER_KEY = 7;
+  DOCUMENT_VALUE_KIND_IANA_TIME_ZONE = 8;
+  DOCUMENT_VALUE_KIND_BLOOD_PRESSURE_MEASUREMENT = 9;
+  DOCUMENT_VALUE_KIND_WEIGHT_MEASUREMENT = 10;
+  DOCUMENT_VALUE_KIND_TRUTHY_STRUCTURED_FIELD = 11;
+  DOCUMENT_VALUE_KIND_YEAR_MONTH_TO_LAST_DAY_ISO = 12;
+}
+
+message ValidateDocumentValueRequest {
+  DocumentValueKind kind = 1;
+  string value = 2;
+}
+
+message ValidateDocumentValueResponse {
+  bool valid = 1;
+  optional string normalized_value = 2;
 }

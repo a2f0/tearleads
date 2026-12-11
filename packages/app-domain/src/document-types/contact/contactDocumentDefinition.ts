@@ -1,19 +1,13 @@
-import {
-  DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
-  DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
-  type DocumentFieldValidationIssue,
-  type DocumentSearchContentProjection,
-  type DocumentSearchProjectionInput,
-  joinDocumentSearchParts,
-  readStringDocumentField,
-  type StoredDocumentKind,
-  type ValidatedDocumentFields,
+import type {
+  StoredDocumentKind,
+  ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { createBirthdayCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
-  addDateOnlyFormatIssue,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
+  extractDocumentCalendarWithRust,
+  extractDocumentSearchWithRust,
+  projectDocumentWithRust,
+  readProjectedFieldsWithRust,
+} from "../../utils/rustDocumentProjector";
 import type { DocumentPhotoSlotCapability } from "../shared/documentPhotos";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -35,94 +29,34 @@ export type ContactDocumentFields = {
   userId: string;
 };
 
-function deriveContactTitle(fields: ContactDocumentFields): string {
-  const nickname = fields.nickname.trim();
-  if (nickname.length > 0) {
-    return nickname;
-  }
-
-  const fullName = `${fields.firstName} ${fields.lastName}`.trim();
-  if (fullName.length > 0) {
-    return fullName;
-  }
-
-  // The Tearleads user ID stays out of display titles.
-  return "Untitled contact";
-}
-
 export function readContactFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<ContactDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const fields: ContactDocumentFields = {
-    birthday: readStringDocumentField(source, "birthday", issues),
-    encapsulationPublicKey: readStringDocumentField(
-      source,
-      "encapsulationPublicKey",
-      issues,
-    ),
-    firstName: readStringDocumentField(source, "firstName", issues),
-    isSelf: readStringDocumentField(source, "isSelf", issues),
-    lastName: readStringDocumentField(source, "lastName", issues),
-    nickname: readStringDocumentField(source, "nickname", issues),
-    userId: readStringDocumentField(source, "userId", issues),
-  };
-  addDateOnlyFormatIssue(issues, "birthday", fields.birthday);
-  return { fields, issues };
-}
-
-function extractContactSearchText(
-  input: DocumentSearchProjectionInput,
-): DocumentSearchContentProjection {
-  const { fields } = readContactFieldsFromRecord(input.structuredFields);
-  // Exclude internal cryptographic and identity metadata (`encapsulationPublicKey`,
-  // `userId`, `isSelf`) so snippets stay human-readable and avoid noisy key text.
-  const rowValues = (input.rows ?? []).flatMap((row) =>
-    Object.entries(row.fields).flatMap(([key, value]) =>
-      key === "recordType" ? [] : [value],
-    ),
+  return readProjectedFieldsWithRust(
+    CONTACT_DOCUMENT_KIND,
+    source,
+    (get) => ({
+      birthday: get("birthday"),
+      encapsulationPublicKey: get("encapsulationPublicKey"),
+      firstName: get("firstName"),
+      isSelf: get("isSelf"),
+      lastName: get("lastName"),
+      nickname: get("nickname"),
+      userId: get("userId"),
+    }),
+    { stripAvatarPhotoField: true },
   );
-  return {
-    attachmentText: joinDocumentSearchParts(
-      input.attachments.map((attachment) => attachment.name),
-      DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
-    ),
-    bodyText: input.text,
-    structuredText: joinDocumentSearchParts(
-      [
-        fields.firstName,
-        fields.lastName,
-        fields.nickname,
-        fields.birthday,
-        ...rowValues,
-      ],
-      DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
-    ),
-    title: input.title,
-  };
 }
 
 export const contactDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     photos: CONTACT_PHOTOS,
     createLabel: "Contact",
-    extractCalendarItems: createBirthdayCalendarExtractor({
-      fieldKey: "birthday",
-      resolveSubject: ({ structuredFields }) => {
-        const { fields } = readContactFieldsFromRecord(structuredFields);
-        const nickname = fields.nickname.trim();
-        if (nickname.length > 0) return nickname;
-        return `${fields.firstName} ${fields.lastName}`.trim();
-      },
-    }),
-    extractSearchText: extractContactSearchText,
+    extractCalendarItems: extractDocumentCalendarWithRust,
+    extractSearchText: extractDocumentSearchWithRust,
     kind: CONTACT_DOCUMENT_KIND,
     label: "contact",
-    project: structuredFieldsProjector(
-      readContactFieldsFromRecord,
-      deriveContactTitle,
-      CONTACT_PHOTOS,
-    ),
+    project: projectDocumentWithRust,
     searchAliases: ["contacts"],
     untitledTitle: "Untitled contact",
   };

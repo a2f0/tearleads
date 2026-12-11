@@ -370,7 +370,7 @@ fn native_runtime_dispatches_all_core_and_client_services_in_process() {
         .as_slice(),
     )
     .unwrap();
-    assert_eq!(info.supported_ports.len(), 7);
+    assert_eq!(info.supported_ports.len(), 9);
 
     let lane = TransitionSyncLaneRunResponse::decode(
         call(

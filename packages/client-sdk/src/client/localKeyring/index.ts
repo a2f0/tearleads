@@ -36,6 +36,15 @@ export {
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
 } from "./memory";
+export type {
+  LegacyWrappingKeyKeystoreFallback,
+  NativeBridgeKeystoreEnsureResult,
+  NativeBridgeKeystoreTransport,
+  NativeBridgeKeystoreUnwrapResult,
+  NativeBridgeKeystoreWrapResult,
+  NativeBridgeWrappingKeyKeystoreOptions,
+} from "./nativeBridgeKeystore";
+export { createNativeBridgeWrappingKeyKeystore } from "./nativeBridgeKeystore";
 export { assertNonEmptyString, copyBytes } from "./primitives";
 export {
   canonicalLocalSecretContext,

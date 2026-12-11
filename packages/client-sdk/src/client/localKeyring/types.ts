@@ -58,9 +58,22 @@ export interface UnwrapLocalSecretInput {
 
 export interface WrappingKeyKeystore {
   readonly provider: string;
+  /**
+   * Best-effort cleanup of a superseded wrapping key after a migrated manifest
+   * has been durably saved under this keystore's current provider.
+   */
+  cleanupMigratedWrappingKey?(
+    scope: LocalKeyringScope,
+    envelope: WrappedLocalSecretEnvelope,
+  ): Promise<void>;
   close?(): void;
   deleteWrappingKey(scope: LocalKeyringScope): Promise<void>;
   getOrCreateWrappingKey(scope: LocalKeyringScope): Promise<WrappingKeyHandle>;
+  /**
+   * Returns true when `envelope` was unwrapped via a legacy/fallback provider
+   * and should be re-wrapped under this keystore's current wrapping key.
+   */
+  needsRewrap?(envelope: WrappedLocalSecretEnvelope): boolean;
   unwrapSecret(input: UnwrapLocalSecretInput): Promise<Uint8Array<ArrayBuffer>>;
   wrapSecret(input: WrapLocalSecretInput): Promise<WrappedLocalSecretEnvelope>;
 }

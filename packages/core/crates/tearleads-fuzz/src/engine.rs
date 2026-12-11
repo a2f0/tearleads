@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use tearleads_engine::backup::decoder::{decode_backup_archive, inspect_backup_manifest};
 use tearleads_engine::blobs::envelope::{decrypt_blob_range, read_encrypted_blob_envelope};
 use tearleads_engine::blobs::{PureRustBulkCrypto, SliceBlobSource};
-use tearleads_engine::crdt::document_shape::{DocumentRow, RawFieldValue};
+use tearleads_engine::crdt::document_shape::RawFieldValue;
 use tearleads_engine::crdt::{decode_base64, derive_peer_id, encode_base64};
 use tearleads_engine::projectors::helpers::{
     extract_url_host, is_valid_date_only, is_valid_iana_time_zone, year_month_to_last_day_iso,
 };
 use tearleads_engine::projectors::{
-    ALL_REGISTERED_DOCUMENT_KINDS, extract_document_calendar_projection,
+    ALL_REGISTERED_DOCUMENT_KINDS, ProjectorRow, extract_document_calendar_projection,
     extract_document_search_projection, project_document_state,
 };
 use tearleads_engine::sync::http::canonical_auth_origin;
@@ -72,16 +72,9 @@ fn fuzz_all_26_document_projectors_never_panic_and_redact_secrets() {
                     fields.insert("name".to_owned(), "Secret Attr".to_owned());
                     fields.insert("value".to_owned(), SECRET_PASS_PROTECTED_VAL.to_owned());
                     fields.insert("protected".to_owned(), "true".to_owned());
-                    rows.push(DocumentRow {
+                    rows.push(ProjectorRow {
                         id: "r-prot".to_owned(),
                         fields,
-                        created_by: String::new(),
-                        created_at: String::new(),
-                        updated_by: String::new(),
-                        updated_at: String::new(),
-                        updated_by_peer: None,
-                        created_by_peer: None,
-                        field_editors: BTreeMap::new(),
                     });
                 }
                 "credit_card" => {
@@ -104,16 +97,9 @@ fn fuzz_all_26_document_projectors_never_panic_and_redact_secrets() {
                     let mut fields = BTreeMap::new();
                     fields.insert("key".to_owned(), "SECRET_KEY".to_owned());
                     fields.insert("value".to_owned(), SECRET_ENV_ROW_VAL.to_owned());
-                    rows.push(DocumentRow {
+                    rows.push(ProjectorRow {
                         id: "r-env".to_owned(),
                         fields,
-                        created_by: String::new(),
-                        created_at: String::new(),
-                        updated_by: String::new(),
-                        updated_at: String::new(),
-                        updated_by_peer: None,
-                        created_by_peer: None,
-                        field_editors: BTreeMap::new(),
                     });
                 }
                 _ => {}

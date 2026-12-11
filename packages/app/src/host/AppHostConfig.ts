@@ -4,8 +4,10 @@ import type {
   EngineClient,
   FileSaver,
   LocalKeyring,
+  LocalKeyringManifestStore,
   NetworkStatusSource,
   PurchasesCapability,
+  WrappingKeyKeystore,
   WrappingKeyMaterialStorage,
 } from "@tearleads/client-sdk";
 import type {
@@ -64,6 +66,10 @@ export type CreateEngineClientFn = (
 ) => Promise<EngineClient>;
 /** @public */
 export type CreateLocalKeyringFn = () => LocalKeyring;
+/** @public */
+export type CreateLocalKeyringManifestStoreFn = () => LocalKeyringManifestStore;
+/** @public */
+export type CreateWrappingKeyKeystoreFn = () => WrappingKeyKeystore;
 export type CreatePurchasesFn = () => PurchasesCapability;
 
 /**
@@ -167,6 +173,30 @@ export interface AppHostConfigOptions {
   readonly createEngineClient?: CreateEngineClientFn | undefined;
   readonly createLocalKeyring?: CreateLocalKeyringFn | undefined;
   /**
+   * Optional manifest persistence backend for the local keyring. When omitted,
+   * `LocalKeyringLockProvider` uses the default browser IndexedDB/localStorage
+   * manifest store. Supplying this (with or without
+   * {@link createWrappingKeyKeystore}) keeps optional PIN locking enabled.
+   * Should return a fresh closeable handle (or a handle whose `close()` is an
+   * idempotent no-op), because `createLocalKeyring().close()` closes the
+   * manifest store it owns while `LocalKeyringLockProvider` leaves host-supplied
+   * probe stores open across React StrictMode remounts.
+   */
+  readonly createLocalKeyringManifestStore?:
+    | CreateLocalKeyringManifestStoreFn
+    | undefined;
+  /**
+   * Host-supplied wrapping-key keystore (for example OS Keychain / Credential
+   * Manager in Electrobun or iOS Keychain / Android Keystore in Capacitor) so
+   * wrapping keys never enter WebView IndexedDB. Must return a fresh closeable
+   * instance per call (`createLocalKeyring().close()` and PIN verification
+   * close the keystore they create). `LocalKeyringLockProvider` composes
+   * `createPinCodeWrappingKeyKeystore` over this keystore, keeping optional
+   * PIN locking enabled. Ignored when {@link createLocalKeyring} is also
+   * supplied.
+   */
+  readonly createWrappingKeyKeystore?: CreateWrappingKeyKeystoreFn | undefined;
+  /**
    * In-app purchases capability (RevenueCat) for org sync billing. Platform
    * shells with a purchases provider inject a real implementation; when
    * omitted the app falls back to the unavailable stub.
@@ -212,16 +242,16 @@ export interface AppHostConfigOptions {
   readonly disablePrinting?: boolean | undefined;
   readonly localIdentityNamespace?: string | undefined;
   /**
-   * How the local keyring's IndexedDB wrapping key is persisted. WebView shells
-   * (Capacitor, Electrobun) pass `"raw-bytes"` because WKWebView cannot
-   * structured-clone a CryptoKey; browsers leave it unset for the default
-   * non-extractable CryptoKey.
+   * How the fallback IndexedDB wrapping key is persisted when no
+   * {@link createWrappingKeyKeystore} is provided. Native shells (Electrobun,
+   * Capacitor) should supply {@link createWrappingKeyKeystore} backed by OS
+   * Keychain / Android Keystore instead of `"raw-bytes"`; browsers leave both
+   * unset for the default non-extractable IndexedDB `CryptoKey`.
    *
-   * Prefer this over supplying {@link AppHostConfigOptions.createLocalKeyring}
-   * for that purpose. Overriding the whole factory takes keyring construction
-   * away from `LocalKeyringLockProvider`, which disables PIN locking outright;
-   * declaring only the mode leaves the provider in charge, so a WebView shell
-   * keeps PIN locking while still getting the record shape it needs.
+   * Prefer this or {@link createWrappingKeyKeystore} over supplying
+   * {@link AppHostConfigOptions.createLocalKeyring}: overriding the whole
+   * factory takes keyring construction away from `LocalKeyringLockProvider`,
+   * which disables PIN locking outright.
    */
   readonly localKeyringKeyMaterialStorage?:
     | WrappingKeyMaterialStorage

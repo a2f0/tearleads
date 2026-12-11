@@ -73,8 +73,47 @@ class PinCodeWrappingKeyKeystore implements WrappingKeyKeystore {
     this.innerKeystore.close?.();
   }
 
+  async cleanupMigratedWrappingKey(
+    scope: LocalKeyringScope,
+    envelope: WrappedLocalSecretEnvelope,
+  ): Promise<void> {
+    if (envelope.provider !== this.provider) {
+      return;
+    }
+    const metadata = parsePinCodeWrappingKeyId(envelope.keyId);
+    if (metadata.innerProvider === this.innerKeystore.provider) {
+      return;
+    }
+    await this.innerKeystore.cleanupMigratedWrappingKey?.(scope, {
+      ...envelope,
+      keyId: metadata.innerKeyId,
+      provider: metadata.innerProvider,
+    });
+  }
+
   async deleteWrappingKey(scope: LocalKeyringScope): Promise<void> {
     await this.innerKeystore.deleteWrappingKey(scope);
+  }
+
+  needsRewrap(envelope: WrappedLocalSecretEnvelope): boolean {
+    if (envelope.provider !== this.provider) {
+      return false;
+    }
+    try {
+      const metadata = parsePinCodeWrappingKeyId(envelope.keyId);
+      if (metadata.innerProvider === this.innerKeystore.provider) {
+        return false;
+      }
+      return (
+        this.innerKeystore.needsRewrap?.({
+          ...envelope,
+          keyId: metadata.innerKeyId,
+          provider: metadata.innerProvider,
+        }) ?? false
+      );
+    } catch {
+      return false;
+    }
   }
 
   async getOrCreateWrappingKey(

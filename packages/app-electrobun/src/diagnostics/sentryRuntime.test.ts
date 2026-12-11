@@ -21,6 +21,8 @@ const configured = {
 // listeners, so counting its construction proves whether a build is inert.
 const mocks: Record<string, string> = {
   "@tearleads/client-sdk": `export function createEngineClient() { return {}; }
+    export function createIndexedDbWrappingKeyKeystore() { return {}; }
+    export function createNativeBridgeWrappingKeyKeystore() { return {}; }
     export function createRemoteEngineTransport() { return {}; }
     export function createWorkerEngineTransport() { return {}; }
     export async function deriveRemoteEngineBlobKey() { return new Uint8Array(32); }`,
@@ -82,6 +84,7 @@ function mount(state) {
 mount({ ...base, ...JSON.parse(process.env.ELECTROBUN_FIXTURE) });
 globalThis.location = { protocol: "http:" };
 globalThis.__TEARLEADS_ELECTROBUN_BRIDGE__ = {
+  nativeKeystore: true,
   nativeStorage: true,
   token: "${"0".repeat(64)}",
 };

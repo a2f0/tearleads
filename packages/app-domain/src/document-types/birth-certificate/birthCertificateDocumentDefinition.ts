@@ -1,14 +1,12 @@
-import {
-  type DocumentFieldValidationIssue,
-  readStringDocumentField,
-  type StoredDocumentKind,
-  type ValidatedDocumentFields,
+import type {
+  StoredDocumentKind,
+  ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { createBirthdayCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
-  addDateOnlyFormatIssue,
-  structuredFieldsProjector,
-} from "../shared/documentFieldUtils";
+  extractDocumentCalendarWithRust,
+  projectDocumentWithRust,
+  readProjectedFieldsWithRust,
+} from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const BIRTH_CERTIFICATE_DOCUMENT_KIND =
@@ -24,58 +22,31 @@ export type BirthCertificateDocumentFields = {
   issueDate: string;
 };
 
-function deriveBirthCertificateTitle(
-  fields: BirthCertificateDocumentFields,
-): string {
-  const name = fields.fullName.trim();
-  const number = fields.certificateNumber.trim();
-  return name || number
-    ? `Birth Certificate ${name || number}`
-    : "Untitled birth certificate";
-}
-
 export function readBirthCertificateFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<BirthCertificateDocumentFields> {
-  const issues: DocumentFieldValidationIssue[] = [];
-  const fields = {
-    certificateNumber: readStringDocumentField(
-      source,
-      "certificateNumber",
-      issues,
-    ),
-    fullName: readStringDocumentField(source, "fullName", issues),
-    dateOfBirth: readStringDocumentField(source, "dateOfBirth", issues),
-    placeOfBirth: readStringDocumentField(source, "placeOfBirth", issues),
-    parentNames: readStringDocumentField(source, "parentNames", issues),
-    issuingAuthority: readStringDocumentField(
-      source,
-      "issuingAuthority",
-      issues,
-    ),
-    issueDate: readStringDocumentField(source, "issueDate", issues),
-  };
-  addDateOnlyFormatIssue(issues, "dateOfBirth", fields.dateOfBirth);
-  addDateOnlyFormatIssue(issues, "issueDate", fields.issueDate);
-  return { fields, issues };
+  return readProjectedFieldsWithRust(
+    BIRTH_CERTIFICATE_DOCUMENT_KIND,
+    source,
+    (get) => ({
+      certificateNumber: get("certificateNumber"),
+      dateOfBirth: get("dateOfBirth"),
+      fullName: get("fullName"),
+      issueDate: get("issueDate"),
+      issuingAuthority: get("issuingAuthority"),
+      parentNames: get("parentNames"),
+      placeOfBirth: get("placeOfBirth"),
+    }),
+  );
 }
 
 export const birthCertificateDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Birth Certificate",
-    extractCalendarItems: createBirthdayCalendarExtractor({
-      fieldKey: "dateOfBirth",
-      resolveSubject: ({ structuredFields }) => {
-        const { fullName } = structuredFields;
-        return typeof fullName === "string" ? fullName.trim() : "";
-      },
-    }),
+    extractCalendarItems: extractDocumentCalendarWithRust,
     kind: BIRTH_CERTIFICATE_DOCUMENT_KIND,
     label: "birth certificate",
-    project: structuredFieldsProjector(
-      readBirthCertificateFieldsFromRecord,
-      deriveBirthCertificateTitle,
-    ),
+    project: projectDocumentWithRust,
     searchAliases: ["certificates"],
     untitledTitle: "Untitled birth certificate",
   };

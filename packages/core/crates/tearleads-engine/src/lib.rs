@@ -11,6 +11,8 @@ pub mod backup;
 pub mod blobs;
 /// Native and `wasm32` Loro CRDT runtime and structured document shape helpers.
 pub mod crdt;
+/// Local keyring persistence, HKDF purpose derivation, and PIN double-wrapping.
+pub mod keyring;
 /// Transactional SQLite projection materializer over `StoragePort`.
 pub mod materializer;
 /// All 26 Tearleads document projectors (titles, validation, search, calendar,
@@ -50,6 +52,8 @@ mod backup_tests;
 mod blobs_tests;
 #[cfg(test)]
 mod crdt_interop_tests;
+#[cfg(test)]
+mod keyring_tests;
 #[cfg(test)]
 mod materializer_tests;
 #[cfg(test)]

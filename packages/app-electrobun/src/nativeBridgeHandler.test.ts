@@ -194,9 +194,14 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
 
   test("drives SQLite runtime, chunked blob store, and storage wipe without dylib", async () => {
     const scope: Record<string, unknown> = {
-      [ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY]: { nativeStorage: true, token },
+      [ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY]: {
+        nativeKeystore: true,
+        nativeStorage: true,
+        token,
+      },
     };
     expect(readElectrobunNativeBridgeConfig(scope)).toEqual({
+      nativeKeystore: true,
       nativeStorage: true,
       token,
     });
@@ -287,17 +292,17 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
     );
     expect(() =>
       resolveElectrobunNativeStorageConfig(
-        { nativeStorage: false, token },
+        { nativeKeystore: false, nativeStorage: false, token },
         true,
       ),
     ).toThrow("was not injected by the host preload");
     expect(resolveElectrobunNativeStorageConfig(null, false)).toBeNull();
     expect(
       resolveElectrobunNativeStorageConfig(
-        { nativeStorage: true, token },
+        { nativeKeystore: true, nativeStorage: true, token },
         true,
       ),
-    ).toEqual({ nativeStorage: true, token });
+    ).toEqual({ nativeKeystore: true, nativeStorage: true, token });
   });
 
   test("validates engine RPC routing, malformed payloads, and 413 size bounds without dylib", async () => {

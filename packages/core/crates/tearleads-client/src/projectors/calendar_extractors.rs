@@ -4,14 +4,13 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::persistence::calendar::{
+use crate::persistence::calendar::{
     CalendarItemInput, CalendarSourceMetadata, NormalizedCalendarProjection,
     is_valid_iso_calendar_date, normalize_document_calendar_projection,
 };
 
-use crate::crdt::document_shape::DocumentRow;
-
-use super::helpers::{build_expiration_calendar_item, is_valid_iana_time_zone};
+use super::ProjectorRow;
+use super::helpers::{build_expiration_calendar_item, concat2, is_valid_iana_time_zone};
 use super::lists_calendar::{CALENDAR_COLORS, RECURRENCES};
 use super::secrets_health::row_cell;
 
@@ -19,7 +18,7 @@ pub(super) fn extract_tracker_calendar(
     kind: &str,
     title: &str,
     fields: &BTreeMap<String, String>,
-    rows: &[DocumentRow],
+    rows: &[ProjectorRow],
 ) -> Option<NormalizedCalendarProjection> {
     match kind {
         "passcode" | "eyeglass_prescription" => {
@@ -53,7 +52,7 @@ pub(super) fn extract_tracker_calendar(
     }
 }
 
-fn extract_todo_calendar(rows: &[DocumentRow]) -> NormalizedCalendarProjection {
+fn extract_todo_calendar(rows: &[ProjectorRow]) -> NormalizedCalendarProjection {
     let mut items = Vec::new();
     for row in rows {
         let completed_at = row_cell(row, "completedAt").trim();
@@ -74,7 +73,7 @@ fn extract_todo_calendar(rows: &[DocumentRow]) -> NormalizedCalendarProjection {
             end_date: None,
             end_time: None,
             exdates: Vec::new(),
-            item_key: format!("todo:{}", row.id),
+            item_key: concat2("todo:", &row.id),
             location: None,
             notes: Some(row_cell(row, "notes").to_owned()),
             repeat: Some(repeat.to_owned()),
@@ -94,8 +93,31 @@ fn extract_todo_calendar(rows: &[DocumentRow]) -> NormalizedCalendarProjection {
     normalize_document_calendar_projection(&items, None)
 }
 
+fn parse_repeat_interval_digits(raw: &str) -> f64 {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return 1.0;
+    }
+    let sig = raw.trim_start_matches('0');
+    if sig.is_empty() {
+        return 1.0;
+    }
+    if sig.len() <= 3 {
+        return sig.parse::<u32>().map_or(1.0, f64::from);
+    }
+    // Any digit string >= 1000 up to IEEE-754 f64 max (~1.7976931348623157e308)
+    // clamps to 999; larger digit strings overflow to Infinity in JS
+    // `Number(raw)` and fall back to 1. Compare the leading 31 digits of the
+    // 309-digit boundary as a lightweight approximation that avoids pulling
+    // `dec2flt` into WASM.
+    if sig.len() <= 308 || (sig.len() == 309 && sig < "1797693134862315807937289714053") {
+        999.0
+    } else {
+        1.0
+    }
+}
+
 fn build_calendar_event_item(
-    row: &DocumentRow,
+    row: &ProjectorRow,
     fallback_tz: Option<&str>,
 ) -> Option<CalendarItemInput> {
     let start_date = row_cell(row, "startDate").trim();
@@ -130,18 +152,10 @@ fn build_calendar_event_item(
         // Matches `calendarEventFields.ts::parseRepeatInterval`: any all-digit
         // string parsing to a finite JS integer >= 1 clamps to 999 (including
         // digit strings exceeding `u32::MAX` such as `"99999999999"`), while
-        // overflow to `Infinity` or `< 1` falls back to 1.
+        // overflow to `Infinity` (`>= 1.7976931348623158e308`) or `< 1` falls
+        // back to 1. Computed purely on ASCII digits to avoid pulling `dec2flt`.
         let iv_raw = row_cell(row, "repeatInterval").trim();
-        let iv = if !iv_raw.is_empty() && iv_raw.bytes().all(|b| b.is_ascii_digit()) {
-            match iv_raw.parse::<f64>() {
-                Ok(parsed) if parsed.is_finite() && parsed.fract() == 0.0 && parsed >= 1.0 => {
-                    parsed.min(999.0)
-                }
-                _ => 1.0,
-            }
-        } else {
-            1.0
-        };
+        let iv = parse_repeat_interval_digits(iv_raw);
         let ru_raw = row_cell(row, "repeatUntil").trim();
         let ru = (!ru_raw.is_empty()).then(|| ru_raw.to_owned());
         (ex, iv, ru)
@@ -159,7 +173,7 @@ fn build_calendar_event_item(
         end_date: Some(end_date.to_owned()),
         end_time,
         exdates,
-        item_key: format!("event:{}", row.id),
+        item_key: concat2("event:", &row.id),
         location: Some(row_cell(row, "location").trim().to_owned()),
         notes: Some(row_cell(row, "notes").to_owned()),
         repeat: Some(repeat.to_owned()),
@@ -179,7 +193,7 @@ fn build_calendar_event_item(
 
 fn extract_calendar_source(
     fields: &BTreeMap<String, String>,
-    rows: &[DocumentRow],
+    rows: &[ProjectorRow],
 ) -> NormalizedCalendarProjection {
     let raw_color = fields.get("color").map_or("", String::as_str).trim();
     let color = if CALENDAR_COLORS.contains(&raw_color) {

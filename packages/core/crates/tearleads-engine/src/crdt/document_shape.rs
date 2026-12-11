@@ -6,17 +6,16 @@
 use std::collections::BTreeMap;
 
 use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer};
+pub use tearleads_client::projectors::{DEFAULT_DOCUMENT_KIND, RawFieldValue};
 
 use super::EngineCrdtError;
 pub use super::attachments_rows::{
     DocumentAttachment, DocumentRow, DocumentRowAttribution, add_document_attachments,
     delete_document_row, list_document_attachments, list_document_rows,
     list_recorded_attachment_slot_ids, remove_document_attachments,
-    serialize_document_attachment_names, upsert_document_row,
+    serialize_document_attachment_names, to_projector_rows, upsert_document_row,
 };
 
-/// Default implicit document kind when `metadata.kind` is absent.
-pub const DEFAULT_DOCUMENT_KIND: &str = "note";
 /// Root `LoroText` key for plain document body text.
 pub const DOCUMENT_TEXT_KEY: &str = "text";
 /// Root `LoroMap` key for document kind and schema version.
@@ -32,36 +31,17 @@ const DOCUMENT_KIND_KEY: &str = "kind";
 const DOCUMENT_SCHEMA_VERSION_KEY: &str = "schemaVersion";
 const STRUCTURED_DOCUMENT_SCHEMA_VERSION: i64 = 1;
 
-/// Raw non-string or string value extracted from a document's `fields` map.
-#[derive(Debug, Clone, PartialEq)]
-pub enum RawFieldValue {
-    /// Null value.
-    Null,
-    /// UTF-8 string value.
-    String(String),
-    /// Boolean value.
-    Bool(bool),
-    /// Signed integer value.
-    Integer(i64),
-    /// Floating-point value.
-    Float(f64),
-    /// Any other Loro scalar or nested container value.
-    Other,
-}
-
-impl RawFieldValue {
-    fn from_value_or_container(voc: &ValueOrContainer) -> Self {
-        match voc {
-            ValueOrContainer::Value(val) => match val {
-                LoroValue::Null => Self::Null,
-                LoroValue::String(s) => Self::String((**s).clone()),
-                LoroValue::Bool(b) => Self::Bool(*b),
-                LoroValue::I64(n) => Self::Integer(*n),
-                LoroValue::Double(f) => Self::Float(*f),
-                _ => Self::Other,
-            },
-            ValueOrContainer::Container(_) => Self::Other,
-        }
+fn raw_field_value_from_loro(voc: &ValueOrContainer) -> RawFieldValue {
+    match voc {
+        ValueOrContainer::Value(val) => match val {
+            LoroValue::Null => RawFieldValue::Null,
+            LoroValue::String(s) => RawFieldValue::String((**s).clone()),
+            LoroValue::Bool(b) => RawFieldValue::Bool(*b),
+            LoroValue::I64(n) => RawFieldValue::Integer(*n),
+            LoroValue::Double(f) => RawFieldValue::Float(*f),
+            _ => RawFieldValue::Other,
+        },
+        ValueOrContainer::Container(_) => RawFieldValue::Other,
     }
 }
 
@@ -141,10 +121,7 @@ pub fn read_raw_structured_fields(doc: &LoroDoc) -> BTreeMap<String, RawFieldVal
     let mut out = BTreeMap::new();
     let fields = doc.get_map(DOCUMENT_FIELDS_MAP_KEY);
     fields.for_each(|key, value| {
-        out.insert(
-            key.to_owned(),
-            RawFieldValue::from_value_or_container(&value),
-        );
+        out.insert(key.to_owned(), raw_field_value_from_loro(&value));
     });
     out
 }
