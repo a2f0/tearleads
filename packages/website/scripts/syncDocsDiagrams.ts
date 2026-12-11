@@ -41,10 +41,10 @@ for (const name of files) {
     basename(name, ".svg"),
     sources,
   );
-  for (const problem of docsDiagramProblems(normalized, sources)) {
-    failures.push(`  ${display}: ${problem}`);
-  }
-  if (normalized === source) continue;
+  const problems = docsDiagramProblems(normalized, sources);
+  for (const problem of problems) failures.push(`  ${display}: ${problem}`);
+  // A diagram with problems keeps its source until they are fixed by hand.
+  if (normalized === source || problems.length > 0) continue;
   if (check) {
     stale.push(`  ${display}`);
   } else {

@@ -19,20 +19,18 @@ and dark. Never edit it by hand.
    repair.
 4. Open the SVG in a browser in light and dark mode, and check that no label
    touches or crosses its box. Text widths vary by browser and font, so leave
-   at least 8 units between the end of the longest line and the box edge.
+   at least 4 units between the end of the longest line and the box edge, and
+   8 where the layout allows.
 5. Embed it with a relative Markdown image, such as
    `![Alt text that states what it shows](diagrams/name.svg)`.
 
 ## Rules
 
 - The root `<svg>` sets `xmlns`, `width`, `height`, and `viewBox="0 0 W H"`,
-  with `width` and `height` equal to `W` and `H`. Draw 600 units wide, or 360
-  for a narrow figure and 720 for a wide one. The website inlines only
-  diagrams at most 600 wide, which keeps their 12-unit labels at its 13px text
-  floor.
-- A `<title>` names the diagram and is its accessible name. Add a `<desc>`
-  that says what it shows.
-- The first drawn element is a full-size `<rect class="canvas"/>`.
+  with `width` and `height` equal to `W` and `H`.
+- A `<title>` names the diagram and is its accessible name.
+- The first element drawn is a full-size `<rect width="W" height="H"
+  class="canvas"/>`.
 - Color, line, and type come only from the vocabulary classes: no `fill`,
   `stroke`, `style`, `font-*`, or `opacity` attributes, and no other classes.
   The website restyles a diagram through its classes, and dark mode reaches
@@ -42,7 +40,16 @@ and dark. Never edit it by hand.
   diagrams can share a page.
 - Text positions assume the vocabulary's sizes: box titles (`name`) are 14
   units, headings (`colhead`) 13, and most other text 12. Keep the type scale
-  instead of resizing text for one diagram.
+  instead of resizing text for one diagram. Headings are shown in capitals, so
+  keep variables such as `e` or `n` out of them.
+
+`bun run lint:diagrams` enforces these. Two more conventions it does not:
+
+- Draw 600 units wide unless the content needs a narrow (about 360) or wide
+  (about 720) canvas. The website inlines only diagrams at most 600 wide,
+  which keeps their 12-unit labels at its 13px text floor.
+- Add a `<desc>` that says what the diagram shows, unless every page that
+  draws it inline captions it.
 
 ## Classes
 
@@ -63,9 +70,9 @@ the vocabulary and how each class looks.
 | `colhead` | `text` | Column or section heading, shown in capitals. |
 | `sub` | `text` | Subtitle beside the diagram heading. |
 | `lane`, `lanesub` | `text` | Lane title and its subtitle. |
-| `name` | `text` | Box title. |
+| `name` | `text` | Box title, including one that is an identifier. |
 | `meta` | `text` | Secondary text. |
-| `mono` | `text` | Identifiers, paths, and code. |
+| `mono` | `text` | Identifiers, paths, and code in a box's body. |
 | `key`, `keymono` | `text` | Key names, in sans-serif or monospace. |
 | `elabel` | `text` | Label on an `edge`. |
 | `klabel` | `text` | Label on a `kedge` or other key note, in italics. |

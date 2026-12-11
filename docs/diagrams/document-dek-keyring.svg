@@ -38,7 +38,7 @@
   <rect width="600" height="790" class="canvas"/>
   <rect y="302" width="600" height="288" class="band"/>
 
-  <text x="16" y="24" class="colhead">1. CROSS-BOUNDARY WRAPS &amp; HKDF ISOLATION (EPOCH e)</text>
+  <text x="16" y="24" class="colhead">1. CROSS-BOUNDARY WRAPS &amp; HKDF ISOLATION</text>
 
   <rect x="16" y="38" width="272" height="58" rx="4" class="box"/>
   <text x="28" y="58" class="name">Container A · writer's path</text>
@@ -83,7 +83,7 @@
   <text x="456" y="265" class="mono">*-keyring.</text>
   <text x="456" y="279" class="mono">seal-key</text>
 
-  <text x="16" y="324" class="colhead">2. EPOCH ARTIFACTS (e &gt;= 2)</text>
+  <text x="16" y="324" class="colhead">2. EPOCH ARTIFACTS (FROM THE SECOND EPOCH)</text>
 
   <path d="M372 284 V336 H152 V346" class="kedge" marker-end="url(#document-dek-keyring-key-arrow)"/>
   <path d="M516 284 V336 H448 V346" class="kedge" marker-end="url(#document-dek-keyring-key-arrow)"/>

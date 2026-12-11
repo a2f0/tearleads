@@ -171,7 +171,7 @@ function rule(name: string, list: readonly Declaration[]): string {
 }
 
 /** The classes a diagram's elements use, as written. */
-export function diagramClasses(svg: string): Set<string> {
+function diagramClasses(svg: string): Set<string> {
   const classes = new Set<string>();
   for (const [, list = ""] of svg.matchAll(/\sclass="([^"]*)"/g)) {
     for (const name of list.split(/\s+/)) if (name !== "") classes.add(name);
@@ -229,22 +229,28 @@ function rootFontFamily(sources: DiagramStyleSources): string {
   ).replaceAll('"', "'");
 }
 
+/** The canonical id suffix for a marker body, by the arrowhead it draws. */
+function markerName(body: string): string | undefined {
+  if (/\sclass="arrowhead-key"/.test(body)) return "key-arrow";
+  if (/\sclass="arrowhead"/.test(body)) return "arrow";
+  return undefined;
+}
+
 /**
- * Marker ids become `<stem>-arrow` and `<stem>-key-arrow` by the arrowhead
- * class they draw; any other id gains the `<stem>-` prefix. Ids stay unique
- * when several diagrams share one page.
+ * The first marker drawing each arrowhead class becomes `<stem>-arrow` or
+ * `<stem>-key-arrow`; any other id, including a second marker of the same
+ * kind, gains the `<stem>-` prefix. Ids stay unique when several diagrams
+ * share one page.
  */
 function idRenames(svg: string, stem: string): Map<string, string> {
   const renames = new Map<string, string>();
   for (const [, id = "", body = ""] of svg.matchAll(
     /<marker\b[^>]*\sid="([^"]+)"[^>]*>([\s\S]*?)<\/marker>/g,
   )) {
-    const head = /\sclass="arrowhead-key"/.test(body)
-      ? "key-arrow"
-      : /\sclass="arrowhead"/.test(body)
-        ? "arrow"
-        : undefined;
-    if (head !== undefined) renames.set(id, `${stem}-${head}`);
+    const name = markerName(body);
+    const canonical = `${stem}-${name}`;
+    const claimed = [...renames.values()].includes(canonical);
+    if (name !== undefined && !claimed) renames.set(id, canonical);
   }
   for (const [, id = ""] of svg.matchAll(/\sid="([^"]+)"/g)) {
     if (!renames.has(id) && !id.startsWith(`${stem}-`)) {
@@ -300,41 +306,84 @@ export function normalizeDocsDiagram(
   return withStyle(renameIds(rooted, idRenames(rooted, stem)), sources);
 }
 
-const presentationAttribute =
-  /<([a-zA-Z]+)\b[^>]*?\s(fill|stroke|stroke-width|stroke-dasharray|style|color|opacity|fill-opacity|stroke-opacity|stop-color|font-size|font-weight|font-style|font-family)="/g;
+const presentationAttributes = new Set([
+  "fill",
+  "stroke",
+  "stroke-width",
+  "stroke-dasharray",
+  "style",
+  "color",
+  "opacity",
+  "fill-opacity",
+  "stroke-opacity",
+  "stop-color",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "font-family",
+]);
+
+function rootProblems(svg: string): string[] {
+  const root = /<svg\b[^>]*>/.exec(svg)?.[0] ?? "";
+  const viewBox = /\sviewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(root);
+  if (!viewBox) return ['the root <svg> needs viewBox="0 0 <width> <height>"'];
+  const [, width, height] = viewBox;
+  const problems: string[] = [];
+  if (
+    /\swidth="([^"]*)"/.exec(root)?.[1] !== width ||
+    /\sheight="([^"]*)"/.exec(root)?.[1] !== height
+  ) {
+    problems.push(
+      "the root <svg> width and height must equal its viewBox size",
+    );
+  }
+  const first = /<rect\b[^>]*>/.exec(svg)?.[0] ?? "";
+  const attribute = (name: string) =>
+    new RegExp(`\\s${name}="([^"]*)"`).exec(first)?.[1];
+  if (
+    !/\sclass="canvas"/.test(first) ||
+    attribute("width") !== width ||
+    attribute("height") !== height ||
+    (attribute("x") ?? "0") !== "0" ||
+    (attribute("y") ?? "0") !== "0"
+  ) {
+    problems.push(
+      `draw a full-size <rect width="${width}" height="${height}" class="canvas"/> first`,
+    );
+  }
+  return problems;
+}
+
+/** Color, line, and type set on an element instead of through a class. */
+function attributeProblems(svg: string): string[] {
+  const problems: string[] = [];
+  for (const [, element = "", attributes = ""] of svg.matchAll(
+    /<([a-zA-Z]+)\b([^>]*)>/g,
+  )) {
+    for (const [, name = ""] of attributes.matchAll(/\s([a-zA-Z:-]+)="/g)) {
+      if (!presentationAttributes.has(name)) continue;
+      if (element === "svg" && name === "font-family") continue;
+      problems.push(
+        `<${element}> sets ${name}= directly; style it through a class`,
+      );
+    }
+  }
+  return problems;
+}
 
 /** Convention breaks the normalizer cannot repair. */
 export function docsDiagramProblems(
   svg: string,
   sources: DiagramStyleSources,
 ): string[] {
-  const problems: string[] = [];
-  const root = /<svg\b[^>]*>/.exec(svg)?.[0] ?? "";
-  const viewBox = /\sviewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(root);
-  if (!viewBox) {
-    problems.push('the root <svg> needs viewBox="0 0 <width> <height>"');
-  } else if (
-    /\swidth="([^"]*)"/.exec(root)?.[1] !== viewBox[1] ||
-    /\sheight="([^"]*)"/.exec(root)?.[1] !== viewBox[2]
-  ) {
-    problems.push(
-      "the root <svg> width and height must equal its viewBox size",
-    );
-  }
+  const problems = rootProblems(svg);
   if (!/<title>[^<]+<\/title>/.test(svg)) {
     problems.push("add a <title>: it is the diagram's accessible name");
   }
   if ((svg.match(/<style\b/g) ?? []).length > 1) {
     problems.push("keep one <style> element");
   }
-  for (const [, element = "", attribute = ""] of svg.matchAll(
-    presentationAttribute,
-  )) {
-    if (element === "svg" && attribute === "font-family") continue;
-    problems.push(
-      `<${element}> sets ${attribute}= directly; style it through a class`,
-    );
-  }
+  problems.push(...attributeProblems(svg));
   const unknown = [...diagramClasses(svg)].filter(
     (name) => !sources.vocabulary.has(name),
   );
@@ -342,9 +391,6 @@ export function docsDiagramProblems(
     problems.push(
       `classes outside the vocabulary in docsDiagram.css: ${unknown.join(", ")}`,
     );
-  }
-  if (!diagramClasses(svg).has("canvas")) {
-    problems.push('draw a full-size <rect class="canvas"/> background first');
   }
   const ids = [...svg.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
   const repeated = ids.filter((id, at) => ids.indexOf(id) !== at);

@@ -45,7 +45,7 @@
   <text x="28" y="96" class="meta">Unwrapped via direct user, group, or parent ML-KEM-1024 wrap.</text>
   <text x="28" y="112" class="meta">Current-epoch reads never depend on historical recovery.</text>
 
-  <text x="16" y="156" class="colhead">HISTORICAL KEK RECOVERY LADDER (EPOCHS 1 .. n - 1)</text>
+  <text x="16" y="156" class="colhead">HISTORICAL KEK RECOVERY LADDER (EVERY EARLIER EPOCH)</text>
 
   <path d="M52 124 V134" class="kedge" marker-end="url(#container-kek-recovery-key-arrow)"/>
   <rect x="16" y="168" width="568" height="104" rx="4" class="kbox"/>

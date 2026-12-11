@@ -215,6 +215,18 @@ describe("normalizeDocsDiagram", () => {
     expect(out).toContain('<marker id="sample-key-arrow"');
     expect(out).toContain('marker-end="url(#sample-key-arrow)"');
   });
+
+  test("keeps a second marker of the same kind distinct", () => {
+    const twin = sample.replace(
+      "</marker>",
+      '</marker>\n    <marker id="back" orient="auto-start-reverse"><path d="M0,0" class="arrowhead"/></marker>',
+    );
+    const out = normalizeDocsDiagram(twin, "sample", sources);
+    expect(out).toContain('<marker id="sample-arrow"');
+    expect(out).toContain('<marker id="sample-back"');
+    expect(normalizeDocsDiagram(out, "sample", sources)).toBe(out);
+    expect(docsDiagramProblems(out, sources)).toEqual([]);
+  });
 });
 
 describe("docsDiagramProblems", () => {
@@ -236,11 +248,34 @@ describe("docsDiagramProblems", () => {
       .replace('id="label"', 'id="arrow"');
     expect(docsDiagramProblems(broken, sources)).toEqual([
       "the root <svg> width and height must equal its viewBox size",
+      'draw a full-size <rect width="200" height="100" class="canvas"/> first',
       "add a <title>: it is the diagram's accessible name",
       "<text> sets fill= directly; style it through a class",
       "classes outside the vocabulary in docsDiagram.css: fancy",
-      'draw a full-size <rect class="canvas"/> background first',
       "ids must be unique: arrow",
+    ]);
+  });
+
+  test("reads every attribute of a tag, the root's included", () => {
+    const normalized = normalizeDocsDiagram(sample, "sample", sources);
+    const colored = normalized
+      .replace(/(<svg\b[^>]*)>/, '$1 fill="#f00">')
+      .replace('class="meta"', 'class="meta" stroke="#000" opacity="0.5"');
+    expect(docsDiagramProblems(colored, sources)).toEqual([
+      "<svg> sets fill= directly; style it through a class",
+      "<path> sets stroke= directly; style it through a class",
+      "<path> sets opacity= directly; style it through a class",
+    ]);
+  });
+
+  test("wants the canvas drawn first and full size", () => {
+    const normalized = normalizeDocsDiagram(sample, "sample", sources);
+    const late = normalized.replace(
+      '<rect width="200" height="100" class="canvas"/>',
+      '<rect x="4" width="200" height="100" class="canvas"/>',
+    );
+    expect(docsDiagramProblems(late, sources)).toEqual([
+      'draw a full-size <rect width="200" height="100" class="canvas"/> first',
     ]);
   });
 });

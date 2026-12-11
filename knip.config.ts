@@ -221,7 +221,7 @@ const baseConfig = {
     },
     "packages/website": {
       entry: ["src/pages/**/*.{astro,ts}"],
-      project: ["src/**/*.{astro,ts,tsx}"],
+      project: ["src/**/*.{astro,ts,tsx}", "scripts/**/*.ts"],
     },
     "packages/windowing": {
       entry: ["src/**/*.test.{ts,tsx}"],

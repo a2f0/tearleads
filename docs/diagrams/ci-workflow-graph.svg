@@ -109,35 +109,35 @@
   <!-- Stage 3: Conditional platform jobs -->
   <text x="16" y="362" class="colhead">Conditional path-filtered jobs (gated by changes)</text>
 
-  <rect x="16" y="372" width="184" height="76" rx="4" class="kbox"/>
+  <rect x="16" y="372" width="186" height="76" rx="4" class="kbox"/>
   <text x="26" y="392" class="name">Rust and WASM core</text>
   <text x="26" y="410" class="mono">core.yml</text>
   <text x="26" y="426" class="meta">fmt, clippy, cargo test,</text>
   <text x="26" y="440" class="meta">fuzz, WASM size, cargo-deny</text>
 
-  <rect x="210" y="372" width="145" height="76" rx="4" class="kbox"/>
-  <text x="220" y="392" class="name">Lean proofs</text>
-  <text x="220" y="410" class="mono">proofs</text>
-  <text x="220" y="426" class="meta">lake build --wfail,</text>
-  <text x="220" y="440" class="meta">leanchecker-paranoid</text>
+  <rect x="212" y="372" width="143" height="76" rx="4" class="kbox"/>
+  <text x="222" y="392" class="name">Lean proofs</text>
+  <text x="222" y="410" class="mono">proofs</text>
+  <text x="222" y="426" class="meta">lake build --wfail,</text>
+  <text x="222" y="440" class="meta">leanchecker-paranoid</text>
 
-  <rect x="365" y="372" width="184" height="76" rx="4" class="kbox"/>
+  <rect x="365" y="372" width="186" height="76" rx="4" class="kbox"/>
   <text x="375" y="392" class="name">native</text>
   <text x="375" y="410" class="mono">native-purchase-bridges</text>
   <text x="375" y="426" class="meta">iOS &amp; Android compiles</text>
   <text x="375" y="440" class="meta">(also consumes core-wasm)</text>
 
-  <rect x="559" y="372" width="145" height="76" rx="4" class="kbox"/>
-  <text x="569" y="392" class="name">Terraform lint</text>
-  <text x="569" y="410" class="mono">terraform</text>
-  <text x="569" y="426" class="meta">terraform fmt/validate</text>
-  <text x="569" y="440" class="meta">&amp; tflint across stacks</text>
+  <rect x="561" y="372" width="143" height="76" rx="4" class="kbox"/>
+  <text x="571" y="392" class="name">Terraform lint</text>
+  <text x="571" y="410" class="mono">terraform</text>
+  <text x="571" y="426" class="meta">terraform fmt/validate</text>
+  <text x="571" y="440" class="meta">&amp; tflint across stacks</text>
 
   <!-- Converge to CI gate -->
-  <path d="M108 448 V474 H360 V488" class="kedge" marker-end="url(#ci-workflow-graph-key-arrow)"/>
-  <path d="M282 448 V474" class="kedge"/>
-  <path d="M457 448 V474" class="kedge"/>
-  <path d="M631 448 V474 H360" class="kedge"/>
+  <path d="M109 448 V474 H360 V488" class="kedge" marker-end="url(#ci-workflow-graph-key-arrow)"/>
+  <path d="M283 448 V474" class="kedge"/>
+  <path d="M458 448 V474" class="kedge"/>
+  <path d="M632 448 V474 H360" class="kedge"/>
 
   <rect x="16" y="490" width="688" height="58" rx="4" class="box"/>
   <text x="28" y="511" class="name">CI gate * — agent-tool ci gate (if: always(), scripts/checks/ciGate.json)</text>
