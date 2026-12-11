@@ -289,7 +289,7 @@ where
     let mut newly_written_keys: Vec<String> = Vec::new();
     for att in build_input.attachments {
         let storage_key = format!("blob-seed-{}", att.intent.content_sha256);
-        let existed = blob_store.read_blob(&storage_key)?.is_some();
+        let existed = blob_store.open_byte_source(&storage_key)?.is_some();
         if let Err(err) = blob_store.write_blob(&storage_key, &att.bytes) {
             for key in newly_written_keys.iter().rev() {
                 let _ = blob_store.delete_blob(key);

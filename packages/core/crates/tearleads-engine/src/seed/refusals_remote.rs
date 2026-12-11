@@ -265,12 +265,21 @@ pub struct SeedReadOnlyCollaboratorResult {
 /// `registrar` and shares `"Read-Only Shared Refusals"` (holding `"Read-Only
 /// Shared Spec"`) read-only with `owner_target` via `sync::mutations::share_container`.
 ///
+/// **Account isolation requirement:** `collab_storage` and `collab_sync_client`
+/// MUST belong exclusively to the derived collaborator account (never the
+/// owner's local database or authenticated session), matching the separate
+/// collaborator host in `browserSyncRefusalsSeed.ts`. `collab_storage` must
+/// already hold `collab_root_id` under `collab_mutation_ctx.author.organization_id`,
+/// and `owner_target.user_id` must differ from `collab_mutation_ctx.author.signer_user_id`;
+/// otherwise this function refuses before writing any rows.
+///
 /// # Errors
-/// Returns [`SeedError`] on registration, container create, note create, or share failure.
+/// Returns [`SeedError`] on owner/collaborator database isolation violations,
+/// registration, container create, note create, or share failure.
 #[allow(clippy::too_many_arguments)]
 pub fn seed_read_only_collaborator_refusal_share<S, H, K, C, R, M>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
+    collab_storage: &mut S,
+    collab_sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
     registrar: &mut M,
@@ -291,6 +300,24 @@ where
     R: RngPort + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
+    if owner_target.user_id == collab_mutation_ctx.author.signer_user_id {
+        return Err(SeedError::InvalidSpec(
+            "read-only collaborator author must differ from owner_target.user_id".to_owned(),
+        ));
+    }
+    let collab_root = get_container(collab_storage, collab_root_id)?.ok_or_else(|| {
+        SeedError::InvalidSpec(format!(
+            "collab_storage must be a collaborator-scoped database containing root container {collab_root_id}"
+        ))
+    })?;
+    if collab_root.organization_id != collab_mutation_ctx.author.organization_id
+        || collab_root.parent_id.is_some()
+    {
+        return Err(SeedError::InvalidSpec(format!(
+            "collab_storage root {collab_root_id} does not match collaborator organization {}",
+            collab_mutation_ctx.author.organization_id
+        )));
+    }
     let collab_recovery_key = derive_collaborator_recovery_key(owner_signing_private_key)?;
     let registered = registrar.register_member(&collab_recovery_key)?;
     if registered.user_id != collab_mutation_ctx.author.signer_user_id
@@ -311,8 +338,8 @@ where
         &format!("{collab_root_id}/folder/readonly-shared"),
     )?;
     let folder_proj = ensure_remote_refusal_folder(
-        storage,
-        sync_client,
+        collab_storage,
+        collab_sync_client,
         crypto,
         rng,
         held_citations,
@@ -324,8 +351,8 @@ where
     )?;
 
     let doc_id = ensure_remote_refusal_note(
-        storage,
-        sync_client,
+        collab_storage,
+        collab_sync_client,
         crypto,
         rng,
         &folder_proj,
@@ -339,8 +366,8 @@ where
 
     if !has_direct_user_read_grant(&folder_proj, &owner_target.user_id) {
         let _ = share_container(
-            storage,
-            sync_client,
+            collab_storage,
+            collab_sync_client,
             crypto,
             rng,
             held_citations,

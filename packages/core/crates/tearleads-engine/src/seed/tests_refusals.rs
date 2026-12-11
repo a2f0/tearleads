@@ -303,32 +303,77 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     .unwrap();
     assert_remote_owner_refusals(&mut db, &owner_res);
 
-    let collab_root = make_root_plan(&mut rng, "org-collab", "ctr-collab-root", &collab);
+    verify_collaborator_share_and_db_isolation(
+        &dir,
+        &mut db,
+        &mut client,
+        &mut rng,
+        &mut held,
+        &owner,
+        &collab,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPort>(
+    dir: &TempTestDir,
+    owner_db: &mut impl StoragePort,
+    client: &mut crate::sync::http::SyncHttpClient<'_, H, FixedClock>,
+    rng: &mut TestRng,
+    held: &mut HeldProjectionCitations,
+    owner: &UserActor,
+    collab: &UserActor,
+) {
+    let crypto = PureRustBulkCrypto;
+    let empty_groups = BTreeMap::new();
+    let collab_root = make_root_plan(rng, "org-collab", "ctr-collab-root", collab);
     let collab_keys = collab.caller_keys();
     let collab_targets = BTreeMap::from([
         ("user-collab".to_owned(), collab.target.clone()),
         ("user-owner".to_owned(), owner.target.clone()),
     ]);
-    let collab_signers = signer_keys_for(&[&collab]);
+    let collab_signers = signer_keys_for(&[collab]);
     let collab_ctx = make_ctx(
-        &collab,
+        collab,
         &collab_keys,
         &collab_targets,
         &empty_groups,
         &collab_signers,
     );
     let mut registrar = CollabRegistrar {
-        collab: UserActor::new(&mut rng, "org-collab", "user-collab", "dev-collab"),
+        collab: UserActor::new(rng, "org-collab", "user-collab", "dev-collab"),
         seen_keys: Vec::new(),
     };
     let mut collaborator_known_keks = BTreeMap::new();
+    // Passing the owner's DB instead of a collaborator-scoped DB must be refused.
+    assert!(matches!(
+        seed_read_only_collaborator_refusal_share(
+            owner_db,
+            client,
+            &crypto,
+            rng,
+            &mut registrar,
+            held,
+            &[21_u8; 32],
+            &owner.target,
+            "ctr-collab-root",
+            &collab_root.writer_projection,
+            &[22_u8; 32],
+            &collab_ctx,
+            &mut collaborator_known_keks,
+        ),
+        Err(SeedError::InvalidSpec(_))
+    ));
+
+    let mut collab_db = open_chacha_db(dir, "collab.db", 75);
+    seed_container(&mut collab_db, "ctr-collab-root", "org-collab", None, true);
     let collab_res = seed_read_only_collaborator_refusal_share(
-        &mut db,
-        &mut client,
+        &mut collab_db,
+        client,
         &crypto,
-        &mut rng,
+        rng,
         &mut registrar,
-        &mut held,
+        held,
         &[21_u8; 32],
         &owner.target,
         "ctr-collab-root",
@@ -339,8 +384,13 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     )
     .unwrap();
     assert_eq!(collab_res.collaborator_user_id, "user-collab");
+    assert!(
+        get_container(owner_db, &collab_res.read_only_shared_folder_id)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
-        get_container(&mut db, &collab_res.read_only_shared_folder_id)
+        get_container(&mut collab_db, &collab_res.read_only_shared_folder_id)
             .unwrap()
             .unwrap()
             .display_name

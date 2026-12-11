@@ -17,7 +17,7 @@ use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
     make_root_plan, signer_keys_for, status_resp,
 };
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::SeedError;
 use super::deterministic::{SYNC_REFUSALS_NAMESPACE, derive_seed_local_id};
@@ -334,7 +334,8 @@ impl MemberRegistrar for IdemCollabRegistrar {
 
 #[allow(clippy::too_many_arguments)]
 fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
-    db: &mut impl StoragePort,
+    owner_db: &mut impl StoragePort,
+    collab_db: &mut impl StoragePort,
     client: &mut SyncHttpClient<'_, H, FixedClock>,
     rng: &mut TestRng,
     owner: &UserActor,
@@ -351,8 +352,7 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
     let crypto = PureRustBulkCrypto;
     let empty_groups = BTreeMap::new();
     let owner_keys = owner.caller_keys();
-    let mut owner_targets = BTreeMap::new();
-    owner_targets.insert("user-owner".to_owned(), owner.target.clone());
+    let owner_targets = BTreeMap::from([("user-owner".to_owned(), owner.target.clone())]);
     let owner_signers = signer_keys_for(&[owner]);
     let owner_ctx = make_ctx(
         owner,
@@ -362,7 +362,7 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
         &owner_signers,
     );
     let owner_res = seed_sync_refusals_owner_remote(
-        db,
+        owner_db,
         client,
         &crypto,
         rng,
@@ -380,9 +380,10 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
     )
     .unwrap();
     let collab_keys = collab.caller_keys();
-    let mut collab_targets = BTreeMap::new();
-    collab_targets.insert("user-collab".to_owned(), collab.target.clone());
-    collab_targets.insert("user-owner".to_owned(), owner.target.clone());
+    let collab_targets = BTreeMap::from([
+        ("user-collab".to_owned(), collab.target.clone()),
+        ("user-owner".to_owned(), owner.target.clone()),
+    ]);
     let collab_signers = signer_keys_for(&[collab]);
     let collab_ctx = make_ctx(
         collab,
@@ -393,7 +394,7 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
     );
     let mut collaborator_known_keks = BTreeMap::new();
     let collab_res = seed_read_only_collaborator_refusal_share(
-        db,
+        collab_db,
         client,
         &crypto,
         rng,
@@ -415,6 +416,7 @@ fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
 fn remote_sync_refusals_owner_and_collaborator_are_idempotent_on_rerun() {
     let dir = TempTestDir::new("seed-refusals-remote-idem");
     let mut db = open_chacha_db(&dir, "idem.db", 81);
+    let mut collab_db = open_chacha_db(&dir, "collab-idem.db", 85);
     let mut rng = TestRng(83);
     let clock = FixedClock(1_775_001_600_000);
     let owner = UserActor::new(&mut rng, "org-owner", "user-owner", "dev-owner");
@@ -424,14 +426,16 @@ fn remote_sync_refusals_owner_and_collaborator_are_idempotent_on_rerun() {
     let trash = make_root_plan(&mut rng, "org-owner", "ctr-trash", &owner);
     let collab_root = make_root_plan(&mut rng, "org-collab", "ctr-collab-root", &collab);
     seed_owner_trash_container(&mut db);
+    seed_container(&mut collab_db, "ctr-collab-root", "org-collab", None, true);
 
-    let mut initial_projs = BTreeMap::new();
-    initial_projs.insert("ctr-root".to_owned(), root.writer_projection.clone());
-    initial_projs.insert("ctr-trash".to_owned(), trash.writer_projection.clone());
-    initial_projs.insert(
-        "ctr-collab-root".to_owned(),
-        collab_root.writer_projection.clone(),
-    );
+    let initial_projs = BTreeMap::from([
+        ("ctr-root".to_owned(), root.writer_projection.clone()),
+        ("ctr-trash".to_owned(), trash.writer_projection.clone()),
+        (
+            "ctr-collab-root".to_owned(),
+            collab_root.writer_projection.clone(),
+        ),
+    ]);
     let srv = RefCell::new(RefusalServerState {
         projections: initial_projs,
         calls: Vec::new(),
@@ -446,32 +450,25 @@ fn remote_sync_refusals_owner_and_collaborator_are_idempotent_on_rerun() {
     ));
     let mut held = HeldProjectionCitations::default();
 
-    let (first_owner, first_collab) = run_owner_and_collab_pass(
-        &mut db,
-        &mut client,
-        &mut rng,
-        &owner,
-        &collab,
-        &root.writer_projection,
-        &trash.writer_projection,
-        &collab_root.writer_projection,
-        &mut registrar,
-        &mut held,
-    );
-
+    let mut run_pass = || {
+        run_owner_and_collab_pass(
+            &mut db,
+            &mut collab_db,
+            &mut client,
+            &mut rng,
+            &owner,
+            &collab,
+            &root.writer_projection,
+            &trash.writer_projection,
+            &collab_root.writer_projection,
+            &mut registrar,
+            &mut held,
+        )
+    };
+    let (first_owner, first_collab) = run_pass();
     srv.borrow_mut().calls.clear();
-    let (second_owner, second_collab) = run_owner_and_collab_pass(
-        &mut db,
-        &mut client,
-        &mut rng,
-        &owner,
-        &collab,
-        &root.writer_projection,
-        &trash.writer_projection,
-        &collab_root.writer_projection,
-        &mut registrar,
-        &mut held,
-    );
+    let (second_owner, second_collab) = run_pass();
+    drop(run_pass);
 
     assert_eq!(second_owner, first_owner);
     assert_eq!(second_collab, first_collab);

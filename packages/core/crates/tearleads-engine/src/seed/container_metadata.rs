@@ -29,8 +29,24 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use super::SeedError;
 pub(super) use super::container_metadata_retry::ensure_container_metadata_committed;
 use super::container_metadata_retry::upsert_committed_container_display;
-use super::deterministic::unique_folder_name;
-use super::refusals_remote_helpers::fetch_verified_container_projection;
+use super::deterministic::{
+    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_system_container_id, unique_folder_name,
+};
+use super::refusals_remote_helpers::{
+    fetch_verified_container_projection, projection_leaf_parent_id,
+};
+use super::runner::resolve_contacts_slots_and_existing;
+use super::runner_online::SeedContinuityOnlineInput;
+
+/// Outcome of [`create_or_fetch_named_container`].
+pub(super) enum NamedContainerOutcome {
+    /// Newly created and display metadata committed.
+    Created(Value),
+    /// Recovered via `409` in the expected parent (and `system_slot`).
+    ExistingInPlace(Value),
+    /// Recovered via `409`, but moved to a different parent (or mismatched `system_slot`).
+    MovedElsewhere(Value),
+}
 
 /// Local `app_kind` used for container metadata Loro documents.
 pub(super) const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
@@ -174,6 +190,7 @@ where
                 &created.writer_projection,
                 display_name,
                 icon,
+                &author.signer_user_id,
                 now_iso,
             )
         }
@@ -203,7 +220,7 @@ pub(super) fn create_or_fetch_named_container<S, H, K, C, R>(
     icon: Option<&str>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
-) -> Result<(Value, bool), SeedError>
+) -> Result<NamedContainerOutcome, SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -211,6 +228,14 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let expected_parent_id = parent_projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|leaf| leaf.get("state"))
+        .and_then(|s| s.get("containerId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     match create_container(
         storage,
         sync_client,
@@ -237,7 +262,7 @@ where
                 icon,
                 mutation_ctx.now_iso,
             )?;
-            Ok((created.writer_projection, true))
+            Ok(NamedContainerOutcome::Created(created.writer_projection))
         }
         Err(SyncError::HttpStatus { status: 409, .. }) => {
             let proj = fetch_verified_container_projection(
@@ -246,6 +271,18 @@ where
                 held_citations,
                 mutation_ctx,
             )?;
+            let parent_matches = projection_leaf_parent_id(&proj) == expected_parent_id.as_deref();
+            let actual_slot = proj
+                .get("path")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.last())
+                .and_then(|leaf| leaf.get("state"))
+                .and_then(|s| s.get("systemSlot"))
+                .and_then(Value::as_str);
+            let slot_matches = actual_slot == system_slot;
+            if !parent_matches || !slot_matches {
+                return Ok(NamedContainerOutcome::MovedElsewhere(proj));
+            }
             ensure_container_metadata_committed(
                 storage,
                 sync_client,
@@ -259,10 +296,90 @@ where
                 mutation_ctx,
                 known_keks,
             )?;
-            Ok((proj, false))
+            Ok(NamedContainerOutcome::ExistingInPlace(proj))
         }
         Err(err) => Err(SeedError::Sync(err)),
     }
+}
+
+pub(super) fn ensure_contacts_container_online<S, H, K, C, R>(
+    storage: &mut S,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    input: &mut SeedContinuityOnlineInput<'_>,
+) -> Result<String, SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let (existing, active_slot) = resolve_contacts_slots_and_existing(
+        storage,
+        input.root_id,
+        input.signing_private_key,
+        input.epoch1_user_encryption_secret_key,
+    )?;
+    if let Some(existing_id) = existing {
+        let proj = if let Some(cached) = input.container_projections.get(&existing_id).cloned() {
+            cached
+        } else {
+            let fetched = fetch_verified_container_projection(
+                sync_client,
+                &existing_id,
+                held_citations,
+                &input.mutation_ctx,
+            )?;
+            input
+                .container_projections
+                .insert(existing_id.clone(), fetched.clone());
+            fetched
+        };
+        ensure_container_metadata_committed(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            &existing_id,
+            &proj,
+            CONTACTS_CONTAINER_NAME,
+            Some(CONTACTS_CONTAINER_ICON),
+            &input.mutation_ctx,
+            &mut input.known_keks,
+        )?;
+        return Ok(existing_id);
+    }
+    let contacts_id =
+        seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
+    let proj = match create_or_fetch_named_container(
+        storage,
+        sync_client,
+        crypto,
+        rng,
+        held_citations,
+        input.root_projection.clone(),
+        &contacts_id,
+        Some(&active_slot),
+        CONTACTS_CONTAINER_NAME,
+        Some(CONTACTS_CONTAINER_ICON),
+        &input.mutation_ctx,
+        &mut input.known_keks,
+    )? {
+        NamedContainerOutcome::Created(p) | NamedContainerOutcome::ExistingInPlace(p) => p,
+        NamedContainerOutcome::MovedElsewhere(_) => {
+            return Err(SeedError::InvalidSpec(format!(
+                "existing Contacts container {contacts_id} disagrees with expected root parent or system slot"
+            )));
+        }
+    };
+    input
+        .container_projections
+        .insert(contacts_id.clone(), proj);
+    Ok(contacts_id)
 }
 
 pub(super) fn extract_container_path_refs(

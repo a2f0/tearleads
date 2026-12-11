@@ -24,7 +24,8 @@ use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjecti
 
 use super::SeedError;
 use super::container_metadata::{
-    create_or_fetch_named_container, ensure_container_metadata_committed, unique_child_folder_name,
+    NamedContainerOutcome, create_or_fetch_named_container, ensure_container_metadata_committed,
+    unique_child_folder_name,
 };
 use super::deterministic::{
     SYNC_REFUSALS_NAMESPACE, TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME,
@@ -157,7 +158,7 @@ where
         )?;
         return Ok(proj);
     }
-    let (proj, _) = create_or_fetch_named_container(
+    let proj = match create_or_fetch_named_container(
         storage,
         sync_client,
         crypto,
@@ -170,7 +171,11 @@ where
         None,
         mutation_ctx,
         known_keks,
-    )?;
+    )? {
+        NamedContainerOutcome::Created(p)
+        | NamedContainerOutcome::ExistingInPlace(p)
+        | NamedContainerOutcome::MovedElsewhere(p) => p,
+    };
     Ok(proj)
 }
 

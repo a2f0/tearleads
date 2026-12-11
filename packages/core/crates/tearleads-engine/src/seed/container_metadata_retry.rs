@@ -72,9 +72,7 @@ where
     )?;
 
     if let Some(last_queued) = queued.last() {
-        let (queued_name, queued_icon) = read_display_from_updates(&queued)?;
-        let local_vv = queued_end_version_vector(last_queued);
-        push_and_require_settled(
+        return flush_queued_container_metadata(
             storage,
             sync_client,
             crypto,
@@ -82,24 +80,15 @@ where
             held_citations,
             container_id,
             &metadata_doc_id,
-            doc_projection,
-            local_vv,
+            writer_projection,
+            &doc_projection,
+            existing.as_ref(),
+            &queued,
+            last_queued,
+            display_name,
+            icon,
             mutation_ctx,
             known_keks,
-        )?;
-        let committed_name = queued_name
-            .or_else(|| existing.as_ref().and_then(|c| c.display_name.clone()))
-            .unwrap_or_else(|| display_name.to_owned());
-        let committed_icon = queued_icon
-            .or_else(|| existing.as_ref().and_then(|c| c.icon.clone()))
-            .or_else(|| icon.map(str::to_owned));
-        return upsert_committed_container_display(
-            storage,
-            container_id,
-            writer_projection,
-            &committed_name,
-            committed_icon.as_deref(),
-            mutation_ctx.now_iso,
         );
     }
 
@@ -130,7 +119,7 @@ where
             write_icon,
             mutation_ctx.now_iso,
         )?;
-        push_and_require_settled(
+        let _ = push_and_require_settled(
             storage,
             sync_client,
             crypto,
@@ -152,6 +141,81 @@ where
         writer_projection,
         &final_name,
         final_icon.as_deref(),
+        &mutation_ctx.author.signer_user_id,
+        mutation_ctx.now_iso,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flush_queued_container_metadata<S, H, K, C, R>(
+    storage: &mut S,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    container_id: &str,
+    metadata_doc_id: &str,
+    writer_projection: &Value,
+    doc_projection: &Value,
+    existing: Option<&ContainerRecord>,
+    queued: &[DocumentHistoryUpdate],
+    last_queued: &DocumentHistoryUpdate,
+    display_name: &str,
+    icon: Option<&str>,
+    mutation_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let (queued_name, queued_icon) = read_display_from_updates(queued)?;
+    let local_vv = queued_end_version_vector(last_queued);
+    let had_remote_updates = push_and_require_settled(
+        storage,
+        sync_client,
+        crypto,
+        rng,
+        held_citations,
+        container_id,
+        metadata_doc_id,
+        doc_projection.clone(),
+        local_vv,
+        mutation_ctx,
+        known_keks,
+    )?;
+    let (resolved_name, resolved_icon) = if had_remote_updates {
+        pull_remote_container_metadata(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            container_id,
+            metadata_doc_id,
+            writer_projection,
+            doc_projection,
+            mutation_ctx,
+            known_keks,
+        )?
+    } else {
+        (queued_name, queued_icon)
+    };
+    let committed_name = resolved_name
+        .or_else(|| existing.and_then(|c| c.display_name.clone()))
+        .unwrap_or_else(|| display_name.to_owned());
+    let committed_icon = resolved_icon
+        .or_else(|| existing.and_then(|c| c.icon.clone()))
+        .or_else(|| icon.map(str::to_owned));
+    upsert_committed_container_display(
+        storage,
+        container_id,
+        writer_projection,
+        &committed_name,
+        committed_icon.as_deref(),
+        &mutation_ctx.author.signer_user_id,
         mutation_ctx.now_iso,
     )
 }
@@ -169,7 +233,7 @@ fn push_and_require_settled<S, H, K, C, R>(
     local_vv: Option<String>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
-) -> Result<(), SeedError>
+) -> Result<bool, SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -204,7 +268,11 @@ where
         known_keks,
     )?;
     match pushed.outcome {
-        DocumentPushOutcome::Synced { settled_count, .. } if settled_count >= 1 => Ok(()),
+        DocumentPushOutcome::Synced {
+            response,
+            settled_count,
+            ..
+        } if settled_count >= 1 => Ok(!response.updates.is_empty()),
         other => Err(SeedError::Sync(SyncError::Protocol(format!(
             "failed to retry container metadata display name for {container_id}: {other:?}"
         )))),
@@ -217,6 +285,7 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
     writer_projection: &Value,
     display_name: &str,
     icon: Option<&str>,
+    actor_user_id: &str,
     now_iso: &str,
 ) -> Result<(), SeedError> {
     if let Some(mut ctr) = get_container(storage, container_id)? {
@@ -255,6 +324,7 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
         .get("systemSlot")
         .and_then(Value::as_str)
         .map(str::to_owned);
+    let effective_access_level = derive_effective_access_level(writer_projection, actor_user_id);
     upsert_container(
         storage,
         &ContainerRecord {
@@ -265,15 +335,47 @@ pub(super) fn upsert_committed_container_display<S: StoragePort + ?Sized>(
             system_slot,
             display_name: Some(display_name.to_owned()),
             icon: icon.map(str::to_owned),
-            effective_access_level: "admin".to_owned(),
+            effective_access_level,
             root_lane_member: parent_id.is_none(),
             local_created_at: now_iso.to_owned(),
             local_updated_at: now_iso.to_owned(),
-            server_created_at: Some(now_iso.to_owned()),
-            server_updated_at: Some(now_iso.to_owned()),
+            server_created_at: None,
+            server_updated_at: None,
         },
     )?;
     Ok(())
+}
+
+fn derive_effective_access_level(writer_projection: &Value, actor_user_id: &str) -> String {
+    let mut best_rank = 0_u8;
+    if let Some(path) = writer_projection.get("path").and_then(Value::as_array) {
+        for bundle in path {
+            if let Some(grants) = bundle
+                .get("state")
+                .and_then(|s| s.get("directGrants"))
+                .and_then(Value::as_array)
+            {
+                for g in grants {
+                    if g.get("subjectType").and_then(Value::as_str) == Some("user")
+                        && g.get("subjectId").and_then(Value::as_str) == Some(actor_user_id)
+                    {
+                        let rank = match g.get("accessLevel").and_then(Value::as_str) {
+                            Some("admin") => 3,
+                            Some("write") => 2,
+                            Some("read") => 1,
+                            _ => 0,
+                        };
+                        best_rank = best_rank.max(rank);
+                    }
+                }
+            }
+        }
+    }
+    match best_rank {
+        3 => "admin".to_owned(),
+        1 => "read".to_owned(),
+        _ => "write".to_owned(),
+    }
 }
 
 fn fetch_verified_metadata_doc_projection<H, K>(

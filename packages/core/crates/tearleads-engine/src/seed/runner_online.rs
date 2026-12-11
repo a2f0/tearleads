@@ -19,11 +19,10 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use super::SeedError;
 use super::calendar_resolve::format_utc_iso_date;
 use super::container_metadata::{
-    create_or_fetch_named_container, ensure_container_metadata_committed, unique_child_folder_name,
+    NamedContainerOutcome, create_or_fetch_named_container, ensure_contacts_container_online,
+    ensure_container_metadata_committed, unique_child_folder_name,
 };
-use super::deterministic::{
-    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_folder_id, seed_system_container_id,
-};
+use super::deterministic::seed_folder_id;
 use super::documents::{
     ContinuityFolder, continuity_documents, continuity_folders, continuity_groups,
 };
@@ -32,7 +31,6 @@ use super::roster::{
     MemberRegistrar, RosterProvisioningContext, RosterSeedReport, grant_folder_groups,
     provision_roster_groups,
 };
-use super::runner::resolve_contacts_slots_and_existing;
 use super::runner_online_docs::seed_one_document_online;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_assets};
 
@@ -218,79 +216,6 @@ where
     Ok(report)
 }
 
-fn ensure_contacts_container_online<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    input: &mut SeedContinuityOnlineInput<'_>,
-) -> Result<String, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let (existing, active_slot) = resolve_contacts_slots_and_existing(
-        storage,
-        input.root_id,
-        input.signing_private_key,
-        input.epoch1_user_encryption_secret_key,
-    )?;
-    if let Some(existing_id) = existing {
-        let proj = if let Some(cached) = input.container_projections.get(&existing_id).cloned() {
-            cached
-        } else {
-            let fetched = fetch_verified_container_projection(
-                sync_client,
-                &existing_id,
-                held_citations,
-                &input.mutation_ctx,
-            )?;
-            input
-                .container_projections
-                .insert(existing_id.clone(), fetched.clone());
-            fetched
-        };
-        ensure_container_metadata_committed(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
-            &existing_id,
-            &proj,
-            CONTACTS_CONTAINER_NAME,
-            Some(CONTACTS_CONTAINER_ICON),
-            &input.mutation_ctx,
-            &mut input.known_keks,
-        )?;
-        return Ok(existing_id);
-    }
-    let contacts_id =
-        seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
-    let (proj, _) = create_or_fetch_named_container(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        input.root_projection.clone(),
-        &contacts_id,
-        Some(&active_slot),
-        CONTACTS_CONTAINER_NAME,
-        Some(CONTACTS_CONTAINER_ICON),
-        &input.mutation_ctx,
-        &mut input.known_keks,
-    )?;
-    input
-        .container_projections
-        .insert(contacts_id.clone(), proj);
-    Ok(contacts_id)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn seed_folders_online<S, B, H, C, R, K, A>(
     storage: &mut S,
@@ -468,7 +393,7 @@ where
             ))
         })?;
     let display_name = unique_child_folder_name(storage, parent_id, &folder.name)?;
-    let (proj, created_new) = create_or_fetch_named_container(
+    let proj = match create_or_fetch_named_container(
         storage,
         sync_client,
         crypto,
@@ -481,12 +406,20 @@ where
         None,
         &input.mutation_ctx,
         &mut input.known_keks,
-    )?;
-    if created_new {
-        report.folders_created += 1;
-    } else {
-        report.folders_existing += 1;
-    }
+    )? {
+        NamedContainerOutcome::Created(p) => {
+            report.folders_created += 1;
+            p
+        }
+        NamedContainerOutcome::ExistingInPlace(p) => {
+            report.folders_existing += 1;
+            p
+        }
+        NamedContainerOutcome::MovedElsewhere(_) => {
+            report.folders_left += 1;
+            return Ok(None);
+        }
+    };
     input
         .container_projections
         .insert(folder_id.clone(), proj.clone());

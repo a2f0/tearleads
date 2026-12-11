@@ -1,4 +1,6 @@
-//! Local collaborative note and file addition persistence helpers.
+//! Local offline demo collaborative note and file addition persistence
+//! helpers. Uses deterministic per-document peer IDs; local offline demo
+//! additions are attributed to the local writer user ID.
 
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
@@ -9,7 +11,7 @@ use tearleads_client::repos::history::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::DocumentRowAttribution;
-use crate::crdt::{decode_base64, encode_base64, import_snapshot};
+use crate::crdt::{create_document, decode_base64, encode_base64, import_snapshot};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
 use super::SeedError;
@@ -27,7 +29,7 @@ pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
     let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
         return Ok(0);
     };
-    let doc = LoroDoc::new();
+    let doc = create_document(format!("local-note-addition:{local_id}").as_bytes())?;
     import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
     let mut applied = 0_usize;
     for add in additions {
@@ -63,7 +65,7 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
         return Ok(0);
     };
-    let doc = LoroDoc::new();
+    let doc = create_document(format!("local-file-addition:{local_id}").as_bytes())?;
     import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
     let mut applied = 0_usize;
     for (idx, add) in additions.iter().enumerate() {
