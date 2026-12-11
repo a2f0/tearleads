@@ -1,9 +1,4 @@
-import type {
-  RemoveUserDeviceOutcome,
-  RenameUserDeviceOutcome,
-  UpdateUserDeviceDescriptorOutcome,
-  UserDeviceSummary,
-} from "@tearleads/client-sdk";
+import type { Tearleads } from "@tearleads/client-sdk";
 import { type Dispatch, useCallback, useEffect, useEffectEvent } from "react";
 import { descriptorFromDraft } from "../../../components/identity/device-descriptor/deviceDescriptorText";
 import { useLog } from "../../../providers/logging/LogProvider";
@@ -11,38 +6,120 @@ import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
-import type { DevicesEvent, DevicesMutationState } from "./devicesState";
+import {
+  type BusyDevicesMutation,
+  type DevicesEvent,
+  type DevicesMutationState,
+  isDevicesMutationBusy,
+} from "./devicesState";
 
-type SavingDescriptor = Extract<
-  DevicesMutationState,
-  { readonly status: "saving-descriptor" }
+/**
+ * How a commit ended: a line to log, or the error to show. `refresh` reads
+ * the list again, as after a commit that found its device already gone.
+ */
+type CommitOutcome =
+  | {
+      readonly status: "done";
+      readonly message: string;
+      readonly refresh: boolean;
+    }
+  | {
+      readonly status: "refused";
+      readonly error: string;
+      readonly refresh: boolean;
+    };
+
+/** What to log and show when a commit throws. */
+const COMMIT_FAILURES = {
+  removing: {
+    fallback: "Could not remove device.",
+    log: "Failed to remove device",
+  },
+  renaming: {
+    fallback: "Could not rename device.",
+    log: "Failed to rename device",
+  },
+  "saving-descriptor": {
+    fallback: "Could not update device.",
+    log: "Failed to update device platform",
+  },
+} as const satisfies Record<
+  BusyDevicesMutation["status"],
+  { readonly fallback: string; readonly log: string }
 >;
 
-function renameOutcomeError(
-  outcome: Exclude<RenameUserDeviceOutcome, { readonly status: "renamed" }>,
-): string {
-  return outcome.status === "not_active"
-    ? "That device is no longer active."
-    : `Could not rename device: ${outcome.reason}`;
-}
-
-function describeOutcomeError(
-  outcome: Exclude<
-    UpdateUserDeviceDescriptorOutcome,
-    { readonly status: "updated" }
-  >,
-): string {
-  return outcome.status === "not_active"
-    ? "That device is no longer active."
-    : `Could not update device: ${outcome.reason}`;
-}
-
-function removeOutcomeError(
-  outcome: Exclude<RemoveUserDeviceOutcome, { readonly status: "removed" }>,
-): string {
-  return outcome.status === "not_active"
-    ? "That device was already removed."
-    : `Could not remove device: ${outcome.reason}`;
+async function commitMutation(
+  tearleads: Tearleads,
+  mutation: BusyDevicesMutation,
+): Promise<CommitOutcome> {
+  switch (mutation.status) {
+    case "renaming": {
+      const outcome = await tearleads.devices.rename(
+        mutation.deviceId,
+        mutation.draft.trim() || null,
+      );
+      if (outcome.status === "renamed") {
+        return { message: "Device renamed", refresh: true, status: "done" };
+      }
+      return outcome.status === "not_active"
+        ? {
+            error: "That device is no longer active.",
+            refresh: true,
+            status: "refused",
+          }
+        : {
+            error: `Could not rename device: ${outcome.reason}`,
+            refresh: false,
+            status: "refused",
+          };
+    }
+    case "saving-descriptor": {
+      const outcome = await tearleads.devices.updateDescriptor(
+        mutation.deviceId,
+        descriptorFromDraft(mutation.draft),
+      );
+      if (outcome.status === "updated") {
+        return {
+          message: "Device platform updated",
+          refresh: true,
+          status: "done",
+        };
+      }
+      return outcome.status === "not_active"
+        ? {
+            error: "That device is no longer active.",
+            refresh: true,
+            status: "refused",
+          }
+        : {
+            error: `Could not update device: ${outcome.reason}`,
+            refresh: false,
+            status: "refused",
+          };
+    }
+    case "removing": {
+      const outcome = await tearleads.devices.remove(mutation.device.deviceId);
+      if (outcome.status === "removed") {
+        // Removing this install signs it out; there is no list to read.
+        return {
+          message: "Device removed",
+          refresh: !outcome.thisInstall,
+          status: "done",
+        };
+      }
+      return outcome.status === "not_active"
+        ? {
+            error: "That device was already removed.",
+            refresh: true,
+            status: "refused",
+          }
+        : {
+            error: `Could not remove device: ${outcome.reason}`,
+            refresh: false,
+            status: "refused",
+          };
+    }
+  }
 }
 
 function errorMessageOr(error: unknown, fallback: string): string {
@@ -50,149 +127,77 @@ function errorMessageOr(error: unknown, fallback: string): string {
 }
 
 /**
- * Saves a device's corrected descriptor on entering `saving-descriptor`, then
- * reads the list again. The save belongs to that state's request: a second
- * submit cannot start another, and a save that finishes after the section
- * unmounts or leaves the state changes nothing.
+ * Reads the device list, and commits a rename, descriptor save, or removal on
+ * entering its in-flight state. A commit belongs to that state's request: a
+ * second submit cannot start another, and one that finishes after the section
+ * unmounts, changes scope, or leaves the state changes nothing.
  */
-export function useDeviceDescriptorSaveEffect(
+export function useDevicesSectionActions(
   mutation: DevicesMutationState | null,
   dispatch: Dispatch<DevicesEvent>,
-  refreshDevices: () => Promise<void>,
 ) {
   const tearleads = useTearleads();
   const scope = useTearleadsRuntime().state.domainScope;
   const { log, logError } = useLog();
-  const saving = mutation?.status === "saving-descriptor" ? mutation : null;
 
-  // Read at call time, so a new logger or SDK reference never restarts a save.
-  const save = useEffectEvent(
-    async (
-      { deviceId, draft, request }: SavingDescriptor,
-      isCurrent: () => boolean,
-    ) => {
-      const current = () => isCurrent() && tearleads.domainScope === scope;
-      const finish = (error: string | null) =>
-        dispatch({ error, request, type: "describe-finished" });
+  /** Reads the list again, showing `error` beside it once it arrives. */
+  const refreshDevices = useCallback(
+    async (error: string | null = null) => {
+      if (tearleads.domainScope !== scope) return;
+      const request = Symbol("list-devices");
+      dispatch({ error, request, type: "load" });
       try {
-        const outcome = await tearleads.devices.updateDescriptor(
-          deviceId,
-          descriptorFromDraft(draft),
-        );
+        const devices = await tearleads.devices.list();
+        if (tearleads.domainScope !== scope) return;
+        dispatch({ devices, request, type: "loaded" });
+      } catch (loadError: unknown) {
+        if (tearleads.domainScope !== scope) return;
+        logError("Failed to load devices", loadError);
+        dispatch({
+          message: "Could not load account devices.",
+          request,
+          type: "load-failed",
+        });
+      }
+    },
+    [dispatch, logError, scope, tearleads],
+  );
+
+  // Read at call time, so a new logger or SDK reference never restarts a commit.
+  const commit = useEffectEvent(
+    async (pending: BusyDevicesMutation, isCurrent: () => boolean) => {
+      const current = () => isCurrent() && tearleads.domainScope === scope;
+      const { request } = pending;
+      try {
+        const outcome = await commitMutation(tearleads, pending);
         if (!current()) return;
-        if (outcome.status !== "updated") {
-          finish(describeOutcomeError(outcome));
-          return;
-        }
-        log("Device platform updated");
-        finish(null);
-        await refreshDevices();
+        const error = outcome.status === "done" ? null : outcome.error;
+        if (outcome.status === "done") log(outcome.message);
+        dispatch({ error, request, type: "mutation-finished" });
+        if (outcome.refresh) await refreshDevices(error);
       } catch (error: unknown) {
         if (!current()) return;
-        logError("Failed to update device platform", error);
-        finish(errorMessageOr(error, "Could not update device."));
+        const failure = COMMIT_FAILURES[pending.status];
+        logError(failure.log, error);
+        dispatch({
+          error: errorMessageOr(error, failure.fallback),
+          request,
+          type: "mutation-finished",
+        });
       }
     },
   );
 
+  const busy =
+    mutation !== null && isDevicesMutationBusy(mutation) ? mutation : null;
   useEffect(() => {
-    if (saving === null) return;
+    if (busy === null) return;
     let current = true;
-    void save(saving, () => current);
+    void commit(busy, () => current);
     return () => {
       current = false;
     };
-  }, [saving]);
-}
+  }, [busy]);
 
-export function useDevicesSectionActions(dispatch: Dispatch<DevicesEvent>) {
-  const tearleads = useTearleads();
-  const scope = useTearleadsRuntime().state.domainScope;
-  const { log, logError } = useLog();
-
-  const refreshDevices = useCallback(async () => {
-    if (tearleads.domainScope !== scope) return;
-    const request = Symbol("list-devices");
-    dispatch({ request, type: "load" });
-    try {
-      const devices = await tearleads.devices.list();
-      if (tearleads.domainScope !== scope) return;
-      dispatch({ devices, request, type: "loaded" });
-    } catch (error: unknown) {
-      if (tearleads.domainScope !== scope) return;
-      logError("Failed to load devices", error);
-      dispatch({
-        message: "Could not load account devices.",
-        request,
-        type: "load-failed",
-      });
-    }
-  }, [dispatch, logError, scope, tearleads]);
-
-  const renameDevice = useCallback(
-    async (deviceId: string, draft: string) => {
-      const request = Symbol("rename-device");
-      dispatch({ request, type: "submit-rename" });
-      try {
-        const outcome = await tearleads.devices.rename(
-          deviceId,
-          draft.trim() || null,
-        );
-        if (tearleads.domainScope !== scope) return;
-        if (outcome.status === "renamed") {
-          log("Device renamed");
-          dispatch({ error: null, request, type: "rename-finished" });
-          await refreshDevices();
-          return;
-        }
-        dispatch({
-          error: renameOutcomeError(outcome),
-          request,
-          type: "rename-finished",
-        });
-      } catch (error: unknown) {
-        if (tearleads.domainScope !== scope) return;
-        logError("Failed to rename device", error);
-        dispatch({
-          error: errorMessageOr(error, "Could not rename device."),
-          request,
-          type: "rename-finished",
-        });
-      }
-    },
-    [dispatch, log, logError, refreshDevices, scope, tearleads],
-  );
-
-  const removeDevice = useCallback(
-    async (device: UserDeviceSummary) => {
-      const request = Symbol("remove-device");
-      dispatch({ request, type: "confirm-remove" });
-      try {
-        const outcome = await tearleads.devices.remove(device.deviceId);
-        if (tearleads.domainScope !== scope) return;
-        if (outcome.status === "removed") {
-          log("Device removed");
-          dispatch({ error: null, request, type: "remove-finished" });
-          if (!outcome.thisInstall) await refreshDevices();
-          return;
-        }
-        dispatch({
-          error: removeOutcomeError(outcome),
-          request,
-          type: "remove-finished",
-        });
-      } catch (error: unknown) {
-        if (tearleads.domainScope !== scope) return;
-        logError("Failed to remove device", error);
-        dispatch({
-          error: errorMessageOr(error, "Could not remove device."),
-          request,
-          type: "remove-finished",
-        });
-      }
-    },
-    [dispatch, log, logError, refreshDevices, scope, tearleads],
-  );
-
-  return { refreshDevices, removeDevice, renameDevice, scope };
+  return { refreshDevices, scope };
 }

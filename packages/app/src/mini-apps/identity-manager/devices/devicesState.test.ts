@@ -17,10 +17,15 @@ test("load ignores stale requests and does not interrupt in-flight mutations", (
   const req1 = Symbol("load-1");
   const req2 = Symbol("load-2");
   let state = transitionDevicesState(createInitialDevicesState(), {
+    error: null,
     request: req1,
     type: "load",
   });
-  state = transitionDevicesState(state, { request: req2, type: "load" });
+  state = transitionDevicesState(state, {
+    error: null,
+    request: req2,
+    type: "load",
+  });
   // Stale load-1 response is ignored.
   state = transitionDevicesState(state, {
     devices: [],
@@ -74,7 +79,11 @@ test("load ignores stale requests and does not interrupt in-flight mutations", (
     state,
   );
   expect(
-    transitionDevicesState(state, { request: Symbol("load-3"), type: "load" }),
+    transitionDevicesState(state, {
+      error: null,
+      request: Symbol("load-3"),
+      type: "load",
+    }),
   ).toBe(state);
   expect(transitionDevicesState(state, { type: "scope-reset" }).status).toBe(
     "loading",
@@ -85,13 +94,13 @@ test("load ignores stale requests and does not interrupt in-flight mutations", (
     transitionDevicesState(state, {
       error: "stale",
       request: Symbol("stale-rename"),
-      type: "rename-finished",
+      type: "mutation-finished",
     }),
   ).toBe(state);
   state = transitionDevicesState(state, {
     error: null,
     request: renameReq,
-    type: "rename-finished",
+    type: "mutation-finished",
   });
   expect(state).toEqual({
     devices: [laptop],
@@ -105,6 +114,7 @@ test("remove confirmation allows cancel before submit and blocks cancel while re
   const loadReq = Symbol("load");
   let state = transitionDevicesState(
     transitionDevicesState(createInitialDevicesState(), {
+      error: null,
       request: loadReq,
       type: "load",
     }),
@@ -130,7 +140,7 @@ test("remove confirmation allows cancel before submit and blocks cancel while re
   state = transitionDevicesState(state, {
     error: "Offline",
     request: removeReq,
-    type: "remove-finished",
+    type: "mutation-finished",
   });
   expect(state).toEqual({
     devices: [laptop],
@@ -144,6 +154,7 @@ test("editing a descriptor saves once, ignores a stale finish, and holds while s
   const load = Symbol("load");
   let state = transitionDevicesState(
     transitionDevicesState(createInitialDevicesState(), {
+      error: null,
       request: load,
       type: "load",
     }),
@@ -184,23 +195,104 @@ test("editing a descriptor saves once, ignores a stale finish, and holds while s
     state,
   );
   expect(
-    transitionDevicesState(state, { request: Symbol("load"), type: "load" }),
+    transitionDevicesState(state, {
+      error: null,
+      request: Symbol("load"),
+      type: "load",
+    }),
   ).toBe(state);
   expect(
     transitionDevicesState(state, {
       error: null,
       request: Symbol("stale"),
-      type: "describe-finished",
+      type: "mutation-finished",
     }),
   ).toBe(state);
   state = transitionDevicesState(state, {
     error: "Could not update device: offline",
     request: save,
-    type: "describe-finished",
+    type: "mutation-finished",
   });
   expect(state).toMatchObject({
     error: "Could not update device: offline",
     mutation: { status: "idle" },
     status: "ready",
   });
+});
+
+test("a reload keeps the error that asked for it, and a finish needs its own request", () => {
+  const load = Symbol("load");
+  let state = transitionDevicesState(
+    transitionDevicesState(createInitialDevicesState(), {
+      error: null,
+      request: load,
+      type: "load",
+    }),
+    { devices: [laptop], request: load, type: "loaded" },
+  );
+  state = transitionDevicesState(state, {
+    deviceId: laptop.deviceId,
+    initialLabel: "MacBook Pro",
+    type: "start-rename",
+  });
+  const rename = Symbol("rename");
+  state = transitionDevicesState(state, {
+    request: rename,
+    type: "submit-rename",
+  });
+  // A second submit while renaming starts nothing.
+  expect(
+    transitionDevicesState(state, {
+      request: Symbol("again"),
+      type: "submit-rename",
+    }),
+  ).toBe(state);
+  // Another mutation's finish, even with a busy state's shape, is ignored.
+  expect(
+    transitionDevicesState(state, {
+      error: "stale",
+      request: Symbol("remove"),
+      type: "mutation-finished",
+    }),
+  ).toBe(state);
+
+  // The device was removed elsewhere: the list is read again and the reason stays.
+  const gone = "That device is no longer active.";
+  state = transitionDevicesState(state, {
+    error: gone,
+    request: rename,
+    type: "mutation-finished",
+  });
+  const reload = Symbol("reload");
+  state = transitionDevicesState(state, {
+    error: gone,
+    request: reload,
+    type: "load",
+  });
+  expect(state).toEqual({
+    devices: [laptop],
+    error: gone,
+    request: reload,
+    status: "loading",
+  });
+  expect(
+    transitionDevicesState(state, {
+      devices: [],
+      request: reload,
+      type: "loaded",
+    }),
+  ).toEqual({
+    devices: [],
+    error: gone,
+    mutation: { status: "idle" },
+    status: "ready",
+  });
+  // A failed reload says why it failed instead.
+  expect(
+    transitionDevicesState(state, {
+      message: "Could not load account devices.",
+      request: reload,
+      type: "load-failed",
+    }),
+  ).toMatchObject({ error: "Could not load account devices." });
 });
