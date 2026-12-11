@@ -3,6 +3,9 @@
 //! materialization over [`tearleads_client::ports::StoragePort`], encrypted
 //! blob v2 streaming, and `.tbu` v19 backup export/restore pipelines.
 
+/// User registration, device enrollment/management, multi-device pairing, 2FA,
+/// and active session workflows over `tearleads-client` ports.
+pub mod auth;
 /// End-to-end `.tbu` v19 local backup codec, export, and verified restore.
 pub mod backup;
 /// Encrypted Blob Store v2 chunked AES-256-GCM streaming and PBKDF2-SHA256.
@@ -20,6 +23,14 @@ pub mod projectors;
 /// authentication/device-chain verification, and principal policy sync.
 pub mod sync;
 
+#[cfg(test)]
+mod auth_device_enrollment_tests;
+#[cfg(test)]
+mod auth_device_pairing_tests;
+#[cfg(test)]
+mod auth_register_tests;
+#[cfg(test)]
+mod auth_two_factor_sessions_tests;
 #[cfg(test)]
 mod backup_e2e_tests;
 #[cfg(test)]
