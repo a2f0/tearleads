@@ -27,8 +27,17 @@ function requireEnv(name: string): string {
   return value;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function parseQuery(text: string): Query {
-  const query: unknown = JSON.parse(text);
+  let query: unknown;
+  try {
+    query = JSON.parse(text);
+  } catch (error) {
+    fail(`Invalid query JSON: ${errorMessage(error)}`);
+  }
   if (
     typeof query === "object" &&
     query !== null &&
@@ -92,7 +101,5 @@ async function waitForDatabase(): Promise<void> {
 }
 
 waitForDatabase().catch((error: unknown) => {
-  fail(
-    `PlanetScale readiness request failed: ${error instanceof Error ? error.message : String(error)}`,
-  );
+  fail(`PlanetScale readiness request failed: ${errorMessage(error)}`);
 });
