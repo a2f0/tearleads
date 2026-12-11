@@ -12,6 +12,14 @@ layout, or particular CI job names.
 
 ## Select reviewer
 
+Choose only among enabled reviewers. The user turns reviewers off for every
+repository on the machine with `review.disabled` in agent-tool's user config,
+for example while a subscription lapses. `agent-tool doctor` reports the file as
+`reviewers.userConfig` (by default `~/.config/agent-tool/config.json`) and lists
+`reviewers.enabled`; `agent-tool review` refuses a disabled reviewer. Never try
+or fall back to a disabled reviewer, and change that file only when the user
+asks. When the user requests a disabled reviewer, say so and name the file.
+
 Select an independent reviewer on a different model/provider from the author
 when possible, not merely a different CLI: Hermes, OpenCode, and `agy` can share
 models with another harness. Pass `--model <id>` on `agent-tool review` to
@@ -22,10 +30,11 @@ Prefer `claude`, `codex`, or `opencode` for wide cross-file caller or reference
 checks when available: `agy` permits only `read_file` on the snapshot (no grep
 or glob). Hermes can coordinate this skill but is not a `review` adapter. Honor
 a requested reviewer, model, or effort (`low`, `medium`, `high`, `xhigh`, or
-`max`). Run `agent-tool doctor` if CLI compatibility is uncertain.
+`max`). Run `agent-tool doctor` once before choosing, and again if CLI
+compatibility is uncertain.
 
 If a CLI is unavailable, out of credits, or returns an unusable review, fall
-back to another available independent provider and disclose the fallback. Never
+back to another enabled independent provider and disclose the fallback. Never
 silently convert a failed review into `CLEAN` or call an in-session review
 independent.
 
