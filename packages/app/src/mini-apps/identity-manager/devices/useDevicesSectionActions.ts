@@ -4,17 +4,19 @@ import type {
   UpdateUserDeviceDescriptorOutcome,
   UserDeviceSummary,
 } from "@tearleads/client-sdk";
-import { type Dispatch, useCallback } from "react";
-import {
-  type DeviceDescriptorDraft,
-  descriptorFromDraft,
-} from "../../../components/identity/device-descriptor/deviceDescriptorText";
+import { type Dispatch, useCallback, useEffect, useEffectEvent } from "react";
+import { descriptorFromDraft } from "../../../components/identity/device-descriptor/deviceDescriptorText";
 import { useLog } from "../../../providers/logging/LogProvider";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
-import type { DevicesEvent } from "./devicesState";
+import type { DevicesEvent, DevicesMutationState } from "./devicesState";
+
+type SavingDescriptor = Extract<
+  DevicesMutationState,
+  { readonly status: "saving-descriptor" }
+>;
 
 function renameOutcomeError(
   outcome: Exclude<RenameUserDeviceOutcome, { readonly status: "renamed" }>,
@@ -47,47 +49,61 @@ function errorMessageOr(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-/** Saves a device's corrected descriptor, then reads the list again. */
-export function useUpdateDeviceDescriptor(
+/**
+ * Saves a device's corrected descriptor on entering `saving-descriptor`, then
+ * reads the list again. The save belongs to that state's request: a second
+ * submit cannot start another, and a save that finishes after the section
+ * unmounts or leaves the state changes nothing.
+ */
+export function useDeviceDescriptorSaveEffect(
+  mutation: DevicesMutationState | null,
   dispatch: Dispatch<DevicesEvent>,
   refreshDevices: () => Promise<void>,
 ) {
   const tearleads = useTearleads();
   const scope = useTearleadsRuntime().state.domainScope;
   const { log, logError } = useLog();
-  return useCallback(
-    async (deviceId: string, draft: DeviceDescriptorDraft) => {
-      const request = Symbol("update-device-descriptor");
-      dispatch({ request, type: "submit-describe" });
+  const saving = mutation?.status === "saving-descriptor" ? mutation : null;
+
+  // Read at call time, so a new logger or SDK reference never restarts a save.
+  const save = useEffectEvent(
+    async (
+      { deviceId, draft, request }: SavingDescriptor,
+      isCurrent: () => boolean,
+    ) => {
+      const finish = (error: string | null) => {
+        if (isCurrent() && tearleads.domainScope === scope) {
+          dispatch({ error, request, type: "describe-finished" });
+          return true;
+        }
+        return false;
+      };
       try {
         const outcome = await tearleads.devices.updateDescriptor(
           deviceId,
           descriptorFromDraft(draft),
         );
-        if (tearleads.domainScope !== scope) return;
-        if (outcome.status === "updated") {
-          log("Device platform updated");
-          dispatch({ error: null, request, type: "describe-finished" });
-          await refreshDevices();
+        if (outcome.status !== "updated") {
+          finish(describeOutcomeError(outcome));
           return;
         }
-        dispatch({
-          error: describeOutcomeError(outcome),
-          request,
-          type: "describe-finished",
-        });
+        log("Device platform updated");
+        if (finish(null)) await refreshDevices();
       } catch (error: unknown) {
-        if (tearleads.domainScope !== scope) return;
         logError("Failed to update device platform", error);
-        dispatch({
-          error: errorMessageOr(error, "Could not update device."),
-          request,
-          type: "describe-finished",
-        });
+        finish(errorMessageOr(error, "Could not update device."));
       }
     },
-    [dispatch, log, logError, refreshDevices, scope, tearleads],
   );
+
+  useEffect(() => {
+    if (saving === null) return;
+    let current = true;
+    void save(saving, () => current);
+    return () => {
+      current = false;
+    };
+  }, [saving]);
 }
 
 export function useDevicesSectionActions(dispatch: Dispatch<DevicesEvent>) {

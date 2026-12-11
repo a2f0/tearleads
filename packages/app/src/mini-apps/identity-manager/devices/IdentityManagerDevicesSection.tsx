@@ -39,8 +39,8 @@ import {
   transitionDevicesState,
 } from "./devicesState";
 import {
+  useDeviceDescriptorSaveEffect,
   useDevicesSectionActions,
-  useUpdateDeviceDescriptor,
 } from "./useDevicesSectionActions";
 import "./IdentityManagerDevices.css";
 
@@ -266,17 +266,12 @@ function DeviceListItem({
   disabled,
   dispatch,
   mutation,
-  onDescribeSubmit,
   onRenameSubmit,
 }: {
   readonly device: UserDeviceSummary;
   readonly disabled: boolean;
   readonly dispatch: Dispatch<DevicesEvent>;
   readonly mutation: DevicesMutationState | null;
-  readonly onDescribeSubmit: (
-    deviceId: string,
-    draft: DeviceDescriptorDraft,
-  ) => void;
   readonly onRenameSubmit: (
     event: FormEvent<HTMLFormElement>,
     deviceId: string,
@@ -333,7 +328,12 @@ function DeviceListItem({
           onDraftChange={(next) =>
             dispatch({ draft: next, type: "change-descriptor-draft" })
           }
-          onSubmit={() => onDescribeSubmit(device.deviceId, edit.draft)}
+          onSubmit={() =>
+            dispatch({
+              request: Symbol("update-device-descriptor"),
+              type: "submit-describe",
+            })
+          }
           saving={edit.saving}
         />
       )}
@@ -350,10 +350,6 @@ export function IdentityManagerDevicesSection() {
   const [pairDialogOpen, setPairDialogOpen] = useState(false);
   const { refreshDevices, removeDevice, renameDevice, scope } =
     useDevicesSectionActions(dispatch);
-  const updateDeviceDescriptor = useUpdateDeviceDescriptor(
-    dispatch,
-    refreshDevices,
-  );
 
   useEffect(() => {
     void scope;
@@ -362,6 +358,7 @@ export function IdentityManagerDevicesSection() {
   }, [refreshDevices, scope]);
 
   const mutation = state.status === "ready" ? state.mutation : null;
+  useDeviceDescriptorSaveEffect(mutation, dispatch, refreshDevices);
   const mutating = mutation !== null && isDevicesMutationBusy(mutation);
   const rowDisabled = state.status !== "ready" || mutation?.status !== "idle";
 
@@ -404,9 +401,6 @@ export function IdentityManagerDevicesSection() {
               dispatch={dispatch}
               key={device.deviceId}
               mutation={mutation}
-              onDescribeSubmit={(deviceId, draft) =>
-                void updateDeviceDescriptor(deviceId, draft)
-              }
               onRenameSubmit={(event, deviceId, draft) => {
                 event.preventDefault();
                 void renameDevice(deviceId, draft);

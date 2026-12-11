@@ -330,3 +330,67 @@ test("edits a device's platform, refusing one it cannot seal, and clears it", as
     Reflect.set(globalThis, "WebSocket", originalWebSocket);
   }
 });
+
+test("saves a device's platform once per submit and says why a save failed", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+  const device: UserDeviceSummary = {
+    addedAt: "2026-12-04T01:00:00.000Z",
+    descriptor: null,
+    deviceId: "55555555-5555-4555-8555-555555555555",
+    isThisInstall: false,
+    label: "Old laptop",
+  };
+  let finishSave: (outcome: { readonly status: "not_active" }) => void = () =>
+    undefined;
+  let saves = 0;
+  try {
+    const view = render(
+      <IdentityManagerTestRuntime
+        hostConfig={TEST_HOST_CONFIG}
+        onTearleadsReady={(sdk) => {
+          spyOn(sdk, "requestWebSocketTicket").mockResolvedValue(null);
+          spyOn(sdk.devices, "list").mockResolvedValue([device]);
+          spyOn(sdk.devices, "updateDescriptor").mockImplementation(() => {
+            saves += 1;
+            return new Promise((resolve) => {
+              finishSave = resolve;
+            });
+          });
+        }}
+      >
+        <IdentityManagerDevicesSection />
+      </IdentityManagerTestRuntime>,
+    );
+    await waitFor(() => {
+      expect(view.getByText("Old laptop")).toBeTruthy();
+    });
+    fireEvent.click(view.getByRole("button", { name: "Edit platform" }));
+    fireEvent.change(view.getByLabelText("Platform"), {
+      target: { value: "linux" },
+    });
+    const form = view.getByRole("button", { name: "Save" }).closest("form");
+    if (!form) throw new Error("the platform form renders");
+
+    // Two submits before React renders the first: one save.
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await waitFor(() => {
+      expect(saves).toBe(1);
+    });
+    await act(async () => {
+      finishSave({ status: "not_active" });
+    });
+    await waitFor(() => {
+      expect(view.getByRole("alert").textContent).toContain(
+        "That device is no longer active.",
+      );
+    });
+    expect(saves).toBe(1);
+    expect(view.queryByLabelText("Platform")).toBeNull();
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+});
