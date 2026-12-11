@@ -56,8 +56,7 @@ function isPosInt(value: unknown): boolean {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
-const MIN_CLAIM_TOKEN_LEN = 16;
-const MAX_CLAIM_TOKEN_LEN = 256;
+const CLAIM_TOKEN_ASCII_PATTERN = /^[!-~]{16,256}$/;
 
 const SECRET_CONTAINER_OPS = new Set<string>([
   "create",
@@ -72,11 +71,7 @@ const SECRET_AUTH_OPS = new Set<string>([
 ]);
 
 function isValidClaimToken(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    value.length >= MIN_CLAIM_TOKEN_LEN &&
-    value.length <= MAX_CLAIM_TOKEN_LEN
-  );
+  return typeof value === "string" && CLAIM_TOKEN_ASCII_PATTERN.test(value);
 }
 
 function isOptClaimToken(value: unknown): boolean {
@@ -345,8 +340,7 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       if (!isKnownOperation(op, REMOTE_ORG_OPS)) return false;
       const token = prop(input, "claimToken");
       const needsToken =
-        op === "billing" &&
-        prop(input, "action") === "createStripeCheckoutSession";
+        op === "billing" && prop(input, "action") === "createStripeCheckout";
       return needsToken ? isValidClaimToken(token) : isOptClaimToken(token);
     },
   ],

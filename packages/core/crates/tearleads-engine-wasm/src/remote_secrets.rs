@@ -42,14 +42,14 @@ pub(crate) fn parse_optional_claim_token_digest(
     let Some(raw) = params.get("claimToken").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
-    let Some(token) = raw
-        .as_str()
-        .filter(|s| (MIN_CLAIM_TOKEN_LEN..=MAX_CLAIM_TOKEN_LEN).contains(&s.len()))
-    else {
+    let Some(token) = raw.as_str().filter(|s| {
+        (MIN_CLAIM_TOKEN_LEN..=MAX_CLAIM_TOKEN_LEN).contains(&s.len())
+            && s.bytes().all(|b| (0x21..=0x7E).contains(&b))
+    }) else {
         return Err((
             "invalid_params",
             format!(
-                "'claimToken' must be a string of {MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters"
+                "'claimToken' must be {MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} visible ASCII characters"
             ),
         ));
     };
@@ -78,7 +78,7 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
         RemoteTapeSpec::OrgWorkflow(s) => matches!(
             **s,
             OrgWorkflowSpec::Billing {
-                action: OrgBillingOp::CreateStripeCheckoutSession { .. },
+                action: OrgBillingOp::CreateStripeCheckout { .. },
                 ..
             }
         ),
@@ -109,6 +109,8 @@ pub(crate) fn parse_claim_token_for_spec(
 
 /// Keys stripped from broadcast `syncStatus.lastWorkflowResult` so passive
 /// `onSyncStatus` listeners and cross-tab relays never observe secrets.
+/// Every operation that emits one of these keys requires `claimToken` via
+/// [`spec_requires_claim_token`].
 const SENSITIVE_RESULT_KEYS: &[&str] = &[
     "secret",
     "otpauthUri",
@@ -117,15 +119,6 @@ const SENSITIVE_RESULT_KEYS: &[&str] = &[
     "containerKekBase64",
     "metadataDocumentDekBase64",
     "clientSecret",
-    "token",
-    "refreshToken",
-    "accessToken",
-    "sessionToken",
-    "privateKey",
-    "secretKey",
-    "signingSecretKey",
-    "rawKeyBase64",
-    "encryptionKeyBase64",
 ];
 
 fn is_sensitive_result_key(key: &str) -> bool {

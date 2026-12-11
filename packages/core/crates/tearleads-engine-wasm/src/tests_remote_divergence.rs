@@ -316,24 +316,124 @@ fn remote_workflow_replay_divergence_aborts_on_early_return() {
 #[test]
 fn secret_returning_workflows_reject_missing_claim_token_before_http() {
     let (host, mut state) = setup_authed_sync();
-    let req = serde_json::to_vec(&json!({
-        "method": "remoteAuthWorkflow",
-        "params": {
-            "operation": "twoFactorRegenerateRecoveryCodes",
-            "code": "123456",
-            "method": "totp",
-        }
-    }))
-    .unwrap();
-    let resp: Value =
-        serde_json::from_slice(&dispatch_engine_command_with_state(&host, &mut state, &req))
-            .unwrap();
-    assert_eq!(resp["ok"], false);
-    assert_eq!(resp["code"], "invalid_params");
+    // 2FA recovery codes, Stripe checkout clientSecret, and container create all
+    // reject missing claimToken BEFORE emitting any HTTP effect!
+    let (sig_pub, sig_sec) = ml_dsa87_keygen(&[0x55_u8; 32]).unwrap();
+    for (method, params) in [
+        (
+            "remoteAuthWorkflow",
+            json!({
+                "operation": "twoFactorRegenerateRecoveryCodes",
+                "code": "123456",
+                "method": "totp",
+            }),
+        ),
+        (
+            "remoteOrgWorkflow",
+            json!({
+                "operation": "billing",
+                "action": "createStripeCheckout",
+                "organizationId": "org-b1",
+                "priceId": "price_pro",
+            }),
+        ),
+        (
+            "remoteContainerMutation",
+            json!({
+                "operation": "create",
+                "parentProjection": {},
+                "author": {
+                    "organizationId": "org-1",
+                    "signerUserId": "alice",
+                    "signerDeviceId": "dev-a",
+                    "signerPublicKeyBase64": encode_canonical_base64(&sig_pub),
+                    "signerSecretKeyBase64": encode_canonical_base64(&sig_sec),
+                },
+                "callerKeys": {},
+            }),
+        ),
+    ] {
+        let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
+        let resp: Value =
+            serde_json::from_slice(&dispatch_engine_command_with_state(&host, &mut state, &req))
+                .unwrap();
+        assert_eq!(resp["ok"], false, "expected {method} to require claimToken");
+        assert_eq!(resp["code"], "invalid_params");
+    }
 
     // No HTTP request was scheduled in the sync runtime!
     let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
     assert!(status["result"]["pendingHttpRequestId"].is_null());
+}
+
+#[test]
+fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
+    let (host, mut state) = setup_authed_sync();
+
+    // Stripe createStripeCheckout WITH claimToken redacts clientSecret and claims once.
+    let checkout_claim = "stripe-claim-token-0123456789abcdef";
+    let co_start = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "billing",
+            "action": "createStripeCheckout",
+            "organizationId": "org-b1",
+            "priceId": "price_pro",
+            "claimToken": checkout_claim,
+        }),
+    );
+    let co_id = first_send_http_id(&co_start);
+    let co_done = deliver_json(
+        &host,
+        &mut state,
+        co_id,
+        200,
+        &json!({ "subscriptionId": "sub_123", "clientSecret": "pi_secret_xyz" }),
+    );
+    let co_wf = &co_done["result"]["lastWorkflowResult"];
+    assert_eq!(co_wf["ok"], true);
+    assert_eq!(co_wf["sensitiveResultAvailable"], true);
+    assert_eq!(co_wf["data"]["subscriptionId"], "sub_123");
+    assert!(co_wf["data"].get("clientSecret").is_none());
+    let co_claimed = call_ok(
+        &host,
+        &mut state,
+        "takeRemoteWorkflowResult",
+        &json!({ "workflowId": co_id, "claimToken": checkout_claim }),
+    );
+    assert_eq!(co_claimed["result"]["found"], true);
+    assert_eq!(
+        co_claimed["result"]["data"]["clientSecret"],
+        "pi_secret_xyz"
+    );
+
+    // KEK and DEK fields are redacted from broadcast status and stashed under claimToken.
+    let mut stash = crate::remote_secrets::SensitiveWorkflowStash::default();
+    let kek_digest = sha256_bytes(b"kek-claim-token-0123456789abcdef");
+    let broadcast = stash.finalize_result(
+        || 99,
+        crate::remote_secrets::RemoteResultMeta {
+            kind: "remoteContainerMutation",
+            operation: "create",
+            workflow_id: Some(42),
+            claim_token_digest: Some(kek_digest),
+        },
+        true,
+        json!({
+            "containerKeyEpochId": "ep-1",
+            "containerKekBase64": "SECRET_KEK",
+            "metadataDocumentDekBase64": "SECRET_DEK",
+        }),
+    );
+    assert_eq!(broadcast["sensitiveResultAvailable"], true);
+    assert!(broadcast["data"].get("containerKekBase64").is_none());
+    assert!(broadcast["data"].get("metadataDocumentDekBase64").is_none());
+    let claimed_kek = stash.take(42, &kek_digest).unwrap();
+    let parsed_kek: Value = serde_json::from_slice(&claimed_kek.payload_json).unwrap();
+    assert_eq!(parsed_kek["containerKekBase64"], "SECRET_KEK");
+    assert_eq!(parsed_kek["metadataDocumentDekBase64"], "SECRET_DEK");
 
     // Logout while a mutating POST is in flight reports logout_cancelled_outcome_unknown!
     let claim = "logout-claim-token-0123456789abcdef";

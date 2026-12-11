@@ -219,10 +219,16 @@ describe("EngineClient workflow read-only classification and worker protocol val
       {
         id: 18,
         input: {
-          action: "createStripeCheckoutSession",
+          action: "createStripeCheckout",
           operation: "billing",
         },
         method: "remoteOrgWorkflow",
+      },
+      {
+        claimToken: "non-ascii-éééééééééééééé",
+        id: 19,
+        method: "takeRemoteWorkflowResult",
+        workflowId: 7,
       },
       {
         id: 3,
