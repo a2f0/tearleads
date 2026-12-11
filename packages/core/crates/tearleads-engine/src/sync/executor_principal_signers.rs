@@ -25,10 +25,9 @@ pub(super) fn collect_projection_group_refs(
     projection: &Value,
     out: &mut Vec<ReferencedGroupTarget>,
 ) {
-    let top_org = projection.get("organizationId").and_then(Value::as_str);
     let mut visit_array = |arr: Option<&Vec<Value>>| {
         for bundle in arr.into_iter().flatten() {
-            collect_bundle_group_refs(bundle, top_org, out);
+            collect_bundle_group_refs(bundle, out);
         }
     };
     for field in [
@@ -67,7 +66,7 @@ pub(super) fn collect_projection_group_refs(
         visit_array(p.as_array());
     }
     if let Some(m) = projection.get("documentManifest") {
-        collect_bundle_group_refs(m, top_org, out);
+        collect_bundle_group_refs(m, out);
     }
     for p in projection
         .get("authorizingContainerPaths")
@@ -79,11 +78,9 @@ pub(super) fn collect_projection_group_refs(
     }
 }
 
-fn collect_bundle_group_refs(
-    bundle: &Value,
-    fallback_org: Option<&str>,
-    out: &mut Vec<ReferencedGroupTarget>,
-) {
+fn collect_bundle_group_refs(bundle: &Value, out: &mut Vec<ReferencedGroupTarget>) {
+    // Only use organizationId carried inside the signed bundle itself (never
+    // fall back to an unsigned outer projection wrapper field).
     let org_id = bundle
         .get("state")
         .and_then(|s| s.get("organizationId"))
@@ -100,8 +97,7 @@ fn collect_bundle_group_refs(
                 .and_then(|e| e.get("event"))
                 .and_then(|e| e.get("organizationId"))
                 .and_then(Value::as_str)
-        })
-        .or(fallback_org);
+        });
     let Some(org_id) = org_id else {
         return;
     };

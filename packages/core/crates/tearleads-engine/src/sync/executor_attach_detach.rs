@@ -46,10 +46,7 @@ where
 {
     let app_kind = exec.default_app_kind().to_owned();
     let persisted_slots = restore_attachment_slots(storage, &app_kind, local_id, document_id)?;
-    let mut slot_states = exec
-        .take_removed_slot_states(document_id)
-        .unwrap_or_default();
-    if slot_states.is_empty() && persisted_slots.is_empty() {
+    if !exec.has_removed_slot_states(document_id) && persisted_slots.is_empty() {
         return Ok(());
     }
     let doc_peer_id = resolve_document_peer_id(
@@ -64,6 +61,13 @@ where
         .into_iter()
         .map(|s| s.slot_id)
         .collect();
+    let vv = encode_version_vector(&recon.doc);
+    let cursor = read_sendable_processed_cursor(storage, &app_kind, local_id, document_id, &vv)?;
+    // Take in-memory states ONLY after all fallible local reads succeed so a
+    // storage or reconstruction error can never drop caller detach progress.
+    let mut slot_states = exec
+        .take_removed_slot_states(document_id)
+        .unwrap_or_default();
     for slot_id in persisted_slots {
         if !live_slot_ids.iter().any(|s| s == &slot_id) {
             let _ = slot_states
@@ -74,8 +78,6 @@ where
     if slot_states.is_empty() {
         return Ok(());
     }
-    let vv = encode_version_vector(&recon.doc);
-    let cursor = read_sendable_processed_cursor(storage, &app_kind, local_id, document_id, &vv)?;
     let author = exec.author().clone();
     let signers = exec.signer_public_keys().clone();
     let groups = exec.group_policies().clone();

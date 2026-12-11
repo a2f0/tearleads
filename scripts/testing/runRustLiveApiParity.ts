@@ -248,12 +248,13 @@ async function main(): Promise<void> {
       process.argv.slice(2),
     );
     const exitCode = await cargoProc.exited;
-    process.exitCode =
-      exitCode === 0 && cargoProc.signalCode === null
-        ? 0
-        : exitCode !== 0
-          ? exitCode
-          : 1;
+    if (exitCode !== 0) {
+      process.exitCode = exitCode;
+    } else if (cargoProc.signalCode !== null) {
+      process.exitCode = 1;
+    } else {
+      process.exitCode = 0;
+    }
   } finally {
     process.off("SIGINT", forwardSignal);
     process.off("SIGTERM", forwardSignal);

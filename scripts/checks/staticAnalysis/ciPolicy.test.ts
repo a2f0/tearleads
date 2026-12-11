@@ -129,12 +129,21 @@ test("selects native, proof, and infrastructure checks without skipping their de
     proofs: false,
     terraform: false,
   });
-  // The core's tests replay the Lean vectors, so a change to the engine or to
-  // the vectors runs them. The Lean sources alone change neither.
+  // The core's tests replay the Lean vectors and run the Rust live-API parity
+  // suite, so changes to core, Lean vectors, the API/SDK parity dependencies,
+  // or the parity runner all trigger the core job.
   for (const path of [
     "packages/core/crates/tearleads-core/src/lib.rs",
     "packages/core/crates/tearleads-core/src/transparency/verify.rs",
     "formal/lean/vectors/transparency.json",
+    "packages/api/src/routes/documents/sync.ts",
+    "packages/api/test/helpers/rustLiveApiParityServer.ts",
+    "packages/api-shared/src/schema.ts",
+    "packages/client-sdk/src/index.ts",
+    "packages/sqlite-instance/src/index.ts",
+    "packages/crypto/src/index.ts",
+    "packages/test-utils/src/index.ts",
+    "scripts/testing/runRustLiveApiParity.ts",
   ]) {
     expect(ciScopes([path]).core).toBe(true);
   }

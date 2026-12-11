@@ -329,6 +329,12 @@ impl DefaultSyncLaneExecutor {
         )
     }
 
+    pub(super) fn has_removed_slot_states(&self, document_id: &str) -> bool {
+        self.removed_slot_states
+            .get(document_id)
+            .is_some_and(|m| !m.is_empty())
+    }
+
     pub(super) fn take_removed_slot_states(
         &mut self,
         document_id: &str,

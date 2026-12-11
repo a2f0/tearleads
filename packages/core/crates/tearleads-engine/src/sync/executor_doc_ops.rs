@@ -103,6 +103,13 @@ where
     )?;
     let target = extract_target_container(&ctr_proj)?;
     let plan = build_document_create_plan(rng, exec.author(), container_id, &target, now_iso)?;
+    // Prepare all fallible local payloads BEFORE sending `POST /documents` so
+    // only a SQLite write error can occur after server acceptance (and even
+    // then, the server already holds epoch-1 DEK wrapped to `container_id`'s
+    // KEK, so the next container document-lane crawl recovers `document_id`).
+    let served_str = serde_json::to_string(&plan.served_bundle)
+        .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
+    let staged_initial = PreparedInitialDoc::prepare(rng, initial_doc)?;
     let ack = create_document_on_server(
         storage,
         client,
@@ -118,12 +125,9 @@ where
         },
         None,
     )?;
-    let served_str = serde_json::to_string(&plan.served_bundle)
-        .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     held_citations.insert_served_bundle(plan.served_bundle);
     persist_created_document(
         storage,
-        rng,
         app_kind,
         local_id,
         container_id,
@@ -133,12 +137,13 @@ where
         &plan.bundle_digest,
         &served_str,
         effective_access,
+        &staged_initial,
         initial_doc,
         now_iso,
     )
     .map_err(|err| {
         SyncError::Protocol(format!(
-            "server created document {} in container {} (manifest {}) but local persistence failed: {err}",
+            "server created document {} in container {} (manifest {}, epoch-1 DEK wrapped under container KEK for next crawl) but local persistence failed: {err}",
             plan.document_id, container_id, plan.manifest_hash
         ))
     })?;
@@ -349,10 +354,33 @@ fn assemble_create_plan_request(
     })
 }
 
+struct PreparedInitialDoc {
+    queued_uid: Option<String>,
+    initial_bytes: Option<Zeroizing<Vec<u8>>>,
+    initial_vv: String,
+}
+
+impl PreparedInitialDoc {
+    fn prepare<R: RngPort + ?Sized>(
+        rng: &mut R,
+        initial_doc: Option<&LoroDoc>,
+    ) -> Result<Self, SyncError> {
+        let queued_uid = initial_doc.map(|_| random_uuid_v4(rng)).transpose()?;
+        let initial_bytes = initial_doc
+            .map(|d| export_updates_since(d, None).map(Zeroizing::new))
+            .transpose()?;
+        let initial_vv = initial_doc.map(encode_version_vector).unwrap_or_default();
+        Ok(Self {
+            queued_uid,
+            initial_bytes,
+            initial_vv,
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn persist_created_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+fn persist_created_document<S: StoragePort + ?Sized>(
     storage: &mut S,
-    rng: &mut R,
     app_kind: &str,
     local_id: &str,
     container_id: &str,
@@ -362,14 +390,10 @@ fn persist_created_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     bundle_digest: &str,
     served_str: &str,
     effective_access_level: &str,
+    prepared: &PreparedInitialDoc,
     initial_doc: Option<&LoroDoc>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let queued_uid = initial_doc.map(|_| random_uuid_v4(rng)).transpose()?;
-    let initial_bytes = initial_doc
-        .map(|d| export_updates_since(d, None).map(Zeroizing::new))
-        .transpose()?;
-    let initial_vv = initial_doc.map(encode_version_vector).unwrap_or_default();
     run_in_savepoint(storage, "persist_created_doc", |tx| {
         let _ = advance_access_manifest_checkpoint(
             tx,
@@ -412,16 +436,18 @@ fn persist_created_document<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
                 committed_version: None,
                 recovery_generation: 0,
                 recovery_document_id: None,
-                snapshot_end_version: initial_vv.clone(),
+                snapshot_end_version: prepared.initial_vv.clone(),
                 restored_from_backup: false,
                 sync_failure: DocumentSyncFailure::None,
                 updated_at: now_iso.to_owned(),
             },
         )?;
         replace_document_container_links(tx, document_id, &[container_id], now_iso)?;
-        if let (Some(uid), Some(bytes), Some(doc)) =
-            (queued_uid.as_deref(), initial_bytes.as_deref(), initial_doc)
-        {
+        if let (Some(uid), Some(bytes), Some(doc)) = (
+            prepared.queued_uid.as_deref(),
+            prepared.initial_bytes.as_deref(),
+            initial_doc,
+        ) {
             append_history_updates(
                 tx,
                 &[DocumentHistoryUpdate {

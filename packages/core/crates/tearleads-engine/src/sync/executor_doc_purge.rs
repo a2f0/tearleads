@@ -18,13 +18,11 @@ use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::{DocumentPeerFrontier, DocumentPullFrontier};
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_authz::extract_verified_container_path_json;
+use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
 use super::executor_doc_pull::{apply_peer_refusal_recovery, pull_and_apply_all_pages};
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
-use super::mutations::author::{
-    AccessEventSignInput, build_referenced_principal_policies_json, sign_access_event,
-};
+use super::mutations::author::{AccessEventSignInput, sign_access_event};
 use super::peer_rebase::PeerRefusalKind;
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::{
@@ -279,7 +277,7 @@ where
     });
     let proof = submit_document_purge(client, document_id, &req_body)?;
     let verified_path = extract_verified_container_path_json(&doc_projection)?;
-    let policies = build_referenced_principal_policies_json(exec.group_policies());
+    let policies = build_optional_policies(exec.group_policies());
     verify_and_commit_document_purge_proof(
         storage,
         &proof,
@@ -287,7 +285,7 @@ where
         &org_id,
         &exec.author().signer_public_key,
         &verified_path,
-        Some(&policies),
+        policies.as_ref(),
         None,
         app_kind,
         now_iso,
@@ -387,7 +385,7 @@ where
             ))
         })?;
     let verified_path = extract_verified_container_path_json(verified_container_projection)?;
-    let policies = build_referenced_principal_policies_json(exec.group_policies());
+    let policies = build_optional_policies(exec.group_policies());
     verify_and_commit_document_purge_proof(
         storage,
         &proof,
@@ -395,7 +393,7 @@ where
         organization_id,
         signer_pk,
         &verified_path,
-        Some(&policies),
+        policies.as_ref(),
         None,
         app_kind,
         now_iso,

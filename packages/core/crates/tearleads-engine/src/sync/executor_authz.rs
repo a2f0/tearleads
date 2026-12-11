@@ -303,7 +303,7 @@ pub(super) fn resolve_verified_container_write_access_level(
     }
 }
 
-fn build_optional_policies(
+pub(super) fn build_optional_policies(
     group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
 ) -> Option<Value> {
     if group_policies.is_empty() {
