@@ -62,7 +62,7 @@
 
   <rect x="28" y="184" width="350" height="172" rx="4" class="box"/>
   <text x="40" y="206" class="name">tearleads_engine_wasm.wasm (wasm32-wasip1)</text>
-  <text x="40" y="224" class="meta">Loro CRDT · 74-table schema · 26 projectors · FTS5</text>
+  <text x="40" y="224" class="meta">Loro CRDT · 75-table schema · 26 projectors · FTS5</text>
   <text x="40" y="240" class="meta">Encrypted v2 blobs · .tbu v19 backup · WasmSyncRuntime</text>
   <text x="40" y="264" class="mono">Exports: tearleads_engine_{alloc,free,call,</text>
   <text x="40" y="280" class="mono">  result_len,version_ptr,version_len}</text>

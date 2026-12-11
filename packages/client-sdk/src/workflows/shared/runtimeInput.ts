@@ -1,5 +1,6 @@
 import type { EncapsulationKeyPair, SigningKeyPair } from "@tearleads/crypto";
 import type { BlobStore } from "../../data/blobs/blobContracts";
+import type { BlobThumbnailRuntime } from "../../data/blobs/blobThumbnails";
 import type { DocumentProjectorRegistry } from "../../data/documents/documentKinds";
 import type { DomainScope } from "../../data/shared/domainScope";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
@@ -105,6 +106,11 @@ export interface WorkflowRuntimeInfraInput {
   readonly dbStatus: WorkflowRuntimeDatabaseStatus;
   readonly documentProjectors: DocumentProjectorRegistry;
   readonly execSql: ExecSql;
+  /**
+   * The identity's thumbnail cache and the host's renderer. Absent in
+   * harnesses, which then neither draw nor remove thumbnails.
+   */
+  readonly thumbnails?: BlobThumbnailRuntime | undefined;
 }
 
 /**

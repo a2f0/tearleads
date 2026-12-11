@@ -6,6 +6,7 @@ import type { DatabaseOptions } from "./client/runtime/database";
 import type { PrincipalHistoryKeyProvider } from "./client/runtime/principalHistoryProtection";
 import type { SecurityIncidentListener } from "./client/securityIncidents";
 import type { BlobStore } from "./data/blobs/blobContracts";
+import type { BlobThumbnailRenderer } from "./data/blobs/blobThumbnails";
 import type { DocumentProjectorRegistryInput } from "./data/documents/documentKinds";
 import type { ProvisionedSystemContainerSpec } from "./workflows/registration";
 
@@ -66,4 +67,11 @@ export interface TearleadsOptions {
   provisionedSystemContainers?:
     | ReadonlyArray<ProvisionedSystemContainerSpec>
     | undefined;
+  /**
+   * Draws thumbnails for image and PDF attachments as they are written or
+   * downloaded. Hosts without one (the CLI) draw none, though thumbnails
+   * already stored are still read. `tearleads.thumbnails.setEnabled` turns
+   * drawing off.
+   */
+  thumbnailRenderer?: BlobThumbnailRenderer | undefined;
 }

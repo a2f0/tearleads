@@ -1,15 +1,27 @@
 import type { BlobStore } from "../../data/blobs/blobContracts";
+import { blobThumbnailNamespace } from "../../data/blobs/blobThumbnails";
 import { createBlobStore } from "../../data/blobs/createBlobStore";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import type { PreparedIdentityChange } from "../identity";
 
+export type { ThumbnailBackfillPhase } from "./thumbnailBackfillMachine";
+export { Thumbnails } from "./thumbnails";
+
 export type BlobStoreFactory = (namespace: string) => BlobStore;
 
+interface BlobStorePair {
+  readonly store: BlobStore;
+  readonly thumbnailStore: BlobStore;
+}
+
 export class Blobs {
-  private readonly ephemeralStore = createMemoryBlobStore();
+  private readonly ephemeral: BlobStorePair = {
+    store: createMemoryBlobStore(),
+    thumbnailStore: createMemoryBlobStore(),
+  };
   private identityScoped = false;
   private readonly createIdentityStore: BlobStoreFactory;
-  private storeValue: BlobStore;
+  private stores: BlobStorePair;
   // Only explicit host switches invalidate prepared identity storage.
   private revision = 0;
 
@@ -18,24 +30,31 @@ export class Blobs {
     createIdentityStore: BlobStoreFactory = createBlobStore,
   ) {
     this.createIdentityStore = createIdentityStore;
-    this.storeValue = store ?? this.ephemeralStore;
+    this.stores = store
+      ? { store, thumbnailStore: this.ephemeral.thumbnailStore }
+      : this.ephemeral;
   }
 
   get store(): BlobStore {
-    return this.storeValue;
+    return this.stores.store;
+  }
+
+  /** The identity's thumbnail cache, in its own namespace beside `store`. */
+  get thumbnailStore(): BlobStore {
+    return this.stores.thumbnailStore;
   }
 
   useEphemeralStore(): void {
     this.revision += 1;
     this.identityScoped = false;
-    this.storeValue = this.ephemeralStore;
+    this.stores = this.ephemeral;
   }
 
   useIdentityNamespace(signingFingerprint: string): void {
-    const store = this.createIdentityStore(signingFingerprint);
+    const stores = this.createIdentityStores(signingFingerprint);
     this.revision += 1;
     this.identityScoped = true;
-    this.storeValue = store;
+    this.stores = stores;
   }
 
   updateIdentityNamespace(signingFingerprint: string | null): void {
@@ -50,18 +69,27 @@ export class Blobs {
   ): PreparedIdentityChange {
     const revision = this.revision;
     const isCurrent = () => this.revision === revision;
-    if (!this.identityScoped && this.storeValue !== this.ephemeralStore) {
+    if (!this.identityScoped && this.stores.store !== this.ephemeral.store) {
       return { isCurrent, commit: () => undefined };
     }
-    const store = signingFingerprint
-      ? this.createIdentityStore(signingFingerprint)
-      : this.ephemeralStore;
+    const stores = signingFingerprint
+      ? this.createIdentityStores(signingFingerprint)
+      : this.ephemeral;
     return {
       isCurrent,
       commit: () => {
         this.identityScoped = signingFingerprint !== null;
-        this.storeValue = store;
+        this.stores = stores;
       },
+    };
+  }
+
+  private createIdentityStores(signingFingerprint: string): BlobStorePair {
+    return {
+      store: this.createIdentityStore(signingFingerprint),
+      thumbnailStore: this.createIdentityStore(
+        blobThumbnailNamespace(signingFingerprint),
+      ),
     };
   }
 }

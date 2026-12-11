@@ -1,0 +1,64 @@
+# Attachment thumbnails
+
+The SDK keeps a local cache of thumbnails for image and PDF attachments, so
+lists, avatars, and tiles can show a small image without decoding the original.
+Thumbnails are never synced: each device draws its own from the attachment
+bytes it holds. The [storage layout](../../storage-layout.md#the-thumbnail-namespace)
+describes where they live on disk.
+
+## The renderer
+
+A host that can draw passes a
+[`BlobThumbnailRenderer`](../../../packages/client-sdk/src/data/blobs/blobThumbnails.ts)
+as `TearleadsOptions.thumbnailRenderer`. Its `render(request)` receives:
+
+- `mimeType`: the attachment's type.
+- `source`: a `BlobByteSource` of the attachment's plaintext.
+- `edges`: the squares to fit, from `BLOB_THUMBNAIL_EDGES`: 192 pixels for
+  `small` and 640 pixels for `large`.
+
+It returns one encoded image per edge, with their shared `mimeType`
+(`RenderedBlobThumbnails`), or `null` when it cannot draw the source. The SDK
+asks it to draw only the types `isBlobThumbnailSourceType` accepts, `image/*`
+and `application/pdf`, and only sources up to 64 MiB. A host without a
+renderer, such as the CLI, draws nothing.
+
+## When thumbnails are drawn
+
+`tearleads.thumbnails`
+([`Thumbnails`](../../../packages/client-sdk/src/client/blobs/thumbnails.ts))
+holds the per-device setting. It starts on; the host persists the user's
+choice and applies it with `setEnabled(enabled)`. While it is on and a
+renderer is present:
+
+- An upload draws its thumbnails as soon as its local copy is committed.
+- A download draws them as soon as the downloaded copy is committed.
+- A backfill pass draws every held attachment that has no thumbnail record.
+  It runs when a database opens or the setting is turned on.
+  `requestBackfill()` starts another pass once the last one has finished.
+
+Turning the setting off stops drawing and aborts a running pass. Thumbnails
+already drawn are kept and still read. A source the renderer cannot draw is
+recorded as unrenderable and not tried again; a renderer that throws leaves no
+record, so the next pass tries again. Reclaiming an orphaned attachment
+deletes its thumbnails with it.
+
+## Reading and watching
+
+| Member | What it does |
+| --- | --- |
+| `read(storageKey, size)` | Returns an `AttachmentThumbnail` (`bytes` and `mimeType`) or `null` |
+| `subscribeChanges(listener)` | Calls the listener with a storage key whose thumbnails were drawn or deleted |
+| `backfill` | A `ThumbnailBackfillPhase`: `off`, `waiting` for a database, `running` with `done` and `total`, or `idle` |
+| `enabled` | The current setting |
+| `subscribe(listener)` | Calls the listener when the setting or the backfill phase changes |
+
+The backfill's lifecycle is one explicit state machine,
+[`thumbnailBackfillMachine.ts`](../../../packages/client-sdk/src/client/blobs/thumbnailBackfillMachine.ts).
+
+## Clearing the cache
+
+Thumbnails live in their own blob namespace,
+`blobThumbnailNamespace(fingerprint)`, and the device-local `blob_thumbnails`
+table. Nothing else refers to them, so deleting the namespace and the table's
+rows loses no data, and the next backfill draws them again. Backups skip both.

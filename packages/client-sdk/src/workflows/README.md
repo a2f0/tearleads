@@ -385,6 +385,10 @@ closed-vocabulary trace lines matching
 [`BLOB_BIND_TRACE_PATTERN`](blobs/upload/bindTrace.ts) (composed via
 `BLOB_BIND_TRACE_FRAGMENT`) through `BlobAttachmentCollaborators.log`.
 
+The `blobs` facade exports the thumbnail renderer contracts, and the
+`documents` facade draws, reads, and backfills
+[attachment thumbnails](../../../../docs/developer/client-sdk/thumbnails.md).
+
 Local keyring variants, including WebView and PIN-code wrapping helpers, are
 client-facade exports rather than workflow facades. Keep platform keychain
 composition in [`client/`](../client/) so workflow modules stay focused on

@@ -11,6 +11,7 @@ import {
   isDocumentStoreSyncGenerationCurrent as isSyncGenerationCurrent,
 } from "../sync/syncGeneration";
 import { commitHydratedAttachment } from "./attachmentHydrationCommit";
+import { drawCommittedAttachmentThumbnails } from "./attachmentThumbnailDrawing";
 import {
   hydrationBlobIdBySlotId,
   hydrationStorageKeyBySlotId,
@@ -94,7 +95,7 @@ export async function hydrateAttachmentBlobs(
   }
 
   for (const hydratedBlob of hydratedBlobs) {
-    await commitHydratedAttachment({
+    const committed = await commitHydratedAttachment({
       state,
       currentDoc,
       hydratedBlob,
@@ -102,6 +103,15 @@ export async function hydrateAttachmentBlobs(
       expectedStorageKey:
         expectedStorageKeys[hydratedBlob.attachment.slotId] ?? null,
     });
+    // Drawn after the commit releases the blob lock, from the bytes in hand.
+    if (committed && generationIsCurrent())
+      await drawCommittedAttachmentThumbnails(state, [
+        {
+          bytes: hydratedBlob.bytes,
+          mimeType: hydratedBlob.attachment.mimeType,
+          storageKey: hydratedBlob.storageKey,
+        },
+      ]);
   }
   if (
     bindingsChecked &&

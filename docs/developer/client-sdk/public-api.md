@@ -102,6 +102,13 @@ is a source-level change for host-implemented stores and test doubles.
 also forwards optional `createIfMissing` and `remoteSyncMode` to the document
 store opener.
 
+## Thumbnails
+
+`TearleadsOptions.thumbnailRenderer` (`BlobThumbnailRenderer`) and
+`tearleads.thumbnails` (`Thumbnails`, `ThumbnailBackfillPhase`,
+`AttachmentThumbnail`) draw and serve a local cache of attachment thumbnails.
+[Attachment thumbnails](thumbnails.md) describes them.
+
 ## Public API Entry Points
 
 Supported package entry points:

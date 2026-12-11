@@ -8,6 +8,7 @@ import {
 } from "../../../data/sqlite/sqlSchema";
 import { defaultDocumentsPersistence } from "../persistence";
 import type { DocumentsWorkflowRuntimeGroups } from "../runtime";
+import { deleteAttachmentThumbnails } from "./attachmentThumbnails";
 import { runSerializedDocumentBlobMutation } from "./blobMutationLock";
 import {
   type OrphanBlobReclaimState,
@@ -123,6 +124,11 @@ async function reclaimQueuedBlobs(
         );
         if (!shouldDelete) return;
         try {
+          await deleteAttachmentThumbnails({
+            execSql,
+            storageKey,
+            thumbnails: runtime.infra.thumbnails,
+          });
           await runtime.infra.blobStore.deleteBytes(storageKey);
           await runSerializedSqlMutation(execSql, (lockedExecSql) =>
             persistence.orphanBlobs.acknowledge(lockedExecSql, storageKey),

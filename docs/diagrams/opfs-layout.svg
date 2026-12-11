@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="700" viewBox="0 0 600 700" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="790" viewBox="0 0 600 790" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>What one identity keeps in browser origin storage (OPFS)</title>
-  <desc>Browser origin storage (and WebView fallback installs) uses up to three OPFS trees plus the local keyring in IndexedDB. Under tearleads-sqlite, one SAHPool directory per database keeps SQLite's files in pooled slot files with random names: each slot starts with a 4096-byte header followed by ChaCha20-encrypted database pages. Under tearleads, the default per-key blob store holds one encrypted v2 .blob file per storage key. Under tearleads-blobs, the SDK opt-in co-located browser Rust engine Dedicated Worker stores encrypted blobs in a dual-pack SAHPool directory (blobs.active, blobs-0.pack, blobs-1.pack) with TLB2 records, split header and body CRC-32 checksums, and PBLT tail markers. The local keyring in IndexedDB holds the wrapping keys and manifests from which database and blob keys are derived.</desc>
+  <desc>Browser origin storage (and WebView fallback installs) uses up to three OPFS trees plus the local keyring in IndexedDB. Under tearleads-sqlite, one SAHPool directory per database keeps SQLite's files in pooled slot files with random names: each slot starts with a 4096-byte header followed by ChaCha20-encrypted database pages. Under tearleads, the default per-key blob store holds one encrypted v2 .blob file per storage key, and a sibling thumbnails namespace holds the small and large thumbnails this device drew for image and PDF attachments, as a cache that can be cleared as a whole. Under tearleads-blobs, the SDK opt-in co-located browser Rust engine Dedicated Worker stores encrypted blobs in a dual-pack SAHPool directory (blobs.active, blobs-0.pack, blobs-1.pack) with TLB2 records, split header and body CRC-32 checksums, and PBLT tail markers. The local keyring in IndexedDB holds the wrapping keys and manifests from which database and blob keys are derived.</desc>
   <defs>
     <style>
       .canvas { fill: #ffffff; }
@@ -23,7 +23,7 @@
       }
     </style>
   </defs>
-  <rect width="600" height="700" class="canvas"/>
+  <rect width="600" height="790" class="canvas"/>
   <text x="16" y="24" class="colhead">BROWSER ORIGIN PRIVATE FILE SYSTEM (OPFS)</text>
 
   <rect x="16" y="36" width="568" height="176" rx="4" class="box"/>
@@ -75,28 +75,33 @@
   <text x="456" y="391" class="meta">to the last chunk</text>
   <text x="28" y="422" class="meta">AES-256-GCM chunks; AAD binds namespace, key, chunk index, and header.</text>
 
-  <rect x="16" y="458" width="568" height="134" rx="4" class="box"/>
-  <text x="28" y="480" class="name">Dual-pack SAHPool blob store (SDK opt-in Rust engine worker)</text>
-  <text x="28" y="500" class="mono">/tearleads-blobs/scope-&lt;sha256-40hex&gt;/{blobs.active,blobs-{0,1}.pack}</text>
-  <text x="28" y="518" class="meta">Three pre-opened SyncAccessHandles; blobs.active (5 B) selects pack 0 or 1.</text>
-  <rect x="32" y="528" width="112" height="40" class="box"/>
-  <text x="40" y="544" class="mono">21 B TLB2</text>
-  <text x="40" y="560" class="meta">op, lens, CRCs</text>
-  <rect x="144" y="528" width="108" height="40" class="box"/>
-  <text x="152" y="544" class="mono">≤ 1024 B</text>
-  <text x="152" y="560" class="meta">scoped key</text>
-  <rect x="252" y="528" width="224" height="40" class="box"/>
-  <text x="260" y="544" class="mono">Encrypted blob v2 (≤ 256 MiB)</text>
-  <text x="260" y="560" class="meta">AES-256-GCM inside engine WASM</text>
-  <rect x="476" y="528" width="92" height="40" class="box"/>
-  <text x="484" y="544" class="mono">4 B PBLT</text>
-  <text x="484" y="560" class="meta">tail marker</text>
-  <text x="28" y="584" class="meta">Atomic ping-pong compaction; torn tails recover safely, corrupt records fail closed.</text>
+  <rect x="16" y="458" width="568" height="76" rx="4" class="box"/>
+  <text x="28" y="480" class="name">Thumbnail namespace (drawn on this device)</text>
+  <text x="28" y="500" class="mono">/tearleads/&lt;signing fingerprint&gt;.thumbnails/&lt;key&gt;@{small,large}.blob</text>
+  <text x="28" y="518" class="meta">The same encrypted format under its own key; a cache that can be cleared whole.</text>
 
-  <rect x="16" y="608" width="568" height="76" rx="4" class="kbox"/>
-  <text x="28" y="630" class="name">Local keyring (IndexedDB, beside OPFS)</text>
-  <text x="28" y="650" class="mono">tearleads-local-keyring · wrappingKeys</text>
-  <text x="28" y="668" class="mono">tearleads-local-keyring-manifests · manifests</text>
-  <text x="572" y="650" text-anchor="end" class="klabel">derives the database key</text>
-  <text x="572" y="668" text-anchor="end" class="klabel">and each namespace’s blob key</text>
+  <rect x="16" y="548" width="568" height="134" rx="4" class="box"/>
+  <text x="28" y="570" class="name">Dual-pack SAHPool blob store (SDK opt-in Rust engine worker)</text>
+  <text x="28" y="590" class="mono">/tearleads-blobs/scope-&lt;sha256-40hex&gt;/{blobs.active,blobs-{0,1}.pack}</text>
+  <text x="28" y="608" class="meta">Three pre-opened SyncAccessHandles; blobs.active (5 B) selects pack 0 or 1.</text>
+  <rect x="32" y="618" width="112" height="40" class="box"/>
+  <text x="40" y="634" class="mono">21 B TLB2</text>
+  <text x="40" y="650" class="meta">op, lens, CRCs</text>
+  <rect x="144" y="618" width="108" height="40" class="box"/>
+  <text x="152" y="634" class="mono">≤ 1024 B</text>
+  <text x="152" y="650" class="meta">scoped key</text>
+  <rect x="252" y="618" width="224" height="40" class="box"/>
+  <text x="260" y="634" class="mono">Encrypted blob v2 (≤ 256 MiB)</text>
+  <text x="260" y="650" class="meta">AES-256-GCM inside engine WASM</text>
+  <rect x="476" y="618" width="92" height="40" class="box"/>
+  <text x="484" y="634" class="mono">4 B PBLT</text>
+  <text x="484" y="650" class="meta">tail marker</text>
+  <text x="28" y="674" class="meta">Atomic ping-pong compaction; torn tails recover safely, corrupt records fail closed.</text>
+
+  <rect x="16" y="698" width="568" height="76" rx="4" class="kbox"/>
+  <text x="28" y="720" class="name">Local keyring (IndexedDB, beside OPFS)</text>
+  <text x="28" y="740" class="mono">tearleads-local-keyring · wrappingKeys</text>
+  <text x="28" y="758" class="mono">tearleads-local-keyring-manifests · manifests</text>
+  <text x="572" y="740" text-anchor="end" class="klabel">derives the database key</text>
+  <text x="572" y="758" text-anchor="end" class="klabel">and each namespace’s blob key</text>
 </svg>
