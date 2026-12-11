@@ -214,9 +214,10 @@ async function recordDisasterRecoveryIncidents(
         organizationId: ids.organizationId,
       },
     );
-    if (status === "failed") {
+    // Only a recorded incident is in the ledger; a buffered one may never be.
+    if (status !== "recorded") {
       throw new Error(
-        `Could not record the ${fixture.code} ${fixture.operation} incident.`,
+        `Could not record the ${fixture.code} ${fixture.operation} incident (${status}).`,
       );
     }
   }

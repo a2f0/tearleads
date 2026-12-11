@@ -123,7 +123,7 @@ const RECOVERY_GUIDANCE: Readonly<
   },
   restore: {
     description:
-      "An honest server serves this only after it was restored from a backup, so ask whoever runs your server whether that happened. This device will not write over what it verified, so edits to the affected items stay here. To recover, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key. That clears this device's checkpoints, unsent edits, and incident history.",
+      "An honest server serves this only after it was restored from a backup, so ask whoever runs your server whether that happened. This device will not write over what it verified, so edits to the affected items stay here. If they confirm a restore, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key. That clears this device's checkpoints, unsent edits, and incident history. If they did not restore, report it as possible tampering and keep this device as it is: its checkpoints are what detected it.",
     title: "Server state went backwards",
   },
   update: {
@@ -190,7 +190,7 @@ const OBJECT_KIND_LABELS: Readonly<Record<SecurityIncidentObjectKind, string>> =
     blob: "Attachment",
     container: "Folder",
     document: "Document",
-    principal: "Member or group",
+    principal: "Organization, member, or group",
     unknown: "Unknown",
     user: "User",
   };
