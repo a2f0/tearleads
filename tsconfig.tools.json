@@ -4,5 +4,10 @@
     "composite": true,
     "tsBuildInfoFile": "tsconfig.tools.tsbuildinfo"
   },
-  "include": ["*.config.ts", "*.config.mts", "scripts/**/*.ts"]
+  "include": [
+    "*.config.ts",
+    "*.config.mts",
+    "scripts/**/*.ts",
+    "terraform/scripts/**/*.ts"
+  ]
 }
