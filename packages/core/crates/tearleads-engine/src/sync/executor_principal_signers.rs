@@ -9,7 +9,150 @@ use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use super::SyncError;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor_chains::TrustedUserChainHistory;
-use super::principal_sync::PrincipalPolicySignerKey;
+use super::principal_sync::{ExpectedPrincipalHead, PrincipalPolicySignerKey};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ReferencedGroupTarget {
+    pub(super) organization_id: String,
+    pub(super) head: ExpectedPrincipalHead,
+}
+
+/// Collects every referenced `group` principal head cited anywhere inside a
+/// served `ContainerWriterProjection` or `DocumentWriterProjection`, reading
+/// top-level `bundle.state.*`, `bundle.manifest.organizationId`, and
+/// `bundle.event.{event,body}.*`.
+pub(super) fn collect_projection_group_refs(
+    projection: &Value,
+    out: &mut Vec<ReferencedGroupTarget>,
+) {
+    let top_org = projection.get("organizationId").and_then(Value::as_str);
+    let mut visit_array = |arr: Option<&Vec<Value>>| {
+        for bundle in arr.into_iter().flatten() {
+            collect_bundle_group_refs(bundle, top_org, out);
+        }
+    };
+    for field in [
+        "path",
+        "documentManifestHistory",
+        "documentContainerManifestHistory",
+    ] {
+        visit_array(projection.get(field).and_then(Value::as_array));
+    }
+    for level in projection
+        .get("containerKeks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        visit_array(
+            level
+                .get("containerManifestHistory")
+                .and_then(Value::as_array),
+        );
+    }
+    for p in projection
+        .get("linkedContainerPublicPaths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        visit_array(p.get("path").and_then(Value::as_array));
+    }
+    for p in projection
+        .get("documentManifestContainerPaths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        visit_array(p.as_array());
+    }
+    if let Some(m) = projection.get("documentManifest") {
+        collect_bundle_group_refs(m, top_org, out);
+    }
+    for p in projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        collect_projection_group_refs(p, out);
+    }
+}
+
+fn collect_bundle_group_refs(
+    bundle: &Value,
+    fallback_org: Option<&str>,
+    out: &mut Vec<ReferencedGroupTarget>,
+) {
+    let org_id = bundle
+        .get("state")
+        .and_then(|s| s.get("organizationId"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            bundle
+                .get("manifest")
+                .and_then(|m| m.get("organizationId"))
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            bundle
+                .get("event")
+                .and_then(|e| e.get("event"))
+                .and_then(|e| e.get("organizationId"))
+                .and_then(Value::as_str)
+        })
+        .or(fallback_org);
+    let Some(org_id) = org_id else {
+        return;
+    };
+    let sources = [
+        bundle
+            .get("state")
+            .and_then(|s| s.get("referencedPrincipalHeads")),
+        bundle
+            .get("event")
+            .and_then(|e| e.get("body"))
+            .and_then(|b| b.get("referencedPrincipalHeads")),
+    ];
+    for arr in sources.into_iter().flatten().filter_map(Value::as_array) {
+        for h in arr {
+            push_group_target(org_id, h, out);
+        }
+    }
+    if let Some(single) = bundle
+        .get("event")
+        .and_then(|e| e.get("body"))
+        .and_then(|b| b.get("referencedPrincipalHead"))
+    {
+        push_group_target(org_id, single, out);
+    }
+}
+
+fn push_group_target(org_id: &str, h: &Value, out: &mut Vec<ReferencedGroupTarget>) {
+    if h.get("principalType").and_then(Value::as_str) != Some("group") {
+        return;
+    }
+    let (Some(pid), Some(ver), Some(ep), Some(fp), Some(sh)) = (
+        h.get("principalId").and_then(Value::as_str),
+        h.get("version").and_then(Value::as_u64),
+        h.get("keyEpoch").and_then(Value::as_u64),
+        h.get("keyFingerprint").and_then(Value::as_str),
+        h.get("stateHash").and_then(Value::as_str),
+    ) else {
+        return;
+    };
+    out.push(ReferencedGroupTarget {
+        organization_id: org_id.to_owned(),
+        head: ExpectedPrincipalHead {
+            principal_type: "group".to_owned(),
+            principal_id: pid.to_owned(),
+            version: ver,
+            key_epoch: ep,
+            key_fingerprint: fp.to_owned(),
+            state_hash: sh.to_owned(),
+        },
+    });
+}
 
 /// Resolves and validates the exact per-state [`PrincipalPolicySignerKey`] set
 /// for every state in a fetched principal policy bundle (`previousStates` +

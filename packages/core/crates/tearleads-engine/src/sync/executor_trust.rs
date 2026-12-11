@@ -12,7 +12,9 @@ use super::document_stale_heal_support::collect_document_container_keks;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_keys::unwrap_and_cache_container_keks;
-use super::executor_principals::warm_referenced_group_policies_for_projection;
+use super::executor_principals::{
+    commit_warmed_group_policies, prepare_referenced_group_policies_for_projection,
+};
 use super::http::SyncHttpClient;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::projection_verify::{
@@ -44,7 +46,7 @@ pub(super) fn fetch_and_verify_container_projection<
         let batch = query_container_writer_projections(client, &ids, false, held)?;
         let projection = extract_container_projection_item(batch.results, container_id)?;
         let (author_uid, signers, histories, groups, caller_keys) = exec.split_trust_mut();
-        let verify_res = warm_referenced_group_policies_for_projection(
+        let verify_res = prepare_referenced_group_policies_for_projection(
             storage,
             client,
             &projection,
@@ -53,9 +55,13 @@ pub(super) fn fetch_and_verify_container_projection<
             histories,
             groups,
             caller_keys,
-            now_iso,
         )
-        .and_then(|()| verify_container_writer_projection(&projection, &[], signers, groups));
+        .and_then(|staged| {
+            let mut merged_groups = groups.clone();
+            merged_groups.extend(staged.policies.clone());
+            verify_container_writer_projection(&projection, &[], signers, &merged_groups)?;
+            commit_warmed_group_policies(storage, staged, groups, caller_keys, now_iso)
+        });
         match verify_res {
             Ok(()) => {
                 cache_verified_container_projection(held, &projection);
@@ -92,7 +98,7 @@ pub(super) fn fetch_and_verify_document_projection<
         let batch = query_document_writer_projections(client, &ids, held)?;
         let projection = extract_document_projection_item(batch.results, document_id)?;
         let (author_uid, signers, histories, groups, caller_keys) = exec.split_trust_mut();
-        let verify_res = warm_referenced_group_policies_for_projection(
+        let verify_res = prepare_referenced_group_policies_for_projection(
             storage,
             client,
             &projection,
@@ -101,9 +107,13 @@ pub(super) fn fetch_and_verify_document_projection<
             histories,
             groups,
             caller_keys,
-            now_iso,
         )
-        .and_then(|()| verify_document_writer_projection(&projection, signers, groups));
+        .and_then(|staged| {
+            let mut merged_groups = groups.clone();
+            merged_groups.extend(staged.policies.clone());
+            verify_document_writer_projection(&projection, signers, &merged_groups)?;
+            commit_warmed_group_policies(storage, staged, groups, caller_keys, now_iso)
+        });
         match verify_res {
             Ok(()) => {
                 cache_verified_document_projection(held, &projection);

@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::{
-    advance_principal_policy_checkpoint, pin_principal_policy_owner,
+    PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint,
+    get_principal_policy_checkpoint, pin_principal_policy_owner,
 };
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
@@ -19,7 +21,9 @@ use zeroize::Zeroizing;
 use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor_chains::TrustedUserChainHistory;
-use super::executor_principal_signers::resolve_policy_signers_for_bundle;
+use super::executor_principal_signers::{
+    collect_projection_group_refs, resolve_policy_signers_for_bundle,
+};
 use super::http::SyncHttpClient;
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
@@ -28,27 +32,38 @@ use super::principal_sync::{
 };
 use super::{SyncError, validate_path_segment};
 
-#[derive(Clone)]
-struct ReferencedGroupTarget {
+struct StagedPolicyCheckpoint {
+    principal_id: String,
     organization_id: String,
-    head: ExpectedPrincipalHead,
+    version: i64,
+    state_hash: String,
 }
 
-/// Fetches, cryptographically verifies, checkpoints, and caches every `group`
-/// principal policy cited in `projection`'s manifest bundles (plus unwraps the
-/// caller's group ML-KEM-1024 secret key whenever the caller is a member).
+/// Cryptographically verified group policies & unwrapped KEM keys staged in
+/// memory until the citing container/document projection itself verifies, so a
+/// forged projection can NEVER pin a group to an attacker-chosen organization.
+#[derive(Default)]
+pub(super) struct StagedGroupPolicyWarmup {
+    pub(super) policies: BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_secret_keys_by_epoch_id: BTreeMap<String, Zeroizing<Vec<u8>>>,
+    checkpoints: Vec<StagedPolicyCheckpoint>,
+}
+
+/// Fetches and cryptographically verifies every `group` principal policy cited
+/// in `projection` WITHOUT mutating SQLite `principal_policy_checkpoints` or
+/// executor caches. Callers MUST verify the citing projection first and then
+/// invoke [`commit_warmed_group_policies`].
 #[allow(clippy::too_many_arguments)]
-pub(super) fn warm_referenced_group_policies_for_projection<S, H, K>(
+pub(super) fn prepare_referenced_group_policies_for_projection<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     projection: &Value,
     author_user_id: &str,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
     histories: &BTreeMap<String, TrustedUserChainHistory>,
-    group_policies: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
-    caller_keys: &mut CallerUnwrapKeys,
-    now_iso: &str,
-) -> Result<(), SyncError>
+    existing_group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    existing_caller_keys: &CallerUnwrapKeys,
+) -> Result<StagedGroupPolicyWarmup, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -57,8 +72,11 @@ where
     let mut targets = Vec::new();
     collect_projection_group_refs(projection, &mut targets);
     if targets.is_empty() {
-        return Ok(());
+        return Ok(StagedGroupPolicyWarmup::default());
     }
+    let mut staged = StagedGroupPolicyWarmup::default();
+    let mut working_policies = existing_group_policies.clone();
+    let mut working_caller = existing_caller_keys.clone();
     let mut seen = BTreeSet::new();
     for target in &targets {
         let dedup = (
@@ -67,14 +85,37 @@ where
             target.head.state_hash.clone(),
         );
         if !seen.insert(dedup)
-            || policy_satisfies_target(group_policies, caller_keys, &target.head, author_user_id)
+            || policy_satisfies_target(
+                &working_policies,
+                &working_caller,
+                &target.head,
+                author_user_id,
+            )
         {
             continue;
         }
         let pid = &target.head.principal_id;
         validate_path_segment(pid, "principalId")?;
-        let existing_cp =
-            pin_principal_policy_owner(storage, "group", pid, &target.organization_id)?;
+        // Read existing SQLite checkpoint read-only (never pin before projection verification!).
+        let existing_cp = match get_principal_policy_checkpoint(storage, "group", pid)? {
+            Some(cp) => {
+                if cp.organization_id != target.organization_id {
+                    return Err(RepoError::OwnershipMismatch {
+                        scope: format!("principal_policy:group/{pid}"),
+                        expected_org: cp.organization_id,
+                        actual_org: target.organization_id.clone(),
+                    }
+                    .into());
+                }
+                cp
+            }
+            None => PrincipalPolicyCheckpoint {
+                principal_type: "group".to_owned(),
+                principal_id: pid.clone(),
+                organization_id: target.organization_id.clone(),
+                pin: PrincipalPolicyPin::OwnerOnly,
+            },
+        };
         let bundle = client.get_json(&format!("/principals/group/{pid}/policy"), true)?;
         if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
             return Err(SyncError::Protocol(
@@ -92,17 +133,8 @@ where
         )?;
         let ver_i64 = i64::try_from(head.version)
             .map_err(|_| SyncError::Protocol("principal policy version exceeds i64".to_owned()))?;
-        let _ = advance_principal_policy_checkpoint(
-            storage,
-            "group",
-            pid,
-            &target.organization_id,
-            ver_i64,
-            &head.state_hash,
-            now_iso,
-        )?;
         let policy_ref = parse_verified_group_policy_ref(&bundle, &head.principal_id)?;
-        unwrap_current_group_kem_key(&bundle, &policy_ref, author_user_id, caller_keys)?;
+        unwrap_current_group_kem_key(&bundle, &policy_ref, author_user_id, &mut working_caller)?;
         if target.head.state_hash != policy_ref.state_hash
             || target.head.key_epoch != policy_ref.key_epoch
         {
@@ -111,11 +143,65 @@ where
                 &bundle,
                 &target.head,
                 author_user_id,
-                caller_keys,
+                &mut working_caller,
             )?;
         }
-        let _ = group_policies.insert(policy_ref.principal_id.clone(), policy_ref);
+        staged.checkpoints.push(StagedPolicyCheckpoint {
+            principal_id: pid.clone(),
+            organization_id: target.organization_id.clone(),
+            version: ver_i64,
+            state_hash: head.state_hash,
+        });
+        let _ = working_policies.insert(policy_ref.principal_id.clone(), policy_ref.clone());
+        let _ = staged
+            .policies
+            .insert(policy_ref.principal_id.clone(), policy_ref);
     }
+    for (epoch_id, secret) in working_caller.group_secret_keys_by_epoch_id {
+        if !existing_caller_keys
+            .group_secret_keys_by_epoch_id
+            .contains_key(&epoch_id)
+        {
+            let _ = staged
+                .group_secret_keys_by_epoch_id
+                .insert(epoch_id, secret);
+        }
+    }
+    Ok(staged)
+}
+
+/// Atomically commits staged group policy checkpoints (pinning organization
+/// ownership ONLY after the citing projection has been cryptographically
+/// verified) and merges verified group policies & KEM keys into the executor.
+pub(super) fn commit_warmed_group_policies<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    staged: StagedGroupPolicyWarmup,
+    group_policies: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
+    caller_keys: &mut CallerUnwrapKeys,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    if !staged.checkpoints.is_empty() {
+        run_in_savepoint(storage, "commit_group_policies", |tx| {
+            for cp in &staged.checkpoints {
+                let _ =
+                    pin_principal_policy_owner(tx, "group", &cp.principal_id, &cp.organization_id)?;
+                let _ = advance_principal_policy_checkpoint(
+                    tx,
+                    "group",
+                    &cp.principal_id,
+                    &cp.organization_id,
+                    cp.version,
+                    &cp.state_hash,
+                    now_iso,
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    group_policies.extend(staged.policies);
+    caller_keys
+        .group_secret_keys_by_epoch_id
+        .extend(staged.group_secret_keys_by_epoch_id);
     Ok(())
 }
 
@@ -164,113 +250,6 @@ fn policy_satisfies_target(
     caller_keys
         .group_secret_keys_by_epoch_id
         .contains_key(&epoch_id)
-}
-
-fn collect_projection_group_refs(projection: &Value, out: &mut Vec<ReferencedGroupTarget>) {
-    let top_org = projection.get("organizationId").and_then(Value::as_str);
-    let mut visit_array = |arr: Option<&Vec<Value>>| {
-        for bundle in arr.into_iter().flatten() {
-            collect_bundle_group_refs(bundle, top_org, out);
-        }
-    };
-    for field in [
-        "path",
-        "documentManifestHistory",
-        "documentContainerManifestHistory",
-    ] {
-        visit_array(projection.get(field).and_then(Value::as_array));
-    }
-    for level in projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        visit_array(
-            level
-                .get("containerManifestHistory")
-                .and_then(Value::as_array),
-        );
-    }
-    for p in projection
-        .get("linkedContainerPublicPaths")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        visit_array(p.get("path").and_then(Value::as_array));
-    }
-    if let Some(m) = projection.get("documentManifest") {
-        collect_bundle_group_refs(m, top_org, out);
-    }
-    for p in projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        collect_projection_group_refs(p, out);
-    }
-}
-
-fn collect_bundle_group_refs(
-    bundle: &Value,
-    fallback_org: Option<&str>,
-    out: &mut Vec<ReferencedGroupTarget>,
-) {
-    let org_id = bundle
-        .get("manifest")
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("organizationId"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            bundle
-                .get("event")
-                .and_then(|e| e.get("event"))
-                .and_then(|e| e.get("organizationId"))
-                .and_then(Value::as_str)
-        })
-        .or(fallback_org);
-    let Some(org_id) = org_id else {
-        return;
-    };
-    let sources = [
-        bundle
-            .get("manifest")
-            .and_then(|m| m.get("state"))
-            .and_then(|s| s.get("referencedPrincipalHeads")),
-        bundle
-            .get("event")
-            .and_then(|e| e.get("body"))
-            .and_then(|b| b.get("referencedPrincipalHeads")),
-    ];
-    for arr in sources.into_iter().flatten().filter_map(Value::as_array) {
-        for h in arr {
-            if h.get("principalType").and_then(Value::as_str) != Some("group") {
-                continue;
-            }
-            let (Some(pid), Some(ver), Some(ep), Some(fp), Some(sh)) = (
-                h.get("principalId").and_then(Value::as_str),
-                h.get("version").and_then(Value::as_u64),
-                h.get("keyEpoch").and_then(Value::as_u64),
-                h.get("keyFingerprint").and_then(Value::as_str),
-                h.get("stateHash").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            out.push(ReferencedGroupTarget {
-                organization_id: org_id.to_owned(),
-                head: ExpectedPrincipalHead {
-                    principal_type: "group".to_owned(),
-                    principal_id: pid.to_owned(),
-                    version: ver,
-                    key_epoch: ep,
-                    key_fingerprint: fp.to_owned(),
-                    state_hash: sh.to_owned(),
-                },
-            });
-        }
-    }
 }
 
 fn parse_verified_group_policy_ref(

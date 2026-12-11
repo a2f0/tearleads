@@ -160,7 +160,12 @@ from Rust requires the pinned Rust toolchain plus both WebAssembly targets
 `unzip`, a SHA-256 utility, and network access for uncached downloads.
 `build:packages` also prepares the Electrobun devkit; see the
 [desktop setup guide](../../packages/app-electrobun/README.md) for supported
-platforms and devkit cache/offline behavior. The separate SDK `package:smoke`
+platforms and devkit cache/offline behavior. Run `bun run test:rust-live-api`
+to exercise `tearleads-engine`'s production sync executor and `tearleads-host`
+end-to-end against a live in-process `@tearleads/api` Hono + PGlite + WebSocket
+server (rebuilding `@tearleads/sqlite-instance` and `@tearleads/client-sdk`
+fresh before running `cargo test -p tearleads-host --test live_api_parity`).
+The separate SDK `package:smoke`
 command installs a consumer's dependencies from npm. The SDK test suite's
 packaging tests build and inspect local output without that install; with
 dependencies and SQLite artifacts cached, focused SDK tests need no npm access.

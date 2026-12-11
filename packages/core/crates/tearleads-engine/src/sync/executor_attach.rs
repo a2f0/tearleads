@@ -307,6 +307,9 @@ where
             build_attachment_access_material(&proj, document_id)
         },
         |_cli, force_sync| {
+            // On `force_sync` (`409 attachment_document_changed`), bail out with `None`
+            // so the outer loop runs a full `execute_document_sync`, refreshes the
+            // verified projection, and retries with the updated version vector.
             if force_sync {
                 hit_document_changed = true;
                 return Ok(None);

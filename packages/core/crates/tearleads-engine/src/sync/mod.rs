@@ -68,6 +68,8 @@ mod executor_doc;
 mod executor_doc_ops;
 mod executor_doc_pull;
 mod executor_doc_purge;
+#[cfg(test)]
+mod executor_group_warmup_tests;
 mod executor_keys;
 #[cfg(test)]
 mod executor_policy_detach_tests;

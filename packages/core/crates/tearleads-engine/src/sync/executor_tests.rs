@@ -14,11 +14,9 @@ use tearleads_client::repos::containers::{TombstoneReason, get_container};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::device_signer_name;
-use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
-use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -30,14 +28,12 @@ use super::containers_types::{
     ContainerSummaryWire, ContainerTombstoneWire, ParentLaneCrawlOutcome,
 };
 use super::coordinator::SyncLaneExecutor;
-use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::parse_document_sync_response;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_principals::unwrap_current_group_kem_key;
 use super::hex_lower;
 use super::http::SyncHttpClient;
-use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::projections_citations::HeldProjectionCitations;
 
@@ -402,71 +398,78 @@ fn root_lane_refuses_items_and_tombstones_citing_locally_held_parent() {
 }
 
 #[test]
-fn unwrap_current_group_kem_key_handles_wrapped_envelope_object_and_rejects_mismatch() {
-    let (user_pub, user_sec) = ml_kem1024_keygen(&[11; 64]).unwrap();
-    let (group_pub, group_sec) = ml_kem1024_keygen(&[22; 64]).unwrap();
-    let (other_pub, _other_sec) = ml_kem1024_keygen(&[33; 64]).unwrap();
-    let user_fp = hex_lower(&sha256_bytes(&user_pub));
-    let group_fp = hex_lower(&sha256_bytes(&group_pub));
-
-    let wrapped = wrap_dek(
-        &group_sec,
-        &[DekRecipient {
-            public_key: &user_pub,
-            encapsulation_seed: &[44; 32],
-        }],
-    )
-    .unwrap();
-    let env = &wrapped[0];
-    let state_hash = "e".repeat(64);
-    let bundle = json!({
-        "currentMemberEnvelopes": {
-            "principalType": "group",
-            "principalId": "grp-1",
-            "stateHash": state_hash,
-            "epoch": 1,
-            "envelopes": [{
-                "userId": "alice",
-                "userDeviceStateHash": "f".repeat(64),
-                "userKeyEpoch": 1,
-                "memberKeyFingerprint": user_fp,
-                "kemCipherText": encode_canonical_base64(&env.kem_ciphertext),
-                "wrappedKey": encode_canonical_base64(&env.wrapped_key),
-            }],
-        }
-    });
-    let policy = GroupPrincipalPolicyRef {
-        principal_id: "grp-1".to_owned(),
-        version: 1,
-        key_epoch: 1,
-        state_hash: state_hash.clone(),
-        key_fingerprint: group_fp,
-        encapsulation_public_key_b64: encode_canonical_base64(&group_pub),
-        member_user_ids: vec!["alice".to_owned()],
-        historical_heads: Vec::new(),
-    };
-
-    let mut caller = CallerUnwrapKeys::default();
-    let _ = caller
-        .user_secret_keys_by_fingerprint
-        .insert(user_fp, Zeroizing::new(user_sec));
-    unwrap_current_group_kem_key(&bundle, &policy, "alice", &mut caller).unwrap();
-    let epoch_id = derive_principal_recipient_key_epoch_id("group", "grp-1", 1, &state_hash);
-    assert_eq!(
-        caller
-            .group_secret_keys_by_epoch_id
-            .get(&epoch_id)
-            .map(|k| k.as_slice()),
-        Some(group_sec.as_slice())
+fn root_lane_enforces_same_page_parent_live_vs_tombstoned_child() {
+    let mut storage = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    assert!(
+        apply_parent_lane_page(
+            &mut storage,
+            &ContainerSyncLane::Parent(None),
+            None,
+            &[make_summary("local-root", None, "admin")],
+            &[],
+            None,
+            "rev-1",
+            "2026-04-07T00:00:00.000Z",
+            &mut ParentLaneCrawlOutcome::default(),
+        )
+        .unwrap()
     );
 
-    let mut wrong_policy = policy;
-    wrong_policy.encapsulation_public_key_b64 = encode_canonical_base64(&other_pub);
-    let _ = caller.group_secret_keys_by_epoch_id.remove(&epoch_id);
-    let err =
-        unwrap_current_group_kem_key(&bundle, &wrong_policy, "alice", &mut caller).unwrap_err();
+    // Same-page live parent + child tombstone MUST be refused.
+    let same_page_tomb_err = apply_parent_lane_page(
+        &mut storage,
+        &ContainerSyncLane::Parent(None),
+        None,
+        &[make_summary("page-parent", None, "admin")],
+        &[ContainerTombstoneWire {
+            container_id: "child-of-page-parent".to_owned(),
+            parent_id: Some("page-parent".to_owned()),
+            reason: TombstoneReason::Deleted,
+            updated_at: "2026-04-07T00:04:00.000Z".to_owned(),
+        }],
+        None,
+        "rev-5",
+        "2026-04-07T00:04:00.000Z",
+        &mut ParentLaneCrawlOutcome::default(),
+    )
+    .unwrap_err();
     assert!(
-        err.to_string()
-            .contains("does not match signed encapsulationPublicKey")
+        same_page_tomb_err
+            .to_string()
+            .contains("cites accessible parentId page-parent")
+    );
+
+    // Deliberately accepted: when `local-root` itself is tombstoned on the SAME
+    // root-lane page, its directly-shared child becomes rootDiscoveryVisible.
+    assert!(
+        apply_parent_lane_page(
+            &mut storage,
+            &ContainerSyncLane::Parent(None),
+            None,
+            &[make_summary(
+                "promoted-shared-child",
+                Some("local-root"),
+                "write"
+            )],
+            &[ContainerTombstoneWire {
+                container_id: "local-root".to_owned(),
+                parent_id: None,
+                reason: TombstoneReason::AccessRevoked,
+                updated_at: "2026-04-07T00:05:00.000Z".to_owned(),
+            }],
+            None,
+            "rev-6",
+            "2026-04-07T00:05:00.000Z",
+            &mut ParentLaneCrawlOutcome::default(),
+        )
+        .unwrap()
+    );
+    assert!(get_container(&mut storage, "local-root").unwrap().is_none());
+    assert!(
+        get_container(&mut storage, "promoted-shared-child")
+            .unwrap()
+            .unwrap()
+            .root_lane_member
     );
 }

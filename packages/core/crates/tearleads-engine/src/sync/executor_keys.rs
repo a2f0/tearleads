@@ -282,7 +282,12 @@ where
             &log_epochs,
             known_keks,
         )
-        .map_err(|err| log_err.unwrap_or(err));
+        .map_err(|dek_err| match log_err {
+            Some(kek_err) => SyncError::Crypto(format!(
+                "{dek_err} (while container KEK-log hydration also failed: {kek_err})"
+            )),
+            None => dek_err,
+        });
     }
     Ok(RecoveredDocumentDeks { by_epoch })
 }

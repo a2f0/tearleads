@@ -155,11 +155,45 @@ async function stopServerProcess(
   }
 }
 
+function spawnCargoLiveApiTests(
+  apiOrigin: string,
+  provisionFile: string,
+  extraArgs: string[],
+): Bun.Subprocess<"ignore", "inherit", "inherit"> {
+  return Bun.spawn(
+    [
+      "cargo",
+      "test",
+      "--manifest-path",
+      "packages/core/Cargo.toml",
+      "-p",
+      "tearleads-host",
+      "--test",
+      "live_api_parity",
+      "--",
+      "--ignored",
+      "--nocapture",
+      "--test-threads=1",
+      ...extraArgs,
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        TEARLEADS_LIVE_API_ORIGIN: apiOrigin,
+        TEARLEADS_LIVE_API_PROVISION_FILE: provisionFile,
+      },
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+    },
+  );
+}
+
 async function main(): Promise<void> {
   await prepareWorkspaceDependencies();
   const tempRoot = mkdtempSync(join(tmpdir(), "tearleads-rust-live-api-"));
   const provisionFile = join(tempRoot, "provision.json");
-
   const serverScript = join(
     REPO_ROOT,
     "packages",
@@ -205,38 +239,18 @@ async function main(): Promise<void> {
     // Keep draining stdout so the server never stalls on a full OS pipe buffer.
     drainPromise = drainReaderInBackground(stdoutReader);
 
-    const extraCargoArgs = process.argv.slice(2);
-    cargoProc = Bun.spawn(
-      [
-        "cargo",
-        "test",
-        "--manifest-path",
-        "packages/core/Cargo.toml",
-        "-p",
-        "tearleads-host",
-        "--test",
-        "live_api_parity",
-        "--",
-        "--ignored",
-        "--nocapture",
-        "--test-threads=1",
-        ...extraCargoArgs,
-      ],
-      {
-        cwd: REPO_ROOT,
-        env: {
-          ...process.env,
-          TEARLEADS_LIVE_API_ORIGIN: apiOrigin,
-          TEARLEADS_LIVE_API_PROVISION_FILE: provisionFile,
-        },
-        stdin: "ignore",
-        stdout: "inherit",
-        stderr: "inherit",
-      },
+    cargoProc = spawnCargoLiveApiTests(
+      apiOrigin,
+      provisionFile,
+      process.argv.slice(2),
     );
-
     const exitCode = await cargoProc.exited;
-    process.exitCode = exitCode;
+    process.exitCode =
+      exitCode === 0 && cargoProc.signalCode === null
+        ? 0
+        : exitCode !== 0
+          ? exitCode
+          : 1;
   } finally {
     process.off("SIGINT", forwardSignal);
     process.off("SIGTERM", forwardSignal);
