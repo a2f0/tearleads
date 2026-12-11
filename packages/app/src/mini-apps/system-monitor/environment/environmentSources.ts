@@ -196,13 +196,13 @@ export function useNativeBuildNumber(
   return buildNumber;
 }
 
+type HighEntropyHints = Awaited<ReturnType<typeof readHighEntropyHints>>;
+
 /**
  * User-Agent Client Hints, which carry the true OS version that Chromium
  * freezes out of the user-agent string. Empty on browsers without the API,
  * where the user-agent parse stands on its own.
  */
-type HighEntropyHints = Awaited<ReturnType<typeof readHighEntropyHints>>;
-
 export function useHighEntropyHints(): HighEntropyHints {
   const [hints, setHints] = useState<HighEntropyHints>({});
 
