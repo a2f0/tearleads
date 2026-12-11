@@ -5,7 +5,7 @@
     "": {
       "name": "tearleads",
       "devDependencies": {
-        "@a2f0/agent-tool": "0.1.91",
+        "@a2f0/agent-tool": "0.1.93",
         "@biomejs/biome": "2.5.15",
         "@commitlint/cli": "21.2.4",
         "@commitlint/config-conventional": "21.2.4",
@@ -361,7 +361,7 @@
       "name": "metrics",
       "version": "0.1.84",
       "devDependencies": {
-        "@a2f0/agent-tool": "0.1.91",
+        "@a2f0/agent-tool": "0.1.93",
         "@types/bun": "catalog:",
         "wrangler": "4.123.0",
       },
@@ -439,7 +439,7 @@
       "name": "website",
       "version": "0.1.85",
       "dependencies": {
-        "@a2f0/agent-tool": "0.1.91",
+        "@a2f0/agent-tool": "0.1.93",
         "@a2f0/ct-client": "0.1.6",
         "@astrojs/markdown-satteri": "0.4.6",
         "@astrojs/react": "7.1.2",
@@ -519,7 +519,7 @@
     },
   },
   "packages": {
-    "@a2f0/agent-tool": ["@a2f0/agent-tool@0.1.91", "", { "dependencies": { "@resvg/resvg-wasm": "2.6.2" }, "bin": { "agent-tool": "src/index.ts" } }, "sha512-Jq+cM1wtc3TASIOf/8iDasPoLbc5oq2MLRB0P7dtU0rRwHUOZZgklB80jDxcdwBD59rpHdikaasiEL1zX6aljA=="],
+    "@a2f0/agent-tool": ["@a2f0/agent-tool@0.1.93", "", { "dependencies": { "@resvg/resvg-wasm": "2.6.2" }, "bin": { "agent-tool": "src/index.ts" } }, "sha512-XyiWplRWjszKJzaNu+RRgPs8ypeQugP4o1mtPBAlBE44jScQ6H+CoCUuknlzlE3gC9IUmMQqVb07SqGJFYI5lQ=="],
 
     "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#c614c5a", {}, "a2f0-continuity-c614c5a", "sha512-C1JmiKMyRioNuTG54d7N12N3ub2YZ+Q3TRG+qe0tsMQ7MDFZ9mDAEjDDkHnDrL6adFSMhOJBXloR0I7C9fLNvw=="],
 
