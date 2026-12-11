@@ -67,9 +67,7 @@ export function DocumentFind(props: {
   return createPortal(
     <DocumentFindBar
       {...documentFindBarProps(find)}
-      isOpen={find.isOpen}
-      onActivate={() => find.open()}
-      placement="header"
+      header={{ isOpen: find.isOpen, onOpen: find.open }}
     />,
     headerSlot.target,
   );

@@ -50,7 +50,7 @@ const acmeFields = (
   />
 );
 
-test("a header slot keeps Find's box in the header: focus opens Find and Escape empties the box", () => {
+test("a header slot keeps Find's box in the header: typing opens Find and Escape empties the box", () => {
   const view = render(
     <HeaderHost>
       <StructuredDocument fields={acmeFields} />
@@ -63,11 +63,16 @@ test("a header slot keeps Find's box in the header: focus opens Find and Escape 
   expect(
     within(view.getByTestId("pane-body")).queryByLabelText("Find text"),
   ).toBeNull();
-  // Closed, the box is a bare search field.
+  // Closed, the box is a bare search field, and tabbing into it leaves Find
+  // closed.
+  act(() => input.focus());
   expect(header.queryByRole("button", { name: "Next match" })).toBeNull();
 
-  act(() => input.focus());
+  // Typing opens Find on the typed text, with the caret after it.
+  fireEvent.change(input, { target: { value: "a" } });
   expect(header.getByRole("button", { name: "Next match" })).toBeTruthy();
+  expect(input.value).toBe("a");
+  expect(input.selectionStart).toBe(1);
   fireEvent.change(input, { target: { value: "acme" } });
   expect(header.getByText("1 of 3")).toBeTruthy();
   expect(
@@ -87,8 +92,8 @@ test("a header slot keeps Find's box in the header: focus opens Find and Escape 
     view.container.querySelector(".structured-document"),
   );
 
-  // Focusing the box again reopens Find on the last query.
-  act(() => input.focus());
+  // Clicking the box reopens Find on the last query.
+  fireEvent.click(input);
   expect(input.value).toBe("acme");
   expect(header.getByText("1 of 3")).toBeTruthy();
 });
@@ -213,7 +218,6 @@ test("a PDF's Find searches from the header once its pages can be searched", () 
   view.rerender(<PdfInHeaderHost bus={bus} disabled={false} />);
   const header = within(view.getByTestId("pane-header"));
   const input = header.getByLabelText("Find text") as HTMLInputElement;
-  act(() => input.focus());
   fireEvent.change(input, { target: { value: "receipt" } });
   expect(header.getByText("Searching…")).toBeTruthy();
   expect(searchedQueries).toContain("receipt");

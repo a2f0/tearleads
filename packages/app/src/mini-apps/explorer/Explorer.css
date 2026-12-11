@@ -244,8 +244,9 @@
 }
 
 /*
- * A phone has no room for an open Find's count and steppers beside the title,
- * so a document header with a Find box gives its controls a row of their own.
+ * A phone has no room beside the title for the Find box, let alone an open
+ * Find's count and steppers, so a document header with a Find box always gives
+ * its controls a row of their own, the box filling what the menu leaves.
  */
 .routed-pane--mobile .explorer-document-header:has(.document-find-bar) {
   flex-wrap: wrap;
@@ -256,6 +257,16 @@
   > .explorer-detail-header-actions {
   flex: 1 1 100%;
   justify-content: flex-end;
+}
+
+.routed-pane--mobile .explorer-document-header .document-find-bar--header {
+  flex: 1 1 auto;
+}
+
+.routed-pane--mobile .explorer-document-header .document-find-field {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 6rem;
 }
 
 .explorer-node-toggle,

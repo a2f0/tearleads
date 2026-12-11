@@ -132,14 +132,3 @@
 .document-find-bar--header .document-find-count {
   min-width: 0;
 }
-
-/* On a phone the box shares its row with the pane menu alone. */
-.routed-pane--mobile .document-find-bar--header {
-  flex: 1 1 auto;
-}
-
-.routed-pane--mobile .document-find-field {
-  flex: 1 1 auto;
-  width: auto;
-  min-width: 6rem;
-}
