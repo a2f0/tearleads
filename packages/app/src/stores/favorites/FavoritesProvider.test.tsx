@@ -12,7 +12,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import {
   type EngineHostContextValue,
   EngineProvider,

@@ -9,7 +9,7 @@ import {
  * The build a test host stamps: the web target, with no commit or version,
  * which the Environment tab reports as unknown.
  */
-export const TEST_BUILD_INFO = createAppBuildInfo({
+const TEST_BUILD_INFO = createAppBuildInfo({
   commit: undefined,
   packageVersionsJson: undefined,
   target: "web",

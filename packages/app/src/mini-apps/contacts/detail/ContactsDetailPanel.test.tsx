@@ -5,7 +5,7 @@ import {
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { ContactEntry } from "../../../document-types/contact/contactDocumentModel";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import { getSelfContactLocalId } from "../../../stores/contacts/selfContact";

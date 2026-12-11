@@ -9,7 +9,7 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import {
   type EngineHostContextValue,
   EngineProvider,

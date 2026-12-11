@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { useState } from "react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { accountBootstrapCopy } from "../../identity/accountBootstrapPhase";
 import { ACCOUNT_NAMING_IDLE } from "../../identity/accountNamingMachine";
 import {

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createHostConfigForTest } from "../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../test/helpers/testHostConfig";
 import {
   APP_HOST_PROFILES,
   resolveAppHostProfile,

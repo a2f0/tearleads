@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";

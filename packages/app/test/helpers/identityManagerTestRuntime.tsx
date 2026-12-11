@@ -12,7 +12,7 @@ import { useTearleads } from "../../src/providers/sdk/TearleadsProvider";
 import { withManualIdentity } from "./manualIdentityProfile";
 import { MockWorker } from "./mockWorker";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
-import { createHostConfigForTest } from "./testBuildInfo";
+import { createHostConfigForTest } from "./testHostConfig";
 
 // Shared by the identity-manager suites, which drive the manual identity flow
 // (Generate Key Pair / Register) and so disable the boot-time autopilot.

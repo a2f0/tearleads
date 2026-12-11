@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { MiniAppRouteSegmentsProvider } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { TELEMETRY_CONSENT_STORAGE_KEY } from "../../host/telemetryConsent";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { SettingsApp } from "./SettingsApp";

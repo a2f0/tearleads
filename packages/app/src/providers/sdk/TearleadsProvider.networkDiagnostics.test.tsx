@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { NetworkStatusSource, Tearleads } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";

@@ -2,7 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
-import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";

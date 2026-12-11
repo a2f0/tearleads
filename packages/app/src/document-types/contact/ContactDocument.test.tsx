@@ -20,7 +20,7 @@ import {
   contactRow,
   documentFixture,
 } from "../../../test/helpers/contactDocumentFixture";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../providers/logging/LogProvider";
 import * as Runtime from "../../providers/sdk/TearleadsProvider";

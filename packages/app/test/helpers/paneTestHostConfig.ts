@@ -12,7 +12,7 @@ import { resolveTestHostProfile } from "./manualIdentityProfile";
 import { MockMessageChannel, MockWorker } from "./mockWorker";
 import { wsUrl } from "./msw/server";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
-import { createHostConfigForTest } from "./testBuildInfo";
+import { createHostConfigForTest } from "./testHostConfig";
 
 const testMessageChannelConstructor =
   MockMessageChannel as unknown as NonNullable<

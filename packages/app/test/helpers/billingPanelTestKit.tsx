@@ -10,7 +10,7 @@ import { LogProvider } from "../../src/providers/logging/LogProvider";
 import { PurchasesProvider } from "../../src/providers/purchases/PurchasesProvider";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import { billingFixture } from "./organizationBillingTestFixtures";
-import { createHostConfigForTest } from "./testBuildInfo";
+import { createHostConfigForTest } from "./testHostConfig";
 
 /**
  * Shared harness for the billing panel tests: stubs the billing snapshot, the

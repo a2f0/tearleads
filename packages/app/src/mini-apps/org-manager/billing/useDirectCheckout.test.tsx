@@ -9,7 +9,7 @@ import {
   restoreDirectCheckoutSpies,
   stubTearleads,
 } from "../../../../test/helpers/directCheckoutTestKit";
-import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";

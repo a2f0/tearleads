@@ -21,7 +21,7 @@ import {
 import { SyncModeProvider } from "../../src/providers/sync-mode/SyncModeProvider";
 import { createDeferred } from "./databaseRuntimeFactories";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
-import { createHostConfigForTest } from "./testBuildInfo";
+import { createHostConfigForTest } from "./testHostConfig";
 
 type DatabaseControls = ReturnType<typeof useDatabase>;
 

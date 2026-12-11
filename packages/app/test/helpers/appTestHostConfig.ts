@@ -1,5 +1,5 @@
 import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
-import type { createAppHostConfig } from "../../src/host/AppHostConfig";
+import type { AppHostConfigOptions } from "../../src/host/AppHostConfig";
 import {
   saveSystemMonitorMode,
   systemMonitorModeStorageKey,
@@ -7,7 +7,7 @@ import {
 import { resolveTestHostProfile } from "./manualIdentityProfile";
 import { MockWorker } from "./mockWorker";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
-import { createHostConfigForTest } from "./testBuildInfo";
+import { createHostConfigForTest } from "./testHostConfig";
 
 // In windowed mode the System Monitor (worker status + boot log) defaults to a
 // closed window. The full-app smoke tests assert on that inline status, so pin
@@ -20,7 +20,7 @@ export function pinWindowedSystemMonitors() {
 
 type TestAppHostConfigOptions = Partial<
   Pick<
-    Parameters<typeof createAppHostConfig>[0],
+    AppHostConfigOptions,
     "createSQLiteRuntime" | "navigationMode" | "profile"
   >
 > & {

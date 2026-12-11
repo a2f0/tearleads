@@ -7,7 +7,7 @@ import {
 } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
 import { memo } from "react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { FileViewer } from "../../host/FileViewer";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useDirectCheckout } from "../direct-checkout/DirectCheckoutProvider";

@@ -10,7 +10,7 @@ import {
   createFakeIndexedDb,
   createTrackedFakeIndexedDb,
 } from "../../../test/helpers/fakeIndexedDb";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   LocalKeyringLockProvider,

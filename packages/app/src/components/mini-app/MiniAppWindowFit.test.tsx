@@ -15,7 +15,7 @@ import {
   within,
 } from "@testing-library/react";
 import { type ComponentType, type PropsWithChildren, useMemo } from "react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { SettingsApp } from "../../mini-apps/settings/SettingsApp";
 import type { MiniAppId } from "../../mini-apps/types";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";

@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import {
   type Scanner,
   ScannerPhotoCleanupError,

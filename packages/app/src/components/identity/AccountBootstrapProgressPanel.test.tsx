@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { accountBootstrapCopy } from "../../identity/accountBootstrapPhase";
 import { ACCOUNT_NAMING_IDLE } from "../../identity/accountNamingMachine";
 import {

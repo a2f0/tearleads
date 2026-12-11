@@ -8,7 +8,7 @@ import {
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   LocalKeyringLockProvider,

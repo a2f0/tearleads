@@ -12,7 +12,7 @@ import {
 } from "@testing-library/react";
 import { type PropsWithChildren, useState } from "react";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
-import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { AppDiagnostics } from "../../../host/AppDiagnostics";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";

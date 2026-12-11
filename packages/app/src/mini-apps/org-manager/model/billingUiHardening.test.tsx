@@ -22,7 +22,7 @@ import {
   wrapper,
 } from "../../../../test/helpers/billingPanelTestKit";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
-import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";

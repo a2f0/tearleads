@@ -11,7 +11,7 @@ import { DirectCheckoutProvider } from "../../src/providers/direct-checkout/Dire
 import { AppHostConfigProvider } from "../../src/providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../src/providers/logging/LogProvider";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
-import { createHostConfigForTest } from "./testBuildInfo";
+import { createHostConfigForTest } from "./testHostConfig";
 
 // spyOn patches the shared module namespace; bun runs every test file in one
 // process, so an unrestored spy would hand OTHER suites a stub Tearleads

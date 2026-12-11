@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { render } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { FileViewer } from "../../host/FileViewer";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { FileViewerProvider, useFileViewer } from "./FileViewerProvider";
