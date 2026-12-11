@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
 
 function verifyNames(app: string, mount: string) {
   const expectedName = basename(app, ".app");
@@ -58,8 +59,8 @@ export async function verifyMacosDmg(
       existsSync(join(app, "Contents/Resources/metadata.json")),
       false,
     );
-    // macOS DMGs always bundle and require the native Rust library; worker-only
-    // fallback DMGs are unsupported.
+    // macOS DMGs always bundle and require the native Rust library; retired
+    // WebView worker/WASM fallback assets must never ship.
     for (const file of [
       "Info.plist",
       "MacOS/launcher",
@@ -67,16 +68,21 @@ export async function verifyMacosDmg(
       "Resources/app/bun/index.js",
       "Resources/app/pkg/native/libtearleads_native.dylib",
       "Resources/app/views/mainview/index.html",
-      "Resources/app/views/mainview/engine-worker.js",
-      "Resources/app/views/mainview/worker.js",
-      "Resources/app/views/mainview/sqlite3.wasm",
-      "Resources/app/views/mainview/tearleads_engine_wasm.wasm",
     ])
       assert.deepEqual(
         readFileSync(join(app, "Contents", file)),
         readFileSync(join(archivedApp, "Contents", file)),
         `DMG must contain the expanded app: ${file}`,
       );
+    for (const retiredAsset of RETIRED_WEBVIEW_FALLBACK_ASSETS) {
+      assert.equal(
+        existsSync(
+          join(app, "Contents/Resources/app/views/mainview", retiredAsset),
+        ),
+        false,
+        `Retired WebView fallback asset must not enter the DMG: ${retiredAsset}`,
+      );
+    }
     assert.deepEqual(
       [...new Bun.Glob("**/*.map").scanSync({ cwd: app })],
       [],

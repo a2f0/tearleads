@@ -230,7 +230,7 @@ describe("Electrobun headless Linux keystore & boot wiring", () => {
     keyring.close?.();
   });
 
-  test("resolveElectrobunKeyringHostOptions wires OS keychain, headless Linux CryptoKey, and dev worker fallback", () => {
+  test("resolveElectrobunKeyringHostOptions wires OS keychain and headless Linux CryptoKey", () => {
     const bridge = {} as ElectrobunNativeBridgeClient;
     const fakeIdb = createMultiDbFakeIndexedDb();
     const originalIndexedDB = globalThis.indexedDB;
@@ -241,9 +241,7 @@ describe("Electrobun headless Linux keystore & boot wiring", () => {
       const osKeychain = resolveElectrobunKeyringHostOptions({
         bridgeClient: bridge,
         useNativeKeystore: true,
-        useNativeStorage: true,
       });
-      expect(osKeychain.localKeyringKeyMaterialStorage).toBeUndefined();
       expect(osKeychain.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-os-keychain",
       );
@@ -251,20 +249,10 @@ describe("Electrobun headless Linux keystore & boot wiring", () => {
       const headlessLinux = resolveElectrobunKeyringHostOptions({
         bridgeClient: bridge,
         useNativeKeystore: false,
-        useNativeStorage: true,
       });
-      expect(headlessLinux.localKeyringKeyMaterialStorage).toBeUndefined();
       expect(headlessLinux.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-indexeddb-cryptokey",
       );
-
-      const devFallback = resolveElectrobunKeyringHostOptions({
-        bridgeClient: null,
-        useNativeKeystore: false,
-        useNativeStorage: false,
-      });
-      expect(devFallback.createWrappingKeyKeystore).toBeUndefined();
-      expect(devFallback.localKeyringKeyMaterialStorage).toBe("raw-bytes");
     } finally {
       if (hadIndexedDB) {
         Reflect.set(globalThis, "indexedDB", originalIndexedDB);

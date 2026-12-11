@@ -326,6 +326,7 @@ export function useManagedSQLiteRuntime(
   logError: (message: string | Error, cause?: unknown) => void,
   tearleads: Tearleads,
   reuseWorker = false,
+  releaseRuntimeOnPageHide = true,
 ): DatabaseContextValue {
   const snapshot = useTearleadsStoreSnapshot(tearleads.database);
   const [waitingForAnotherTab, setWaitingForAnotherTab] = useState(false);
@@ -386,7 +387,11 @@ export function useManagedSQLiteRuntime(
     log,
     reuseWorker,
   );
-  useReleaseRuntimeOnPageHide(refs.runtimeRef, refs.runtimeOperationRef);
+  useReleaseRuntimeOnPageHide(
+    refs.runtimeRef,
+    refs.runtimeOperationRef,
+    releaseRuntimeOnPageHide,
+  );
   useWarnBeforeUnloadWithPendingDocumentWrites(tearleads);
 
   return {

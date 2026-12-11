@@ -20,16 +20,12 @@ import { resolvePdfAssetPath } from "./pdfAssetPaths";
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
 const pdfAssetPrefix = `/pdfjs/${pdfjsPackage.version}/`;
 const isDev = process.env.NODE_ENV !== "production";
-// Keep the origin stable across launches: OPFS and localStorage are scoped
+// Keep the origin stable across launches: IndexedDB and localStorage are scoped
 // to its port. Stay off app-web's :3000 origin and its service workers.
 const appServerHost = "127.0.0.1";
 const appServerPort = 3002;
 const allowedBridgeHost = `${appServerHost}:${appServerPort}`;
 const allowedBridgeOrigin = `http://${allowedBridgeHost}`;
-const requireNativeStorage =
-  typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED === "boolean"
-    ? TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED
-    : true;
 // The user's anonymous-telemetry choice as the renderer last reported it (see
 // ../telemetryConsentBridge); nothing is reported until it says yes.
 let telemetryEnabled = false;
@@ -48,7 +44,6 @@ const nativeHost = createElectrobunNativeHost({
   allowedOrigin: allowedBridgeOrigin,
   keychainService,
   packageDir: process.env[packageDirEnvName],
-  requireNativeStorage,
   userDataDir: Utils.paths.userData,
 });
 process.once("beforeExit", () => {
@@ -123,20 +118,6 @@ function getPackageSourcePath(
   }
 
   return fileURLToPath(new URL(moduleRelativeUrl, import.meta.url));
-}
-
-// Resolve one of the SDK's SQLite worker files. Electrobun inlines this file
-// into the app bundle, so in dev the SDK export cannot resolve from the bundle's
-// location; resolve it from the workspace like the renderer entrypoint instead.
-function getSqliteAssetPath(name: string): string {
-  const packageDir = process.env[packageDirEnvName];
-  if (packageDir) {
-    return resolve(packageDir, "../client-sdk/dist/sqlite", name);
-  }
-
-  return fileURLToPath(
-    import.meta.resolve(`@tearleads/client-sdk/sqlite/${name}`),
-  );
 }
 
 function matchPdfAsset(pathname: string): RegExpExecArray | null {
@@ -261,22 +242,6 @@ async function createDevServerConfig() {
     throw new Error("Web build failed", { cause: webBuild.logs });
   }
 
-  // Read the SQLite worker files into memory once. Beyond avoiding a
-  // per-request file open, this makes a missing or misresolved file fail fast
-  // at startup rather than hanging every request for it (a streaming Bun.file
-  // of a nonexistent path never completes).
-  const engineWorkerScript = await Bun.file(
-    getSqliteAssetPath("engine-worker.js"),
-  ).arrayBuffer();
-  const workerScript = await Bun.file(
-    getSqliteAssetPath("worker.js"),
-  ).arrayBuffer();
-  const sqliteWasm = await Bun.file(
-    getSqliteAssetPath("sqlite3.wasm"),
-  ).arrayBuffer();
-  const engineWasm = await Bun.file(
-    getSqliteAssetPath("tearleads_engine_wasm.wasm"),
-  ).arrayBuffer();
   const pdfPackageDir = process.env[packageDirEnvName];
   const pdfWorker = await Bun.file(
     resolvePdfAssetPath(
@@ -303,21 +268,8 @@ async function createDevServerConfig() {
     { readonly bytes: ArrayBuffer; readonly contentType: string }
   >([
     [
-      "/engine-worker.js",
-      { bytes: engineWorkerScript, contentType: "application/javascript" },
-    ],
-    [
-      "/worker.js",
-      { bytes: workerScript, contentType: "application/javascript" },
-    ],
-    [
       `${pdfAssetPrefix}pdf.worker.js`,
       { bytes: pdfWorker, contentType: "application/javascript" },
-    ],
-    ["/sqlite3.wasm", { bytes: sqliteWasm, contentType: "application/wasm" }],
-    [
-      "/tearleads_engine_wasm.wasm",
-      { bytes: engineWasm, contentType: "application/wasm" },
     ],
   ]);
 
@@ -346,7 +298,16 @@ async function createDevServerConfig() {
         return servePdfAsset(pdfPackageDir, `${directory}/${name}`);
       }
 
-      const webOutput = webOutputs.get(pathname) ?? indexOutput;
+      const webOutput =
+        pathname === "/index.html" ? indexOutput : webOutputs.get(pathname);
+      if (!webOutput) {
+        if (/\.[a-z0-9]+$/i.test(pathname)) {
+          return new Response("Not found", { status: 404 });
+        }
+        return new Response(indexOutput, {
+          headers: { "Content-Type": indexOutput.type },
+        });
+      }
       return new Response(webOutput, {
         headers: { "Content-Type": webOutput.type },
       });

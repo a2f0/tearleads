@@ -1,24 +1,9 @@
-import {
-  createSQLiteRuntime,
-  PERSISTENT_STORAGE_POLICY,
-} from "@tearleads/client-sdk/sqlite";
 import { renderApp } from "app/client";
-import {
-  APP_HOST_PROFILES,
-  type CreateEngineClientOptions,
-  createAppBuildInfo,
-  createAppHostConfig,
-  resolveAppHostRuntimeConfig,
-} from "app/host/AppHostConfig";
+import { resolveAppHostRuntimeConfig } from "app/host/AppHostConfig";
 import { createTelemetryConsent } from "app/host/telemetryConsent";
 import { createRoot } from "react-dom/client";
 import { configureElectrobunSentry } from "../diagnostics/sentry";
-import { createElectrobunFileSaver } from "./electrobunFileSaver";
-import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
-import { createElectrobunNativeEngineClient } from "./electrobunNativeEngineClient";
-import { resolveElectrobunKeyringHostOptions } from "./electrobunNativeKeystore";
-import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
-import { createFallbackWorkerEngineClient } from "./electrobunWorkerEngineClient";
+import { createElectrobunHostConfig } from "./electrobunHostConfig";
 import { shareTelemetryConsentWithMainProcess } from "./mainProcessTelemetryConsent";
 import {
   createElectrobunNativeBridgeClient,
@@ -26,34 +11,15 @@ import {
   resolveElectrobunNativeStorageConfig,
 } from "./nativeBridgeClient";
 
-function createFallbackWorkerSQLiteRuntime() {
-  const workerUrl =
-    location.protocol === "http:"
-      ? "/worker.js"
-      : new URL("./worker.js", import.meta.url);
-
-  return createSQLiteRuntime({
-    // Electrobun is a single desktop webview; use the dedicated worker path and
-    // avoid SharedWorker coordination that is meant for multi-tab browsers.
-    sharedWorkerConstructor: null,
-    workerUrl,
-  });
-}
-
-const requireNativeStorage =
-  typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED === "boolean"
-    ? TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED
-    : true;
+// Fail closed if the Bun main process did not inject the per-launch native
+// bridge config; WebView OPFS /worker.js and /engine-worker.js fallbacks are
+// retired across all desktop targets.
 const nativeStorageConfig = resolveElectrobunNativeStorageConfig(
   readElectrobunNativeBridgeConfig(),
-  requireNativeStorage,
 );
-const nativeBridgeClient = nativeStorageConfig
-  ? createElectrobunNativeBridgeClient(nativeStorageConfig.token)
-  : null;
-const useNativeStorage = nativeBridgeClient !== null;
-const useNativeKeystore =
-  useNativeStorage && nativeStorageConfig?.nativeKeystore === true;
+const nativeBridgeClient = createElectrobunNativeBridgeClient(
+  nativeStorageConfig.token,
+);
 
 const elem = document.getElementById("root");
 if (!elem) {
@@ -74,64 +40,15 @@ const telemetryConsent = createTelemetryConsent();
 shareTelemetryConsentWithMainProcess(telemetryConsent);
 
 renderApp(createRoot(elem), {
-  hostConfig: createAppHostConfig({
+  hostConfig: createElectrobunHostConfig({
     apiBaseUrl,
-    // Inert until a packaged release build inlines a desktop DSN: with none
-    // resolved this is undefined and the app keeps its local-only System
-    // Monitor logging, exactly as before.
+    appVersion: process.env.BUN_PUBLIC_APP_VERSION,
     diagnostics: configureElectrobunSentry(telemetryConsent),
-    // Stamped by scripts/lib/withBuildInfoEnv.sh and inlined by the renderer defines
-    // in electrobun.config.ts.
-    buildInfo: createAppBuildInfo({
-      commit: process.env.BUN_PUBLIC_GIT_SHA,
-      packageVersionsJson: process.env.BUN_PUBLIC_PACKAGE_VERSIONS,
-      target: "electrobun",
-      version: process.env.BUN_PUBLIC_APP_VERSION,
-    }),
-    // Electrobun's macOS WKWebView implements no print handler, so
-    // window.print() silently does nothing there. Printing through the CEF
-    // renderer (Windows and Linux) is unverified, so it stays off everywhere.
-    disablePrinting: true,
-    // The desktop WKWebView has no browser download destination; route the
-    // download through the Bun main process, which writes to ~/Downloads.
-    createFileSaver: createElectrobunFileSaver,
-    ...(useNativeStorage && nativeBridgeClient
-      ? {
-          clearNativeCache: () => nativeBridgeClient.wipeStorage(),
-          createBackingBlobStore: (namespace: string) =>
-            createElectrobunNativeBlobStore(nativeBridgeClient, namespace),
-          createEngineClient: (options: CreateEngineClientOptions) =>
-            createElectrobunNativeEngineClient(nativeBridgeClient, options),
-          createSQLiteRuntime: () =>
-            createElectrobunNativeSQLiteRuntime(nativeBridgeClient),
-        }
-      : {
-          createEngineClient: createFallbackWorkerEngineClient,
-          createSQLiteRuntime: createFallbackWorkerSQLiteRuntime,
-        }),
-    // Wrapping keys live in the OS Keychain / Credential Manager / Linux Secret
-    // Service inside the Bun main process (never crossing into the WebView),
-    // while LocalKeyringLockProvider keeps PIN locking enabled. Headless Linux
-    // without Secret Service uses non-extractable CryptoKey IndexedDB with lazy
-    // upgrade migration from pre-existing raw-bytes manifests.
-    ...resolveElectrobunKeyringHostOptions({
-      bridgeClient: nativeBridgeClient,
-      useNativeKeystore,
-      useNativeStorage,
-    }),
-    probeApiNetworkFailures: true,
-    profile: APP_HOST_PROFILES.app,
-    // Electrobun is also a single WKWebView backed by one dedicated worker.
-    // Reinitialize that worker across identity switches instead of constructing
-    // a replacement, which has the same WebKit worker-startup failure mode as
-    // Capacitor's iOS shell.
-    reuseDatabaseWorker: true,
-    // Desktop persistence is backed by the Bun main process's native Rust
-    // SQLite3MultipleCiphers bridge under Utils.paths.userData; explicitly
-    // select persistent storage rather than relying on browser OPFS feature
-    // detection (which WKWebView omits on the main thread).
-    storagePersistence: PERSISTENT_STORAGE_POLICY,
+    gitSha: process.env.BUN_PUBLIC_GIT_SHA,
+    nativeBridgeClient,
+    packageVersionsJson: process.env.BUN_PUBLIC_PACKAGE_VERSIONS,
     telemetryConsent,
+    useNativeKeystore: nativeStorageConfig.nativeKeystore,
     wsUrl,
   }),
 });

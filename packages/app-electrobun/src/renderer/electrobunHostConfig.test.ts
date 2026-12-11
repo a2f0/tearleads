@@ -1,0 +1,107 @@
+import { describe, expect, test } from "bun:test";
+import { PERSISTENT_STORAGE_POLICY } from "@tearleads/client-sdk/sqlite";
+import { createTelemetryConsent } from "app/host/telemetryConsent";
+import { createElectrobunHostConfig } from "./electrobunHostConfig";
+import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
+
+function createStubBridgeClient(): {
+  readonly bridge: ElectrobunNativeBridgeClient;
+  readonly postedPaths: string[];
+  readonly wiped: () => number;
+} {
+  const postedPaths: string[] = [];
+  let wipeCount = 0;
+  const bridge: ElectrobunNativeBridgeClient = {
+    async postBinary(path) {
+      postedPaths.push(path);
+    },
+    async postEmpty(path) {
+      postedPaths.push(path);
+    },
+    async postJson(path) {
+      postedPaths.push(path);
+      return { message: "pong", ok: true };
+    },
+    async postJsonForBytes(path) {
+      postedPaths.push(path);
+      return null;
+    },
+    async postJsonNoContent(path) {
+      postedPaths.push(path);
+    },
+    async wipeStorage() {
+      wipeCount += 1;
+    },
+  };
+  return { bridge, postedPaths, wiped: () => wipeCount };
+}
+
+describe("createElectrobunHostConfig", () => {
+  test("wires native storage/engine adapters and retires reuseDatabaseWorker and OPFS pagehide workarounds", async () => {
+    const { bridge, postedPaths, wiped } = createStubBridgeClient();
+    const config = createElectrobunHostConfig({
+      apiBaseUrl: "https://api.tearleads.com",
+      appVersion: "1.2.3",
+      diagnostics: undefined,
+      gitSha: "abc1234",
+      nativeBridgeClient: bridge,
+      packageVersionsJson: undefined,
+      telemetryConsent: createTelemetryConsent(),
+      useNativeKeystore: true,
+      wsUrl: "wss://api.tearleads.com/events",
+    });
+
+    expect(config.reuseDatabaseWorker).toBeUndefined();
+    expect(config.releaseDatabaseOnPageHide).toBe(false);
+    expect(config.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
+    expect(config.createBackingBlobStore).toBeDefined();
+    expect(config.createEngineClient).toBeDefined();
+    expect(config.createSQLiteRuntime).toBeDefined();
+    expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
+    expect(config.createWrappingKeyKeystore?.().provider).toBe(
+      "electrobun-os-keychain",
+    );
+
+    await config.clearNativeCache?.();
+    expect(wiped()).toBe(1);
+
+    const runtime = config.createSQLiteRuntime?.();
+    expect(runtime).toBeDefined();
+    expect(await runtime?.client.ping()).toEqual({ message: "pong", ok: true });
+    expect(postedPaths).toContain("/__electrobun/native/sqlite");
+    runtime?.destroy();
+  });
+
+  test("selects headless CryptoKey keystore when OS keychain is unavailable without falling back to raw-bytes", () => {
+    const { bridge } = createStubBridgeClient();
+    const originalIndexedDB = globalThis.indexedDB;
+    const hadIndexedDB = "indexedDB" in globalThis;
+    Reflect.set(globalThis, "indexedDB", {} as IDBFactory);
+    try {
+      const config = createElectrobunHostConfig({
+        apiBaseUrl: "http://localhost:3001",
+        appVersion: undefined,
+        diagnostics: undefined,
+        gitSha: undefined,
+        nativeBridgeClient: bridge,
+        packageVersionsJson: undefined,
+        telemetryConsent: createTelemetryConsent(),
+        useNativeKeystore: false,
+        wsUrl: "ws://localhost:3001/events",
+      });
+
+      expect(config.reuseDatabaseWorker).toBeUndefined();
+      expect(config.releaseDatabaseOnPageHide).toBe(false);
+      expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
+      expect(config.createWrappingKeyKeystore?.().provider).toBe(
+        "electrobun-indexeddb-cryptokey",
+      );
+    } finally {
+      if (hadIndexedDB) {
+        Reflect.set(globalThis, "indexedDB", originalIndexedDB);
+      } else {
+        Reflect.deleteProperty(globalThis, "indexedDB");
+      }
+    }
+  });
+});

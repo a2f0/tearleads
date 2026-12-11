@@ -56,9 +56,8 @@ export default {
       // renderer processes directly in every Linux build so dev and release
       // applications behave consistently on native machines and in containers.
       chromiumFlags: { "no-zygote": true },
-      // Electrobun's WebKitGTK worker does not reliably expose the OPFS APIs
-      // required by SQLite's SyncAccessHandle Pool VFS. Use the bundled Chromium
-      // renderer so Linux keeps the encrypted, persistent database contract.
+      // Bundle Chromium (CEF) on Linux for consistent desktop rendering and
+      // IndexedDB/DevTools behavior across distributions.
       bundleCEF: true,
       defaultRenderer: "cef",
     },
@@ -69,7 +68,6 @@ export default {
         ...createMainProcessSentryDefine(process.env),
         TEARLEADS_ELECTROBUN_APP_NAME: JSON.stringify(appName),
         TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE: JSON.stringify(keychainService),
-        TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED: JSON.stringify(true),
       },
       ...(sourceMapDir ? { sourcemap: "external" as const } : {}),
     },

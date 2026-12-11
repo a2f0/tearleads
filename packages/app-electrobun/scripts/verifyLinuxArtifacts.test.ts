@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
 import { checkLinuxFixture } from "./verifyLinuxArtifacts.testUtils";
 
 for (const tier of ["staging", "production"] as const) {
@@ -11,10 +12,6 @@ for (const tier of ["staging", "production"] as const) {
     "hash",
     "api",
     "index.html",
-    "engine-worker.js",
-    "worker.js",
-    "sqlite3.wasm",
-    "tearleads_engine_wasm.wasm",
     "libtearleads_native.so",
     "libtearleads_native.so-truncated",
     "libtearleads_native.so-header",
@@ -24,6 +21,13 @@ for (const tier of ["staging", "production"] as const) {
   ]) {
     test(`${tier} rejects invalid ${failure} artifacts`, async () => {
       await expect(checkLinuxFixture(tier, failure)).rejects.toThrow();
+    });
+  }
+  for (const retiredAsset of RETIRED_WEBVIEW_FALLBACK_ASSETS) {
+    test(`${tier} rejects retired WebView fallback asset ${retiredAsset}`, async () => {
+      await expect(checkLinuxFixture(tier, retiredAsset)).rejects.toThrow(
+        "Retired WebView fallback asset must not ship",
+      );
     });
   }
 }

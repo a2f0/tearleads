@@ -54,17 +54,14 @@ export function createRendererEnvironmentDefines(
     ...environment,
     BUN_PUBLIC_SENTRY_ELECTROBUN_TARGET: releaseSentryTarget(environment),
   };
-  return {
-    ...Object.fromEntries(
-      [...publicEnvironmentNames, ...releaseDiagnosticsNames].map((name) => [
-        `process.env.${name}`,
-        release || !releaseDiagnosticsNames.includes(name)
-          ? (JSON.stringify(values[name]) ?? "undefined")
-          : "undefined",
-      ]),
-    ),
-    TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED: JSON.stringify(true),
-  };
+  return Object.fromEntries(
+    [...publicEnvironmentNames, ...releaseDiagnosticsNames].map((name) => [
+      `process.env.${name}`,
+      release || !releaseDiagnosticsNames.includes(name)
+        ? (JSON.stringify(values[name]) ?? "undefined")
+        : "undefined",
+    ]),
+  );
 }
 
 export function createRendererBuildConfig(

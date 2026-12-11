@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
 import {
   verifyWindowsDownload,
   windowsReleaseNames,
@@ -50,18 +51,18 @@ export async function checkWindowsFixture(tier: string, failure = "") {
       );
     }
     const view = `${resources}/app/views/mainview`;
-    for (const name of [
-      "index.html",
-      "engine-worker.js",
-      "worker.js",
-      "sqlite3.wasm",
-      "tearleads_engine_wasm.wasm",
-    ]) {
-      if (failure === name) continue;
-      await write(
-        `${view}/${name}`,
-        name.endsWith(".wasm") ? new Uint8Array(1_000_001) : "fixture",
-      );
+    if (failure !== "index.html") {
+      await write(`${view}/index.html`, "fixture");
+    }
+    for (const retiredAsset of RETIRED_WEBVIEW_FALLBACK_ASSETS) {
+      if (failure === retiredAsset) {
+        await write(
+          `${view}/${retiredAsset}`,
+          retiredAsset.endsWith(".wasm")
+            ? new Uint8Array(1_000_001)
+            : "fixture",
+        );
+      }
     }
     await write(
       `${view}/main.js`,

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
 import { verifyNativeLibraryLoad } from "./verifyNativeLibraryLoad";
 import {
   windowsArtifactDigest,
@@ -76,12 +77,13 @@ async function verifyWindowsNativeLibrary(
 async function verifyRendererAssets(resources: string, tier: string) {
   const view = join(resources, "app/views/mainview");
   assert.ok(await Bun.file(join(view, "index.html")).exists());
-  assert.ok(await Bun.file(join(view, "engine-worker.js")).exists());
-  assert.ok(await Bun.file(join(view, "worker.js")).exists());
-  assert.ok(Bun.file(join(view, "sqlite3.wasm")).size > 1_000_000);
-  assert.ok(
-    Bun.file(join(view, "tearleads_engine_wasm.wasm")).size > 1_000_000,
-  );
+  for (const retiredAsset of RETIRED_WEBVIEW_FALLBACK_ASSETS) {
+    assert.equal(
+      await Bun.file(join(view, retiredAsset)).exists(),
+      false,
+      `Retired WebView fallback asset must not ship: ${retiredAsset}`,
+    );
+  }
   const metadata = await Bun.file(join(resources, "build.json")).json();
   assert.equal(metadata.defaultRenderer, "cef");
   assert.ok(metadata.availableRenderers.includes("cef"));
@@ -237,7 +239,7 @@ export async function verifyWindowsArtifacts(
     await verifyRendererAssets(resources, tier);
     await writeReleaseManifest(artifacts, tier, commit);
     console.log(
-      `Verified Windows ${tier} installer, updater hash, CEF, native Rust library, renderer, and SQLite assets.`,
+      `Verified Windows ${tier} installer, updater hash, CEF, native Rust library, and renderer assets.`,
     );
   } finally {
     await rm(temp, { recursive: true, force: true, maxRetries: 5 });

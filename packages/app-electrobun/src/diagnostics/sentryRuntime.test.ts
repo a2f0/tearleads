@@ -24,11 +24,8 @@ const mocks: Record<string, string> = {
     export function createIndexedDbWrappingKeyKeystore() { return {}; }
     export function createNativeBridgeWrappingKeyKeystore() { return {}; }
     export function createRemoteEngineTransport() { return {}; }
-    export function createWorkerEngineTransport() { return {}; }
     export async function deriveRemoteEngineBlobKey() { return new Uint8Array(32); }`,
-  "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";
-    export function createBrowserRustEngineCoordinator() { return {}; }
-    export function createSQLiteRuntime() { return {}; }`,
+  "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";`,
   "@tearleads/diagnostics/browser": `export function createBrowserDiagnostics(config, consent) {
     const state = globalThis.fixture; state.created++;
     if (state.factoryThrow) throw new Error("Synthetic factory failure");

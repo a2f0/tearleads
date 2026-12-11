@@ -199,32 +199,21 @@ export function createElectrobunHeadlessCryptoKeyKeystore(
 
 /**
  * Resolves the local-keyring host options for Electrobun boot:
- * - Native storage with OS keystore enabled (macOS, Windows, desktop Linux):
- *   wraps in the Bun main process via OS Keychain / Credential Manager / Secret
- *   Service and lazily migrates pre-upgrade `raw-bytes` manifests.
- * - Native storage on headless Linux without D-Bus Secret Service: wraps with
- *   non-extractable `CryptoKey`s in Chromium CEF IndexedDB and lazily upgrades
- *   pre-existing `raw-bytes` manifests.
- * - Dev-only worker fallback without the native bridge: retains `"raw-bytes"`
- *   so unsigned macOS WKWebView dev launches do not hit `DataCloneError`.
+ * - OS keystore enabled (macOS, Windows, desktop Linux): wraps in the Bun main
+ *   process via OS Keychain / Credential Manager / Secret Service and lazily
+ *   migrates pre-upgrade `raw-bytes` manifests.
+ * - Headless Linux without D-Bus Secret Service: wraps with non-extractable
+ *   `CryptoKey`s in Chromium CEF IndexedDB and lazily upgrades pre-existing
+ *   `raw-bytes` manifests.
  */
 export function resolveElectrobunKeyringHostOptions(input: {
-  readonly bridgeClient: ElectrobunNativeBridgeClient | null;
+  readonly bridgeClient: ElectrobunNativeBridgeClient;
   readonly useNativeKeystore: boolean;
-  readonly useNativeStorage: boolean;
-}): Pick<
-  AppHostConfigOptions,
-  "createWrappingKeyKeystore" | "localKeyringKeyMaterialStorage"
-> {
-  if (input.useNativeStorage && input.bridgeClient) {
-    const bridge = input.bridgeClient;
-    return {
-      createWrappingKeyKeystore: input.useNativeKeystore
-        ? () => createElectrobunNativeKeystore(bridge)
-        : () => createElectrobunHeadlessCryptoKeyKeystore(),
-    };
-  }
+}): Pick<AppHostConfigOptions, "createWrappingKeyKeystore"> {
+  const bridge = input.bridgeClient;
   return {
-    localKeyringKeyMaterialStorage: "raw-bytes",
+    createWrappingKeyKeystore: input.useNativeKeystore
+      ? () => createElectrobunNativeKeystore(bridge)
+      : () => createElectrobunHeadlessCryptoKeyKeystore(),
   };
 }

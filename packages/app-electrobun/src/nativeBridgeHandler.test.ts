@@ -286,22 +286,23 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
     ).toEqual({ type: "none" });
   });
 
-  test("fails closed when native storage is required and preload config is missing or disabled", () => {
-    expect(() => resolveElectrobunNativeStorageConfig(null, true)).toThrow(
+  test("fails closed when preload bridge config is missing or disabled", () => {
+    expect(() => resolveElectrobunNativeStorageConfig(null)).toThrow(
       "was not injected by the host preload",
     );
     expect(() =>
-      resolveElectrobunNativeStorageConfig(
-        { nativeKeystore: false, nativeStorage: false, token },
-        true,
-      ),
+      resolveElectrobunNativeStorageConfig({
+        nativeKeystore: false,
+        nativeStorage: false,
+        token,
+      }),
     ).toThrow("was not injected by the host preload");
-    expect(resolveElectrobunNativeStorageConfig(null, false)).toBeNull();
     expect(
-      resolveElectrobunNativeStorageConfig(
-        { nativeKeystore: true, nativeStorage: true, token },
-        true,
-      ),
+      resolveElectrobunNativeStorageConfig({
+        nativeKeystore: true,
+        nativeStorage: true,
+        token,
+      }),
     ).toEqual({ nativeKeystore: true, nativeStorage: true, token });
   });
 

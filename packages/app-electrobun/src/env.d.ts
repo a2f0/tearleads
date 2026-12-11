@@ -35,12 +35,6 @@ declare const TEARLEADS_ELECTROBUN_APP_NAME: string;
 declare const TEARLEADS_ELECTROBUN_KEYCHAIN_SERVICE: string | undefined;
 
 /**
- * Whether this desktop build requires the bundled native Rust SQLite library
- * (always `true` across macOS, Linux, and Windows builds).
- */
-declare const TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED: boolean | undefined;
-
-/**
  * Main-process Sentry release values, replaced at build time by
  * electrobun.config.ts (null unless a release tier). Deliberately not
  * process.env: it has no runtime fallback.
