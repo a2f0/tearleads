@@ -397,6 +397,7 @@ pub(crate) fn manifest_path_entry(bundle: &Value) -> Value {
     json!({
         "manifestHash": bundle.get("manifestHash").cloned().unwrap_or(Value::Null),
         "state": bundle.get("state").cloned().unwrap_or(Value::Null),
+        // Principal membership is resolved via the inline `principalPolicies` directory.
         "principals": [],
     })
 }

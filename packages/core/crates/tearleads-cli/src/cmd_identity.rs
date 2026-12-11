@@ -172,7 +172,13 @@ pub(crate) fn run_logout<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             env.key_store.label()
         ))?;
         if let Some(ref dir) = env.data_dir {
-            let removed_stores = clear_target_stores(dir, global.target)?;
+            let removed_stores = clear_target_stores(dir, global.target).map_err(|err| {
+                CliError::Runtime(format!(
+                    "removed saved credentials from {}, but failed to clear local stores ({err}); run `tearleads storage clear --env {}` once the other command finishes",
+                    env.key_store.label(),
+                    global.target
+                ))
+            })?;
             if removed_stores > 0 {
                 io.write_stdout_line(&format!("Cleared {removed_stores} local store(s)."))?;
             }
@@ -198,7 +204,13 @@ pub(crate) fn run_logout<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     )))?;
     if let Some(ref data_dir) = env.data_dir {
         let loc = store_location(data_dir, global.target, &chosen.signing_fingerprint)?;
-        let _ = clear_store(&loc)?;
+        let _ = clear_store(&loc).map_err(|err| {
+            CliError::Runtime(format!(
+                "removed saved credentials from {}, but failed to clear local store ({err}); run `tearleads storage clear --env {}` once the other command finishes",
+                env.key_store.label(),
+                global.target
+            ))
+        })?;
     }
     Ok(())
 }

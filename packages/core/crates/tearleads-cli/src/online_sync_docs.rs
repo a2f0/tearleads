@@ -367,6 +367,10 @@ fn pick_target_path(bundle: &Value, verified_paths: &[Vec<Value>]) -> Result<Val
                 return Ok(Value::Array(path.clone()));
             }
         }
+        return Err(SyncError::Protocol(format!(
+            "document projection references container {cid} with no verified authorizing path"
+        ))
+        .into());
     }
     verified_paths
         .first()

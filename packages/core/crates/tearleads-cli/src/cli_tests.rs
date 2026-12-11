@@ -199,7 +199,10 @@ fn verify_local_ls_storage_and_lock_safe_logout(
         &mut busy_io,
     )
     .err();
-    assert!(busy_err.is_some());
+    assert!(
+        matches!(busy_err, Some(CliError::Runtime(ref msg)) if msg.contains("storage clear --env development")),
+        "expected recovery hint on busy store after logout, got {busy_err:?}"
+    );
     assert!(
         env.key_store
             .read_recovery_key(TargetName::Development, &alice.fingerprint)?
@@ -211,21 +214,36 @@ fn verify_local_ls_storage_and_lock_safe_logout(
             .stdout_str()
             .contains("Logged out development identity ")
     );
-    held_store.close_now();
 
-    let mut logout_all = MockIo::new();
-    run_cli(
+    // `logout --all` must also remove remaining Keychain keys BEFORE failing on
+    // a locked local store, reporting the `storage clear` recovery command.
+    let mut logout_all_busy = MockIo::new();
+    let logout_all_err = run_cli(
         &argv(&["logout", "--all", "--env", "development"]),
         env,
-        &mut logout_all,
-    )?;
+        &mut logout_all_busy,
+    )
+    .err();
+    assert!(
+        matches!(logout_all_err, Some(CliError::Runtime(ref msg)) if msg.contains("storage clear --env development")),
+        "expected recovery hint on busy store during logout --all, got {logout_all_err:?}"
+    );
     assert_eq!(
         env.key_store
             .read_index(TargetName::Development)?
             .identities
             .len(),
-        0
+        0,
+        "Keychain keys must be deleted before attempting to clear locked local stores"
     );
+    held_store.close_now();
+
+    let mut clear_io = MockIo::new();
+    run_cli(
+        &argv(&["storage", "clear", "--env", "development"]),
+        env,
+        &mut clear_io,
+    )?;
     Ok(())
 }
 

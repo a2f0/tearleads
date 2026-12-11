@@ -412,9 +412,33 @@ fn normalize_api_path_template(path: &str) -> String {
         ["blobs", _, "download"] => "/blobs/:id/download".to_owned(),
         ["blobs", _, "bytes"] => "/blobs/:id/bytes".to_owned(),
         ["blobs", _, "content"] => "/blobs/:id/content".to_owned(),
-        _ if path.is_empty() => "/".to_owned(),
-        _ => path.to_owned(),
+        [] => "/".to_owned(),
+        other => {
+            let parts: Vec<&str> = other
+                .iter()
+                .map(|s| if is_opaque_id_segment(s) { ":id" } else { *s })
+                .collect();
+            format!("/{}", parts.join("/"))
+        }
     }
+}
+
+fn is_opaque_id_segment(seg: &str) -> bool {
+    let b = seg.as_bytes();
+    let is_uuid = b.len() == 36
+        && b.iter().enumerate().all(|(i, &c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        });
+    let is_hex = b.len() >= 16 && b.iter().all(u8::is_ascii_hexdigit);
+    let is_token = b.len() >= 16
+        && b.iter().any(u8::is_ascii_digit)
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'));
+    is_uuid || is_hex || is_token
 }
 
 fn format_server_timing(headers: &[HttpHeader]) -> String {
@@ -426,19 +450,16 @@ fn format_server_timing(headers: &[HttpHeader]) -> String {
         }
         for metric in header.value.split(',') {
             let mut parts = metric.split(';').map(str::trim);
-            let Some(name) = parts.next() else {
+            let Some(name) = parts.next() else { continue };
+            let Some(ms) =
+                parts.find_map(|p| parse_rounded_ms(p.strip_prefix("dur=")?.trim_matches('"')))
+            else {
                 continue;
             };
-            let dur = parts.find_map(|p| {
-                let raw = p.strip_prefix("dur=")?;
-                parse_rounded_ms(raw.trim_matches('"'))
-            });
-            if let Some(ms) = dur {
-                if name.eq_ignore_ascii_case("total") {
-                    total_ms = Some(ms);
-                } else if name.eq_ignore_ascii_case("db") {
-                    db_ms = Some(ms);
-                }
+            if name.eq_ignore_ascii_case("total") {
+                total_ms = Some(ms);
+            } else if name.eq_ignore_ascii_case("db") {
+                db_ms = Some(ms);
             }
         }
     }
@@ -457,14 +478,7 @@ fn format_server_timing(headers: &[HttpHeader]) -> String {
 }
 
 fn parse_rounded_ms(raw: &str) -> Option<u64> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let (whole_s, frac_s) = match trimmed.split_once('.') {
-        Some((w, f)) => (w, f),
-        None => (trimmed, ""),
-    };
+    let (whole_s, frac_s) = raw.trim().split_once('.').unwrap_or((raw.trim(), ""));
     if whole_s.is_empty()
         || !whole_s.bytes().all(|b| b.is_ascii_digit())
         || !frac_s.bytes().all(|b| b.is_ascii_digit())

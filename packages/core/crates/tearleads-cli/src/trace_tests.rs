@@ -196,6 +196,14 @@ fn format_endpoint_label_normalizes_templates_and_redacts_signed_urls() {
         ),
         "GET /blobs/signed-url"
     );
+    assert_eq!(
+        format_endpoint_label(
+            HttpMethod::Get,
+            "https://api.tearleads.test/custom/550e8400-e29b-41d4-a716-446655440000/items/0123456789abcdef0123/status",
+            origin
+        ),
+        "GET /custom/:id/items/:id/status"
+    );
 }
 
 #[test]
