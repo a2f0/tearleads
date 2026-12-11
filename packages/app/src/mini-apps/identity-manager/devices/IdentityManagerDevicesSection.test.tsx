@@ -343,7 +343,7 @@ test("saves a device's platform once per submit and says why a save failed", asy
   };
   let finishSave: (outcome: { readonly status: "not_active" }) => void = () =>
     undefined;
-  let saves = 0;
+  const saved: Array<UserDeviceDescriptor | null> = [];
   try {
     const view = render(
       <IdentityManagerTestRuntime
@@ -351,12 +351,14 @@ test("saves a device's platform once per submit and says why a save failed", asy
         onTearleadsReady={(sdk) => {
           spyOn(sdk, "requestWebSocketTicket").mockResolvedValue(null);
           spyOn(sdk.devices, "list").mockResolvedValue([device]);
-          spyOn(sdk.devices, "updateDescriptor").mockImplementation(() => {
-            saves += 1;
-            return new Promise((resolve) => {
-              finishSave = resolve;
-            });
-          });
+          spyOn(sdk.devices, "updateDescriptor").mockImplementation(
+            (_deviceId, descriptor) => {
+              saved.push(descriptor);
+              return new Promise((resolve) => {
+                finishSave = resolve;
+              });
+            },
+          );
         }}
       >
         <IdentityManagerDevicesSection />
@@ -366,9 +368,9 @@ test("saves a device's platform once per submit and says why a save failed", asy
       expect(view.getByText("Old laptop")).toBeTruthy();
     });
     fireEvent.click(view.getByRole("button", { name: "Edit platform" }));
-    fireEvent.change(view.getByLabelText("Platform"), {
-      target: { value: "linux" },
-    });
+    const platform = view.getByLabelText("Platform") as HTMLSelectElement;
+    fireEvent.change(platform, { target: { value: "desktop" } });
+    expect(platform.value).toBe("desktop");
     const form = view.getByRole("button", { name: "Save" }).closest("form");
     if (!form) throw new Error("the platform form renders");
 
@@ -378,7 +380,7 @@ test("saves a device's platform once per submit and says why a save failed", asy
       fireEvent.submit(form);
     });
     await waitFor(() => {
-      expect(saves).toBe(1);
+      expect(saved).toEqual([{ os: null, platform: "desktop" }]);
     });
     await act(async () => {
       finishSave({ status: "not_active" });
@@ -388,7 +390,7 @@ test("saves a device's platform once per submit and says why a save failed", asy
         "That device is no longer active.",
       );
     });
-    expect(saves).toBe(1);
+    expect(saved).toHaveLength(1);
     expect(view.queryByLabelText("Platform")).toBeNull();
   } finally {
     Reflect.set(globalThis, "WebSocket", originalWebSocket);
