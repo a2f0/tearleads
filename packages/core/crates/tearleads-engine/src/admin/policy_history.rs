@@ -8,8 +8,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::http::AdminHttpClient;
 pub use super::policy_history_proof::load_verified_principal_history_entry;
 use super::policy_history_walk::{
-    HistoryWalkState, checkpoint_to_json, extract_state_hash, finalize_verified_history,
-    parse_policy_page, validate_principal_kind, walk_and_verify_page,
+    FinalizeHistoryContext, HistoryWalkState, WalkPageContext, checkpoint_to_json,
+    extract_state_hash, finalize_verified_history, parse_policy_page, validate_principal_kind,
+    walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
 use super::wire::push_query_param;
@@ -141,14 +142,16 @@ where
         assert_or_pin_page_state_hash(&mut active_pin, &slice.current_state)?;
         walk_and_verify_page(
             &mut walk,
-            req.principal_type,
-            req.principal_id,
             &slice.entries,
-            req.signers,
-            req.external_authority,
-            req.expected_references,
-            cp_json.as_ref(),
-            slice.next_after_version.is_some(),
+            &WalkPageContext {
+                principal_type: req.principal_type,
+                principal_id: req.principal_id,
+                signers: req.signers,
+                external_authority: req.external_authority,
+                expected_references: req.expected_references,
+                checkpoint_json: cp_json.as_ref(),
+                more: slice.next_after_version.is_some(),
+            },
         )?;
         match slice.next_after_version {
             Some(next) if next > after_version => after_version = next,
@@ -161,14 +164,16 @@ where
                 return finalize_verified_history(
                     storage,
                     &mut walk,
-                    req.organization_id,
-                    req.principal_type,
-                    req.principal_id,
-                    &slice.current_state,
-                    &checkpoint.pin,
-                    req.now_iso,
-                    req.now_epoch_ms,
-                    req.stage_id,
+                    &FinalizeHistoryContext {
+                        organization_id: req.organization_id,
+                        principal_type: req.principal_type,
+                        principal_id: req.principal_id,
+                        current_state: &slice.current_state,
+                        existing_pin: &checkpoint.pin,
+                        now_iso: req.now_iso,
+                        now_epoch_ms: req.now_epoch_ms,
+                        stage_id_opt: req.stage_id,
+                    },
                 );
             }
         }
@@ -229,14 +234,16 @@ where
         assert_or_pin_page_state_hash(&mut active_pin, &slice.current_state)?;
         walk_and_verify_page(
             &mut walk,
-            req.principal_type,
-            req.principal_id,
             &slice.entries,
-            req.signers,
-            req.external_authority,
-            req.expected_references,
-            cp_json.as_ref(),
-            slice.next_after_version.is_some(),
+            &WalkPageContext {
+                principal_type: req.principal_type,
+                principal_id: req.principal_id,
+                signers: req.signers,
+                external_authority: req.external_authority,
+                expected_references: req.expected_references,
+                checkpoint_json: cp_json.as_ref(),
+                more: slice.next_after_version.is_some(),
+            },
         )?;
         match slice.next_after_version {
             Some(next) if next > after_version => after_version = next,
@@ -249,14 +256,16 @@ where
                 return finalize_verified_history(
                     storage,
                     &mut walk,
-                    req.organization_id,
-                    req.principal_type,
-                    req.principal_id,
-                    &slice.current_state,
-                    &checkpoint.pin,
-                    req.now_iso,
-                    req.now_epoch_ms,
-                    None,
+                    &FinalizeHistoryContext {
+                        organization_id: req.organization_id,
+                        principal_type: req.principal_type,
+                        principal_id: req.principal_id,
+                        current_state: &slice.current_state,
+                        existing_pin: &checkpoint.pin,
+                        now_iso: req.now_iso,
+                        now_epoch_ms: req.now_epoch_ms,
+                        stage_id_opt: None,
+                    },
                 );
             }
         }

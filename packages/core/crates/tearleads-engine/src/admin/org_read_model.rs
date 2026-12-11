@@ -287,14 +287,16 @@ pub fn apply_committed_read_model_delta<S: StoragePort + ?Sized>(
     if page.mode != OrgReadModelMode::Delta {
         return Ok(None);
     }
-    let Ok(apply_input) = build_apply_input(
+    let apply_input = match build_apply_input(
         storage,
         &page,
         requester_user_id,
         Some(requested_cursor.to_owned()),
         now_iso,
-    ) else {
-        return Ok(None);
+    ) {
+        Ok(input) => input,
+        Err(SyncError::Protocol(_)) => return Ok(None),
+        Err(err) => return Err(err),
     };
     match apply_org_read_model_response(storage, &apply_input)? {
         ApplyOrgReadModelOutcome::Applied | ApplyOrgReadModelOutcome::AlreadyApplied => Ok(Some(

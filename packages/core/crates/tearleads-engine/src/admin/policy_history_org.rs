@@ -4,10 +4,12 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::keying::principal::principal_state_payload_ciphertext_hash;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
+use super::policy_history_proof::load_verified_principal_history_entry;
 use super::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalProjectionEntry,
     parse_organization_authority_descriptor,
@@ -24,22 +26,47 @@ pub struct PolicyHistorySource {
     pub grant: String,
 }
 
-/// Verified organization directory payload returned in `evidence.organizationPayloads`.
+/// Unverified server-supplied organization directory payload evidence returned
+/// in `evidence.organizationPayloads` before binding against verified policy history.
+///
+/// Call [`verify_organization_directory_payload`] to verify that `ciphertext_hash`
+/// matches the signed `payloadCiphertextHash` in the Merkle-verified history entry
+/// for `reference`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedOrganizationDirectoryPayload {
-    /// Organization policy head reference this payload belongs to.
+pub struct OrganizationDirectoryPayloadEvidence {
+    /// Organization policy head reference claimed by the server.
     pub reference: PrincipalHeadRef,
-    /// Raw ciphertext string verified against `payload_ciphertext_hash`.
+    /// Raw ciphertext string supplied by the server.
     pub ciphertext: String,
-    /// Verified SHA-256 hex digest of `ciphertext` (`principal_state_payload_ciphertext_hash`).
+    /// Local SHA-256 hex digest of `ciphertext` (`principal_state_payload_ciphertext_hash`),
+    /// not yet compared against a signed history state.
     pub ciphertext_hash: String,
     /// Server-recorded timestamp for this payload.
     pub created_at: String,
-    /// Decoded v2 organization authority descriptor.
+    /// Structurally parsed v2 organization authority descriptor (unverified until bound).
     pub descriptor: OrganizationAuthorityDescriptor,
 }
 
-/// Verified page returned by `GET /organizations/{id}/policy-history`.
+/// Organization directory payload cryptographically bound to a Merkle-verified,
+/// ML-DSA-87-signed organization policy history entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedOrganizationDirectoryPayload {
+    /// Verified organization policy head reference.
+    pub reference: PrincipalHeadRef,
+    /// Raw ciphertext verified against the signed state's `payloadCiphertextHash`.
+    pub ciphertext: String,
+    /// Verified SHA-256 hex digest matching `state.payloadCiphertextHash`.
+    pub ciphertext_hash: String,
+    /// Server-recorded timestamp for this payload.
+    pub created_at: String,
+    /// Decoded v2 organization authority descriptor bound to the signed state.
+    pub descriptor: OrganizationAuthorityDescriptor,
+}
+
+/// Page returned by `GET /organizations/{id}/policy-history`.
+///
+/// The page's `organization_payloads` are unverified server-supplied evidence
+/// until bound via [`verify_organization_directory_payload`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrganizationPolicyHistoryPage {
     /// Owning organization identifier.
@@ -52,8 +79,8 @@ pub struct OrganizationPolicyHistoryPage {
     pub next_before_version: Option<u64>,
     /// Optional organization history grant source.
     pub organization_source: Option<PolicyHistorySource>,
-    /// Verified organization directory payloads keyed to their head references.
-    pub organization_payloads: Vec<VerifiedOrganizationDirectoryPayload>,
+    /// Unverified organization directory payload evidence keyed to claimed head references.
+    pub organization_payloads: Vec<OrganizationDirectoryPayloadEvidence>,
     /// Public group history grant sources referenced by this page.
     pub group_sources: Vec<PolicyHistorySource>,
 }
@@ -80,20 +107,19 @@ pub struct OrganizationGroupHeadDiff {
     pub updated: Vec<(PrincipalHeadRef, PrincipalHeadRef)>,
 }
 
-/// Fetches and validates one page of organization policy history via
+/// Fetches and structurally validates one page of organization policy history via
 /// `GET /organizations/{organization_id}/policy-history?stateHash=...[&beforeVersion=...]`.
 ///
-/// Validates:
-/// - Response `organizationId` and `stateHash` match the requested pin.
-/// - `beforeVersion >= 2` and any `nextBeforeVersion` strictly decreases (`2 <= next < before`).
-/// - Every `organizationPayloads` entry has a matching `organization` reference,
-///   valid `principal_state_payload_ciphertext_hash`, and decodes to a valid v2
-///   `OrganizationAuthorityDescriptor` whose `organization_id` matches `organization_id`.
-/// - Every `groups` source references a `"group"` principal head.
+/// Validates wire framing only (response `organizationId`, `stateHash`,
+/// `beforeVersion >= 2`, strictly decreasing `nextBeforeVersion`,
+/// `organization_source.head.state_hash == state_hash`, every payload reference
+/// within `version < beforeVersion`, and v2 descriptor shape). Call
+/// [`verify_organization_directory_payload`] to cryptographically bind each
+/// payload to a Merkle-verified organization policy history entry.
 ///
 /// # Errors
-/// Returns [`SyncError`] on invalid query/path params, HTTP error, or verification failure.
-pub fn fetch_and_verify_organization_policy_history<H, K>(
+/// Returns [`SyncError`] on invalid query/path params, HTTP error, or wire-shape failure.
+pub fn fetch_organization_policy_history_page<H, K>(
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
     state_hash: &str,
@@ -123,6 +149,67 @@ where
     }
     let resp = client.get_json(&path, true)?;
     parse_organization_policy_history_page(&resp, organization_id, state_hash, before_version)
+}
+
+/// Cryptographically binds an unverified [`OrganizationDirectoryPayloadEvidence`]
+/// to its Merkle-verified, ML-DSA-87-signed history entry in SQLite.
+///
+/// Loads the verified history entry for `payload.reference` via
+/// [`load_verified_principal_history_entry`], recomputes
+/// `principal_state_payload_ciphertext_hash(&payload.ciphertext)`, and asserts
+/// exact equality with the signed entry's `state.payloadCiphertextHash`.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] (`HashMismatch`) if the payload ciphertext or
+/// descriptor does not match the signed history entry, or [`SyncError`] if
+/// Merkle proof verification or storage lookup fails.
+pub fn verify_organization_directory_payload<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    payload: &OrganizationDirectoryPayloadEvidence,
+    expected_root_hash: Option<&str>,
+    expected_tree_size: Option<u64>,
+) -> Result<VerifiedOrganizationDirectoryPayload, SyncError> {
+    if payload.reference.principal_type != "organization" {
+        return Err(SyncError::Protocol(
+            "organization directory payload reference must have principalType 'organization'"
+                .to_owned(),
+        ));
+    }
+    let entry = load_verified_principal_history_entry(
+        storage,
+        &payload.reference,
+        expected_root_hash,
+        expected_tree_size,
+    )?;
+    let state_obj = entry
+        .get("state")
+        .and_then(Value::as_object)
+        .ok_or_else(|| SyncError::Protocol("verified history entry missing state".to_owned()))?;
+    let expected_hash = req_non_empty_str(state_obj, "payloadCiphertextHash", "verified_state")?;
+    let actual_hash = hex_lower(&principal_state_payload_ciphertext_hash(
+        &payload.ciphertext,
+    ));
+    if actual_hash != expected_hash {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::HashMismatch,
+            format!(
+                "organization directory payload ciphertext hash {actual_hash} != signed state payloadCiphertextHash {expected_hash}"
+            ),
+        )));
+    }
+    let descriptor = parse_organization_authority_descriptor(&payload.ciphertext)?;
+    if descriptor.organization_id != payload.reference.principal_id {
+        return Err(SyncError::Protocol(
+            "verified organizationPayload descriptor organizationId mismatch".to_owned(),
+        ));
+    }
+    Ok(VerifiedOrganizationDirectoryPayload {
+        reference: payload.reference.clone(),
+        ciphertext: payload.ciphertext.clone(),
+        ciphertext_hash: actual_hash,
+        created_at: payload.created_at.clone(),
+        descriptor,
+    })
 }
 
 /// Computes added, removed, and role-changed members between two principal projections.
@@ -233,48 +320,21 @@ fn parse_organization_policy_history_page(
         None | Some(Value::Null) => None,
         Some(v) => {
             let src = parse_history_source(v, "organization")?;
-            if src.head.principal_id != expected_org_id {
+            if src.head.principal_id != expected_org_id
+                || src.head.state_hash != expected_state_hash
+            {
                 return Err(SyncError::Protocol(
-                    "org_policy_history organization source mismatches organizationId".to_owned(),
+                    "org_policy_history organization source mismatches requested pin".to_owned(),
                 ));
             }
             Some(src)
         }
     };
     let payloads_arr = req_array(ev, "organizationPayloads", "org_policy_history.evidence")?;
-    let mut organization_payloads = Vec::with_capacity(payloads_arr.len());
-    for item in payloads_arr {
-        let obj = req_obj(item, "org_policy_history.organizationPayloads.item")?;
-        let ref_val = obj.get("reference").ok_or_else(|| {
-            SyncError::Protocol("organizationPayload missing reference".to_owned())
-        })?;
-        let reference = parse_head_ref(ref_val)?;
-        if reference.principal_type != "organization" || reference.principal_id != expected_org_id {
-            return Err(SyncError::Protocol(
-                "organizationPayload reference does not belong to target organization".to_owned(),
-            ));
-        }
-        let payload_val = obj
-            .get("payload")
-            .ok_or_else(|| SyncError::Protocol("organizationPayload missing payload".to_owned()))?;
-        let payload_obj = req_obj(payload_val, "org_policy_history.payload")?;
-        let ciphertext = req_non_empty_str(payload_obj, "ciphertext", "payload")?;
-        let created_at = req_non_empty_str(payload_obj, "createdAt", "payload")?;
-        let ciphertext_hash = hex_lower(&principal_state_payload_ciphertext_hash(&ciphertext));
-        let descriptor = parse_organization_authority_descriptor(&ciphertext)?;
-        if descriptor.organization_id != expected_org_id {
-            return Err(SyncError::Protocol(
-                "organizationPayload descriptor organizationId mismatch".to_owned(),
-            ));
-        }
-        organization_payloads.push(VerifiedOrganizationDirectoryPayload {
-            reference,
-            ciphertext,
-            ciphertext_hash,
-            created_at,
-            descriptor,
-        });
-    }
+    let organization_payloads = payloads_arr
+        .iter()
+        .map(|item| parse_organization_payload_evidence(item, expected_org_id, before_version))
+        .collect::<Result<Vec<_>, SyncError>>()?;
     let groups_arr = req_array(ev, "groups", "org_policy_history.evidence")?;
     let mut group_sources = Vec::with_capacity(groups_arr.len());
     for item in groups_arr {
@@ -292,6 +352,47 @@ fn parse_organization_policy_history_page(
     })
 }
 
+fn parse_organization_payload_evidence(
+    item: &Value,
+    expected_org_id: &str,
+    before_version: u64,
+) -> Result<OrganizationDirectoryPayloadEvidence, SyncError> {
+    let obj = req_obj(item, "org_policy_history.organizationPayloads.item")?;
+    let ref_val = obj
+        .get("reference")
+        .ok_or_else(|| SyncError::Protocol("organizationPayload missing reference".to_owned()))?;
+    let reference = PrincipalHeadRef::from_json(ref_val)?;
+    if reference.principal_type != "organization"
+        || reference.principal_id != expected_org_id
+        || reference.version >= before_version
+    {
+        return Err(SyncError::Protocol(
+            "organizationPayload reference outside target organization or beforeVersion window"
+                .to_owned(),
+        ));
+    }
+    let payload_val = obj
+        .get("payload")
+        .ok_or_else(|| SyncError::Protocol("organizationPayload missing payload".to_owned()))?;
+    let payload_obj = req_obj(payload_val, "org_policy_history.payload")?;
+    let ciphertext = req_non_empty_str(payload_obj, "ciphertext", "payload")?;
+    let created_at = req_non_empty_str(payload_obj, "createdAt", "payload")?;
+    let ciphertext_hash = hex_lower(&principal_state_payload_ciphertext_hash(&ciphertext));
+    let descriptor = parse_organization_authority_descriptor(&ciphertext)?;
+    if descriptor.organization_id != expected_org_id {
+        return Err(SyncError::Protocol(
+            "organizationPayload descriptor organizationId mismatch".to_owned(),
+        ));
+    }
+    Ok(OrganizationDirectoryPayloadEvidence {
+        reference,
+        ciphertext,
+        ciphertext_hash,
+        created_at,
+        descriptor,
+    })
+}
+
 fn parse_history_source(
     value: &Value,
     expected_principal_type: &str,
@@ -301,7 +402,7 @@ fn parse_history_source(
     let head_val = obj
         .get("head")
         .ok_or_else(|| SyncError::Protocol("policy_history_source missing head".to_owned()))?;
-    let head = parse_head_ref(head_val)?;
+    let head = PrincipalHeadRef::from_json(head_val)?;
     if head.principal_type != expected_principal_type {
         return Err(SyncError::Protocol(format!(
             "policy_history_source expected principalType '{expected_principal_type}', got '{}'",
@@ -310,23 +411,4 @@ fn parse_history_source(
     }
     let grant = req_non_empty_str(obj, "grant", ctx)?;
     Ok(PolicyHistorySource { head, grant })
-}
-
-fn parse_head_ref(value: &Value) -> Result<PrincipalHeadRef, SyncError> {
-    let ctx = "principal_head_ref";
-    let obj = req_obj(value, ctx)?;
-    let state_hash = req_non_empty_str(obj, "stateHash", ctx)?;
-    if !is_sha256_hex(&state_hash) {
-        return Err(SyncError::Protocol(
-            "principal_head_ref.stateHash must be 64-hex".to_owned(),
-        ));
-    }
-    Ok(PrincipalHeadRef {
-        principal_type: req_non_empty_str(obj, "principalType", ctx)?,
-        principal_id: req_non_empty_str(obj, "principalId", ctx)?,
-        version: req_u64(obj, "version", ctx)?,
-        key_epoch: req_u64(obj, "keyEpoch", ctx)?,
-        state_hash,
-        key_fingerprint: req_non_empty_str(obj, "keyFingerprint", ctx)?,
-    })
 }

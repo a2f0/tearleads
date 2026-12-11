@@ -417,6 +417,8 @@ fn billing_parse_iso_ms_and_revoke_pin_validation() {
     assert!(parse_iso_ms("2026-04-01T24:00:00Z").is_none());
     assert!(parse_iso_ms("2026-04-01T12:00:00.").is_none());
     assert!(parse_iso_ms("2026-04-01T12:00:00+25:00").is_none());
+    assert!(parse_iso_ms("+026-01-01T00:00:00Z").is_none());
+    assert!(parse_iso_ms("-026-01-01T00:00:00Z").is_none());
 
     // Malformed retirement pin fails locally before issuing any HTTP request.
     let dir = TempTestDir::new("admin-rev-pin");

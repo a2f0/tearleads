@@ -216,12 +216,12 @@ pub(crate) fn parse_iso_ms(raw: &str) -> Option<i64> {
     if bytes.get(13) != Some(&b':') || bytes.get(16) != Some(&b':') {
         return None;
     }
-    let year: i64 = raw.get(0..4)?.parse().ok()?;
-    let month: u32 = raw.get(5..7)?.parse().ok()?;
-    let day: u32 = raw.get(8..10)?.parse().ok()?;
-    let hour: i64 = raw.get(11..13)?.parse().ok()?;
-    let min: i64 = raw.get(14..16)?.parse().ok()?;
-    let sec: i64 = raw.get(17..19)?.parse().ok()?;
+    let year = parse_ascii_digits_i64(raw.get(0..4)?)?;
+    let month = parse_ascii_digits_u32(raw.get(5..7)?)?;
+    let day = parse_ascii_digits_u32(raw.get(8..10)?)?;
+    let hour = parse_ascii_digits_i64(raw.get(11..13)?)?;
+    let min = parse_ascii_digits_i64(raw.get(14..16)?)?;
+    let sec = parse_ascii_digits_i64(raw.get(17..19)?)?;
     if !(1..=12).contains(&month)
         || day == 0
         || day > days_in_month(year, month)
@@ -259,8 +259,8 @@ pub(crate) fn parse_iso_ms(raw: &str) -> Option<i64> {
         if rest.len() != 6 || rest.as_bytes().get(3) != Some(&b':') {
             return None;
         }
-        let oh: i64 = rest.get(1..3)?.parse().ok()?;
-        let om: i64 = rest.get(4..6)?.parse().ok()?;
+        let oh = parse_ascii_digits_i64(rest.get(1..3)?)?;
+        let om = parse_ascii_digits_i64(rest.get(4..6)?)?;
         if oh > 23 || om > 59 {
             return None;
         }
@@ -269,6 +269,20 @@ pub(crate) fn parse_iso_ms(raw: &str) -> Option<i64> {
     let days = days_from_civil(year, month, day);
     let secs = days * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
     Some(secs * 1000 + millis)
+}
+
+fn parse_ascii_digits_i64(slice: &str) -> Option<i64> {
+    if !slice.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    slice.parse().ok()
+}
+
+fn parse_ascii_digits_u32(slice: &str) -> Option<u32> {
+    if !slice.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    slice.parse().ok()
 }
 
 const fn is_leap_year(year: i64) -> bool {
@@ -285,12 +299,12 @@ const fn days_in_month(year: i64, month: u32) -> u32 {
     }
 }
 
-const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
-    let m = month as i64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + (day as i64) - 1;
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
 }

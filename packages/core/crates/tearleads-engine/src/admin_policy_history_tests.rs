@@ -12,7 +12,7 @@ use crate::admin::policy_history::{
 };
 use crate::admin::policy_history_org::{
     diff_organization_group_heads, diff_principal_projection_members,
-    fetch_and_verify_organization_policy_history,
+    fetch_organization_policy_history_page,
 };
 use crate::admin::policy_mutations_grants::build_set_group_container_grant_policy;
 use crate::admin::policy_mutations_ops::{
@@ -29,7 +29,7 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 pub(crate) const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
-const MEMBER_GRP: &str = "33333333-3333-4333-8333-333333333333";
+pub(crate) const MEMBER_GRP: &str = "33333333-3333-4333-8333-333333333333";
 pub(crate) const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 pub(crate) const BOB: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 pub(crate) const SIGNED_AT: &str = "2026-04-01T12:00:00.000Z";
@@ -380,7 +380,7 @@ fn assert_org_policy_history_and_diffs(
     });
     let mut http2 = ScriptedHttp::new(vec![json_resp(200, &org_hist_resp)]);
     let mut client2 = admin_client(&mut http2, clock);
-    let page = fetch_and_verify_organization_policy_history(
+    let page = fetch_organization_policy_history_page(
         &mut client2,
         ORG_ID,
         &org1.head.state_hash,

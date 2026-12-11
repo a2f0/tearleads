@@ -80,8 +80,13 @@ pub fn load_verified_principal_history_entry<S: StoragePort + ?Sized>(
         )));
     }
     let item_art = artifact_from_json(&item)?;
-    #[allow(clippy::cast_precision_loss)]
-    let tree_size_f64 = tree_size as f64;
+    let hi = u32::try_from(tree_size >> 32).map_err(|_| {
+        SyncError::Protocol("principal history tree_size high bits overflow u32".to_owned())
+    })?;
+    let lo = u32::try_from(tree_size & 0xFFFF_FFFF).map_err(|_| {
+        SyncError::Protocol("principal history tree_size low bits overflow u32".to_owned())
+    })?;
+    let tree_size_f64 = f64::from(hi) * 4_294_967_296.0 + f64::from(lo);
     let _places = read_artifact(Some(&item_art), "item", |item_js| {
         let items_js = [item_js];
         verify_history_references(&HistoryReferencesInput {

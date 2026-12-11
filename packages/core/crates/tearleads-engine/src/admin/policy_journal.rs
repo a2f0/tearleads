@@ -9,7 +9,8 @@ use tearleads_client::repos::principal_policy::{
     get_principal_mutation_journal,
 };
 use tearleads_core::canonical::canonicalize_json;
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
 pub use super::policy_journal_codec::{
@@ -18,7 +19,7 @@ pub use super::policy_journal_codec::{
     seal_principal_mutation,
 };
 use super::wire::push_query_param;
-use crate::sync::{SyncError, validate_path_segment};
+use crate::sync::{SyncError, hex_lower, validate_path_segment};
 
 /// Optional device signer binding within a [`PrincipalMutationJournalScope`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +161,24 @@ pub enum JournalRecoveryOutcome {
     },
 }
 
+/// ML-DSA-87 signing keypair used to seal and authenticate a journaled mutation.
+#[derive(Clone, Copy)]
+pub struct JournalSigningKeypair<'a> {
+    /// ML-DSA-87 public verification key matching `scope.signing_fingerprint`.
+    pub public_key: &'a [u8],
+    /// ML-DSA-87 secret signing key.
+    pub secret_key: &'a [u8],
+}
+
+impl std::fmt::Debug for JournalSigningKeypair<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JournalSigningKeypair")
+            .field("public_key_len", &self.public_key.len())
+            .field("secret_key_len", &self.secret_key.len())
+            .finish()
+    }
+}
+
 /// Durably claims `mutation` in `principal_mutation_journal` BEFORE sending any
 /// HTTP request, verifies the server's commit receipt, and clears the journal
 /// ONLY on verified commit or certified initial refusal.
@@ -167,15 +186,13 @@ pub enum JournalRecoveryOutcome {
 /// # Errors
 /// Returns [`SyncError`] if sealing fails or claiming conflicts with an
 /// already-pending journal entry (`RepoError::Conflict`).
-#[allow(clippy::too_many_arguments)]
 pub fn submit_journaled_principal_mutation<S, H, K, R>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     rng: &mut R,
     scope: &PrincipalMutationJournalScope,
     mutation: &AuthoredPrincipalMutation,
-    signing_public_key: &[u8],
-    signing_secret_key: &[u8],
+    signing_keys: JournalSigningKeypair<'_>,
     read_model_cursor: Option<&str>,
 ) -> Result<JournalSubmitOutcome, SyncError>
 where
@@ -184,10 +201,15 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let row =
-        seal_principal_mutation(rng, scope, mutation, signing_public_key, signing_secret_key)?;
+    let row = seal_principal_mutation(
+        rng,
+        scope,
+        mutation,
+        signing_keys.public_key,
+        signing_keys.secret_key,
+    )?;
     claim_principal_mutation_journal(storage, &row)?;
-    let opened = open_principal_mutation(scope, &row, signing_public_key)?;
+    let opened = open_principal_mutation(scope, &row, signing_keys.public_key)?;
     match dispatch_mutation_http(client, &scope.organization_id, &opened, read_model_cursor) {
         Ok(resp) => {
             if let Err(err) = assert_authored_principal_operation_receipt(&opened, &resp) {
@@ -244,13 +266,18 @@ where
 
 /// Inspects any pending journal row for `scope` without submitting or clearing it.
 ///
+/// Refuses with [`KeyingVerificationCode::SignerMismatch`] if `signing_public_key`
+/// does not match `scope.signing_fingerprint`, preventing a caller with the wrong
+/// key from misclassifying an authentic pending mutation as unreadable.
+///
 /// # Errors
-/// Returns [`SyncError`] on invalid scope or storage error.
+/// Returns [`SyncError`] on invalid scope, caller key mismatch, or storage error.
 pub fn read_journaled_principal_mutation<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope: &PrincipalMutationJournalScope,
     signing_public_key: &[u8],
 ) -> Result<JournalReadResult, SyncError> {
+    assert_key_matches_scope(scope, signing_public_key)?;
     let scope_id = principal_mutation_journal_scope_id(scope)?;
     let Some(row) = get_principal_mutation_journal(storage, &scope_id)? else {
         return Ok(JournalReadResult::Empty);
@@ -317,10 +344,12 @@ pub fn abandon_journaled_principal_mutation<S: StoragePort + ?Sized>(
 }
 
 /// Explicitly discards an unreadable journal entry whose exact raw bytes match
-/// `expected_record_id`, refusing if the entry is actually readable.
+/// `expected_record_id`, refusing if `signing_public_key` does not match
+/// `scope.signing_fingerprint` or if the entry is actually readable with that key.
 ///
 /// # Errors
-/// Returns [`SyncError`] if `acknowledge_unknown_outcome` is `false`, `record_id`
+/// Returns [`SyncError`] if `acknowledge_unknown_outcome` is `false`,
+/// `signing_public_key` does not match `scope.signing_fingerprint`, `record_id`
 /// changed, the entry is readable, or CAS clear fails.
 pub fn discard_unreadable_journaled_principal_mutation<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -334,6 +363,7 @@ pub fn discard_unreadable_journaled_principal_mutation<S: StoragePort + ?Sized>(
             "discarding unreadable work requires acknowledging its unknown outcome".to_owned(),
         ));
     }
+    assert_key_matches_scope(scope, signing_public_key)?;
     let scope_id = principal_mutation_journal_scope_id(scope)?;
     let Some(row) = get_principal_mutation_journal(storage, &scope_id)? else {
         return Ok(false);
@@ -354,6 +384,19 @@ pub fn discard_unreadable_journaled_principal_mutation<S: StoragePort + ?Sized>(
         ));
     }
     Ok(true)
+}
+
+fn assert_key_matches_scope(
+    scope: &PrincipalMutationJournalScope,
+    signing_public_key: &[u8],
+) -> Result<(), SyncError> {
+    if hex_lower(&sha256_bytes(signing_public_key)) != scope.signing_fingerprint {
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::SignerMismatch,
+            "signing_public_key does not match principal mutation journal scope.signing_fingerprint",
+        )));
+    }
+    Ok(())
 }
 
 fn dispatch_mutation_http<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(

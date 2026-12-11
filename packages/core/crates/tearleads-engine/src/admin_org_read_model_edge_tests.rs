@@ -4,7 +4,8 @@ use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 
 use crate::admin::org_read_model::{
-    OrgReadModelReconcileOutcome, reconcile_organization_read_model,
+    OrgReadModelReconcileOutcome, apply_committed_read_model_delta,
+    reconcile_organization_read_model,
 };
 use crate::admin_org_read_model_tests::{
     GROUP_ADMINS, NOW_ISO, ORG_ID, USER_ID, admin_client, read_model_snapshot_page,
@@ -139,4 +140,31 @@ fn read_model_recovers_from_binding_corruption_and_concurrent_stale_cursor() {
     drop(client2);
     assert!(http2.seen[0].url.contains("cursor=cur-rebuilt"));
     assert!(http2.seen[1].url.contains("cursor=cur-concurrent"));
+}
+
+struct AlwaysFailStorage;
+
+impl StoragePort for AlwaysFailStorage {
+    fn exec(&mut self, _query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        Err(PortError::Io("injected read error".to_owned()))
+    }
+}
+
+#[test]
+fn committed_read_model_delta_propagates_storage_errors() {
+    let snap = read_model_snapshot_page("cur-1", None);
+    let delta = json!({
+        "version": 6,
+        "organizationId": ORG_ID,
+        "mode": "delta",
+        "hasMore": false,
+        "nextCursor": "cur-2",
+        "currentUser": { "isOrgAdmin": true },
+        "lanes": { "grants": snap["lanes"]["grants"] },
+    });
+    let mut failing = AlwaysFailStorage;
+    let err =
+        apply_committed_read_model_delta(&mut failing, ORG_ID, USER_ID, "cur-1", &delta, NOW_ISO)
+            .unwrap_err();
+    assert!(matches!(err, SyncError::Repo(_)));
 }

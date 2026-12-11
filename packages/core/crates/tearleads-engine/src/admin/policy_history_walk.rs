@@ -57,17 +57,20 @@ pub(super) struct VerifiedPageSlice {
     pub(super) current_state: Value,
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct WalkPageContext<'a> {
+    pub(super) principal_type: &'a str,
+    pub(super) principal_id: &'a str,
+    pub(super) signers: &'a [PrincipalPolicySignerKey],
+    pub(super) external_authority: Option<&'a Value>,
+    pub(super) expected_references: &'a [PrincipalHeadRef],
+    pub(super) checkpoint_json: Option<&'a Value>,
+    pub(super) more: bool,
+}
+
 pub(super) fn walk_and_verify_page(
     walk: &mut HistoryWalkState,
-    principal_type: &str,
-    principal_id: &str,
     entries: &[Value],
-    signers: &[PrincipalPolicySignerKey],
-    external_authority: Option<&Value>,
-    expected_references: &[PrincipalHeadRef],
-    checkpoint_json: Option<&Value>,
-    more: bool,
+    ctx: &WalkPageContext<'_>,
 ) -> Result<(), SyncError> {
     if entries.is_empty() {
         return Err(SyncError::Protocol(
@@ -78,28 +81,29 @@ pub(super) fn walk_and_verify_page(
     let auth_art = opt_artifact(walk.latest_authority.as_ref())?;
     let entries_art = artifact_from_json(&Value::Array(entries.to_vec()))?;
     let signers_art = artifact_from_json(&Value::Array(
-        signers
+        ctx.signers
             .iter()
             .map(|s| json!({ "userId": s.user_id, "signingKeyFingerprint": s.signing_key_fingerprint }))
             .collect(),
     ))?;
-    let ext_art = opt_artifact(external_authority)?;
-    let refs_art = if expected_references.is_empty() {
+    let ext_art = opt_artifact(ctx.external_authority)?;
+    let refs_art = if ctx.expected_references.is_empty() {
         artifact_undefined()
     } else {
         artifact_from_json(&Value::Array(
-            expected_references
+            ctx.expected_references
                 .iter()
                 .map(PrincipalHeadRef::to_json)
                 .collect(),
         ))?
     };
-    let cp_art = opt_artifact(checkpoint_json)?;
+    let cp_art = opt_artifact(ctx.checkpoint_json)?;
 
     let has_prev = walk.previous_entry.is_some();
     let has_auth = walk.latest_authority.is_some();
-    let has_cp = checkpoint_json.is_some();
-    let pks: Vec<Vec<u8>> = signers
+    let has_cp = ctx.checkpoint_json.is_some();
+    let pks: Vec<Vec<u8>> = ctx
+        .signers
         .iter()
         .map(|s| s.signing_public_key.clone())
         .collect();
@@ -131,8 +135,8 @@ pub(super) fn walk_and_verify_page(
                 .unwrap_or_default();
             let input = HistoryPageInput {
                 principal: PolicyChainPrincipal {
-                    principal_type: Some(principal_type),
-                    principal_id: Some(principal_id),
+                    principal_type: Some(ctx.principal_type),
+                    principal_id: Some(ctx.principal_id),
                 },
                 previous: has_prev.then_some(prev_js),
                 latest_authority: has_auth.then_some(auth_js),
@@ -144,7 +148,7 @@ pub(super) fn walk_and_verify_page(
                 references: refs_js,
                 checkpoint: has_cp.then_some(cp_js),
                 index: Some(index_clone),
-                more,
+                more: ctx.more,
             };
             verify_history_page(&input, &mut obligations).map_err(|err| match err {
                 HistoryPageFailure::Malformed(m) => KeyingRefusal::verification(
@@ -189,50 +193,53 @@ fn record_verified_page_entries(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct FinalizeHistoryContext<'a> {
+    pub(super) organization_id: &'a str,
+    pub(super) principal_type: &'a str,
+    pub(super) principal_id: &'a str,
+    pub(super) current_state: &'a Value,
+    pub(super) existing_pin: &'a PrincipalPolicyPin,
+    pub(super) now_iso: &'a str,
+    pub(super) now_epoch_ms: i64,
+    pub(super) stage_id_opt: Option<&'a str>,
+}
+
 pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
     storage: &mut S,
     walk: &mut HistoryWalkState,
-    organization_id: &str,
-    principal_type: &str,
-    principal_id: &str,
-    current_state: &Value,
-    existing_pin: &PrincipalPolicyPin,
-    now_iso: &str,
-    now_epoch_ms: i64,
-    stage_id_opt: Option<&str>,
+    ctx: &FinalizeHistoryContext<'_>,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
-    let head = parse_head_from_state(current_state)?;
-    assert_no_checkpoint_rollback(&head, existing_pin)?;
+    let head = parse_head_from_state(ctx.current_state)?;
+    assert_no_checkpoint_rollback(&head, ctx.existing_pin)?;
     let root_digest = walk.index.root().ok_or_else(|| {
         SyncError::Protocol("verified principal history index has no root".to_owned())
     })?;
     let root_hex = hex_lower(&root_digest);
-    let scope_id = principal_history_scope_id(principal_type, principal_id);
+    let scope_id = principal_history_scope_id(ctx.principal_type, ctx.principal_id);
     let version_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::Protocol("principal head version exceeds i64".to_owned()))?;
 
-    let (entry_rows, node_rows) = build_history_index_rows(walk, &scope_id, organization_id)?;
+    let (entry_rows, node_rows) = build_history_index_rows(walk, &scope_id, ctx.organization_id)?;
     let head_json = serde_json::to_string(&head.to_json())
         .map_err(|e| SyncError::Protocol(format!("serialize head failed: {e}")))?;
-    let current_json = serde_json::to_string(current_state)
+    let current_json = serde_json::to_string(ctx.current_state)
         .map_err(|e| SyncError::Protocol(format!("serialize currentState failed: {e}")))?;
     let progress = format!("v{}:{root_hex}", head.version);
-    let stage = stage_id_opt.map(|stage_id| PrincipalHistoryStage {
+    let stage = ctx.stage_id_opt.map(|stage_id| PrincipalHistoryStage {
         id: stage_id.to_owned(),
-        organization_id: organization_id.to_owned(),
+        organization_id: ctx.organization_id.to_owned(),
         scope_id: scope_id.clone(),
         identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
         current_json: current_json.clone(),
         after_version: version_i64,
         complete: true,
-        touched_at: now_epoch_ms,
+        touched_at: ctx.now_epoch_ms,
         progress: progress.clone(),
         root_hash: Some(root_hex.clone()),
     });
     let prefix = PrincipalHistoryPrefix {
         scope_id: scope_id.clone(),
-        organization_id: organization_id.to_owned(),
+        organization_id: ctx.organization_id.to_owned(),
         version: version_i64,
         identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
         head_json,
@@ -243,19 +250,19 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
 
     run_in_savepoint(storage, "finalize_verified_history", |tx| {
         write_principal_history_entries(tx, &entry_rows)?;
-        write_principal_history_nodes(tx, &scope_id, organization_id, &node_rows, &[])?;
+        write_principal_history_nodes(tx, &scope_id, ctx.organization_id, &node_rows, &[])?;
         if let Some(stage_row) = &stage {
             save_principal_history_stage(tx, stage_row, None)?;
         }
         let _saved = save_principal_history_prefix(tx, &prefix, false)?;
         let _cp = advance_principal_policy_checkpoint(
             tx,
-            principal_type,
-            principal_id,
-            organization_id,
+            ctx.principal_type,
+            ctx.principal_id,
+            ctx.organization_id,
             version_i64,
             &head.state_hash,
-            now_iso,
+            ctx.now_iso,
         )?;
         Ok(())
     })?;

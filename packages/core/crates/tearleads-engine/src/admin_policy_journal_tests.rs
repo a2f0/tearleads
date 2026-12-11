@@ -1,15 +1,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::ports::HttpMethod;
+use tearleads_client::ports::{HttpMethod, SqlQuery, StoragePort};
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_journal::{
-    AuthoredPrincipalMutation, JournalReadResult, JournalRecoveryOutcome, JournalSubmitOutcome,
-    PrincipalMutationJournalScope, UnreadableJournalReason, abandon_journaled_principal_mutation,
-    discard_unreadable_journaled_principal_mutation, open_principal_mutation,
-    read_journaled_principal_mutation, recover_journaled_principal_mutation,
-    seal_principal_mutation, submit_journaled_principal_mutation,
+    AuthoredPrincipalMutation, JournalReadResult, JournalRecoveryOutcome, JournalSigningKeypair,
+    JournalSubmitOutcome, PrincipalMutationJournalScope, UnreadableJournalReason,
+    abandon_journaled_principal_mutation, discard_unreadable_journaled_principal_mutation,
+    open_principal_mutation, read_journaled_principal_mutation,
+    recover_journaled_principal_mutation, seal_principal_mutation,
+    submit_journaled_principal_mutation,
 };
 use crate::admin::policy_mutations_ops::{
     InitialGroupPolicyInput, InitialOrgPolicyInput, build_initial_group_policy,
@@ -176,14 +178,17 @@ fn durable_policy_journal_seal_submit_and_crash_recovery() {
     ]);
     let mut client = admin_client(&mut http, &clock);
     client.set_preparation_wait_hook(Box::new(|_| {}));
+    let alice_keys = JournalSigningKeypair {
+        public_key: &alice.dsa_pk,
+        secret_key: &alice.dsa_sk,
+    };
     let sub1 = submit_journaled_principal_mutation(
         &mut db,
         &mut client,
         &mut rng,
         &scope,
         &create_mut,
-        &alice.dsa_pk,
-        &alice.dsa_sk,
+        alice_keys,
         None,
     )
     .unwrap();
@@ -214,8 +219,7 @@ fn durable_policy_journal_seal_submit_and_crash_recovery() {
         &mut rng,
         &scope,
         &del_mut,
-        &alice.dsa_pk,
-        &alice.dsa_sk,
+        alice_keys,
         None,
     )
     .unwrap();
@@ -229,8 +233,7 @@ fn durable_policy_journal_seal_submit_and_crash_recovery() {
         &mut rng,
         &scope,
         &del_mut,
-        &alice.dsa_pk,
-        &alice.dsa_sk,
+        alice_keys,
         None,
     )
     .unwrap();
@@ -256,6 +259,10 @@ fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
         json_resp(409, &json!({ "error": "conflict on recovery" })),
     ]);
     let mut client3 = admin_client(&mut http3, &clock);
+    let alice_keys = JournalSigningKeypair {
+        public_key: &alice.dsa_pk,
+        secret_key: &alice.dsa_sk,
+    };
     assert!(matches!(
         submit_journaled_principal_mutation(
             &mut db,
@@ -263,8 +270,7 @@ fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
             &mut rng,
             &scope,
             &del_mut,
-            &alice.dsa_pk,
-            &alice.dsa_sk,
+            alice_keys,
             None,
         )
         .unwrap(),
@@ -284,7 +290,8 @@ fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
             .unwrap()
     );
 
-    // Wrong verification key reports Unreadable -> discard_unreadable clears by record_id.
+    // Wrong caller key MUST NOT mark or discard a valid pending row (SignerMismatch);
+    // genuine row corruption IS unreadable under Alice's scope key and discardable by record_id.
     let mut http4 = ScriptedHttp::new(vec![json_resp(503, &json!({ "error": "transient" }))]);
     let mut client4 = admin_client(&mut http4, &clock);
     let _ = submit_journaled_principal_mutation(
@@ -293,22 +300,42 @@ fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
         &mut rng,
         &scope,
         &del_mut,
-        &alice.dsa_pk,
-        &alice.dsa_sk,
+        alice_keys,
         None,
     )
     .unwrap();
+    assert!(matches!(
+        read_journaled_principal_mutation(&mut db, &scope, &bob.dsa_pk),
+        Err(SyncError::Keying(ref r))
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::SignerMismatch)
+    ));
+    assert!(matches!(
+        discard_unreadable_journaled_principal_mutation(&mut db, &scope, &bob.dsa_pk, "any", true),
+        Err(SyncError::Keying(ref r))
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::SignerMismatch)
+    ));
+    assert!(matches!(
+        read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap(),
+        JournalReadResult::Pending(_)
+    ));
+
+    // Corrupt persisted signature in SQLite so Alice's authentic key genuinely fails auth.
+    db.exec(&SqlQuery {
+        sql: "UPDATE principal_mutation_journal SET signature = 'AAAA'".to_owned(),
+        bindings: vec![],
+    })
+    .unwrap();
     let JournalReadResult::Unreadable { record_id, reason } =
-        read_journaled_principal_mutation(&mut db, &scope, &bob.dsa_pk).unwrap()
+        read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap()
     else {
-        panic!("expected Unreadable with wrong key");
+        panic!("expected Unreadable for corrupted signature under scope key");
     };
     assert_eq!(reason, UnreadableJournalReason::Authentication);
     assert!(
         discard_unreadable_journaled_principal_mutation(
             &mut db,
             &scope,
-            &bob.dsa_pk,
+            &alice.dsa_pk,
             &record_id,
             true,
         )
@@ -341,8 +368,10 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
         &mut rng,
         &scope,
         &del_mut,
-        &alice.dsa_pk,
-        &alice.dsa_sk,
+        JournalSigningKeypair {
+            public_key: &alice.dsa_pk,
+            secret_key: &alice.dsa_sk,
+        },
         None,
     )
     .unwrap();

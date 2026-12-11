@@ -9,9 +9,16 @@ use crate::admin::policy_history::{
     PrincipalHistoryFetchRequest, fetch_and_verify_principal_policy_history,
     load_verified_principal_history_entry,
 };
+use crate::admin::policy_history_org::{
+    fetch_organization_policy_history_page, verify_organization_directory_payload,
+};
+use crate::admin::policy_mutations_ops::{
+    InitialGroupPolicyInput, InitialOrgPolicyInput, build_initial_group_policy,
+    build_initial_organization_policy,
+};
 use crate::admin_policy_history_tests::{
-    ALICE, BOB, GROUP_ID, ORG_ID, SIGNED_AT, admin_client, build_three_version_group_chain,
-    chain_entry, wire_state,
+    ALICE, BOB, GROUP_ID, MEMBER_GRP, ORG_ID, SIGNED_AT, admin_client,
+    build_three_version_group_chain, chain_entry, wire_state,
 };
 use crate::admin_policy_tests::TestIdentityKeys;
 use crate::sync::SyncError;
@@ -215,6 +222,157 @@ fn policy_history_finalize_rolls_back_atomically_on_checkpoint_failure_and_rejec
     ));
     assert!(matches!(
         load_verified_principal_history_entry(&mut db, &g1.head, None, Some(3)),
+        Err(SyncError::Protocol(_))
+    ));
+}
+
+fn build_org_and_groups_fixture(
+    rng: &mut TestRng,
+    alice: &TestIdentityKeys,
+    bob: &TestIdentityKeys,
+) -> (
+    crate::admin::policy_types::SignedPrincipalPolicyOutput,
+    crate::admin::policy_types::SignedPrincipalPolicyOutput,
+    crate::admin::policy_types::SignedPrincipalPolicyOutput,
+) {
+    let (g1, _, _) = build_three_version_group_chain(rng, alice, bob);
+    let mem1 = build_initial_group_policy(
+        rng,
+        &alice.signer(),
+        &InitialGroupPolicyInput {
+            group_id: MEMBER_GRP,
+            payload_ciphertext: "ct-mem",
+            initial_projection: &[alice.projection("admin")],
+            initial_member_targets: &[alice.target(1)],
+            initial_grants: &[],
+            external_authority: None,
+            signed_at: SIGNED_AT,
+        },
+    )
+    .unwrap();
+    let org1 = build_initial_organization_policy(
+        rng,
+        &alice.signer(),
+        &InitialOrgPolicyInput {
+            organization_id: ORG_ID,
+            admin_group_id: GROUP_ID,
+            member_group_id: MEMBER_GRP,
+            group_heads: &[g1.head.clone(), mem1.head.clone()],
+            founder_projection: &alice.projection("admin"),
+            founder_target: &alice.target(1),
+            signed_at: SIGNED_AT,
+        },
+    )
+    .unwrap();
+    (g1, mem1, org1)
+}
+
+#[test]
+fn org_policy_history_payload_verification_rejects_tampered_ciphertext_and_window_violations() {
+    let dir = TempTestDir::new("admin-ph-org-tamper");
+    let mut db = open_chacha_db(&dir, "ph-org-tamper.db", 63);
+    let clock = FixedClock(1_765_000_000_000);
+    let mut rng = TestRng(0xE3);
+    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+    let bob = TestIdentityKeys::generate(&mut rng, BOB);
+    let (g1, mem1, org1) = build_org_and_groups_fixture(&mut rng, &alice, &bob);
+    let signers = [PrincipalPolicySignerKey {
+        user_id: ALICE.to_owned(),
+        signing_key_fingerprint: alice.dsa_fp.clone(),
+        signing_public_key: alice.dsa_pk.clone(),
+    }];
+    let org_history_page = json!({
+        "currentState": wire_state(&org1),
+        "currentProjection": org1.request_json["projection"],
+        "currentGrants": org1.request_json["grants"],
+        "previousStates": [],
+        "historyPage": { "afterVersion": 0, "nextAfterVersion": serde_json::Value::Null },
+    });
+    let org_evidence_resp = json!({
+        "organizationId": ORG_ID,
+        "stateHash": org1.head.state_hash,
+        "beforeVersion": 2,
+        "nextBeforeVersion": serde_json::Value::Null,
+        "evidence": {
+            "organization": { "head": org1.head.to_json(), "grant": "grant-org" },
+            "organizationPayloads": [{
+                "reference": org1.head.to_json(),
+                "payload": {
+                    "ciphertext": org1.request_json["encryptedPayload"]["ciphertext"],
+                    "createdAt": SIGNED_AT,
+                },
+            }],
+            "groups": [{ "head": g1.head.to_json(), "grant": "grant-grp" }],
+        },
+    });
+    let mut bad_window_resp = org_evidence_resp.clone();
+    bad_window_resp["evidence"]["organizationPayloads"][0]["reference"]["version"] = json!(2);
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &org_history_page),
+        json_resp(200, &org_evidence_resp),
+        json_resp(200, &bad_window_resp),
+    ]);
+    let mut client = admin_client(&mut http, &clock);
+
+    // 1. Persist Merkle-verified org history, then verify authentic payload against signed state.
+    let _ = fetch_and_verify_principal_policy_history(
+        &mut db,
+        &mut client,
+        &PrincipalHistoryFetchRequest {
+            organization_id: ORG_ID,
+            principal_type: "organization",
+            principal_id: ORG_ID,
+            pinned_state_hash: Some(&org1.head.state_hash),
+            signers: &signers,
+            external_authority: None,
+            expected_references: &[],
+            now_iso: SIGNED_AT,
+            now_epoch_ms: 1_765_000_000_000,
+            stage_id: None,
+        },
+    )
+    .unwrap();
+    let page =
+        fetch_organization_policy_history_page(&mut client, ORG_ID, &org1.head.state_hash, Some(2))
+            .unwrap();
+    let verified =
+        verify_organization_directory_payload(&mut db, &page.organization_payloads[0], None, None)
+            .unwrap();
+    assert_eq!(verified.descriptor.group_heads.len(), 2);
+
+    // 2. Server-substituted descriptor ciphertext fails cryptographic binding with HashMismatch.
+    let mut tampered = page.organization_payloads[0].clone();
+    let swapped = build_initial_organization_policy(
+        &mut rng,
+        &alice.signer(),
+        &InitialOrgPolicyInput {
+            organization_id: ORG_ID,
+            admin_group_id: GROUP_ID,
+            member_group_id: MEMBER_GRP,
+            group_heads: &[mem1.head, g1.head],
+            founder_projection: &alice.projection("admin"),
+            founder_target: &alice.target(1),
+            signed_at: SIGNED_AT,
+        },
+    )
+    .unwrap();
+    tampered.ciphertext = format!(
+        "{} ",
+        swapped.request_json["encryptedPayload"]["ciphertext"]
+            .as_str()
+            .unwrap()
+    );
+    let tamper_err =
+        verify_organization_directory_payload(&mut db, &tampered, None, None).unwrap_err();
+    assert!(matches!(
+        tamper_err,
+        SyncError::Keying(ref r)
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+    ));
+
+    // 3. Payload reference version >= beforeVersion is refused.
+    assert!(matches!(
+        fetch_organization_policy_history_page(&mut client, ORG_ID, &org1.head.state_hash, Some(2)),
         Err(SyncError::Protocol(_))
     ));
 }
