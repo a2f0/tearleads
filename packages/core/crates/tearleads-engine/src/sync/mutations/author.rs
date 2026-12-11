@@ -1,6 +1,7 @@
 //! Access event ML-DSA-87 signing and canonical container/document manifest
 //! derivation backed by `tearleads-core`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::{Value, json};
@@ -83,8 +84,25 @@ impl UserEncryptionTarget {
     }
 }
 
-/// Verified current group principal policy summary used when granting/rotating
-/// containers with group grants.
+/// Verified historical policy head and membership snapshot for a managed group
+/// principal, enabling `membershipAt: "referenced"` verification of past
+/// container and document manifests after later membership changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoricalGroupPrincipalHead {
+    /// Historical policy version (`>= 1`).
+    pub version: u64,
+    /// Historical principal key epoch (`>= 1`).
+    pub key_epoch: u64,
+    /// 64-hex SHA-256 policy state hash at this historical version.
+    pub state_hash: String,
+    /// 64-hex SHA-256 fingerprint of the encapsulation public key at this version.
+    pub key_fingerprint: String,
+    /// Verified member user IDs at this historical policy version.
+    pub member_user_ids: Vec<String>,
+}
+
+/// Verified current group principal policy summary (plus any verified historical
+/// heads) used when granting, rotating, or verifying group-authored history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupPrincipalPolicyRef {
     /// Group principal UUID.
@@ -99,8 +117,10 @@ pub struct GroupPrincipalPolicyRef {
     pub key_fingerprint: String,
     /// Canonical base64 1,568-byte ML-KEM-1024 encapsulation public key.
     pub encapsulation_public_key_b64: String,
-    /// Active member user IDs in this group head.
+    /// Active member user IDs in this current group head.
     pub member_user_ids: Vec<String>,
+    /// Verified historical heads and membership snapshots for referenced-version replay.
+    pub historical_heads: Vec<HistoricalGroupPrincipalHead>,
 }
 
 impl GroupPrincipalPolicyRef {
@@ -127,6 +147,77 @@ impl GroupPrincipalPolicyRef {
             "stateHash": self.state_hash,
         })
     }
+
+    /// Builds one `PrincipalPolicyDirectory` entry for `tearleads-core` verification.
+    pub(super) fn policy_directory_entry_json(&self) -> Value {
+        let history: Vec<Value> = self
+            .historical_heads
+            .iter()
+            .map(|h| {
+                json!({
+                    "head": {
+                        "principalType": "group",
+                        "principalId": self.principal_id,
+                        "version": h.version,
+                        "keyEpoch": h.key_epoch,
+                        "stateHash": h.state_hash,
+                        "keyFingerprint": h.key_fingerprint,
+                    },
+                    "members": h.member_user_ids,
+                })
+            })
+            .collect();
+        json!({
+            "current": self.referenced_principal_head_json(),
+            "currentMembers": self.member_user_ids,
+            "history": history,
+        })
+    }
+
+    /// Returns `true` iff `head` matches `self` (current or a verified historical
+    /// head) on `(principalType, principalId, version, keyEpoch, stateHash, keyFingerprint)`
+    /// AND `user_id` was a member at that exact referenced version.
+    pub(super) fn is_user_member_at_referenced_head(&self, head: &Value, user_id: &str) -> bool {
+        if head.get("principalType").and_then(Value::as_str) != Some("group")
+            || head.get("principalId").and_then(Value::as_str) != Some(self.principal_id.as_str())
+        {
+            return false;
+        }
+        let ver = head.get("version").and_then(Value::as_u64);
+        let ke = head.get("keyEpoch").and_then(Value::as_u64);
+        let sh = head.get("stateHash").and_then(Value::as_str);
+        let fp = head.get("keyFingerprint").and_then(Value::as_str);
+        if ver == Some(self.version)
+            && ke == Some(self.key_epoch)
+            && sh == Some(self.state_hash.as_str())
+            && fp == Some(self.key_fingerprint.as_str())
+        {
+            return self.member_user_ids.iter().any(|u| u == user_id);
+        }
+        self.historical_heads.iter().any(|h| {
+            ver == Some(h.version)
+                && ke == Some(h.key_epoch)
+                && sh == Some(h.state_hash.as_str())
+                && fp == Some(h.key_fingerprint.as_str())
+                && h.member_user_ids.iter().any(|u| u == user_id)
+        })
+    }
+}
+
+/// Builds a `tearleads-core` `PrincipalPolicyDirectory` JSON payload with
+/// `membershipAt: "referenced"` so past container and document manifests verify
+/// against the exact group membership at the version each manifest cites.
+pub(super) fn build_referenced_principal_policies_json(
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> Value {
+    let policies: Vec<Value> = group_policies
+        .values()
+        .map(GroupPrincipalPolicyRef::policy_directory_entry_json)
+        .collect();
+    json!({
+        "membershipAt": "referenced",
+        "policies": policies,
+    })
 }
 
 /// Direct grant subject and access level for share/create/revoke operations.

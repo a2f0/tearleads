@@ -57,6 +57,8 @@ mod sync_container_create_share_tests;
 #[cfg(test)]
 mod sync_container_crypto_tests;
 #[cfg(test)]
+mod sync_container_group_history_tests;
+#[cfg(test)]
 mod sync_container_query_helpers;
 #[cfg(test)]
 mod sync_container_rekey_move_tests;
@@ -84,6 +86,8 @@ mod sync_crypto_tests;
 mod sync_device_chain_security_tests;
 #[cfg(test)]
 mod sync_device_chain_tests;
+#[cfg(test)]
+mod sync_document_ancestor_rekey_tests;
 #[cfg(test)]
 mod sync_document_flow_tests;
 #[cfg(test)]

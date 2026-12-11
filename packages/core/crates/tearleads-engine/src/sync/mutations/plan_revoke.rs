@@ -20,7 +20,7 @@ use super::wraps::{assert_author_access_on_projection, unwrap_container_kek_path
 /// # Errors
 /// Returns [`SyncError`] if author lacks `Admin`, grant is absent, KEK is unreachable,
 /// or signing/wrapping fails.
-pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(super) fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     input: &ContainerRotationPlanInput<'_>,

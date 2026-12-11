@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use zeroize::Zeroizing;
 
 use super::super::http::SyncHttpClient;
@@ -258,7 +259,18 @@ where
             ctx.now_iso,
         ) {
             Ok(plan) => plan,
-            Err(SyncError::ContainerAuthorAccess(_) | SyncError::Keying(_)) => continue,
+            Err(SyncError::ContainerAuthorAccess(_)) => continue,
+            Err(SyncError::Keying(ref r))
+                if matches!(
+                    r.kind,
+                    KeyingRefusalKind::Verification(
+                        KeyingVerificationCode::InvalidShape
+                            | KeyingVerificationCode::ObjectMismatch
+                    )
+                ) =>
+            {
+                continue;
+            }
             Err(err) => return Err(err),
         };
         validate_path_segment(&plan.head.container_id, "containerId")?;

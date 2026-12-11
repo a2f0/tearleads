@@ -52,7 +52,13 @@ fn collect_stale_kek_level_ids(projection: &Value) -> Vec<String> {
 }
 
 /// Returns `true` when the leaf container in `projection` carries at least one
-/// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts`).
+/// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts:21-29`).
+///
+/// Mirrors TypeScript's `serverDecidesStaleLevel` (`shareAncestorRepair.ts:78-87`):
+/// only a container with zero direct grants (a first grant) is refused by the server
+/// when an ancestor is stale; if an anomalous server ever left a level above an
+/// already-granted container stale where this caller cannot rekey it, letting the
+/// server decide matches TS parity rather than blocking a grant the server accepts.
 #[must_use]
 pub fn carries_direct_grant(projection: &Value) -> bool {
     projection

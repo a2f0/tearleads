@@ -12,20 +12,14 @@ pub mod ancestor_repair;
 pub mod author;
 /// Carried descendant rekey planning and `409` resubmission (`carriedDescendantRekeys.ts` parity).
 pub mod carried_rekeys;
-/// Container create (root + child) plan builders.
-pub mod plan_create;
+mod plan_create;
 mod plan_helpers;
 mod plan_kek_rotate;
-/// Metadata document create plan builder paired with container create.
-pub mod plan_metadata_doc;
-/// Container move (with replay adoption) and recite plan builders.
-pub mod plan_move_recite;
-/// Container rekey plan builder and speculative projection synthesis.
-pub mod plan_rekey;
-/// Container revoke rotation plan builder.
-pub mod plan_revoke;
-/// Container share (`container.grant`) plan builder.
-pub mod plan_share;
+mod plan_metadata_doc;
+mod plan_move_recite;
+mod plan_rekey;
+mod plan_revoke;
+mod plan_share;
 mod projection_replay;
 /// Cryptographic verification of container and document writer projections.
 pub mod projection_verify;
@@ -57,33 +51,34 @@ pub use self::ancestor_repair::{
 };
 pub use self::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
-    DerivedAccessManifestResult, GroupPrincipalPolicyRef, SignedAccessEventResult,
-    UserEncryptionTarget, build_container_key_epoch_json, derive_container_manifest_from_state,
-    derive_document_link_set_manifest_from_state, sign_access_event,
+    DerivedAccessManifestResult, GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead,
+    SignedAccessEventResult, UserEncryptionTarget, build_container_key_epoch_json,
+    derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
+    sign_access_event,
 };
 pub use self::carried_rekeys::{
     SubmittedContainerRotation, plan_carried_descendant_rekeys, rebase_container_writer_projection,
     rebase_on_deepest_ancestor, submit_rotation_carrying_descendants,
 };
-pub use self::plan_create::{
-    ChildContainerCreateInput, ContainerCreatePlan, build_child_container_create_plan,
-    build_root_container_create_plan,
+pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
+#[cfg(test)]
+pub(crate) use self::plan_create::{
+    build_child_container_create_plan, build_root_container_create_plan,
 };
-pub use self::plan_metadata_doc::{
-    MetadataDocumentCreatePlan, build_metadata_document_create_plan,
-};
-pub use self::plan_move_recite::{
-    AppliedContainerMove, ContainerRecitePlan, MovePlanOutcome, build_container_move_plan,
-    build_container_recite_plan,
-};
+pub use self::plan_metadata_doc::MetadataDocumentCreatePlan;
+#[cfg(test)]
+pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;
+#[cfg(test)]
+pub(crate) use self::plan_move_recite::build_container_move_plan;
+pub use self::plan_move_recite::{AppliedContainerMove, ContainerRecitePlan, MovePlanOutcome};
+#[cfg(test)]
+pub(crate) use self::plan_rekey::build_container_rekey_plan;
 pub use self::plan_rekey::{
-    ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
-    speculative_projection_from_rotation_plan,
+    ContainerRotationPlan, ContainerRotationPlanInput, speculative_projection_from_rotation_plan,
 };
-pub use self::plan_revoke::build_container_revoke_plan;
-pub use self::plan_share::{
-    ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
-};
+#[cfg(test)]
+pub(crate) use self::plan_share::build_container_share_plan;
+pub use self::plan_share::{ContainerSharePlan, ContainerShareRecipient};
 pub use self::projection_verify::{
     verify_container_writer_projection, verify_document_writer_projection,
 };

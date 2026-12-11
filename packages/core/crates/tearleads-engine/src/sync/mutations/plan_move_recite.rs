@@ -70,7 +70,7 @@ pub struct ContainerRecitePlan {
 /// Returns [`SyncError::ContainerPathTooDeep`] if depth limit would be exceeded,
 /// [`SyncError::Keying`] on cycle/root/system/cross-org move, or [`SyncError`] on
 /// access/unwrap/signing failure.
-pub fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     input: &ContainerRotationPlanInput<'_>,
@@ -181,7 +181,7 @@ pub fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
 /// Returns [`SyncError::Keying`] if the recitation epoch budget (`512`) is exhausted,
 /// [`SyncError::ContainerAuthorAccess`] if author lacks `Admin`, or [`SyncError`] on
 /// signing failure.
-pub fn build_container_recite_plan<R: RngPort + ?Sized>(
+pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
     rng: &mut R,
     projection: &Value,
     author: &ContainerMutationAuthor,

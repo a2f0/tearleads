@@ -11,10 +11,12 @@ use zeroize::Zeroizing;
 use super::super::SyncError;
 use super::super::document_write::random_uuid_v4;
 use super::ack_verify::req_str;
+#[cfg(test)]
+use super::author::UserEncryptionTarget;
 use super::author::{
     AccessEventSignInput, ContainerMutationAuthor, DerivedAccessManifestResult,
-    GroupPrincipalPolicyRef, SignedAccessEventResult, UserEncryptionTarget,
-    build_container_key_epoch_json, derive_container_manifest_from_state, sign_access_event,
+    GroupPrincipalPolicyRef, SignedAccessEventResult, build_container_key_epoch_json,
+    derive_container_manifest_from_state, sign_access_event,
 };
 use super::plan_helpers::{
     build_speculative_kek_level, collect_policy_refs_for_paths, initial_group_grant_lists,
@@ -22,10 +24,12 @@ use super::plan_helpers::{
     read_projection_leaf, unique_sorted_path_hashes,
 };
 use super::wire_types::{ContainerMutationPlanHead, MAX_CONTAINER_PATH_LENGTH};
+#[cfg(test)]
+use super::wraps::build_container_user_wrap;
 use super::wraps::{
     CallerUnwrapKeys, assert_author_access_on_projection,
     assert_parent_public_key_matches_held_kek, build_container_group_wrap,
-    build_container_parent_wrap, build_container_user_wrap, unwrap_container_kek_path_for_mutation,
+    build_container_parent_wrap, unwrap_container_kek_path_for_mutation,
 };
 
 /// Authored container create plan (root or child) ready for HTTP submission.
@@ -98,7 +102,7 @@ impl fmt::Debug for ChildContainerCreateInput<'_> {
 /// Returns [`SyncError::ContainerPathTooDeep`] if parent path is already at
 /// `MAX_CONTAINER_PATH_LENGTH`, [`SyncError::ContainerAuthorAccess`] if access
 /// is insufficient, or [`SyncError`] on crypto/unwrap failure.
-pub fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     input: &ChildContainerCreateInput<'_>,
@@ -263,7 +267,8 @@ fn build_child_create_wraps<R: RngPort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on signing, encapsulation, or RNG failure.
-pub fn build_root_container_create_plan<R: RngPort + ?Sized>(
+#[cfg(test)]
+pub(crate) fn build_root_container_create_plan<R: RngPort + ?Sized>(
     rng: &mut R,
     container_id: &str,
     metadata_document_id: &str,

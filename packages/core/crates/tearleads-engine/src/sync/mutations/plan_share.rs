@@ -64,7 +64,7 @@ pub struct ContainerSharePlan {
 /// [`SyncError::ContainerKekTargetUnreachable`] if target KEK cannot be unwrapped,
 /// or [`SyncError`] on signing/wrapping failure.
 #[allow(clippy::too_many_arguments)]
-pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     projection: &Value,

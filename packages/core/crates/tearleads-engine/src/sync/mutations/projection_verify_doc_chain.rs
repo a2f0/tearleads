@@ -15,7 +15,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifac
 use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
-use super::author::GroupPrincipalPolicyRef;
+use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
 use super::projection_replay::{
     VerificationMemo, VerifiedContainerNode, path_entry_json, verify_container_bundle_memoized,
 };
@@ -37,12 +37,12 @@ pub(super) fn verify_document_manifest_chain_with_core(
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
     let chain = collect_document_chain_genesis_first(head_bundle, doc_history_by_hash)?;
+    let policies_json = build_referenced_principal_policies_json(group_policies);
     let mut prev_manifest: Option<Value> = None;
 
     for bundle in chain {
         let (raw_event, raw_body, raw_manifest, claimed_hash, claimed_state, event_hash) =
             verify_signed_access_bundle_event(bundle, "document", signer_public_keys)?;
-        let signer_user_id = req_str(raw_event, "signerUserId", "document event")?;
         let target_mh = req_str(raw_body, "containerManifestHash", "document event body")?;
         let dep_hashes = read_dependency_hashes(raw_event)?;
 
@@ -54,13 +54,7 @@ pub(super) fn verify_document_manifest_chain_with_core(
             group_policies,
             memo,
         )?;
-        let (dep_paths, target_path) = resolve_event_container_paths(
-            &dep_hashes,
-            target_mh,
-            signer_user_id,
-            group_policies,
-            memo,
-        )?;
+        let (dep_paths, target_path) = resolve_event_container_paths(&dep_hashes, target_mh, memo)?;
 
         let derived_state = invoke_core_document_verifier(
             raw_body,
@@ -69,11 +63,11 @@ pub(super) fn verify_document_manifest_chain_with_core(
                 "previousManifest": prev_manifest.clone().unwrap_or(Value::Null),
                 "targetContainerPath": target_path,
                 "historical": true,
-                "principalPolicies": Value::Null,
+                "principalPolicies": policies_json,
             }),
             prev_manifest
                 .as_ref()
-                .map(|_| build_authorizing_paths_evidence(&dep_paths)),
+                .map(|_| build_authorizing_paths_evidence(&dep_paths, &policies_json)),
             claimed_hash,
             raw_manifest,
             expected_document_id,
@@ -181,8 +175,6 @@ fn ensure_cited_containers_verified(
 fn resolve_event_container_paths(
     dep_hashes: &[String],
     target_mh: &str,
-    signer_user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
     memo: &VerificationMemo,
 ) -> Result<(Vec<Vec<Value>>, Vec<Value>), SyncError> {
     let mut cited: BTreeMap<&str, &VerifiedContainerNode> = BTreeMap::new();
@@ -226,7 +218,7 @@ fn resolve_event_container_paths(
                     "document event cited container path crosses organizations",
                 )));
             }
-            reversed.push(path_entry_json(node, signer_user_id, group_policies));
+            reversed.push(path_entry_json(node));
             cursor = node.parent_id.as_deref();
         }
         reversed.reverse();
@@ -245,7 +237,7 @@ fn resolve_event_container_paths(
     Ok((dep_paths, target))
 }
 
-fn build_authorizing_paths_evidence(dep_paths: &[Vec<Value>]) -> Value {
+fn build_authorizing_paths_evidence(dep_paths: &[Vec<Value>], policies_json: &Value) -> Value {
     let mut containers: Vec<Value> = Vec::new();
     let mut index_by_hash: BTreeMap<String, usize> = BTreeMap::new();
     let mut chains: Vec<Value> = Vec::new();
@@ -275,7 +267,7 @@ fn build_authorizing_paths_evidence(dep_paths: &[Vec<Value>]) -> Value {
         "containers": containers,
         "chains": chains,
         "authorizingContainerPaths": pairs,
-        "principalPolicies": Value::Null,
+        "principalPolicies": policies_json,
     })
 }
 

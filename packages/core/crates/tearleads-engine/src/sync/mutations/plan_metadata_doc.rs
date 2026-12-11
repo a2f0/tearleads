@@ -59,7 +59,7 @@ impl fmt::Debug for MetadataDocumentCreatePlan {
 ///
 /// # Errors
 /// Returns [`SyncError`] on signing, DEK wrapping, or RNG failure.
-pub fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
+pub(crate) fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
     rng: &mut R,
     container_plan: &ContainerCreatePlan,
     author: &ContainerMutationAuthor,

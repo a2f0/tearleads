@@ -16,7 +16,7 @@ use tearleads_core::keying::read_artifacts;
 
 use super::super::{SyncError, artifact_from_json, hex_lower};
 use super::ack_verify::req_str;
-use super::author::GroupPrincipalPolicyRef;
+use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
 use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use crate::sync::document_sync_types::WriterKeyIdentity;
@@ -178,15 +178,9 @@ fn verify_single_bundle_with_core(
     };
 
     let (prev_manifest_json, prev_path_json, parent_path_json, dest_path_json) =
-        build_core_path_inputs(
-            event_type,
-            raw_body,
-            prev_node,
-            signer_user_id,
-            group_policies,
-            memo,
-        )?;
+        build_core_path_inputs(event_type, raw_body, prev_node, memo)?;
     let body_members_json = build_create_body_members(raw_body, signer_user_id, group_policies);
+    let policies_json = build_referenced_principal_policies_json(group_policies);
     let derived_state_str = invoke_core_container_verifier(
         raw_body,
         &json!({ "eventHash": event_hash, "event": raw_event }),
@@ -195,6 +189,7 @@ fn verify_single_bundle_with_core(
         &parent_path_json,
         &dest_path_json,
         &body_members_json,
+        &policies_json,
         claimed_hash,
         raw_manifest,
     )?;
@@ -233,18 +228,11 @@ fn build_core_path_inputs(
     event_type: &str,
     raw_body: &Value,
     prev_node: Option<&VerifiedContainerNode>,
-    signer_user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
     memo: &VerificationMemo,
 ) -> Result<(Value, Value, Value, Value), SyncError> {
     if event_type == "container.create" {
         let parent_path = match raw_body.get("parentManifestHash").and_then(Value::as_str) {
-            Some(pmh) => Value::Array(collect_ancestor_path_entries(
-                pmh,
-                signer_user_id,
-                group_policies,
-                memo,
-            )?),
+            Some(pmh) => Value::Array(collect_ancestor_path_entries(pmh, memo)?),
             None => Value::Null,
         };
         return Ok((Value::Null, Value::Null, parent_path, Value::Null));
@@ -262,18 +250,13 @@ fn build_core_path_inputs(
         _ => prev.parent_manifest_hash.as_deref(),
     };
     let mut prev_path = match anc_mh {
-        Some(pmh) => collect_ancestor_path_entries(pmh, signer_user_id, group_policies, memo)?,
+        Some(pmh) => collect_ancestor_path_entries(pmh, memo)?,
         None => Vec::new(),
     };
-    prev_path.push(path_entry_json(prev, signer_user_id, group_policies));
+    prev_path.push(path_entry_json(prev));
     let dest_path = if event_type == "container.move" {
         let dest_mh = req_str(raw_body, "parentManifestHash", "container.move body")?;
-        Value::Array(collect_ancestor_path_entries(
-            dest_mh,
-            signer_user_id,
-            group_policies,
-            memo,
-        )?)
+        Value::Array(collect_ancestor_path_entries(dest_mh, memo)?)
     } else {
         Value::Null
     };
@@ -287,8 +270,6 @@ fn build_core_path_inputs(
 
 fn collect_ancestor_path_entries(
     leaf_parent_hash: &str,
-    signer_user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
     memo: &VerificationMemo,
 ) -> Result<Vec<Value>, SyncError> {
     let mut chain = Vec::new();
@@ -303,36 +284,22 @@ fn collect_ancestor_path_entries(
         let node = memo
             .get(mh)
             .ok_or_else(|| SyncError::Crypto(format!("missing verified ancestor manifest {mh}")))?;
-        chain.push(path_entry_json(node, signer_user_id, group_policies));
+        chain.push(path_entry_json(node));
         cursor = node.parent_manifest_hash.as_deref();
     }
     chain.reverse();
     Ok(chain)
 }
 
-pub(super) fn path_entry_json(
-    node: &VerifiedContainerNode,
-    signer_user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
-) -> Value {
-    let principals: Vec<Value> = node
+/// Builds a `tearleads-core` `ContainerPathEntry` carrying the manifest's exact
+/// `referencedPrincipalHeads` records so `PrincipalPolicyDirectory` resolves
+/// group membership at the exact version each manifest cited.
+pub(super) fn path_entry_json(node: &VerifiedContainerNode) -> Value {
+    let principals = node
         .state
         .get("referencedPrincipalHeads")
-        .and_then(Value::as_array)
-        .map(|heads| {
-            heads
-                .iter()
-                .filter_map(|h| {
-                    let pt = h.get("principalType")?.as_str()?;
-                    let pid = h.get("principalId")?.as_str()?;
-                    let is_mem = group_policies
-                        .get(pid)
-                        .is_some_and(|p| p.member_user_ids.iter().any(|u| u == signer_user_id));
-                    Some(json!([pt, pid, is_mem]))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+        .cloned()
+        .unwrap_or_else(|| json!([]));
     json!({
         "manifestHash": node.manifest_hash,
         "state": node.state,
@@ -358,7 +325,7 @@ fn build_create_body_members(
             let pid = h.get("principalId")?.as_str()?;
             let is_mem = group_policies
                 .get(pid)
-                .is_some_and(|p| p.member_user_ids.iter().any(|u| u == signer_user_id));
+                .is_some_and(|p| p.is_user_member_at_referenced_head(h, signer_user_id));
             is_mem.then(|| json!({ "principalType": pt, "principalId": pid }))
         })
         .collect();
@@ -374,6 +341,7 @@ fn invoke_core_container_verifier(
     parent_path: &Value,
     dest_path: &Value,
     body_members_json: &Value,
+    policies_json: &Value,
     expected_hash: &str,
     raw_manifest: &Value,
 ) -> Result<String, SyncError> {
@@ -385,7 +353,7 @@ fn invoke_core_container_verifier(
     let dest_p_art = artifact_from_json(dest_path)?;
     let man_art = artifact_from_json(raw_manifest)?;
     let members_art = artifact_from_json(body_members_json)?;
-    let null_art = artifact_from_json(&Value::Null)?;
+    let policies_art = artifact_from_json(policies_json)?;
 
     let (state_str, verified_hash) = read_artifacts(
         [
@@ -397,7 +365,7 @@ fn invoke_core_container_verifier(
             (Some(&dest_p_art), "destinationParentContainerPath"),
             (Some(&man_art), "manifest"),
             (Some(&members_art), "bodyMembers"),
-            (Some(&null_art), "principalPolicies"),
+            (Some(&policies_art), "principalPolicies"),
         ],
         |[
             body,

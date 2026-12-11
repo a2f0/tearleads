@@ -163,6 +163,7 @@ pub(crate) fn make_group_policy(
         key_fingerprint: fp,
         encapsulation_public_key_b64: encode_canonical_base64(&pk),
         member_user_ids: members.iter().map(|s| (*s).to_owned()).collect(),
+        historical_heads: Vec::new(),
     };
     (pol, Zeroizing::new(sk), ep_id)
 }

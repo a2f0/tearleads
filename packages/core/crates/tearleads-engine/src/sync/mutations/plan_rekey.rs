@@ -206,7 +206,7 @@ pub fn speculative_projection_from_rotation_plan(
 /// # Errors
 /// Returns [`SyncError`] on access refusal, unreachable KEK, stale/tampered
 /// keyring override, or signing/wrapping failure.
-pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     input: &ContainerRotationPlanInput<'_>,
