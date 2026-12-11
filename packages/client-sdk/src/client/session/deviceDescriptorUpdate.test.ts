@@ -60,7 +60,7 @@ test("a descriptor that cannot be sealed is refused before the chain is read", a
     user.server.offline = true;
     expect(
       await updateUserDeviceDescriptor(laptop.input, phoneId, {
-        os: "Android‮16",
+        os: "Android\u202e16",
         platform: "android",
       }),
     ).toEqual({

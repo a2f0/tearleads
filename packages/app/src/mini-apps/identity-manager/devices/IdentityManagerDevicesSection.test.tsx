@@ -296,7 +296,7 @@ test("edits a device's platform, refusing one it cannot seal, and clears it", as
     ) as HTMLInputElement;
     expect([platform.value, os.value]).toEqual(["web", "macOS"]);
     fireEvent.change(platform, { target: { value: "ios" } });
-    fireEvent.change(os, { target: { value: "iPad​OS" } });
+    fireEvent.change(os, { target: { value: "iPad\u200bOS" } });
     const save = view.getByRole("button", { name: "Save" });
     expect((save as HTMLButtonElement).disabled).toBe(true);
     expect(view.getByRole("alert").textContent).toContain(
