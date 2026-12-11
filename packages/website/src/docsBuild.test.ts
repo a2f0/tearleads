@@ -20,10 +20,10 @@ import {
  * on the source Markdown by `bun run lint:doc-links`, which reads the whole
  * repository and so stays out of this package's cached test task.
  *
- * It also checks the API reference rendered from docs/openapi.json: a page
+ * It also checks the API reference rendered from generated/openapi.json: a page
  * per operation and schema, every link on those pages reaching a built page
  * and anchor, and /openapi.json serving the document's exact bytes. The
- * database references from docs/database/*.json get the same page and link
+ * database references from generated/database/*.json get the same page and link
  * checks.
  */
 
@@ -32,7 +32,7 @@ let output = "";
 const pages = new Map<string, string>();
 const apiPages = new Map<string, string>();
 const databasePages = new Map<string, string>();
-const openApiSource = resolve(website, "../../docs/openapi.json");
+const openApiSource = resolve(website, "../../generated/openapi.json");
 
 beforeAll(async () => {
   // Direct Astro builds skip prebuild; stage what it would (seoBuild.test.ts).
@@ -206,7 +206,7 @@ test("the API reference has a page per operation and per schema", async () => {
   }
 });
 
-test("/openapi.json serves docs/openapi.json byte for byte", async () => {
+test("/openapi.json serves generated/openapi.json byte for byte", async () => {
   const served = await readFile(resolve(output, "openapi.json"));
   expect(served.equals(await readFile(openApiSource))).toBe(true);
 });

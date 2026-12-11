@@ -9,9 +9,10 @@ installs, in native OS app-data directories on Electrobun desktop and Capacitor
 builds that link `libtearleads_native`, or in a per-target directory on the CLI
 — alongside either a WebView IndexedDB keyring
 and preferences or the CLI's native OS keychain. Every table in the two
-databases is in the [Postgres](database/postgres.json) and
-[SQLite](database/sqlite.json) schema references. This page covers the rest:
-which files and objects exist, how they are named, and the bytes inside them.
+databases is in the [Postgres](../generated/database/postgres.json) and
+[SQLite](../generated/database/sqlite.json) schema references. This page
+covers the rest: which files and objects exist, how they are named, and the
+bytes inside them.
 
 No user content here is readable by a server. Object-store blobs are encrypted
 on the device under keys the server never sees, and local database pages and
@@ -236,7 +237,7 @@ while the IndexedDB keyring remains bound to the WebView origin.
 The API keeps attachment bytes in an S3-compatible bucket and never reads them:
 clients upload and download through presigned URLs, and the API keeps the rows
 that say which objects exist and who may read them (`blob_stages`, `blobs`, and
-`blob_audit_objects` in the [Postgres reference](database/postgres.json)).
+`blob_audit_objects` in the [Postgres reference](../generated/database/postgres.json)).
 
 | Bucket | What it holds | Defined in |
 | --- | --- | --- |

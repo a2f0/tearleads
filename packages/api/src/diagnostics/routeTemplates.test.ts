@@ -23,7 +23,7 @@ test("the registry route allowlist matches the published OpenAPI paths", () => {
   // The allowlist reads the operation registry; the generated document must
   // key exactly the same templates, so neither can drift from the other.
   const document: { paths: Record<string, unknown> } = JSON.parse(
-    readFileSync(resolve(root, "docs/openapi.json"), "utf8"),
+    readFileSync(resolve(root, "generated/openapi.json"), "utf8"),
   );
   const [rootRoute, fallback, ...paths] = routeTemplates();
   expect([rootRoute, fallback]).toEqual(["/", "unmatched"]);

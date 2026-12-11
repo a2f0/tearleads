@@ -59,8 +59,8 @@ Every table carries a doc comment, and every column a note, under the table's
 with the columns of a key the table declares, in order, with its `where`
 predicate when the index is partial; delete the item when you drop its index.
 Run `bun run generate:database-reference` from the root and commit
-[`docs/database/postgres.json`](../../docs/database/postgres.json), which the
-website renders as the
+[`generated/database/postgres.json`](../../generated/database/postgres.json),
+which the website renders as the
 [Postgres schema reference](https://tearleads.com/docs/database/postgres/), in
 the same change; `bun run lint:database-reference` fails when it is stale or
 when a table, column, or `Indexes:` item breaks these rules (see

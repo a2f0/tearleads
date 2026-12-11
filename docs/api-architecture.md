@@ -37,9 +37,9 @@ The executable route and validator shapes are defined by the operation contracts
 in [`packages/validators/src/operation`](../packages/validators/src/operation/)
 and their registrations under
 [`packages/api/src/routes`](../packages/api/src/routes/);
-[`docs/openapi.json`](openapi.json) is generated from them and lists every
-route; each operation and named schema carries a plain-language description.
-Those sources are the source of truth.
+[`generated/openapi.json`](../generated/openapi.json) is generated from them
+and lists every route; each operation and named schema carries a
+plain-language description. Those sources are the source of truth.
 
 Write surfaces:
 

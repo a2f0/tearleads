@@ -59,10 +59,10 @@ function effectivePrimaryKeyColumns(table: {
 /**
  * Keeps the legacy TypeScript Drizzle SQLite schema in `packages/client-sdk`
  * and `packages/app-domain` aligned with the Rust-generated
- * `docs/database/sqlite.json` until Section 3 of #3840 retires the TS schemas.
+ * `generated/database/sqlite.json` until Section 3 of #3840 retires the TS schemas.
  */
 describe("legacy TS Drizzle SQLite schema parity", () => {
-  test("matches Rust-generated docs/database/sqlite.json without drift", () => {
+  test("matches Rust-generated generated/database/sqlite.json without drift", () => {
     const extraFiles = [
       ...new Bun.Glob(
         "packages/app-domain/src/document-projectors/*Schema.ts",
@@ -92,7 +92,7 @@ describe("legacy TS Drizzle SQLite schema parity", () => {
     );
     const canonical = JSON.parse(
       readFileSync(
-        resolve(repositoryRoot, "docs/database/sqlite.json"),
+        resolve(repositoryRoot, "generated/database/sqlite.json"),
         "utf8",
       ),
     ) as ReferenceDocument;

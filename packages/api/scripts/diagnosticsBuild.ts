@@ -41,7 +41,7 @@ export function workerDiagnosticsBuild(root: string) {
 
 /**
  * The Sentry `api_route` allowlist: every registered operation's path template
- * in OpenAPI `{param}` form (the form `docs/openapi.json` keys its paths by),
+ * in OpenAPI `{param}` form (the form `generated/openapi.json` keys its paths by),
  * plus the root and the `unmatched` fallback.
  */
 export function routeTemplates(): string[] {

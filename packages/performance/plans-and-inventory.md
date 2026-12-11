@@ -51,7 +51,7 @@ Statically censuses the repository without booting a database:
   `packages/app-domain/src/document-projectors`, running the same left-prefix
   duplicate index and unreferenced table/column checks against SDK, app-domain,
   app, and CLI production source.
-- **OpenAPI surface (`docs/openapi.json`):** counts paths and operations by
+- **OpenAPI surface (`generated/openapi.json`):** counts paths and operations by
   HTTP method, resolves 2xx JSON response schemas (`$ref`, `allOf`/`oneOf`/
   `anyOf`, array items), and flags response fields unreferenced in client, app,
   and CLI production source.

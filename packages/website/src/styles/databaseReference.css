@@ -1,6 +1,6 @@
 /*
  * Database schema references (/docs/database/): table indexes and table
- * pages rendered from docs/database/*.json. They reuse the API reference's
+ * pages rendered from generated/database/*.json. They reuse the API reference's
  * sections, field lists, and pager (apiReference.css, apiReferenceFields.css);
  * these rules cover what the API pages have no equivalent for.
  */

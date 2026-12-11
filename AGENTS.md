@@ -239,6 +239,8 @@ Do not edit generated or build output directly:
 - SQLite wasm artifacts produced by `packages/sqlite-instance/scripts/buildSqliteMultipleCiphers.sh`
 - Generated migration output unless the task is explicitly about schema
   migration generation
+- `generated/`: the OpenAPI spec and database schema references; regenerate
+  them as [its README](generated/README.md) describes
 
 ## Coordination Rules
 

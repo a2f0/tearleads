@@ -53,7 +53,7 @@ Four rules frame every proposal:
   [schema reference](../../../docs/developer/static-analysis.md#database-schema-reference)
   current: a note for every new column, the table's `Indexes:` items naming
   only keys it declares (an added index gets an item saying what it serves; a
-  dropped one loses its item), and `docs/database/*.json` regenerated with
+  dropped one loses its item), and `generated/database/*.json` regenerated with
   `bun run generate:database-reference`, which `lint:database-reference`
   enforces.
 - **Measure before claiming.** A saving is a number from a statement capture,
@@ -137,12 +137,12 @@ and inspect bounded excerpts with `bun run agent:logs <path>`.
    API indexes, client tables and indexes, and the existing
    statement-budget and query-plan tests with their ceilings. Record counts;
    the issue reports them. Read the schema reference beside them
-   (`docs/database/postgres.json` and `docs/database/sqlite.json`, rendered at
-   `https://tearleads.com/docs/database/`): its free-form column notes describe
-   what each column holds (confirm actual writers and readers in source), and
-   each `Indexes:` item says which query an index serves. An index whose stated
-   query no longer exists, or now plans onto another index, is an unused-index
-   lead to confirm with a plan. App-defined projection tables under
+   (`generated/database/postgres.json` and `generated/database/sqlite.json`,
+   rendered at `https://tearleads.com/docs/database/`): its free-form column
+   notes describe what each column holds (confirm actual writers and readers in
+   source), and each `Indexes:` item says which query an index serves. An index
+   whose stated query no longer exists, or now plans onto another index, is an
+   unused-index lead to confirm with a plan. App-defined projection tables under
    `packages/app-domain/src/document-projectors/*Schema.ts` (such as
    `contact_projection`) are included in `sqlite.json`; read their projector
    implementations for writer paths.

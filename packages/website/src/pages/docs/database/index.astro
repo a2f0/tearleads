@@ -56,8 +56,8 @@ const databases = databaseReferenceListings.map((listing) => ({
         client's canonical Rust SQLite schema catalog, and the doc comments
         beside them, so they change with the schema.{" "}
         <a href={sourceUrl("scripts/docs/generateDatabaseReference.ts")}>The generator</a>{" "}
-        writes <code>docs/database/postgres.json</code> and{" "}
-        <code>docs/database/sqlite.json</code>, and the repository's checks
+        writes <code>generated/database/postgres.json</code> and{" "}
+        <code>generated/database/sqlite.json</code>, and the repository's checks
         fail when either falls behind its source.
       </p>
       <p>
