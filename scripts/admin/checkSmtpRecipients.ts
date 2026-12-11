@@ -124,16 +124,17 @@ function expectReply(reply: Reply, codes: readonly number[], step: string) {
 function openTcp(host: string, port: number): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const socket = connectTcp({ host, port, timeout: timeoutMs });
-    socket.once("timeout", () =>
-      socket.destroy(new Error(`Connecting to ${host}:${port} timed out`)),
-    );
+    const onTimeout = () =>
+      socket.destroy(new Error(`Connecting to ${host}:${port} timed out`));
     const onError = (error: unknown) =>
       reject(
         new Error(`Cannot connect to ${host}:${port}: ${describe(error)}`),
       );
+    socket.once("timeout", onTimeout);
     socket.once("error", onError);
     socket.once("connect", () => {
       socket.setTimeout(0);
+      socket.off("timeout", onTimeout);
       socket.off("error", onError);
       resolve(socket);
     });
