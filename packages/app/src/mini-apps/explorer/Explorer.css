@@ -360,6 +360,24 @@
   justify-content: flex-start;
 }
 
+/* A PDF brings its own toolbar and scrolling page area, so the frame drops its
+   padding, cap, and scrollbar and becomes the viewer's fixed-height box. The
+   viewer lays out its pages absolutely, so the box needs a definite height. */
+.explorer-blob-preview-frame:has(.explorer-blob-preview-pdf) {
+  align-items: stretch;
+  max-height: none;
+  overflow: hidden;
+  padding: 0;
+}
+
+.explorer-blob-preview-pdf {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: min(32rem, 70vh);
+}
+
 /* The image preview is a button into the full-screen viewer, but it should read
    as the picture and nothing else — no chrome of its own, and it shrink-wraps
    the image so the hit area never runs past what you can see. The focus ring is

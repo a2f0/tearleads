@@ -1,5 +1,6 @@
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
+import { lazy, Suspense } from "react";
 import { DownloadSimpleIcon } from "../../../../components/icons/themedIcons";
 import {
   MiniAppImageViewer,
@@ -33,6 +34,11 @@ import {
 import { compactId } from "../compactId";
 import { BlobReferencesSection } from "./ExplorerBlobReferencesSection";
 import { useBlobDetailToolbarActions } from "./useBlobDetailToolbarActions";
+
+// pdf.js is heavy, so the viewer loads only when a PDF blob is opened.
+const PdfInlineViewer = lazy(
+  () => import("../../../../document-types/shared/PdfInlineViewer"),
+);
 
 function BlobMetadataSection(params: {
   blob: BlobInfo;
@@ -150,6 +156,26 @@ function BlobPreviewContent(params: {
   if (preview.status !== "ready") {
     return (
       <MiniAppStatus>{EXPLORER_LABELS.blobBrowserNoPreview}</MiniAppStatus>
+    );
+  }
+
+  if (preview.pdfBytes) {
+    // The window toolbar's Open already hands the PDF to a full-size viewer, so
+    // the inline viewer carries no open-externally control of its own.
+    return (
+      <div className="explorer-blob-preview-pdf">
+        <Suspense
+          fallback={
+            <MiniAppStatus>{EXPLORER_LABELS.blobBrowserLoading}</MiniAppStatus>
+          }
+        >
+          <PdfInlineViewer
+            bytes={preview.pdfBytes}
+            fileName={getBlobDisplayName(blob)}
+            onOpenExternal={null}
+          />
+        </Suspense>
+      </div>
     );
   }
 
