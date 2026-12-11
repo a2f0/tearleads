@@ -14,69 +14,22 @@ use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_stale_heal::plan_stale_document_content_key_heal;
 use crate::sync::document_sync_wire::WriterKeyIdentity;
 use crate::sync::mutations::{
-    AccessEventSignInput, ChildContainerCreateInput, ContainerCreatePlan,
-    ContainerRotationPlanInput, ContainerShareRecipient, MetadataDocumentCreatePlan,
-    build_child_container_create_plan, build_container_rekey_plan, build_container_share_plan,
-    build_metadata_document_create_plan, derive_container_manifest_from_state,
-    derive_document_link_set_manifest_from_state, plan_carried_descendant_rekeys, rekey_container,
-    replay_move_container, sign_access_event, unwrap_container_kek_path_for_mutation,
+    ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
+    ContainerShareRecipient, build_child_container_create_plan, build_container_rekey_plan,
+    build_container_share_plan, build_metadata_document_create_plan,
+    derive_container_manifest_from_state, plan_carried_descendant_rekeys, rekey_container,
+    replay_move_container, unwrap_container_kek_path_for_mutation,
     verify_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, share_container_with_writer, sign_document_link_manifest,
+};
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
-
-pub(crate) fn sign_document_link_manifest(
-    rng: &mut SplitMixRng,
-    doc_plan: &MetadataDocumentCreatePlan,
-    second_container_id: &str,
-    second_container_manifest_hash: &str,
-    alice: &UserActor,
-    signed_at: &str,
-) -> (Value, String) {
-    let body = json!({
-        "eventType": "document.link",
-        "containerId": second_container_id,
-        "targetContainerManifestHash": second_container_manifest_hash,
-    });
-    let signed = sign_access_event(
-        rng,
-        &AccessEventSignInput {
-            object_kind: "document",
-            object_id: &doc_plan.document_id,
-            organization_id: "org-1",
-            event_type: "document.link",
-            previous_manifest_hash: Some(&doc_plan.manifest_hash),
-            dependency_manifest_hashes: &[second_container_manifest_hash.to_owned()],
-            body: &body,
-            event_id: "33333333-3333-4333-8333-333333333333",
-            signed_at,
-        },
-        &alice.author,
-    )
-    .unwrap();
-    let derived = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1,
-        "documentId": doc_plan.document_id,
-        "organizationId": "org-1",
-        "epoch": 2,
-        "previousManifestHash": doc_plan.manifest_hash,
-        "eventHash": signed.event_hash,
-        "linkedContainerIds": ["ctr-other", "ctr-root"],
-    }))
-    .unwrap();
-    let bundle = json!({
-        "event": { "body": body, "event": signed.event, "eventHash": signed.event_hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
-    (bundle, derived.manifest_hash)
-}
 
 #[test]
 fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
@@ -95,12 +48,17 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
 
     let doc_plan =
         build_metadata_document_create_plan(&mut rng, &root, &alice.author, now).unwrap();
+    // Alice grants Bob `write` on ctr-root so Bob legitimately links doc into Bob's ctr-other
+    // (leaving Alice without access to ctr-other, so ctr-other is a linked public path).
+    let (root_shared, root_shared_mh) =
+        share_container_with_writer(&mut rng, &root.writer_projection, &alice, &bob, now);
     let (doc_v2_manifest, doc_v2_mh) = sign_document_link_manifest(
         &mut rng,
         &doc_plan,
+        &root_shared_mh,
         "ctr-other",
         &other.head.manifest_hash,
-        &alice,
+        &bob,
         now,
     );
     let targets = json!([
@@ -112,7 +70,7 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
         },
         {
             "containerId": "ctr-root",
-            "containerManifestHash": root.head.manifest_hash,
+            "containerManifestHash": root_shared_mh,
             "containerKeyEpochId": root.container_key_epoch_id,
             "containerKeyEpoch": 1,
         },
@@ -124,7 +82,7 @@ fn forged_linked_public_path_key_duplicate_and_known_kek_mismatch_refused() {
         "documentId": doc_plan.document_id,
         "documentManifest": doc_v2_manifest,
         "documentManifestHistory": [doc_plan.manifest_bundle],
-        "authorizingContainerPaths": [root.writer_projection],
+        "authorizingContainerPaths": [root_shared],
         "linkedContainerPublicPaths": [{
             "containerId": "ctr-other",
             "containerKeyEpoch": 1,
@@ -316,8 +274,7 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
+    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
     let group_policies = BTreeMap::new();
     let signer_keys = signer_keys_for(&[&alice]);
     let ctx = make_ctx(

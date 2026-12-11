@@ -4,20 +4,25 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
+use tearleads_core::keying::KeyingRefusalKind;
+use tearleads_core::verification::KeyingVerificationCode;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerRotationPlanInput, ContainerShareRecipient,
     build_child_container_create_plan, build_container_rekey_plan, build_container_share_plan,
-    derive_container_manifest_from_state, first_stale_kek_level_id,
-    projection_with_current_ancestors, rebase_container_writer_projection, share_container,
+    build_metadata_document_create_plan, derive_container_manifest_from_state,
+    first_stale_kek_level_id, projection_with_current_ancestors,
+    rebase_container_writer_projection, share_container, verify_document_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, sign_document_link_manifest,
+};
 use crate::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
+    make_ctx, make_root_plan, signer_keys_for, status_resp,
 };
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -386,4 +391,57 @@ fn build_updated_proj_from_req(prev_proj: &Value, req: &Value, ack: &Value) -> V
     out["path"] = Value::Array(next_path);
     out["containerKeks"] = Value::Array(next_keks);
     out
+}
+
+#[test]
+fn trusted_non_writer_document_link_refused() {
+    let mut key_rng = TestRng(137);
+    let mut rng = SplitMixRng(0xBAD0_0000_0000_0007);
+    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
+    let bob = UserActor::new(&mut key_rng, "org-1", "bob", "dev-b");
+    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
+    let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
+    let signer_keys = signer_keys_for(&[&alice, &bob]);
+    let now = "2026-04-01T00:00:00.000Z";
+
+    // Alice owns ctr-root but has NO grant on Bob's ctr-other, yet signs a structurally
+    // valid `document.link` linking the document into Bob's ctr-other.
+    let doc_plan =
+        build_metadata_document_create_plan(&mut rng, &root, &alice.author, now).unwrap();
+    let (forged_doc_v2, forged_mh) = sign_document_link_manifest(
+        &mut rng,
+        &doc_plan,
+        &root.head.manifest_hash,
+        "ctr-other",
+        &other.head.manifest_hash,
+        &alice,
+        now,
+    );
+    let mut ckb = doc_plan.request["contentKeyBundle"].clone();
+    ckb["documentId"] = json!(doc_plan.document_id);
+    let forged_proj = json!({
+        "documentId": doc_plan.document_id,
+        "documentManifest": forged_doc_v2,
+        "documentManifestHistory": [doc_plan.manifest_bundle],
+        "authorizingContainerPaths": [root.writer_projection],
+        "linkedContainerPublicPaths": [{
+            "containerId": "ctr-other", "containerKeyEpoch": 1,
+            "path": other.writer_projection["path"],
+        }],
+        "contentKeyBundle": ckb,
+        "documentKekTargets": {
+            "linkSetManifestHash": forged_mh, "documentKeyTargetHash": "a".repeat(64),
+            "targets": [],
+        },
+    });
+    let err = verify_document_writer_projection(&forged_proj, &signer_keys, &BTreeMap::new())
+        .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            SyncError::Keying(r)
+                if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::Unauthorized)
+        ),
+        "expected Keying(Unauthorized) for non-writer document.link, got {err:?}"
+    );
 }

@@ -247,7 +247,7 @@ where
             ctx.now_iso,
         ) {
             Ok(plan) => plan,
-            Err(SyncError::ContainerAuthorAccess { .. } | SyncError::Keying(_)) => continue,
+            Err(SyncError::ContainerAuthorAccess(_) | SyncError::Keying(_)) => continue,
             Err(err) => return Err(err),
         };
         validate_path_segment(&plan.head.container_id, "containerId")?;

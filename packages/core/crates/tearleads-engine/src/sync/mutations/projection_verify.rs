@@ -24,7 +24,7 @@ pub use super::projection_verify_doc::verify_document_writer_projection;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
 /// Matches server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) plus maximum path
-/// depth (`MAX_CONTAINER_PATH_LENGTH = 16`) so containers with >512 grants still verify.
+/// depth (`MAX_CONTAINER_PATH_LENGTH = 100`) so containers with >512 grants still verify.
 pub(super) const MAX_HISTORY_CHAIN_STEPS: usize = 1024 + MAX_CONTAINER_PATH_LENGTH;
 
 /// Cryptographically verifies every manifest bundle and KEK-epoch binding in a
@@ -310,9 +310,12 @@ pub(super) fn verify_signed_access_bundle_event<'a>(
         },
     )??;
     verify_obligations(&obligations)?;
-    if let Some(claimed_ev) = ev_obj.get("eventHash").and_then(Value::as_str)
-        && claimed_ev != event_hash
-    {
+    let claimed_ev = ev_obj
+        .get("eventHash")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle event missing eventHash")))?;
+    if claimed_ev != event_hash {
         return Err(SyncError::Crypto(format!(
             "{label} bundle eventHash mismatch"
         )));

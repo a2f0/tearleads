@@ -113,6 +113,12 @@ where
     Ok(projection)
 }
 
+#[derive(Clone, Copy)]
+enum InaccessiblePolicy {
+    ServerDecides,
+    Refuse,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn repair_projection_ancestors<S, H, K, C, R>(
     storage: &mut S,
@@ -151,7 +157,12 @@ where
                 "ancestor KEK repair failed to advance stale container {stale_level_id}"
             )));
         }
-        let server_decides = stale_level_id != container_id && carries_direct_grant(&projection);
+        let inaccessible_policy =
+            if stale_level_id != container_id && carries_direct_grant(&projection) {
+                InaccessiblePolicy::ServerDecides
+            } else {
+                InaccessiblePolicy::Refuse
+            };
         let stale_projection = if stale_level_id == container_id {
             projection.clone()
         } else {
@@ -163,14 +174,14 @@ where
                 ctx.group_policies,
             ) {
                 Ok(p) => p,
-                Err(err) if is_repair_inaccessible_error(&err) => {
-                    if server_decides {
-                        return Ok((projection, repaired_order));
+                Err(err) if is_repair_inaccessible_error(&err) => match inaccessible_policy {
+                    InaccessiblePolicy::ServerDecides => return Ok((projection, repaired_order)),
+                    InaccessiblePolicy::Refuse => {
+                        return Err(SyncError::ContainerKekRepairInaccessible {
+                            container_id: stale_level_id,
+                        });
                     }
-                    return Err(SyncError::ContainerKekRepairInaccessible {
-                        container_id: stale_level_id,
-                    });
-                }
+                },
                 Err(err) => return Err(err),
             }
         };
@@ -197,14 +208,14 @@ where
                     ctx.group_policies,
                 )?;
             }
-            Err(err) if is_repair_inaccessible_error(&err) => {
-                if server_decides {
-                    return Ok((projection, repaired_order));
+            Err(err) if is_repair_inaccessible_error(&err) => match inaccessible_policy {
+                InaccessiblePolicy::ServerDecides => return Ok((projection, repaired_order)),
+                InaccessiblePolicy::Refuse => {
+                    return Err(SyncError::ContainerKekRepairInaccessible {
+                        container_id: stale_level_id,
+                    });
                 }
-                return Err(SyncError::ContainerKekRepairInaccessible {
-                    container_id: stale_level_id,
-                });
-            }
+            },
             Err(err) => return Err(err),
         }
     }

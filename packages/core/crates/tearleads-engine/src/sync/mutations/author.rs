@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::RngPort;
-use tearleads_core::canonical::parse_canonical_json;
+use tearleads_core::canonical::{compare_canonical_strings, parse_canonical_json};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::container::access::{
@@ -213,7 +213,7 @@ pub fn sign_access_event<R: RngPort + ?Sized>(
     let body_hash = hex_lower(&access_event_body_hash(&body_canon));
 
     let mut deps: Vec<String> = input.dependency_manifest_hashes.to_vec();
-    deps.sort();
+    deps.sort_by(|a, b| compare_canonical_strings(a, b));
     deps.dedup();
 
     let unsigned = json!({

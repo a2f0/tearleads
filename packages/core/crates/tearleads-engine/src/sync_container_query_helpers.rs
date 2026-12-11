@@ -1,9 +1,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpResponse;
 
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::mutations::{
+    AccessEventSignInput, ContainerShareRecipient, MetadataDocumentCreatePlan,
+    build_container_share_plan, derive_document_link_set_manifest_from_state, sign_access_event,
+};
 use crate::sync::projections_wire::to_served_access_manifest_bundle;
+use crate::sync_container_test_helpers::{SplitMixRng, UserActor, ack_from_mutation_request};
 use crate::sync_transport_tests::json_resp;
 
 pub(crate) fn encode_container_query_response(projections: &[&Value]) -> HttpResponse {
@@ -153,4 +161,122 @@ fn encode_keying_path_for_query(
     wire_proj.insert("path".to_owned(), Value::Array(path_hashes));
     wire_proj.insert("containerKeks".to_owned(), Value::Array(wire_keks));
     Value::Object(wire_proj)
+}
+
+/// Applies a valid `container.grant` (`write`) from `owner` to `recipient`, returning
+/// the post-share `ContainerWriterProjection` and its new leaf `manifestHash`.
+pub(crate) fn share_container_with_writer(
+    rng: &mut SplitMixRng,
+    owner_proj: &Value,
+    owner: &UserActor,
+    recipient: &UserActor,
+    signed_at: &str,
+) -> (Value, String) {
+    let plan = build_container_share_plan(
+        &PureRustBulkCrypto,
+        rng,
+        owner_proj,
+        &ContainerShareRecipient::User {
+            target: &recipient.target,
+            access_level: "write",
+        },
+        &owner.author,
+        &owner.caller_keys(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        signed_at,
+    )
+    .unwrap();
+    let prev_bundle = owner_proj["path"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    let ack =
+        ack_from_mutation_request(&plan.request, Some(&prev_bundle["state"]), None, None, None);
+    let mut out = owner_proj.clone();
+    let new_bundle = json!({
+        "event": {
+            "body": plan.head.body,
+            "event": plan.head.event,
+            "eventHash": plan.head.event_hash,
+        },
+        "manifest": plan.head.manifest,
+        "manifestHash": plan.head.manifest_hash,
+        "state": plan.head.state,
+    });
+    *out["path"].as_array_mut().unwrap().last_mut().unwrap() = new_bundle;
+    let kek = out["containerKeks"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    kek["accessManifestHash"] = json!(plan.head.manifest_hash);
+    let mut hist = kek["containerManifestHistory"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    hist.push(prev_bundle);
+    kek["containerManifestHistory"] = Value::Array(hist);
+    kek["wraps"] = plan.request["wraps"].clone();
+    kek["keyTargetHash"] = ack["containerKek"]["keyTargetHash"].clone();
+    kek["recipientTargets"] = Value::Null;
+    (out, plan.head.manifest_hash)
+}
+
+/// Signs a valid `document.link` manifest (`DocumentLinkAccessEventBody`) linking
+/// `doc_plan` into `second_container_id`, citing both `auth_container_mh` and
+/// `second_container_mh` in `dependencyManifestHashes`.
+pub(crate) fn sign_document_link_manifest(
+    rng: &mut SplitMixRng,
+    doc_plan: &MetadataDocumentCreatePlan,
+    auth_container_mh: &str,
+    second_container_id: &str,
+    second_container_mh: &str,
+    signer: &UserActor,
+    signed_at: &str,
+) -> (Value, String) {
+    let body = json!({
+        "blobRewraps": [],
+        "eventType": "document.link",
+        "containerId": second_container_id,
+        "containerManifestHash": second_container_mh,
+    });
+    let signed_ev = sign_access_event(
+        rng,
+        &AccessEventSignInput {
+            object_kind: "document",
+            object_id: &doc_plan.document_id,
+            organization_id: "org-1",
+            event_type: "document.link",
+            previous_manifest_hash: Some(&doc_plan.manifest_hash),
+            dependency_manifest_hashes: &[
+                auth_container_mh.to_owned(),
+                second_container_mh.to_owned(),
+            ],
+            body: &body,
+            event_id: "33333333-3333-4333-8333-333333333333",
+            signed_at,
+        },
+        &signer.author,
+    )
+    .unwrap();
+    let derived = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1,
+        "documentId": doc_plan.document_id,
+        "organizationId": "org-1",
+        "epoch": 2,
+        "previousManifestHash": doc_plan.manifest_hash,
+        "eventHash": signed_ev.event_hash,
+        "linkedContainerIds": ["ctr-other", "ctr-root"],
+    }))
+    .unwrap();
+    let bundle = json!({
+        "event": { "body": body, "event": signed_ev.event, "eventHash": signed_ev.event_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    (bundle, derived.manifest_hash)
 }

@@ -30,6 +30,7 @@ mod projection_replay;
 /// Cryptographic verification of container and document writer projections.
 pub mod projection_verify;
 mod projection_verify_doc;
+mod projection_verify_doc_chain;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.
 pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.

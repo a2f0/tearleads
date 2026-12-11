@@ -23,7 +23,9 @@ use crate::sync::mutations::{
     verify_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync_container_security_tests::sign_document_link_manifest;
+use crate::sync_container_query_helpers::{
+    share_container_with_writer, sign_document_link_manifest,
+};
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
@@ -144,12 +146,15 @@ fn forged_linked_public_path_key_epoch_refused() {
 
     let doc_plan =
         build_metadata_document_create_plan(&mut rng, &root, &alice.author, now).unwrap();
+    let (root_shared, root_shared_mh) =
+        share_container_with_writer(&mut rng, &root.writer_projection, &alice, &bob, now);
     let (doc_v2_manifest, doc_v2_mh) = sign_document_link_manifest(
         &mut rng,
         &doc_plan,
+        &root_shared_mh,
         "ctr-other",
         &other.head.manifest_hash,
-        &alice,
+        &bob,
         now,
     );
     // Dishonest server claims containerKeyEpoch = 99 on an epoch-1 linked public path.
@@ -162,7 +167,7 @@ fn forged_linked_public_path_key_epoch_refused() {
         },
         {
             "containerId": "ctr-root",
-            "containerManifestHash": root.head.manifest_hash,
+            "containerManifestHash": root_shared_mh,
             "containerKeyEpochId": root.container_key_epoch_id,
             "containerKeyEpoch": 1,
         },
@@ -174,7 +179,7 @@ fn forged_linked_public_path_key_epoch_refused() {
         "documentId": doc_plan.document_id,
         "documentManifest": doc_v2_manifest,
         "documentManifestHistory": [doc_plan.manifest_bundle],
-        "authorizingContainerPaths": [root.writer_projection],
+        "authorizingContainerPaths": [root_shared],
         "linkedContainerPublicPaths": [{
             "containerId": "ctr-other",
             "containerKeyEpoch": 99,

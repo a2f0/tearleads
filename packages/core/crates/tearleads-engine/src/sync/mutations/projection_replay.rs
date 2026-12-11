@@ -18,11 +18,13 @@ use super::super::{SyncError, artifact_from_json, hex_lower};
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
+use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use crate::sync::document_sync_types::WriterKeyIdentity;
 
-/// Total memoized verification step ceiling accommodating full depth-16 paths
-/// where each level may carry up to server `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`).
-const MAX_VERIFICATION_STEPS: usize = 16_384;
+/// Total memoized verification step ceiling derived from server
+/// `MAX_SAME_EPOCH_MANIFEST_HISTORY` (`1024`) across full `MAX_CONTAINER_PATH_LENGTH`
+/// (`100`) paths so deep projections with long histories are never falsely refused.
+const MAX_VERIFICATION_STEPS: usize = 1024 * MAX_CONTAINER_PATH_LENGTH;
 
 /// Memoized verified facts for one container manifest bundle.
 #[derive(Clone)]
@@ -308,7 +310,7 @@ fn collect_ancestor_path_entries(
     Ok(chain)
 }
 
-fn path_entry_json(
+pub(super) fn path_entry_json(
     node: &VerifiedContainerNode,
     signer_user_id: &str,
     group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,

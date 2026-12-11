@@ -24,9 +24,9 @@ use crate::sync::mutations::{
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_query_helpers::{
-    encode_container_query_response, encode_document_query_response,
+    encode_container_query_response, encode_document_query_response, share_container_with_writer,
+    sign_document_link_manifest,
 };
-use crate::sync_container_security_tests::sign_document_link_manifest;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for, status_resp,
@@ -70,13 +70,16 @@ fn rekey_once(
 fn build_frontier_refresh_fixture(
     rng: &mut SplitMixRng,
     alice: &UserActor,
+    bob: &UserActor,
     root: &ContainerCreatePlan,
     other: &ContainerCreatePlan,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
 ) -> FrontierFixture {
     let doc_plan =
         build_metadata_document_create_plan(rng, root, &alice.author, ctx.now_iso).unwrap();
-    let root_v2 = rekey_once(rng, &root.writer_projection, alice, ctx);
+    let (root_shared, _) =
+        share_container_with_writer(rng, &root.writer_projection, alice, bob, ctx.now_iso);
+    let root_v2 = rekey_once(rng, &root_shared, alice, ctx);
     let root_v3 = rekey_once(rng, &root_v2.writer_projection, alice, ctx);
     let mut stale_ckb = doc_plan.request["contentKeyBundle"].clone();
     stale_ckb["documentId"] = json!(doc_plan.document_id);
@@ -103,9 +106,10 @@ fn build_frontier_refresh_fixture(
     let (doc_v2_manifest, doc_v2_mh) = sign_document_link_manifest(
         rng,
         &doc_plan,
+        &root_v3.head.manifest_hash,
         "ctr-other",
         &other.head.manifest_hash,
-        alice,
+        bob,
         ctx.now_iso,
     );
     let targets_v3 = json!([
@@ -191,8 +195,10 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
     let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
     let other = make_root_plan(&mut key_rng, "org-1", "ctr-other", &bob);
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
-    user_targets.insert("alice".to_owned(), alice.target.clone());
+    let user_targets = BTreeMap::from([
+        ("alice".to_owned(), alice.target.clone()),
+        ("bob".to_owned(), bob.target.clone()),
+    ]);
     let group_policies = BTreeMap::new();
     let signer_keys = signer_keys_for(&[&alice, &bob]);
     let ctx = make_ctx(
@@ -206,7 +212,7 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(11_000);
 
-    let fx = build_frontier_refresh_fixture(&mut rng, &alice, &root, &other, &ctx);
+    let fx = build_frontier_refresh_fixture(&mut rng, &alice, &bob, &root, &other, &ctx);
     let update_id = "44444444-4444-4444-8444-444444444444";
     queue_local_note_update(&mut db, update_id, ctx.now_iso);
 
@@ -457,43 +463,34 @@ fn build_repaired_elsewhere_doc_projections(
 ) -> (Value, Value, String) {
     let mut stale_ckb = doc_plan.request["contentKeyBundle"].clone();
     stale_ckb["documentId"] = json!(doc_plan.document_id);
-    let stale_targets = json!([{
-        "containerId": "ctr-mid",
-        "containerManifestHash": stale_mid_proj["path"][1]["manifestHash"],
-        "containerKeyEpochId": stale_mid_proj["containerKeks"][1]["containerKeyEpochId"],
-        "containerKeyEpoch": 1,
-    }]);
-    let stale_th = compute_document_content_key_target_hash(&stale_targets).unwrap();
-    let stale_doc_proj = json!({
-        "documentId": doc_plan.document_id,
-        "documentManifest": doc_plan.manifest_bundle,
-        "authorizingContainerPaths": [stale_mid_proj],
-        "linkedContainerPublicPaths": [],
-        "contentKeyBundle": stale_ckb,
-        "documentKekTargets": {
-            "linkSetManifestHash": doc_plan.manifest_hash,
-            "documentKeyTargetHash": stale_th,
-            "targets": stale_targets,
-        },
-    });
-    let fresh_targets = json!([{
-        "containerId": "ctr-mid",
-        "containerManifestHash": fresh_mid_v2.head.manifest_hash,
-        "containerKeyEpochId": fresh_mid_v2.container_key_epoch_id,
-        "containerKeyEpoch": 2,
-    }]);
-    let fresh_th = compute_document_content_key_target_hash(&fresh_targets).unwrap();
-    let fresh_doc_proj = json!({
-        "documentId": doc_plan.document_id,
-        "documentManifest": doc_plan.manifest_bundle,
-        "authorizingContainerPaths": [fresh_mid_v2.writer_projection],
-        "linkedContainerPublicPaths": [],
-        "contentKeyBundle": stale_ckb,
-        "documentKekTargets": {
-            "linkSetManifestHash": doc_plan.manifest_hash,
-            "documentKeyTargetHash": fresh_th,
-            "targets": fresh_targets,
-        },
-    });
+    let build = |auth_proj: &Value, mh: &Value, ep_id: &Value, ep: u32| {
+        let targets = json!([{
+            "containerId": "ctr-mid", "containerManifestHash": mh,
+            "containerKeyEpochId": ep_id, "containerKeyEpoch": ep,
+        }]);
+        let th = compute_document_content_key_target_hash(&targets).unwrap();
+        let proj = json!({
+            "documentId": doc_plan.document_id, "documentManifest": doc_plan.manifest_bundle,
+            "authorizingContainerPaths": [auth_proj], "linkedContainerPublicPaths": [],
+            "contentKeyBundle": stale_ckb,
+            "documentKekTargets": {
+                "linkSetManifestHash": doc_plan.manifest_hash,
+                "documentKeyTargetHash": th, "targets": targets,
+            },
+        });
+        (proj, th)
+    };
+    let (stale_doc_proj, _) = build(
+        stale_mid_proj,
+        &stale_mid_proj["path"][1]["manifestHash"],
+        &stale_mid_proj["containerKeks"][1]["containerKeyEpochId"],
+        1,
+    );
+    let (fresh_doc_proj, fresh_th) = build(
+        &fresh_mid_v2.writer_projection,
+        &json!(fresh_mid_v2.head.manifest_hash),
+        &json!(fresh_mid_v2.container_key_epoch_id),
+        2,
+    );
     (stale_doc_proj, fresh_doc_proj, fresh_th)
 }

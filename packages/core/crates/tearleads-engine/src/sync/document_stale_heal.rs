@@ -15,8 +15,9 @@ use super::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
 use super::document_stale_heal_seal::{
-    SealHealedBundleSpec, build_authorizing_path_refs, collect_authorizing_manifest_hashes,
-    fetch_single_document_projection, seal_and_sign_healed_bundle, wrap_dek_for_targets,
+    SealHealedBundleSpec, build_authorizing_path_refs, build_refreshed_frontier,
+    collect_authorizing_manifest_hashes, extract_doc_org_id, fetch_single_document_projection,
+    repair_and_refresh_document_projection, seal_and_sign_healed_bundle, wrap_dek_for_targets,
 };
 use super::document_stale_heal_support::{
     collect_document_container_keks, recover_prior_document_deks, req_field,
@@ -25,9 +26,7 @@ use super::document_stale_heal_support::{
 use super::document_sync_types::WriterKeyIdentity;
 use super::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use super::http::SyncHttpClient;
-use super::mutations::ancestor_repair::{
-    first_stale_document_container, repair_document_ancestors_standalone,
-};
+use super::mutations::ancestor_repair::first_stale_document_container;
 use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::mutations::projection_verify::verify_document_writer_projection;
 use super::mutations::workflows::ContainerMutationContext;
@@ -109,6 +108,34 @@ where
     R: RngPort + ?Sized,
 {
     verify_document_writer_projection(doc_projection, signer_public_keys, group_policies)?;
+    plan_stale_document_content_key_heal_verified(
+        client,
+        crypto,
+        rng,
+        doc_projection,
+        author,
+        caller_keys,
+        known_container_keks,
+        signed_at,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_stale_document_content_key_heal_verified<
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    doc_projection: &Value,
+    author: &ContainerMutationAuthor,
+    caller_keys: &CallerUnwrapKeys,
+    known_container_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    signed_at: &str,
+) -> Result<ResolvedStaleHealMaterial, SyncError> {
     if let Some(stale) = first_stale_document_container(doc_projection) {
         return Err(SyncError::Protocol(format!(
             "cannot heal document content-key bundle while container {} has a stale KEK path",
@@ -347,78 +374,6 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn repair_and_refresh_document_projection<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    document_id: &str,
-    current_projection: Value,
-    ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
-    repaired_containers: &mut Vec<String>,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let was_stale = first_stale_document_container(&current_projection).is_some();
-    let newly = repair_document_ancestors_standalone(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        &current_projection,
-        None,
-        ctx,
-        known_keks,
-    )?;
-    if newly.is_empty() && !was_stale {
-        return Ok(current_projection);
-    }
-    repaired_containers.extend(newly);
-    fetch_single_document_projection(
-        client,
-        held,
-        document_id,
-        ctx.signer_public_keys,
-        ctx.group_policies,
-    )
-}
-
-fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
-    doc_projection
-        .get("documentManifest")
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("organizationId"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| SyncError::Protocol("doc projection missing organizationId".to_owned()))
-}
-
-fn build_refreshed_frontier(
-    base_frontier: &DocumentPullFrontier,
-    doc_projection: &Value,
-    content_key_epoch: u32,
-) -> Result<DocumentPullFrontier, SyncError> {
-    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
-        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
-    })?;
-    let mut frontier = base_frontier.clone();
-    frontier.content_key_epoch = content_key_epoch;
-    verified_link_set_manifest_hash(doc_projection, kek_targets)?
-        .clone_into(&mut frontier.expected_link_set_manifest_hash);
-    req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?
-        .clone_into(&mut frontier.expected_target_hash);
-    Ok(frontier)
-}
-
 struct ActivePushMaterial {
     dek: Zeroizing<[u8; 32]>,
     epoch: u32,
@@ -441,7 +396,9 @@ where
     R: RngPort + ?Sized,
 {
     if is_content_key_bundle_stale(doc_projection)? {
-        let healed = plan_stale_document_content_key_heal(
+        // `doc_projection` was already verified by `push_queued_document_updates_with_heal`
+        // (and on every refetch via `fetch_single_document_projection`); skip redundant replay.
+        let healed = plan_stale_document_content_key_heal_verified(
             client,
             crypto,
             rng,
@@ -449,8 +406,6 @@ where
             ctx.author,
             ctx.caller_keys,
             known_keks,
-            ctx.signer_public_keys,
-            ctx.group_policies,
             ctx.now_iso,
         )?;
         let dek = healed.new_dek.clone();

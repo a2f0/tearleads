@@ -10,13 +10,13 @@ use super::super::SyncError;
 use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::projections_verify::verify_signed_document_content_key_bundle;
 use super::ack_verify::req_str;
-use super::author::{GroupPrincipalPolicyRef, derive_document_link_set_manifest_from_state};
+use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::VerificationMemo;
 use super::projection_verify::{
-    MAX_HISTORY_CHAIN_STEPS, collect_history_by_hash, resolve_signer_pk,
-    verify_container_manifest_path, verify_container_writer_projection_with_memo,
-    verify_signed_access_bundle_event,
+    collect_history_by_hash, resolve_signer_pk, verify_container_manifest_path,
+    verify_container_writer_projection_with_memo,
 };
+use super::projection_verify_doc_chain::verify_document_manifest_chain_with_core;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
 /// Cryptographically verifies a `DocumentWriterProjection` (`documentManifest`,
@@ -40,11 +40,51 @@ pub fn verify_document_writer_projection(
         .get("documentManifestHistory")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
-    let doc_org_id = verify_document_manifest_chain(
+    let doc_org_id = doc_manifest
+        .get("state")
+        .and_then(|s| s.get("organizationId"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SyncError::Protocol("documentManifest missing state.organizationId".to_owned())
+        })?
+        .to_owned();
+
+    let mut memo = VerificationMemo::new();
+    let (seen_containers, cited_hashes, mut history_by_hash) = verify_authorizing_paths(
+        doc_projection,
+        &doc_org_id,
+        signer_public_keys,
+        group_policies,
+        &mut memo,
+    )?;
+    verify_public_paths(
+        doc_projection,
+        &doc_org_id,
+        seen_containers,
+        cited_hashes,
+        &mut history_by_hash,
+        signer_public_keys,
+        group_policies,
+        &mut memo,
+    )?;
+    verify_dependency_container_paths(
+        doc_projection,
+        &mut history_by_hash,
+        signer_public_keys,
+        group_policies,
+        &mut memo,
+    )?;
+
+    verify_document_manifest_chain_with_core(
         doc_manifest,
         document_id,
+        &doc_org_id,
         &collect_history_by_hash(doc_history),
+        &history_by_hash,
         signer_public_keys,
+        group_policies,
+        &mut memo,
     )?;
     if let Some(kek_targets) = doc_projection
         .get("documentKekTargets")
@@ -59,25 +99,6 @@ pub fn verify_document_writer_projection(
             ));
         }
     }
-
-    let mut memo = VerificationMemo::new();
-    let (seen_containers, cited_hashes, history_by_hash) = verify_authorizing_paths(
-        doc_projection,
-        &doc_org_id,
-        signer_public_keys,
-        group_policies,
-        &mut memo,
-    )?;
-    verify_public_paths(
-        doc_projection,
-        &doc_org_id,
-        seen_containers,
-        cited_hashes,
-        &history_by_hash,
-        signer_public_keys,
-        group_policies,
-        &mut memo,
-    )?;
     verify_document_content_key_bundle_in_projection(
         doc_projection,
         document_id,
@@ -187,7 +208,7 @@ fn verify_public_paths<'a>(
     doc_org_id: &str,
     mut seen_containers: BTreeSet<String>,
     mut cited_hashes: BTreeMap<String, String>,
-    history_by_hash: &BTreeMap<String, &'a Value>,
+    history_by_hash: &mut BTreeMap<String, &'a Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
     group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
@@ -198,12 +219,11 @@ fn verify_public_paths<'a>(
     else {
         return Ok(());
     };
-    let mut bundles_by_hash = history_by_hash.clone();
     for entry in public_paths {
         if let Some(path) = entry.get("path").and_then(Value::as_array) {
             for b in path {
                 if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
-                    let _ = bundles_by_hash.insert(mh.to_owned(), b);
+                    let _ = history_by_hash.insert(mh.to_owned(), b);
                 }
             }
         }
@@ -219,11 +239,50 @@ fn verify_public_paths<'a>(
             entry,
             doc_org_id,
             &mut cited_hashes,
-            &bundles_by_hash,
+            history_by_hash,
             signer_public_keys,
             group_policies,
             memo,
         )?;
+    }
+    Ok(())
+}
+
+fn verify_dependency_container_paths<'a>(
+    doc_projection: &'a Value,
+    history_by_hash: &mut BTreeMap<String, &'a Value>,
+    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    memo: &mut VerificationMemo,
+) -> Result<(), SyncError> {
+    let Some(dep_paths) = doc_projection
+        .get("documentManifestContainerPaths")
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+    for path_val in dep_paths {
+        if let Some(path) = path_val.as_array() {
+            for b in path {
+                if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
+                    let _ = history_by_hash.insert(mh.to_owned(), b);
+                }
+            }
+        }
+    }
+    for path_val in dep_paths {
+        let path = path_val.as_array().ok_or_else(|| {
+            SyncError::Protocol("documentManifestContainerPaths entry must be array".to_owned())
+        })?;
+        if !path.is_empty() {
+            let _ = verify_container_manifest_path(
+                path,
+                history_by_hash,
+                signer_public_keys,
+                group_policies,
+                memo,
+            )?;
+        }
     }
     Ok(())
 }
@@ -317,128 +376,4 @@ fn verify_linked_container_public_path(
     let _ = req_str(&leaf.state, "containerKeyEpochId", "public path leaf")?;
     let _ = req_str(&leaf.state, "containerKeyPublicKey", "public path leaf")?;
     Ok(())
-}
-
-fn verify_document_manifest_chain(
-    bundle: &Value,
-    expected_document_id: &str,
-    history_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-) -> Result<String, SyncError> {
-    let (org_id, _links) = verify_document_manifest_step(
-        bundle,
-        expected_document_id,
-        history_by_hash,
-        signer_public_keys,
-        0,
-    )?;
-    Ok(org_id)
-}
-
-fn verify_document_manifest_step(
-    bundle: &Value,
-    expected_document_id: &str,
-    history_by_hash: &BTreeMap<String, &Value>,
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    depth: usize,
-) -> Result<(String, BTreeSet<String>), SyncError> {
-    if depth > MAX_HISTORY_CHAIN_STEPS {
-        return Err(SyncError::Crypto(
-            "document manifest history chain exceeded maximum depth".to_owned(),
-        ));
-    }
-    let (raw_event, raw_body, raw_manifest, claimed_hash, state, event_hash) =
-        verify_signed_access_bundle_event(bundle, "document", signer_public_keys)?;
-    if req_str(raw_event, "objectKind", "document event")? != "document" {
-        return Err(SyncError::Crypto(
-            "document bundle event objectKind mismatch".to_owned(),
-        ));
-    }
-    let doc_id = req_str(state, "documentId", "document state")?;
-    let org_id = req_str(state, "organizationId", "document state")?;
-    if doc_id != expected_document_id
-        || req_str(raw_event, "objectId", "document event")? != expected_document_id
-    {
-        return Err(SyncError::Crypto(
-            "document manifest documentId mismatch".to_owned(),
-        ));
-    }
-    if req_str(state, "eventHash", "document state")? != event_hash {
-        return Err(SyncError::Crypto(
-            "document state eventHash disagrees with signed event".to_owned(),
-        ));
-    }
-    let derived = derive_document_link_set_manifest_from_state(state)?;
-    if derived.manifest_hash != claimed_hash || derived.manifest != *raw_manifest {
-        return Err(SyncError::Crypto(
-            "document manifestHash disagrees with derived state".to_owned(),
-        ));
-    }
-    let state_links: BTreeSet<String> = state
-        .get("linkedContainerIds")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol("document state missing linkedContainerIds".to_owned()))?
-        .iter()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect();
-    let event_type = req_str(raw_body, "eventType", "document body")?;
-    match event_type {
-        "document.create" => {
-            let cid = req_str(raw_body, "containerId", "document.create body")?;
-            let expected: BTreeSet<String> = [cid.to_owned()].into_iter().collect();
-            if state_links != expected || state.get("epoch").and_then(Value::as_u64) != Some(1) {
-                return Err(SyncError::Crypto(
-                    "document.create state linkedContainerIds disagrees with signed body"
-                        .to_owned(),
-                ));
-            }
-        }
-        "document.link" if state.get("previousManifestHash").is_none_or(Value::is_null) => {
-            let cid = req_str(raw_body, "containerId", "document.link genesis body")?;
-            let expected: BTreeSet<String> = [cid.to_owned()].into_iter().collect();
-            if state_links != expected || state.get("epoch").and_then(Value::as_u64) != Some(1) {
-                return Err(SyncError::Crypto(
-                    "document.link genesis linkedContainerIds disagrees with signed body"
-                        .to_owned(),
-                ));
-            }
-        }
-        "document.link" | "document.unlink" => {
-            let prev_hash = req_str(state, "previousManifestHash", "document state")?;
-            let prev_bundle = history_by_hash.get(prev_hash).copied().ok_or_else(|| {
-                SyncError::Crypto(format!(
-                    "{event_type} for {doc_id} missing verified predecessor {prev_hash}"
-                ))
-            })?;
-            let (prev_org, mut expected) = verify_document_manifest_step(
-                prev_bundle,
-                expected_document_id,
-                history_by_hash,
-                signer_public_keys,
-                depth + 1,
-            )?;
-            if prev_org != org_id {
-                return Err(SyncError::Crypto(
-                    "document history organization mismatch".to_owned(),
-                ));
-            }
-            let cid = req_str(raw_body, "containerId", "document link body")?;
-            if event_type == "document.link" {
-                let _ = expected.insert(cid.to_owned());
-            } else {
-                let _ = expected.remove(cid);
-            }
-            if state_links != expected {
-                return Err(SyncError::Crypto(format!(
-                    "{event_type} linkedContainerIds disagrees with verified predecessor chain"
-                )));
-            }
-        }
-        other => {
-            return Err(SyncError::Crypto(format!(
-                "unsupported document eventType {other}"
-            )));
-        }
-    }
-    Ok((org_id.to_owned(), state_links))
 }

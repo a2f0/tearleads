@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
@@ -20,11 +20,18 @@ use super::crypto_dek_wrap::{
 };
 use super::crypto_kek::derive_container_kek_wrapping_key_pair;
 use super::document_stale_heal::ResolvedStaleHealMaterial;
-use super::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
+use super::document_stale_heal_support::{
+    VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash,
+};
 use super::document_sync_types::WriterKeyIdentity;
+use super::document_sync_wire::DocumentPullFrontier;
 use super::http::SyncHttpClient;
+use super::mutations::ancestor_repair::{
+    first_stale_document_container, repair_document_ancestors_standalone,
+};
 use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::mutations::projection_verify::verify_document_writer_projection;
+use super::mutations::workflows::ContainerMutationContext;
 use super::projections::{
     query_document_writer_projections, verify_signed_document_content_key_bundle,
 };
@@ -275,4 +282,76 @@ pub(super) fn collect_authorizing_manifest_hashes(
         }
     }
     Ok(set.into_iter().collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn repair_and_refresh_document_projection<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    document_id: &str,
+    current_projection: Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    repaired_containers: &mut Vec<String>,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let was_stale = first_stale_document_container(&current_projection).is_some();
+    let newly = repair_document_ancestors_standalone(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        &current_projection,
+        None,
+        ctx,
+        known_keks,
+    )?;
+    if newly.is_empty() && !was_stale {
+        return Ok(current_projection);
+    }
+    repaired_containers.extend(newly);
+    fetch_single_document_projection(
+        client,
+        held,
+        document_id,
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )
+}
+
+pub(super) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
+    doc_projection
+        .get("documentManifest")
+        .and_then(|m| m.get("state"))
+        .and_then(|s| s.get("organizationId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| SyncError::Protocol("doc projection missing organizationId".to_owned()))
+}
+
+pub(super) fn build_refreshed_frontier(
+    base_frontier: &DocumentPullFrontier,
+    doc_projection: &Value,
+    content_key_epoch: u32,
+) -> Result<DocumentPullFrontier, SyncError> {
+    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
+        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
+    })?;
+    let mut frontier = base_frontier.clone();
+    frontier.content_key_epoch = content_key_epoch;
+    verified_link_set_manifest_hash(doc_projection, kek_targets)?
+        .clone_into(&mut frontier.expected_link_set_manifest_hash);
+    req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?
+        .clone_into(&mut frontier.expected_target_hash);
+    Ok(frontier)
 }
