@@ -75,7 +75,7 @@ adding an update. The mechanism is the one
   is linked into, and that is what tells the catch-up after an acknowledged
   connection [which lanes to list](#which-lanes-a-catch-up-lists). Its
   listings start after the acknowledgement and revalidate nothing else: only
-  an explicit Refresh, or resuming a paused organization (`resumeSync` in
+  Rebuild Sync State, or resuming a paused organization (`resumeSync` in
   `organizationMemberships.ts` runs the same full refresh), still forces
   every registered document.
 - Each launch. The initial document probe lists every lane from no
@@ -219,6 +219,17 @@ crawl that the same acknowledgement starts already says which folders moved.
   refuses each time it is served leaves every reconnect crawl incomplete, so
   while that row stays, every catch-up takes this fallback. When the database
   closes under the wait, the catch-up lists nothing.
+- On demand. Explorer's Refresh (`catchUpNow`) runs the unacknowledged
+  catch-up below without waiting for a timer: a tree crawl from each lane's
+  watermark that lists the root lane from none, then the owed lanes and the
+  reads they owe. It waits for no acknowledgement. A crawl that did not
+  complete lists every known lane, as the fallback above does, and one whose
+  tree listing request failed then rejects, so Explorer reports the failure
+  as it did for the full rebuild. In the same state it costs what a
+  reconnect costs without its ticket, and it is how a user recovers a hint
+  lost on a socket that stayed connected, except one for access a principal
+  policy changed (below)
+  ([Explorer refresh budgets](./request-budgets/explorer-refresh.md)).
 - Outside an acknowledged catch-up. A hint's tree listing, a start's, or a
   retried crawl's owes lanes the same way and lists nothing for them at once.
   The request is durable, so the next acknowledged catch-up lists the lane, as
@@ -238,7 +249,9 @@ crawl that the same acknowledgement starts already says which folders moved.
 - Not covered, before or after. Access gained or lost through a principal
   policy changes a row's effective access level without republishing
   anything, so neither a listing from a watermark nor this mechanism sees it;
-  an access change to the container itself resets its lane.
+  an access change to the container itself resets its lane. Rebuild Sync
+  State re-lists the tree from no watermark and re-reads every registered
+  document, so it is the on-demand action that looks at such rows again.
 
 [DocumentLanePolling](../../formal/tla/document-sync/DocumentLanePolling.md) and
 [CatchUpCoordination](../../formal/tla/document-sync/CatchUpCoordination.md) model

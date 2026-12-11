@@ -89,6 +89,7 @@ interface ExplorerModel {
   explorer: ExplorerModelExplorer;
   handleCancelRefresh: () => void;
   handleOpenCatchup: () => Promise<boolean>;
+  handleRebuild: () => Promise<boolean>;
   handleRefresh: () => Promise<boolean>;
   uploadManager: ExplorerPanelState["uploadManager"];
   isActiveContactsContainer: boolean;
@@ -209,6 +210,7 @@ export function useExplorerModel(
   const {
     handleCancelRefresh,
     handleOpenCatchup,
+    handleRebuild,
     handleRefresh,
     isRefreshing,
     refreshError,
@@ -445,6 +447,7 @@ export function useExplorerModel(
     explorer,
     handleCancelRefresh,
     handleOpenCatchup,
+    handleRebuild,
     handleRefresh,
     uploadManager,
     isActiveContactsContainer,

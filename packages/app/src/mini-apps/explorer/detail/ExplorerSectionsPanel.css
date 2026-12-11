@@ -21,3 +21,12 @@
 .explorer-sections-tab-panel > .explorer-detail {
   padding-block-start: var(--space-md);
 }
+
+/*
+ * Explorer's refresh run above the Sync Lanes list: the same inset the panel
+ * below takes, and full opacity so its Cancel button reads as a control.
+ */
+.explorer-sections-tab-panel > .explorer-sync-refresh-status {
+  opacity: 1;
+  padding-block-start: var(--space-md);
+}
