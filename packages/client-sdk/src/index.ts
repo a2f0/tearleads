@@ -259,6 +259,7 @@ export type {
   TwoFactorStatus,
   UnlinkDocumentFromContainerInput,
   UnwrapLocalSecretInput,
+  UpdateUserDeviceDescriptorOutcome,
   UserDeviceSummary,
   UserDevices,
   UserIdentities,

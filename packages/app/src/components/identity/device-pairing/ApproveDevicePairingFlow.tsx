@@ -259,9 +259,13 @@ function ConfirmDeviceForm({
       <DeviceDescriptorFields
         disabled={approving}
         draft={descriptorDraft}
+        note={
+          candidate.reportedDescriptor === null
+            ? "The new device did not report its platform."
+            : "The new device reported this. Correct it if it is wrong."
+        }
         onChange={onDescriptorChange}
         problem={descriptorProblem}
-        reported={candidate.reportedDescriptor !== null}
       />
       {error && (
         <MiniAppStatus role="alert" tone="error">

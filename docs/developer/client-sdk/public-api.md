@@ -807,6 +807,9 @@ each active device as a
 `UserDevicePlatform` and operating system, or null), `rename(deviceId, label)`
 returns a
 [`RenameUserDeviceOutcome`](../../../packages/client-sdk/src/client/session/deviceRename.ts),
+`updateDescriptor(deviceId, descriptor)` corrects or clears any active
+device's descriptor and returns an
+[`UpdateUserDeviceDescriptorOutcome`](../../../packages/client-sdk/src/client/session/deviceDescriptorUpdate.ts),
 and `remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
 `thisInstall` and optional `personalOrgRotated`, `not_active`, or
 `unavailable`). To approve a new device via public-key pairing, an existing

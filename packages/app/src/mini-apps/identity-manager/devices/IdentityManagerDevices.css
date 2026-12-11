@@ -50,3 +50,9 @@
   align-items: center;
   flex-wrap: wrap;
 }
+
+.identity-manager-device-descriptor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
