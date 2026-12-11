@@ -106,10 +106,9 @@ function cascade(
 export function parseDiagramVocabulary(
   docsDiagramCss: string,
 ): Map<string, Declaration[]> {
-  const css = stripComments(docsDiagramCss).replace(
-    /@[a-z-]+[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g,
-    "",
-  );
+  const css = stripComments(docsDiagramCss)
+    .replace(/@[a-z-]+[^;{]*;/g, "")
+    .replace(/@[a-z-]+[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
   const vocabulary = new Map<string, Declaration[]>();
   for (const [, selectorList = "", body = ""] of css.matchAll(
     /([^{}]+)\{([^{}]*)\}/g,
@@ -236,6 +235,13 @@ function markerName(body: string): string | undefined {
   return undefined;
 }
 
+/** `base`, or `base-2`, `base-3`, and so on when that id is taken. */
+function freeId(base: string, taken: ReadonlySet<string>): string {
+  let candidate = base;
+  for (let n = 2; taken.has(candidate); n++) candidate = `${base}-${n}`;
+  return candidate;
+}
+
 /**
  * The first marker drawing each arrowhead class becomes `<stem>-arrow` or
  * `<stem>-key-arrow`; any other id, including a second marker of the same
@@ -252,10 +258,13 @@ function idRenames(svg: string, stem: string): Map<string, string> {
     const claimed = [...renames.values()].includes(canonical);
     if (name !== undefined && !claimed) renames.set(id, canonical);
   }
-  for (const [, id = ""] of svg.matchAll(/\sid="([^"]+)"/g)) {
-    if (!renames.has(id) && !id.startsWith(`${stem}-`)) {
-      renames.set(id, `${stem}-${id}`);
-    }
+  const ids = [...svg.matchAll(/\sid="([^"]+)"/g)].map(([, id = ""]) => id);
+  for (const id of ids) {
+    if (renames.has(id) || id.startsWith(`${stem}-`)) continue;
+    renames.set(
+      id,
+      freeId(`${stem}-${id}`, new Set([...ids, ...renames.values()])),
+    );
   }
   for (const [from, to] of renames) if (from === to) renames.delete(from);
   return renames;
@@ -284,7 +293,7 @@ function withStyle(svg: string, sources: DiagramStyleSources): string {
     const style = standaloneDiagramStyle(classes, sources, `${indent}  `);
     return svg.replace(defsEnd[0], () => `${style}\n${defsEnd[0]}`);
   }
-  const anchor = /<\/desc>|<\/title>/.exec(svg);
+  const anchor = /<\/desc>/.exec(svg) ?? /<\/title>/.exec(svg);
   if (!anchor) return svg;
   const style = standaloneDiagramStyle(classes, sources, "    ");
   const at = anchor.index + anchor[0].length;
@@ -321,6 +330,11 @@ const presentationAttributes = new Set([
   "font-weight",
   "font-style",
   "font-family",
+  "font-variant",
+  "letter-spacing",
+  "text-decoration",
+  "stroke-linecap",
+  "stroke-linejoin",
 ]);
 
 function rootProblems(svg: string): string[] {
@@ -360,7 +374,10 @@ function attributeProblems(svg: string): string[] {
   for (const [, element = "", attributes = ""] of svg.matchAll(
     /<([a-zA-Z]+)\b([^>]*)>/g,
   )) {
-    for (const [, name = ""] of attributes.matchAll(/\s([a-zA-Z:-]+)="/g)) {
+    if (/\s[a-zA-Z:-]+='/.test(attributes)) {
+      problems.push(`<${element}> quotes an attribute with '; use "`);
+    }
+    for (const [, name = ""] of attributes.matchAll(/\s([a-zA-Z:-]+)=["']/g)) {
       if (!presentationAttributes.has(name)) continue;
       if (element === "svg" && name === "font-family") continue;
       problems.push(
@@ -377,6 +394,9 @@ export function docsDiagramProblems(
   sources: DiagramStyleSources,
 ): string[] {
   const problems = rootProblems(svg);
+  if (!/^<svg\b[^>]*\sxmlns="http:\/\/www\.w3\.org\/2000\/svg"/.test(svg)) {
+    problems.push('the root <svg> needs xmlns="http://www.w3.org/2000/svg"');
+  }
   if (!/<title>[^<]+<\/title>/.test(svg)) {
     problems.push("add a <title>: it is the diagram's accessible name");
   }

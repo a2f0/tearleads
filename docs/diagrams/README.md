@@ -31,20 +31,23 @@ and dark. Never edit it by hand.
 - A `<title>` names the diagram and is its accessible name.
 - The first element drawn is a full-size `<rect width="W" height="H"
   class="canvas"/>`.
-- Color, line, and type come only from the vocabulary classes: no `fill`,
-  `stroke`, `style`, `font-*`, or `opacity` attributes, and no other classes.
-  The website restyles a diagram through its classes, and dark mode reaches
-  nothing else.
+- Color, line, and type come only from the vocabulary classes: no other
+  classes, and no attributes such as `fill`, `stroke`, `style`, `opacity`,
+  `font-size`, or `letter-spacing`. The website restyles a diagram through its
+  classes, and dark mode reaches nothing else.
+- Attribute values use double quotes.
 - Ids are unique. The generator renames arrowhead markers to `<file>-arrow`
   and `<file>-key-arrow` and gives any other id a `<file>-` prefix, so several
   diagrams can share a page.
 - Text positions assume the vocabulary's sizes: box titles (`name`) are 14
   units, headings (`colhead`) 13, and most other text 12. Keep the type scale
-  instead of resizing text for one diagram. Headings are shown in capitals, so
-  keep variables such as `e` or `n` out of them.
+  instead of resizing text for one diagram.
 
-`bun run lint:diagrams` enforces these. Two more conventions it does not:
+`bun run lint:diagrams` enforces these, apart from the type scale, which the
+generator writes. Three more conventions it does not check:
 
+- Headings are shown in capitals, so keep variables such as `e` or `n` out of
+  them.
 - Draw 600 units wide unless the content needs a narrow (about 360) or wide
   (about 720) canvas. The website inlines only diagrams at most 600 wide,
   which keeps their 12-unit labels at its 13px text floor.

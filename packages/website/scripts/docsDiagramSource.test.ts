@@ -129,6 +129,18 @@ describe("parseDiagramVocabulary", () => {
     ]);
   });
 
+  test("skips at-rules without a block", () => {
+    const vocabulary = parseDiagramVocabulary(
+      `@import "x.css";\n@layer a, b;\n${vocabularyCss}`,
+    );
+    expect([...vocabulary.keys()]).toEqual([
+      "canvas",
+      "name",
+      "meta",
+      "arrowhead",
+    ]);
+  });
+
   test("rejects a rule that mixes diagram classes with other selectors", () => {
     expect(() =>
       parseDiagramVocabulary(".docs-diagram .box, .other { fill: red; }"),
@@ -216,6 +228,30 @@ describe("normalizeDocsDiagram", () => {
     expect(out).toContain('marker-end="url(#sample-key-arrow)"');
   });
 
+  test("adds defs after the description when there are none", () => {
+    const bare = sample
+      .replace(/\s*<defs>[\s\S]*<\/defs>/, "")
+      .replace(
+        "<title>Sample</title>",
+        "<title>Sample</title>\n  <desc>D</desc>",
+      );
+    const out = normalizeDocsDiagram(bare, "sample", sources);
+    expect(out).toContain("<desc>D</desc>\n  <defs>\n    <style>");
+  });
+
+  test("never renames two ids to the same one", () => {
+    const clash = sample
+      .replace('<marker id="arrow"', '<marker id="back"')
+      .replace("url(#arrow)", "url(#back)")
+      .replace('id="label"', 'id="arrow"')
+      .replace('href="#label"', 'href="#arrow"');
+    const out = normalizeDocsDiagram(clash, "sample", sources);
+    expect(out).toContain('<marker id="sample-arrow"');
+    expect(out).toContain('<text id="sample-arrow-2"');
+    expect(out).toContain('<use href="#sample-arrow-2"/>');
+    expect(docsDiagramProblems(out, sources)).toEqual([]);
+  });
+
   test("keeps a second marker of the same kind distinct", () => {
     const twin = sample.replace(
       "</marker>",
@@ -265,6 +301,26 @@ describe("docsDiagramProblems", () => {
       "<svg> sets fill= directly; style it through a class",
       "<path> sets stroke= directly; style it through a class",
       "<path> sets opacity= directly; style it through a class",
+    ]);
+  });
+
+  test("rejects single-quoted attributes, which the checks would miss", () => {
+    const normalized = normalizeDocsDiagram(sample, "sample", sources);
+    const quoted = normalized.replace(
+      'class="meta"',
+      "class='meta' fill='#f00'",
+    );
+    expect(docsDiagramProblems(quoted, sources)).toEqual([
+      `<path> quotes an attribute with '; use "`,
+      "<path> sets fill= directly; style it through a class",
+    ]);
+  });
+
+  test("wants the SVG namespace on the root", () => {
+    const normalized = normalizeDocsDiagram(sample, "sample", sources);
+    const bare = normalized.replace(' xmlns="http://www.w3.org/2000/svg"', "");
+    expect(docsDiagramProblems(bare, sources)).toEqual([
+      'the root <svg> needs xmlns="http://www.w3.org/2000/svg"',
     ]);
   });
 

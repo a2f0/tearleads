@@ -11,6 +11,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import {
+  type DiagramStyleSources,
   docsDiagramProblems,
   loadDiagramStyleSources,
   normalizeDocsDiagram,
@@ -21,10 +22,20 @@ const repoRoot = resolve(websiteRoot, "../..");
 const diagramsDir = resolve(repoRoot, "docs/diagrams");
 const check = process.argv.includes("--check");
 
-const sources = loadDiagramStyleSources(
-  readFileSync(resolve(websiteRoot, "src/styles/tokens.css"), "utf8"),
-  readFileSync(resolve(websiteRoot, "src/styles/docsDiagram.css"), "utf8"),
-);
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+let sources: DiagramStyleSources;
+try {
+  sources = loadDiagramStyleSources(
+    readFileSync(resolve(websiteRoot, "src/styles/tokens.css"), "utf8"),
+    readFileSync(resolve(websiteRoot, "src/styles/docsDiagram.css"), "utf8"),
+  );
+} catch (error) {
+  console.error(`error docs-diagrams: ${message(error)}`);
+  process.exit(1);
+}
 
 const failures: string[] = [];
 const stale: string[] = [];
@@ -36,11 +47,13 @@ for (const name of files) {
   const path = resolve(diagramsDir, name);
   const display = relative(repoRoot, path);
   const source = readFileSync(path, "utf8");
-  const normalized = normalizeDocsDiagram(
-    source,
-    basename(name, ".svg"),
-    sources,
-  );
+  let normalized: string;
+  try {
+    normalized = normalizeDocsDiagram(source, basename(name, ".svg"), sources);
+  } catch (error) {
+    failures.push(`  ${display}: ${message(error)}`);
+    continue;
+  }
   const problems = docsDiagramProblems(normalized, sources);
   for (const problem of problems) failures.push(`  ${display}: ${problem}`);
   // A diagram with problems keeps its source until they are fixed by hand.
