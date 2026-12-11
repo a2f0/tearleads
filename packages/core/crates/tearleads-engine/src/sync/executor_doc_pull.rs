@@ -335,6 +335,8 @@ pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + 
         } => (
             // Fold full recon.doc (including QueuedLocal tail rows) into a
             // CAS-protected checkpoint so unsent edits survive relay failure.
+            // Paired with `plan_peer_refusal_recovery` exporting `update_bytes`
+            // from the same `recon.doc` (`peer_rebase.rs:238`).
             export_full_history_snapshot(&recon.doc)?,
             encode_version_vector(&recon.doc),
             committed_version,

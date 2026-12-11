@@ -371,7 +371,7 @@ fn build_policy_bundle_artifacts(
     })
 }
 
-fn verify_principal_policy_bundle_json(
+pub(super) fn verify_principal_policy_bundle_json(
     resp: &Value,
     signers: &[PrincipalPolicySignerKey],
     external_authority: Option<&Value>,

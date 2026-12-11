@@ -22,11 +22,12 @@ use super::attachments::{
     AttachmentUploadOutcome, DocumentAttachmentSlotIntent, HydrateAttachmentsInput,
     MAX_DOCUMENT_VERSION_REFRESHES, VerifiedDocumentBindVersion, hydrate_document_attachments,
     list_document_attachments as list_server_document_attachments,
-    reconcile_removed_attachment_slots, upload_and_bind_document_attachment,
+    upload_and_bind_document_attachment,
 };
 use super::document_pull::read_sendable_processed_cursor;
 use super::document_stale_heal_support::req_field;
 use super::executor::DefaultSyncLaneExecutor;
+use super::executor_attach_detach::reconcile_removed_slots_if_any;
 use super::executor_authz::build_current_document_authorization;
 use super::executor_doc::execute_document_sync;
 use super::executor_doc_pull::resolve_document_peer_id;
@@ -75,7 +76,7 @@ where
         )));
     }
 
-    let doc_projection = fetch_and_verify_document_projection(
+    let mut doc_projection = fetch_and_verify_document_projection(
         exec,
         storage,
         client,
@@ -85,8 +86,8 @@ where
     )?;
     hydrate_projection_keks(exec, client, crypto, &doc_projection, false)?;
 
-    let initial_access = build_attachment_access_material(&doc_projection, document_id)?;
-    upload_pending_attachments(
+    let mut access = build_attachment_access_material(&doc_projection, document_id)?;
+    let doc_synced = upload_pending_attachments(
         exec,
         storage,
         client,
@@ -96,9 +97,21 @@ where
         held_citations,
         local_id,
         document_id,
-        &initial_access,
+        &access,
         now_iso,
     )?;
+    if doc_synced {
+        doc_projection = fetch_and_verify_document_projection(
+            exec,
+            storage,
+            client,
+            held_citations,
+            document_id,
+            now_iso,
+        )?;
+        hydrate_projection_keks(exec, client, crypto, &doc_projection, false)?;
+        access = build_attachment_access_material(&doc_projection, document_id)?;
+    }
 
     reconcile_removed_slots_if_any(
         exec,
@@ -108,7 +121,7 @@ where
         held_citations,
         local_id,
         document_id,
-        &initial_access,
+        &access,
         now_iso,
     )?;
 
@@ -141,7 +154,7 @@ fn upload_pending_attachments<S, H, B, C, K, R>(
     document_id: &str,
     initial_access: &AttachmentAccessMaterial,
     now_iso: &str,
-) -> Result<(), SyncError>
+) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -151,10 +164,11 @@ where
     R: RngPort + ?Sized,
 {
     let app_kind = exec.default_app_kind().to_owned();
+    let mut ran_doc_sync = false;
     for version_round in 0..=MAX_DOCUMENT_VERSION_REFRESHES {
         let pending_rows = list_pending_attachments(storage, local_id)?;
         if pending_rows.is_empty() {
-            return Ok(());
+            return Ok(ran_doc_sync);
         }
         let existing_bindings: BTreeMap<String, String> =
             list_server_document_attachments(client, document_id)?
@@ -185,7 +199,7 @@ where
             }
         }
         if !need_doc_sync_retry {
-            return Ok(());
+            return Ok(ran_doc_sync);
         }
         if version_round == MAX_DOCUMENT_VERSION_REFRESHES {
             return Err(SyncError::Protocol(format!(
@@ -204,6 +218,7 @@ where
             document_id,
             now_iso,
         )?;
+        ran_doc_sync = true;
     }
     Err(SyncError::Protocol(format!(
         "attachment upload exhausted {MAX_DOCUMENT_VERSION_REFRESHES} document version refreshes for {document_id}"
@@ -306,76 +321,6 @@ where
             AttachmentUploadOutcome::DocumentChangedExhausted
                 | AttachmentUploadOutcome::StageUnavailableRecovered
         ))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn reconcile_removed_slots_if_any<S, H, K, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    local_id: &str,
-    document_id: &str,
-    initial_access: &AttachmentAccessMaterial,
-    now_iso: &str,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let Some(mut slot_states) = exec.take_removed_slot_states(document_id) else {
-        return Ok(());
-    };
-    if slot_states.is_empty() {
-        return Ok(());
-    }
-    let app_kind = exec.default_app_kind().to_owned();
-    let doc_peer_id = resolve_document_peer_id(
-        storage,
-        &app_kind,
-        local_id,
-        exec.peer_id(),
-        &exec.author().signer_user_id,
-    )?;
-    let recon = reconstruct_document_from_storage(storage, &app_kind, local_id, doc_peer_id)?;
-    let vv = encode_version_vector(&recon.doc);
-    let cursor = read_sendable_processed_cursor(storage, &app_kind, local_id, document_id, &vv)?;
-    let author = exec.author().clone();
-    let signers = exec.signer_public_keys().clone();
-    let groups = exec.group_policies().clone();
-    let signer = AttachmentEventSigner {
-        signer_user_id: &author.signer_user_id,
-        signer_device_id: &author.signer_device_id,
-        signer_public_key: &author.signer_public_key,
-        signer_secret_key: &author.signer_secret_key,
-    };
-    let result = reconcile_removed_attachment_slots(
-        client,
-        rng,
-        document_id,
-        &vv,
-        cursor.as_deref(),
-        &mut slot_states,
-        &signer,
-        initial_access.clone(),
-        now_iso,
-        |cli| {
-            let proj = fetch_and_verify_document_projection_cached(
-                cli,
-                held_citations,
-                document_id,
-                &signers,
-                &groups,
-            )?;
-            build_attachment_access_material(&proj, document_id)
-        },
-    );
-    exec.restore_removed_slot_states(document_id, slot_states);
-    let _ = result?;
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

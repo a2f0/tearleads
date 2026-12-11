@@ -5,17 +5,12 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-
-use crate::blobs::BlobStorePort;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 
 use super::SyncError;
-use super::coordinator_types::SyncLaneExecutor;
 use super::document_stale_heal_support::collect_document_container_keks;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_attach::execute_attachment_sync;
-use super::executor_doc::execute_document_sync;
 use super::executor_keys::unwrap_and_cache_container_keks;
 use super::executor_principals::warm_referenced_group_policies_for_projection;
 use super::http::SyncHttpClient;
@@ -48,13 +43,14 @@ pub(super) fn fetch_and_verify_container_projection<
     for attempt in 0..2_u8 {
         let batch = query_container_writer_projections(client, &ids, false, held)?;
         let projection = extract_container_projection_item(batch.results, container_id)?;
-        let (author_uid, signers, groups, caller_keys) = exec.split_trust_mut();
+        let (author_uid, signers, histories, groups, caller_keys) = exec.split_trust_mut();
         let verify_res = warm_referenced_group_policies_for_projection(
             storage,
             client,
             &projection,
             author_uid,
             signers,
+            histories,
             groups,
             caller_keys,
             now_iso,
@@ -95,13 +91,14 @@ pub(super) fn fetch_and_verify_document_projection<
     for attempt in 0..2_u8 {
         let batch = query_document_writer_projections(client, &ids, held)?;
         let projection = extract_document_projection_item(batch.results, document_id)?;
-        let (author_uid, signers, groups, caller_keys) = exec.split_trust_mut();
+        let (author_uid, signers, histories, groups, caller_keys) = exec.split_trust_mut();
         let verify_res = warm_referenced_group_policies_for_projection(
             storage,
             client,
             &projection,
             author_uid,
             signers,
+            histories,
             groups,
             caller_keys,
             now_iso,
@@ -378,66 +375,4 @@ where
         }
     }
     Ok(())
-}
-
-impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for DefaultSyncLaneExecutor
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    fn sync_document(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
-    ) -> Result<(), SyncError> {
-        execute_document_sync(
-            self,
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-            app_kind,
-            local_id,
-            document_id,
-            now_iso,
-        )
-    }
-
-    fn sync_attachments(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        blob_store: &mut B,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
-    ) -> Result<(), SyncError> {
-        execute_attachment_sync(
-            self,
-            storage,
-            client,
-            blob_store,
-            crypto,
-            rng,
-            held_citations,
-            local_id,
-            document_id,
-            now_iso,
-        )
-    }
 }

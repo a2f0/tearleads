@@ -1,0 +1,225 @@
+//! High-level container/document/purge workflow methods and [`SyncLaneExecutor`]
+//! trait implementation for [`super::executor::DefaultSyncLaneExecutor`].
+
+use loro::LoroDoc;
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+
+use crate::blobs::BlobStorePort;
+
+use super::SyncError;
+use super::coordinator_types::SyncLaneExecutor;
+use super::executor::{
+    CreatedDocumentResult, DefaultSyncLaneExecutor, VerifiedContainerProjection,
+};
+use super::executor_attach::execute_attachment_sync;
+use super::executor_doc::execute_document_sync;
+use super::executor_doc_ops::create_document_in_container;
+use super::executor_doc_purge::{
+    fetch_and_verify_purge_proof_impl, submit_and_commit_document_purge,
+};
+use super::executor_keys::verify_and_unwrap_container_impl;
+use super::http::SyncHttpClient;
+use super::projections_citations::HeldProjectionCitations;
+use super::purge::CommittedDocumentPurge;
+
+impl DefaultSyncLaneExecutor {
+    /// Fetches, cryptographically verifies, checkpoints, and unwraps KEKs for `container_id`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP failure, verification refusal, KEK unwrap,
+    /// or SQLite checkpoint rollback/equivocation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_and_unwrap_container<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+    >(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        held_citations: &mut HeldProjectionCitations,
+        container_id: &str,
+        recover_history_from_log: bool,
+        now_iso: &str,
+    ) -> Result<VerifiedContainerProjection, SyncError> {
+        verify_and_unwrap_container_impl(
+            self,
+            storage,
+            client,
+            crypto,
+            held_citations,
+            container_id,
+            recover_history_from_log,
+            now_iso,
+        )
+    }
+
+    /// Creates a new encrypted document linked to `container_id` via `POST /documents`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on projection verification, wrapping/signing, HTTP, or SQLite failure.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_document<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    >(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        app_kind: &str,
+        local_id: &str,
+        container_id: &str,
+        initial_doc: Option<&LoroDoc>,
+        now_iso: &str,
+    ) -> Result<CreatedDocumentResult, SyncError> {
+        create_document_in_container(
+            self,
+            storage,
+            client,
+            rng,
+            held_citations,
+            app_kind,
+            local_id,
+            container_id,
+            initial_doc,
+            now_iso,
+        )
+    }
+
+    /// Signs and submits `POST /documents/{document_id}/purge`, then verifies and
+    /// commits the returned terminal purge proof in SQLite.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on projection verification, HTTP, signature, or SQLite failure.
+    #[allow(clippy::too_many_arguments)]
+    pub fn purge_document<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    >(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        app_kind: &str,
+        document_id: &str,
+        now_iso: &str,
+    ) -> Result<CommittedDocumentPurge, SyncError> {
+        submit_and_commit_document_purge(
+            self,
+            storage,
+            client,
+            rng,
+            held_citations,
+            app_kind,
+            document_id,
+            now_iso,
+        )
+    }
+
+    /// Fetches `GET /documents/{document_id}/purge`, resolves the purge event
+    /// signer from trusted signers, verifies the proof, and commits the checkpoint.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP failure, untrusted/invalid signature,
+    /// authorization failure, or checkpoint rollback/equivocation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fetch_and_verify_purge_proof<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+    >(
+        &self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        app_kind: &str,
+        document_id: &str,
+        organization_id: &str,
+        verified_container_projection: &Value,
+        checkpoint_manifest_hash: Option<&str>,
+        now_iso: &str,
+    ) -> Result<CommittedDocumentPurge, SyncError> {
+        fetch_and_verify_purge_proof_impl(
+            self,
+            storage,
+            client,
+            app_kind,
+            document_id,
+            organization_id,
+            verified_container_projection,
+            checkpoint_manifest_hash,
+            now_iso,
+        )
+    }
+}
+
+impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for DefaultSyncLaneExecutor
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    fn sync_document(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+        now_iso: &str,
+    ) -> Result<(), SyncError> {
+        execute_document_sync(
+            self,
+            storage,
+            client,
+            crypto,
+            rng,
+            held_citations,
+            app_kind,
+            local_id,
+            document_id,
+            now_iso,
+        )
+    }
+
+    fn sync_attachments(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        blob_store: &mut B,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        local_id: &str,
+        document_id: &str,
+        now_iso: &str,
+    ) -> Result<(), SyncError> {
+        execute_attachment_sync(
+            self,
+            storage,
+            client,
+            blob_store,
+            crypto,
+            rng,
+            held_citations,
+            local_id,
+            document_id,
+            now_iso,
+        )
+    }
+}

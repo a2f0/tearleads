@@ -48,9 +48,7 @@ interface ProvisionedUserJson {
   readonly organizationId: string;
   readonly rootContainerId: string;
   readonly rootSigningPublicKeyB64: string;
-  readonly rootSigningSecretKeyB64: string;
   readonly rootRecoveryPublicKeyB64: string;
-  readonly rootRecoverySecretKeyB64: string;
   readonly userEncryptionPublicKeyB64: string;
   readonly userDeviceStateHash: string;
   readonly userKeyEpoch: number;
@@ -88,9 +86,7 @@ function serializeUser(
     organizationId,
     rootContainerId: user.rootContainerId,
     rootSigningPublicKeyB64: bytesToBase64(user.signing.signingPublicKey),
-    rootSigningSecretKeyB64: bytesToBase64(user.signing.signingPrivateKey),
     rootRecoveryPublicKeyB64: bytesToBase64(user.kem.publicKey),
-    rootRecoverySecretKeyB64: bytesToBase64(user.kem.secretKey),
     userEncryptionPublicKeyB64: bytesToBase64(user.userEncryptionKem.publicKey),
     userDeviceStateHash: user.userDeviceStateHash,
     userKeyEpoch: user.userKeyEpoch,

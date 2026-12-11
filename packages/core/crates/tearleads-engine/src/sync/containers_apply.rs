@@ -154,8 +154,8 @@ fn validate_root_lane_parents<S: StoragePort + ?Sized>(
     }
     for tomb in tombstones {
         if let Some(pid) = tomb.parent_id.as_deref()
-            && !tomb_ids.contains(pid)
-            && get_container(storage, pid)?.is_some()
+            && (live_ids.contains(pid)
+                || (!tomb_ids.contains(pid) && get_container(storage, pid)?.is_some()))
         {
             return Err(SyncError::Protocol(format!(
                 "root-lane container tombstone {} cites accessible parentId {pid}",

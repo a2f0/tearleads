@@ -7,9 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use loro::LoroDoc;
-use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
@@ -21,24 +19,16 @@ use super::document_sync_types::WriterKeyIdentity;
 use super::executor_chains::{
     TrustedUserChainHistory, register_chain_snapshot_signers, register_synced_chain_signers,
 };
-use super::executor_doc_ops::create_document_in_container;
 use super::executor_doc_pull::resolve_document_peer_id;
-use super::executor_doc_purge::{
-    fetch_and_verify_purge_proof_impl, submit_and_commit_document_purge,
-};
-use super::executor_keys::verify_and_unwrap_container_impl;
 pub use super::executor_types::{
     CreatedDocumentResult, SyncExecutorStats, VerifiedContainerProjection,
 };
 use super::hex_lower;
-use super::http::SyncHttpClient;
 use super::mutations::author::{
     ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
 use super::mutations::workflows::ContainerMutationContext;
 use super::mutations::wraps::CallerUnwrapKeys;
-use super::projections_citations::HeldProjectionCitations;
-use super::purge::CommittedDocumentPurge;
 
 /// Production [`SyncLaneExecutor`] implementing cryptographically verified
 /// container, document, and attachment synchronization without any synthetic
@@ -159,8 +149,11 @@ impl DefaultSyncLaneExecutor {
 
     /// Registers a verified [`UserDeviceChain`] snapshot and its pinned root signing
     /// public key, preserving prior verified heads when advancing to a newer version.
-    /// Prefer [`Self::register_synced_user_chain`] when a [`SyncedUserDeviceChain`]
-    /// from [`super::device_chain::sync_user_device_chain`] is available.
+    /// Note: standalone snapshots check monotonic version and same-version hash
+    /// agreement but cannot verify intermediate link hashes across multi-version
+    /// jumps; prefer [`Self::register_synced_user_chain`] when a
+    /// [`SyncedUserDeviceChain`] from [`super::device_chain::sync_user_device_chain`]
+    /// is available. Atomically replaces all trusted signers for `chain.user_id`.
     ///
     /// # Errors
     /// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any public key
@@ -259,15 +252,24 @@ impl DefaultSyncLaneExecutor {
     ) -> (
         &str,
         &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+        &BTreeMap<String, TrustedUserChainHistory>,
         &mut BTreeMap<String, GroupPrincipalPolicyRef>,
         &mut CallerUnwrapKeys,
     ) {
         (
             &self.author.signer_user_id,
             &self.signer_public_keys,
+            &self.trusted_chain_histories,
             &mut self.group_policies,
             &mut self.caller_keys,
         )
+    }
+
+    #[cfg(test)]
+    pub(super) const fn trusted_chain_histories(
+        &self,
+    ) -> &BTreeMap<String, TrustedUserChainHistory> {
+        &self.trusted_chain_histories
     }
 
     /// Verified group principal policy directory.
@@ -305,143 +307,6 @@ impl DefaultSyncLaneExecutor {
             signer_public_keys: &self.signer_public_keys,
             now_iso,
         }
-    }
-
-    /// Fetches, cryptographically verifies, checkpoints, and unwraps KEKs for `container_id`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on HTTP failure, verification refusal, KEK unwrap,
-    /// or SQLite checkpoint rollback/equivocation.
-    #[allow(clippy::too_many_arguments)]
-    pub fn verify_and_unwrap_container<
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-    >(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        held_citations: &mut HeldProjectionCitations,
-        container_id: &str,
-        recover_history_from_log: bool,
-        now_iso: &str,
-    ) -> Result<VerifiedContainerProjection, SyncError> {
-        verify_and_unwrap_container_impl(
-            self,
-            storage,
-            client,
-            crypto,
-            held_citations,
-            container_id,
-            recover_history_from_log,
-            now_iso,
-        )
-    }
-
-    /// Creates a new encrypted document linked to `container_id` via `POST /documents`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on projection verification, wrapping/signing, HTTP, or SQLite failure.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_document<
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-    >(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        container_id: &str,
-        initial_doc: Option<&LoroDoc>,
-        now_iso: &str,
-    ) -> Result<CreatedDocumentResult, SyncError> {
-        create_document_in_container(
-            self,
-            storage,
-            client,
-            rng,
-            held_citations,
-            app_kind,
-            local_id,
-            container_id,
-            initial_doc,
-            now_iso,
-        )
-    }
-
-    /// Signs and submits `POST /documents/{document_id}/purge`, then verifies and
-    /// commits the returned terminal purge proof in SQLite.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on projection verification, HTTP, signature, or SQLite failure.
-    #[allow(clippy::too_many_arguments)]
-    pub fn purge_document<
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-    >(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        document_id: &str,
-        now_iso: &str,
-    ) -> Result<CommittedDocumentPurge, SyncError> {
-        submit_and_commit_document_purge(
-            self,
-            storage,
-            client,
-            rng,
-            held_citations,
-            app_kind,
-            document_id,
-            now_iso,
-        )
-    }
-
-    /// Fetches `GET /documents/{document_id}/purge`, resolves the purge event
-    /// signer from trusted signers, verifies the proof, and commits the checkpoint.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on HTTP failure, untrusted/invalid signature,
-    /// authorization failure, or checkpoint rollback/equivocation.
-    #[allow(clippy::too_many_arguments)]
-    pub fn fetch_and_verify_purge_proof<
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-    >(
-        &self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        app_kind: &str,
-        document_id: &str,
-        organization_id: &str,
-        verified_container_projection: &Value,
-        checkpoint_manifest_hash: Option<&str>,
-        now_iso: &str,
-    ) -> Result<CommittedDocumentPurge, SyncError> {
-        fetch_and_verify_purge_proof_impl(
-            self,
-            storage,
-            client,
-            app_kind,
-            document_id,
-            organization_id,
-            verified_container_projection,
-            checkpoint_manifest_hash,
-            now_iso,
-        )
     }
 
     pub(super) fn split_mutation_context_mut<'a>(

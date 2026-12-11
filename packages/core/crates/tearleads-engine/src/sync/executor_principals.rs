@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::checkpoints::{
+    advance_principal_policy_checkpoint, pin_principal_policy_owner,
+};
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::{
@@ -13,16 +16,17 @@ use tearleads_core::pqc::{
 };
 use zeroize::Zeroizing;
 
-use super::SyncError;
 use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use super::document_sync_types::WriterKeyIdentity;
+use super::executor_chains::TrustedUserChainHistory;
+use super::executor_principal_signers::resolve_policy_signers_for_bundle;
 use super::http::SyncHttpClient;
 use super::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use super::mutations::wraps::CallerUnwrapKeys;
 use super::principal_sync::{
-    ExpectedPrincipalHead, PrincipalPolicySignerKey, PrincipalPolicySyncOutcome,
-    PrincipalPolicySyncRequest, fetch_principal_member_envelopes, sync_principal_policy,
+    ExpectedPrincipalHead, fetch_principal_member_envelopes, verify_principal_policy_bundle_json,
 };
+use super::{SyncError, validate_path_segment};
 
 #[derive(Clone)]
 struct ReferencedGroupTarget {
@@ -40,6 +44,7 @@ pub(super) fn warm_referenced_group_policies_for_projection<S, H, K>(
     projection: &Value,
     author_user_id: &str,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    histories: &BTreeMap<String, TrustedUserChainHistory>,
     group_policies: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
     caller_keys: &mut CallerUnwrapKeys,
     now_iso: &str,
@@ -54,7 +59,6 @@ where
     if targets.is_empty() {
         return Ok(());
     }
-    let signers = build_policy_signers(signer_public_keys);
     let mut seen = BTreeSet::new();
     for target in &targets {
         let dedup = (
@@ -67,35 +71,50 @@ where
         {
             continue;
         }
-        let outcome = sync_principal_policy(
-            storage,
-            client,
-            &PrincipalPolicySyncRequest {
-                organization_id: &target.organization_id,
-                principal_type: "group",
-                principal_id: &target.head.principal_id,
-                signers: &signers,
-                external_authority: None,
-                expected_reference: Some(&target.head),
-                now_iso,
-            },
-        )?;
-        if let PrincipalPolicySyncOutcome::Updated { head, bundle, .. } = outcome {
-            let policy_ref = parse_verified_group_policy_ref(&bundle, &head.principal_id)?;
-            unwrap_current_group_kem_key(&bundle, &policy_ref, author_user_id, caller_keys)?;
-            if target.head.state_hash != policy_ref.state_hash
-                || target.head.key_epoch != policy_ref.key_epoch
-            {
-                try_unwrap_historical_group_kem_key(
-                    client,
-                    &bundle,
-                    &target.head,
-                    author_user_id,
-                    caller_keys,
-                )?;
-            }
-            let _ = group_policies.insert(policy_ref.principal_id.clone(), policy_ref);
+        let pid = &target.head.principal_id;
+        validate_path_segment(pid, "principalId")?;
+        let existing_cp =
+            pin_principal_policy_owner(storage, "group", pid, &target.organization_id)?;
+        let bundle = client.get_json(&format!("/principals/group/{pid}/policy"), true)?;
+        if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
+            return Err(SyncError::Protocol(
+                "server returned unchanged: true for an unconditional group policy request"
+                    .to_owned(),
+            ));
         }
+        let signers = resolve_policy_signers_for_bundle(&bundle, signer_public_keys, histories)?;
+        let head = verify_principal_policy_bundle_json(
+            &bundle,
+            &signers,
+            None,
+            Some(&target.head),
+            &existing_cp,
+        )?;
+        let ver_i64 = i64::try_from(head.version)
+            .map_err(|_| SyncError::Protocol("principal policy version exceeds i64".to_owned()))?;
+        let _ = advance_principal_policy_checkpoint(
+            storage,
+            "group",
+            pid,
+            &target.organization_id,
+            ver_i64,
+            &head.state_hash,
+            now_iso,
+        )?;
+        let policy_ref = parse_verified_group_policy_ref(&bundle, &head.principal_id)?;
+        unwrap_current_group_kem_key(&bundle, &policy_ref, author_user_id, caller_keys)?;
+        if target.head.state_hash != policy_ref.state_hash
+            || target.head.key_epoch != policy_ref.key_epoch
+        {
+            try_unwrap_historical_group_kem_key(
+                client,
+                &bundle,
+                &target.head,
+                author_user_id,
+                caller_keys,
+            )?;
+        }
+        let _ = group_policies.insert(policy_ref.principal_id.clone(), policy_ref);
     }
     Ok(())
 }
@@ -145,26 +164,6 @@ fn policy_satisfies_target(
     caller_keys
         .group_secret_keys_by_epoch_id
         .contains_key(&epoch_id)
-}
-
-fn build_policy_signers(
-    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
-) -> Vec<PrincipalPolicySignerKey> {
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
-    for (id, pk) in signer_public_keys {
-        if seen.insert((
-            id.writer_user_id.as_str(),
-            id.writer_key_fingerprint.as_str(),
-        )) {
-            out.push(PrincipalPolicySignerKey {
-                user_id: id.writer_user_id.clone(),
-                signing_key_fingerprint: id.writer_key_fingerprint.clone(),
-                signing_public_key: pk.clone(),
-            });
-        }
-    }
-    out
 }
 
 fn collect_projection_group_refs(projection: &Value, out: &mut Vec<ReferencedGroupTarget>) {

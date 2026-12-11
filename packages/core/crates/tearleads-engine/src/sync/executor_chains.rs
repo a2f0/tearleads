@@ -46,6 +46,42 @@ pub(super) struct TrustedUserChainHistory {
     head_version: u64,
 }
 
+impl TrustedUserChainHistory {
+    pub(super) fn root_signer(&self) -> (&str, &[u8]) {
+        (
+            &self.root_signing_key_fingerprint,
+            &self.root_signing_public_key,
+        )
+    }
+
+    /// Resolves a cited `device:<device_id>:<state_hash>` signer against this
+    /// verified chain history. Returns `(cited_version, removed_version, pk)`
+    /// iff `state_hash` is a verified chain state, the device's fingerprint
+    /// matches, and the device was active at `cited_version`.
+    pub(super) fn resolve_device_citation(
+        &self,
+        device_id: &str,
+        state_hash: &str,
+        fingerprint: &str,
+    ) -> Option<(u64, Option<u64>, &[u8])> {
+        let (&cited_ver, _) = self
+            .state_hashes_by_version
+            .iter()
+            .find(|(_, h)| h.as_str() == state_hash)?;
+        let dev = self
+            .devices
+            .iter()
+            .find(|d| d.device_id == device_id && d.signing_key_fingerprint == fingerprint)?;
+        let active_at_ver =
+            dev.added_version <= cited_ver && dev.removed_version.is_none_or(|r| cited_ver < r);
+        active_at_ver.then_some((
+            cited_ver,
+            dev.removed_version,
+            dev.signing_public_key.as_slice(),
+        ))
+    }
+}
+
 /// Applies a verified [`SyncedUserDeviceChain`] (either full from genesis or an
 /// incremental advance from the previously registered head) and atomically
 /// rebuilds `signers` for `synced.chain.user_id`.
@@ -99,11 +135,11 @@ pub(super) fn register_synced_chain_signers(
 /// Registers a standalone verified [`UserDeviceChain`] snapshot (without an
 /// accompanying [`tearleads_core::keying::device::progress::ChainAdvance`]).
 ///
-/// When advancing past a previously registered head for `chain.user_id`, earlier
-/// verified `(version -> stateHash)` entries and device validity windows are
-/// preserved so artifacts signed under earlier heads stay verifiable, while
-/// newly removed devices are refused at the new head and newly enrolled devices
-/// are trusted only from the new head onward.
+/// Checks monotonic version and same-version hash agreement, preserving earlier
+/// verified `(version -> stateHash)` entries across advances. Because a standalone
+/// snapshot omits intermediate link hashes, cross-version chain extension is only
+/// proven by [`super::device_chain::sync_user_device_chain`] +
+/// [`register_synced_chain_signers`] (preferred).
 pub(super) fn register_chain_snapshot_signers(
     histories: &mut BTreeMap<String, TrustedUserChainHistory>,
     signers: &mut BTreeMap<WriterKeyIdentity, Vec<u8>>,
