@@ -130,6 +130,11 @@ function explorerDetailRouteAndRecoveryProps(model: ExplorerModel) {
     hasDetachedRecoveryItems: model.hasDetachedRecoveryItems,
     recoveryActions: model.recoveryActions,
     recoveryCount: model.recoveryCount,
+    refreshRun: {
+      error: model.refreshError,
+      onCancel: model.handleCancelRefresh,
+      refreshing: model.isRefreshing,
+    },
     route: routeState.route,
     setSelectedId: routeState.selectExplorerItem,
   };

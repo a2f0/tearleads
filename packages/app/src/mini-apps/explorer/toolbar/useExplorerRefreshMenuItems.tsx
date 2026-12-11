@@ -14,14 +14,11 @@ const REBUILD_ICON = <WrenchIcon aria-hidden size={18} />;
 /** Right of Clear Completed (100), left of the hub's navigation (50/60). */
 const REBUILD_ACTION_PRIORITY = 90;
 
-/** Explorer's Refresh when idle: below the Sync Lanes panel's own (200). */
-const REFRESH_PRIORITY = 100;
-
 /**
- * While a run is active, Explorer's Refresh outranks the Sync Lanes panel's,
- * so every view, Sync Lanes included, shows the run's progress and Cancel.
+ * Below the hub panels' own Refresh (200), which keeps those panels' escape
+ * hatch enabled while a sweep runs; the Sync tab shows Explorer's run itself.
  */
-const RUNNING_REFRESH_PRIORITY = 300;
+const REFRESH_PRIORITY = 100;
 
 /**
  * Explorer's Refresh and, while Sync Lanes is shown, its Rebuild repair.
@@ -45,7 +42,7 @@ export function useExplorerRefreshMenuItems(input: {
     disabled,
     onCancel: input.onCancel,
     onRefresh: input.onRefresh,
-    priority: refreshing ? RUNNING_REFRESH_PRIORITY : REFRESH_PRIORITY,
+    priority: REFRESH_PRIORITY,
     refreshing,
   });
   useWindowTitleBarAction(

@@ -28,8 +28,9 @@ The app subscribes rather than orchestrating network:
   every registered document revalidated, a repair rather than a routine
   action. The Refresh button's context menu (or a long press) offers Cancel
   Refresh while one runs; cancelling withdraws Explorer from the shared
-  refresh. While a run is active Explorer's Refresh outranks the Sync Lanes
-  panel's own, so the run's progress and Cancel show there too. Explorer
+  refresh. In the Sync Lanes view the panel's own Refresh keeps the toolbar,
+  so the hub's Sync tab shows Explorer's run there: its progress with Cancel
+  Refresh, and its failure. Explorer
   keeps its run per reconciler, not per window
   ([`explorerRefreshRuns.ts`](../../../../packages/app/src/mini-apps/explorer/model/explorerRefreshRuns.ts)):
   every open Explorer window shows it and can cancel it, closing a window

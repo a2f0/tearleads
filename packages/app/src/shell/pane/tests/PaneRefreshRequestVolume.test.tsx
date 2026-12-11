@@ -258,7 +258,7 @@ test("Refresh recovers a peer's note whose hints were lost on a connected socket
   await waitForLifecycleQuiet();
 
   // The broker loses every hint while both sockets stay connected.
-  const lostHints = dropMswServerEventsWhere(() => true);
+  using lostHints = dropMswServerEventsWhere(() => true);
   const createStart = listProxiedApiRequests().length;
   await createNoteInContainer(peer, "Canary A", PEER_NOTE);
   await waitForLifecycleQuiet();

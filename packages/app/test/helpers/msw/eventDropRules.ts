@@ -32,10 +32,13 @@ export function dropNextMswServerEventWhere(
 /**
  * Drops every server event `predicate` matches until `stop` runs, as a broker
  * that loses hints while every socket stays open would. `dropped` counts them.
+ * Disposing the handle stops it too, so a test that throws first cannot leave
+ * the rule behind.
  */
 export function dropMswServerEventsWhere(predicate: MswServerEventPredicate): {
   readonly dropped: () => number;
   readonly stop: () => void;
+  readonly [Symbol.dispose]: () => void;
 } {
   const rule: MswEventDropRule = {
     droppedCount: 0,
@@ -43,12 +46,14 @@ export function dropMswServerEventsWhere(predicate: MswServerEventPredicate): {
     remainingCount: Number.POSITIVE_INFINITY,
   };
   eventDropRules.push(rule);
+  const stop = () => {
+    const index = eventDropRules.indexOf(rule);
+    if (index >= 0) eventDropRules.splice(index, 1);
+  };
   return {
     dropped: () => rule.droppedCount,
-    stop: () => {
-      const index = eventDropRules.indexOf(rule);
-      if (index >= 0) eventDropRules.splice(index, 1);
-    },
+    stop,
+    [Symbol.dispose]: stop,
   };
 }
 

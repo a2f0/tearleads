@@ -110,18 +110,12 @@ test("Rebuild is a toolbar action, offered only while Sync Lanes is shown", asyn
   expect(rebuildAction(view.state())?.disabled).toBe(true);
 });
 
-test("a running Explorer refresh outranks the Sync Lanes panel's Refresh", () => {
-  const view = renderSyncLanes(false, true);
-  // Idle, the panel's own Refresh wins, as before.
-  expect(view.state().refresh?.refreshing).toBe(false);
-  expect(view.state().refresh?.onCancel).toBe(null);
-
-  // Running, Explorer's wins, so the run shows its progress and Cancel.
-  view.rerender({ refreshing: true, showRebuild: true });
+test("the Sync Lanes panel's Refresh keeps the toolbar while Explorer runs", () => {
+  const view = renderSyncLanes(true, true);
+  // The panel's escape hatch stays enabled while a sweep runs (issue #1672);
+  // the Sync tab shows Explorer's run itself.
   const refresh = view.state().refresh;
-  expect(refresh?.refreshing).toBe(true);
-  act(() => {
-    refresh?.onCancel?.();
-  });
-  expect(view.cancels).toEqual(["cancel"]);
+  expect(refresh?.disabled).toBe(false);
+  expect(refresh?.refreshing).toBe(false);
+  expect(refresh?.onCancel).toBe(null);
 });

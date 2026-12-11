@@ -225,7 +225,7 @@ crawl that the same acknowledgement starts already says which folders moved.
   reads they owe. It waits for no acknowledgement. A crawl that did not
   complete lists every known lane, as the fallback above does, and one whose
   tree listing request failed then rejects, so Explorer reports the failure
-  as it did for the full rebuild. It costs what a
+  as it did for the full rebuild. In the same state it costs what a
   reconnect costs without its ticket, and it is how a user recovers a hint
   lost on a socket that stayed connected, except one for access a principal
   policy changed (below)

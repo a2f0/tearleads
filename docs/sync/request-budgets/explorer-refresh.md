@@ -42,5 +42,6 @@ observer's.
 
 The first Refresh after the device's own creates pays the listing those
 creates owed their lanes, which finds nothing new. After that a Refresh is
-served no folder's row and lists no document lane. A reconnect costs one more
-request than each Refresh, for its WebSocket ticket.
+served no folder's row and lists no document lane. A reconnect in the first
+Refresh's state, right after local creates, costs one more request, for its
+WebSocket ticket: 3 against 2.
