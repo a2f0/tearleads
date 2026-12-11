@@ -10,6 +10,7 @@ use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, derive_identity_from_phrase, printable, resolve_api_origin,
     short_fingerprint, with_authenticated_session,
 };
+use crate::trace::Tracer;
 
 /// `tearleads login [--label <label>] [--env <target>]`.
 ///
@@ -23,6 +24,7 @@ pub(crate) fn run_login<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
     label: Option<&str>,
+    tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
     let normalized_label = label.map(normalize_identity_label).transpose()?;
@@ -44,19 +46,29 @@ pub(crate) fn run_login<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     }
 
     let api_origin = resolve_api_origin(global).to_owned();
-    let user_id =
-        with_authenticated_session(env, &api_origin, &derived, None, io, |_client, auth| {
-            Ok(auth.session.user_id.clone())
-        })?;
+    let user_id = with_authenticated_session(
+        env,
+        &api_origin,
+        &derived,
+        None,
+        tracer,
+        io,
+        |_client, auth, _rng| Ok(auth.session.user_id.clone()),
+    )?;
 
     let saved = SavedIdentity {
         signing_fingerprint: derived.signing_fingerprint.clone(),
         user_id: user_id.clone(),
         label: normalized_label.clone(),
     };
-    let _ = env
-        .key_store
-        .save_identity(global.target, saved, &derived.normalized_phrase)?;
+    let _ = tracer.span(
+        &format!("save recovery key in {}", env.key_store.label()),
+        || {
+            env.key_store
+                .save_identity(global.target, saved, &derived.normalized_phrase)
+                .map_err(CliError::from)
+        },
+    )?;
 
     let label_note = normalized_label
         .as_deref()
@@ -150,18 +162,21 @@ pub(crate) fn run_logout<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     io: &mut I,
 ) -> Result<(), CliError> {
     if all {
-        // Clear lock-guarded local stores FIRST so a busy store aborts before
-        // deleting Keychain recovery keys.
-        let removed_stores = match env.data_dir {
-            Some(ref dir) => clear_target_stores(dir, global.target)?,
-            None => 0,
-        };
+        // Delete Keychain keys FIRST so a locked/busy local store never leaves
+        // recovery keys behind (matching `packages/cli/src/commands/account.ts`).
         let removed_keys = env.key_store.remove_all(global.target)?;
         io.write_stdout_line(&format!(
-            "Removed {removed_keys} saved {} identit{} and {removed_stores} local store(s).",
+            "Removed {removed_keys} saved {} identit{} from {}.",
             global.target,
-            if removed_keys == 1 { "y" } else { "ies" }
+            if removed_keys == 1 { "y" } else { "ies" },
+            env.key_store.label()
         ))?;
+        if let Some(ref dir) = env.data_dir {
+            let removed_stores = clear_target_stores(dir, global.target)?;
+            if removed_stores > 0 {
+                io.write_stdout_line(&format!("Cleared {removed_stores} local store(s)."))?;
+            }
+        }
         return Ok(());
     }
 
@@ -170,19 +185,20 @@ pub(crate) fn run_logout<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         .key_store
         .resolve_identity(global.target, effective_selector)?;
 
-    if let Some(ref data_dir) = env.data_dir {
-        let loc = store_location(data_dir, global.target, &chosen.signing_fingerprint)?;
-        let _ = clear_store(&loc)?;
-    }
+    // Delete the Keychain entry FIRST so a busy local store never leaves the
+    // recovery key behind.
     let _ = env
         .key_store
         .remove_identity(global.target, &chosen.signing_fingerprint)?;
-
     io.write_stdout_line(&printable(&format!(
         "Logged out {} identity {} from {}.",
         global.target,
         short_fingerprint(&chosen.signing_fingerprint),
         env.key_store.label()
     )))?;
+    if let Some(ref data_dir) = env.data_dir {
+        let loc = store_location(data_dir, global.target, &chosen.signing_fingerprint)?;
+        let _ = clear_store(&loc)?;
+    }
     Ok(())
 }

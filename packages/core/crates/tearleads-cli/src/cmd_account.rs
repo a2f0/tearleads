@@ -2,40 +2,49 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_account_store, printable, resolve_api_origin,
-    resolve_credential, with_authenticated_session,
+    CliEnv, CliIo, HttpPortFactory, open_account_store, open_sync_account_store, printable,
+    resolve_api_origin, resolve_credential, with_authenticated_session,
 };
+use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
+use crate::online_sync_orgs::{OrganizationMembership, fetch_organization_memberships};
+use crate::trace::Tracer;
 
 /// `tearleads whoami`.
 ///
-/// Signs in via ML-DSA-87 challenge-response, prints the authenticated user ID,
-/// signing fingerprint, organization ID, and root container ID, then revokes
-/// the session before returning.
+/// Signs in via ML-DSA-87 challenge-response, prints the target, optional
+/// saved label, authenticated user ID, signing fingerprint, organization ID,
+/// and root container ID, then revokes the session before returning.
 ///
 /// # Errors
 /// Returns [`CliError`] on missing credentials, auth failure, or I/O error.
 pub(crate) fn run_whoami<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
+    tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
     let api_origin = resolve_api_origin(global).to_owned();
+    let target_display = match global.api_url.as_deref() {
+        Some(url) => url.to_owned(),
+        None => format!("{} ({api_origin})", global.target.as_str()),
+    };
+    let label = cred.saved.as_ref().and_then(|s| s.label.clone());
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let summary = with_authenticated_session(
         env,
         &api_origin,
         &cred.derived,
         expected_uid.as_deref(),
+        tracer,
         io,
-        |_client, auth| {
+        |_client, auth, _rng| {
             Ok((
                 auth.session.user_id.clone(),
                 auth.organization_id.clone(),
@@ -44,6 +53,10 @@ pub(crate) fn run_whoami<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         },
     )?;
 
+    io.write_stdout_line(&printable(&format!("target        {target_display}")))?;
+    if let Some(ref lbl) = label {
+        io.write_stdout_line(&printable(&format!("label         {lbl}")))?;
+    }
     io.write_stdout_line(&printable(&format!("user          {}", summary.0)))?;
     io.write_stdout_line(&format!(
         "fingerprint   {}",
@@ -60,14 +73,16 @@ pub(crate) fn run_whoami<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 
 /// `tearleads orgs`.
 ///
-/// Authenticates, fetches organization memberships via `GET /organizations`,
-/// prints each membership cleanly, and revokes the session.
+/// Authenticates, fetches organization memberships (`GET /organization-memberships`,
+/// falling back to `GET /organizations`), prints each membership cleanly, and
+/// revokes the session.
 ///
 /// # Errors
 /// Returns [`CliError`] on missing credentials, auth/API error, or I/O error.
 pub(crate) fn run_orgs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
+    tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
@@ -78,10 +93,13 @@ pub(crate) fn run_orgs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         &api_origin,
         &cred.derived,
         expected_uid.as_deref(),
+        tracer,
         io,
-        |client, _auth| {
-            let body = client.get_json("/organizations", true)?;
-            Ok(format_organizations_response(&body))
+        |client, _auth, _rng| {
+            let memberships = tracer.span("read memberships", || {
+                fetch_organization_memberships(client)
+            })?;
+            Ok(format_memberships(&memberships))
         },
     )?;
     if lines.is_empty() {
@@ -94,77 +112,110 @@ pub(crate) fn run_orgs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     Ok(())
 }
 
-fn format_organizations_response(body: &Value) -> Vec<String> {
-    let Some(orgs) = body
-        .get("organizations")
-        .and_then(Value::as_array)
-        .or_else(|| body.as_array())
-    else {
-        return Vec::new();
-    };
-    let mut lines = Vec::with_capacity(orgs.len());
-    for org in orgs {
-        let id = org
-            .get("organizationId")
-            .or_else(|| org.get("id"))
-            .and_then(Value::as_str)
-            .unwrap_or("(unknown)");
+fn format_memberships(memberships: &[OrganizationMembership]) -> Vec<String> {
+    let mut lines = Vec::with_capacity(memberships.len());
+    for org in memberships {
         let name = org
-            .get("name")
-            .and_then(Value::as_str)
+            .name
+            .as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("(name not synced)");
         let mut flags = Vec::new();
-        if org
-            .get("isPersonalOrganizationOwner")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if org.is_personal_organization_owner {
             flags.push("personal");
         }
-        if org
-            .get("syncPaused")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if org.sync_paused {
             flags.push("sync paused");
+        }
+        if org.leave_requested_at.is_some() {
+            flags.push("leave requested");
         }
         let suffix = if flags.is_empty() {
             String::new()
         } else {
             format!("  ({})", flags.join(", "))
         };
-        lines.push(format!("{id}  {name}{suffix}"));
+        lines.push(format!("{}  {name}{suffix}", org.organization_id));
     }
     lines
 }
 
-/// `tearleads ls [--org <id>]`.
+/// `tearleads ls [--org <id>] [--offline]`.
 ///
-/// Opens the account's encrypted local SQLite store under `StoreLock` and
-/// prints the cached indented folder tree.
+/// By default signs in and refreshes container trees and container display names
+/// from the API (using an ephemeral store when `--ephemeral`, `--key-stdin`,
+/// `--api-url`, or no local `data_dir` is active). With `--offline`, reads the
+/// locally cached containers under `StoreLock` without hitting the network.
 ///
 /// # Errors
-/// Returns [`CliError`] on missing credentials, store lock/SQLite error, or I/O error.
+/// Returns [`CliError`] on missing credentials, sync/store/SQLite error, or I/O error.
 pub(crate) fn run_ls<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
-    env: &CliEnv<K, F>,
+    env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
+    offline: bool,
+    tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
-    let mut store = open_account_store(env, global, &cred)?;
-    let all = list_all_containers(store.db_mut())?;
-    store.close_now();
+    let (all, skipped_paused) = if offline {
+        let mut store = open_account_store(env, global, &cred)?;
+        let containers = tracer.span("read local folders", || {
+            list_all_containers(store.db_mut()).map_err(CliError::from)
+        })?;
+        store.close_now();
+        (containers, Vec::new())
+    } else {
+        let api_origin = resolve_api_origin(global).to_owned();
+        let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
+        let now_iso = env.clock.now_iso();
+        let mut store = open_sync_account_store(env, global, &cred)?;
+        let res = with_authenticated_session(
+            env,
+            &api_origin,
+            &cred.derived,
+            expected_uid.as_deref(),
+            tracer,
+            io,
+            |client, auth, rng| {
+                let summary = sync_account_online(
+                    &mut store,
+                    client,
+                    rng,
+                    &OnlineSyncParams {
+                        user_id: &auth.session.user_id,
+                        derived: &cred.derived,
+                        requested_org_id: global.org.as_deref(),
+                        mode: OnlineSyncMode::ContainersOnly,
+                        now_iso: &now_iso,
+                    },
+                    tracer,
+                )?;
+                let containers = list_all_containers(store.db_mut())?;
+                Ok((containers, summary.skipped_paused_organization_ids))
+            },
+        );
+        store.close_now();
+        res?
+    };
 
+    let skipped_set: BTreeSet<&str> = skipped_paused.iter().map(String::as_str).collect();
     let filtered: Vec<ContainerRecord> = match global.org {
         Some(ref org_id) => all
             .into_iter()
             .filter(|c| &c.organization_id == org_id)
             .collect(),
+        None if !skipped_set.is_empty() => all
+            .into_iter()
+            .filter(|c| !skipped_set.contains(c.organization_id.as_str()))
+            .collect(),
         None => all,
     };
     if filtered.is_empty() {
-        io.write_stdout_line("No local folders cached.")?;
+        io.write_stdout_line(if offline {
+            "No local folders cached."
+        } else {
+            "No folders found."
+        })?;
         return Ok(());
     }
     for line in format_container_tree(&filtered) {

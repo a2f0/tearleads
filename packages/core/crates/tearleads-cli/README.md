@@ -24,9 +24,10 @@ The release binary is emitted at
 
 ## Commands
 
-Global flags (`--env production|staging|development`, `--identity <id>`) and
-command-scoped flags (`--key-stdin` and `--api-url <origin>` on `whoami` and
-`orgs` only; `--org <id>` on `ls` only) are parsed and validated in
+Global flags (`--env production|staging|development`, `--identity <id>`,
+`--trace` / `TEARLEADS_TRACE=1`) and command-scoped flags (`--ephemeral`,
+`--key-stdin`, and `--api-url <origin>` on `whoami`, `orgs`, `ls`, and `backup`;
+`--offline` and `--org <id>` on `ls` and `backup`) are parsed and validated in
 [`args.rs`](src/args.rs) (types in [`args_types.rs`](src/args_types.rs)):
 
 | Command | Role |
@@ -34,11 +35,11 @@ command-scoped flags (`--key-stdin` and `--api-url <origin>` on `whoami` and
 | `login [--label <label>]` | Authenticate a recovery key and store it in the native OS keychain (`com.tearleads.cli.recovery-key` / `com.tearleads.cli.identities`) |
 | `identities` | List saved identities for `--env` and mark the active identity |
 | `switch <selector>` | Select active identity by exact label or unique `>= 4`-char hex fingerprint prefix |
-| `logout [<selector> \| --all]` | Remove saved recovery key(s) and encrypted local data |
-| `whoami` | Sign in with ML-DSA-87 challenge auth, print user ID, fingerprint, and default organization, then call `POST /auth/logout` |
+| `logout [<selector> \| --all]` | Remove saved recovery key(s) from keychain first, then clear encrypted local data |
+| `whoami` | Sign in with ML-DSA-87 challenge auth, print target, optional label, user ID, fingerprint, and default organization, then call `POST /auth/logout` |
 | `orgs` | Sign in, list organization memberships, and revoke the session |
-| `ls` | List cached container folders from the local encrypted store |
-| `backup [output-file] [--no-blobs] [--no-password] [--force]` | Export the local encrypted store to a `.tbu` v19 archive |
+| `ls [--org <id>] [--offline]` | Sign in and refresh container folders and display names (or read the local encrypted store with `--offline`) |
+| `backup [output-file] [--offline] [--org <id>] [--no-blobs] [--no-password] [--force]` | Sign in, sync the account (skipping paused non-personal orgs and hydrating attachments unless `--no-blobs`), and stream a `.tbu` v19 archive (or export only the local store with `--offline`) |
 | `restore <file.tbu> [--inspect] [--force]` | Inspect or restore a `.tbu` v19 archive into the local encrypted store |
 | `storage path\|status\|clear` | Show data directory path, inspect SQLite/blob sizes, or clear local data under `StoreLock` |
 | `fs ls [path]` | List entries in a VFS directory (default `/`) |
@@ -47,6 +48,12 @@ command-scoped flags (`--key-stdin` and `--api-url <origin>` on `whoami` and
 | `fs tree [path]` | Print recursive VFS directory tree (default `/`) |
 | `fs export <vfs-path> <dest-dir>` | Export a VFS subtree to disk with `0700` directories and `0600` files |
 | `fs update-note <folder-path> <file-name>` | Update an existing server-bound Markdown note in place from stdin |
+
+Passing `--ephemeral`, `--key-stdin`, or `--api-url` runs online commands
+against an ephemeral in-memory store (`NativeAccountStore::open_ephemeral`)
+that never touches or locks the persistent account store on disk. Passing
+`--trace` or setting `TEARLEADS_TRACE=1` emits timestamped phase spans and
+per-endpoint HTTP timings/summaries to stderr.
 
 ## On-disk and keychain compatibility with `@tearleads/cli`
 
@@ -69,11 +76,7 @@ Both CLIs share:
   note update (`tearleads-host` VFS seam).
 - **Only in TypeScript `@tearleads/cli`:** `register`, `seed`, `verify-seed`,
   `seed-sync-refusals`, `restore-keepass`, `restore-matrix-secrets`,
-  `export-keepass`, `export-matrix-secrets`, `--ephemeral`, `--trace`,
-  `--key-stdin` on sign-in
-  commands other than `whoami` and `orgs` (Rust `args.rs` allows `--key-stdin`
-  only on `whoami` and `orgs`), and online-syncing `backup` (Rust `backup`
-  always exports from the local encrypted store).
+  `export-keepass`, and `export-matrix-secrets`.
 - **Backup archive streaming:** Like `@tearleads/cli`, Rust `backup` and
   `restore` stream `.tbu` v19 archives chunk by chunk (5 MiB parts) over
   positional file I/O with no 256 MiB archive size cap.
