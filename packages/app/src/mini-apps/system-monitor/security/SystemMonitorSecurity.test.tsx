@@ -85,7 +85,7 @@ test(
 
     fireEvent.click(view.getByRole("button", { name: "Export Local Changes" }));
     await view.findByRole(
-      "dialog",
+      "region",
       { name: "Backup / Restore" },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
