@@ -214,7 +214,8 @@ replace a slot, binds and detaches carry `documentVersionVector` (and optional
   `authorizingContainerPathRefs`, optional `containerRekeys[]`,
   `documentVersionVector` (holding none of the detacher's unsent ops), and
   optional `processedThroughUpdateId`. Under the document head lock, after
-  checking `409 attachment_access_state_stale`, the API **MUST** refuse with
+  checking `409 attachment_access_state_stale`, the API runs the committed-op
+  check (not the `400` foreign-peer bind check) and **MUST** refuse with
   `409 attachment_document_changed` if any committed update holds an op missing
   from `documentVersionVector` **or** if the binding's stored
   `bind_document_version` holds an op no committed update declares (protecting
@@ -279,7 +280,7 @@ Blob reads use:
   **MUST NOT** delete issued historical wraps when updating the latest set. For
   installing destination wraps atomically during document link/unlink
   (`blobRewraps` and `409 document_link_attachments_changed` fresh-list retry),
-  see `TLP-04-R06`
+  see `TLP-04-R05`–`TLP-04-R06`
   ([document-sync.md](./document-sync.md#atomic-link-set-blob-rewraps)).
 - **`TLP-05-R14` (Hydration failure isolation):** Attachment hydration **MUST**
   isolate individual download and verification failures so one invalid or
