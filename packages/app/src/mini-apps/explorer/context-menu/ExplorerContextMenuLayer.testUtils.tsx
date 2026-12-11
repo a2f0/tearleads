@@ -81,6 +81,7 @@ export function ExplorerContextMenuLayerHarness(params: {
       params.containerContextMenuVariant ?? "default",
     contextMenu,
     handleContainerContextMenu: () => {},
+    handleDocumentContextMenu: () => {},
     handleItemContextMenu: () => {},
   };
 

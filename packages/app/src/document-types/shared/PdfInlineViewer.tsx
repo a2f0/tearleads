@@ -7,7 +7,8 @@ import {
   MiniAppInput,
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
-import { DocumentFindBar } from "./find/DocumentFindBar";
+import { DocumentFind } from "./find/DocumentFind";
+import { useDocumentFindHeaderSlot } from "./find/DocumentFindScope";
 import { DOCUMENT_FIND_LABELS } from "./find/documentFindLabels";
 import type { PdfFindMatchesUpdate } from "./pdfFindBridge";
 import {
@@ -31,6 +32,8 @@ function PdfInlineToolbar(params: {
   readonly viewer: PdfInlineViewerState;
 }) {
   const { canFind, find, onOpenExternal, viewer } = params;
+  // A host header that holds the Find box makes this toggle redundant.
+  const findInHeader = useDocumentFindHeaderSlot() !== null;
   const statusLabel = viewer.pageCount
     ? `${viewer.pageNumber} / ${viewer.pageCount}`
     : viewer.error
@@ -42,15 +45,17 @@ function PdfInlineToolbar(params: {
   return (
     <div className="file-document-pdf-toolbar">
       <span className="file-document-pdf-page-count">{statusLabel}</span>
-      <MiniAppButton
-        aria-label={DOCUMENT_FIND_LABELS.toolbarAction}
-        aria-pressed={find.isOpen}
-        disabled={!canFind}
-        onClick={find.toggle}
-        title={DOCUMENT_FIND_LABELS.toolbarAction}
-      >
-        <MagnifyingGlassIcon aria-hidden size={14} />
-      </MiniAppButton>
+      {findInHeader ? null : (
+        <MiniAppButton
+          aria-label={DOCUMENT_FIND_LABELS.toolbarAction}
+          aria-pressed={find.isOpen}
+          disabled={!canFind}
+          onClick={find.toggle}
+          title={DOCUMENT_FIND_LABELS.toolbarAction}
+        >
+          <MagnifyingGlassIcon aria-hidden size={14} />
+        </MiniAppButton>
+      )}
       <MiniAppButton
         disabled={!viewer.pageCount}
         title="Zoom out"
@@ -172,21 +177,7 @@ export default function PdfInlineViewer({
         onOpenExternal={onOpenExternal}
         viewer={viewer}
       />
-      {find.isOpen ? (
-        <DocumentFindBar
-          activeIndex={find.activeIndex}
-          focusRevision={find.focusRevision}
-          matchCase={find.matchCase}
-          matchCount={find.matchCount}
-          onClose={find.close}
-          onNext={find.next}
-          onPrevious={find.previous}
-          onQueryChange={find.setQuery}
-          onToggleMatchCase={find.toggleMatchCase}
-          pending={find.pending}
-          query={find.query}
-        />
-      ) : null}
+      <DocumentFind find={find} />
       <PdfPasswordForm viewer={viewer} />
       <div className="file-document-pdf-viewport">
         <div

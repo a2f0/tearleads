@@ -59,6 +59,17 @@ for (const surface of ["explorer", "notes"] as const) {
       "Page One",
     );
     await expect(dialog.getByText("1 / 2")).toBeVisible();
+    // The attachment keeps its own Find; a pane header's box searches the note.
+    await expect(
+      dialog.getByRole("button", { name: "Find", exact: true }),
+    ).toBeVisible();
+    if (surface === "explorer") {
+      await expect(
+        page
+          .locator(".explorer-document-header")
+          .getByRole("searchbox", { name: "Find text" }),
+      ).toHaveCount(1);
+    }
 
     const viewport = await pages.boundingBox();
     expect(viewport?.height).toBeGreaterThan(200);

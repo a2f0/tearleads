@@ -65,6 +65,20 @@ test("opens from closed, remembers query across close, and replaces with initial
   });
 });
 
+test("an open from typing into the Find input is no request to focus it", () => {
+  const typed = transitionDocumentFind(INITIAL_DOCUMENT_FIND_STATE, {
+    focus: false,
+    initialQuery: "a",
+    matchCount: 4,
+    type: "opened",
+  });
+  expect(typed).toMatchObject({ focusRevision: 0, query: "a", status: "open" });
+
+  // A later open from a shortcut still focuses and selects the query.
+  const refocused = transitionDocumentFind(typed, { type: "opened" });
+  expect(refocused).toMatchObject({ focusRevision: 1, query: "a" });
+});
+
 test("wraps next and previous match navigation modularly", () => {
   let state = transitionDocumentFind(INITIAL_DOCUMENT_FIND_STATE, {
     initialQuery: "match",

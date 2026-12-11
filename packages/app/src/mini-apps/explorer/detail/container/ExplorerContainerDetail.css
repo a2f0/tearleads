@@ -9,17 +9,10 @@
    so Explorer, Favorites, and Search stay visually identical. */
 
 /*
- * The folder header keeps its name, search box, and menu on one row: the
- * trailing group stays unwrapped and centres on the header, and the name
- * truncates before the box narrows. The box stops at a width that still shows
- * a few characters of the query beside its glyph and clear button.
+ * The folder's search box stops at a width that still shows a few characters
+ * of the query beside its glyph and clear button. The header row it sits in is
+ * laid out in Explorer.css.
  */
-.mini-app-header .explorer-detail-header-actions {
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
-  align-self: center;
-}
-
 .explorer-detail-header-actions .explorer-folder-search {
   flex: 0 1 16rem;
   width: 16rem;

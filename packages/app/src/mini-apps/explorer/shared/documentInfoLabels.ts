@@ -1,4 +1,7 @@
 export const EXPLORER_DOCUMENT_INFO_LABELS = {
+  // An open document's header menu, as a folder's header has; distinct from
+  // the "Actions for" label of the document's row in a listing.
+  documentHeaderActionsLabel: "Document actions",
   documentIconAvatarPrecedenceNotice:
     "This document has an avatar photo, which takes precedence over its assigned icon.",
   documentIconHeading: "Icon",

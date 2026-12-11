@@ -105,8 +105,8 @@ interface BlobPickPanelProps {
   ) => void;
 }
 
-function explorerDetailRouteAndRecoveryProps(model: ExplorerModel) {
-  const { modalState, routeState } = model;
+function explorerDetailModelProps(model: ExplorerModel) {
+  const { contextMenuState, modalState, routeState } = model;
   return {
     accessibleOrganizationIds: model.accessibleOrganizationIds,
     bannerControls: {
@@ -119,6 +119,9 @@ function explorerDetailRouteAndRecoveryProps(model: ExplorerModel) {
       openWriteQueueEntryRoute: routeState.openWriteQueueEntryRoute,
       recoveryActions: model.recoveryActions,
     },
+    onContainerContextMenu: contextMenuState.handleContainerContextMenu,
+    onDocumentContextMenu: contextMenuState.handleDocumentContextMenu,
+    onItemContextMenu: contextMenuState.handleItemContextMenu,
     onOpenSyncLaneDetailRoute: routeState.openSyncLaneDetailRoute,
     openBlobBrowserRoute: routeState.openBlobBrowserRoute,
     openContainerInfoRoute: routeState.openContainerInfoRoute,
@@ -148,7 +151,7 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
 
   return (
     <ExplorerDetailPanel
-      {...explorerDetailRouteAndRecoveryProps(model)}
+      {...explorerDetailModelProps(model)}
       onRecoveryChanged={model.onRecoveryChanged}
       activateLinkedContainer={model.activateLinkedContainer}
       attributionUserLabelResolver={params.resolveAttributionUserLabel}
@@ -190,8 +193,6 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
         params.requestAttributionProfileHydration
       }
       onCancelBlobPick={blobPick.cancelBlobPick}
-      onContainerContextMenu={model.contextMenuState.handleContainerContextMenu}
-      onItemContextMenu={model.contextMenuState.handleItemContextMenu}
       onOpenGrant={params.onOpenGrant}
       onPickBlob={blobPick.resolveBlobPick}
       openInlineDocument={model.openInlineDocument}

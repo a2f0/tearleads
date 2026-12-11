@@ -14,10 +14,8 @@ import {
 import { classNames } from "../../components/shared/classNames";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import type { AttachmentPreviewNoticeSource } from "../shared/AttachmentPreviewNotice";
-import {
-  DocumentFindBar,
-  type DocumentFindCloseReason,
-} from "../shared/find/DocumentFindBar";
+import { DocumentFind } from "../shared/find/DocumentFind";
+import type { DocumentFindCloseReason } from "../shared/find/DocumentFindBar";
 import { readElementSelectionText } from "../shared/find/HighlightedTextContent";
 import type { TextMatchRange } from "../shared/find/textMatchRanges";
 import { useTextDocumentFind } from "../shared/find/useTextDocumentFind";
@@ -226,31 +224,6 @@ interface NoteEditorFieldsProps {
   toolbar?: ReactNode | undefined;
 }
 
-function NoteFindBar({
-  find,
-}: {
-  find: ReturnType<typeof useTextDocumentFind>;
-}) {
-  if (!find.isOpen) {
-    return null;
-  }
-  return (
-    <DocumentFindBar
-      activeIndex={find.activeIndex}
-      focusRevision={find.focusRevision}
-      matchCase={find.matchCase}
-      matchCount={find.matchCount}
-      onClose={find.close}
-      onNext={find.next}
-      onPrevious={find.previous}
-      onQueryChange={find.setQuery}
-      onToggleMatchCase={find.toggleMatchCase}
-      query={find.query}
-      truncated={find.truncated}
-    />
-  );
-}
-
 function useNoteAttachmentPreview(
   attachments: ReadonlyArray<DocumentAttachment>,
 ) {
@@ -363,7 +336,7 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
     <>
       <div className="note-document-surface" ref={surfaceRef}>
         {props.toolbar}
-        <NoteFindBar find={find} />
+        <DocumentFind find={find} />
         <div className="note-document-scroll">
           <NoteBody
             editorRef={editorRef}

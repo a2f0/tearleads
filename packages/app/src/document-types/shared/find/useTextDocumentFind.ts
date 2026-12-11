@@ -14,6 +14,7 @@ import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
   type DocumentFindEvent,
+  type DocumentFindOpenOptions,
   type DocumentFindState,
   INITIAL_DOCUMENT_FIND_STATE,
   transitionDocumentFind,
@@ -30,6 +31,7 @@ import { useDocumentFindToolbarAction } from "./useDocumentFindToolbarAction";
 export interface TextDocumentFindModel {
   readonly activeIndex: number;
   readonly activeMatch: TextMatchRange | null;
+  readonly available: boolean;
   readonly close: (reason?: DocumentFindCloseReason) => void;
   readonly focusRevision: number;
   readonly isOpen: boolean;
@@ -37,7 +39,10 @@ export interface TextDocumentFindModel {
   readonly matchCount: number;
   readonly matches: ReadonlyArray<TextMatchRange>;
   readonly next: () => void;
-  readonly open: (initialQuery?: string) => void;
+  readonly open: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
   readonly previous: () => void;
   readonly query: string;
   readonly scrollRevision: number;
@@ -124,6 +129,37 @@ function usePreserveTextFindOnExternalEdit(params: {
   ]);
 }
 
+// The `opened` event for text: the query it opens on, with its matches counted
+// and the active match kept when the query does not change.
+function textFindOpenedEvent(
+  current: DocumentFindState,
+  text: string,
+  initialQuery: string | undefined,
+  options: DocumentFindOpenOptions | undefined,
+): DocumentFindEvent {
+  const nextQuery =
+    initialQuery && initialQuery.length > 0
+      ? initialQuery
+      : current.status === "open"
+        ? current.query
+        : current.lastQuery;
+  const computed = findTextMatches(text, nextQuery, {
+    matchCase: current.matchCase,
+  });
+  const keepIndex =
+    current.status === "open" && nextQuery === current.query
+      ? clampFindMatchIndex(current.activeIndex, computed.matches.length)
+      : undefined;
+  return {
+    activeIndex: keepIndex,
+    focus: options?.focus,
+    initialQuery,
+    matchCount: computed.matches.length,
+    truncated: computed.truncated,
+    type: "opened",
+  };
+}
+
 function useTextFindActions(params: {
   readonly activeMatchRef: RefObject<TextMatchRange | null>;
   readonly dispatch: Dispatch<DocumentFindEvent>;
@@ -148,28 +184,15 @@ function useTextFindActions(params: {
   } = params;
 
   const open = useCallback(
-    (initialQuery?: string) => {
-      const current = stateRef.current;
-      const nextQuery =
-        initialQuery && initialQuery.length > 0
-          ? initialQuery
-          : current.status === "open"
-            ? current.query
-            : current.lastQuery;
-      const computed = findTextMatches(textRef.current, nextQuery, {
-        matchCase: current.matchCase,
-      });
-      const keepIndex =
-        current.status === "open" && nextQuery === current.query
-          ? clampFindMatchIndex(current.activeIndex, computed.matches.length)
-          : undefined;
-      dispatch({
-        activeIndex: keepIndex,
-        initialQuery,
-        matchCount: computed.matches.length,
-        truncated: computed.truncated,
-        type: "opened",
-      });
+    (initialQuery?: string, options?: DocumentFindOpenOptions) => {
+      dispatch(
+        textFindOpenedEvent(
+          stateRef.current,
+          textRef.current,
+          initialQuery,
+          options,
+        ),
+      );
     },
     [dispatch, stateRef, textRef],
   );
@@ -391,10 +414,11 @@ export function useTextDocumentFind(
     stateRef,
     textRef,
   });
+  const disabled = (params.disabled ?? false) || !findActive;
   useTextFindHostBindings({
     actions,
     containerRef: params.containerRef,
-    disabled: (params.disabled ?? false) || !findActive,
+    disabled,
     getSelectedText: params.getSelectedText,
     isOpen,
     registerToolbarAction: (params.registerToolbarAction ?? true) && findActive,
@@ -405,6 +429,7 @@ export function useTextDocumentFind(
     ...actions,
     activeIndex,
     activeMatch,
+    available: !disabled,
     focusRevision: isOpen ? state.focusRevision : 0,
     isOpen,
     matchCase,

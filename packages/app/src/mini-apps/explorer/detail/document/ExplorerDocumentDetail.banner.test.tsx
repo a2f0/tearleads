@@ -128,6 +128,7 @@ function renderDetail(params: {
       logError={mock(() => undefined)}
       nodes={[]}
       onInitialEditingConsumed={() => undefined}
+      onOpenMenu={() => undefined}
       online
       readOnly={params.readOnly ?? false}
       refreshError={null}
@@ -335,6 +336,7 @@ test("switching from a detached orphan to an active-org orphan does not flash de
     logError: mock(() => undefined),
     nodes: [],
     onInitialEditingConsumed: () => undefined,
+    onOpenMenu: () => undefined,
     online: true,
     readOnly: false,
     refreshError: null,
