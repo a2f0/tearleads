@@ -140,31 +140,19 @@ It leaves the apex Google routing in place.
 3. Before activating MX, query the authoritative servers and compare each
    TXT answer to the issued child challenge. From a host that can reach
    outbound TCP port 25, check that the Balebase receiver presents a valid
-   TLS certificate and accepts both bound pilot addresses. The SMTP check
-   ends after the recipient commands and sends no message.
+   TLS certificate and accepts both bound pilot addresses, using
+   [`scripts/admin/checkSmtpRecipients.ts`](../../scripts/admin/checkSmtpRecipients.ts).
+   The check ends after the recipient commands and sends no message. It
+   imports nothing from the repository, so it can be copied to that host and
+   run there with Bun.
 
    ```sh
    for ns in $(dig +short NS tearleads.com); do
      dig +short @"$ns" TXT _balebase-verification.base.tearleads.com
    done
 
-   python3 - <<'PYTHON'
-   import smtplib
-   import ssl
-
-   with smtplib.SMTP("mx.balebase.com", 25, timeout=15) as smtp:
-       smtp.ehlo()
-       smtp.starttls(context=ssl.create_default_context())
-       smtp.ehlo()
-       code, detail = smtp.mail("")
-       if code != 250:
-           raise SystemExit(f"MAIL FROM failed: {code} {detail!r}")
-       for recipient in ("legal@base.tearleads.com", "support@base.tearleads.com"):
-           code, detail = smtp.rcpt(recipient)
-           if code not in (250, 251):
-               raise SystemExit(f"{recipient}: RCPT TO failed: {code} {detail!r}")
-           print(f"Balebase accepts {recipient}")
-   PYTHON
+   bun scripts/admin/checkSmtpRecipients.ts mx.balebase.com \
+     legal@base.tearleads.com support@base.tearleads.com
    ```
 
 4. After both checks pass, set `TF_VAR_enable_balebase_subdomain_mx=true`.

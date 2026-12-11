@@ -29,7 +29,7 @@ Protobuf-generated TypeScript bindings.
 | `include/tearleads_native.h` | Generated C ABI header consumed by iOS `TearleadsNative.xcframework` and Android `tearleads_jni.c` |
 | `mobile/android/tearleads_jni.c` | C JNI shim compiled into `libtearleads_native_jni.so` for Capacitor Android (`build:mobile:android`) |
 | `src/` | Generated Protobuf TypeScript codecs + synchronous service clients, minimal RPC transport, and `bun:ffi` native bridge (`@tearleads/core/native`) |
-| `scripts/` | Direct `cargo` WASM builds (`buildWasm.sh`, `buildEngineWasm.sh`), native `cdylib` (`buildNative.sh`), mobile native (`buildMobileNative.sh`), standalone CLI binary packaging (`packageCliBinary.sh`), Kani verification (`runKani.sh`), hydrated `libFuzzer` runner (`runLibfuzzer.sh`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
+| `scripts/` | Direct `cargo` WASM builds (`buildWasm.sh`, `buildEngineWasm.sh`), native `cdylib` (`buildNative.sh`), mobile native (`buildMobileNative.sh`), standalone CLI binary packaging (`packageCliBinary.sh`), Kani verification (`runKani.sh`), hydrated `libFuzzer` runner (`runLibfuzzer.sh`, with its seed and target helper `libfuzzerCorpus.ts`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
 
 ## Adding a service
 

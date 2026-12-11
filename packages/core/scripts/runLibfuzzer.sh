@@ -41,8 +41,8 @@ EOF
   exit 1
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "error: python3 is required to hydrate ASCII .hex seed corpora" >&2
+if ! command -v bun >/dev/null 2>&1; then
+  echo "error: bun is required to hydrate ASCII .hex seed corpora" >&2
   exit 1
 fi
 
@@ -72,60 +72,7 @@ fi
 # Hydrate UTF-8 ASCII `.hex` seed files into binary libFuzzer corpus folders
 # inside $WORK_DIR so the repository stays 100% free of committed binary files
 # and underscore `__fuzz__` directories.
-python3 - "$SEEDS_DIR" "$HYDRATED_DIR" "$SEED_MANIFEST" <<'PY'
-import glob
-import os
-import sys
-
-seeds_dir, out_dir, manifest_path = sys.argv[1], sys.argv[2], sys.argv[3]
-entries = []
-
-for path in sorted(glob.glob(os.path.join(seeds_dir, "*.hex"))):
-    target = None
-    seeds = []
-    with open(path, "r", encoding="utf-8") as fh:
-        for line_no, raw_line in enumerate(fh, 1):
-            line = raw_line.strip()
-            if not line:
-                continue
-            if target is None:
-                if not line.startswith("# target:"):
-                    raise SystemExit(
-                        f"error: {path}:{line_no}: expected '# target: <module>::<test_fn>'"
-                    )
-                target = line[len("# target:") :].strip()
-                if "::" not in target:
-                    raise SystemExit(
-                        f"error: {path}:{line_no}: invalid target path '{target}'"
-                    )
-                continue
-            if line.startswith("#"):
-                continue
-            if line == "empty":
-                seeds.append(b"")
-            else:
-                try:
-                    seeds.append(bytes.fromhex(line))
-                except ValueError as exc:
-                    raise SystemExit(
-                        f"error: {path}:{line_no}: invalid hex seed: {exc}"
-                    ) from exc
-
-    if not target or not seeds:
-        raise SystemExit(f"error: {path}: missing target header or seeds")
-
-    safe_name = os.path.splitext(os.path.basename(path))[0]
-    corpus_dir = os.path.join(out_dir, safe_name)
-    os.makedirs(corpus_dir, exist_ok=True)
-    for idx, data in enumerate(seeds):
-        with open(os.path.join(corpus_dir, f"seed-{idx:03d}"), "wb") as out:
-            out.write(data)
-    entries.append((target, corpus_dir, len(seeds)))
-
-with open(manifest_path, "w", encoding="utf-8") as mf:
-    for target, corpus_dir, count in entries:
-        mf.write(f"{target}\t{corpus_dir}\t{count}\n")
-PY
+bun "$PKG_ROOT/scripts/libfuzzerCorpus.ts" hydrate "$SEEDS_DIR" "$HYDRATED_DIR" "$SEED_MANIFEST"
 
 COMMON_FLAGS=(
   --manifest-path "$PKG_ROOT/Cargo.toml"
@@ -149,30 +96,7 @@ elif [ "$FUZZ_SCOPE" = "seeded" ]; then
 elif [ "$FUZZ_SCOPE" = "all" ]; then
   LIST_OUTPUT="$WORK_DIR/bolero-list.out"
   cargo-bolero list "${COMMON_FLAGS[@]}" > "$LIST_OUTPUT"
-  python3 - "$LIST_OUTPUT" "$TARGETS_FILE" <<'PY'
-import json
-import sys
-
-list_path, out_path = sys.argv[1], sys.argv[2]
-targets = []
-with open(list_path, "r", encoding="utf-8") as fh:
-    for line in fh:
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        obj = json.loads(line)
-        test_name = obj.get("test")
-        if isinstance(test_name, str) and test_name:
-            targets.append(test_name)
-
-targets = sorted(set(targets))
-if not targets:
-    raise SystemExit("error: cargo-bolero list returned no targets for tearleads-fuzz")
-
-with open(out_path, "w", encoding="utf-8") as out:
-    for name in targets:
-        out.write(name + "\n")
-PY
+  bun "$PKG_ROOT/scripts/libfuzzerCorpus.ts" targets "$LIST_OUTPUT" "$TARGETS_FILE"
 else
   echo "error: unsupported FUZZ_SCOPE '$FUZZ_SCOPE' (expected 'all' or 'seeded')" >&2
   exit 1
