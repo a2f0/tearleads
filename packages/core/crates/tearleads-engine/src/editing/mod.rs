@@ -30,9 +30,13 @@ pub mod reconcile_signals;
 pub mod recovery_folders;
 /// Stateful in-memory interactive CRDT document session manager (`DocumentSessionManager`).
 pub mod session;
+mod session_manager;
 /// Fine-grained CRDT edit operators over `LoroDoc` across all 26 kinds.
 pub mod session_ops;
+mod session_ops_validate;
 mod session_persist;
+/// Explicit lifecycle state machine for open interactive document sessions.
+pub mod session_state;
 /// Session options, edit operations, snapshot shapes, and icon/access helpers.
 pub mod session_types;
 
@@ -83,7 +87,11 @@ pub use pending_downloads::{
 };
 pub use recovery_folders::{RecoveryFolder, discard_recovery_folder, list_recovery_folders};
 pub use session::{DocumentSession, DocumentSessionManager};
-pub use session_ops::{reorder_document_rows, replace_document_attachment};
+pub use session_manager::ApplySessionEditRequest;
+pub use session_ops::replace_document_attachment;
+pub use session_state::{
+    DocumentSessionLifecycle, DocumentSessionStateEvent, transition_session_lifecycle,
+};
 pub use session_types::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionCommitMode,
     DocumentSessionEdit, DocumentSessionSnapshot, DocumentSessionWriteAccess,

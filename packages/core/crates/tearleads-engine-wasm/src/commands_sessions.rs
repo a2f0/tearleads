@@ -5,23 +5,24 @@
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::editing::{
-    DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND, DocumentHistoryViewer,
-    DocumentSessionCommitMode, MAX_BLAME_CHARACTER_COUNT, OpenDocumentSessionOptions,
-    compute_document_blame_report, read_local_founding_update_from_storage,
-    run_index_backfill_batch_with_cursor,
+    ApplySessionEditRequest, DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND,
+    DocumentHistoryViewer, DocumentSessionCommitMode, MAX_BLAME_CHARACTER_COUNT,
+    OpenDocumentSessionOptions, compute_document_blame_report,
+    read_local_founding_update_from_storage, run_index_backfill_batch_with_cursor,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+use crate::commands_doc_mutations::verify_attachment_blobs;
 use crate::commands_documents::derive_record_peer_id;
 use crate::commands_sessions_encode::{
     encode_backfill_result, encode_blame_report, encode_founding_update, encode_history_change,
     encode_history_stop, encode_history_view, encode_session_snapshot,
 };
 use crate::commands_sessions_parse::{
-    map_editing_error, parse_attribution_segments, parse_commit_mode, parse_session_edit,
-    parse_string_map,
+    map_editing_error, parse_attribution_segments, parse_commit_mode,
+    parse_session_edit_with_attachments, parse_string_map,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
@@ -148,19 +149,24 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
         )
     })?;
     let default_user_id = opt_str(params, "userId")?.unwrap_or("local");
-    let edit = parse_session_edit(edit_val, default_user_id, &now_iso)?;
+    let (edit, attachment_projections) =
+        parse_session_edit_with_attachments(local_id, edit_val, default_user_id, &now_iso)?;
     let commit_mode = parse_commit_mode(params)?;
+    verify_attachment_blobs(host, state, params, &attachment_projections)?;
     let persisted = commit_mode != DocumentSessionCommitMode::StageOnly;
 
     let snap = state
         .editing_sessions
-        .apply_edit(
+        .apply_edit_request(
             &mut storage,
             &mut rng,
-            local_id,
-            &edit,
-            commit_mode,
-            &now_iso,
+            &ApplySessionEditRequest {
+                local_id,
+                edit: &edit,
+                attachment_projections: &attachment_projections,
+                commit_mode,
+                now_iso: &now_iso,
+            },
         )
         .map_err(|err| map_editing_error(&err))?;
     let mut encoded = encode_session_snapshot(&snap);
@@ -175,10 +181,24 @@ pub(crate) fn cmd_close_document_session(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
+    let discard_unsaved = opt_bool(params, "discardUnsaved", false)?;
+    let had_unsaved = state
+        .editing_sessions
+        .get(local_id)
+        .is_some_and(tearleads_engine::editing::DocumentSession::unsaved_local_edits);
+    if had_unsaved && !discard_unsaved {
+        return Err((
+            "unsaved_session_edits",
+            format!(
+                "document session '{local_id}' has unflushed stageOnly edits; flush it first or pass discardUnsaved: true"
+            ),
+        ));
+    }
     let closed = state.editing_sessions.close_session(local_id);
     Ok(json!({
         "localId": local_id,
         "closed": closed,
+        "discardedUnsavedEdits": had_unsaved,
     }))
 }
 

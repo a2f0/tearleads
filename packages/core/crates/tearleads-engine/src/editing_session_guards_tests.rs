@@ -261,7 +261,7 @@ fn open_session_preserves_sync_columns_merges_remote_pull_and_clears_queue_flag(
     let _ = upsert_document(&mut conn, &rec)?;
 
     // Refresh sees live queue cleared (has_pending_local_writes == false) & remote text merged!
-    mgr.sync_refresh_all(&mut conn)?;
+    assert!(mgr.sync_refresh_all(&mut conn).is_empty());
     let refreshed = mgr.open_session(
         &mut conn,
         &mut rng,
@@ -346,5 +346,154 @@ fn batch_edit_rolls_back_atomically_on_partial_error() -> Result<(), Box<dyn std
             .text,
         "Original"
     );
+    Ok(())
+}
+
+#[test]
+fn deferred_birth_and_defer_remote_sync_survive_close_and_reopen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempTestDir::new("editing-defer-reopen");
+    let mut conn = open_chacha_db(&dir, "defer-reopen.db", 0x17);
+    let mut rng = TestRng(41);
+    seed_container(&mut conn, "c-1")?;
+
+    let mut mgr = DocumentSessionManager::new();
+    let mut opts = OpenDocumentSessionOptions::new("doc-def-reopen", 130, "2026-04-01T00:00:00Z");
+    opts.container_id = Some("c-1".to_owned());
+    opts.document_kind = "file".to_owned();
+    opts.create_if_missing = true;
+    opts.defer_initial_update = true;
+    let created = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    assert!(created.defer_initial_update);
+
+    // Close and reopen: deferred birth hold is derived from durable record!
+    assert!(mgr.close_session("doc-def-reopen"));
+    let mut reopen_opts =
+        OpenDocumentSessionOptions::new("doc-def-reopen", 130, "2026-04-01T00:01:00Z");
+    reopen_opts.create_if_missing = false;
+    let reopened = mgr.open_session(&mut conn, &mut rng, &reopen_opts)?;
+    assert!(reopened.defer_initial_update);
+    assert!(reopened.has_pending_local_writes);
+    assert_eq!(
+        list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, "doc-def-reopen")?.len(),
+        0
+    );
+
+    // Settling after reopen enqueues the full birth update cleanly.
+    let settled = mgr.settle_deferred_initial_update(
+        &mut conn,
+        &mut rng,
+        "doc-def-reopen",
+        "2026-04-01T00:02:00Z",
+    )?;
+    assert!(!settled.defer_initial_update);
+    assert!(settled.queued_update_id.is_some());
+
+    // DeferRemoteSync edit followed by close + reopen preserves pending delta until next Immediate edit.
+    let deferred = mgr.apply_edit(
+        &mut conn,
+        &mut rng,
+        "doc-def-reopen",
+        &DocumentSessionEdit::SetText {
+            text: "Deferred body".to_owned(),
+        },
+        DocumentSessionCommitMode::DeferRemoteSync,
+        "2026-04-01T00:03:00Z",
+    )?;
+    assert!(deferred.queued_update_id.is_none());
+    assert!(mgr.close_session("doc-def-reopen"));
+
+    let reopened_active = mgr.open_session(&mut conn, &mut rng, &reopen_opts)?;
+    assert!(!reopened_active.defer_initial_update);
+    assert!(reopened_active.has_pending_local_writes);
+    assert_eq!(reopened_active.text, "Deferred body");
+    let flushed = mgr.apply_edit(
+        &mut conn,
+        &mut rng,
+        "doc-def-reopen",
+        &DocumentSessionEdit::SpliceText {
+            pos: 13,
+            delete_len: 0,
+            insert: " + synced".to_owned(),
+            encoding: crate::editing::TextSpliceEncoding::Unicode,
+        },
+        DocumentSessionCommitMode::Immediate,
+        "2026-04-01T00:04:00Z",
+    )?;
+    assert!(flushed.queued_update_id.is_some());
+    assert_eq!(flushed.pending_base_version, flushed.version_vector);
+    Ok(())
+}
+
+#[test]
+fn sync_refresh_all_isolates_per_session_failures() -> Result<(), Box<dyn std::error::Error>> {
+    use tearleads_client::ports::{SqlQuery, StoragePort as _};
+
+    let dir = TempTestDir::new("editing-refresh-isolate");
+    let mut conn = open_chacha_db(&dir, "refresh-iso.db", 0x18);
+    let mut rng = TestRng(47);
+    seed_container(&mut conn, "c-1")?;
+
+    let mut mgr = DocumentSessionManager::new();
+    for (lid, text) in [("doc-1-bad", "Bad"), ("doc-2-ok", "Ok")] {
+        let mut opts = OpenDocumentSessionOptions::new(lid, 140, "2026-04-01T00:00:00Z");
+        opts.container_id = Some("c-1".to_owned());
+        opts.create_if_missing = true;
+        opts.initial_text = Some(text.to_owned());
+        let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    }
+
+    // Corrupt doc-1-bad's tail update & bump snapshot_end_version so refresh reads it and fails.
+    let _ = conn.exec(&SqlQuery {
+        sql: r#"UPDATE "document_history_updates" SET update_data = '!!!corrupt!!!'
+                WHERE app_kind = 'documents' AND local_id = 'doc-1-bad'"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })?;
+    let _ = conn.exec(&SqlQuery {
+        sql: r#"UPDATE "documents" SET snapshot_end_version = 'forced-diff'
+                WHERE app_kind = 'documents' AND local_id = 'doc-1-bad'"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })?;
+
+    // Apply a valid remote update to doc-2-ok.
+    let remote = create_document_with_peer_id(241)?;
+    let base_bytes = export_updates_since(mgr.get("doc-2-ok").ok_or("missing")?.doc(), None)?;
+    import_updates(&remote, &[base_bytes.as_slice()])?;
+    let base_vv = encode_version_vector(&remote);
+    set_document_text(&remote, "Ok + remote")?;
+    let delta = export_updates_since(&remote, Some(&base_vv))?;
+    let next_vv = encode_version_vector(&remote);
+    append_history_updates(
+        &mut conn,
+        &[DocumentHistoryUpdate {
+            id: "remote:ok2".to_owned(),
+            app_kind: DOCUMENTS_APP_KIND.to_owned(),
+            local_id: "doc-2-ok".to_owned(),
+            update_data: encode_base64(&delta),
+            created_at: "2026-04-01T00:01:00Z".to_owned(),
+            state: HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                rekey_count: 0,
+            },
+        }],
+    )?;
+    let mut rec = get_document(&mut conn, DOCUMENTS_APP_KIND, "doc-2-ok")?.ok_or("missing")?;
+    rec.snapshot_end_version = next_vv;
+    let _ = upsert_document(&mut conn, &rec)?;
+
+    // sync_refresh_all reports doc-1-bad's failure AND still refreshes doc-2-ok!
+    let failures = mgr.sync_refresh_all(&mut conn);
+    assert_eq!(failures.len(), 1);
+    assert_eq!(
+        failures.first().map(|(lid, _)| lid.as_str()),
+        Some("doc-1-bad")
+    );
+    let ok_snap = mgr
+        .get("doc-2-ok")
+        .ok_or("missing")?
+        .snapshot(None, ProjectionSliceChanges::default());
+    assert_eq!(ok_snap.text, "Ok + remote");
     Ok(())
 }

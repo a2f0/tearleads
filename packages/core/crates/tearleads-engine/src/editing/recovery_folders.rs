@@ -1,7 +1,6 @@
 //! Dormant recovery folder queries and revision-gated explicit discard
 //! (`folderRecovery.ts` & `containerRecoveryPersistence.ts`).
 
-use loro::LoroDoc;
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{TombstoneReason, record_container_tombstone};
@@ -10,12 +9,13 @@ use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::hash::sha256_bytes;
 
-use crate::crdt::{decode_base64, encode_base64, import_updates};
-use crate::sync::hex_lower;
+use crate::crdt::encode_base64;
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
+use crate::sync::{SyncError, hex_lower};
 
 use super::error::EditingError;
 use super::local_projection_queries::{
-    col_non_empty_str, col_str, query_rows, read_container_metadata_fields,
+    col_non_empty_str, query_rows, read_container_metadata_fields,
 };
 use super::session_types::CONTAINER_METADATA_APP_KIND;
 
@@ -59,7 +59,7 @@ struct RecoverySnapshotDetail {
     revision: String,
     pending_update_count: usize,
     has_structural_intent: bool,
-    metadata_snapshot: String,
+    has_metadata_history: bool,
 }
 
 struct RecoveryFolderTables {
@@ -195,14 +195,8 @@ fn compute_recovery_snapshot<S: StoragePort + ?Sized>(
         .filter(|r| col_non_empty_str(r, "update_id").is_some())
         .count();
     let has_structural_intent = !t.creates.is_empty() || !t.moves.is_empty() || !t.links.is_empty();
-    let metadata_snapshot = if t.meta_docs.is_empty() {
-        String::new()
-    } else {
-        t.meta_cps
-            .first()
-            .and_then(|r| col_str(r, "snapshot"))
-            .unwrap_or_default()
-    };
+    let has_metadata_history =
+        !t.meta_docs.is_empty() && (!t.meta_cps.is_empty() || !t.meta_updates.is_empty());
 
     let payload = json!([
         sql_row_to_json(dormant_row),
@@ -226,7 +220,7 @@ fn compute_recovery_snapshot<S: StoragePort + ?Sized>(
         revision,
         pending_update_count,
         has_structural_intent,
-        metadata_snapshot,
+        has_metadata_history,
     }))
 }
 
@@ -289,14 +283,18 @@ pub fn list_recovery_folders<S: StoragePort + ?Sized>(
         let Some(snap) = compute_recovery_snapshot(storage, &cid, &org_id)? else {
             continue;
         };
-        let (name, icon, primary_document_id) = if snap.metadata_snapshot.is_empty() {
-            ("Untitled folder".to_owned(), None, None)
-        } else {
-            let doc = LoroDoc::new();
-            if let Ok(bytes) = decode_base64(&snap.metadata_snapshot) {
-                let _ = import_updates(&doc, &[bytes.as_slice()]);
+        let (name, icon, primary_document_id) = if snap.has_metadata_history {
+            match reconstruct_document_from_storage(storage, CONTAINER_METADATA_APP_KIND, &cid, 1) {
+                Ok(reconstructed) => {
+                    read_container_metadata_fields(&reconstructed.doc, "Untitled folder")
+                }
+                Err(SyncError::Repo(RepoError::Storage(err))) => {
+                    return Err(EditingError::Port(err));
+                }
+                Err(_) => ("Untitled folder".to_owned(), None, None),
             }
-            read_container_metadata_fields(&doc, "Untitled folder")
+        } else {
+            ("Untitled folder".to_owned(), None, None)
         };
         out.push(RecoveryFolder {
             container_id: cid,

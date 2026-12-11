@@ -117,16 +117,32 @@ function decodeWriteAccess(
   throw new Error(`Invalid engine sessionSnapshot.writeAccess: '${raw}'`);
 }
 
+function optBoolean(
+  obj: Record<string, unknown>,
+  key: string,
+  label: string,
+): boolean | undefined {
+  const value = prop(obj, key);
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "boolean") {
+    throw new Error(`Invalid engine ${label}: '${key}' must be boolean`);
+  }
+  return value;
+}
+
 export function decodeSessionSnapshot(
   res: Record<string, unknown>,
 ): EngineDocumentSessionSnapshot {
   const label = "sessionSnapshot";
+  const created = optBoolean(res, "created", label);
+  const persisted = optBoolean(res, "persisted", label);
   return {
     attachments: decodeAttachments(prop(res, "attachments"), `${label}.att`),
     calendarChanged: reqBoolean(res, "calendarChanged", label),
     canWrite: reqBoolean(res, "canWrite", label),
     contactChanged: reqBoolean(res, "contactChanged", label),
     containerId: optStringOrNull(res, "containerId", label),
+    ...(created !== undefined ? { created } : {}),
     deferInitialUpdate: reqBoolean(res, "deferInitialUpdate", label),
     documentId: optStringOrNull(res, "documentId", label),
     documentKind: reqString(res, "documentKind", label),
@@ -139,6 +155,7 @@ export function decodeSessionSnapshot(
     icon: optStringOrNull(res, "icon", label),
     localId: reqString(res, "localId", label),
     pendingBaseVersion: reqString(res, "pendingBaseVersion", label),
+    ...(persisted !== undefined ? { persisted } : {}),
     queuedUpdateId: optStringOrNull(res, "queuedUpdateId", label),
     relinkedElsewhere: reqBoolean(res, "relinkedElsewhere", label),
     rows: decodeRows(prop(res, "rows"), `${label}.rows`),
@@ -390,8 +407,10 @@ export function decodeBackfillResult(
 export function decodeCloseSessionResult(
   res: Record<string, unknown>,
 ): EngineCloseDocumentSessionResult {
+  const label = "closeDocumentSession";
   return {
-    closed: reqBoolean(res, "closed", "closeDocumentSession"),
-    localId: reqString(res, "localId", "closeDocumentSession"),
+    closed: reqBoolean(res, "closed", label),
+    discardedUnsavedEdits: reqBoolean(res, "discardedUnsavedEdits", label),
+    localId: reqString(res, "localId", label),
   };
 }

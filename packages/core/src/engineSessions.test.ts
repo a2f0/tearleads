@@ -161,10 +161,27 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       const ran = host.runIndexBackfillBatch({ batchLimit: 5 });
       expect(ran.processedDocuments).toBe(1);
       expect(ran.done).toBe(true);
+      expect(
+        dirtyEngineSlicesForMethod("runIndexBackfillBatch", probe),
+      ).toEqual([]);
+      expect(dirtyEngineSlicesForMethod("runIndexBackfillBatch", ran)).toEqual([
+        "explorer",
+        "calendar",
+        "system-monitor",
+      ]);
       expect(host.searchDocuments("draft")).toEqual(["doc-ts-1"]);
 
-      expect(host.closeDocumentSession("doc-ts-1").closed).toBe(true);
-      expect(host.closeDocumentSession("doc-ts-1").closed).toBe(false);
+      const closedFirst = host.closeDocumentSession("doc-ts-1");
+      expect(closedFirst).toEqual({
+        closed: true,
+        discardedUnsavedEdits: false,
+        localId: "doc-ts-1",
+      });
+      expect(host.closeDocumentSession("doc-ts-1")).toEqual({
+        closed: false,
+        discardedUnsavedEdits: false,
+        localId: "doc-ts-1",
+      });
     } finally {
       host.dispose();
       db.close();
@@ -179,6 +196,7 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       if (method === "closeDocumentSession") {
         return {
           closed: true,
+          discardedUnsavedEdits: Boolean(Reflect.get(params, "discardUnsaved")),
           localId: String(Reflect.get(params, "localId") ?? ""),
         };
       }
@@ -198,8 +216,14 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       throw new Error(`unexpected method ${method}`);
     }, "async-seed");
 
-    const closeRes = await asyncHost.closeDocumentSession("doc-a");
-    expect(closeRes).toEqual({ closed: true, localId: "doc-a" });
+    const closeRes = await asyncHost.closeDocumentSession("doc-a", {
+      discardUnsaved: true,
+    });
+    expect(closeRes).toEqual({
+      closed: true,
+      discardedUnsavedEdits: true,
+      localId: "doc-a",
+    });
     const bfRes = await asyncHost.runIndexBackfillBatch({ batchLimit: 4 });
     expect(bfRes.processedDocuments).toBe(2);
     expect(bfRes.done).toBe(true);
@@ -225,7 +249,15 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
         persisted: true,
       }),
     ).toContain("contacts");
+    expect(dirtyEngineSlicesForMethod("applyDocumentSessionEdit")).toContain(
+      "explorer",
+    );
     expect(dirtyEngineSlicesForMethod("runIndexBackfillBatch")).toEqual([]);
+    expect(
+      dirtyEngineSlicesForMethod("runIndexBackfillBatch", {
+        processedDocuments: 1,
+      }),
+    ).toEqual(["explorer", "calendar", "system-monitor"]);
     expect(
       dirtyEngineSlicesForMethod("runIndexBackfillBatch", {
         backfillChanged: true,

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRowAttribution};
 use tearleads_engine::editing::{
     DocumentAttributionInterval, DocumentSessionCommitMode, DocumentSessionEdit, EditingError,
@@ -11,6 +12,7 @@ use tearleads_engine::editing::{
 };
 
 use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands_doc_mutations::parse_byte_length;
 
 pub(crate) fn map_editing_error(err: &EditingError) -> (&'static str, String) {
     let code = match err {
@@ -77,14 +79,41 @@ fn parse_nullable_string_map(
     Ok(out)
 }
 
-fn parse_attachment(val: &Value) -> Result<DocumentAttachment, (&'static str, String)> {
-    Ok(DocumentAttachment {
-        slot_id: req_str(val, "slotId")?.to_owned(),
-        name: req_str(val, "name")?.to_owned(),
-        mime_type: opt_str(val, "mimeType")?.map(str::to_owned),
-        byte_length: val.get("byteLength").and_then(Value::as_u64).unwrap_or(0),
-        content_sha256: req_str(val, "contentSha256")?.to_owned(),
-    })
+fn parse_attachment(
+    local_id: &str,
+    val: &Value,
+    now_iso: &str,
+) -> Result<(DocumentAttachment, Option<AttachmentBlobProjectionRecord>), (&'static str, String)> {
+    let slot_id = req_str(val, "slotId")?.to_owned();
+    let name = req_str(val, "name")?.to_owned();
+    let mime_type = opt_str(val, "mimeType")?.map(str::to_owned);
+    let byte_length = parse_byte_length(val)?;
+    let content_sha256 = req_str(val, "contentSha256")?.to_owned();
+    let projection = if let Some(storage_key) = opt_str(val, "storageKey")? {
+        Some(AttachmentBlobProjectionRecord {
+            local_id: local_id.to_owned(),
+            slot_id: slot_id.clone(),
+            blob_id: opt_str(val, "blobId")?.map(str::to_owned),
+            storage_key: storage_key.to_owned(),
+            mime_type: mime_type.clone(),
+            byte_length: i64::try_from(byte_length).unwrap_or(i64::MAX),
+            content_sha256: content_sha256.clone(),
+            updated_at: now_iso.to_owned(),
+            detached_at: None,
+        })
+    } else {
+        None
+    };
+    Ok((
+        DocumentAttachment {
+            slot_id,
+            name,
+            mime_type,
+            byte_length,
+            content_sha256,
+        },
+        projection,
+    ))
 }
 
 fn parse_usize_field(val: &Value, field: &str) -> Result<usize, (&'static str, String)> {
@@ -126,8 +155,11 @@ pub(crate) fn parse_commit_mode(
 }
 
 fn parse_attachment_edit(
+    local_id: &str,
     kind: &str,
     val: &Value,
+    now_iso: &str,
+    projections: &mut Vec<AttachmentBlobProjectionRecord>,
 ) -> Result<DocumentSessionEdit, (&'static str, String)> {
     match kind {
         "addAttachments" => {
@@ -142,7 +174,11 @@ fn parse_attachment_edit(
                 })?;
             let mut attachments = Vec::with_capacity(arr.len());
             for item in arr {
-                attachments.push(parse_attachment(item)?);
+                let (att, proj) = parse_attachment(local_id, item, now_iso)?;
+                if let Some(record) = proj {
+                    projections.push(record);
+                }
+                attachments.push(att);
             }
             Ok(DocumentSessionEdit::AddAttachments {
                 attachments,
@@ -160,8 +196,12 @@ fn parse_attachment_edit(
                     "replaceAttachment requires 'attachment' object".to_owned(),
                 )
             })?;
+            let (attachment, proj) = parse_attachment(local_id, raw, now_iso)?;
+            if let Some(record) = proj {
+                projections.push(record);
+            }
             Ok(DocumentSessionEdit::ReplaceAttachment {
-                attachment: parse_attachment(raw)?,
+                attachment,
                 settle_deferred_initial_update: opt_bool(
                     val,
                     "settleDeferredInitialUpdate",
@@ -239,10 +279,12 @@ fn parse_text_or_field_edit(
     }
 }
 
-pub(crate) fn parse_session_edit(
+fn parse_session_edit_inner(
+    local_id: &str,
     val: &Value,
     default_user_id: &str,
     now_iso: &str,
+    projections: &mut Vec<AttachmentBlobProjectionRecord>,
 ) -> Result<DocumentSessionEdit, (&'static str, String)> {
     let kind = req_str(val, "kind")?;
     match kind {
@@ -263,11 +305,8 @@ pub(crate) fn parse_session_edit(
         "deleteRow" => Ok(DocumentSessionEdit::DeleteRow {
             row_id: req_str(val, "rowId")?.to_owned(),
         }),
-        "reorderRows" => Ok(DocumentSessionEdit::ReorderRows {
-            ordered_row_ids: parse_string_list(val, "orderedRowIds")?,
-        }),
         "addAttachments" | "replaceAttachment" | "removeAttachments" => {
-            parse_attachment_edit(kind, val)
+            parse_attachment_edit(local_id, kind, val, now_iso, projections)
         }
         "batch" => {
             let arr = val
@@ -276,12 +315,29 @@ pub(crate) fn parse_session_edit(
                 .ok_or_else(|| ("invalid_params", "batch requires 'edits' array".to_owned()))?;
             let mut edits = Vec::with_capacity(arr.len());
             for item in arr {
-                edits.push(parse_session_edit(item, default_user_id, now_iso)?);
+                edits.push(parse_session_edit_inner(
+                    local_id,
+                    item,
+                    default_user_id,
+                    now_iso,
+                    projections,
+                )?);
             }
             Ok(DocumentSessionEdit::Batch(edits))
         }
         other => Err(("invalid_params", format!("unknown edit kind '{other}'"))),
     }
+}
+
+pub(crate) fn parse_session_edit_with_attachments(
+    local_id: &str,
+    val: &Value,
+    default_user_id: &str,
+    now_iso: &str,
+) -> Result<(DocumentSessionEdit, Vec<AttachmentBlobProjectionRecord>), (&'static str, String)> {
+    let mut projections = Vec::new();
+    let edit = parse_session_edit_inner(local_id, val, default_user_id, now_iso, &mut projections)?;
+    Ok((edit, projections))
 }
 
 pub(crate) fn parse_attribution_segments(

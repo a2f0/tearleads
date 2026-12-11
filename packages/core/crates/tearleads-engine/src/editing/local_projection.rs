@@ -15,41 +15,12 @@ use super::local_projection_queries::{
     ContainerProjectionDelta, ProjectionContainerNode, ProjectionDocumentSummary,
     load_container_projection_nodes, query_container_document_summaries,
 };
+pub use super::local_projection_queries::{DiscoveredDocumentTarget, LocalProjectionSnapshot};
 pub use super::reconcile_signals::{
     LocalProjectionHydrationStatus, LocalProjectionReconcileReason, LocalProjectionReconcileSignal,
     ReconcileSignalState, has_remote_backed_container_membership_growth,
     is_reconcilable_container_node, is_remote_backed_container_node,
 };
-
-/// Discovered remote document target produced by the primer (`DiscoveredDocumentTarget`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiscoveredDocumentTarget {
-    /// Owning container identifier.
-    pub container_id: String,
-    /// Server document identifier.
-    pub document_id: String,
-    /// Local document identifier.
-    pub local_id: String,
-    /// `true` when the local document is an unhydrated shell awaiting its initial pull.
-    pub needs_initial_pull: bool,
-}
-
-/// Observable read snapshot of [`LocalProjectionCoordinator`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct LocalProjectionSnapshot {
-    /// Whether the container tree has been hydrated from SQLite.
-    pub ready: bool,
-    /// Whether initial container summaries hydration has triggered.
-    pub hydrated_container_summaries: bool,
-    /// Currently selected active container ID, if any.
-    pub active_container_id: Option<String>,
-    /// Materialized container tree nodes.
-    pub containers: Vec<ProjectionContainerNode>,
-    /// Cached per-container document summaries.
-    pub document_summaries_by_container_id: BTreeMap<String, Vec<ProjectionDocumentSummary>>,
-    /// Merged linked container IDs per server `document_id`.
-    pub linked_container_ids_by_document_id: BTreeMap<String, Vec<String>>,
-}
 
 /// Stateful device-first local projection coordinator (`LocalProjectionStore`).
 #[derive(Debug, Clone, Default)]
@@ -282,23 +253,36 @@ impl LocalProjectionCoordinator {
             self.hydrated_container_ids.remove(&delta.container_id);
             return false;
         }
-        let changed_list = self
+        let prev_doc_ids: BTreeSet<String> = self
             .summaries_by_container_id
             .get(&delta.container_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.document_id.clone())
+            .collect();
+        let incoming_doc_ids: BTreeSet<String> = delta
+            .document_summaries
+            .iter()
+            .filter_map(|s| s.document_id.clone())
+            .collect();
+        let container_id = delta.container_id;
+        let changed_list = self
+            .summaries_by_container_id
+            .get(&container_id)
             .is_none_or(|prev| *prev != delta.document_summaries);
         if changed_list {
             let next_gen = self
                 .summary_generation_by_container_id
-                .get(&delta.container_id)
+                .get(&container_id)
                 .copied()
                 .unwrap_or(0)
                 .saturating_add(1);
             self.summary_generation_by_container_id
-                .insert(delta.container_id.clone(), next_gen);
+                .insert(container_id.clone(), next_gen);
         }
         self.summaries_by_container_id
-            .insert(delta.container_id.clone(), delta.document_summaries);
-        self.hydrated_container_ids.insert(delta.container_id);
+            .insert(container_id.clone(), delta.document_summaries);
+        self.hydrated_container_ids.insert(container_id.clone());
 
         let mut changed_links = false;
         for (doc_id, links) in delta.linked_container_ids_by_document_id {
@@ -306,6 +290,33 @@ impl LocalProjectionCoordinator {
                 self.linked_container_ids_by_document_id
                     .insert(doc_id, links);
                 changed_links = true;
+            }
+        }
+        for dropped_doc_id in prev_doc_ids.difference(&incoming_doc_ids) {
+            let still_present_elsewhere =
+                self.summaries_by_container_id.iter().any(|(cid, list)| {
+                    cid != &container_id
+                        && list
+                            .iter()
+                            .any(|s| s.document_id.as_deref() == Some(dropped_doc_id.as_str()))
+                });
+            if !still_present_elsewhere {
+                if self
+                    .linked_container_ids_by_document_id
+                    .remove(dropped_doc_id)
+                    .is_some()
+                {
+                    changed_links = true;
+                }
+            } else if let Some(links) = self
+                .linked_container_ids_by_document_id
+                .get_mut(dropped_doc_id)
+            {
+                let before_len = links.len();
+                links.retain(|cid| cid != &container_id);
+                if links.len() != before_len {
+                    changed_links = true;
+                }
             }
         }
         changed_list || changed_links

@@ -49,6 +49,8 @@ mod tests_security;
 #[cfg(test)]
 mod tests_sessions;
 #[cfg(test)]
+mod tests_sessions_guards;
+#[cfg(test)]
 mod tests_slices;
 #[cfg(test)]
 mod tests_sync;

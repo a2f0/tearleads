@@ -17,6 +17,12 @@ export interface EngineDocumentSessionAttachment {
   readonly contentSha256: string;
 }
 
+export interface EngineDocumentSessionAttachmentInput
+  extends EngineDocumentSessionAttachment {
+  readonly storageKey?: string;
+  readonly blobId?: string | null;
+}
+
 export interface EngineDocumentSessionRow {
   readonly id: string;
   readonly fields: Readonly<Record<string, string>>;
@@ -80,17 +86,13 @@ export type EngineDocumentSessionEdit =
     }
   | { readonly kind: "deleteRow"; readonly rowId: string }
   | {
-      readonly kind: "reorderRows";
-      readonly orderedRowIds: ReadonlyArray<string>;
-    }
-  | {
       readonly kind: "addAttachments";
-      readonly attachments: ReadonlyArray<EngineDocumentSessionAttachment>;
+      readonly attachments: ReadonlyArray<EngineDocumentSessionAttachmentInput>;
       readonly settleDeferredInitialUpdate?: boolean;
     }
   | {
       readonly kind: "replaceAttachment";
-      readonly attachment: EngineDocumentSessionAttachment;
+      readonly attachment: EngineDocumentSessionAttachmentInput;
       readonly settleDeferredInitialUpdate?: boolean;
     }
   | {
@@ -115,6 +117,8 @@ export type EngineApplyDocumentSessionEditInput =
       readonly edit: EngineDocumentSessionEdit;
       readonly commitMode?: EngineDocumentSessionCommitMode;
       readonly userId?: string;
+      readonly blobKeyBase64?: string;
+      readonly blobNamespace?: string;
     };
 
 export interface EngineDocumentSessionSnapshot {
@@ -142,11 +146,18 @@ export interface EngineDocumentSessionSnapshot {
   readonly queuedUpdateId: string | null;
   readonly contactChanged: boolean;
   readonly calendarChanged: boolean;
+  readonly created?: boolean | undefined;
+  readonly persisted?: boolean | undefined;
+}
+
+export interface EngineCloseDocumentSessionOptions {
+  readonly discardUnsaved?: boolean;
 }
 
 export interface EngineCloseDocumentSessionResult {
   readonly localId: string;
   readonly closed: boolean;
+  readonly discardedUnsavedEdits: boolean;
 }
 
 export interface EngineDocumentAttributionInterval {
@@ -288,7 +299,10 @@ export interface EngineSessionMethods {
   applyDocumentSessionEdit(
     params: EngineApplyDocumentSessionEditInput,
   ): EngineDocumentSessionSnapshot;
-  closeDocumentSession(localId: string): EngineCloseDocumentSessionResult;
+  closeDocumentSession(
+    localId: string,
+    options?: EngineCloseDocumentSessionOptions,
+  ): EngineCloseDocumentSessionResult;
   inspectDocumentHistory(
     params: EngineInspectDocumentHistoryInput,
   ): EngineInspectDocumentHistoryResult;

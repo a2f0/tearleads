@@ -210,7 +210,7 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
                 let _ = state.editing_sessions.close_session(local_id);
             }
         }
-        "restoreBackup" | "deleteContainers" => {
+        "restoreBackup" => {
             state.editing_sessions.clear();
         }
         "syncStep"

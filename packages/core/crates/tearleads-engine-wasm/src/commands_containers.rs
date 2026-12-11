@@ -17,7 +17,7 @@ use tearleads_client::repos::search::{
 };
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
 pub(crate) fn encode_container_summary(c: &ContainerRecord) -> Value {
@@ -219,6 +219,16 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
         ContainerDeleteOutcome::Deleted { present, all_ids } => {
             if let Some(ref mut sync) = state.sync {
                 sync.engine.drop_container_lanes(&all_ids);
+            }
+            if !state.editing_sessions.is_empty() {
+                let now_iso = format_epoch_ms_iso(host.now_ms());
+                let mut rng = HostRng::new(host);
+                let _ = state.editing_sessions.reconcile_deleted_containers(
+                    &mut storage,
+                    &mut rng,
+                    &all_ids,
+                    &now_iso,
+                );
             }
             Ok(json!({ "deletedCount": present }))
         }

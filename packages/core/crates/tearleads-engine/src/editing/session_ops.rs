@@ -1,23 +1,25 @@
 //! Fine-grained CRDT mutation operators over [`loro::LoroDoc`] for all 26
 //! Tearleads document kinds (incremental text splices, single/batch field
-//! updates, row upsert/replace/delete/reorder, attachment add/replace/remove,
-//! and icon updates).
+//! updates, row upsert/replace/delete, attachment add/replace/remove, and icon
+//! updates). Every edit — including [`DocumentSessionEdit::Batch`] — validates
+//! upfront without forking the document and seals into a single CRDT commit.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, ValueOrContainer};
 
 use crate::crdt::document_shape::{
-    DOCUMENT_CONTENT_MAP_KEY, DOCUMENT_ROWS_LIST_KEY, DOCUMENT_TEXT_KEY, DocumentAttachment,
-    DocumentRow, DocumentRowAttribution, add_document_attachments, delete_document_row,
-    list_document_attachments, list_document_rows, remove_document_attachments, set_document_text,
-    upsert_document_row, write_structured_fields,
+    DOCUMENT_CONTENT_MAP_KEY, DOCUMENT_FIELDS_MAP_KEY, DOCUMENT_METADATA_MAP_KEY,
+    DOCUMENT_ROWS_LIST_KEY, DOCUMENT_TEXT_KEY, DocumentAttachment, DocumentRowAttribution,
+    list_document_attachments,
 };
 
 use super::error::EditingError;
-use super::session_types::{DocumentSessionEdit, TextSpliceEncoding, write_stored_document_icon};
+use super::session_ops_validate::{validate_attachment, validate_edit_plan};
+use super::session_types::{DocumentSessionEdit, TextSpliceEncoding, normalize_icon_id};
 
 const ATTACHMENT_KEY_PREFIX: &str = "attachment:";
+const DOCUMENT_ICON_KEY: &str = "icon";
 const ROW_META_PREFIX: &str = "@";
 const ROW_ID_KEY: &str = "@id";
 const ROW_CREATED_BY_KEY: &str = "@createdBy";
@@ -34,145 +36,261 @@ pub(crate) struct AppliedEditOutcome {
     pub settle_deferred: bool,
 }
 
-fn find_row_map(list: &LoroList, row_id: &str) -> Option<LoroMap> {
+fn read_map_str(map: &LoroMap, key: &str) -> Option<String> {
+    match map.get(key) {
+        Some(ValueOrContainer::Value(LoroValue::String(s))) => Some((*s).clone()),
+        _ => None,
+    }
+}
+
+fn find_row_index_and_map(list: &LoroList, row_id: &str) -> Option<(usize, LoroMap)> {
     for idx in 0..list.len() {
         if let Some(ValueOrContainer::Container(Container::Map(map))) = list.get(idx)
-            && matches!(
-                map.get(ROW_ID_KEY),
-                Some(ValueOrContainer::Value(LoroValue::String(ref id))) if id.as_str() == row_id
-            )
+            && read_map_str(&map, ROW_ID_KEY).as_deref() == Some(row_id)
         {
-            return Some(map);
+            return Some((idx, map));
         }
     }
     None
 }
 
-fn replace_row_fields(
+fn apply_field_patch_no_commit(
+    doc: &LoroDoc,
+    patch: &BTreeMap<String, Option<String>>,
+) -> Result<bool, EditingError> {
+    if patch.is_empty() {
+        return Ok(false);
+    }
+    let fields = doc.get_map(DOCUMENT_FIELDS_MAP_KEY);
+    let mut changed = false;
+    for (key, maybe_val) in patch {
+        match maybe_val {
+            Some(val) => {
+                if read_map_str(&fields, key).as_deref() != Some(val.as_str()) {
+                    fields
+                        .insert(key, val.as_str())
+                        .map_err(crate::crdt::EngineCrdtError::from)?;
+                    changed = true;
+                }
+            }
+            None => {
+                if fields.get(key).is_some() {
+                    fields
+                        .delete(key)
+                        .map_err(crate::crdt::EngineCrdtError::from)?;
+                    changed = true;
+                }
+            }
+        }
+    }
+    Ok(changed)
+}
+
+fn write_icon_no_commit(doc: &LoroDoc, icon: Option<&str>) -> Result<bool, EditingError> {
+    let map = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
+    let current = map.get(DOCUMENT_ICON_KEY);
+    let next = normalize_icon_id(icon);
+    match next {
+        None => {
+            if current.is_none() {
+                return Ok(false);
+            }
+            map.delete(DOCUMENT_ICON_KEY)
+                .map_err(crate::crdt::EngineCrdtError::from)?;
+            Ok(true)
+        }
+        Some(slug) => {
+            if matches!(
+                current,
+                Some(ValueOrContainer::Value(LoroValue::String(ref existing)))
+                    if existing.as_str() == slug.as_str()
+            ) {
+                return Ok(false);
+            }
+            map.insert(DOCUMENT_ICON_KEY, slug.as_str())
+                .map_err(crate::crdt::EngineCrdtError::from)?;
+            Ok(true)
+        }
+    }
+}
+
+fn upsert_row_no_commit(
     doc: &LoroDoc,
     row_id: &str,
     fields: &BTreeMap<String, String>,
+    replace_all_fields: bool,
     attribution: &DocumentRowAttribution,
 ) -> Result<bool, EditingError> {
     let list = doc.get_list(DOCUMENT_ROWS_LIST_KEY);
-    let Some(row_map) = find_row_map(&list, row_id) else {
-        upsert_document_row(doc, row_id, fields, attribution)?;
-        return Ok(true);
+    let (row_map, created) = if let Some((_, existing)) = find_row_index_and_map(&list, row_id) {
+        (existing, false)
+    } else {
+        let created_map = list
+            .push_container(LoroMap::new())
+            .map_err(crate::crdt::EngineCrdtError::from)?;
+        created_map
+            .insert(ROW_ID_KEY, row_id)
+            .map_err(crate::crdt::EngineCrdtError::from)?;
+        created_map
+            .insert(ROW_CREATED_BY_KEY, attribution.user_id.as_str())
+            .map_err(crate::crdt::EngineCrdtError::from)?;
+        created_map
+            .insert(ROW_CREATED_AT_KEY, attribution.at.as_str())
+            .map_err(crate::crdt::EngineCrdtError::from)?;
+        (created_map, true)
     };
-    let mut existing_keys = Vec::new();
-    row_map.for_each(|key, _| {
-        if !key.starts_with(ROW_META_PREFIX) {
-            existing_keys.push(key.to_owned());
-        }
-    });
-    let mut changed = false;
-    for key in &existing_keys {
-        if !fields.contains_key(key) {
-            row_map
-                .delete(key)
-                .map_err(crate::crdt::EngineCrdtError::from)?;
-            changed = true;
+
+    let mut changed = created;
+    if replace_all_fields && !created {
+        let mut existing_keys = Vec::new();
+        row_map.for_each(|key, _| {
+            if !key.starts_with(ROW_META_PREFIX) {
+                existing_keys.push(key.to_owned());
+            }
+        });
+        for key in &existing_keys {
+            if !fields.contains_key(key) {
+                row_map
+                    .delete(key)
+                    .map_err(crate::crdt::EngineCrdtError::from)?;
+                changed = true;
+            }
         }
     }
     for (key, value) in fields {
         if key.starts_with(ROW_META_PREFIX) {
             continue;
         }
-        let same = matches!(
-            row_map.get(key),
-            Some(ValueOrContainer::Value(LoroValue::String(ref cur))) if cur.as_str() == value.as_str()
-        );
-        if !same {
+        let same = !created && read_map_str(&row_map, key).as_deref() == Some(value.as_str());
+        if !same || !replace_all_fields {
             row_map
                 .insert(key, value.as_str())
                 .map_err(crate::crdt::EngineCrdtError::from)?;
             changed = true;
         }
     }
-    if changed {
+    if changed || !replace_all_fields {
         row_map
             .insert(ROW_UPDATED_BY_KEY, attribution.user_id.as_str())
             .map_err(crate::crdt::EngineCrdtError::from)?;
         row_map
             .insert(ROW_UPDATED_AT_KEY, attribution.at.as_str())
             .map_err(crate::crdt::EngineCrdtError::from)?;
-        doc.commit();
+        changed = true;
     }
     Ok(changed)
 }
 
-/// Reorders `doc.get_list("rows")` according to `ordered_row_ids`, keeping any
-/// unmentioned rows in their existing relative trailing order so no row data is
-/// dropped. Returns `true` if the row order changed.
-///
-/// # Errors
-/// Returns [`EditingError::Crdt`] if Loro list/map mutations fail.
-pub fn reorder_document_rows(
-    doc: &LoroDoc,
-    ordered_row_ids: &[String],
-) -> Result<bool, EditingError> {
-    let current = list_document_rows(doc);
-    if current.len() <= 1 || ordered_row_ids.is_empty() {
-        return Ok(false);
-    }
-    let mut by_id: BTreeMap<&str, &DocumentRow> = BTreeMap::new();
-    for row in &current {
-        by_id.insert(row.id.as_str(), row);
-    }
-
-    let mut reordered: Vec<&DocumentRow> = Vec::with_capacity(current.len());
-    let mut placed: BTreeSet<&str> = BTreeSet::new();
-    for id in ordered_row_ids {
-        if let Some(&row) = by_id.get(id.as_str())
-            && placed.insert(row.id.as_str())
-        {
-            reordered.push(row);
-        }
-    }
-    for row in &current {
-        if placed.insert(row.id.as_str()) {
-            reordered.push(row);
-        }
-    }
-
-    let already_ordered = current
-        .iter()
-        .zip(reordered.iter())
-        .all(|(lhs, rhs)| lhs.id == rhs.id);
-    if already_ordered {
-        return Ok(false);
-    }
-
-    let cloned_rows: Vec<DocumentRow> = reordered.into_iter().cloned().collect();
+fn delete_row_no_commit(doc: &LoroDoc, row_id: &str) -> Result<bool, EditingError> {
     let list = doc.get_list(DOCUMENT_ROWS_LIST_KEY);
-    list.clear().map_err(crate::crdt::EngineCrdtError::from)?;
-    for row in &cloned_rows {
-        let map = list
-            .push_container(LoroMap::new())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        map.insert(ROW_ID_KEY, row.id.as_str())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        map.insert(ROW_CREATED_BY_KEY, row.created_by.as_str())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        map.insert(ROW_CREATED_AT_KEY, row.created_at.as_str())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        map.insert(ROW_UPDATED_BY_KEY, row.updated_by.as_str())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        map.insert(ROW_UPDATED_AT_KEY, row.updated_at.as_str())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        for (key, val) in &row.fields {
-            if !key.starts_with(ROW_META_PREFIX) {
-                map.insert(key, val.as_str())
-                    .map_err(crate::crdt::EngineCrdtError::from)?;
-            }
-        }
-    }
-    doc.commit();
+    let Some((idx, _)) = find_row_index_and_map(&list, row_id) else {
+        return Ok(false);
+    };
+    list.delete(idx, 1)
+        .map_err(crate::crdt::EngineCrdtError::from)?;
     Ok(true)
 }
 
+fn next_attachment_order(doc: &LoroDoc) -> i64 {
+    let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
+    let mut existing = Vec::new();
+    content.for_each(|key, val| {
+        if key.starts_with(ATTACHMENT_KEY_PREFIX)
+            && let ValueOrContainer::Container(Container::Map(map)) = val
+        {
+            let order = match map.get("order") {
+                Some(ValueOrContainer::Value(LoroValue::I64(n))) => Some(n),
+                Some(ValueOrContainer::Value(LoroValue::Double(f))) if f.is_finite() =>
+                {
+                    #[allow(clippy::cast_possible_truncation)]
+                    Some(f as i64)
+                }
+                _ => None,
+            };
+            existing.push(order);
+        }
+    });
+    let mut highest = -1_i64;
+    for (idx, order) in existing.iter().enumerate() {
+        let candidate = order.unwrap_or_else(|| i64::try_from(idx).unwrap_or(0));
+        if candidate > highest {
+            highest = candidate;
+        }
+    }
+    highest.saturating_add(1)
+}
+
+fn write_attachment_map_fields(
+    att_map: &LoroMap,
+    att: &DocumentAttachment,
+) -> Result<(), EditingError> {
+    att_map
+        .insert("contentSha256", att.content_sha256.as_str())
+        .map_err(crate::crdt::EngineCrdtError::from)?;
+    att_map
+        .insert("name", att.name.as_str())
+        .map_err(crate::crdt::EngineCrdtError::from)?;
+    att_map
+        .insert(
+            "byteLength",
+            i64::try_from(att.byte_length).unwrap_or(i64::MAX),
+        )
+        .map_err(crate::crdt::EngineCrdtError::from)?;
+    match &att.mime_type {
+        Some(mime) => att_map
+            .insert("mimeType", mime.as_str())
+            .map_err(crate::crdt::EngineCrdtError::from)?,
+        None => att_map
+            .insert("mimeType", LoroValue::Null)
+            .map_err(crate::crdt::EngineCrdtError::from)?,
+    }
+    Ok(())
+}
+
+fn add_attachments_no_commit(
+    doc: &LoroDoc,
+    attachments: &[DocumentAttachment],
+) -> Result<bool, EditingError> {
+    if attachments.is_empty() {
+        return Ok(false);
+    }
+    let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
+    let mut next_order = next_attachment_order(doc);
+    for att in attachments {
+        let map_key = format!("{ATTACHMENT_KEY_PREFIX}{}", att.slot_id);
+        let att_map = match content.get(&map_key) {
+            Some(ValueOrContainer::Container(Container::Map(existing_map))) => existing_map,
+            _ => content
+                .insert_container(&map_key, LoroMap::new())
+                .map_err(crate::crdt::EngineCrdtError::from)?,
+        };
+        write_attachment_map_fields(&att_map, att)?;
+        if att_map.get("order").is_none() {
+            att_map
+                .insert("order", next_order)
+                .map_err(crate::crdt::EngineCrdtError::from)?;
+            next_order = next_order.saturating_add(1);
+        }
+    }
+    Ok(true)
+}
+
+fn replace_attachment_no_commit(
+    doc: &LoroDoc,
+    attachment: &DocumentAttachment,
+) -> Result<bool, EditingError> {
+    let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
+    let map_key = format!("{ATTACHMENT_KEY_PREFIX}{}", attachment.slot_id);
+    if let Some(ValueOrContainer::Container(Container::Map(existing))) = content.get(&map_key) {
+        write_attachment_map_fields(&existing, attachment)?;
+        return Ok(true);
+    }
+    add_attachments_no_commit(doc, std::slice::from_ref(attachment))
+}
+
 /// Replaces an existing attachment slot's metadata in place while preserving
-/// its `order`, or inserts a new slot with the next monotonic `order`.
+/// its `order`, or inserts a new slot with the next monotonic `order`, and
+/// commits once.
 ///
 /// # Errors
 /// Returns [`EditingError::Crdt`] or [`EditingError::InvalidInput`].
@@ -180,42 +298,34 @@ pub fn replace_document_attachment(
     doc: &LoroDoc,
     attachment: &DocumentAttachment,
 ) -> Result<(), EditingError> {
-    if attachment.slot_id.is_empty() || attachment.name.is_empty() {
-        return Err(EditingError::InvalidInput(
-            "attachment slot_id and name must be non-empty".to_owned(),
-        ));
-    }
-    let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
-    let map_key = format!("{ATTACHMENT_KEY_PREFIX}{}", attachment.slot_id);
-    if let Some(ValueOrContainer::Container(Container::Map(existing))) = content.get(&map_key) {
-        existing
-            .insert("contentSha256", attachment.content_sha256.as_str())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        existing
-            .insert("name", attachment.name.as_str())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        existing
-            .insert(
-                "byteLength",
-                i64::try_from(attachment.byte_length).unwrap_or(i64::MAX),
-            )
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-        match &attachment.mime_type {
-            Some(mime) => existing
-                .insert("mimeType", mime.as_str())
-                .map_err(crate::crdt::EngineCrdtError::from)?,
-            None => existing
-                .insert("mimeType", LoroValue::Null)
-                .map_err(crate::crdt::EngineCrdtError::from)?,
-        }
-        doc.commit();
-        return Ok(());
-    }
-    add_document_attachments(doc, std::slice::from_ref(attachment))?;
+    validate_attachment(attachment)?;
+    let _ = replace_attachment_no_commit(doc, attachment)?;
+    doc.commit();
     Ok(())
 }
 
-fn apply_splice_text(
+fn remove_attachments_no_commit(doc: &LoroDoc, slot_ids: &[String]) -> Result<bool, EditingError> {
+    if slot_ids.is_empty() {
+        return Ok(false);
+    }
+    let existing: BTreeSet<String> = list_document_attachments(doc)
+        .into_iter()
+        .map(|a| a.slot_id)
+        .collect();
+    let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
+    let mut removed = false;
+    for slot_id in slot_ids {
+        if existing.contains(slot_id.as_str()) {
+            content
+                .delete(&format!("{ATTACHMENT_KEY_PREFIX}{slot_id}"))
+                .map_err(crate::crdt::EngineCrdtError::from)?;
+            removed = true;
+        }
+    }
+    Ok(removed)
+}
+
+fn apply_splice_no_commit(
     doc: &LoroDoc,
     pos: usize,
     delete_len: usize,
@@ -226,15 +336,6 @@ fn apply_splice_text(
         return Ok(false);
     }
     let text = doc.get_text(DOCUMENT_TEXT_KEY);
-    let current_len = match encoding {
-        TextSpliceEncoding::Unicode => text.len_unicode(),
-        TextSpliceEncoding::Utf16 => text.len_utf16(),
-    };
-    if pos > current_len || pos.saturating_add(delete_len) > current_len {
-        return Err(EditingError::InvalidInput(format!(
-            "text splice ({pos}..+{delete_len}) exceeds document length {current_len}"
-        )));
-    }
     match encoding {
         TextSpliceEncoding::Unicode => {
             let _ = text
@@ -246,88 +347,22 @@ fn apply_splice_text(
                 .map_err(crate::crdt::EngineCrdtError::from)?;
         }
     }
-    doc.commit();
     Ok(true)
 }
 
-fn apply_attachment_removal(
-    doc: &LoroDoc,
-    slot_ids: &[String],
-) -> Result<AppliedEditOutcome, EditingError> {
-    if slot_ids.is_empty() {
-        return Ok(AppliedEditOutcome::default());
-    }
-    let existing: BTreeSet<String> = list_document_attachments(doc)
-        .into_iter()
-        .map(|a| a.slot_id)
-        .collect();
-    let refs: Vec<&str> = slot_ids
-        .iter()
-        .filter(|id| existing.contains(id.as_str()))
-        .map(String::as_str)
-        .collect();
-    if refs.is_empty() {
-        return Ok(AppliedEditOutcome::default());
-    }
-    remove_document_attachments(doc, &refs)?;
-    Ok(AppliedEditOutcome {
-        mutated: true,
-        settle_deferred: false,
-    })
-}
-
-fn apply_field_patch(
-    doc: &LoroDoc,
-    patch: &BTreeMap<String, Option<String>>,
-) -> Result<AppliedEditOutcome, EditingError> {
-    if patch.is_empty() {
-        return Ok(AppliedEditOutcome::default());
-    }
-    let before = doc.oplog_vv();
-    write_structured_fields(doc, patch)?;
-    Ok(AppliedEditOutcome {
-        mutated: doc.oplog_vv() != before,
-        settle_deferred: false,
-    })
-}
-
-fn apply_upsert_row_edit(
-    doc: &LoroDoc,
-    row_id: &str,
-    fields: &BTreeMap<String, String>,
-    replace_all_fields: bool,
-    attribution: &DocumentRowAttribution,
-) -> Result<AppliedEditOutcome, EditingError> {
-    if row_id.is_empty() {
-        return Err(EditingError::InvalidInput(
-            "row_id must not be empty".to_owned(),
-        ));
-    }
-    let mutated = if replace_all_fields {
-        replace_row_fields(doc, row_id, fields, attribution)?
-    } else {
-        let before = doc.oplog_vv();
-        upsert_document_row(doc, row_id, fields, attribution)?;
-        doc.oplog_vv() != before
-    };
-    Ok(AppliedEditOutcome {
-        mutated,
-        settle_deferred: false,
-    })
-}
-
-/// Applies one [`DocumentSessionEdit`] (or nested [`DocumentSessionEdit::Batch`])
-/// directly to `doc` in memory.
-pub(crate) fn apply_edit_to_doc(
+fn apply_edit_no_commit(
     doc: &LoroDoc,
     edit: &DocumentSessionEdit,
 ) -> Result<AppliedEditOutcome, EditingError> {
     match edit {
         DocumentSessionEdit::SetText { text } => {
-            if doc.get_text(DOCUMENT_TEXT_KEY).to_string() == *text {
+            let text_container = doc.get_text(DOCUMENT_TEXT_KEY);
+            if text_container.to_string() == *text {
                 return Ok(AppliedEditOutcome::default());
             }
-            set_document_text(doc, text)?;
+            text_container
+                .update(text, loro::UpdateOptions::default())
+                .map_err(|err| crate::crdt::EngineCrdtError::Loro(err.to_string()))?;
             Ok(AppliedEditOutcome {
                 mutated: true,
                 settle_deferred: false,
@@ -339,17 +374,23 @@ pub(crate) fn apply_edit_to_doc(
             insert,
             encoding,
         } => Ok(AppliedEditOutcome {
-            mutated: apply_splice_text(doc, *pos, *delete_len, insert, *encoding)?,
+            mutated: apply_splice_no_commit(doc, *pos, *delete_len, insert, *encoding)?,
             settle_deferred: false,
         }),
         DocumentSessionEdit::SetField { key, value } => {
             let mut patch = BTreeMap::new();
             patch.insert(key.clone(), value.clone());
-            apply_field_patch(doc, &patch)
+            Ok(AppliedEditOutcome {
+                mutated: apply_field_patch_no_commit(doc, &patch)?,
+                settle_deferred: false,
+            })
         }
-        DocumentSessionEdit::PatchFields { patch } => apply_field_patch(doc, patch),
+        DocumentSessionEdit::PatchFields { patch } => Ok(AppliedEditOutcome {
+            mutated: apply_field_patch_no_commit(doc, patch)?,
+            settle_deferred: false,
+        }),
         DocumentSessionEdit::SetIcon { icon } => Ok(AppliedEditOutcome {
-            mutated: write_stored_document_icon(doc, icon.as_deref())?,
+            mutated: write_icon_no_commit(doc, icon.as_deref())?,
             settle_deferred: false,
         }),
         DocumentSessionEdit::UpsertRow {
@@ -357,59 +398,57 @@ pub(crate) fn apply_edit_to_doc(
             fields,
             replace_all_fields,
             attribution,
-        } => apply_upsert_row_edit(doc, row_id, fields, *replace_all_fields, attribution),
-        DocumentSessionEdit::DeleteRow { row_id } => Ok(AppliedEditOutcome {
-            mutated: delete_document_row(doc, row_id)?,
+        } => Ok(AppliedEditOutcome {
+            mutated: upsert_row_no_commit(doc, row_id, fields, *replace_all_fields, attribution)?,
             settle_deferred: false,
         }),
-        DocumentSessionEdit::ReorderRows { ordered_row_ids } => Ok(AppliedEditOutcome {
-            mutated: reorder_document_rows(doc, ordered_row_ids)?,
+        DocumentSessionEdit::DeleteRow { row_id } => Ok(AppliedEditOutcome {
+            mutated: delete_row_no_commit(doc, row_id)?,
             settle_deferred: false,
         }),
         DocumentSessionEdit::AddAttachments {
             attachments,
             settle_deferred_initial_update,
-        } => {
-            let mutated = if attachments.is_empty() {
-                false
-            } else {
-                let before = doc.oplog_vv();
-                add_document_attachments(doc, attachments)?;
-                doc.oplog_vv() != before
-            };
-            Ok(AppliedEditOutcome {
-                mutated,
-                settle_deferred: *settle_deferred_initial_update,
-            })
-        }
+        } => Ok(AppliedEditOutcome {
+            mutated: add_attachments_no_commit(doc, attachments)?,
+            settle_deferred: *settle_deferred_initial_update,
+        }),
         DocumentSessionEdit::ReplaceAttachment {
             attachment,
             settle_deferred_initial_update,
-        } => {
-            let before = doc.oplog_vv();
-            replace_document_attachment(doc, attachment)?;
-            Ok(AppliedEditOutcome {
-                mutated: doc.oplog_vv() != before,
-                settle_deferred: *settle_deferred_initial_update,
-            })
-        }
-        DocumentSessionEdit::RemoveAttachments { slot_ids } => {
-            apply_attachment_removal(doc, slot_ids)
-        }
+        } => Ok(AppliedEditOutcome {
+            mutated: replace_attachment_no_commit(doc, attachment)?,
+            settle_deferred: *settle_deferred_initial_update,
+        }),
+        DocumentSessionEdit::RemoveAttachments { slot_ids } => Ok(AppliedEditOutcome {
+            mutated: remove_attachments_no_commit(doc, slot_ids)?,
+            settle_deferred: false,
+        }),
         DocumentSessionEdit::Batch(edits) => {
-            // Validate every sub-edit on a forked scratch copy first so a
-            // mid-batch error never leaves partial ops in the live document.
-            let scratch = doc.fork();
-            for item in edits {
-                let _ = apply_edit_to_doc(&scratch, item)?;
-            }
             let mut combined = AppliedEditOutcome::default();
             for item in edits {
-                let res = apply_edit_to_doc(doc, item)?;
+                let res = apply_edit_no_commit(doc, item)?;
                 combined.mutated |= res.mutated;
                 combined.settle_deferred |= res.settle_deferred;
             }
             Ok(combined)
         }
     }
+}
+
+/// Validates and applies one [`DocumentSessionEdit`] (or nested
+/// [`DocumentSessionEdit::Batch`]) directly to `doc` in memory as a single
+/// CRDT commit without forking the document.
+pub(crate) fn apply_edit_to_doc(
+    doc: &LoroDoc,
+    edit: &DocumentSessionEdit,
+) -> Result<AppliedEditOutcome, EditingError> {
+    validate_edit_plan(doc, edit)?;
+    let before = doc.oplog_vv();
+    let mut outcome = apply_edit_no_commit(doc, edit)?;
+    if outcome.mutated {
+        doc.commit();
+        outcome.mutated = doc.oplog_vv() != before;
+    }
+    Ok(outcome)
 }

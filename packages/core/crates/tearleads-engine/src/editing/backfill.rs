@@ -23,6 +23,7 @@ use crate::projectors::{
     ORGANIZATION_PROFILE_DOCUMENT_KIND, extract_document_calendar_projection,
     extract_document_search_projection, project_loro_document_with_projector_rows,
 };
+use crate::sync::SyncError;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 pub use super::backfill_queries::{
@@ -310,6 +311,19 @@ fn backfill_containers_bounded<S: StoragePort + ?Sized>(
     Ok((processed, pruned))
 }
 
+fn is_backfill_document_decode_error(err: &EditingError) -> bool {
+    matches!(
+        err,
+        EditingError::Crdt(_)
+            | EditingError::Repo(RepoError::CorruptRow { .. })
+            | EditingError::Sync(
+                SyncError::Crdt(_)
+                    | SyncError::Protocol(_)
+                    | SyncError::Repo(RepoError::CorruptRow { .. })
+            )
+    )
+}
+
 /// Executes one bounded incremental backfill batch from the start of the
 /// stale-document ordering across `document_search_content`,
 /// `document_calendar_index`, and `container_search_content`.
@@ -348,11 +362,19 @@ pub fn run_index_backfill_batch_with_cursor<S: StoragePort + ?Sized>(
         pruned_document_orphans = prune_document_orphans_bounded(storage, batch_limit)?;
         let candidates = list_stale_documents(storage, batch_limit, after_document_local_id)?;
         for candidate in &candidates {
-            last_visited_local_id = Some(candidate.local_id.clone());
             match backfill_one_document(storage, candidate) {
-                Ok(true) => processed_documents += 1,
-                Ok(false) => {}
-                Err(_) => failed_documents += 1,
+                Ok(true) => {
+                    processed_documents += 1;
+                    last_visited_local_id = Some(candidate.local_id.clone());
+                }
+                Ok(false) => {
+                    last_visited_local_id = Some(candidate.local_id.clone());
+                }
+                Err(err) if is_backfill_document_decode_error(&err) => {
+                    failed_documents += 1;
+                    last_visited_local_id = Some(candidate.local_id.clone());
+                }
+                Err(err) => return Err(err),
             }
         }
         let (ctr_processed, ctr_pruned) = backfill_containers_bounded(storage, batch_limit)?;

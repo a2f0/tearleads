@@ -288,7 +288,15 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
     let ids: Vec<&str> = snap.rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids, vec!["r1", "r2", "r3"]);
 
-    // Replace all fields on r2 (drops "notes"), reorder r3 before r1, delete r1.
+    // Replace all fields on r2 (drops "notes") and delete r1 in a single CRDT commit.
+    let stops_before = crate::editing::DocumentHistoryViewer::open_from_storage(
+        &mut conn,
+        crate::editing::DOCUMENTS_APP_KIND,
+        "doc-todo",
+    )?
+    .ok_or("missing history viewer")?
+    .stops()
+    .len();
     let snap = mgr.apply_edit(
         &mut conn,
         &mut rng,
@@ -300,9 +308,6 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
                 replace_all_fields: true,
                 attribution: attr,
             },
-            DocumentSessionEdit::ReorderRows {
-                ordered_row_ids: vec!["r3".to_owned(), "r2".to_owned(), "r1".to_owned()],
-            },
             DocumentSessionEdit::DeleteRow {
                 row_id: "r1".to_owned(),
             },
@@ -311,15 +316,25 @@ fn rows_upsert_delete_reorder_and_attachments_add_replace_remove()
         "2026-04-01T00:02:00Z",
     )?;
     let ids: Vec<&str> = snap.rows.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(ids, vec!["r3", "r2"]);
+    assert_eq!(ids, vec!["r2", "r3"]);
     assert!(
         !snap
             .rows
-            .get(1)
+            .first()
             .ok_or("r2 missing")?
             .fields
             .contains_key("notes")
     );
+    let stops_after = crate::editing::DocumentHistoryViewer::open_from_storage(
+        &mut conn,
+        crate::editing::DOCUMENTS_APP_KIND,
+        "doc-todo",
+    )?
+    .ok_or("missing history viewer")?
+    .stops()
+    .len();
+    // Batch commits into at most one new history stop (never N stops for N sub-edits).
+    assert!(stops_after <= stops_before + 1);
     verify_attachment_mutations(&mut conn, &mut rng, &mut mgr)
 }
 

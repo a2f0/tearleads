@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::attachments::{
+    AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
+};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, get_document_projection,
     list_document_container_links, replace_document_container_links, upsert_document,
@@ -291,6 +294,7 @@ pub(super) struct StorageRefreshOutcome {
     pub pending_base_version: String,
     pub last_durable_version: String,
     pub has_queued_updates: bool,
+    pub birth_settled: bool,
 }
 
 fn merge_storage_history_into_doc<S: StoragePort + ?Sized>(
@@ -358,11 +362,15 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
         }
     }
     let has_queued_updates = !list_queued_history_updates(storage, app_kind, local_id)?.is_empty();
+    let birth_settled = has_queued_updates
+        || fresh.document_id.is_some()
+        || (!next_pending_base.is_empty() && next_pending_base != empty_version_vector());
     Ok(Some(StorageRefreshOutcome {
         record: fresh,
         pending_base_version: next_pending_base,
         last_durable_version: next_durable,
         has_queued_updates,
+        birth_settled,
     }))
 }
 
@@ -376,6 +384,7 @@ pub(super) struct DeltaPersistInput<'a> {
     pub last_durable_version: &'a str,
     pub unsaved_local_edits: bool,
     pub effective_defer: bool,
+    pub attachment_projections: &'a [AttachmentBlobProjectionRecord],
     pub now_iso: &'a str,
 }
 
@@ -412,7 +421,10 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
         },
     )?;
 
-    if history_row.is_none() && !input.unsaved_local_edits {
+    if history_row.is_none()
+        && !input.unsaved_local_edits
+        && input.attachment_projections.is_empty()
+    {
         let has_queued =
             !list_queued_history_updates(storage, input.app_kind, input.local_id)?.is_empty();
         return Ok(DeltaPersistResult {
@@ -459,6 +471,9 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
                         updated_at: input.now_iso,
                     },
                 )?;
+                for att in input.attachment_projections {
+                    upsert_attachment_blob_projection(tx, att)?;
+                }
                 mat.slice_changes
             } else {
                 ProjectionSliceChanges::default()

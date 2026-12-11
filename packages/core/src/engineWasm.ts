@@ -56,6 +56,7 @@ export type {
 } from "./engineCommandTypes";
 export type {
   EngineApplyDocumentSessionEditInput,
+  EngineCloseDocumentSessionOptions,
   EngineCloseDocumentSessionResult,
   EngineDocumentAttributionInterval,
   EngineDocumentBlameReport,
@@ -65,6 +66,7 @@ export type {
   EngineDocumentHistoryStop,
   EngineDocumentHistoryView,
   EngineDocumentSessionAttachment,
+  EngineDocumentSessionAttachmentInput,
   EngineDocumentSessionCommitMode,
   EngineDocumentSessionEdit,
   EngineDocumentSessionRow,

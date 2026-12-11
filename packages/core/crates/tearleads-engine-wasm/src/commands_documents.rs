@@ -69,10 +69,17 @@ fn load_or_init_document<H: EngineHostCallbacks>(
     peer_id: u64,
     existing: Option<&DocumentRecord>,
 ) -> Result<(LoroDoc, Option<String>), (&'static str, String)> {
-    if existing.is_some() {
+    if let Some(prev) = existing {
         let rec = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)
             .map_err(|e| ("crdt_error", e.to_string()))?;
-        let before = encode_encoded_version_vector(&rec.doc.oplog_vv());
+        let before = prev
+            .pending_base_version
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || encode_encoded_version_vector(&rec.doc.oplog_vv()),
+                str::to_owned,
+            );
         Ok((rec.doc, Some(before)))
     } else {
         let fresh =

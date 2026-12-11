@@ -24,9 +24,12 @@ export function createEngineSessionMethods(
         callJson("applyDocumentSessionEdit", { ...params }),
       );
     },
-    closeDocumentSession(localId: string) {
+    closeDocumentSession(localId, options) {
       return decodeCloseSessionResult(
-        callJson("closeDocumentSession", { localId }),
+        callJson(
+          "closeDocumentSession",
+          options ? { ...options, localId } : { localId },
+        ),
       );
     },
     inspectDocumentHistory(params: EngineInspectDocumentHistoryInput) {
@@ -67,9 +70,12 @@ export function createAsyncSessionMethods(
         await callJson("applyDocumentSessionEdit", { ...params }),
       );
     },
-    async closeDocumentSession(localId) {
+    async closeDocumentSession(localId, options) {
       return decodeCloseSessionResult(
-        await callJson("closeDocumentSession", { localId }),
+        await callJson(
+          "closeDocumentSession",
+          options ? { ...options, localId } : { localId },
+        ),
       );
     },
     async inspectDocumentHistory(params) {

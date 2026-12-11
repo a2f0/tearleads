@@ -98,16 +98,15 @@ fn wasm_session_lifecycle_edits_history_blame_and_eviction()
                         "kind": "upsertRow",
                         "rowId": "r2",
                         "fields": { "title": "Verify WASM budget" }
-                    },
-                    { "kind": "reorderRows", "orderedRowIds": ["r2", "r1"] }
+                    }
                 ]
             }
         }),
     )?;
     assert_eq!(staged["text"], "Launch checklist v2");
     assert_eq!(staged["unsavedLocalEdits"], true);
-    assert_eq!(staged["rows"][0]["id"], "r2");
-    assert_eq!(staged["rows"][1]["id"], "r1");
+    assert_eq!(staged["rows"][0]["id"], "r1");
+    assert_eq!(staged["rows"][1]["id"], "r2");
 
     // Settle deferred hold with attachment add.
     let settled = call_cmd_with_state(

@@ -267,12 +267,6 @@ pub enum DocumentSessionEdit {
         /// Row identifier (`@id`) to delete.
         row_id: String,
     },
-    /// Reorders `doc.get_list("rows")` so rows appear in `ordered_row_ids` order
-    /// (any unmentioned existing rows are preserved in their relative trailing order).
-    ReorderRows {
-        /// Desired row ID ordering.
-        ordered_row_ids: Vec<String>,
-    },
     /// Adds one or more attachments to `content["attachment:<slotId>"]`.
     AddAttachments {
         /// Attachments to insert.

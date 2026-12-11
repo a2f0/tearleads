@@ -267,3 +267,56 @@ fn backfill_skips_corrupt_document_and_converges_across_cursor_batches()
     );
     Ok(())
 }
+
+struct FailOnDocReadStorage<'a, S: tearleads_client::ports::StoragePort> {
+    inner: &'a mut S,
+}
+
+impl<S: tearleads_client::ports::StoragePort> tearleads_client::ports::StoragePort
+    for FailOnDocReadStorage<'_, S>
+{
+    fn exec(
+        &mut self,
+        query: &SqlQuery,
+    ) -> Result<tearleads_client::ports::SqlQueryResult, tearleads_client::ports::PortError> {
+        if query.sql.contains("document_history_checkpoints") {
+            return Err(tearleads_client::ports::PortError::Busy(
+                "simulated SQLITE_BUSY".to_owned(),
+            ));
+        }
+        self.inner.exec(query)
+    }
+
+    fn exec_many(
+        &mut self,
+        sql: &str,
+        rows: &[Vec<tearleads_client::ports::SqlValue>],
+    ) -> Result<u64, tearleads_client::ports::PortError> {
+        self.inner.exec_many(sql, rows)
+    }
+}
+
+#[test]
+fn backfill_propagates_storage_errors_instead_of_counting_as_failed_documents()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempTestDir::new("editing-backfill-io-err");
+    let mut conn = open_chacha_db(&dir, "io.db", 0x36);
+    let mut rng = TestRng(19);
+    insert_container(&mut conn, "c-1", "Folder", "admin")?;
+
+    let mut mgr = DocumentSessionManager::new();
+    let mut opts = OpenDocumentSessionOptions::new("doc-io", 560, "2026-04-01T00:00:00Z");
+    opts.container_id = Some("c-1".to_owned());
+    opts.create_if_missing = true;
+    opts.initial_text = Some("Healthy document".to_owned());
+    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    let _ = delete_document_search_entry(&mut conn, "doc-io")?;
+
+    let mut failing = FailOnDocReadStorage { inner: &mut conn };
+    let err = run_index_backfill_batch_with_cursor(&mut failing, 4, None);
+    assert!(
+        err.is_err(),
+        "transient SQLite storage error must propagate instead of advancing cursor"
+    );
+    Ok(())
+}

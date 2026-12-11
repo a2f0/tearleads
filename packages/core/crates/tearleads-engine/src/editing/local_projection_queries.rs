@@ -8,11 +8,11 @@ use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::documents::{get_document, list_document_container_links};
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, get_history_checkpoint};
-use zeroize::Zeroizing;
 
-use crate::crdt::{decode_base64, empty_version_vector, import_updates};
+use crate::crdt::empty_version_vector;
 use crate::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
+use crate::sync::SyncError;
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::error::EditingError;
 use super::session_types::{CONTAINER_METADATA_APP_KIND, normalize_effective_access_level};
@@ -86,6 +86,36 @@ pub struct ContainerProjectionDelta {
     pub captured_revision: u64,
 }
 
+/// Discovered remote document target produced by the primer (`DiscoveredDocumentTarget`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredDocumentTarget {
+    /// Owning container identifier.
+    pub container_id: String,
+    /// Server document identifier.
+    pub document_id: String,
+    /// Local document identifier.
+    pub local_id: String,
+    /// `true` when the local document is an unhydrated shell awaiting its initial pull.
+    pub needs_initial_pull: bool,
+}
+
+/// Observable read snapshot of [`super::local_projection::LocalProjectionCoordinator`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LocalProjectionSnapshot {
+    /// Whether the container tree has been hydrated from SQLite.
+    pub ready: bool,
+    /// Whether initial container summaries hydration has triggered.
+    pub hydrated_container_summaries: bool,
+    /// Currently selected active container ID, if any.
+    pub active_container_id: Option<String>,
+    /// Materialized container tree nodes.
+    pub containers: Vec<ProjectionContainerNode>,
+    /// Cached per-container document summaries.
+    pub document_summaries_by_container_id: BTreeMap<String, Vec<ProjectionDocumentSummary>>,
+    /// Merged linked container IDs per server `document_id`.
+    pub linked_container_ids_by_document_id: BTreeMap<String, Vec<String>>,
+}
+
 pub(super) fn query_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
     sql: &str,
@@ -147,18 +177,21 @@ pub(super) fn read_container_metadata_fields(
     (name, icon, primary_document_id)
 }
 
-fn read_primary_document_id_from_checkpoint(
-    checkpoint: Option<&DocumentHistoryCheckpoint>,
-) -> Option<String> {
-    let cp = checkpoint?;
-    if cp.snapshot.is_empty() {
-        return None;
+fn read_primary_document_id_from_storage<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<Option<String>, EditingError> {
+    match reconstruct_document_from_storage(storage, CONTAINER_METADATA_APP_KIND, container_id, 1) {
+        Ok(reconstructed) => {
+            if reconstructed.checkpoint.is_none() && reconstructed.tail_rows.is_empty() {
+                return Ok(None);
+            }
+            let (_, _, primary) = read_container_metadata_fields(&reconstructed.doc, "");
+            Ok(primary)
+        }
+        Err(SyncError::Repo(RepoError::Storage(err))) => Err(EditingError::Port(err)),
+        Err(_) => Ok(None),
     }
-    let bytes = Zeroizing::new(decode_base64(&cp.snapshot).ok()?);
-    let doc = LoroDoc::new();
-    import_updates(&doc, &[bytes.as_slice()]).ok()?;
-    let (_, _, primary) = read_container_metadata_fields(&doc, "");
-    primary
 }
 
 pub(super) fn container_node_from_record<S: StoragePort + ?Sized>(
@@ -166,14 +199,13 @@ pub(super) fn container_node_from_record<S: StoragePort + ?Sized>(
     rec: &ContainerRecord,
 ) -> Result<ProjectionContainerNode, EditingError> {
     let meta_doc = get_document(storage, CONTAINER_METADATA_APP_KIND, &rec.id)?;
-    let meta_cp = get_history_checkpoint(storage, CONTAINER_METADATA_APP_KIND, &rec.id)?;
     let effective_meta_doc_id = rec
         .metadata_document_id
         .as_deref()
         .or_else(|| meta_doc.as_ref().and_then(|d| d.document_id.as_deref()));
     let frontier = meta_doc.as_ref().map(|d| d.snapshot_end_version.as_str());
     let metadata_ready = compute_container_metadata_ready(effective_meta_doc_id, frontier);
-    let primary_document_id = read_primary_document_id_from_checkpoint(meta_cp.as_ref());
+    let primary_document_id = read_primary_document_id_from_storage(storage, &rec.id)?;
     let name = rec
         .display_name
         .as_deref()

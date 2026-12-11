@@ -8,16 +8,14 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
-    append_history_updates, get_history_checkpoint, save_history_checkpoint_cas,
+    append_history_updates, save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
-use zeroize::{Zeroize as _, Zeroizing};
+use zeroize::Zeroize as _;
 
-use crate::crdt::{
-    create_document_with_peer_id, decode_base64, encode_base64, encode_version_vector,
-    export_all_updates, export_updates_since, import_updates,
-};
+use crate::crdt::{encode_base64, encode_version_vector, export_all_updates, export_updates_since};
 use crate::sync::document_write::random_uuid_v4;
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::error::EditingError;
 use super::local_projection_queries::{
@@ -63,18 +61,10 @@ struct UpdatedMetaDoc {
 
 fn build_updated_meta_doc(
     container: &ContainerRecord,
-    existing_cp: Option<&DocumentHistoryCheckpoint>,
+    doc: &loro::LoroDoc,
     document_id: Option<&str>,
-    peer_id: PeerID,
 ) -> Result<UpdatedMetaDoc, EditingError> {
-    let doc = create_document_with_peer_id(peer_id)?;
-    if let Some(cp) = existing_cp
-        && !cp.snapshot.is_empty()
-    {
-        let bytes = Zeroizing::new(decode_base64(&cp.snapshot)?);
-        import_updates(&doc, &[bytes.as_slice()])?;
-    }
-    let before_vv = encode_version_vector(&doc);
+    let before_vv = encode_version_vector(doc);
     let map = doc.get_map(CONTAINER_METADATA_MAP_KEY);
     if map.get("name").is_none()
         && let Some(ref name) = container.display_name
@@ -95,13 +85,13 @@ fn build_updated_meta_doc(
         }
     }
     doc.commit();
-    let mut all_updates = export_all_updates(&doc)?;
+    let mut all_updates = export_all_updates(doc)?;
     let checkpoint_b64 = encode_base64(&all_updates);
     all_updates.zeroize();
-    let mut delta_updates = export_updates_since(&doc, Some(&before_vv))?;
+    let mut delta_updates = export_updates_since(doc, Some(&before_vv))?;
     let outbox_delta_b64 = encode_base64(&delta_updates);
     delta_updates.zeroize();
-    let end_vv = encode_version_vector(&doc);
+    let end_vv = encode_version_vector(doc);
     Ok(UpdatedMetaDoc {
         before_vv,
         end_vv,
@@ -174,10 +164,14 @@ pub fn set_container_primary_document<S: StoragePort + ?Sized, R: RngPort + ?Siz
         });
     }
 
-    let existing_cp = get_history_checkpoint(storage, CONTAINER_METADATA_APP_KIND, container_id)?;
+    let reconstructed = reconstruct_document_from_storage(
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        container_id,
+        peer_id,
+    )?;
     let existing_doc_row = get_document(storage, CONTAINER_METADATA_APP_KIND, container_id)?;
-    let updated_meta =
-        build_updated_meta_doc(&container, existing_cp.as_ref(), document_id, peer_id)?;
+    let updated_meta = build_updated_meta_doc(&container, &reconstructed.doc, document_id)?;
     let outbox_id = random_uuid_v4(rng)?;
     let next_meta_record =
         build_next_meta_record(existing_doc_row, &container, &updated_meta.end_vv, now_iso);
@@ -189,7 +183,10 @@ pub fn set_container_primary_document<S: StoragePort + ?Sized, R: RngPort + ?Siz
         revision: now_iso.to_owned(),
         updated_at: now_iso.to_owned(),
     };
-    let expected_cp_rev = existing_cp.as_ref().map(|c| c.revision.as_str());
+    let expected_cp_rev = reconstructed
+        .checkpoint
+        .as_ref()
+        .map(|c| c.revision.as_str());
     let outbox_row = DocumentHistoryUpdate {
         id: format!("outbox:{outbox_id}"),
         app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),

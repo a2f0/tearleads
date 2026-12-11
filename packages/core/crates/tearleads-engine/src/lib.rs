@@ -44,6 +44,8 @@ mod editing_history_blame_tests;
 #[cfg(test)]
 mod editing_local_projection_tests;
 #[cfg(test)]
+mod editing_projection_edge_tests;
+#[cfg(test)]
 mod editing_session_guards_tests;
 #[cfg(test)]
 mod editing_sessions_tests;
