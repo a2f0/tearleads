@@ -3,11 +3,19 @@
 use std::collections::BTreeMap;
 
 use serde_json::json;
+use tearleads_client::repos::history::get_history_checkpoint;
+
+use crate::blobs::MemoryBlobStore;
+use crate::test_support::{TempTestDir, open_chacha_db, seed_container};
 
 use super::deterministic::{seed_digest_bytes, seed_digest_str};
+use super::document_builder::{
+    LocalSeedDocumentOutcome, LocalSeedDocumentParams, SeedDocumentBuildInput,
+    create_seeded_document_local,
+};
 use super::documents::{
-    append_note_addition, continuity_documents, continuity_folders, continuity_groups,
-    pending_file_addition,
+    SeedDocument, append_note_addition, continuity_documents, continuity_folders,
+    continuity_groups, pending_file_addition,
 };
 use super::ordered_json::OrderedFields;
 use super::spec::{
@@ -176,7 +184,7 @@ fn loads_valid_continuity_assets_and_projects_documents_folders_and_groups() {
     assert_eq!(loaded.dataset_sha256.len(), 64);
     let spec_dbg = format!("{:?}", loaded.spec);
     assert!(spec_dbg.contains("<redacted>"));
-    assert!(!spec_dbg.contains(&loaded.spec.identity_seed_phrase));
+    assert!(!spec_dbg.contains(loaded.spec.identity_seed_phrase.as_str()));
 
     let docs = continuity_documents(&loaded.spec).unwrap();
     assert_eq!(docs.len(), 6);
@@ -330,4 +338,80 @@ fn collaborative_note_and_file_addition_helpers_are_idempotent() {
         pending_file_addition(&current_fields, &[], &add1, &[add2]),
         None
     );
+}
+
+#[test]
+fn create_seeded_document_local_never_overwrites_existing_doc_with_different_seed_tag() {
+    let dir = TempTestDir::new("seed-no-overwrite");
+    let mut db = open_chacha_db(&dir, "no-overwrite.db", 37);
+    let mut blobs = MemoryBlobStore::new();
+    seed_container(&mut db, "root-1", "org-1", None, true);
+
+    let original = SeedDocument {
+        key: "note/0".to_owned(),
+        kind: "note".to_owned(),
+        text: Some("User-edited note content".to_owned()),
+        fields: None,
+        rows: None,
+        attachments: Vec::new(),
+        relative_dates: None,
+    };
+    let params = LocalSeedDocumentParams {
+        local_id: "local-user-note",
+        document_id: Some("doc-user-note"),
+        container_id: "root-1",
+        organization_id: "org-1",
+        timestamp_iso: "2026-04-01T00:00:00.000Z",
+    };
+    let created = create_seeded_document_local(
+        &mut db,
+        &mut blobs,
+        &params,
+        &SeedDocumentBuildInput {
+            local_id: "local-user-note",
+            document: &original,
+            attachments: &[],
+            seed_tag: Some("user-tag-v1"),
+            signing_private_key: &[4_u8; 32],
+            writer_user_id: "user-owner",
+            timestamp_iso: "2026-04-01T00:00:00.000Z",
+            strict_validation: true,
+        },
+    )
+    .unwrap();
+    assert!(matches!(created, LocalSeedDocumentOutcome::Created { .. }));
+    let before_cp = get_history_checkpoint(&mut db, "documents", "local-user-note")
+        .unwrap()
+        .unwrap();
+
+    // Re-seeding with a DIFFERENT seedTag and body must skip and preserve user content.
+    let replacement = SeedDocument {
+        text: Some("SHOULD NOT OVERWRITE".to_owned()),
+        ..original
+    };
+    let second = create_seeded_document_local(
+        &mut db,
+        &mut blobs,
+        &params,
+        &SeedDocumentBuildInput {
+            local_id: "local-user-note",
+            document: &replacement,
+            attachments: &[],
+            seed_tag: Some("different-seed-tag-v2"),
+            signing_private_key: &[4_u8; 32],
+            writer_user_id: "user-owner",
+            timestamp_iso: "2026-04-02T00:00:00.000Z",
+            strict_validation: true,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        second,
+        LocalSeedDocumentOutcome::SkippedExisting { .. }
+    ));
+    let after_cp = get_history_checkpoint(&mut db, "documents", "local-user-note")
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_cp.snapshot, before_cp.snapshot);
+    assert_eq!(after_cp.revision, before_cp.revision);
 }

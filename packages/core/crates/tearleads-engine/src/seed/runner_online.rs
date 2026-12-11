@@ -86,6 +86,8 @@ pub struct SeedContinuityOnlineReport {
     pub folders_created: usize,
     /// Existing folders reused.
     pub folders_existing: usize,
+    /// Seeded folders moved out of their expected parent and left unchanged.
+    pub folders_left: usize,
     /// Group grants created via `share_container`.
     pub grants_created: usize,
     /// Optional roster provisioning report when `--roster` was enabled.
@@ -167,6 +169,7 @@ where
         attachments_uploaded: 0,
         folders_created: 0,
         folders_existing: 0,
+        folders_left: 0,
         grants_created: 0,
         roster: roster_report,
     };
@@ -409,6 +412,7 @@ where
     let folder_id = seed_folder_id(input.signing_private_key, parent_id, &folder.name)?;
     if let Some(existing) = get_container(storage, &folder_id)? {
         if existing.parent_id.as_deref() != Some(parent_id) {
+            report.folders_left += 1;
             return Ok(None);
         }
         report.folders_existing += 1;

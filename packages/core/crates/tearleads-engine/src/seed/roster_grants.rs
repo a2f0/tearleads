@@ -354,6 +354,10 @@ where
             folder_id,
             &policy_ref.principal_id,
             grant.access,
+        ) || projection_already_grants_group(
+            folder_projection,
+            &policy_ref.principal_id,
+            grant.access,
         ) {
             continue;
         }
@@ -379,4 +383,32 @@ where
         granted += 1;
     }
     Ok(granted)
+}
+
+fn projection_already_grants_group(
+    folder_projection: &Value,
+    group_id: &str,
+    access: SeedFolderAccess,
+) -> bool {
+    folder_projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|p| p.last())
+        .and_then(|b| b.get("state"))
+        .and_then(|s| s.get("directGrants"))
+        .and_then(Value::as_array)
+        .is_some_and(|grants| {
+            grants.iter().any(|g| {
+                g.get("subjectType").and_then(Value::as_str) == Some("group")
+                    && g.get("subjectId").and_then(Value::as_str) == Some(group_id)
+                    && match g.get("accessLevel").and_then(Value::as_str) {
+                        Some("admin") => true,
+                        Some("write") => {
+                            matches!(access, SeedFolderAccess::Read | SeedFolderAccess::Write)
+                        }
+                        Some("read") => access == SeedFolderAccess::Read,
+                        _ => false,
+                    }
+            })
+        })
 }

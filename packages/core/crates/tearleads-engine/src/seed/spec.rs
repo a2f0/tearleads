@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use zeroize::Zeroizing;
+
 use super::SeedError;
 use super::deterministic::{seed_digest_bytes, seed_digest_str};
 use super::ordered_json::{OrderedFields, OrderedJson};
@@ -339,8 +341,8 @@ pub struct SeedFolder {
 pub struct SeedSpec {
     /// Must be `8`.
     pub schema_version: u32,
-    /// Identity BIP-39 seed phrase for the seeded account.
-    pub identity_seed_phrase: String,
+    /// Identity BIP-39 seed phrase for the seeded account (zeroized on drop).
+    pub identity_seed_phrase: Zeroizing<String>,
     /// Top-level contacts seeded into the Contacts system container.
     pub contacts: Vec<SeedContact>,
     /// Top-level notes seeded into the personal root.

@@ -81,6 +81,17 @@ fn golden_vectors_match_typescript_bit_for_bit() {
         "sys_v1_YEU_NBHbK_Uepjn076qVmLCcrIogo7ObG-wmz2F0a_w"
     );
 
+    // Pinned against `packages/crypto/src/organization/organizationSystemSlot.test.ts:11-21`.
+    let pinned_ts_org = "00000000-0000-4000-8000-000000000001";
+    assert_eq!(
+        derive_organization_trash_system_slot(pinned_ts_org),
+        "sys_v1_QN6iwXZi76J5Y-QeG2fCqFuf649c4_hcwfmCxceaLDM"
+    );
+    assert_eq!(
+        derive_organization_roster_profile_system_slot(pinned_ts_org),
+        "sys_v1_JD38_d_o8HZoET2G7K6ga0Xop6qjTqT0h1w4fb2RK4c"
+    );
+
     let org_id = "11111111-1111-4111-8111-111111111111";
     assert_eq!(
         derive_organization_trash_system_slot(org_id),

@@ -23,12 +23,12 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, add_document_attachments, initialize_document_kind,
     list_document_attachments, list_document_rows, read_document_kind, read_document_text,
-    read_raw_structured_fields, read_seed_tag, set_document_text, to_projector_rows,
-    upsert_document_row, write_seed_tag, write_structured_fields,
+    read_raw_structured_fields, set_document_text, to_projector_rows, upsert_document_row,
+    write_seed_tag, write_structured_fields,
 };
 use crate::crdt::{
-    create_document, decode_base64, encode_base64, encode_version_vector, export_all_updates,
-    export_full_history_snapshot, import_snapshot,
+    create_document, encode_base64, encode_version_vector, export_all_updates,
+    export_full_history_snapshot,
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
@@ -275,18 +275,13 @@ where
                 local_id: params.local_id.to_owned(),
             });
         }
-        if let Some(cp) = get_history_checkpoint(storage, "documents", params.local_id)?
-            && checkpoint_matches_seed_tag(&cp.snapshot, build_input.seed_tag)?
-        {
-            let proj = tearleads_client::repos::documents::get_document_projection(
-                storage,
-                params.local_id,
-            )?;
-            return Ok(LocalSeedDocumentOutcome::SkippedExisting {
-                local_id: params.local_id.to_owned(),
-                container_id: proj.and_then(|p| p.container_id),
-            });
-        }
+        // Never overwrite an existing non-purged document (matches `writeContinuityDocument.ts`).
+        let proj =
+            tearleads_client::repos::documents::get_document_projection(storage, params.local_id)?;
+        return Ok(LocalSeedDocumentOutcome::SkippedExisting {
+            local_id: params.local_id.to_owned(),
+            container_id: proj.and_then(|p| p.container_id),
+        });
     }
 
     let built = build_seeded_loro_document(build_input)?;
@@ -340,7 +335,7 @@ fn persist_seeded_document_local<S: StoragePort + ?Sized>(
                 pending_base_version: Some(built.version_vector.clone()),
                 pull_continuation: None,
                 peer_salt: None,
-                committed_version: Some(built.version_vector.clone()),
+                committed_version: None,
                 recovery_generation: 0,
                 recovery_document_id: None,
                 snapshot_end_version: built.version_vector.clone(),
@@ -395,17 +390,4 @@ fn persist_seeded_document_local<S: StoragePort + ?Sized>(
         Ok(())
     })?;
     Ok(())
-}
-
-fn checkpoint_matches_seed_tag(
-    snapshot_b64: &str,
-    expected_tag: Option<&str>,
-) -> Result<bool, SeedError> {
-    let Some(expected) = expected_tag else {
-        return Ok(true);
-    };
-    let bytes = decode_base64(snapshot_b64)?;
-    let doc = LoroDoc::new();
-    import_snapshot(&doc, &bytes)?;
-    Ok(read_seed_tag(&doc).as_deref() == Some(expected))
 }

@@ -1,6 +1,8 @@
 //! Decoders turning validated [`OrderedJson`] trees into strongly-typed
 //! [`super::spec::SeedSpec`] structs.
 
+use zeroize::Zeroizing;
+
 use super::SeedError;
 use super::ordered_json::{OrderedFields, OrderedJson};
 use super::spec::{
@@ -415,7 +417,7 @@ pub(super) fn decode_seed_spec(root: &OrderedJson) -> Result<SeedSpec, SeedError
     }
     Ok(SeedSpec {
         schema_version: CONTINUITY_SCHEMA_VERSION,
-        identity_seed_phrase,
+        identity_seed_phrase: Zeroizing::new(identity_seed_phrase),
         contacts,
         notes,
         files,

@@ -107,7 +107,9 @@ pub fn add_months_anchored_iso(anchor_iso: &str, months: i64) -> String {
         .saturating_mul(12)
         .saturating_add(i64::from(m) - 1)
         .saturating_add(months);
-    let target_year = i32::try_from(total_months.div_euclid(12)).unwrap_or(9999);
+    let target_year = i32::try_from(total_months.div_euclid(12))
+        .unwrap_or(9999)
+        .clamp(1, 9999);
     let target_month = u32::try_from(total_months.rem_euclid(12) + 1).unwrap_or(1);
     let clamped_day = d.min(days_in_month(target_year, target_month));
     format!("{target_year:04}-{target_month:02}-{clamped_day:02}")
