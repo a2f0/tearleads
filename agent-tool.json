@@ -76,6 +76,10 @@
         "label": "skill-placeholders",
         "command": ["bun", "run", "lint:skill-placeholders"]
       },
+      {
+        "label": "python-usage",
+        "command": ["bun", "run", "lint:python-usage"]
+      },
       { "label": "file-names", "command": ["bun", "run", "lint:files"] },
       {
         "label": "source-shape",

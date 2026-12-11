@@ -154,6 +154,24 @@ describe("EngineClient workflow read-only classification and worker protocol val
         method: "remoteAuthWorkflow",
       },
       {
+        id: 18,
+        input: {
+          actor: {
+            deviceId: "dev-1",
+            encapsulationSecretKeyBase64: "AAAA",
+            kind: "device",
+            signingSecretKeyBase64: "BBBB",
+          },
+          descriptor: { os: "iPadOS 19", platform: "ios" },
+          operation: "updateDeviceDescriptor",
+          rootRecoveryPublicKeyBase64: "CCCC",
+          rootSigningPublicKeyBase64: "DDDD",
+          targetDeviceId: "dev-2",
+          userId: "u-1",
+        },
+        method: "remoteAuthWorkflow",
+      },
+      {
         id: 19,
         input: {
           operation: "syncReadModel",

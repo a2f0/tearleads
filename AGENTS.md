@@ -29,8 +29,8 @@ Run the smallest command that matches the handoff risk:
 - `bun run check:fast`: formatting, OpenAPI generation and compatibility, API
   migration history, the database schema reference, docs diagram styles,
   bounded protocol models, package assertions, canonical ordering, Knip,
-  architecture, file names, source shape, binary-file, ShellCheck, and Markdown
-  checks.
+  architecture, file names, source shape, binary-file, Python usage, ShellCheck,
+  and Markdown checks.
 - `bun run check:protocol-models`: all bounded TLC checks registered in
   `formal/tla/protocol-models.txt`, using the Java and TLA+ tools pinned in
   `.mise.toml`. It and `bun run check:protocol-negative-controls` run two TLC
@@ -283,7 +283,9 @@ belong beside the command group they serve; `scripts/lib` is for shared helpers.
 Write tooling in TypeScript run by Bun (an executable `#!/usr/bin/env bun`
 script, or `bun <path>` from its caller) or in shell. Do not add Python: no
 `.py` files, no `python3 -c` one-liners or heredocs in scripts, workflows, or
-documentation, and no `python3` prerequisite.
+documentation, and no `python3` prerequisite. `bun run lint:python-usage`, in
+`check:fast` and the push gate, enforces it; see
+[Python usage](docs/developer/static-analysis.md#python-usage).
 Root README covers setup and normal usage. Detailed validation lives in the
 [verification guide](docs/developer/verification.md), analysis policy in the
 [static-analysis guide](docs/developer/static-analysis.md), and deployment

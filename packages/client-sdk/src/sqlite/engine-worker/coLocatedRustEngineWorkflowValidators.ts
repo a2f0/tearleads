@@ -113,6 +113,7 @@ const REMOTE_AUTH_OPS = new Set([
   "enrollDevice",
   "listDevices",
   "renameDevice",
+  "updateDeviceDescriptor",
   "removeDevice",
   "rotateDeviceKeyEpoch",
   "twoFactorStatus",
