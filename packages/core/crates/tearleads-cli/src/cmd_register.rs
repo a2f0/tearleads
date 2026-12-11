@@ -78,9 +78,16 @@ pub(crate) fn run_register<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         derive_identity_from_phrase(&secret)
     })?;
 
-    // Check label conflicts before hitting the API or asking for legal terms.
-    if persist_to_keychain && let Some(ref lbl) = normalized_label {
-        check_label_available(env, global, &derived.signing_fingerprint, lbl)?;
+    // Verify keychain availability (and label conflicts) before hitting the API
+    // or asking for legal terms so platforms without a configured keychain fail
+    // fast instead of registering an unsaved account.
+    if persist_to_keychain {
+        check_keychain_ready(
+            env,
+            global,
+            &derived.signing_fingerprint,
+            normalized_label.as_deref(),
+        )?;
     }
 
     let api_origin = resolve_api_origin(global).to_owned();
@@ -155,18 +162,20 @@ pub(crate) fn run_register<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     Ok(())
 }
 
-fn check_label_available<K: KeychainBackend, F: HttpPortFactory>(
+fn check_keychain_ready<K: KeychainBackend, F: HttpPortFactory>(
     env: &CliEnv<K, F>,
     global: &GlobalOptions,
     signing_fingerprint: &str,
-    label: &str,
+    label: Option<&str>,
 ) -> Result<(), CliError> {
     let existing = env.key_store.read_index(global.target)?;
-    if existing.identities.iter().any(|entry| {
-        entry.signing_fingerprint != signing_fingerprint && entry.label.as_deref() == Some(label)
-    }) {
+    if let Some(lbl) = label
+        && existing.identities.iter().any(|entry| {
+            entry.signing_fingerprint != signing_fingerprint && entry.label.as_deref() == Some(lbl)
+        })
+    {
         return Err(CliError::Runtime(format!(
-            "label '{label}' is already used by another identity on {}",
+            "label '{lbl}' is already used by another identity on {}",
             global.target
         )));
     }

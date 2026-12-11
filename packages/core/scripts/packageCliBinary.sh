@@ -8,10 +8,11 @@ PKG_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 OUT_DIR="${CLI_DIST_DIR:-}"
 TARGET_LABEL=""
 VERSION_TAG=""
+REQUIRE_VERSION_MATCH=0
 
 usage() {
   cat <<'EOF'
-Usage: packageCliBinary.sh [--out-dir <dir>] [--target-label <label>] [--version-tag <tag>]
+Usage: packageCliBinary.sh [--out-dir <dir>] [--target-label <label>] [--version-tag <tag>] [--require-version-match]
 
 Builds `tearleads-cli` with `--locked --profile release-native`, runs `--version`
 and `--help` smoke tests, packages a `.tar.gz` (macOS/Linux) or `.zip` (Windows)
@@ -44,6 +45,10 @@ while [ "$#" -gt 0 ]; do
       fi
       VERSION_TAG="$2"
       shift 2
+      ;;
+    --require-version-match)
+      REQUIRE_VERSION_MATCH=1
+      shift
       ;;
     -h | --help)
       usage
@@ -185,8 +190,12 @@ case "$help_out" in
     ;;
 esac
 
+cargo_version="${version_out#tearleads }"
 if [ -z "$VERSION_TAG" ]; then
-  VERSION_TAG="v${version_out#tearleads }"
+  VERSION_TAG="v${cargo_version}"
+elif [ "$REQUIRE_VERSION_MATCH" -eq 1 ] && [ "$VERSION_TAG" != "v${cargo_version}" ]; then
+  echo "error: version tag '$VERSION_TAG' does not match built binary version 'v${cargo_version}'" >&2
+  exit 1
 fi
 
 case "$VERSION_TAG" in

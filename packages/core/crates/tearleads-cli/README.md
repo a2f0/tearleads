@@ -62,11 +62,13 @@ parsed and validated in [`args.rs`](src/args.rs) (validation in
 
 Passing `--ephemeral`, `--key-stdin`, or `--api-url` runs online commands
 against an ephemeral in-memory store (`NativeAccountStore::open_ephemeral`)
-that never touches or locks the persistent account store on disk.
-`export-matrix-secrets` and `export-keepass` always run against an ephemeral
-in-memory store so every folder listing is complete. Passing `--trace` or
-setting `TEARLEADS_TRACE=1` emits timestamped phase spans and per-endpoint HTTP
-timings/summaries to stderr.
+that never touches or locks the persistent account store on disk (`register`
+always uses an ephemeral in-memory database and accepts `--ephemeral` for flag
+consistency with other online commands). `export-matrix-secrets` and
+`export-keepass` always run against an ephemeral in-memory store so every
+folder listing is complete. Passing `--trace` or setting `TEARLEADS_TRACE=1`
+emits timestamped phase spans and per-endpoint HTTP timings/summaries to
+stderr.
 
 ## On-disk and keychain compatibility with `@tearleads/cli`
 
@@ -85,7 +87,7 @@ Both CLIs share:
 
 ## Packaging and release
 
-Build, smoke-test, and package a standalone native CLI archive with a verified
+Build, smoke-test, and package a zero-Bun native CLI archive with a verified
 `SHA256SUMS.txt` manifest:
 
 ```sh
@@ -95,10 +97,11 @@ bash packages/core/scripts/packageCliBinary.sh
 The packaging script ([`packageCliBinary.sh`](../../scripts/packageCliBinary.sh))
 compiles `cargo build --locked --profile release-native -p tearleads-cli`
 (adding `-C target-feature=+crt-static` on Windows MSVC so `tearleads.exe`
-requires no `vcruntime140.dll`), runs `--version` and `--help` smoke tests,
-packages `tearleads-<version>-<target>.tar.gz` (macOS/Linux) or `.zip`
-(Windows) into `packages/core/target/cli-dist` (or `--out-dir`), and writes and
-verifies `SHA256SUMS.txt`.
+requires no `vcruntime140.dll`), runs `--version` and `--help` smoke tests
+(verifying `--require-version-match` on release tags so archive names match
+`Cargo.toml`), packages `tearleads-<version>-<target>.tar.gz` (macOS/Linux) or
+`.zip` (Windows) into `packages/core/target/cli-dist` (or `--out-dir`), and
+writes and verifies `SHA256SUMS.txt`.
 
 The release workflow ([`cli-release.yml`](../../../../.github/workflows/cli-release.yml))
 runs on `cli-v*` tags and `workflow_dispatch` with pinned Rust `1.99.1` across
@@ -106,6 +109,16 @@ runs on `cli-v*` tags and `workflow_dispatch` with pinned Rust `1.99.1` across
 (`windows-2025`), uploading per-target verified archives and publishing all
 archives plus a combined verified `SHA256SUMS.txt` to the GitHub Release on tag
 pushes.
+
+Platform runtime notes for packaged binaries:
+
+- **Linux (`linux-x64`):** Built on `ubuntu-24.04` against glibc `2.39` and
+  dynamically links system OpenSSL (`libssl.so.3`) via `native-tls`.
+- **Windows (`windows-x64`):** Statically links the MSVC CRT (no
+  `vcruntime140.dll` required). OS credential storage in `tearleads-host`
+  currently supports macOS Keychain and Linux Secret Service only, so Windows
+  CLI sessions use `--key-stdin` (optionally with `--api-url`) rather than
+  saved keychain identities.
 
 ## Current parity differences vs `@tearleads/cli`
 

@@ -70,10 +70,11 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
         run: |
           version_tag="$INPUT_VERSION_TAG"
+          args=(--target-label "$TARGET_LABEL" --out-dir "dist/cli/$TARGET_LABEL")
           if [ -z "$version_tag" ] && [ "$REF_TYPE" = "tag" ]; then
             version_tag="${REF_NAME#cli-}"
+            args+=(--require-version-match)
           fi
-          args=(--target-label "$TARGET_LABEL" --out-dir "dist/cli/$TARGET_LABEL")
           if [ -n "$version_tag" ]; then
             args+=(--version-tag "$version_tag")
           fi
@@ -143,6 +144,7 @@ jobs:
 
       - name: Create or update GitHub Release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |

@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_engine::auth::register::LEGAL_TERMS_VERSION;
@@ -13,41 +13,13 @@ use crate::cmd_register::{
     cli_device_descriptor,
 };
 use crate::cmd_register_mock_server::{
-    MockRegisterState, ProbeFault, RegisterServerMode, RegisteredAccountRecord, make_register_env,
+    ProbeFault, RegisterServerMode, RegisteredAccountRecord, assert_usage_err, lock_state,
+    make_register_env, make_unavailable_keychain_env, req_field,
 };
 use crate::error::CliError;
 use crate::io_ctx::short_fingerprint;
 use crate::runner::run_cli;
 use crate::test_support::{MockIo, TempDirGuard, argv, make_identity};
-
-fn lock_state(
-    state: &Arc<Mutex<MockRegisterState>>,
-) -> Result<MutexGuard<'_, MockRegisterState>, CliError> {
-    state
-        .lock()
-        .map_err(|_| CliError::Runtime("mock lock poisoned".to_owned()))
-}
-
-fn req_field<'a>(obj: &'a Value, field: &str) -> Result<&'a str, CliError> {
-    obj.get(field)
-        .and_then(Value::as_str)
-        .ok_or_else(|| CliError::Runtime(format!("missing {field}")))
-}
-
-fn assert_usage_err(args: &[&str], needle: &str) {
-    let err = parse_cli_args(&argv(args)).err();
-    assert!(
-        matches!(err, Some(CliError::Usage(_))),
-        "expected Usage error for {args:?}, got {err:?}"
-    );
-    if let Some(e) = err {
-        assert_eq!(e.exit_code(), 2);
-        assert!(
-            e.to_string().contains(needle),
-            "expected error containing {needle:?}, got: {e}"
-        );
-    }
-}
 
 #[test]
 fn parses_and_validates_register_cli_flags() -> Result<(), CliError> {
@@ -483,6 +455,18 @@ fn handles_legal_terms_outdated_duplicate_conflict_label_conflict_and_probe_faul
         matches!(label_err, Some(CliError::Runtime(ref msg)) if msg.contains("already used by another identity"))
     );
     assert_eq!(label_io.stderr.len(), 0);
+    assert_eq!(lock_state(&state)?.challenge_calls, prior_challenges);
+
+    // 5. Unavailable keychain fails fast BEFORE probing/registering unless --key-stdin is used.
+    let mut unavail_env = make_unavailable_keychain_env(Arc::clone(&state));
+    let mut unavail_io = MockIo::with_secret(&alice.phrase);
+    let unavail_err = run_cli(
+        &argv(&["register", "--env", "development", "--accept-terms"]),
+        &mut unavail_env,
+        &mut unavail_io,
+    )
+    .err();
+    assert!(matches!(unavail_err, Some(CliError::Host(_))));
     assert_eq!(lock_state(&state)?.challenge_calls, prior_challenges);
     Ok(())
 }

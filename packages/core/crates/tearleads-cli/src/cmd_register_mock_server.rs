@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{
@@ -13,11 +13,44 @@ use tearleads_engine::auth::register::LEGAL_TERMS_OUTDATED_ERROR_CODE;
 use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
 use tearleads_engine::sync::hex_lower;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
+use tearleads_host::error::HostError;
 use tearleads_host::identity_store::RecoveryKeyStore;
-use tearleads_host::keychain::MemoryKeychain;
+use tearleads_host::keychain::{KeychainBackend, MemoryKeychain};
+use zeroize::Zeroizing;
 
+use crate::args::parse_cli_args;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
+use crate::test_support::argv;
+
+pub(crate) fn lock_state(
+    state: &Arc<Mutex<MockRegisterState>>,
+) -> Result<MutexGuard<'_, MockRegisterState>, CliError> {
+    state
+        .lock()
+        .map_err(|_| CliError::Runtime("mock lock poisoned".to_owned()))
+}
+
+pub(crate) fn req_field<'a>(obj: &'a Value, field: &str) -> Result<&'a str, CliError> {
+    obj.get(field)
+        .and_then(Value::as_str)
+        .ok_or_else(|| CliError::Runtime(format!("missing {field}")))
+}
+
+pub(crate) fn assert_usage_err(args: &[&str], needle: &str) {
+    let err = parse_cli_args(&argv(args)).err();
+    assert!(
+        matches!(err, Some(CliError::Usage(_))),
+        "expected Usage error for {args:?}, got {err:?}"
+    );
+    if let Some(e) = err {
+        assert_eq!(e.exit_code(), 2);
+        assert!(
+            e.to_string().contains(needle),
+            "expected error containing {needle:?}, got: {e}"
+        );
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct RegisteredAccountRecord {
@@ -94,6 +127,36 @@ impl HttpPortFactory for MockRegisterHttpFactory {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct UnavailableKeychain;
+
+impl KeychainBackend for UnavailableKeychain {
+    fn label(&self) -> &'static str {
+        "the credential store"
+    }
+
+    fn get(&self, _service: &str, _account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, HostError> {
+        Err(HostError::Keychain {
+            kind: "unavailable",
+            message: "OS credential storage is unavailable.".to_owned(),
+        })
+    }
+
+    fn set(&self, _service: &str, _account: &str, _secret: &[u8]) -> Result<(), HostError> {
+        Err(HostError::Keychain {
+            kind: "unavailable",
+            message: "OS credential storage is unavailable.".to_owned(),
+        })
+    }
+
+    fn delete(&self, _service: &str, _account: &str) -> Result<bool, HostError> {
+        Err(HostError::Keychain {
+            kind: "unavailable",
+            message: "OS credential storage is unavailable.".to_owned(),
+        })
+    }
+}
+
 pub(crate) fn make_register_env(
     expected_origin: &str,
     data_dir: Option<PathBuf>,
@@ -113,6 +176,19 @@ pub(crate) fn make_register_env(
         trace_by_default: false,
     };
     (env, state)
+}
+
+pub(crate) fn make_unavailable_keychain_env(
+    state: Arc<Mutex<MockRegisterState>>,
+) -> CliEnv<UnavailableKeychain, MockRegisterHttpFactory> {
+    CliEnv {
+        key_store: RecoveryKeyStore::new(UnavailableKeychain),
+        http_factory: MockRegisterHttpFactory { state },
+        data_dir: None,
+        clock: NativeClock,
+        rng: NativeRng,
+        trace_by_default: false,
+    }
 }
 
 fn json_http_response(status: u16, body: &Value) -> HttpResponse {
