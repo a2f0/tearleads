@@ -81,11 +81,11 @@ pub(super) fn build_current_document_authorization(
     })
 }
 
-/// Builds `BTreeMap<(accessManifestHash, targetHash), DocumentWriteAuthorizationEvidence>`
-/// covering BOTH the current verified projection head AND every historical
-/// `(accessManifestHash, targetHash)` referenced by `updates`, matching
-/// `syncResponseAuthorization.ts`.
-pub(super) fn build_document_write_authorizations_for_updates(
+/// Builds verified current and historical write authorizations for pulled updates.
+///
+/// # Errors
+/// Returns [`SyncError`] on malformed projection or unverified manifest/target hash.
+pub fn build_document_write_authorizations_for_updates(
     doc_projection: &Value,
     historical_bundles: &[Value],
     updates: &[DocumentSyncUpdateWire],
@@ -320,6 +320,7 @@ fn container_path_entry_from_bundle(bundle: &Value) -> Result<Value, SyncError> 
         .ok_or_else(|| SyncError::Protocol("container manifest bundle missing state".to_owned()))?;
     let principals = state
         .get("referencedPrincipalHeads")
+        .filter(|v| v.is_array())
         .cloned()
         .unwrap_or_else(|| json!([]));
     Ok(json!({

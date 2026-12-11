@@ -15,8 +15,8 @@ seed_resolve_tier() {
   esac
 }
 
-# The CLI runs from packages/cli, so relative paths from the caller must be
-# resolved before changing directory.
+# Resolve relative paths from the caller before changing directory to the
+# repository root.
 seed_absolute_path() {
   case "$1" in
     /*) printf '%s\n' "$1" ;;
@@ -62,8 +62,9 @@ seed_run_tearleads() {
   shift 2
 
   cd "$_seed_script_dir/../.." || exit 1
-  bun install
-  bun run build:runtime
+  if [ "$_seed_command_name" = "seed" ]; then
+    bun install
+  fi
   if [ -n "$SEED_IDENTITY_ARG" ]; then
     bun run tearleads "$_seed_command_name" --env "$SEED_TARGET" "$SEED_IDENTITY_ARG" "$@" --trace
   else

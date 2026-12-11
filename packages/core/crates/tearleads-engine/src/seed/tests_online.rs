@@ -182,7 +182,8 @@ fn assert_online_roster_and_manifest_invariants(
     assert_eq!(roster_rep.custom_group_additions, 2);
     assert_eq!(registrar_calls, 2);
     let grp_create = &admin_policies["https://api.tearleads.test/organizations/org-1/groups"][0];
-    let grp_pol = &grp_create["groupPolicy"];
+    let grp_pol = &grp_create["initialGroupPolicy"];
+    assert!(grp_create["groupId"].as_str().is_some());
     let raw = grp_pol.to_string();
     assert!(!raw.contains("Medical") && !raw.contains("TWVkaWNhbA=="));
     let gid = grp_pol["state"]["principalId"].as_str().unwrap();
@@ -205,23 +206,41 @@ fn assert_online_roster_and_manifest_invariants(
     assert!(next_desc.group_heads.iter().any(|h| h.principal_id == gid));
 
     // Second admission into Members and Family must retain ALL 3 member envelopes.
-    for suffix in [
-        "/groups/grp-members/policies",
-        "/groups/grp-family/policies",
+    // Family also receives a 3rd policy commit when SharedDocs is granted to it.
+    for (suffix, expected_commits) in [
+        ("/groups/grp-members/policy-commit", 2_usize),
+        ("/groups/grp-family/policy-commit", 3_usize),
     ] {
-        let posts = admin_policies
+        let puts = admin_policies
             .iter()
             .find(|(url, _)| url.ends_with(suffix))
             .map(|(_, v)| v)
             .unwrap();
-        assert_eq!(posts.len(), 2, "expected 2 policy commits for {suffix}");
-        let final_envs = posts[1]["memberEnvelopes"].as_array().unwrap();
+        assert_eq!(
+            puts.len(),
+            expected_commits,
+            "expected {expected_commits} policy commits for {suffix}"
+        );
+        let final_envs = puts[1]["groupPolicy"]["memberEnvelopes"]
+            .as_array()
+            .unwrap();
         assert_eq!(
             final_envs.len(),
             3,
             "second commit to {suffix} dropped an earlier member envelope"
         );
+        assert!(
+            puts[1]["organizationPolicy"]["state"]["version"]
+                .as_u64()
+                .is_some()
+        );
     }
+    let med_puts = admin_policies
+        .iter()
+        .find(|(url, _)| url.ends_with(&format!("/groups/{gid}/policy-commit")))
+        .map(|(_, v)| v)
+        .unwrap();
+    assert_eq!(med_puts.len(), 1);
     assert_eq!(srv.share_count, 2);
     assert!(srv.shared_doc_cites_latest_manifest);
 }
@@ -302,24 +321,18 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
         group_meta_key,
     );
 
-    let admin_policies: RefCell<BTreeMap<String, Vec<Value>>> = RefCell::new(BTreeMap::new());
-    let mut admin_http = DynamicMockHttp::new(|req: &HttpRequest| {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        admin_policies
-            .borrow_mut()
-            .entry(req.url.clone())
-            .or_default()
-            .push(body);
-        status_resp(200, &json!({ "ok": true }))
-    });
-    let mut admin_client = make_admin_client(&mut admin_http, &clock);
-
     let initial_projs = BTreeMap::from([("ctr-root".to_owned(), root.writer_projection.clone())]);
     let srv = RefCell::new(StrictOnlineServer {
         projections: initial_projs,
         share_count: 0,
         shared_doc_cites_latest_manifest: false,
     });
+    let admin_policies: RefCell<BTreeMap<String, Vec<Value>>> = RefCell::new(BTreeMap::new());
+    let mut admin_http = DynamicMockHttp::new(|req: &HttpRequest| {
+        handle_admin_policy_http(req, &srv, &admin_policies)
+    });
+    let mut admin_client = make_admin_client(&mut admin_http, &clock);
+
     let mut sync_http = DynamicMockHttp::new(|req: &HttpRequest| {
         handle_online_seed_http(req, &mut srv.borrow_mut())
     });
@@ -366,6 +379,37 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
     );
 }
 
+fn handle_admin_policy_http(
+    req: &HttpRequest,
+    srv: &RefCell<StrictOnlineServer>,
+    admin_policies: &RefCell<BTreeMap<String, Vec<Value>>>,
+) -> HttpResponse {
+    let body: Value = serde_json::from_slice(&req.body).unwrap();
+    let mut acks: Vec<Value> = Vec::new();
+    if let Some(muts) = body
+        .pointer("/groupPolicy/containerMutations")
+        .and_then(Value::as_array)
+    {
+        let mut server = srv.borrow_mut();
+        for item in muts {
+            acks.push(apply_container_share_mutation(item, &mut server));
+        }
+    }
+    admin_policies
+        .borrow_mut()
+        .entry(req.url.clone())
+        .or_default()
+        .push(body);
+    if acks.is_empty() {
+        status_resp(200, &json!({ "ok": true }))
+    } else {
+        status_resp(
+            200,
+            &json!({ "groupPolicy": { "containerMutations": acks } }),
+        )
+    }
+}
+
 fn handle_online_seed_http(req: &HttpRequest, srv: &mut StrictOnlineServer) -> HttpResponse {
     if req.url.ends_with("/containers/writer-projections/query") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -399,27 +443,7 @@ fn handle_online_seed_http(req: &HttpRequest, srv: &mut StrictOnlineServer) -> H
     }
     if req.url.ends_with("/share") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-        let prev_proj = srv.projections.get(&cid).unwrap().clone();
-        let prev_leaf = prev_proj["path"].as_array().unwrap().last().unwrap();
-        let prev_mh = prev_leaf["manifestHash"].as_str().unwrap();
-        assert_eq!(
-            body["event"]["previousManifestHash"].as_str(),
-            Some(prev_mh),
-            "share_container signed against stale previousManifestHash"
-        );
-        let prev_state = &prev_leaf["state"];
-        let prev_kr = &prev_proj["containerKeks"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["keyring"];
-        let kr_opt = (!prev_kr.is_null()).then_some(prev_kr);
-        let ack = ack_from_mutation_request(&body, Some(prev_state), kr_opt, None, None);
-        let next_proj = updated_projection_from_mutation(&prev_proj, None, &body, &ack, true);
-        srv.projections.insert(cid, next_proj);
-        srv.share_count += 1;
-        return status_resp(200, &ack);
+        return status_resp(200, &apply_container_share_mutation(&body, srv));
     }
     if req.url.ends_with("/sync") && req.url.contains("/documents/") {
         return handle_document_sync_ack(req);
@@ -445,4 +469,28 @@ fn handle_online_seed_http(req: &HttpRequest, srv: &mut StrictOnlineServer) -> H
         return status_resp(201, &doc_create_ack(&body));
     }
     handle_attachment_upload_http(req)
+}
+
+fn apply_container_share_mutation(body: &Value, srv: &mut StrictOnlineServer) -> Value {
+    let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
+    let prev_proj = srv.projections.get(&cid).unwrap().clone();
+    let prev_leaf = prev_proj["path"].as_array().unwrap().last().unwrap();
+    let prev_mh = prev_leaf["manifestHash"].as_str().unwrap();
+    assert_eq!(
+        body["event"]["previousManifestHash"].as_str(),
+        Some(prev_mh),
+        "share_container signed against stale previousManifestHash"
+    );
+    let prev_state = &prev_leaf["state"];
+    let prev_kr = &prev_proj["containerKeks"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["keyring"];
+    let kr_opt = (!prev_kr.is_null()).then_some(prev_kr);
+    let ack = ack_from_mutation_request(body, Some(prev_state), kr_opt, None, None);
+    let next_proj = updated_projection_from_mutation(&prev_proj, None, body, &ack, true);
+    srv.projections.insert(cid, next_proj);
+    srv.share_count += 1;
+    ack
 }

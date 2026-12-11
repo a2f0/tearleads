@@ -28,9 +28,11 @@ use super::documents::{
 };
 use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::{
-    MemberRegistrar, RosterProvisioningContext, RosterSeedReport, grant_folder_groups,
-    provision_roster_groups,
+    MemberRegistrar, RosterProvisioningContext, RosterSeedReport,
+    provision_roster_groups_with_remat,
 };
+use super::roster_commit::grant_folder_groups_with_policy_commit;
+use super::roster_rematerialize::RosterRematContext;
 use super::runner_online_docs::seed_one_document_online;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_assets};
 
@@ -149,8 +151,23 @@ where
     let mut group_policies_by_name: BTreeMap<String, GroupPrincipalPolicyRef> = BTreeMap::new();
     let roster_report = if let Some((admin_client, registrar, roster_ctx)) = roster_opt.as_mut() {
         let groups = continuity_groups(&assets.spec)?;
-        let r =
-            provision_roster_groups(admin_client, crypto, rng, *registrar, &groups, roster_ctx)?;
+        let mut remat = RosterRematContext {
+            storage,
+            sync_client,
+            held: held_citations,
+            mutation_ctx: &input.mutation_ctx,
+            container_projections: &mut input.container_projections,
+            known_keks: &mut input.known_keks,
+        };
+        let r = provision_roster_groups_with_remat(
+            admin_client,
+            Some(&mut remat),
+            crypto,
+            rng,
+            *registrar,
+            &groups,
+            roster_ctx,
+        )?;
         group_policies_by_name = r.group_policies_by_name.clone();
         Some(r)
     } else {
@@ -197,6 +214,9 @@ where
     }
 
     let folders = continuity_folders(&assets.spec, &reference_date)?;
+    let mut folder_roster_opt = roster_opt
+        .as_mut()
+        .map(|(admin_client, _, roster_ctx)| (&mut **admin_client, &mut **roster_ctx));
     seed_folders_online(
         storage,
         blob_store,
@@ -208,7 +228,8 @@ where
         &assets,
         &folders,
         input.root_id,
-        &group_policies_by_name,
+        &mut group_policies_by_name,
+        folder_roster_opt.as_mut(),
         &mut input,
         &timestamp_iso,
         &mut report,
@@ -218,7 +239,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn seed_folders_online<S, B, H, C, R, K, A>(
+fn seed_folders_online<S, B, H, HA, C, R, K, A>(
     storage: &mut S,
     blob_store: &mut B,
     sync_client: &mut SyncHttpClient<'_, H, K>,
@@ -229,7 +250,11 @@ fn seed_folders_online<S, B, H, C, R, K, A>(
     assets: &LoadedContinuityAssets,
     folders: &[ContinuityFolder],
     parent_id: &str,
-    group_policies_by_name: &BTreeMap<String, GroupPrincipalPolicyRef>,
+    group_policies_by_name: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
+    mut roster_opt: Option<&mut (
+        &mut AdminHttpClient<'_, HA, K>,
+        &mut RosterProvisioningContext<'_>,
+    )>,
     input: &mut SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityOnlineReport,
@@ -238,6 +263,7 @@ where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
     H: HttpPort + ?Sized,
+    HA: HttpPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
@@ -259,24 +285,33 @@ where
             continue;
         };
 
-        if !group_policies_by_name.is_empty() && !folder.grants.is_empty() {
-            let added = grant_folder_groups(
+        if !group_policies_by_name.is_empty()
+            && !folder.grants.is_empty()
+            && let Some((admin_client, roster_ctx)) = roster_opt.as_deref_mut()
+        {
+            let mut remat = RosterRematContext {
                 storage,
                 sync_client,
+                held: held_citations,
+                mutation_ctx: &input.mutation_ctx,
+                container_projections: &mut input.container_projections,
+                known_keks: &mut input.known_keks,
+            };
+            let added = grant_folder_groups_with_policy_commit(
+                admin_client,
+                &mut remat,
                 crypto,
                 rng,
-                held_citations,
                 &folder_id,
                 &mut folder_projection,
                 &folder.grants,
                 group_policies_by_name,
                 &input.existing_grants,
-                &input.mutation_ctx,
-                &mut input.known_keks,
+                roster_ctx,
             )?;
             report.grants_created += added;
             if added > 0 {
-                input
+                let _ = input
                     .container_projections
                     .insert(folder_id.clone(), folder_projection);
             }
@@ -317,6 +352,7 @@ where
             &folder.folders,
             &folder_id,
             group_policies_by_name,
+            roster_opt.as_deref_mut(),
             input,
             timestamp_iso,
             report,

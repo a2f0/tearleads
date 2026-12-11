@@ -44,9 +44,9 @@ shared terms.
   blob layouts, and R2 object formats.
 - [Backup and restore](backup-and-restore.md): exporting, reading, and restoring
   a local `.tbu` backup.
-- [Headless domain and CLI hosts](../packages/app-domain/README.md): shared
-  document definitions and projections (`@tearleads/app-domain`),
-  [`@tearleads/cli`](../packages/cli/README.md), and standalone Rust
+- [Headless domain and native Rust CLI](../packages/app-domain/README.md):
+  shared document definitions and projections (`@tearleads/app-domain`) and the
+  standalone native Rust
   [`tearleads-cli`](../packages/core/crates/tearleads-cli/README.md).
 - [UI design system](ui-design-system.md): app chrome conventions.
 

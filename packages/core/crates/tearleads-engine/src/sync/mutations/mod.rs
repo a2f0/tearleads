@@ -71,12 +71,10 @@ pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;
 #[cfg(test)]
 pub(crate) use self::plan_move_recite::build_container_move_plan;
 pub use self::plan_move_recite::{AppliedContainerMove, ContainerRecitePlan, MovePlanOutcome};
-#[cfg(test)]
 pub(crate) use self::plan_rekey::build_container_rekey_plan;
 pub use self::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, speculative_projection_from_rotation_plan,
 };
-#[cfg(test)]
 pub(crate) use self::plan_share::build_container_share_plan;
 pub use self::plan_share::{ContainerSharePlan, ContainerShareRecipient};
 pub use self::projection_verify::{

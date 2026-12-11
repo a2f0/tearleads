@@ -56,9 +56,6 @@ rules, see [Rust standards](rust-standards.md).
    exposing both low-level SQLite/AEAD/keychain symbols and the unified Rust
    engine handle bus (`openNativeMemoryEngine`, `openNativePersistentEngine`,
    `NativeEngineHost.callRawJson`, and `createAsyncEngineHost`).
-   - **Bun CLI (`@tearleads/cli`)**: calls `installNativeCoreTransport()`, native
-     SQLite, `NativeBulkCrypto` AEAD, and native OS keychain symbols via
-     `bun:ffi`.
    - **Electrobun desktop**: loads `libtearleads_native.{dylib,so}` or
      `tearleads_native.dll` in the Bun main process for native SQLite, atomic
      disk blobs, and native Rust engine handles
@@ -79,17 +76,21 @@ rules, see [Rust standards](rust-standards.md).
      Shipped Fastlane mobile releases do not yet link these artifacts, so
      `TearleadsEngine` falls back to WebView storage until mobile builds bundle
      them.
-4. **Standalone native Rust host (`tearleads-host` + `tearleads-cli`)**:
-   compiles a zero-Bun native binary sharing the same on-disk store and OS
-   keychain format as `@tearleads/cli`, plus a Virtual Filesystem (`fs`) seam.
-   See [`crates/tearleads-cli/README.md`](../../packages/core/crates/tearleads-cli/README.md).
+4. **Standalone native Rust CLI (`tearleads-host` + `tearleads-cli`)**:
+   compiles the zero-Bun native `tearleads` binary (invoked by
+   `bun run tearleads` via
+   [`scripts/dev/runRustCli.sh`](../../scripts/dev/runRustCli.sh)), including
+   encrypted on-disk storage, OS keychain integration, `.tbu` backup/restore,
+   KeePass, matrix-secrets, Continuity seeding, and the Virtual Filesystem
+   (`fs`) seam. See
+   [`crates/tearleads-cli/README.md`](../../packages/core/crates/tearleads-cli/README.md).
 
 ## TypeScript-to-Rust bridge singletons
 
 Production TypeScript code accesses `tearleads-client` and
 `tearleads-viewmodels` synchronously over `defaultCoreTransport` (WASM in
-browsers/Workers, or native C ABI after `installNativeCoreTransport()` in the
-CLI) through two focused hubs:
+browsers/Workers, or native C ABI after `installNativeCoreTransport()` in
+Electrobun) through two focused hubs:
 
 - **Client SDK bridge
   ([`rustClient.ts`](../../packages/client-sdk/src/data/shared/rustClient.ts))**:

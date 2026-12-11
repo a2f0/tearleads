@@ -3,7 +3,7 @@ import { join } from "node:path";
 import {
   createLauncherSandbox,
   type LauncherSandbox,
-  launcherSetup as setup,
+  continuitySeedSetup as setup,
 } from "./launcher.testUtils";
 
 let sandbox: LauncherSandbox;

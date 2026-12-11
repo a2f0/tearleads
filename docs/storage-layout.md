@@ -42,7 +42,7 @@ encrypted blob store. Where those files live depends on the host shell:
 | Electrobun desktop (native Rust host) | `<userData>/native-sqlite/<sha256(dbName)>.sqlite3` (plus `native-engine/` when engine opens) | `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob` (plus `native-engine/<sha256(dbName)>.blobs/` when engine opens) | Native OS Keychain / Credential Manager / Secret Service (`electrobun-os-keychain`, PIN supported; Chromium `CryptoKey` fallback on headless Linux without Secret Service) |
 | Capacitor iOS (release builds link `TearleadsNative.xcframework`) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | iOS Keychain + CryptoKit AES-256-GCM (`ios-keychain`, PIN supported; legacy `"webview"`-pinned installs retain `raw-bytes` until reset) |
 | Capacitor Android (release builds bundle `jniLibs/`) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | Android Keystore non-extractable AES-256-GCM (`android-keystore`, PIN supported; legacy `"webview"`-pinned installs retain `raw-bytes` until reset) |
-| CLI (`@tearleads/cli` & Rust `tearleads-cli`) | `<dataDir>/<target>/<fingerprint>/state.db` (+ `lock`) | `<dataDir>/<target>/<fingerprint>/blobs/<hmacSha256>.blob` | Native OS keychain (`com.tearleads.cli.{recovery-key,identities}`) |
+| CLI (native Rust `tearleads-cli`) | `<dataDir>/<target>/<fingerprint>/state.db` (+ `lock`) | `<dataDir>/<target>/<fingerprint>/blobs/<hmacSha256>.blob` | Native OS keychain (`com.tearleads.cli.{recovery-key,identities}`) |
 
 ### Browser OPFS storage
 
@@ -184,11 +184,10 @@ on-disk encrypted v2 blob files:
 
 ### CLI storage
 
-Both [`@tearleads/cli`](../packages/cli/README.md) and the standalone Rust
-`tearleads-cli` share one on-disk layout rooted at `TEARLEADS_DATA_DIR` (or
+The standalone native Rust [`tearleads-cli`](../packages/core/crates/tearleads-cli/README.md)
+uses an on-disk layout rooted at `TEARLEADS_DATA_DIR` (or
 `~/Library/Application Support/tearleads/cli` on macOS and
 `${XDG_DATA_HOME:-~/.local/share}/tearleads/cli` on Linux;
-[`storagePaths.ts`](../packages/cli/src/storage/storagePaths.ts),
 [`disk_paths.rs`](../packages/core/crates/tearleads-host/src/disk_paths.rs)):
 
 ```text
@@ -201,7 +200,7 @@ Both [`@tearleads/cli`](../packages/cli/README.md) and the standalone Rust
 Recovery credentials and identity index entries live in the native OS keychain
 under services `com.tearleads.cli.recovery-key` and
 `com.tearleads.cli.identities` (macOS `Security.framework` or Linux D-Bus Secret
-Service; [`recoveryKeyStore.ts`](../packages/cli/src/recoveryKeyStore.ts),
+Service;
 [`keychain.rs`](../packages/core/crates/tearleads-host/src/keychain.rs)). Local
 SQLite, blob, blob-name, and principal-history keys are derived via HKDF-SHA-256
 from the identity's signing private key.

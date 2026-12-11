@@ -348,6 +348,7 @@ where
                 &PullContainerMetadataInput {
                     meta_doc_id,
                     meta_doc: &meta_doc,
+                    container_projection: &projection,
                     verified_paths: &[verified_path],
                     own_peer_id: input.own_peer_id,
                     now_iso: input.now_iso,

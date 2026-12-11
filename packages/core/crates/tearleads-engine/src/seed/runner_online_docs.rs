@@ -230,6 +230,7 @@ where
                     prepared,
                     input,
                     timestamp_iso,
+                    false,
                 )?;
             }
             Ok(())
@@ -339,6 +340,7 @@ where
             prepared,
             input,
             timestamp_iso,
+            true,
         )?;
     }
     Ok(())

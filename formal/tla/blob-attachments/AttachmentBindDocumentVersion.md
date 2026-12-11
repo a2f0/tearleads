@@ -101,14 +101,7 @@ the document does not hold, still refuses an honest edit committed after the
 cursor, and accepts both once the cursor passes the overclaim. The
 [`falseSpanAttachment`](../../../packages/bob-and-alice/src/scenarios/falseSpanAttachment.test.ts)
 scenario has a real reader void a real false-span update and then bind an
-attachment to the document. The
-CLI importer regression in
-[`seedAttachmentRace.e2e.test.ts`](../../../packages/cli/src/seedAttachmentRace.e2e.test.ts)
-removes, restores, and renames the slot while the importer's bind is in
-flight, and
-[`seedBusyDocument.e2e.test.ts`](../../../packages/cli/src/seedBusyDocument.e2e.test.ts)
-lands an unrelated edit there, which the import pulls past and binds. The
-document store regressions in
+attachment to the document. The document store regressions in
 [`attachmentDocumentChanged.integration.test.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/attachmentUpload/attachmentDocumentChanged.integration.test.ts)
 bind in the pass that was refused, keep binding while refusals outlast one
 upload call, stop once a server that keeps refusing uses up the budget, and

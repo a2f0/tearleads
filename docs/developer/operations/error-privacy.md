@@ -56,7 +56,7 @@ strings. Every sink follows an allowlist-first policy:
 | Cloudflare Workers Logs (`console.*`) | Infrastructure operators | Runtime logs for incident debugging; deliberately excluded from database columns and HTTP responses except inside `JobOutput.capture`, which redacts every line before persistence. |
 | Client SQLite local error columns (`local_intents.last_error`, `documents.sync_failure_message`, `document_void_updates.message`) | Local device owner only | Stored only on the user's own device (never uploaded to Tearleads servers); [`requestInternals.ts`](../../../packages/api-client/src/requestInternals.ts) discards unparsed API error bodies, and System Monitor reports replace `lastError` with `[redacted]`. |
 | System Monitor local log and support report | Local user and support recipient | In-memory logs stay on device; [`systemMonitorReport.ts`](../../../packages/app/src/mini-apps/system-monitor/report/systemMonitorReport.ts) omits free-form logs, allowlists purchase trace codes, and replaces `lastError` with `[redacted]`. |
-| [`packages/cli`](../../../packages/cli/) and [`packages/api-cli`](../../../packages/api-cli/) | Local terminal user or operator | Errors write only to local stderr and are neither persisted nor served over HTTP. |
+| [`tearleads-cli`](../../../packages/core/crates/tearleads-cli/) and [`packages/api-cli`](../../../packages/api-cli/) | Local terminal user or operator | Errors write only to local stderr and are neither persisted nor served over HTTP. |
 
 ## Verification
 

@@ -117,6 +117,7 @@ use tearleads_core::pqc::ml_dsa87_verify;
 use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 pub use self::error::SyncError;
+pub use self::executor_authz::build_document_write_authorizations_for_updates;
 
 /// Verifies every [`tearleads_core::keying::SignatureObligation`] in order
 /// using ML-DSA-87 (empty context `&[]`), returning the first failing

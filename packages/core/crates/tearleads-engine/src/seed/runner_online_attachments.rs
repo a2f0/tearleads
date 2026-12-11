@@ -14,7 +14,8 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::decode_base64;
 use crate::sync::attachments::{
     AttachmentAccessMaterial, AttachmentEventSigner, AttachmentUploadInput,
-    BlobContentKeyTargetRef, VerifiedDocumentBindVersion, upload_and_bind_document_attachment,
+    BlobContentKeyTargetRef, VerifiedDocumentBindVersion, list_document_attachments,
+    upload_and_bind_document_attachment,
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -100,6 +101,7 @@ where
         &prepared,
         input,
         timestamp_iso,
+        true,
     )
 }
 
@@ -119,6 +121,7 @@ pub(super) fn upload_vacant_seed_attachments<S, B, H, C, R, K>(
     prepared: &[PreparedAttachment],
     input: &SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
+    check_remote_bindings: bool,
 ) -> Result<usize, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -128,12 +131,20 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let held_projections = list_attachment_blob_projections(storage, local_id)?;
-    let held_slots: BTreeSet<&str> = held_projections
+    let held_slots = collect_held_attachment_slots(
+        storage,
+        sync_client,
+        local_id,
+        document_id,
+        prepared,
+        check_remote_bindings,
+    )?;
+    if prepared
         .iter()
-        .filter(|p| p.detached_at.is_none())
-        .map(|p| p.slot_id.as_str())
-        .collect();
+        .all(|att| held_slots.contains(att.intent.slot_id.as_str()))
+    {
+        return Ok(0);
+    }
     let access_material = build_attachment_access_material(
         input.organization_id,
         document_id,
@@ -149,18 +160,7 @@ where
         }
         let storage_key = format!("pending-{local_id}-{}", att.intent.slot_id);
         blob_store.write_blob(&storage_key, &att.bytes)?;
-        let pending = PendingAttachmentRecord {
-            local_id: local_id.to_owned(),
-            slot_id: att.intent.slot_id.clone(),
-            name: att.intent.name.clone(),
-            mime_type: att.intent.mime_type.clone(),
-            storage_key: storage_key.clone(),
-            byte_length: i64::try_from(att.intent.byte_length).unwrap_or(i64::MAX),
-            content_sha256: att.intent.content_sha256.clone(),
-            created_at: timestamp_iso.to_owned(),
-            requeued: false,
-            upload: None,
-        };
+        let pending = make_pending_record(local_id, att, &storage_key, timestamp_iso);
         if let Err(err) = upsert_pending_attachment(storage, &pending) {
             let _ = blob_store.delete_blob(&storage_key);
             return Err(err.into());
@@ -222,6 +222,57 @@ where
         uploaded += 1;
     }
     Ok(uploaded)
+}
+
+fn collect_held_attachment_slots<S, H, K>(
+    storage: &mut S,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    local_id: &str,
+    document_id: &str,
+    prepared: &[PreparedAttachment],
+    check_remote_bindings: bool,
+) -> Result<BTreeSet<String>, SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let held_projections = list_attachment_blob_projections(storage, local_id)?;
+    let mut held_slots: BTreeSet<String> = held_projections
+        .iter()
+        .filter(|p| p.detached_at.is_none())
+        .map(|p| p.slot_id.clone())
+        .collect();
+    if check_remote_bindings
+        && prepared
+            .iter()
+            .any(|att| !held_slots.contains(att.intent.slot_id.as_str()))
+    {
+        for remote in list_document_attachments(sync_client, document_id)? {
+            let _ = held_slots.insert(remote.slot_id);
+        }
+    }
+    Ok(held_slots)
+}
+
+fn make_pending_record(
+    local_id: &str,
+    att: &PreparedAttachment,
+    storage_key: &str,
+    timestamp_iso: &str,
+) -> PendingAttachmentRecord {
+    PendingAttachmentRecord {
+        local_id: local_id.to_owned(),
+        slot_id: att.intent.slot_id.clone(),
+        name: att.intent.name.clone(),
+        mime_type: att.intent.mime_type.clone(),
+        storage_key: storage_key.to_owned(),
+        byte_length: i64::try_from(att.intent.byte_length).unwrap_or(i64::MAX),
+        content_sha256: att.intent.content_sha256.clone(),
+        created_at: timestamp_iso.to_owned(),
+        requeued: false,
+        upload: None,
+    }
 }
 
 fn build_attachment_access_material(

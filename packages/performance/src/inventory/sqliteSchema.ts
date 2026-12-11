@@ -287,7 +287,6 @@ export async function auditSqliteSchema(
       join(repoRoot, "packages/client-sdk/src"),
       join(repoRoot, "packages/app-domain/src"),
       join(repoRoot, "packages/app/src"),
-      join(repoRoot, "packages/cli/src"),
     ],
     excludedSchemaFiles,
   );

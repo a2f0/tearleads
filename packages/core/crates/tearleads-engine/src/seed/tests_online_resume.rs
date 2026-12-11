@@ -428,6 +428,9 @@ pub(super) fn handle_attachment_upload_http(req: &HttpRequest) -> HttpResponse {
     if req.url.ends_with("/complete") {
         return status_resp(200, &json!({ "ok": true }));
     }
+    if req.url.ends_with("/attachments") && req.url.contains("/documents/") {
+        return status_resp(200, &json!([]));
+    }
     if req.url.ends_with("/attachment-bindings") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let blob_id = req

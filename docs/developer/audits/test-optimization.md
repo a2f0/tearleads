@@ -240,12 +240,12 @@ the 13 `DualPaneProvider` files (531 s, the slowest 233 s), which run together
 in two `--no-isolate` workers.
 
 Because the cut is contiguous, the slowest shard cannot drop below the slowest
-file and often sits above it. The CLI table from six CI runs (931 s in all)
-predicts shards of 161, 231, 140, 154, and 245 s against the 231 s of
-[`seedAttachmentRace.e2e.test.ts`](../../../packages/cli/src/seedAttachmentRace.e2e.test.ts);
-four shards would reach 267 s and six 231 s. Splitting that file in two would
-lower the floor to `seedFolders.e2e.test.ts` (138 s), but the contiguous cut
-first gains from it at seven shards (161 s), so the file stays whole.
+file and often sits above it. When the legacy Bun CLI suite ran in CI (before
+retirement in favor of native Rust `tearleads-cli`), its table from six CI runs
+(931 s in all) predicted shards of 161, 231, 140, 154, and 245 s against the
+231 s of `seedAttachmentRace.e2e.test.ts`; four shards would reach 267 s and six
+231 s. Splitting that file in two would have lowered the floor to
+`seedFolders.e2e.test.ts` (138 s), which only gained at seven shards (161 s).
 
 ## Explaining flakes
 

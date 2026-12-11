@@ -109,7 +109,7 @@
     "test:clone-setup": "cd scripts/lib && bun test secretsStore.test.ts secretsLoader.test.ts gradleWrapper.test.ts ../git/postinstall.test.ts",
     "test:soft-reset": "bun test ./scripts/deploy/softReset/",
     "test:database-reference": "bun test ./scripts/docs/",
-    "test:dev-scripts": "bun test ./scripts/dev/backup.test.ts ./scripts/dev/exportKeepass.test.ts ./scripts/dev/exportMatrixSecrets.test.ts ./scripts/dev/restore.test.ts ./scripts/dev/restoreKeepass.test.ts ./scripts/dev/restoreMatrixSecrets.test.ts ./scripts/dev/seedFromContinuity.test.ts ./scripts/dev/seedSyncRefusals.test.ts",
+    "test:dev-scripts": "bun test ./scripts/dev/backup.test.ts ./scripts/dev/exportKeepass.test.ts ./scripts/dev/exportMatrixSecrets.test.ts ./scripts/dev/restore.test.ts ./scripts/dev/restoreKeepass.test.ts ./scripts/dev/restoreMatrixSecrets.test.ts ./scripts/dev/runRustCli.test.ts ./scripts/dev/seedFromContinuity.test.ts ./scripts/dev/seedSyncRefusals.test.ts",
     "test:install-dependencies": "cd scripts/lib && bun test installDependencies.test.ts prepareWorkspace.test.ts",
     "test:npm-publish": "cd scripts/release && bun test releasePlan.test.ts publishPolicy.test.ts publishNpmPackage.test.ts waitForCi.test.ts",
     "test:biome:promises": "bun scripts/testing/testBiomePromises.ts",
@@ -144,7 +144,7 @@
     "perf:wasm-size": "bun run --cwd packages/core profile:wasm-size",
     "perf:engine-worker": "bun run --cwd packages/app-web perf:engine-worker",
     "perf:sweep": "bun run --cwd packages/performance sweep",
-    "tearleads": "bun run --cwd packages/cli start"
+    "tearleads": "sh scripts/dev/runRustCli.sh"
   },
   "workspaces": [
     "packages/api",
@@ -158,15 +158,12 @@
     "packages/app-electrobun",
     "packages/bob-and-alice",
     "packages/chaos-monkey",
-    "packages/cli",
     "packages/client-sdk",
     "packages/core",
     "packages/crypto",
     "packages/diagnostics",
     "packages/encoding",
-    "packages/keepass",
     "packages/loro",
-    "packages/matrix-secrets",
     "packages/metrics",
     "packages/performance",
     "packages/sqlite-instance",
@@ -199,9 +196,6 @@
     "typescript": "6.0.3"
   },
   "overrides": {
-    "kdbxweb@2.1.1": {
-      "@xmldom/xmldom": "0.8.15"
-    },
     "markdownlint@0.42.0": {
       "re2js": "2.8.7"
     },

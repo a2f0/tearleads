@@ -159,6 +159,8 @@ async function stopServerProcess(
 }
 
 function spawnCargoLiveApiTests(
+  pkg: string,
+  testTarget: string,
   apiOrigin: string,
   provisionFile: string,
   extraArgs: string[],
@@ -170,9 +172,9 @@ function spawnCargoLiveApiTests(
       "--manifest-path",
       "packages/core/Cargo.toml",
       "-p",
-      "tearleads-host",
+      pkg,
       "--test",
-      "live_api_parity",
+      testTarget,
       "--",
       "--ignored",
       "--nocapture",
@@ -242,19 +244,30 @@ async function main(): Promise<void> {
     // Keep draining stdout so the server never stalls on a full OS pipe buffer.
     drainPromise = drainReaderInBackground(stdoutReader);
 
-    cargoProc = spawnCargoLiveApiTests(
-      apiOrigin,
-      provisionFile,
-      process.argv.slice(2),
-    );
-    const exitCode = await cargoProc.exited;
-    if (exitCode !== 0) {
-      process.exitCode = exitCode;
-    } else if (cargoProc.signalCode !== null) {
-      process.exitCode = 1;
-    } else {
-      process.exitCode = 0;
+    const suites: readonly [string, string][] = [
+      ["tearleads-host", "live_api_parity"],
+      ["tearleads-cli", "live_api_cli"],
+    ];
+    let finalExitCode = 0;
+    for (const [pkg, testTarget] of suites) {
+      cargoProc = spawnCargoLiveApiTests(
+        pkg,
+        testTarget,
+        apiOrigin,
+        provisionFile,
+        process.argv.slice(2),
+      );
+      const exitCode = await cargoProc.exited;
+      if (exitCode !== 0) {
+        finalExitCode = exitCode;
+        break;
+      }
+      if (cargoProc.signalCode !== null) {
+        finalExitCode = 1;
+        break;
+      }
     }
+    process.exitCode = finalExitCode;
   } finally {
     process.off("SIGINT", forwardSignal);
     process.off("SIGTERM", forwardSignal);

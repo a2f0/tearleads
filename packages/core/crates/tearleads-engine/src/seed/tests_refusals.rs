@@ -212,6 +212,7 @@ impl MemberRegistrar for CollabRegistrar {
             device_id: self.collab.author.signer_device_id.clone(),
             signing_public_key: self.collab.author.signer_public_key.clone(),
             encapsulation_public_key: self.collab.target.public_key.clone(),
+            user_encryption_public_key: self.collab.target.public_key.clone(),
             user_device_state_hash: self.collab.target.user_device_state_hash.clone(),
             user_key_epoch: u64::from(self.collab.target.user_key_epoch),
         })

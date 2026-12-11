@@ -226,7 +226,7 @@ fn report_backup_result<I: CliIo>(
     Ok(())
 }
 
-fn resolve_backup_password<I: CliIo>(
+pub(crate) fn resolve_backup_password<I: CliIo>(
     no_password: bool,
     io: &mut I,
 ) -> Result<Option<Zeroizing<String>>, CliError> {
