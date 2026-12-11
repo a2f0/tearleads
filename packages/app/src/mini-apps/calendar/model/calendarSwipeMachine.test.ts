@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  beginsCalendarSwipeGesture,
   CALENDAR_SWIPE_GESTURE_GAP_MS,
   CALENDAR_SWIPE_THRESHOLD_PX,
   type CalendarSwipeState,
@@ -10,7 +11,12 @@ import {
   wheelDeltaToPixels,
 } from "./calendarSwipeMachine";
 
-type Wheel = readonly [deltaX: number, deltaY: number, timeStamp: number];
+type Wheel = readonly [
+  deltaX: number,
+  deltaY: number,
+  timeStamp: number,
+  stepsVertically?: boolean,
+];
 
 /** Feeds wheel events through the machine, returning each step it entered. */
 function run(
@@ -20,10 +26,11 @@ function run(
   let state = from;
   const steps: Array<-1 | 1> = [];
   const claimed: boolean[] = [];
-  for (const [deltaX, deltaY, timeStamp] of wheels) {
+  for (const [deltaX, deltaY, timeStamp, stepsVertically = false] of wheels) {
     const next = transitionCalendarSwipe(state, {
       deltaX,
       deltaY,
+      stepsVertically,
       timeStamp,
       type: "wheel",
     });
@@ -137,6 +144,66 @@ describe("calendar swipe machine", () => {
     ]);
     expect(steps).toEqual([1]);
     expect(claimed).toEqual([false, false, true, true]);
+  });
+
+  test("a vertical wheel steps at once where the view allows it", () => {
+    // A slow macOS mouse-wheel notch reports about 4 px.
+    expect(run([[0, 4, 0, true]]).steps).toEqual([1]);
+    expect(run([[0, -4, 0, true]]).steps).toEqual([-1]);
+    expect(run([[0, 120, 0]]).steps).toEqual([]);
+  });
+
+  test("a vertical step spends and claims the rest of its gesture", () => {
+    const { claimed, state, steps } = run([
+      [0, 3, 0, true],
+      [0, 20, 16, true],
+      [4, 1, 32, true],
+      [0, 20, 48, true],
+    ]);
+    expect(steps).toEqual([1]);
+    expect(state).toMatchObject({ axis: "vertical", status: "navigated" });
+    expect(claimed.every(Boolean)).toBe(true);
+  });
+
+  test("separate wheel notches each step", () => {
+    const gap = CALENDAR_SWIPE_GESTURE_GAP_MS + 1;
+    const { steps } = run([
+      [0, 4, 0, true],
+      [0, 4, gap, true],
+      [0, -4, 2 * gap, true],
+    ]);
+    expect(steps).toEqual([1, 1, -1]);
+  });
+
+  test("a scroll that reaches the end of the grid does not step until a new gesture", () => {
+    const end = 64 + CALENDAR_SWIPE_GESTURE_GAP_MS + 1;
+    const { claimed, steps } = run([
+      [0, 20, 0, false],
+      [0, 20, 16, false],
+      [0, 20, 32, true],
+      [0, 20, 48, true],
+      [0, 20, end, true],
+    ]);
+    expect(steps).toEqual([1]);
+    expect(claimed).toEqual([false, false, false, false, true]);
+  });
+
+  test("a vertical step leaves a horizontal swipe's threshold alone", () => {
+    const { steps } = run([[CALENDAR_SWIPE_THRESHOLD_PX - 1, 0, 0, true]]);
+    expect(steps).toEqual([]);
+  });
+
+  test("only a wheel after a quiet gap begins a gesture", () => {
+    const { state } = run([[0, 20, 100]]);
+    expect(beginsCalendarSwipeGesture(INITIAL_CALENDAR_SWIPE_STATE, 0)).toBe(
+      true,
+    );
+    expect(
+      beginsCalendarSwipeGesture(state, 100 + CALENDAR_SWIPE_GESTURE_GAP_MS),
+    ).toBe(false);
+    expect(
+      beginsCalendarSwipeGesture(state, 101 + CALENDAR_SWIPE_GESTURE_GAP_MS),
+    ).toBe(true);
   });
 
   test("wheel events without movement leave the machine idle", () => {

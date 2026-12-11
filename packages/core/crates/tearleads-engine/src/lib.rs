@@ -3,6 +3,8 @@
 //! materialization over [`tearleads_client::ports::StoragePort`], encrypted
 //! blob v2 streaming, and `.tbu` v19 backup export/restore pipelines.
 
+/// Organization administration and Root administration imperative workflows.
+pub mod admin;
 /// End-to-end `.tbu` v19 local backup codec, export, and verified restore.
 pub mod backup;
 /// Encrypted Blob Store v2 chunked AES-256-GCM streaming and PBKDF2-SHA256.
@@ -20,6 +22,26 @@ pub mod projectors;
 /// authentication/device-chain verification, and principal policy sync.
 pub mod sync;
 
+#[cfg(test)]
+mod admin_grants_billing_tests;
+#[cfg(test)]
+mod admin_org_create_tests;
+#[cfg(test)]
+mod admin_org_read_model_edge_tests;
+#[cfg(test)]
+mod admin_org_read_model_tests;
+#[cfg(test)]
+mod admin_policy_history_security_tests;
+#[cfg(test)]
+mod admin_policy_history_tests;
+#[cfg(test)]
+mod admin_policy_journal_tests;
+#[cfg(test)]
+mod admin_policy_tests;
+#[cfg(test)]
+mod admin_root_ops_tests;
+#[cfg(test)]
+mod admin_root_tests;
 #[cfg(test)]
 mod backup_e2e_tests;
 #[cfg(test)]
