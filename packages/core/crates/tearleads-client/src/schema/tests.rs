@@ -32,7 +32,8 @@ fn canonical_migrations_validate_and_match_latest_version() {
 fn catalog_matches_generated_database_sqlite_json_without_drift() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let sqlite_json_path = manifest_dir.join("../../../../generated/database/sqlite.json");
-    let raw = fs::read_to_string(&sqlite_json_path).expect("generated/database/sqlite.json readable");
+    let raw =
+        fs::read_to_string(&sqlite_json_path).expect("generated/database/sqlite.json readable");
     let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid sqlite.json");
 
     let expected_migrations: Vec<String> = parsed["migrations"]
