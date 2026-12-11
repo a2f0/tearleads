@@ -92,3 +92,44 @@ test("identity links report server pin conflicts but not mismatched supplied lin
     await close();
   }
 });
+
+test("Tearleads keeps recording incidents after dispose retires the identity scope", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "tearleads-incidents-after-dispose",
+  );
+  const sdk = new Tearleads({
+    apiBaseUrl: LINK_TRUST_DOMAIN,
+    database: { execSql },
+    logger: quietLogger,
+  });
+  const announced: string[] = [];
+  const unsubscribe = sdk.securityIncidents.subscribe((incident) =>
+    announced.push(incident.code),
+  );
+  try {
+    // The app disposes the SDK before installing a generated or switched
+    // identity, then keeps using the same instance under the new identity.
+    sdk.dispose();
+    expect(
+      await sdk.securityIncidents.record(
+        new KeyingVerificationError("rollback", "stale manifest"),
+        {
+          objectId: "document-after-swap",
+          objectKind: "document",
+          operation: "document.sync",
+        },
+      ),
+    ).toBe("recorded");
+    expect(announced).toEqual(["rollback"]);
+    expect(await sdk.securityIncidents.list()).toEqual([
+      expect.objectContaining({
+        code: "rollback",
+        objectId: "document-after-swap",
+      }),
+    ]);
+  } finally {
+    unsubscribe();
+    sdk.dispose();
+    await close();
+  }
+});
