@@ -68,8 +68,8 @@ serialize other machines or unrelated operator commands.
 
 ### Prerequisites and ordering
 
-Use the pinned repository build/Terraform tools, Bash, AWS CLI, curl, jq,
-Python, and a `psql` supporting `sslrootcert=system` (libpq 17 or newer).
+Use the pinned repository build/Terraform tools, Bash, AWS CLI, curl, jq, and
+a `psql` supporting `sslrootcert=system` (libpq 17 or newer).
 Configure the selected tier's existing Terraform backend, Cloudflare,
 PlanetScale, billing, healthcheck, and optional Sentry credentials through the
 normal deployment helpers. An existing cursor signing key is required; the
