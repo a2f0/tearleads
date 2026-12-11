@@ -163,14 +163,18 @@ A campaign slice adds:
      ```sh
      git checkout --detach "$(git merge-base <branch> origin/main)"
      (cd packages/api && API_DATABASE=memory bun test <directories> \
-       --coverage --coverage-reporter=lcov --coverage-dir=<scratch>/base)
+       --timeout=15000 --coverage --coverage-reporter=lcov \
+       --coverage-dir=<scratch>/base)
      git checkout <branch>
      (cd packages/api && API_DATABASE=memory bun test <directories> \
-       --coverage --coverage-reporter=lcov --coverage-dir=<scratch>/branch)
+       --timeout=15000 --coverage --coverage-reporter=lcov \
+       --coverage-dir=<scratch>/branch)
      ```
 
-     `API_DATABASE=memory` is what `packages/api`'s `test` script sets; other
-     workspaces need no variable. Build the SDK once before both runs when
+     `API_DATABASE=memory` and `--timeout=15000` come from `packages/api`'s
+     `test` script, since coverage slows tests and a timeout on one side only
+     would show as lost coverage; for another workspace, copy its `test`
+     script's variables and timeout. Build the SDK once before both runs when
      the tests are API or app tests. Pass the directories that hold the
      slice's tests, such as `src/routes/documents`, so both runs select every
      test there even though the branch deleted some files. Bun leaves

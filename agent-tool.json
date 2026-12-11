@@ -86,10 +86,6 @@
         "command": ["bun", "scripts/checks/lintPushedSourceShape.ts"]
       },
       {
-        "label": "duplication",
-        "command": ["bun", "run", "lint:duplication"]
-      },
-      {
         "label": "api-migrations",
         "command": ["bun", "run", "lint:api-migrations"]
       },
@@ -124,6 +120,10 @@
       {
         "label": "knip-production",
         "command": ["bun", "run", "lint:knip:production"]
+      },
+      {
+        "label": "duplication",
+        "command": ["bun", "run", "lint:duplication"]
       }
     ],
     "budgetSeconds": 120

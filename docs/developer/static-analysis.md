@@ -295,7 +295,9 @@ room can later be refilled without review. A change that removes duplication
 records its lower counts the same way;
 [`deslop-campaign`](../../.claude/skills/deslop-campaign/SKILL.md) does this
 for every slice. Like the gate's Biome and Knip steps, the check reads the
-working tree, so uncommitted edits count too.
+working tree, so uncommitted edits count too and a local pass does not prove
+the pushed commit passes; CI's `Lint` job is the authority. The gate runs it
+last, so cheaper steps report first.
 
 When GitHub reports a conflict in the baseline, merge the base, take its side
 (`git checkout --theirs -- scripts/checks/duplicationBaseline.json`), and run
