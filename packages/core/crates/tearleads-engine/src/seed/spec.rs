@@ -335,7 +335,7 @@ pub struct SeedFolder {
 }
 
 /// Top-level Continuity schema-v8 seed specification (`SeedSpec`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct SeedSpec {
     /// Must be `8`.
     pub schema_version: u32,
@@ -351,6 +351,20 @@ pub struct SeedSpec {
     pub groups: Vec<SeedGroup>,
     /// Top-level folders created under the personal root.
     pub folders: Vec<SeedFolder>,
+}
+
+impl std::fmt::Debug for SeedSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SeedSpec")
+            .field("schema_version", &self.schema_version)
+            .field("identity_seed_phrase", &"<redacted>")
+            .field("contacts", &self.contacts)
+            .field("notes", &self.notes)
+            .field("files", &self.files)
+            .field("groups", &self.groups)
+            .field("folders", &self.folders)
+            .finish()
+    }
 }
 
 /// Parses and validates a Continuity schema-v8 `seed.json` UTF-8 string.

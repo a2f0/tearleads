@@ -242,7 +242,7 @@ fn valid_groups(groups: Option<&OrderedJson>, named_contact_ids: &BTreeSet<&str>
             return false;
         };
         let lower = name.trim().to_ascii_lowercase();
-        if name.is_empty() || lower == "admins" || lower == "members" || !seen_names.insert(name) {
+        if lower.is_empty() || lower == "admins" || lower == "members" || !seen_names.insert(name) {
             return false;
         }
         let Some(members) = item.get("members").and_then(OrderedJson::as_array) else {

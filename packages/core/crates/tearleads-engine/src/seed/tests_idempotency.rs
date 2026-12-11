@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse, StoragePort};
+use tearleads_client::repos::documents::get_document_projection;
+use tearleads_client::repos::history::get_history_checkpoint;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SyncHttpClient;
@@ -18,6 +20,7 @@ use crate::sync_container_test_helpers::{
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 use super::SeedError;
+use super::deterministic::{SYNC_REFUSALS_NAMESPACE, derive_seed_local_id};
 use super::refusals::{
     SeedReadOnlyCollaboratorResult, SeedSyncRefusalsOwnerRemoteResult, SeedSyncRefusalsRemoteInput,
     seed_read_only_collaborator_refusal_share, seed_sync_refusals_owner_remote,
@@ -467,6 +470,18 @@ fn remote_sync_refusals_owner_and_collaborator_are_idempotent_on_rerun() {
 
     assert_eq!(second_owner, first_owner);
     assert_eq!(second_collab, first_collab);
+    let guide_local =
+        derive_seed_local_id(&[21_u8; 32], SYNC_REFUSALS_NAMESPACE, "ctr-root/note/guide").unwrap();
+    assert!(
+        get_history_checkpoint(&mut db, "documents", &guide_local)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        get_document_projection(&mut db, &guide_local)
+            .unwrap()
+            .is_some()
+    );
     let rerun_calls = srv.borrow().calls.clone();
     assert!(
         rerun_calls.iter().all(|c| c == "query-containers"),

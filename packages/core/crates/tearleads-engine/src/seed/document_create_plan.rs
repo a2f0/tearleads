@@ -373,7 +373,6 @@ fn sign_link_and_key_bundle<R: RngPort + ?Sized>(
 /// # Errors
 /// Returns [`SeedError::Sync`] or [`SeedError::Crdt`] on malformed container
 /// projection or cryptographic failure.
-#[allow(clippy::too_many_arguments)]
 pub fn build_seeded_document_create_plan<C, R>(
     crypto: &C,
     rng: &mut R,

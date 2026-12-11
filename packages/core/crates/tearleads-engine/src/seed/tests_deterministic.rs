@@ -253,11 +253,14 @@ fn ordered_json_preserves_insertion_order_and_escapes() {
         r#"{"z":1,"a":"hello \"world\"\nA😀","m":[true,false,null,-42,3.5]}"#
     );
 
-    // Integral finite floats must serialize without `.0` to match JS JSON.stringify.
-    let floats = OrderedJson::parse(r#"{"a":3.0,"b":1e2,"c":-0.0,"d":-42.0,"e":3.5}"#).unwrap();
+    // Integral finite floats & JS fixed/exponential boundary parity (`1e-6`, `1e-7`, `1e21`).
+    let floats = OrderedJson::parse(
+        r#"{"a":3.0,"b":1e2,"c":-0.0,"d":-42.0,"e":3.5,"f":1e-6,"g":1e-7,"h":1e21}"#,
+    )
+    .unwrap();
     assert_eq!(
         floats.to_json_string(),
-        r#"{"a":3,"b":100,"c":0,"d":-42,"e":3.5}"#
+        r#"{"a":3,"b":100,"c":0,"d":-42,"e":3.5,"f":0.000001,"g":1e-7,"h":1e+21}"#
     );
 }
 

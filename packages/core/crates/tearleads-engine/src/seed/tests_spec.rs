@@ -174,6 +174,9 @@ fn loads_valid_continuity_assets_and_projects_documents_folders_and_groups() {
     let loaded = load_continuity_assets(&mut source).unwrap();
     assert_eq!(loaded.spec.schema_version, 8);
     assert_eq!(loaded.dataset_sha256.len(), 64);
+    let spec_dbg = format!("{:?}", loaded.spec);
+    assert!(spec_dbg.contains("<redacted>"));
+    assert!(!spec_dbg.contains(&loaded.spec.identity_seed_phrase));
 
     let docs = continuity_documents(&loaded.spec).unwrap();
     assert_eq!(docs.len(), 6);
@@ -221,6 +224,10 @@ fn malformed_specs_are_strictly_rejected() {
         (
             "empty identitySeedPhrase",
             r#"{"schemaVersion":8,"identitySeedPhrase":"","contacts":[],"notes":[],"files":[]}"#,
+        ),
+        (
+            "whitespace-only group name",
+            r#"{"schemaVersion":8,"identitySeedPhrase":"ok","contacts":[],"notes":[],"files":[],"groups":[{"name":"   ","members":[]}]}"#,
         ),
         (
             "unknown file kind",

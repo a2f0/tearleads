@@ -7,7 +7,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_attachment_blob_projections, upsert_pending_attachment,
 };
-use tearleads_client::repos::documents::DocumentRecord;
+use tearleads_client::repos::documents::{DocumentRecord, list_document_container_links};
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::decode_base64;
@@ -56,11 +56,19 @@ where
     if prepared.is_empty() {
         return Ok(0);
     }
+    let linked = list_document_container_links(storage, existing_doc_id)?;
+    let target_container_id = linked
+        .iter()
+        .find(|cid| input.container_projections.contains_key(cid.as_str()))
+        .or_else(|| linked.first())
+        .map_or(container_id, String::as_str);
     let container_proj = input
         .container_projections
-        .get(container_id)
+        .get(target_container_id)
         .ok_or_else(|| {
-            SeedError::InvalidSpec(format!("missing container projection for {container_id}"))
+            SeedError::InvalidSpec(format!(
+                "missing container projection for {target_container_id}"
+            ))
         })?;
     let doc_manifest_hash = existing.access_state_hash.as_deref().ok_or_else(|| {
         SeedError::InvalidSpec(format!(
@@ -77,7 +85,7 @@ where
         existing_doc_id,
         doc_manifest_hash,
         &existing.snapshot_end_version,
-        container_id,
+        target_container_id,
         container_proj,
         &prepared,
         input,

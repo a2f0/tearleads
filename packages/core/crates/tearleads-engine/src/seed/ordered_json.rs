@@ -198,28 +198,7 @@ impl OrderedJson {
             Self::Bool(false) => out.push_str("false"),
             Self::Int(n) => out.push_str(&n.to_string()),
             Self::Uint(n) => out.push_str(&n.to_string()),
-            Self::Float(f) => {
-                if !f.is_finite() {
-                    out.push_str("null");
-                } else if *f == 0.0 {
-                    out.push('0');
-                } else if f.fract() == 0.0 && f.abs() < 1e21 {
-                    use std::fmt::Write;
-                    let _ = write!(out, "{f:.0}");
-                } else if let Ok(s) = serde_json::to_string(f) {
-                    if let Some((mantissa, exp)) = s.split_once('e')
-                        && !exp.starts_with(['+', '-'])
-                    {
-                        out.push_str(mantissa);
-                        out.push_str("e+");
-                        out.push_str(exp);
-                    } else {
-                        out.push_str(&s);
-                    }
-                } else {
-                    out.push_str("null");
-                }
-            }
+            Self::Float(f) => format_js_float(*f, out),
             Self::String(s) => {
                 if let Ok(encoded) = serde_json::to_string(s) {
                     out.push_str(&encoded);
@@ -421,5 +400,44 @@ impl JsonCursor<'_> {
                 }
             }
         }
+    }
+}
+
+fn format_js_float(f: f64, out: &mut String) {
+    if !f.is_finite() {
+        out.push_str("null");
+    } else if f == 0.0 {
+        out.push('0');
+    } else if f.fract() == 0.0 && f.abs() < 1e21 {
+        use std::fmt::Write;
+        let _ = write!(out, "{f:.0}");
+    } else if let Ok(s) = serde_json::to_string(&f) {
+        if let Some((mantissa, exp)) = s.split_once('e') {
+            if let Ok(e) = exp.parse::<i32>()
+                && (-6..=-1).contains(&e)
+            {
+                let (sign, mag) = mantissa
+                    .strip_prefix('-')
+                    .map_or(("", mantissa), |rest| ("-", rest));
+                let digits: String = mag.chars().filter(|&c| c != '.').collect();
+                let leading_zeros = usize::try_from(-e - 1).unwrap_or(0);
+                out.push_str(sign);
+                out.push_str("0.");
+                for _ in 0..leading_zeros {
+                    out.push('0');
+                }
+                out.push_str(&digits);
+            } else if !exp.starts_with(['+', '-']) {
+                out.push_str(mantissa);
+                out.push_str("e+");
+                out.push_str(exp);
+            } else {
+                out.push_str(&s);
+            }
+        } else {
+            out.push_str(&s);
+        }
+    } else {
+        out.push_str("null");
     }
 }

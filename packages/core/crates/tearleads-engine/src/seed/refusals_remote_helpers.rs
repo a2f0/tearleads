@@ -9,9 +9,12 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
     upsert_document,
 };
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroizing;
 
+use crate::crdt::encode_base64;
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
 use crate::sync::http::SyncHttpClient;
@@ -274,35 +277,16 @@ where
         Some(("documents", &local_id, &built.version_vector)),
     ) {
         Ok(ack) => {
-            let container_id = projection_leaf_container_id(container_projection);
-            run_in_savepoint(storage, "seed_refusal_note_persist", |tx| {
-                upsert_document(
-                    tx,
-                    &DocumentRecord {
-                        app_kind: "documents".to_owned(),
-                        local_id: local_id.clone(),
-                        document_id: Some(ack.id.clone()),
-                        access_epoch: 1,
-                        access_state_hash: Some(ack.manifest_hash.clone()),
-                        effective_access_level: "admin".to_owned(),
-                        last_commit_lsn: None,
-                        pending_base_version: Some(built.version_vector.clone()),
-                        pull_continuation: None,
-                        peer_salt: None,
-                        committed_version: Some(built.version_vector.clone()),
-                        recovery_generation: 0,
-                        recovery_document_id: None,
-                        snapshot_end_version: built.version_vector.clone(),
-                        restored_from_backup: false,
-                        sync_failure: DocumentSyncFailure::None,
-                        updated_at: ts.to_owned(),
-                    },
-                )?;
-                if let Some(cid) = container_id {
-                    replace_document_container_links(tx, &ack.id, &[cid], ts)?;
-                }
-                Ok(())
-            })?;
+            persist_remote_refusal_note(
+                storage,
+                &local_id,
+                &ack.id,
+                &ack.manifest_hash,
+                projection_leaf_container_id(container_projection),
+                mutation_ctx.author.organization_id.as_str(),
+                &built,
+                ts,
+            )?;
             Ok(document_id)
         }
         Err(SyncError::HttpStatus {
@@ -310,4 +294,76 @@ where
         }) => Ok(document_id),
         Err(err) => Err(SeedError::Sync(err)),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_remote_refusal_note<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    document_id: &str,
+    manifest_hash: &str,
+    container_id: Option<&str>,
+    organization_id: &str,
+    built: &super::document_builder::BuiltSeedDocument,
+    ts: &str,
+) -> Result<(), SeedError> {
+    let snapshot_b64 = encode_base64(&built.snapshot);
+    run_in_savepoint(storage, "seed_refusal_note_persist", |tx| {
+        upsert_document(
+            tx,
+            &DocumentRecord {
+                app_kind: "documents".to_owned(),
+                local_id: local_id.to_owned(),
+                document_id: Some(document_id.to_owned()),
+                access_epoch: 1,
+                access_state_hash: Some(manifest_hash.to_owned()),
+                effective_access_level: "admin".to_owned(),
+                last_commit_lsn: None,
+                pending_base_version: Some(built.version_vector.clone()),
+                pull_continuation: None,
+                peer_salt: None,
+                committed_version: Some(built.version_vector.clone()),
+                recovery_generation: 0,
+                recovery_document_id: None,
+                snapshot_end_version: built.version_vector.clone(),
+                restored_from_backup: false,
+                sync_failure: DocumentSyncFailure::None,
+                updated_at: ts.to_owned(),
+            },
+        )?;
+        let saved = save_history_checkpoint_cas(
+            tx,
+            &DocumentHistoryCheckpoint {
+                app_kind: "documents".to_owned(),
+                local_id: local_id.to_owned(),
+                snapshot: snapshot_b64,
+                end_version_vector: built.version_vector.clone(),
+                revision: format!("remote-refusal-{document_id}"),
+                updated_at: ts.to_owned(),
+            },
+            None,
+        )?;
+        if !saved {
+            return Err(RepoError::Conflict(format!(
+                "history checkpoint CAS conflict persisting remote refusal note {local_id}"
+            )));
+        }
+        if let Some(cid) = container_id {
+            replace_document_container_links(tx, document_id, &[cid], ts)?;
+        }
+        let _ = materialize_document_projections(
+            tx,
+            &built.doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: Some(document_id),
+                container_id,
+                organization_id: Some(organization_id),
+                icon: None,
+                updated_at: ts,
+            },
+        )?;
+        Ok(())
+    })?;
+    Ok(())
 }
