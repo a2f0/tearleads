@@ -35,7 +35,7 @@ pub struct DocumentRefusalSpec {
     pub message: &'static str,
 }
 
-/// All 4 outbound document refusal fixtures matching `seedSyncRefusalsSpecs.ts`.
+/// All 5 outbound document refusal fixtures matching `seedSyncRefusalsSpecs.ts`.
 pub const OUTBOUND_DOCUMENT_REFUSALS: &[DocumentRefusalSpec] = &[
     DocumentRefusalSpec {
         key: "write-access-denied",
@@ -64,6 +64,13 @@ pub const OUTBOUND_DOCUMENT_REFUSALS: &[DocumentRefusalSpec] = &[
         title: "Refusal: Rekey Attempts Exhausted",
         body: "Queued edit paused after repeated update-ID rekey attempts failed following lost acknowledgements.",
         message: "Repeated update ID rekey attempts were exhausted after lost acknowledgements.",
+    },
+    DocumentRefusalSpec {
+        key: "original-writer-offline",
+        code: "peer_ownership_terminal",
+        title: "Refusal: Original Writer Offline",
+        body: "Queued edit builds on another writer's change that a server restore lost. It waits until that writer's device sends the change again.",
+        message: "This edit depends on another writer's changes the server has not committed (409).",
     },
 ];
 

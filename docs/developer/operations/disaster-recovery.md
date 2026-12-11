@@ -38,6 +38,19 @@ incidents the restore and tampering scenarios produce against them, so the
 Security tab can be reviewed without staging an attack. They look exactly like
 real incidents, and only purging the device's local database removes them.
 
+The Sync Refusals & Recovery Fixtures section seeds the states a restore can
+strand a device in without recording an incident:
+
+- "Refusal: Incoming Update Quarantined" shows the quarantine a peer enters
+  after it pulled a content-key rotation the restore dropped. Its voided
+  updates are generic fixtures, not that rotation.
+- "Refusal: Original Writer Offline" is an edit built on a lost edit. It
+  carries `peer_ownership_terminal`, so it waits until the original writer's
+  device sends the lost edit again.
+
+Lost blob bytes have no fixture yet, because the API does not yet code that
+refusal.
+
 ## Where state lives
 
 | Store | Holds | Owned by |

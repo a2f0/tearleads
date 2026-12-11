@@ -49,7 +49,7 @@ fn count_rows(db: &mut impl StoragePort, sql: &str) -> i64 {
 }
 
 #[test]
-fn local_sync_refusals_seeds_all_15_and_16_fixtures_idempotently() {
+fn local_sync_refusals_seeds_all_16_and_17_fixtures_idempotently() {
     let dir = TempTestDir::new("seed-sync-refusals-local");
     let mut db = open_chacha_db(&dir, "refusals.db", 61);
     let clock = FixedClock(1_775_001_600_000);
@@ -72,9 +72,9 @@ fn local_sync_refusals_seeds_all_15_and_16_fixtures_idempotently() {
     };
 
     let res = seed_sync_refusals_local(&mut db, &clock, &base_input).unwrap();
-    assert_eq!(res.fixture_count, 15);
+    assert_eq!(res.fixture_count, 16);
     assert!(res.notice_id.is_none());
-    assert_eq!(OUTBOUND_DOCUMENT_REFUSALS.len(), 4);
+    assert_eq!(OUTBOUND_DOCUMENT_REFUSALS.len(), 5);
     assert_eq!(REFUSED_DOCUMENT_MOVES.len(), 3);
 
     // Check every expected refusal/recovery surface in SQLite.
@@ -176,7 +176,7 @@ fn assert_local_notice_toggle_idempotent(
         },
     )
     .unwrap();
-    assert_eq!(with_notice.fixture_count, 16);
+    assert_eq!(with_notice.fixture_count, 17);
     assert!(with_notice.notice_id.is_some());
     assert_eq!(with_notice.document_local_ids, first.document_local_ids);
     assert_eq!(
@@ -188,7 +188,7 @@ fn assert_local_notice_toggle_idempotent(
         1
     );
     let stripped = seed_sync_refusals_local(db, clock, base_input).unwrap();
-    assert_eq!(stripped.fixture_count, 15);
+    assert_eq!(stripped.fixture_count, 16);
     assert!(stripped.notice_id.is_none());
     assert_eq!(
         count_rows(db, r#"SELECT COUNT(*) FROM "local_sync_notices""#),
