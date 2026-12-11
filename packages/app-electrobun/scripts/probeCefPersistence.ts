@@ -122,7 +122,7 @@ async function readPageTarget(): Promise<DevToolsTarget | undefined> {
 
 async function readReadySnapshot(
   reopen: boolean,
-  previousTimeOrigin?: number,
+  excludedTimeOrigins: ReadonlySet<number> = new Set(),
   expectedPathname?: string,
 ): Promise<StorageSnapshot> {
   const deadline = Date.now() + startupTimeoutMs;
@@ -173,7 +173,7 @@ async function readReadySnapshot(
         lastSnapshot.databaseName &&
         lastSnapshot.registry &&
         lastSnapshot.rootChildren > 0 &&
-        lastSnapshot.timeOrigin !== previousTimeOrigin &&
+        !excludedTimeOrigins.has(lastSnapshot.timeOrigin) &&
         (expectedPathname === undefined ||
           lastSnapshot.pathname === expectedPathname)
       ) {
@@ -234,12 +234,15 @@ function toPersistentState(snapshot: StorageSnapshot): PersistentState {
   };
 }
 
-// Navigates to a nested route via a full-document navigation so the probe
-// verifies that the native Rust SQLite bridge reopens the same encrypted
-// database cleanly across process restart and nested-route navigation (without
-// depending on retired OPFS worker bfcache eviction).
+// Navigates to a nested route via a full-document navigation and then steps
+// back through history so the probe verifies that the native Rust SQLite bridge
+// reopens the same encrypted database cleanly across process restart,
+// nested-route navigation, and back/forward-cache restore reload (without
+// depending on retired OPFS worker eviction).
 const nestedRoutePath = "/app/contacts";
 const nestedRouteNavigationExpression = `setTimeout(() => location.assign(${JSON.stringify(nestedRoutePath)}), 100);
+undefined`;
+const historyBackExpression = `setTimeout(() => history.back(), 100);
 undefined`;
 
 async function assertRetiredFallbackAssetsAbsent(): Promise<void> {
@@ -261,35 +264,27 @@ async function assertRetiredFallbackAssetsAbsent(): Promise<void> {
   }
 }
 
+function assertMatchesFirstState(
+  current: PersistentState,
+  first: PersistentState,
+): void {
+  if (current.registry !== first.registry) {
+    throw new Error("The encrypted local identity registry changed.");
+  }
+  if (current.databaseName !== first.databaseName) {
+    throw new Error("Electrobun reopened a different identity database.");
+  }
+}
+
 async function main(): Promise<void> {
   const mode = Bun.argv[2];
   if (mode !== "first" && mode !== "reopen") {
     throw new Error("Usage: probeCefPersistence.ts <first|reopen> [state]");
   }
 
-  let previousTimeOrigin: number | undefined;
-  let expectedPathname: string | undefined;
-  if (mode === "reopen") {
-    previousTimeOrigin = (await readReadySnapshot(true)).timeOrigin;
-    expectedPathname = nestedRoutePath;
-    const page = await readPageTarget();
-    if (!page?.webSocketDebuggerUrl) {
-      throw new Error("No CEF page to navigate.");
-    }
-    await evaluate<undefined>(
-      page.webSocketDebuggerUrl,
-      nestedRouteNavigationExpression,
-    );
-  }
-  const current = toPersistentState(
-    await readReadySnapshot(
-      mode === "reopen",
-      previousTimeOrigin,
-      expectedPathname,
-    ),
-  );
-  await assertRetiredFallbackAssetsAbsent();
   if (mode === "first") {
+    const current = toPersistentState(await readReadySnapshot(false));
+    await assertRetiredFallbackAssetsAbsent();
     console.log(JSON.stringify(current));
     return;
   }
@@ -299,14 +294,44 @@ async function main(): Promise<void> {
     throw new Error("The reopen probe requires the first-launch state path.");
   }
   const first = (await Bun.file(statePath).json()) as PersistentState;
-  if (current.registry !== first.registry) {
-    throw new Error("The encrypted local identity registry changed.");
+
+  const initialSnapshot = await readReadySnapshot(true);
+  assertMatchesFirstState(toPersistentState(initialSnapshot), first);
+
+  const pageBeforeNav = await readPageTarget();
+  if (!pageBeforeNav?.webSocketDebuggerUrl) {
+    throw new Error("No CEF page to navigate.");
   }
-  if (current.databaseName !== first.databaseName) {
-    throw new Error("Electrobun reopened a different identity database.");
+  await evaluate<undefined>(
+    pageBeforeNav.webSocketDebuggerUrl,
+    nestedRouteNavigationExpression,
+  );
+  const navigatedSnapshot = await readReadySnapshot(
+    true,
+    new Set([initialSnapshot.timeOrigin]),
+    nestedRoutePath,
+  );
+  assertMatchesFirstState(toPersistentState(navigatedSnapshot), first);
+
+  const pageBeforeBack = await readPageTarget();
+  if (!pageBeforeBack?.webSocketDebuggerUrl) {
+    throw new Error("No navigated CEF page to step back from.");
   }
+  await evaluate<undefined>(
+    pageBeforeBack.webSocketDebuggerUrl,
+    historyBackExpression,
+  );
+  const backSnapshot = await readReadySnapshot(
+    true,
+    new Set([initialSnapshot.timeOrigin, navigatedSnapshot.timeOrigin]),
+    initialSnapshot.pathname,
+  );
+  const current = toPersistentState(backSnapshot);
+  assertMatchesFirstState(current, first);
+  await assertRetiredFallbackAssetsAbsent();
+
   console.log(
-    `Electrobun reopened ${current.databaseName} from native Rust SQLite after restart and a nested-route navigation to ${nestedRoutePath}.`,
+    `Electrobun reopened ${current.databaseName} from native Rust SQLite after restart, navigation to ${nestedRoutePath}, and back navigation to ${initialSnapshot.pathname}.`,
   );
 }
 

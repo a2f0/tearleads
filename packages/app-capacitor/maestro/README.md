@@ -18,12 +18,12 @@ lifecycle behavior.
 - [`offline-second-identity.yaml`](offline-second-identity.yaml) — provisioning
   a **second** identity from the
   Identity Manager works offline, yields a genuinely new active identity, then
-  repeatedly switches between both identities. The app reuses one dedicated
-  SQLite worker across identity switches (`AppHostConfig.reuseDatabaseWorker`)
-  and creates a fresh worker only when that reuse fails, for example when
-  closing the outgoing database times out on a loaded device. This flow guards
-  the reuse path against provisioning and transition hangs; the fallback runs
-  only when reuse fails.
+  repeatedly switches between both identities. Fresh installs built with
+  `libtearleads_native` run in-process on native Rust SQLite with
+  `AppHostConfig.reuseDatabaseWorker: false`, so this flow exercises native
+  multi-identity switching directly; legacy `"webview"`-pinned installs (or
+  builds without the native library) retain `reuseDatabaseWorker: true` and
+  reuse one dedicated SQLite worker across identity switches.
 - [`review/subscription-review-screenshots.yaml`][file-1] — registers or logs
   in a
   persistent simulator identity against the production API, opens the real

@@ -16,7 +16,7 @@ afterEach(() => {
   cleanup();
 });
 
-test("native storage hosts with releaseDatabaseOnPageHide=false skip pagehide termination and bfcache reload", async () => {
+test("native storage hosts with releaseDatabaseOnPageHide=false skip pagehide termination while reloading on bfcache restore", async () => {
   const runtimeFactory = createRestartSensitiveSQLiteRuntimeFactory();
   let reloadCount = 0;
   const originalReload = window.location.reload;
@@ -44,7 +44,6 @@ test("native storage hosts with releaseDatabaseOnPageHide=false skip pagehide te
 
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
-      dispatchPersistedPageShow();
     });
 
     expect(runtimeFactory.getStats()).toEqual({
@@ -55,6 +54,11 @@ test("native storage hosts with releaseDatabaseOnPageHide=false skip pagehide te
     });
     expect(reloadCount).toBe(0);
     expect(view.getControls().status).toBe("ready");
+
+    act(() => {
+      dispatchPersistedPageShow();
+    });
+    expect(reloadCount).toBe(1);
   } finally {
     Object.defineProperty(window.location, "reload", {
       configurable: true,

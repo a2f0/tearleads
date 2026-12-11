@@ -75,8 +75,9 @@ export function createElectrobunHostConfig(
     probeApiNetworkFailures: true,
     profile: APP_HOST_PROFILES.app,
     // Native in-process SQLite over the Bun bridge holds no OPFS
-    // SyncAccessHandle locks, so skip OPFS worker `pagehide` teardown and
-    // `pageshow` reload workarounds.
+    // SyncAccessHandle locks, so skip OPFS worker `pagehide` teardown (persisted
+    // `pageshow` bfcache restores still reload cleanly so superseded native
+    // SQLite/engine handles and stale store state are never reused).
     releaseDatabaseOnPageHide: false,
     // Desktop persistence is backed by the Bun main process's native Rust
     // SQLite3MultipleCiphers bridge under Utils.paths.userData; explicitly

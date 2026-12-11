@@ -269,12 +269,14 @@ export interface AppHostConfigOptions {
   readonly profile?: AppHostProfile | undefined;
   readonly readNativeBuildNumber?: ReadNativeBuildNumberFn | undefined;
   /**
-   * Release the active SQLite runtime synchronously on `pagehide` and reload on
-   * a `pageshow` back/forward-cache restore. Browser and legacy WebView OPFS
-   * workers require this so an outgoing or cached page's worker does not keep
-   * exclusive OPFS `SyncAccessHandle` locks; native in-process SQLite hosts
-   * (`app-electrobun`, native `app-capacitor`) have no OPFS worker handles and
-   * set this to `false`. Defaults to `true`.
+   * Release the active SQLite runtime synchronously on `pagehide`. Browser and
+   * legacy WebView OPFS workers require this so an outgoing or cached page's
+   * worker does not keep exclusive OPFS `SyncAccessHandle` locks; native
+   * in-process SQLite hosts (`app-electrobun`, native `app-capacitor`) have no
+   * OPFS worker handles and set this to `false`. Persisted `pageshow`
+   * back/forward-cache restores still reload on every host so restored pages
+   * never run against handles superseded by a later page or stale in-memory
+   * store state. Defaults to `true`.
    */
   readonly releaseDatabaseOnPageHide?: boolean | undefined;
   /**

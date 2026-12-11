@@ -141,8 +141,7 @@ describe("NativeSqliteManager (dylib-free injected backend)", () => {
       }),
     ).toEqual({ ok: true, rows: [["SELECT 1"]] });
 
-    // Reopen from a second connection closes the first and marks it evicted
-    // so a later bfcache restore can reopen cleanly.
+    // Reopen from a second connection closes the first.
     expect(
       await manager.handleRequest({
         connectionId: "c2",
@@ -156,17 +155,6 @@ describe("NativeSqliteManager (dylib-free injected backend)", () => {
       }),
     ).toEqual({ ok: true });
     expect(closedCount).toBe(1);
-    expect(
-      await manager.handleRequest({
-        connectionId: "c1",
-        method: "exec",
-        params: { sql: "SELECT 1" },
-      }),
-    ).toEqual({
-      connectionLost: true,
-      message: "Native SQLite connection was superseded by another page.",
-      ok: false,
-    });
 
     // wipeStorage refuses active persistent connection, while wipeAllStorage clears all.
     const refusedWipe = await manager.handleRequest({

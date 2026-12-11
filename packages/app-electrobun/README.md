@@ -307,12 +307,14 @@ runs the persistence checks without those forced-conflict assertions.
 The application origin remains `http://127.0.0.1:3002` across both launches.
 It verifies bundled CEF selection and reuses the Linux storage probe to confirm
 that a populated encrypted native SQLite database reopens after a process
-restart and a full-document navigation to `/app/contacts`, and that retired
-WebView fallback routes (`/worker.js`, `/engine-worker.js`, `/sqlite3.wasm`,
-`/sqlite3-licenses.md`, `/tearleads_engine_wasm.wasm`) return HTTP 404. Because
-desktop SQLite runs in-process over the Bun native bridge rather than in a
-WebView OPFS worker, CEF back/forward-cache navigations do not hold exclusive
-OPFS handles and do not rely on OPFS worker eviction.
+restart, a full-document navigation to `/app/contacts`, and a back navigation to
+the initial route, and that retired WebView fallback routes (`/worker.js`,
+`/engine-worker.js`, `/sqlite3.wasm`, `/sqlite3-licenses.md`,
+`/tearleads_engine_wasm.wasm`) return HTTP 404. Because desktop SQLite runs
+in-process over the Bun native bridge rather than in a WebView OPFS worker, CEF
+back/forward-cache navigations do not hold exclusive OPFS handles and do not
+rely on OPFS worker eviction (persisted `pageshow` restores reload cleanly onto
+fresh native handles).
 The local test requires Bun and Git Bash and isolates storage in a temporary
 `LOCALAPPDATA` directory.
 

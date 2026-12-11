@@ -25,8 +25,7 @@ const mocks: Record<string, string> = {
     export function createNativeBridgeWrappingKeyKeystore() { return {}; }
     export function createRemoteEngineTransport() { return {}; }
     export async function deriveRemoteEngineBlobKey() { return new Uint8Array(32); }`,
-  "@tearleads/client-sdk/sqlite": `export class DatabaseConnectionLostError extends Error {}
-    export const PERSISTENT_STORAGE_POLICY = "persistent";`,
+  "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";`,
   "@tearleads/diagnostics/browser": `export function createBrowserDiagnostics(config, consent) {
     const state = globalThis.fixture; state.created++;
     if (state.factoryThrow) throw new Error("Synthetic factory failure");

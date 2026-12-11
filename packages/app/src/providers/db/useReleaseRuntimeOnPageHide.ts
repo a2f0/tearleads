@@ -27,10 +27,10 @@ export function useReleaseRuntimeOnPageHide(
   runtimeReleaseRef?: RefObject<{
     readonly runtime: SQLiteRuntime | null;
   } | null>,
-  enabled = true,
+  releaseOnPageHide = true,
 ) {
   useEffect(() => {
-    if (!enabled || typeof window === "undefined") {
+    if (typeof window === "undefined") {
       return;
     }
 
@@ -42,21 +42,26 @@ export function useReleaseRuntimeOnPageHide(
         releasingRuntime.terminateNow();
       }
     };
-    // If the page is restored from the back-forward cache, the worker we
-    // terminated on `pagehide` is gone and the client is destroyed — the app
-    // would come back frozen. `pageshow` with `event.persisted` is the bfcache
-    // restore signal; reload to re-initialize cleanly rather than running on a
-    // dead database runtime.
+    // If the page is restored from the back-forward cache, an OPFS worker we
+    // terminated on `pagehide` is gone and on native hosts a subsequent
+    // same-origin page closes the predecessor's SQLite and engine handles on
+    // the host process (and may have mutated persisted state). `pageshow` with
+    // `event.persisted` is the bfcache restore signal; reload to re-initialize
+    // cleanly rather than running against closed handles or stale store state.
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
         window.location.reload();
       }
     };
-    window.addEventListener("pagehide", handlePageHide);
+    if (releaseOnPageHide) {
+      window.addEventListener("pagehide", handlePageHide);
+    }
     window.addEventListener("pageshow", handlePageShow);
     return () => {
-      window.removeEventListener("pagehide", handlePageHide);
+      if (releaseOnPageHide) {
+        window.removeEventListener("pagehide", handlePageHide);
+      }
       window.removeEventListener("pageshow", handlePageShow);
     };
-  }, [enabled, runtimeRef, runtimeReleaseRef]);
+  }, [releaseOnPageHide, runtimeRef, runtimeReleaseRef]);
 }

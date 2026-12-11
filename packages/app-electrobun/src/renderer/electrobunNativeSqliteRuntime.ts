@@ -1,10 +1,9 @@
-import {
-  DatabaseConnectionLostError,
-  type SQLiteRuntime,
-  type SQLiteWorkerClient,
-  type SqlArrayRow,
-  type SqlRow,
-  type SqlRowValue,
+import type {
+  SQLiteRuntime,
+  SQLiteWorkerClient,
+  SqlArrayRow,
+  SqlRow,
+  SqlRowValue,
 } from "@tearleads/client-sdk/sqlite";
 import { ELECTROBUN_NATIVE_SQLITE_PATH } from "../nativeBridgeProtocol";
 import {
@@ -48,10 +47,7 @@ function parseSqlObjectRow(entry: unknown): SqlRow {
   return row;
 }
 
-function assertOkResponse(
-  value: unknown,
-  onConnectionLost?: (error: Error) => void,
-): object {
+function assertOkResponse(value: unknown): object {
   if (typeof value !== "object" || value === null) {
     throw new Error("Native SQLite bridge returned a malformed response.");
   }
@@ -60,16 +56,11 @@ function assertOkResponse(
     return value;
   }
   const message = Reflect.get(value, "message");
-  const resolvedMessage =
+  throw new Error(
     typeof message === "string" && message.length > 0
       ? message
-      : "Native SQLite request failed.";
-  if (Reflect.get(value, "connectionLost") === true) {
-    const error = new DatabaseConnectionLostError(resolvedMessage);
-    onConnectionLost?.(error);
-    throw error;
-  }
-  throw new Error(resolvedMessage);
+      : "Native SQLite request failed.",
+  );
 }
 
 function parseRows(
@@ -87,7 +78,6 @@ function parseRows(
 
 function createNativeSqliteClientSlot(
   bridge: ElectrobunNativeBridgeClient,
-  onConnectionLost: (slotId: string, error: Error) => void,
 ): ActiveNativeSqliteClientSlot {
   const id: string = crypto.randomUUID();
   let status: "open" | "destroyed" = "open";
@@ -109,11 +99,7 @@ function createNativeSqliteClientSlot(
       },
       keepalive ? { keepalive: true } : undefined,
     );
-    return assertOkResponse(raw, (error) => {
-      if (status !== "destroyed") {
-        onConnectionLost(id, error);
-      }
-    });
+    return assertOkResponse(raw);
   }
 
   const client: SQLiteWorkerClient = {
@@ -180,20 +166,8 @@ function createNativeSqliteClientSlot(
 export function createElectrobunNativeSQLiteRuntime(
   bridge: ElectrobunNativeBridgeClient,
 ): SQLiteRuntime {
-  const errorListeners = new Set<(error: Error) => void>();
-  let state: NativeSqliteRuntimeState;
-
-  function notifyConnectionLost(slotId: string, error: Error): void {
-    if (state.status !== "active" || state.active.id !== slotId) {
-      return;
-    }
-    for (const listener of [...errorListeners]) {
-      listener(error);
-    }
-  }
-
-  state = {
-    active: createNativeSqliteClientSlot(bridge, notifyConnectionLost),
+  let state: NativeSqliteRuntimeState = {
+    active: createNativeSqliteClientSlot(bridge),
     status: "active",
   };
 
@@ -214,7 +188,6 @@ export function createElectrobunNativeSQLiteRuntime(
         type: "delete",
       });
       state = nextState;
-      errorListeners.clear();
       if (effect.type !== "deleteAndRetire") {
         return;
       }
@@ -232,7 +205,6 @@ export function createElectrobunNativeSQLiteRuntime(
         type: "close",
       });
       state = nextState;
-      errorListeners.clear();
       if (effect.type === "retire") {
         retireSlot(effect.slot, effect.keepalive);
       }
@@ -245,7 +217,7 @@ export function createElectrobunNativeSQLiteRuntime(
         return;
       }
       const { effect, nextState } = transitionNativeSqliteRuntimeState(state, {
-        next: createNativeSqliteClientSlot(bridge, notifyConnectionLost),
+        next: createNativeSqliteClientSlot(bridge),
         type: "renew",
       });
       state = nextState;
@@ -253,22 +225,12 @@ export function createElectrobunNativeSQLiteRuntime(
         retireSlot(effect.slot, effect.keepalive);
       }
     },
-    subscribeWorkerError(listener) {
-      if (state.status !== "active") {
-        return () => {};
-      }
-      errorListeners.add(listener);
-      return () => {
-        errorListeners.delete(listener);
-      };
-    },
     terminateNow() {
       const { effect, nextState } = transitionNativeSqliteRuntimeState(state, {
         keepalive: true,
         type: "close",
       });
       state = nextState;
-      errorListeners.clear();
       if (effect.type === "retire") {
         retireSlot(effect.slot, effect.keepalive);
       }
