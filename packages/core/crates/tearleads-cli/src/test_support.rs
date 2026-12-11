@@ -286,6 +286,27 @@ fn handle_http_conn(
         ("POST", "/auth/verify") => {
             verify_auth_req(&body_json, sign_origin, challenge_hex, identities)
         }
+        ("GET", "/organization-memberships") if has_bearer => (
+            200,
+            json!({
+                "memberships": [
+                    {
+                        "organizationId": "org-personal",
+                        "name": "Personal\x1b[31mVault",
+                        "isPersonalOrganizationOwner": true,
+                        "syncPaused": false,
+                        "leaveRequestedAt": null
+                    },
+                    {
+                        "organizationId": "org-paused",
+                        "name": "Team Ops",
+                        "isPersonalOrganizationOwner": false,
+                        "syncPaused": true,
+                        "leaveRequestedAt": "2026-04-01T00:00:00.000Z"
+                    }
+                ]
+            }),
+        ),
         ("GET", "/organizations") if has_bearer => (
             200,
             json!({

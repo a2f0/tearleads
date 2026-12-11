@@ -5,31 +5,31 @@ use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::{Command, parse_cli_args};
 use crate::cmd_account::{run_ls, run_orgs, run_whoami};
-use crate::cmd_backup::{BackupCommandOptions, run_backup, run_restore};
+use crate::cmd_backup::{BackupCommandOptions, BackupSourceMode, run_backup, run_restore};
 use crate::cmd_fs::run_fs;
 use crate::cmd_identity::{run_identities, run_login, run_logout, run_switch};
 use crate::cmd_storage::run_storage;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
+use crate::trace::Tracer;
 
 /// Canonical CLI help text.
 pub(crate) const USAGE: &str = "\
-Usage: tearleads <command> [--env production|staging|development] [--identity <id>]
-       tearleads whoami|orgs --key-stdin [--api-url <origin>]
+Usage: tearleads <command> [--env production|staging|development] [--identity <id>] [--org <id>] [--trace]
+       tearleads whoami|orgs|ls|backup --ephemeral
+       tearleads whoami|orgs|ls|backup --key-stdin [--api-url <origin>]
 
 Identity & Keychain:
   login [--label <label>]              Authenticate a 24-word recovery key and save it
   identities                           List saved identities for --env
   switch <identity>                    Switch active identity by label or fingerprint prefix
-  logout [<identity> | --all]          Clear local store(s) and remove saved identity
+  logout [<identity> | --all]          Remove saved identity and clear local store(s)
 
-Online Account:
-  whoami                               Show signed-in user, fingerprint, and organization
+Online Account & Backup:
+  whoami                               Show target, label, user, fingerprint, and organization
   orgs                                 List organization memberships
-
-Local Encrypted Store:
-  ls [--org <id>]                      List cached container tree from local store
-  backup [output-file] [--no-blobs] [--no-password] [--force]
+  ls [--org <id>] [--offline]          Sync and list container tree (or cached with --offline)
+  backup [output-file] [--offline] [--org <id>] [--no-blobs] [--no-password] [--force]
   restore <file.tbu> [--inspect] [--force]
   storage path|status|clear            Inspect or clear encrypted local stores
 
@@ -39,7 +39,12 @@ Virtual Filesystem:
   fs cat <path>                        Stream projected note/env/json or attachment bytes
   fs tree [path]                       Print recursive VFS tree
   fs export <vfs-path> <dest-dir>      Export VFS subtree safely (0700/0600, no overwrite)
-  fs update-note <folder> <file.md>    Update existing server-bound note from stdin";
+  fs update-note <folder> <file.md>    Update existing server-bound note from stdin
+
+Flags:
+  --ephemeral                          Use an in-memory store and leave nothing on disk
+  --trace                              Print timestamped phase and HTTP timing traces to stderr
+                                       (also enabled by TEARLEADS_TRACE=1)";
 
 /// Production [`HttpPortFactory`] backed by [`NativeHttpPort`] (`ureq` + OS-native TLS).
 #[derive(Debug, Default, Clone, Copy)]
@@ -64,23 +69,37 @@ pub(crate) fn run_cli<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     match parsed.command {
         Command::Help => {
             io.write_stdout_line(USAGE)?;
-            Ok(())
+            return Ok(());
         }
         Command::Version => {
             io.write_stdout_line(&format!("tearleads {}", env!("CARGO_PKG_VERSION")))?;
-            Ok(())
+            return Ok(());
         }
-        Command::Login { label } => run_login(env, &parsed.global, label.as_deref(), io),
+        _ => {}
+    }
+
+    let trace_enabled = parsed.global.trace || env.trace_by_default;
+    let live_writer = if trace_enabled {
+        io.live_stderr_writer()
+    } else {
+        None
+    };
+    let tracer = Tracer::for_io(trace_enabled, live_writer);
+
+    let result = match parsed.command {
+        Command::Help | Command::Version => Ok(()),
+        Command::Login { label } => run_login(env, &parsed.global, label.as_deref(), &tracer, io),
         Command::Identities => run_identities(env, &parsed.global, io),
         Command::Switch { selector } => run_switch(env, &parsed.global, &selector, io),
         Command::Logout { selector, all } => {
             run_logout(env, &parsed.global, selector.as_deref(), all, io)
         }
-        Command::Whoami => run_whoami(env, &parsed.global, io),
-        Command::Orgs => run_orgs(env, &parsed.global, io),
-        Command::Ls => run_ls(env, &parsed.global, io),
+        Command::Whoami => run_whoami(env, &parsed.global, &tracer, io),
+        Command::Orgs => run_orgs(env, &parsed.global, &tracer, io),
+        Command::Ls { offline } => run_ls(env, &parsed.global, offline, &tracer, io),
         Command::Backup {
             output,
+            offline,
             no_blobs,
             no_password,
             force,
@@ -89,18 +108,27 @@ pub(crate) fn run_cli<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             &parsed.global,
             &BackupCommandOptions {
                 output,
+                source_mode: if offline {
+                    BackupSourceMode::Offline
+                } else {
+                    BackupSourceMode::Online
+                },
                 no_blobs,
                 no_password,
                 force,
             },
+            &tracer,
             io,
         ),
         Command::Restore {
             archive,
             inspect,
             force,
-        } => run_restore(env, &parsed.global, &archive, inspect, force, io),
+        } => run_restore(env, &parsed.global, &archive, inspect, force, &tracer, io),
         Command::Storage(action) => run_storage(env, &parsed.global, action, io),
         Command::Fs(sub) => run_fs(env, &parsed.global, &sub, io),
-    }
+    };
+    tracer.summary();
+    tracer.flush(io);
+    result
 }

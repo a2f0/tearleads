@@ -239,6 +239,7 @@ pub(crate) fn make_saved_env(
         data_dir: Some(data_dir),
         clock: NativeClock,
         rng: NativeRng,
+        trace_by_default: false,
     })
 }
 
@@ -254,9 +255,13 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
     let archive = tmp.path().join("vault.tbu");
     let archive_s = archive.to_string_lossy().into_owned();
 
-    // 1. Encrypted backup export + 0600 permissions.
+    // 1. Encrypted offline backup export + 0600 permissions.
     let mut bk_io = MockIo::with_secret("correct horse battery staple");
-    run_cli(&argv(&["backup", &archive_s]), &mut env, &mut bk_io)?;
+    run_cli(
+        &argv(&["backup", &archive_s, "--offline"]),
+        &mut env,
+        &mut bk_io,
+    )?;
     assert!(bk_io.stdout_str().contains("Wrote "));
     assert!(bk_io.stdout_str().contains("1 blobs"));
     #[cfg(unix)]
@@ -268,7 +273,12 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
 
     // 2. Overwrite refused without --force with explicit error; allowed with --force.
     let mut no_force = MockIo::with_secret("correct horse battery staple");
-    let no_force_err = run_cli(&argv(&["backup", &archive_s]), &mut env, &mut no_force).err();
+    let no_force_err = run_cli(
+        &argv(&["backup", &archive_s, "--offline"]),
+        &mut env,
+        &mut no_force,
+    )
+    .err();
     assert!(
         matches!(no_force_err, Some(CliError::Runtime(ref msg)) if msg.contains("already exists; pass --force to overwrite")),
         "expected overwrite refusal, got {no_force_err:?}"
@@ -276,7 +286,7 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
 
     let mut with_force = MockIo::with_secret("correct horse battery staple");
     run_cli(
-        &argv(&["backup", &archive_s, "--force"]),
+        &argv(&["backup", &archive_s, "--offline", "--force"]),
         &mut env,
         &mut with_force,
     )?;
@@ -286,7 +296,7 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
     let plain_s = plain.to_string_lossy().into_owned();
     let mut plain_io = MockIo::new();
     run_cli(
-        &argv(&["backup", &plain_s, "--no-password"]),
+        &argv(&["backup", &plain_s, "--offline", "--no-password"]),
         &mut env,
         &mut plain_io,
     )?;
@@ -375,7 +385,7 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
     mismatch_io.secrets.push_back("pw-one".to_owned());
     mismatch_io.secrets.push_back("pw-two".to_owned());
     let mismatch_err = run_cli(
-        &argv(&["backup", &archive_s, "--identity", "main"]),
+        &argv(&["backup", &archive_s, "--offline", "--identity", "main"]),
         &mut env,
         &mut mismatch_io,
     )
@@ -389,7 +399,14 @@ fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Re
     // 2. Matching TTY confirmation writes Alice's archive (unencrypted for fast cross-id check).
     let mut plain_io = MockIo::new();
     run_cli(
-        &argv(&["backup", &archive_s, "--identity", "main", "--no-password"]),
+        &argv(&[
+            "backup",
+            &archive_s,
+            "--offline",
+            "--identity",
+            "main",
+            "--no-password",
+        ]),
         &mut env,
         &mut plain_io,
     )?;

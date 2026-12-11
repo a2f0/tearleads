@@ -7,24 +7,25 @@ use tearleads_host::targets::{TargetName, validate_api_origin};
 pub(crate) use crate::args_types::{Command, FsCommand, GlobalOptions, ParsedCli, StorageAction};
 use crate::error::CliError;
 
-const FLAG_ALL: u8 = 1 << 0;
-const FLAG_NO_BLOBS: u8 = 1 << 1;
-const FLAG_NO_PASSWORD: u8 = 1 << 2;
-const FLAG_FORCE: u8 = 1 << 3;
-const FLAG_INSPECT: u8 = 1 << 4;
-const FLAG_HELP: u8 = 1 << 5;
-const FLAG_VERSION: u8 = 1 << 6;
-const FLAG_ENV_SET: u8 = 1 << 7;
+const FLAG_ALL: u16 = 1 << 0;
+const FLAG_NO_BLOBS: u16 = 1 << 1;
+const FLAG_NO_PASSWORD: u16 = 1 << 2;
+const FLAG_FORCE: u16 = 1 << 3;
+const FLAG_INSPECT: u16 = 1 << 4;
+const FLAG_HELP: u16 = 1 << 5;
+const FLAG_VERSION: u16 = 1 << 6;
+const FLAG_ENV_SET: u16 = 1 << 7;
+const FLAG_OFFLINE: u16 = 1 << 8;
 
 struct FlagValues {
     global: GlobalOptions,
     label: Option<String>,
-    bits: u8,
+    bits: u16,
     positionals: Vec<String>,
 }
 
 impl FlagValues {
-    const fn has(&self, flag: u8) -> bool {
+    const fn has(&self, flag: u16) -> bool {
         (self.bits & flag) != 0
     }
 
@@ -35,6 +36,8 @@ impl FlagValues {
             || self.global.identity.is_some()
             || self.global.api_url.is_some()
             || self.global.key_stdin
+            || self.global.ephemeral
+            || self.global.trace
             || self.global.org.is_some()
     }
 }
@@ -79,9 +82,9 @@ pub(crate) fn parse_cli_args(args: &[String]) -> Result<ParsedCli, CliError> {
             "missing command (run `tearleads --help` for usage)".to_owned(),
         ));
     }
-    validate_global_combinations(&parsed.global)?;
     let command = build_command(&parsed)?;
     validate_flag_scoping(&parsed, &command)?;
+    validate_global_combinations(&parsed)?;
     Ok(ParsedCli {
         global: parsed.global,
         command,
@@ -108,6 +111,9 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
             "-h" | "--help" => out.bits |= FLAG_HELP,
             "-V" | "--version" => out.bits |= FLAG_VERSION,
             "--key-stdin" => out.global.key_stdin = true,
+            "--ephemeral" => out.global.ephemeral = true,
+            "--trace" => out.global.trace = true,
+            "--offline" => out.bits |= FLAG_OFFLINE,
             "--all" => out.bits |= FLAG_ALL,
             "--no-blobs" => out.bits |= FLAG_NO_BLOBS,
             "--no-password" => out.bits |= FLAG_NO_PASSWORD,
@@ -119,14 +125,28 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
                     TargetName::parse(&raw).map_err(|e| CliError::Usage(e.to_string()))?;
                 out.bits |= FLAG_ENV_SET;
             }
-            "--identity" => out.global.identity = Some(take_value(args, &mut idx, "--identity")?),
+            "--identity" => {
+                let val = take_value(args, &mut idx, "--identity")?;
+                let trimmed = val.trim();
+                if trimmed.is_empty() {
+                    return Err(CliError::Usage("--identity cannot be empty".to_owned()));
+                }
+                out.global.identity = Some(trimmed.to_owned());
+            }
             "--api-url" => {
                 let raw = take_value(args, &mut idx, "--api-url")?;
                 let valid =
                     validate_api_origin(&raw).map_err(|e| CliError::Usage(e.to_string()))?;
                 out.global.api_url = Some(valid);
             }
-            "--org" => out.global.org = Some(take_value(args, &mut idx, "--org")?),
+            "--org" => {
+                let val = take_value(args, &mut idx, "--org")?;
+                let trimmed = val.trim();
+                if trimmed.is_empty() {
+                    return Err(CliError::Usage("--org cannot be empty".to_owned()));
+                }
+                out.global.org = Some(trimmed.to_owned());
+            }
             "--label" => out.label = Some(take_value(args, &mut idx, "--label")?),
             other if other.starts_with('-') && other != "-" => {
                 return Err(CliError::Usage(format!("unknown flag '{other}'")));
@@ -150,14 +170,19 @@ fn take_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, Cl
     Ok(val.clone())
 }
 
-fn validate_global_combinations(global: &GlobalOptions) -> Result<(), CliError> {
-    if global.api_url.is_some() && !global.key_stdin {
+fn validate_global_combinations(p: &FlagValues) -> Result<(), CliError> {
+    if p.global.api_url.is_some() && p.has(FLAG_ENV_SET) {
+        return Err(CliError::Usage(
+            "--api-url cannot be combined with --env".to_owned(),
+        ));
+    }
+    if p.global.api_url.is_some() && !p.global.key_stdin {
         return Err(CliError::Usage(
             "--api-url requires --key-stdin so saved target keys are never sent to another origin"
                 .to_owned(),
         ));
     }
-    if global.key_stdin && global.identity.is_some() {
+    if p.global.key_stdin && p.global.identity.is_some() {
         return Err(CliError::Usage(
             "--key-stdin cannot be combined with --identity".to_owned(),
         ));
@@ -217,12 +242,15 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
         }
         "ls" => {
             expect_max_args("ls", rest, 0)?;
-            Ok(Command::Ls)
+            Ok(Command::Ls {
+                offline: p.has(FLAG_OFFLINE),
+            })
         }
         "backup" => {
             expect_max_args("backup", rest, 1)?;
             Ok(Command::Backup {
                 output: rest.first().map(PathBuf::from),
+                offline: p.has(FLAG_OFFLINE),
                 no_blobs: p.has(FLAG_NO_BLOBS),
                 no_password: p.has(FLAG_NO_PASSWORD),
                 force: p.has(FLAG_FORCE),
@@ -314,15 +342,64 @@ fn build_fs_command(rest: &[String]) -> Result<Command, CliError> {
     }
 }
 
-fn validate_flag_scoping(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    if p.global.key_stdin && !matches!(command, Command::Whoami | Command::Orgs) {
+fn validate_offline_flag(p: &FlagValues, command: &Command) -> Result<(), CliError> {
+    if !p.has(FLAG_OFFLINE) {
+        return Ok(());
+    }
+    if !matches!(command, Command::Backup { .. } | Command::Ls { .. }) {
         return Err(CliError::Usage(
-            "--key-stdin is only supported on online API commands (whoami, orgs)".to_owned(),
+            "--offline is only supported on `backup` and `ls`".to_owned(),
         ));
     }
-    if p.global.org.is_some() && !matches!(command, Command::Ls) {
+    if p.global.ephemeral {
         return Err(CliError::Usage(
-            "--org is only supported on `ls`".to_owned(),
+            "--offline cannot be combined with --ephemeral".to_owned(),
+        ));
+    }
+    if p.global.key_stdin {
+        return Err(CliError::Usage(
+            "--offline cannot be combined with --key-stdin".to_owned(),
+        ));
+    }
+    if p.global.api_url.is_some() {
+        return Err(CliError::Usage(
+            "--offline cannot be combined with --api-url".to_owned(),
+        ));
+    }
+    if p.global.org.is_some() && matches!(command, Command::Backup { .. }) {
+        return Err(CliError::Usage(
+            "--offline cannot be combined with --org on `backup`".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_flag_scoping(p: &FlagValues, command: &Command) -> Result<(), CliError> {
+    validate_offline_flag(p, command)?;
+    if p.global.ephemeral
+        && !matches!(
+            command,
+            Command::Whoami | Command::Orgs | Command::Ls { .. } | Command::Backup { .. }
+        )
+    {
+        return Err(CliError::Usage(
+            "--ephemeral is only supported on whoami, orgs, ls, and backup".to_owned(),
+        ));
+    }
+    if p.global.key_stdin
+        && !matches!(
+            command,
+            Command::Whoami | Command::Orgs | Command::Ls { .. } | Command::Backup { .. }
+        )
+    {
+        return Err(CliError::Usage(
+            "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup)"
+                .to_owned(),
+        ));
+    }
+    if p.global.org.is_some() && !matches!(command, Command::Ls { .. } | Command::Backup { .. }) {
+        return Err(CliError::Usage(
+            "--org is only supported on `ls` and `backup`".to_owned(),
         ));
     }
     if p.label.is_some() && !matches!(command, Command::Login { .. }) {
@@ -366,7 +443,7 @@ fn validate_flag_scoping(p: &FlagValues, command: &Command) -> Result<(), CliErr
         match command {
             Command::Whoami
             | Command::Orgs
-            | Command::Ls
+            | Command::Ls { .. }
             | Command::Backup { .. }
             | Command::Restore { inspect: false, .. }
             | Command::Fs(_)
