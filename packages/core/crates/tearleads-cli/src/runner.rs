@@ -8,6 +8,9 @@ use crate::cmd_account::{run_ls, run_orgs, run_whoami};
 use crate::cmd_backup::{BackupCommandOptions, BackupSourceMode, run_backup, run_restore};
 use crate::cmd_fs::run_fs;
 use crate::cmd_identity::{run_identities, run_login, run_logout, run_switch};
+use crate::cmd_keepass_export::run_export_keepass;
+use crate::cmd_keepass_restore::run_restore_keepass;
+use crate::cmd_matrix_secrets::{run_export_matrix_secrets, run_restore_matrix_secrets};
 use crate::cmd_storage::run_storage;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
@@ -16,8 +19,8 @@ use crate::trace::Tracer;
 /// Canonical CLI help text.
 pub(crate) const USAGE: &str = "\
 Usage: tearleads <command> [--env production|staging|development] [--identity <id>] [--org <id>] [--trace]
-       tearleads whoami|orgs|ls|backup --ephemeral
-       tearleads whoami|orgs|ls|backup --key-stdin [--api-url <origin>]
+       tearleads whoami|orgs|ls|backup|restore-keepass|restore-matrix-secrets --ephemeral
+       tearleads <online-command> --key-stdin [--api-url <origin>]
 
 Identity & Keychain:
   login [--label <label>]              Authenticate a 24-word recovery key and save it
@@ -32,6 +35,12 @@ Online Account & Backup:
   backup [output-file] [--offline] [--org <id>] [--no-blobs] [--no-password] [--force]
   restore <file.tbu> [--inspect] [--force]
   storage path|status|clear            Inspect or clear encrypted local stores
+
+Import & Export (Matrix Secrets & KeePass):
+  restore-matrix-secrets <dir> [--name <folder>]
+  export-matrix-secrets <dir> [--name <folder>]
+  restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
+  export-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
 
 Virtual Filesystem:
   fs ls [path]                         List directory entries in local encrypted store
@@ -86,17 +95,28 @@ pub(crate) fn run_cli<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     };
     let tracer = Tracer::for_io(trace_enabled, live_writer);
 
-    let result = match parsed.command {
+    let result = dispatch_command(parsed.command, &parsed.global, env, &tracer, io);
+    tracer.summary();
+    tracer.flush(io);
+    result
+}
+
+fn dispatch_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    command: Command,
+    global: &crate::args::GlobalOptions,
+    env: &mut CliEnv<K, F>,
+    tracer: &Tracer,
+    io: &mut I,
+) -> Result<(), CliError> {
+    match command {
         Command::Help | Command::Version => Ok(()),
-        Command::Login { label } => run_login(env, &parsed.global, label.as_deref(), &tracer, io),
-        Command::Identities => run_identities(env, &parsed.global, io),
-        Command::Switch { selector } => run_switch(env, &parsed.global, &selector, io),
-        Command::Logout { selector, all } => {
-            run_logout(env, &parsed.global, selector.as_deref(), all, io)
-        }
-        Command::Whoami => run_whoami(env, &parsed.global, &tracer, io),
-        Command::Orgs => run_orgs(env, &parsed.global, &tracer, io),
-        Command::Ls { offline } => run_ls(env, &parsed.global, offline, &tracer, io),
+        Command::Login { label } => run_login(env, global, label.as_deref(), tracer, io),
+        Command::Identities => run_identities(env, global, io),
+        Command::Switch { selector } => run_switch(env, global, &selector, io),
+        Command::Logout { selector, all } => run_logout(env, global, selector.as_deref(), all, io),
+        Command::Whoami => run_whoami(env, global, tracer, io),
+        Command::Orgs => run_orgs(env, global, tracer, io),
+        Command::Ls { offline } => run_ls(env, global, offline, tracer, io),
         Command::Backup {
             output,
             offline,
@@ -105,7 +125,7 @@ pub(crate) fn run_cli<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             force,
         } => run_backup(
             env,
-            &parsed.global,
+            global,
             &BackupCommandOptions {
                 output,
                 source_mode: if offline {
@@ -117,18 +137,47 @@ pub(crate) fn run_cli<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 no_password,
                 force,
             },
-            &tracer,
+            tracer,
             io,
         ),
         Command::Restore {
             archive,
             inspect,
             force,
-        } => run_restore(env, &parsed.global, &archive, inspect, force, &tracer, io),
-        Command::Storage(action) => run_storage(env, &parsed.global, action, io),
-        Command::Fs(sub) => run_fs(env, &parsed.global, &sub, io),
-    };
-    tracer.summary();
-    tracer.flush(io);
-    result
+        } => run_restore(env, global, &archive, inspect, force, tracer, io),
+        Command::Storage(action) => run_storage(env, global, action, io),
+        Command::Fs(sub) => run_fs(env, global, &sub, io),
+        Command::RestoreMatrixSecrets { directory, name } => {
+            run_restore_matrix_secrets(env, global, &directory, name.as_deref(), tracer, io)
+        }
+        Command::ExportMatrixSecrets { directory, name } => {
+            run_export_matrix_secrets(env, global, &directory, name.as_deref(), tracer, io)
+        }
+        Command::RestoreKeepass {
+            file,
+            name,
+            key_file,
+        } => run_restore_keepass(
+            env,
+            global,
+            &file,
+            name.as_deref(),
+            key_file.as_deref(),
+            tracer,
+            io,
+        ),
+        Command::ExportKeepass {
+            file,
+            name,
+            key_file,
+        } => run_export_keepass(
+            env,
+            global,
+            &file,
+            name.as_deref(),
+            key_file.as_deref(),
+            tracer,
+            io,
+        ),
+    }
 }

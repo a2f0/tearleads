@@ -16,13 +16,24 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+aes.workspace = true
+argon2.workspace = true
+cbc.workspace = true
+chacha20.workspace = true
+cipher.workspace = true
+flate2.workspace = true
+hmac.workspace = true
 loro.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+subtle.workspace = true
 tearleads-client = { path = "../tearleads-client" }
 tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine" }
 tearleads-host = { path = "../tearleads-host" }
 thiserror.workspace = true
+unicode-normalization.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]

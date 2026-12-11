@@ -227,19 +227,19 @@ fn rejects_unsafe_and_misscoped_flag_combinations() {
     );
     assert_usage_err(
         &["login", "--key-stdin"],
-        "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup)",
+        "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
     );
     assert_usage_err(
         &["fs", "ls", "--key-stdin"],
-        "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup)",
+        "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
     );
     assert_usage_err(
         &["login", "--ephemeral"],
-        "--ephemeral is only supported on whoami, orgs, ls, and backup",
+        "--ephemeral is only supported on whoami, orgs, ls, backup, restore-keepass, and restore-matrix-secrets",
     );
     assert_usage_err(
         &["restore", "a.tbu", "--ephemeral"],
-        "--ephemeral is only supported on whoami, orgs, ls, and backup",
+        "--ephemeral is only supported on whoami, orgs, ls, backup, restore-keepass, and restore-matrix-secrets",
     );
     assert_usage_err(
         &["whoami", "--offline"],
@@ -340,4 +340,129 @@ fn rejects_misscoped_command_specific_flags_and_bad_operands() {
         &["fs", "update-note", "/only-one"],
         "fs update-note requires",
     );
+}
+
+#[test]
+fn parses_and_validates_matrix_secrets_and_keepass_commands() -> Result<(), CliError> {
+    let rms = parse_cli_args(&s(&[
+        "restore-matrix-secrets",
+        "/tmp/secrets",
+        "--name",
+        "Prod Secrets",
+        "--ephemeral",
+        "--key-stdin",
+        "--api-url",
+        "http://127.0.0.1:4123",
+        "--trace",
+    ]))?;
+    assert!(rms.global.ephemeral);
+    assert!(rms.global.key_stdin);
+    assert!(rms.global.trace);
+    assert_eq!(
+        rms.command,
+        Command::RestoreMatrixSecrets {
+            directory: PathBuf::from("/tmp/secrets"),
+            name: Some("Prod Secrets".to_owned()),
+        }
+    );
+
+    let ems = parse_cli_args(&s(&[
+        "export-matrix-secrets",
+        "/tmp/out",
+        "--name",
+        "Prod Secrets",
+        "--identity",
+        "work",
+        "--org",
+        "org-1",
+    ]))?;
+    assert_eq!(ems.global.identity.as_deref(), Some("work"));
+    assert_eq!(ems.global.org.as_deref(), Some("org-1"));
+    assert_eq!(
+        ems.command,
+        Command::ExportMatrixSecrets {
+            directory: PathBuf::from("/tmp/out"),
+            name: Some("Prod Secrets".to_owned()),
+        }
+    );
+
+    let rkp = parse_cli_args(&s(&[
+        "restore-keepass",
+        "vault.kdbx",
+        "--name",
+        "Vault",
+        "--key-file",
+        "vault.keyx",
+        "--ephemeral",
+    ]))?;
+    assert!(rkp.global.ephemeral);
+    assert_eq!(
+        rkp.command,
+        Command::RestoreKeepass {
+            file: PathBuf::from("vault.kdbx"),
+            name: Some("Vault".to_owned()),
+            key_file: Some(PathBuf::from("vault.keyx")),
+        }
+    );
+
+    let ekp = parse_cli_args(&s(&[
+        "export-keepass",
+        "out.kdbx",
+        "--name",
+        "Vault",
+        "--key-file",
+        "vault.keyx",
+        "--key-stdin",
+    ]))?;
+    assert!(ekp.global.key_stdin);
+    assert_eq!(
+        ekp.command,
+        Command::ExportKeepass {
+            file: PathBuf::from("out.kdbx"),
+            name: Some("Vault".to_owned()),
+            key_file: Some(PathBuf::from("vault.keyx")),
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_misscoped_matrix_secrets_and_keepass_flags() {
+    assert_usage_err(
+        &["export-matrix-secrets", "/tmp/out", "--ephemeral"],
+        "--ephemeral is only supported",
+    );
+    assert_usage_err(
+        &["export-keepass", "out.kdbx", "--ephemeral"],
+        "--ephemeral is only supported",
+    );
+    assert_usage_err(
+        &["restore-matrix-secrets", "/tmp/s", "--key-file", "k.keyx"],
+        "--key-file is only supported",
+    );
+    assert_usage_err(
+        &["export-matrix-secrets", "/tmp/s", "--key-file", "k.keyx"],
+        "--key-file is only supported",
+    );
+    assert_usage_err(&["whoami", "--name", "x"], "--name is only supported");
+    assert_usage_err(&["restore-keepass"], "restore-keepass requires <file.kdbx>");
+    assert_usage_err(&["export-keepass"], "export-keepass requires <file.kdbx>");
+    assert_usage_err(
+        &["restore-matrix-secrets"],
+        "restore-matrix-secrets requires <dir>",
+    );
+    assert_usage_err(
+        &["export-matrix-secrets"],
+        "export-matrix-secrets requires <dir>",
+    );
+    assert_usage_err(
+        &["restore-keepass", "vault.kdbx", "--name", "   "],
+        "--name cannot be empty",
+    );
+    assert_usage_err(
+        &["restore-keepass", "vault.kdbx", "--key-file", ""],
+        "--key-file cannot be empty",
+    );
+    assert_usage_err(&["restore-matrix-secrets", ""], "got an empty path");
+    assert_usage_err(&["export-keepass", ""], "got an empty path");
 }
