@@ -56,9 +56,12 @@ interface SecurityIncidentServiceOptions {
 }
 
 interface SecurityIncidentServiceResult {
+  /** Ends recording for good. */
   readonly dispose: () => void;
   readonly incidents: SecurityIncidents;
   readonly report: SecurityIncidentReporter;
+  /** Drops the current identity scope's pending work and keeps recording. */
+  readonly retireScope: () => void;
 }
 
 function verificationCode(error: unknown): SecurityIncident["code"] | null {
@@ -136,6 +139,8 @@ class SecurityIncidentSink {
   private retryTimeout: ReturnType<typeof setTimeout> | null = null;
   private readonly unsubscribeDatabase: () => void;
   private disposed = false;
+  /** Bumped when an identity scope retires, so its late work is dropped. */
+  private scope = 0;
 
   constructor(
     private readonly options: SecurityIncidentServiceOptions,
@@ -154,11 +159,26 @@ class SecurityIncidentSink {
     this.bufferedIncidents.clear();
   }
 
+  /**
+   * Ends the identity scope incidents were being reported for. Its buffered
+   * incidents, pending retry, and in-flight flush are dropped, so none of them
+   * lands in the next identity's database, and recording continues for the
+   * next scope. The host keeps one SDK across identity changes, so this is
+   * what the SDK's own dispose calls; `dispose` ends recording for good.
+   */
+  retireScope(): void {
+    this.scope += 1;
+    this.flushPromise = null;
+    this.bufferedIncidents.clear();
+    this.resetFlushRetry();
+  }
+
   async persist(
     code: SecurityIncident["code"],
     context: SecurityIncidentContext,
   ): Promise<SecurityIncidentRecordingStatus> {
     if (this.disposed) return "failed";
+    const scope = this.scope;
     const detectedAt = new Date().toISOString();
     const incident: RedactedIncident = {
       code,
@@ -174,6 +194,8 @@ class SecurityIncidentSink {
 
     try {
       const persisted = await this.append(execSql, incident);
+      // Written, but for a scope that has since retired: tell no listener.
+      if (scope !== this.scope) return persisted ? "recorded" : "failed";
       if (this.bufferedIncidents.size === 0) this.resetFlushRetry();
       if (!persisted) {
         this.options.logError(
@@ -184,7 +206,8 @@ class SecurityIncidentSink {
       this.notify(persisted);
       return "recorded";
     } catch (persistenceError) {
-      const status = this.bufferStatus(incident);
+      const status =
+        scope === this.scope ? this.bufferStatus(incident) : "failed";
       if (status === "buffered") this.scheduleFlushRetry();
       this.options.logError(
         "Security incident could not be persisted",
@@ -275,14 +298,20 @@ class SecurityIncidentSink {
     execSql: NonNullable<Database["execSql"]>,
     pending: ReadonlyArray<RedactedIncident>,
   ): Promise<boolean> {
+    const scope = this.scope;
     let succeeded = true;
     for (const incident of pending) {
+      // A retired scope's remaining incidents go with it; reporting failure
+      // keeps its flush from resetting the next scope's retry.
+      if (scope !== this.scope) return false;
       try {
         const persisted = await this.append(execSql, incident);
-        if (persisted) this.notify(persisted);
+        if (persisted && scope === this.scope) this.notify(persisted);
       } catch (persistenceError) {
         succeeded = false;
-        if (this.buffer(incident)) this.scheduleFlushRetry();
+        if (scope === this.scope && this.buffer(incident)) {
+          this.scheduleFlushRetry();
+        }
         this.options.logError(
           "Buffered security incident could not be persisted",
           persistenceError,
@@ -380,6 +409,7 @@ export function createSecurityIncidentService(
 
   return {
     dispose: () => sink.dispose(),
+    retireScope: () => sink.retireScope(),
     incidents: {
       async list() {
         await sink.flush();
