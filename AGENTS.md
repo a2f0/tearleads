@@ -27,9 +27,10 @@ Before pushing, run `bun tsc --build --pretty false`; after import changes, run
 Run the smallest command that matches the handoff risk:
 
 - `bun run check:fast`: formatting, OpenAPI generation and compatibility, API
-  migration history, the database schema reference, bounded protocol models,
-  package assertions, canonical ordering, Knip, architecture, file names,
-  source shape, binary-file, ShellCheck, and Markdown checks.
+  migration history, the database schema reference, docs diagram styles,
+  bounded protocol models, package assertions, canonical ordering, Knip,
+  architecture, file names, source shape, binary-file, ShellCheck, and Markdown
+  checks.
 - `bun run check:protocol-models`: all bounded TLC checks registered in
   `formal/tla/protocol-models.txt`, using the Java and TLA+ tools pinned in
   `.mise.toml`. It and `bun run check:protocol-negative-controls` run two TLC
@@ -283,7 +284,9 @@ Root README covers setup and normal usage. Detailed validation lives in the
 [verification guide](docs/developer/verification.md), analysis policy in the
 [static-analysis guide](docs/developer/static-analysis.md), and deployment
 policy in the [infrastructure guide](docs/developer/infrastructure.md). Capture
-and check shared screenshots with the `take-screenshots` skill.
+and check shared screenshots with the `take-screenshots` skill. Draw
+documentation SVGs by the [diagram conventions](docs/diagrams/README.md):
+`bun run generate:diagrams` writes their styles from the website theme.
 
 ## State machines
 

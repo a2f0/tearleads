@@ -1,31 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="492" viewBox="0 0 720 492" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="492" viewBox="0 0 720 492" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Co-located browser Rust engine Dedicated Worker architecture</title>
   <desc>Multi-tab browser pages create a BrowserRustEngineCoordinator that uses Web Locks and BroadcastChannel keyed by dbName to elect one leader tab. Only the leader spawns the Dedicated Worker (/engine-worker.js). Inside the worker, coLocatedRustEngineDispatch wires tearleads_engine_wasm.wasm (six tearleads_engine_* C exports and five synchronous tearleads_host imports) directly to co-located sqlite3.wasm (opfs-sahpool + ChaCha20) and opfsSahPoolBlobStore (TLB2 dual-pack SyncAccessHandle files under /tearleads-blobs/scope-&lt;sha256-40hex&gt;/), while coLocatedRustSyncRunner executes async fetch, WebSocket, and timer effects for the Sans-I/O WasmSyncRuntime without blocking local SQLite commands.</desc>
   <defs>
-    <marker id="engine-worker-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <marker id="co-located-engine-worker-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
     <style>
-      .canvas,.box,.kbox { fill: #ffffff; }
-      .band { fill: #f8fafc; }
-      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
-      .kbox { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
-      .edge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
-      .name { font-size: 14px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 12px; fill: #4b5563; }
-      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .klabel { font-size: 12px; fill: #92400e; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .klabel { fill: #555555; font-size: 12px; font-style: italic; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box,.kbox { fill: #18181b; }
-        .band { fill: #242427; }
-        .box,.edge { stroke: #d4d4d8; }
-        .kbox { stroke: #fbbf24; }
-        .arrowhead,.meta { fill: #d4d4d8; }
-        .colhead,.name { fill: #fafafa; }
-        .mono { fill: #e4e4e7; }
-        .klabel { fill: #fbbf24; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .klabel { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -49,15 +52,15 @@
   <text x="498" y="86" class="meta">Proxies coarse commands</text>
   <text x="498" y="101" class="meta">over BroadcastChannel</text>
 
-  <path d="M234 78 H254" class="edge" marker-end="url(#engine-worker-arrow)"/>
-  <path d="M488 78 H468" class="edge" marker-end="url(#engine-worker-arrow)"/>
-  <path d="M131 108 V146" class="edge" marker-end="url(#engine-worker-arrow)"/>
+  <path d="M234 78 H254" class="edge" marker-end="url(#co-located-engine-worker-arrow)"/>
+  <path d="M488 78 H468" class="edge" marker-end="url(#co-located-engine-worker-arrow)"/>
+  <path d="M131 108 V146" class="edge" marker-end="url(#co-located-engine-worker-arrow)"/>
   <text x="142" y="133" class="meta">Coarse JSON commands &amp; push events (no per-SQL postMessage)</text>
 
   <rect x="16" y="148" width="688" height="222" rx="4" class="band"/>
   <text x="28" y="170" class="colhead">Single owner Dedicated Worker · /engine-worker.js</text>
 
-  <rect x="28" y="184" width="320" height="172" rx="4" class="box"/>
+  <rect x="28" y="184" width="350" height="172" rx="4" class="box"/>
   <text x="40" y="206" class="name">tearleads_engine_wasm.wasm (wasm32-wasip1)</text>
   <text x="40" y="224" class="meta">Loro CRDT · 74-table schema · 26 projectors · FTS5</text>
   <text x="40" y="240" class="meta">Encrypted v2 blobs · .tbu v19 backup · WasmSyncRuntime</text>
@@ -67,22 +70,22 @@
   <text x="40" y="320" class="mono">  host_blob_op, host_last_len, host_now_ms,</text>
   <text x="40" y="336" class="mono">  host_random_bytes</text>
 
-  <rect x="372" y="184" width="312" height="78" rx="4" class="box"/>
-  <text x="384" y="206" class="name">coLocatedRustSyncRunner (async)</text>
-  <text x="384" y="224" class="meta">Drives WasmSyncRuntime HostEffect steps:</text>
-  <text x="384" y="240" class="meta">fetch HTTP, WebSocket /events, and timers</text>
-  <text x="384" y="256" class="meta">without blocking local SQLite UI commands</text>
+  <rect x="400" y="184" width="284" height="78" rx="4" class="box"/>
+  <text x="412" y="206" class="name">coLocatedRustSyncRunner (async)</text>
+  <text x="412" y="224" class="meta">Drives WasmSyncRuntime HostEffect steps:</text>
+  <text x="412" y="240" class="meta">fetch HTTP, WebSocket /events, and timers</text>
+  <text x="412" y="256" class="meta">without blocking local SQLite UI commands</text>
 
-  <rect x="372" y="278" width="312" height="78" rx="4" class="box"/>
-  <text x="384" y="300" class="name">Co-located storage (sync)</text>
-  <text x="384" y="318" class="meta">sqlite3.wasm (opfs-sahpool + ChaCha20)</text>
-  <text x="384" y="334" class="meta">opfsSahPoolBlobStore (TLB2 dual-pack SAH)</text>
-  <text x="384" y="350" class="klabel">Zero TransactionLease · zero SharedWorker</text>
+  <rect x="400" y="278" width="284" height="78" rx="4" class="box"/>
+  <text x="412" y="300" class="name">Co-located storage (sync)</text>
+  <text x="412" y="318" class="meta">sqlite3.wasm (opfs-sahpool + ChaCha20)</text>
+  <text x="412" y="334" class="meta">opfsSahPoolBlobStore (TLB2 dual-pack SAH)</text>
+  <text x="412" y="350" class="klabel">Zero TransactionLease · zero SharedWorker</text>
 
-  <path d="M348 224 H370" class="edge" marker-end="url(#engine-worker-arrow)"/>
-  <path d="M348 318 H370" class="edge" marker-end="url(#engine-worker-arrow)"/>
-  <path d="M440 356 V376 H178 V394" class="edge" marker-end="url(#engine-worker-arrow)"/>
-  <path d="M684 223 H696 V382 H534 V394" class="edge" marker-end="url(#engine-worker-arrow)"/>
+  <path d="M378 224 H398" class="edge" marker-end="url(#co-located-engine-worker-arrow)"/>
+  <path d="M378 318 H398" class="edge" marker-end="url(#co-located-engine-worker-arrow)"/>
+  <path d="M440 356 V376 H178 V394" class="edge" marker-end="url(#co-located-engine-worker-arrow)"/>
+  <path d="M684 223 H696 V382 H534 V394" class="edge" marker-end="url(#co-located-engine-worker-arrow)"/>
 
   <rect x="16" y="396" width="324" height="82" rx="4" class="box"/>
   <text x="28" y="418" class="name">OPFS storage (same worker thread)</text>

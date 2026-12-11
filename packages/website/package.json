@@ -12,7 +12,9 @@
     "prebuild": "agent-tool --repo ../.. images build website && sh scripts/linkScreenshots.sh && agent-tool --repo ../.. screenshots build website",
     "build": "astro build",
     "preview": "astro preview",
-    "test": "bun test src",
+    "generate:diagrams": "bun scripts/syncDocsDiagrams.ts",
+    "lint:diagrams": "bun scripts/syncDocsDiagrams.ts --check",
+    "test": "bun test src scripts",
     "deploy:assets": "wrangler deploy",
     "destroy:assets": "wrangler delete"
   },
