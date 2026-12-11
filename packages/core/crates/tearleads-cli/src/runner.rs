@@ -11,6 +11,7 @@ use crate::cmd_identity::{run_identities, run_login, run_logout, run_switch};
 use crate::cmd_keepass_export::run_export_keepass;
 use crate::cmd_keepass_restore::run_restore_keepass;
 use crate::cmd_matrix_secrets::{run_export_matrix_secrets, run_restore_matrix_secrets};
+use crate::cmd_register::run_register;
 use crate::cmd_storage::run_storage;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
@@ -19,11 +20,13 @@ use crate::trace::Tracer;
 /// Canonical CLI help text.
 pub(crate) const USAGE: &str = "\
 Usage: tearleads <command> [--env production|staging|development] [--identity <id>] [--org <id>] [--trace]
-       tearleads whoami|orgs|ls|backup|restore-keepass|restore-matrix-secrets --ephemeral
+       tearleads register|whoami|orgs|ls|backup|restore-keepass|restore-matrix-secrets --ephemeral
        tearleads <online-command> --key-stdin [--api-url <origin>]
 
 Identity & Keychain:
   login [--label <label>]              Authenticate a 24-word recovery key and save it
+  register [--label <label>] [--accept-terms]
+                                       Create an account for a recovery key and save it
   identities                           List saved identities for --env
   switch <identity>                    Switch active identity by label or fingerprint prefix
   logout [<identity> | --all]          Remove saved identity and clear local store(s)
@@ -111,6 +114,10 @@ fn dispatch_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     match command {
         Command::Help | Command::Version => Ok(()),
         Command::Login { label } => run_login(env, global, label.as_deref(), tracer, io),
+        Command::Register {
+            label,
+            accept_terms,
+        } => run_register(env, global, label.as_deref(), accept_terms, tracer, io),
         Command::Identities => run_identities(env, global, io),
         Command::Switch { selector } => run_switch(env, global, &selector, io),
         Command::Logout { selector, all } => run_logout(env, global, selector.as_deref(), all, io),

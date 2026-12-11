@@ -25,10 +25,11 @@ The release binary is emitted at
 ## Commands
 
 Global flags (`--env production|staging|development`, `--identity <id>`,
-`--trace` / `TEARLEADS_TRACE=1`) and command-scoped flags (`--ephemeral` on
-`whoami`, `orgs`, `ls`, `backup`, `restore-keepass`, and
+`--trace` / `TEARLEADS_TRACE=1`) and command-scoped flags (`--accept-terms` on
+`register`; `--label <label>` on `login` and `register`; `--ephemeral` on
+`register`, `whoami`, `orgs`, `ls`, `backup`, `restore-keepass`, and
 `restore-matrix-secrets`; `--key-stdin` and `--api-url <origin>` on online
-sign-in commands; `--offline` on `ls` and `backup`; `--org <id>` on `ls`,
+commands; `--offline` on `ls` and `backup`; `--org <id>` on `ls`,
 `backup`, and restore/export commands; `--name <folder>` on restore/export
 commands; `--key-file <path>` on `restore-keepass` and `export-keepass`) are
 parsed and validated in [`args.rs`](src/args.rs) (validation in
@@ -38,6 +39,7 @@ parsed and validated in [`args.rs`](src/args.rs) (validation in
 | Command | Role |
 | --- | --- |
 | `login [--label <label>]` | Authenticate a recovery key and store it in the native OS keychain (`com.tearleads.cli.recovery-key` / `com.tearleads.cli.identities`) |
+| `register [--label <label>] [--accept-terms]` | Probe sign-in first (reporting cleanly if the recovery key already has an account), otherwise enforce legal-terms agreement (`--accept-terms` required on non-TTY; interactive `"yes"` confirmation on TTY), register via `POST /auth/register` with the provisioned Trash system container and CLI device descriptor, verify by signing in, and save to the OS keychain unless `--key-stdin` or `--api-url` is set |
 | `identities` | List saved identities for `--env` and mark the active identity |
 | `switch <selector>` | Select active identity by exact label or unique `>= 4`-char hex fingerprint prefix |
 | `logout [<selector> \| --all]` | Remove saved recovery key(s) from keychain first, then clear encrypted local data |
@@ -81,12 +83,36 @@ Both CLIs share:
   `com.tearleads.cli.identities` (macOS `Security.framework` / Linux pure-Rust
   D-Bus Secret Service).
 
+## Packaging and release
+
+Build, smoke-test, and package a standalone native CLI archive with a verified
+`SHA256SUMS.txt` manifest:
+
+```sh
+bash packages/core/scripts/packageCliBinary.sh
+```
+
+The packaging script ([`packageCliBinary.sh`](../../scripts/packageCliBinary.sh))
+compiles `cargo build --locked --profile release-native -p tearleads-cli`
+(adding `-C target-feature=+crt-static` on Windows MSVC so `tearleads.exe`
+requires no `vcruntime140.dll`), runs `--version` and `--help` smoke tests,
+packages `tearleads-<version>-<target>.tar.gz` (macOS/Linux) or `.zip`
+(Windows) into `packages/core/target/cli-dist` (or `--out-dir`), and writes and
+verifies `SHA256SUMS.txt`.
+
+The release workflow ([`cli-release.yml`](../../../../.github/workflows/cli-release.yml))
+runs on `cli-v*` tags and `workflow_dispatch` with pinned Rust `1.99.1` across
+`macos-arm64` (`macos-15`), `linux-x64` (`ubuntu-24.04`), and `windows-x64`
+(`windows-2025`), uploading per-target verified archives and publishing all
+archives plus a combined verified `SHA256SUMS.txt` to the GitHub Release on tag
+pushes.
+
 ## Current parity differences vs `@tearleads/cli`
 
 - **Added in Rust CLI:** `fs` VFS inspection, safe tree export, and in-place
   note update (`tearleads-host` VFS seam).
-- **Only in TypeScript `@tearleads/cli`:** `register`, `seed`, `verify-seed`,
-  and `seed-sync-refusals`.
+- **Only in TypeScript `@tearleads/cli`:** `seed`, `verify-seed`, and
+  `seed-sync-refusals`.
 - **Backup archive streaming:** Like `@tearleads/cli`, Rust `backup` and
   `restore` stream `.tbu` v19 archives chunk by chunk (5 MiB parts) over
   positional file I/O with no 256 MiB archive size cap.

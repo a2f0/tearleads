@@ -17,6 +17,7 @@ const FLAG_HELP: u16 = 1 << 5;
 const FLAG_VERSION: u16 = 1 << 6;
 pub(crate) const FLAG_ENV_SET: u16 = 1 << 7;
 pub(crate) const FLAG_OFFLINE: u16 = 1 << 8;
+pub(crate) const FLAG_ACCEPT_TERMS: u16 = 1 << 9;
 
 pub(crate) struct FlagValues {
     pub(crate) global: GlobalOptions,
@@ -126,6 +127,7 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
             "--no-password" => out.bits |= FLAG_NO_PASSWORD,
             "--force" => out.bits |= FLAG_FORCE,
             "--inspect" => out.bits |= FLAG_INSPECT,
+            "--accept-terms" => out.bits |= FLAG_ACCEPT_TERMS,
             "--env" => {
                 let raw = take_value(args, &mut idx, "--env")?;
                 out.global.target =
@@ -212,6 +214,13 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
             expect_max_args("login", rest, 0)?;
             Ok(Command::Login {
                 label: p.label.clone(),
+            })
+        }
+        "register" => {
+            expect_max_args("register", rest, 0)?;
+            Ok(Command::Register {
+                label: p.label.clone(),
+                accept_terms: p.has(FLAG_ACCEPT_TERMS),
             })
         }
         "identities" => {
