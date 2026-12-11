@@ -1,0 +1,216 @@
+# TLP-04: Document Link-Set & E2EE Sync Protocol
+
+Part of the [protocol specification](../protocol-specification.md)
+(`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
+([foundations.md](./foundations.md#status-and-normative-conventions)). Extended
+client sync scheduling and implementation notes live in
+[document-link-and-sync-protocol.md](../sync/document-link-and-sync-protocol.md).
+
+## Document Link-Set Mutations
+
+[Documents](../glossary/content.md#document) do not own direct ACLs: a
+[document link-set manifest](../glossary/access.md#document-link-set-manifest)
+names the [containers](../glossary/access.md#container) linked to the document.
+
+| Route | Request Schema | Role & Keying Semantics |
+| --- | --- | --- |
+| `POST /documents` | [`DocumentCreateRequest`](../../packages/validators/src/request/document.ts) | Signs initial `document.link` event, empty `blobRewraps`, writer-signed `signedBundle`, and optional `initialSync` birth seed |
+| `POST /documents/:documentId/link` | [`DocumentLinkSetMutationRequest`](../../packages/validators/src/request/document.ts) | Additive link at current `contentKeyEpoch` (omitting `signedBundle` when `contentKeyRotated` is `false`), or heals stale bundle by advancing epoch +1; enforces 256 carried-rekey cap under org lock when link leaves `>= 2` containers |
+| `POST /documents/:documentId/unlink` | `DocumentLinkSetMutationRequest` | Subtractive unlink; **MUST** advance `contentKeyEpoch` by +1 with writer-signed `signedBundle`, `predecessorBridge`, and `sealedKeyring`; never refused by carry cap |
+
+- **`TLP-04-R01` (Link-set request artifacts):** Every create or link-set
+  mutation request **MUST** carry a signed `event` and typed `body`,
+  `expectedManifestHash` (never the manifest itself — the API derives it and
+  refuses mismatches), target and authorizing container path refs
+  (`{containerId, manifestHash}` citations of stored manifests; the API
+  resolves any prior link-set manifest from its own store), optional
+  `containerRekeys[]`, and a document
+  [content-key bundle](../glossary/keys.md#content-key-bundle) declaring its
+  epoch's [content-key commitment](../glossary/keys.md#content-key-commitment)
+  (stored once for a new epoch and repeated verbatim at a stored epoch).
+- **`TLP-04-R02` (Server verification & carry ceiling):** The API **MUST**
+  verify the event, active
+  [container path](../glossary/access.md#authorizing-container-path)
+  [heads](../glossary/sync.md#head), referenced
+  [principal policies](../glossary/principals.md#principal-policy-state),
+  derived link-set manifest, and content-key bundle against derived document
+  [KEK targets](../glossary/keys.md#key-target). When a `document.link` leaves
+  a document linked to `>= 2` containers, the API **MUST** enforce the
+  organization-wide 256 carried-rekey cap under the organization lock
+  ([`assertOrganizationCarriedRekeyCap`](../../packages/api/src/workflows/containers/mutations/shared/carriedRekeyCap.ts)).
+
+## Birth Seed And Lost-Response Adoption
+
+- **`TLP-04-R03` (`initialSync` birth seed):** `POST /documents` **MAY** carry
+  an `initialSync` seed containing exactly one outgoing
+  [Loro update](../glossary/content.md#loro-update) whose start frontier is
+  empty and no other sync fields (such as `minLsn`). The API rebuilds the
+  enclosing sync from the create's bundle, hashes, epoch, and target path, and
+  commits it in the same transaction under all standalone sync checks (write
+  header, target, and billing); any sync refusal rolls back the entire create.
+  The response's `initialSync` returns the accepted update id and commit
+  position, and the route emits an update
+  [realtime hint](../developer/api/realtime-hints.md).
+- **`TLP-04-R04` (Fallback & lost-response adoption):** A refused seed falls
+  back once to a plain create so the queued row syncs normally. A stable-id
+  create retry **MAY** adopt a committed remote document solely on exact
+  `409 document_manifest_already_exists` (never by parsing `error` text).
+  Because adoption cannot tell whether a seed committed, any queued seed row
+  syncs normally; if the seed had committed, re-encryption produces a
+  ciphertext mismatch returning `409 document_sync_update_id_conflict`, and the
+  client recovers by pulling with its version lowered to the row's start,
+  settling on matching content or re-keying onto a fresh update id (idempotent
+  CRDT import).
+
+## Atomic Link-Set Blob Rewraps
+
+- **`TLP-04-R05` (`blobRewraps` frontier & retention):** Every `document.link`
+  and `document.unlink` body **MUST** include `blobRewraps` (empty on create):
+  one entry per [blob](../glossary/content.md#blob) actively bound to the
+  document carrying `blobId`, immutable `contentKeyEpoch`, and wrapped
+  `targets` for every active binding and resulting linked container, covered
+  inline by the event signature. Clients **MUST** authenticate existing blob
+  ciphertext (streaming bounded chunks and verifying signed `ciphertextHash`)
+  before [rewrapping](../glossary/keys.md#rewrap) its key for new destination
+  KEKs. Under the document-head lock and sorted blob locks, the API **MUST**
+  check active bindings, refuse mismatches with
+  `409 document_link_attachments_changed` (leaving moved-epoch re-cite
+  conflicts uncoded), preserve other documents' envelopes, and substitute
+  retained envelopes when returning to a retired target so active key material
+  is never overwritten.
+- **`TLP-04-R06` (Optimistic empty listing):** A client whose local view holds
+  the document and no attachment rows (no copy, queued detach, or pending
+  upload) **MAY** sign an empty `blobRewraps` without listing, or re-cite
+  envelopes committed by a prior move/Trash leg. On
+  `409 document_link_attachments_changed` (or uncoded epoch conflict), the
+  client **MUST** list afresh bypassing caches and retry at most once while
+  the operation remains current.
+
+## Document DEK Rotation And Same-Epoch Links
+
+![Document DEK epoch artifacts: ML-KEM-1024 target wraps, HKDF-isolated seal keys, write-once predecessor bridge, fixed-width sealed keyring, signed bundle, and dek-log recovery.](../diagrams/document-dek-keyring.svg)
+
+- **`TLP-04-R07` (Epoch-advance rules):**
+  - `document.unlink` **MUST** advance `contentKeyEpoch` by `1` and submit a
+    writer-signed `signedBundle`, write-once
+    [predecessor bridge](../glossary/keys.md#document-dek-predecessor-bridge),
+    fixed-width [sealed keyring](../glossary/keys.md#document-dek-keyring)
+    covering epochs `1 .. e - 1`, and ML-KEM-1024 wraps to every remaining
+    linked container's verified current `containerKeyPublicKey` (no rotation
+    baseline or empty-frontier proof required).
+  - `document.link` **MUST** keep `contentKeyEpoch` unchanged when stored
+    targets are current; the API **MUST** refuse (`409`) a `document.link`
+    advancing `contentKeyEpoch` against current targets. When an existing
+    linked container's KEK rotated (`contentKeyBundleStale: true`),
+    `document.link` heals the bundle in flight by advancing `contentKeyEpoch`
+    by `1` with the same signed rotation artifacts.
+
+## Encrypted Loro Sync Protocol
+
+![One sync round trip: the client seals and sends its pending updates with the head it expects; the server checks that head, appends the updates with their version-vector spans in one transaction, and returns the updates the client lacks, which the client verifies, decrypts, and imports.](../diagrams/document-sync-round-trip.svg)
+
+Encrypted [Loro sync](../sync/loro-e2ee-sync-protocol.md) uses
+`POST /documents/:documentId/sync`
+([`DocumentSyncRequestSchema`](../../packages/validators/src/request/documentSyncSchema.ts)).
+
+- **`TLP-04-R08` (Request contract & inline rekeys):** Every sync request
+  carries `contentKeyEpoch`, `expectedLinkSetManifestHash`,
+  `expectedTargetHash`, `localVersionVector`, `supportsPullPagination: true`,
+  `outgoingUpdates[]`, and optional `contentKeyBundle`, `containerRekeys[]`,
+  `authorizingContainerPathRefs`, `minLsn`, `pullCursor`, `maxPageUpdates`,
+  and `processedThroughUpdateId`. `inlineRekeyCommitId` **MUST** be present
+  if and only if `containerRekeys[]` is non-empty, making the rekey and write
+  replay-safe in one transaction. Writes **MUST** supply active
+  `authorizingContainerPathRefs`; read-only pulls **MAY** omit refs and carry
+  no rekeys or bundle.
+- **`TLP-04-R09` (Server write-verification checklist):** For every accepted
+  write, the API **MUST** verify:
+  1. session user and key fingerprint match the write-header signer;
+  2. document manifest and authorizing paths are active heads;
+  3. caller has write access through at least one linked container path;
+  4. content-key targets match the active document KEK target hash;
+  5. write header matches document id, organization id, manifest hash, target
+     hash, `contentKeyEpoch`, `metadataHash`, and `ciphertextHash`;
+  6. encrypted envelope names the `contentKeyCommitment` stored for its epoch;
+  7. duplicate update ids are idempotent only when encrypted content and write
+     header match the stored update byte-for-byte.
+- **`TLP-04-R10` (Response omission & older-epoch bundles):** Sync responses
+  return accepted outgoing ids, `commitLsn` + `commitLsnMode`, older-epoch
+  `contentKeyBundles` (never the active epoch, each older epoch at most once,
+  `sealedKeyring` omitted per page), missing encrypted updates, and `pullPage`.
+  The response **MUST NOT** echo the active content-key bundle or KEK targets:
+  clients retain their planned bundle and targets. A served update **MAY** omit
+  `authorizationTargets` only when its header's `targetHash` equals the
+  request's `expectedTargetHash` (clients refill from their planned bundle and
+  re-hash; omission under any other hash **MUST** fail closed). Response
+  validators and client merges **MUST** reject repeated epochs or epochs newer
+  than the synced epoch.
+
+## Mandatory Pull Pagination And Checkpoints
+
+- **`TLP-04-R11` (Bounded frozen-snapshot pagination):** Every sync request
+  **MUST** set `supportsPullPagination: true`, and every successful response
+  **MUST** return `pullPage` where `pullPage.nextCursor` is present if and only
+  if `pullPage.hasMore` is `true` (no unbounded mode exists). One page carries
+  [at most 64 updates and 48 MiB](../limits-hard.md#document-sync). Update
+  inserts and watermark capture serialize on the document manifest head. The
+  opaque cursor **MUST** authenticate document id, `contentKeyEpoch`, link-set
+  hash, target hash, last returned update, and original upper bound with a
+  deployment HMAC key; it is not an authorization capability (every page
+  reauthorizes the document; tampered or key-rotated cursors reject as stale).
+  Continuation requests **MUST** be read-only (no outgoing updates, rekeys,
+  bundle, or path refs), preserve key identity and `commitLsnMode`, and satisfy
+  the prior page's `commitLsn`.
+- **`TLP-04-R12` (Loro isolation, history replay, & checkpoints):** Clients
+  **MAY** lower `maxPageUpdates` (sending `1` when isolating an update after an
+  unattributed process death; see [Loro read window](../glossary/sync.md#loro-read-window)).
+  Full [history verification](../developer/client-sdk/document-history.md#verifying-history)
+  pulls from a `null` `localVersionVector` with no `processedThroughUpdateId`.
+  Tracked checkpoints **MUST** satisfy any requested `minLsn`; the Postgres API
+  always reports `commitLsnMode: "tracked"`, while a backend without a portable
+  WAL position reports `"untracked"` with `"0/0"` so clients replace tracked
+  checkpoints explicitly.
+
+## Conflict, Projection, And Peer-Ownership Codes
+
+Clients **MUST** key retry, rebase, adoption, and deletion solely on exact HTTP
+status plus normative code (from
+[`documentSyncError.ts`](../../packages/validators/src/response/documentSyncError.ts)
+and
+[`documentMutationError.ts`](../../packages/validators/src/response/documentMutationError.ts));
+missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
+
+| Status & Code | Meaning | Normative Client Action |
+| --- | --- | --- |
+| `409 document_sync_state_stale` | Stale manifest, target, or inline rekey policy (`principalHeads[]` carries at most `16` readable heads) | Recover cited policy heads via [paged history](../principals/principal-history-pages.md) (error hints never admit checkpoints), refetch writer projection, and replan |
+| `409 document_sync_descendant_rekeys_required` | Inline container rekey would strand an owed descendant | Commit container rekeys standalone (carrying owed descendants), then retry |
+| `409 document_sync_peer_owned` | Write extends a Loro peer owned by another user (`peerFrontiers[]` names at most `64` peers in canonical order; takes precedence if both peer-owned and dependency-uncommitted apply) | Keep counters below `committedEndCounter`, rebase unsent ops past it onto a fresh peer, and resubmit |
+| `409 document_sync_dependency_uncommitted` | Update declares a [dependency frontier](../glossary/sync.md#dependency-frontier) past committed frontier (`peerFrontiers[]` up to `64`) | Rebase unsent ops onto a fresh peer; if `committedEndCounter` is below what the client previously saw committed on that peer, relay missing ops under their original peers without rewriting ([billing purge recovery](../sync/peer-ownership.md#billing-purge-recovery)) |
+| `409 document_sync_update_id_conflict` | Reused update id mismatches stored ciphertext/header | Run pending-update id recovery (`TLP-04-R04`) |
+| `409 document_sync_conflict` | Unrecoverable sync conflict | Report terminal conflict; **MUST NOT** retry |
+| `400 document_sync_content_key_epoch_ahead` | Bundle epoch ahead of server's latest stored epoch | Refresh projection once; retry only if server reports an older epoch |
+| `409 document_manifest_already_exists` | Stable-id create retry hit committed document | Adopt only for stable-id create retry; terminal for other callers |
+| `409 document_link_attachments_changed` | `blobRewraps` does not match exact active bindings | List attachments afresh bypassing caches and retry once (`TLP-04-R06`) |
+| `409 container_carried_rekey_limit_reached` | Multi-container link would push org past 256 carry nodes | Terminal structural refusal |
+| `409 container_unavailable` | Cited container path element has no live row | Terminal refusal |
+| `404 document_not_found` | Positive document-absence proof (never inferred from bare `404`) | Permitted to run destructive local teardown / fetch purge proof (`TLP-06`) |
+| `409 document_projection_*` (`container_conflict`, `container_unavailable`, `content_key_bundle_missing`, `head_missing`, `kek_targets_unavailable`, `state_invalid`) | Document writer-projection dependency failures (deliberately remapped from `404` to `409` so dependency misses never trigger document teardown) | Report specific dependency failure without tearing down the local document |
+
+## Security Considerations And Conformance
+
+- **Update decrypt verdicts:** Key commitment (`contentKeyCommitment`) ensures
+  every reader holding the committed DEK reaches the same void/valid verdict
+  independently of wrap tampering (`ContentKeyCommitment.tla`).
+- **DEK poisoning recovery:** Compromised writers can sign undecryptable DEK
+  bridges/keyrings; `GET /documents/{documentId}/dek-log` (`WrapBackstop`)
+  preserves recovery for retained members and repairs on the next honest
+  rotation (`DocumentKeyringReachability.tla`).
+- **Formal models:** Covered by
+  [`ContentKeyCommitment.tla`](../../formal/tla/document-sync/ContentKeyCommitment.tla),
+  [`ContentWriteAuthority.tla`](../../formal/tla/document-sync/ContentWriteAuthority.tla),
+  [`DocumentKeyringReachability.tla`](../../formal/tla/document-sync/DocumentKeyringReachability.tla),
+  [`PeerOwnership.tla`](../../formal/tla/document-sync/PeerOwnership.tla),
+  [`RestartProbeConvergence.tla`](../../formal/tla/document-sync/RestartProbeConvergence.tla),
+  [`VoidUpdateProgress.tla`](../../formal/tla/document-sync/VoidUpdateProgress.tla),
+  and
+  [`DeferredTailSettlement.tla`](../../formal/tla/document-sync/DeferredTailSettlement.tla).

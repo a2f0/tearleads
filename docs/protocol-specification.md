@@ -1,63 +1,74 @@
-# Protocol Specification
+# Protocol Specification (`draft-tearleads-protocol-00`)
 
-This document specifies messages, proofs, encrypted payload boundaries, and
-validation rules across `@tearleads/client-sdk`,
-[`packages/api`](../packages/api/), and shared `@tearleads/*` packages for
-identity, access, [document](./glossary/content.md#document) sync,
+This modular specification defines the normative wire encodings, cryptographic
+objects, proofs, encrypted payload boundaries, state transitions, and failure
+semantics across `@tearleads/client-sdk`, [`packages/api`](../packages/api/),
+and shared `@tearleads/*` packages for identity, access,
+[document](./glossary/content.md#document) sync,
 [blob staging](./glossary/content.md#blob-stage),
 [attachment binding](./glossary/content.md#attachment-binding), and
 [slots](./glossary/content.md#attachment-slot).
 
-The executable contract is layered:
+![Tearleads modular protocol specification architecture: TLP-01 wire encoding and cryptography foundation, TLP-02 through TLP-06 protocol plane modules, and executable contract evidence across Zod/OpenAPI, the Rust core trust kernel, and TLA+/Lean 4/Kani formal proofs.](./diagrams/protocol-planes-rfc-map.svg)
 
-- [`packages/validators/src/request`](../packages/validators/src/request/),
-  [`packages/validators/src/response`](../packages/validators/src/response/),
-  and
-  [`packages/validators/src/operation`](../packages/validators/src/operation/)
-  define wire grammar and HTTP metadata.
-- [`packages/crypto/src/keying`](../packages/crypto/src/keying/index.ts)
-  defines canonical cryptographic checks.
-- [`packages/api/src/workflows`](../packages/api/src/workflows/) defines
-  authorized transactional transitions.
-- [`packages/client-sdk/src/workflows`](../packages/client-sdk/src/workflows/)
-  defines local decisions and [fail-closed](./glossary/access.md#fail-closed) response
-  verification.
+## Status And Normative Conventions
+
+- **Document status:** `draft-tearleads-protocol-00` (living greenfield draft).
+  Wire shapes evolve through explicit flag-day cuts until `v1` freezes; parsers
+  **MUST NOT** retain undocumented legacy fallback paths.
+- **Normative keywords:** The key words "**MUST**", "**MUST NOT**",
+  "**REQUIRED**", "**SHALL**", "**SHALL NOT**", "**SHOULD**", "**SHOULD NOT**",
+  "**RECOMMENDED**", "**MAY**", and "**OPTIONAL**" across `TLP-01` through
+  `TLP-06` are to be interpreted as described in RFC 2119 and RFC 8174 when,
+  and only when, they appear in all capitals.
+- **Requirement identifiers:** Normative clauses carry stable identifiers of
+  the form `TLP-NN-RNN` (for example, `TLP-01-R03`) so conformance tests,
+  audits, and [verification gates](../formal/verification-gates.md) can cite
+  exact rules unambiguously.
+
+## Specification Modules
+
+| Module | Document | Plane & Scope | Primary Formal / Vector Evidence |
+| --- | --- | --- | --- |
+| **`TLP-01`** | [Foundations, Wire Encoding & Cryptographic Objects](./protocol-specification/foundations.md) | Canonical JSON, UTF-16 ordering, 38 hash domains, flat principal frame, common signed objects | [`canonical/vectors/`](../packages/core/crates/tearleads-core/src/canonical/vectors/), Kani framing proofs |
+| **`TLP-02`** | [Identity, Sessions & Principal Policy](./protocol-specification/identity-and-policy.md) | Registration bootstrap, origin-bound challenges, device chains, 2FA, principal policy chains | `DurableIdentityBinding`, `MemberIdentityCommitment`, `MemberIdentityChain`, `OrganizationDirectoryKey` |
+| **`TLP-03`** | [Container Access & KEK Protocol](./protocol-specification/container-access.md) | Signed container mutations, KEK rotations & `kek-log`, deduplicated projections, `knownCitations`, acks & conflicts | `NoBrickedDevice`, `InaccessibleIntermediateRepair`, `KeyringReachability`, `ManifestHistory`, Lean Gate F4 |
+| **`TLP-04`** | [Document Link-Set & E2EE Sync Protocol](./protocol-specification/document-sync.md) | Link-set mutations, `initialSync`, atomic `blobRewraps`, DEK rotation, Loro sync, pagination, peer ownership | `ContentKeyCommitment`, `ContentWriteAuthority`, `DocumentKeyringReachability`, `PeerOwnership`, `RestartProbeConvergence` |
+| **`TLP-05`** | [Blobs & Attachments Protocol](./protocol-specification/blobs.md) | Multipart staging, bind-time assembly, attachment slots, document-version preconditions, blob reads | `AttachmentBindAccessState`, `AttachmentBindDocumentVersion`, `AttachmentRemovedSlotDetach`, `AttachmentKeyReachability` |
+| **`TLP-06`** | [Deletion, Failure Semantics & Conformance](./protocol-specification/delete-and-failure.md) | Signed purge proofs, leaf container delete, Trash moves, fail-closed error taxonomy, conformance matrix | `PurgeRecovery`, `NoBrickedDevice`, Lean Gate F3/F4 vectors, `test:protocol-conformance` |
+
+## Executable Contract Layers
+
+This specification is backed by four executable layers rather than duplicating
+every JSON schema by hand:
+
+| Layer | Location | Authority |
+| --- | --- | --- |
+| **Wire grammar & HTTP metadata** | [`packages/validators/src/request`](../packages/validators/src/request/), [`response`](../packages/validators/src/response/), and [`operation`](../packages/validators/src/operation/) | Normative runtime schemas deriving TypeScript types and [`openapi.json`](./openapi.json); parsing never coerces, defaults, strips, or replaces signed input. Every `x-tearleads-runtime-refinements` OpenAPI gap requires an executable OpenAPI-accepts/Zod-rejects witness. |
+| **Cryptographic trust kernel** | [`packages/core/crates/tearleads-core/`](../packages/core/crates/tearleads-core/) and [`packages/crypto/src/keying`](../packages/crypto/src/keying/index.ts) | Canonical serialization, domain-separated hashing, ML-KEM-1024 / ML-DSA-87 verification, and deterministic vector suites. |
+| **Server transactions** | [`packages/api/src/workflows`](../packages/api/src/workflows/) | Authorized atomic PostgreSQL transitions and lock ordering. |
+| **Client decisions & proofs** | [`packages/client-sdk/src/workflows`](../packages/client-sdk/src/workflows/) and [`formal/`](../formal/README.md) | Local fail-closed verification, TLA+ models, unbounded Lean 4 proofs, and Kani/Bolero harnesses. |
 
 For document sync,
-[`DocumentSyncRequestSchema`](../packages/validators/src/request/documentSyncSchema.ts)
-and
-[`DocumentSyncResponseSchema`](../packages/validators/src/response/documentSyncSchema.ts)
-are normative wire grammar and derive TS types; request and response predicates
-delegate to them.
-[`documentSyncOperation`](../packages/validators/src/operation/documentSync.ts)
-owns method, auth, parameters, statuses, and the canonical path. Parsing never
-coerces, defaults, strips, or replaces signed input.
-
-Auth challenge and verification use the same contract path:
+[`DocumentSyncRequestSchema`](../packages/validators/src/request/documentSyncSchema.ts),
+[`DocumentSyncResponseSchema`](../packages/validators/src/response/documentSyncSchema.ts),
+and [`documentSyncOperation`](../packages/validators/src/operation/documentSync.ts)
+own the normative wire grammar and HTTP metadata. Auth challenge and
+verification follow the same path via
 [`ChallengeRequestSchema`](../packages/validators/src/request/auth/challenge.ts),
 [`VerifyRequestSchema`](../packages/validators/src/request/auth/verify.ts), and
-their response schemas are the runtime wire grammar, while
-[`challengeOperation`](../packages/validators/src/operation/auth.ts) and
-[`verifyOperation`](../packages/validators/src/operation/auth.ts) own their HTTP
-metadata. API client and SDK predicates validate against these schemas.
+[`challengeOperation`](../packages/validators/src/operation/auth.ts) /
+[`verifyOperation`](../packages/validators/src/operation/auth.ts).
 
-[`openapi.json`](./openapi.json) (exported schemas as components; operations
-and schemas carry plain-language descriptions) and generated TypeScript are
-structural registry views. Zod is the runtime
-authority; each `x-tearleads-runtime-refinements` gap needs an executable
-OpenAPI-accepts/Zod-rejects witness. Crypto, transactions, convergence, and
-formal guarantees lie outside these views.
-
-Related documents:
+## Related Documents
 
 - [glossary.md](./glossary.md)
-- [api-architecture.md](./api-architecture.md)
-- [access-plane.md](./access-plane.md)
+- [cipher-suites.md](./cipher-suites.md)
+- [limits-hard.md](./limits-hard.md) and [limits-soft.md](./limits-soft.md)
 - [keying-design.md](./keying-design.md)
 - [security-guarantees.md](./security-guarantees.md)
-- [sync and document replication](./sync/README.md) (including
-  [client-sync-ordering.md](./sync/client-sync-ordering.md) and
-  [loro-e2ee-sync-protocol.md](./sync/loro-e2ee-sync-protocol.md))
+- [api-architecture.md](./api-architecture.md) and [access-plane.md](./access-plane.md)
+- [sync and document replication](./sync/README.md)
 - [principals and policy history](./principals/README.md)
 - [formal protocol models](../formal/README.md)
 
@@ -84,10 +95,22 @@ Related documents:
   - [Acknowledgements And Conflict Codes](./protocol-specification/container-access.md#acknowledgements-and-conflict-codes)
   - [Document Link And Sync Protocol](./protocol-specification/container-access.md#document-link-and-sync-protocol)
   - [Security Considerations And Conformance](./protocol-specification/container-access.md#security-considerations-and-conformance)
-- [Blobs and attachments](./protocol-specification/blobs.md)
+- [TLP-04: Document Link-Set & E2EE Sync Protocol](./protocol-specification/document-sync.md)
+  - [Document Link-Set Mutations](./protocol-specification/document-sync.md#document-link-set-mutations)
+  - [Birth Seed And Lost-Response Adoption](./protocol-specification/document-sync.md#birth-seed-and-lost-response-adoption)
+  - [Atomic Link-Set Blob Rewraps](./protocol-specification/document-sync.md#atomic-link-set-blob-rewraps)
+  - [Document DEK Rotation And Same-Epoch Links](./protocol-specification/document-sync.md#document-dek-rotation-and-same-epoch-links)
+  - [Encrypted Loro Sync Protocol](./protocol-specification/document-sync.md#encrypted-loro-sync-protocol)
+  - [Mandatory Pull Pagination And Checkpoints](./protocol-specification/document-sync.md#mandatory-pull-pagination-and-checkpoints)
+  - [Conflict, Projection, And Peer-Ownership Codes](./protocol-specification/document-sync.md#conflict-projection-and-peer-ownership-codes)
+  - [Security Considerations And Conformance](./protocol-specification/document-sync.md#security-considerations-and-conformance)
+- [TLP-05: Blobs & Attachments Protocol](./protocol-specification/blobs.md)
   - [Blob Stage Protocol](./protocol-specification/blobs.md#blob-stage-protocol)
   - [Attachment Bind, Replace, Detach, And Slots](./protocol-specification/blobs.md#attachment-bind-replace-detach-and-slots)
   - [Blob Read Protocol](./protocol-specification/blobs.md#blob-read-protocol)
-- [Delete and failure](./protocol-specification/delete-and-failure.md)
+  - [Security Considerations And Conformance](./protocol-specification/blobs.md#security-considerations-and-conformance)
+- [TLP-06: Deletion, Failure Semantics & Conformance](./protocol-specification/delete-and-failure.md)
   - [Delete And Purge Semantics](./protocol-specification/delete-and-failure.md#delete-and-purge-semantics)
   - [Failure Semantics](./protocol-specification/delete-and-failure.md#failure-semantics)
+  - [Conformance, Vectors, And Formal Verification](./protocol-specification/delete-and-failure.md#conformance-vectors-and-formal-verification)
+  - [Security Considerations](./protocol-specification/delete-and-failure.md#security-considerations)

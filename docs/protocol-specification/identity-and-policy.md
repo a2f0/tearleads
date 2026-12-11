@@ -49,7 +49,8 @@ not only an account create call.
   admin, with a version-2 authority descriptor committing the exact initial
   heads of both reserved groups.
 - **`TLP-02-R02` (Hash-verified bootstrap seeding):** Registration returns each
-  created container and document head acknowledged by hash (`TLP-03`). Clients
+  created container and document head acknowledged by hash
+  ([`TLP-03`](./container-access.md#acknowledgements-and-conflict-codes)). Clients
   **MUST** verify every acknowledged hash against their signed request before
   pinning a local [checkpoint](../glossary/sync.md#checkpoint). Acknowledged
   roster/profile heads seed discovery evidence and founding policy heads seed
@@ -122,7 +123,7 @@ normative error code, never by parsing `error` diagnostic text:
 
 | Status & Code | Meaning | Normative Client Action |
 | --- | --- | --- |
-| `401 session_refresh_required` | Stored session missing, expired, invalid, or org 2FA requirement changed since issuance | **MAY** renew session and replay a replayable request; uncoded `401` (missing/malformed bearer) is terminal |
+| `401 session_refresh_required` | Stored session missing, expired, invalid, or recorded organizations no longer match the roster (`TLP-02-R10`) | **MAY** renew session and replay a replayable request; uncoded `401` (missing/malformed bearer) is terminal |
 | `403` / `404 organization_presentation_access_denied` | Organization read-model or data-usage access denial / missing org | **MAY** hide and purge requester's local presentation projection; uncoded/unknown failure **MUST** retain last-known-good data |
 | `400 organization_read_model_cursor_invalid` | Opaque read-model cursor invalid on warm sync | **MAY** discard cursor and request a fresh snapshot (valid cursor ahead of head converges via `200` snapshot; others get delta); all other `400`/codes retain last-known-good |
 | `409 user_key_epoch_stale` | Organization bootstrap envelopes target superseded user key epoch | Refresh device chain and rebuild request |
