@@ -173,7 +173,7 @@ A campaign slice adds:
      the tests are API or app tests. Pass the directories that hold the
      slice's tests, such as `src/routes/documents`, so both runs select every
      test there even though the branch deleted some files. Bun leaves
-     `*.test.ts` files out of its lcov (checked with Bun 1.4.2), so the
+     `*.test.ts` files out of its lcov (checked with the pinned Bun 1.4.3), so the
      comparison shows source and helper lines only. Copy each `lcov.info` to
      `base.lcov` and `branch.lcov`, list the lines that stopped running with
      the

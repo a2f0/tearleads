@@ -289,23 +289,31 @@ When a directory grows, the report names the files that carry its duplicated
 lines and the code they repeat. Reuse that code when the copies are the same
 concept, with the same lifecycle and error contract. Otherwise record the
 growth with `bun run lint:duplication -- --apply` and give the reason for
-each raised entry in the PR body. A change that removes duplication records
-its lower counts the same way, so the gain cannot be spent later without
-review; [`deslop-campaign`](../../.claude/skills/deslop-campaign/SKILL.md)
-does this for every slice. When GitHub reports a conflict in the baseline,
-take either side (`git checkout --theirs -- scripts/checks/duplicationBaseline.json`)
-and run `--apply` on the merged tree instead of merging entries by hand, then
-give the reason for each entry it reports as raised.
+each raised entry in the PR body. A drop is kept only when someone records
+it: the check passes a directory below its entry and only lists it, so the
+room can later be refilled without review. A change that removes duplication
+records its lower counts the same way;
+[`deslop-campaign`](../../.claude/skills/deslop-campaign/SKILL.md) does this
+for every slice. Like the gate's Biome and Knip steps, the check reads the
+working tree, so uncommitted edits count too.
+
+When GitHub reports a conflict in the baseline, take either side
+(`git checkout --theirs -- scripts/checks/duplicationBaseline.json`) and run
+`--apply` on the merged tree instead of merging entries by hand, then give the
+reason for each entry it reports as raised.
+
 Merges do not wait for an up-to-date branch, so two pull requests can each
 pass and together grow a directory, such as one under the threshold that both
 add to. Replaying each consecutive pair of the 40 pull requests described
 below as if they were concurrent found no such case. If one reaches `main`,
 record the merged counts with `--apply` in a pull request that names the two
-merges.
-Until it lands, the check fails on every branch that contains the break, in
-the push gate as in CI, so a branch blocked meanwhile records the same counts
-and names the same merges. Like the gate's Biome and Knip steps, the check
-reads the working tree, so uncommitted edits count too.
+merges. Until it lands, every pull request's next `Lint` run fails, since CI
+checks the merge with `main`, and so does the push gate of every branch that
+contains the break; a pull request blocked meanwhile records the same counts
+and names the same merges. Entries therefore fail only on growth, not on
+unrecorded drops: an exact rule like source shape's would also fail `main`
+when one pull request records a drop while a concurrent one copies the same
+code again.
 
 Replayed over the 40 pull requests merged before it (#3858 to #3899), the
 ratchet would have stopped 22, for 120 directory growths: half of them 16 lines
@@ -322,7 +330,7 @@ changes how lines are counted raises it, and the check then asks for
 `--apply` in the upgrade pull request instead of comparing counts taken under
 different rules. One blind spot: the scanner stops counting a block once it has
 more than 12 copies, so copying such a block again lowers the counts instead of
-raising them. Review a sharp drop in an entry as closely as a rise.
+raising them. Review a sharp drop in a recorded entry as closely as a rise.
 
 ## Skill placeholders
 
