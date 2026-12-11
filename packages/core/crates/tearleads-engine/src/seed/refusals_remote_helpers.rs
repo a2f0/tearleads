@@ -23,8 +23,8 @@ use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjecti
 
 use super::SeedError;
 use super::deterministic::{
-    SYNC_REFUSALS_NAMESPACE, TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME, derive_seed_local_id,
-    derive_stable_document_id,
+    SYNC_REFUSALS_NAMESPACE, TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME,
+    derive_organization_trash_system_slot, derive_seed_local_id, derive_stable_document_id,
 };
 use super::document_builder::{
     SeedDocumentBuildInput, build_seeded_document_create_plan, build_seeded_loro_document,
@@ -36,12 +36,13 @@ pub(super) fn find_trash_container_id<S: StoragePort + ?Sized>(
     root_id: &str,
     organization_id: &str,
 ) -> Result<String, SeedError> {
+    let expected_slot = derive_organization_trash_system_slot(organization_id);
     let children = list_child_containers(storage, root_id)?;
     children
         .iter()
         .find(|c| {
             c.organization_id == organization_id
-                && c.system_slot.is_some()
+                && c.system_slot.as_deref() == Some(expected_slot.as_str())
                 && c.display_name.as_deref() == Some(TRASH_CONTAINER_NAME)
                 && c.icon.as_deref().is_none_or(|i| i == TRASH_CONTAINER_ICON)
         })

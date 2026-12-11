@@ -93,11 +93,19 @@ fn extract_container_path_leaf(
     let leaf_key_epoch_id = req_json_str(leaf_state, "containerKeyEpochId")?;
     let leaf_key_pk_b64 = req_json_str(leaf_state, "containerKeyPublicKey")?;
     let leaf_key_epoch = container_projection
-        .get("containerKeyEpoch")
+        .get("containerKeks")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .and_then(|kek| kek.get("containerKeyEpoch"))
+        .or_else(|| container_projection.get("containerKeyEpoch"))
         .and_then(Value::as_u64)
         .and_then(|v| u32::try_from(v).ok())
         .filter(|&v| v >= 1)
-        .unwrap_or(1);
+        .ok_or_else(|| {
+            SeedError::InvalidSpec(
+                "container writer projection missing positive containerKeyEpoch".to_owned(),
+            )
+        })?;
 
     let mut path_refs = Vec::with_capacity(path.len());
     let mut dep_hashes = Vec::with_capacity(path.len());
@@ -107,7 +115,10 @@ fn extract_container_path_leaf(
             .get("state")
             .and_then(|s| s.get("containerId"))
             .and_then(Value::as_str)
-            .unwrap_or(container_id)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                SeedError::InvalidSpec("container path bundle missing state.containerId".to_owned())
+            })?
             .to_owned();
         path_refs.push(json!({ "containerId": cid, "manifestHash": mh }));
         dep_hashes.push(mh);

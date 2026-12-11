@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::ports::{ClockPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
@@ -309,8 +310,7 @@ pub(super) fn create_offline_loro_note<S: StoragePort + ?Sized>(
         },
     )?;
 
-    let existing_rev = get_history_checkpoint(storage, "documents", &local_id)?.map(|c| c.revision);
-    let _ = save_history_checkpoint_cas(
+    save_checkpoint_or_conflict(
         storage,
         &DocumentHistoryCheckpoint {
             app_kind: "documents".to_owned(),
@@ -320,7 +320,6 @@ pub(super) fn create_offline_loro_note<S: StoragePort + ?Sized>(
             revision: format!("refusal-{}", spec.key),
             updated_at: ts.to_owned(),
         },
-        existing_rev.as_deref(),
     )?;
 
     // Reset any prior history updates for idempotency on re-run.
@@ -397,6 +396,22 @@ pub(super) fn unlink_to_orphan<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
             vec![SqlValue::Text(doc_id.to_owned())],
         )?;
+    }
+    Ok(())
+}
+
+pub(super) fn save_checkpoint_or_conflict<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    checkpoint: &DocumentHistoryCheckpoint,
+) -> Result<(), SeedError> {
+    let existing_rev = get_history_checkpoint(storage, &checkpoint.app_kind, &checkpoint.local_id)?
+        .map(|c| c.revision);
+    let saved = save_history_checkpoint_cas(storage, checkpoint, existing_rev.as_deref())?;
+    if !saved {
+        return Err(SeedError::Repo(RepoError::Conflict(format!(
+            "history checkpoint CAS conflict for {}/{}",
+            checkpoint.app_kind, checkpoint.local_id
+        ))));
     }
     Ok(())
 }

@@ -432,3 +432,62 @@ fn local_seeding_is_idempotent_respects_purged_and_moved_folders_and_additions()
             .is_some_and(|slot| slot.starts_with("vehicle-photos:"))
     );
 }
+
+#[test]
+fn local_seeding_skips_member_additions_on_remotely_purged_folder_docs() {
+    let dir = TempTestDir::new("seed-local-purged-adds");
+    let mut db = open_chacha_db(&dir, "purged-adds.db", 13);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let mut source = build_sample_continuity_source();
+    let key = [12_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+
+    // First seed without member additions so the folder note has founding content only.
+    let base_input = SeedContinuityLocalInput {
+        organization_id: "org-1",
+        root_id: "root-1",
+        writer_user_id: "user-owner",
+        signing_private_key: &key,
+        epoch1_user_encryption_secret_key: Some(&[13_u8; 32]),
+        reference_date: Some("2026-04-01"),
+        apply_member_additions: false,
+    };
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &base_input).unwrap();
+
+    // Mark the folder note (which has a member addition) as `remotely_purged`.
+    let loaded = load_continuity_assets(&mut source).unwrap();
+    let folder_note_id =
+        seed_local_id(&key, "root-1", &loaded.dataset_sha256, "folder/0/note/0").unwrap();
+    let before_cp = get_history_checkpoint(&mut db, "documents", &folder_note_id)
+        .unwrap()
+        .unwrap();
+    let mut purged_row = get_document(&mut db, "documents", &folder_note_id)
+        .unwrap()
+        .unwrap();
+    purged_row.sync_failure = DocumentSyncFailure::RemotelyPurged {
+        message: "purged".to_owned(),
+        attempted_at: "2026-04-01T00:00:00.000Z".to_owned(),
+    };
+    upsert_document(&mut db, &purged_row).unwrap();
+
+    // Re-running with `apply_member_additions: true` must leave the purged note untouched.
+    let with_adds = seed_continuity_local(
+        &mut db,
+        &mut blobs,
+        &clock,
+        &mut source,
+        &SeedContinuityLocalInput {
+            apply_member_additions: true,
+            ..base_input
+        },
+    )
+    .unwrap();
+    assert_eq!(with_adds.documents_skipped_purged, 1);
+    assert_eq!(with_adds.note_additions_applied, 0);
+    let after_cp = get_history_checkpoint(&mut db, "documents", &folder_note_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_cp.snapshot, before_cp.snapshot);
+    assert_eq!(after_cp.revision, before_cp.revision);
+}

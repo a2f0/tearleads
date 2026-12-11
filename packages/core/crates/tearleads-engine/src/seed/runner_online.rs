@@ -307,7 +307,7 @@ where
     A: SeedAssetSource + ?Sized,
 {
     for folder in folders {
-        let Some((folder_id, folder_projection)) = ensure_online_folder(
+        let Some((folder_id, mut folder_projection)) = ensure_online_folder(
             storage,
             sync_client,
             crypto,
@@ -323,20 +323,26 @@ where
         };
 
         if !group_policies_by_name.is_empty() && !folder.grants.is_empty() {
-            report.grants_created += grant_folder_groups(
+            let added = grant_folder_groups(
                 storage,
                 sync_client,
                 crypto,
                 rng,
                 held_citations,
                 &folder_id,
-                folder_projection,
+                &mut folder_projection,
                 &folder.grants,
                 group_policies_by_name,
                 &input.existing_grants,
                 &input.mutation_ctx,
                 &mut input.known_keks,
             )?;
+            report.grants_created += added;
+            if added > 0 {
+                input
+                    .container_projections
+                    .insert(folder_id.clone(), folder_projection);
+            }
         }
 
         let docs_iter = folder

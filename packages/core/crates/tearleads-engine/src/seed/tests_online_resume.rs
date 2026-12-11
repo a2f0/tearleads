@@ -5,25 +5,31 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
+use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::SyncError;
-use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::hex_lower;
+use crate::sync::mutations::derive_document_link_set_manifest_from_state;
+use crate::sync::projections_wire::{
+    HeldProjectionCitations, compute_access_manifest_bundle_digest,
+    to_served_access_manifest_bundle,
+};
 use crate::sync_container_query_helpers::encode_container_query_response;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
     make_root_plan, signer_keys_for, status_resp,
 };
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
+use crate::test_support::{
+    FixedClock, TempTestDir, TestRng, make_bind_ack_from_request, open_chacha_db, seed_container,
+};
 
 use super::SeedError;
 use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
 use super::runner::{SeedContinuityOnlineInput, seed_continuity_online};
 use super::tests_idempotency::child_projection_from_create;
-use super::tests_online::{
-    build_mini_online_source, doc_create_ack, handle_attachment_upload_http,
-};
+use super::tests_online::build_mini_online_source;
 
 struct UnusedRegistrar;
 
@@ -297,4 +303,108 @@ fn online_seeding_surfaces_409_when_remote_doc_exists_without_local_state() {
         err,
         SeedError::Sync(SyncError::HttpStatus { status: 409, .. })
     ));
+}
+
+pub(super) fn handle_attachment_upload_http(req: &HttpRequest) -> HttpResponse {
+    if req.url.ends_with("/blobs/stages/multipart") {
+        let p: Value = serde_json::from_slice(&req.body).unwrap();
+        let fp0 = &p["firstParts"][0];
+        return status_resp(
+            201,
+            &json!({
+                "stageId": "stage-seed-1",
+                "uploadId": "upload-seed-1",
+                "organizationId": p["organizationId"],
+                "byteLength": p["byteLength"],
+                "sha256": p["sha256"],
+                "expiresAt": "2026-04-02T00:00:00.000Z",
+                "uploadedParts": [],
+                "partUploads": [{
+                    "partNumber": 1,
+                    "byteLength": fp0["byteLength"],
+                    "contentMd5": fp0["contentMd5"],
+                    "source": {
+                        "kind": "signed-url",
+                        "url": "https://upload.tearleads.test/part/1",
+                        "expiresAt": "2026-04-01T01:00:00.000Z",
+                    },
+                }],
+            }),
+        );
+    }
+    if req.url.contains("upload.tearleads.test/part/") {
+        return HttpResponse {
+            status: 200,
+            headers: vec![tearleads_client::ports::HttpHeader {
+                name: "ETag".to_owned(),
+                value: "\"etag-part-1\"".to_owned(),
+            }],
+            body: Vec::new(),
+        };
+    }
+    if req.url.ends_with("/complete") {
+        return status_resp(200, &json!({ "ok": true }));
+    }
+    if req.url.ends_with("/attachment-bindings") {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let blob_id = req
+            .url
+            .split("/blobs/")
+            .nth(1)
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap();
+        return status_resp(201, &make_bind_ack_from_request(&body, blob_id));
+    }
+    panic!("unexpected scripted URL in online seed test: {}", req.url);
+}
+
+pub(super) fn doc_create_ack(req: &Value) -> Value {
+    let ev = &req["event"];
+    let body = &req["body"];
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
+    ));
+    let derived = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1,
+        "documentId": ev["objectId"],
+        "organizationId": ev["organizationId"],
+        "epoch": 1,
+        "previousManifestHash": Value::Null,
+        "eventHash": ev_hash,
+        "linkedContainerIds": [body["containerId"]],
+    }))
+    .unwrap();
+    let full = json!({
+        "event": { "body": body, "event": ev, "eventHash": ev_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    let digest =
+        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
+            .unwrap();
+    let mut ack = json!({
+        "id": ev["objectId"],
+        "bundleDigest": digest,
+        "contentKeyEpoch": 1,
+        "eventHash": ev_hash,
+        "manifestHash": derived.manifest_hash,
+        "targetHash": req["contentKeyBundle"]["targetHash"],
+        "createdAt": "2026-04-01T00:00:00.000Z",
+    });
+    if let Some(updates) = req
+        .get("initialSync")
+        .and_then(|s| s.get("outgoingUpdates"))
+        .and_then(Value::as_array)
+    {
+        let ids: Vec<Value> = updates.iter().map(|u| u["id"].clone()).collect();
+        ack["initialSync"] = json!({
+            "acceptedOutgoingUpdateIds": ids,
+            "commitLsn": "0/16B3748",
+        });
+    }
+    ack
 }

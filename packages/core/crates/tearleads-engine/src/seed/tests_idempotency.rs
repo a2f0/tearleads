@@ -124,29 +124,16 @@ fn build_next_kek_for_mutation(
     }
 }
 
-fn merge_user_device_heads(prev_state: &Value, body: &Value, is_share: bool) -> Vec<Value> {
-    let mut heads = if is_share {
-        prev_state["referencedUserDeviceHeads"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-    } else {
-        body["referencedUserDeviceHeads"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-    };
-    if is_share
-        && let Some(head) = body.get("referencedUserDeviceHead")
-        && !head.is_null()
-    {
-        heads.retain(|h| h["userId"] != head["userId"]);
+fn merge_referenced_heads(base: &Value, singular: Option<&Value>, id_key: &str) -> Vec<Value> {
+    let mut heads = base.as_array().cloned().unwrap_or_default();
+    if let Some(head) = singular.filter(|h| !h.is_null()) {
+        heads.retain(|h| h[id_key] != head[id_key]);
         heads.push(head.clone());
     }
     heads
 }
 
-fn updated_projection_from_mutation(
+pub(super) fn updated_projection_from_mutation(
     prev_proj: &Value,
     new_parent_proj: Option<&Value>,
     req: &Value,
@@ -168,23 +155,22 @@ fn updated_projection_from_mutation(
         });
         grants.push(g.clone());
     }
-    let (next_parent_id, next_parent_mh) = if new_parent_proj.is_some() {
-        (&body["parentContainerId"], &body["parentManifestHash"])
+    let parent_src = if new_parent_proj.is_some() {
+        body
     } else {
-        (
-            &prev_state["parentContainerId"],
-            &prev_state["parentManifestHash"],
-        )
+        prev_state
     };
-    let (next_kek_ep_id, next_kek_pk) = if is_share {
-        (
-            &prev_state["containerKeyEpochId"],
-            &prev_state["containerKeyPublicKey"],
-        )
-    } else {
-        (&body["containerKeyEpochId"], &body["containerKeyPublicKey"])
-    };
-    let next_user_heads = merge_user_device_heads(prev_state, body, is_share);
+    let kek_src = if is_share { prev_state } else { body };
+    let next_principal_heads = merge_referenced_heads(
+        &prev_state["referencedPrincipalHeads"],
+        is_share.then(|| &body["referencedPrincipalHead"]),
+        "principalId",
+    );
+    let next_user_heads = merge_referenced_heads(
+        &kek_src["referencedUserDeviceHeads"],
+        is_share.then(|| &body["referencedUserDeviceHead"]),
+        "userId",
+    );
     let derived = derive_container_manifest_from_state(&json!({
         "version": 1,
         "containerId": prev_state["containerId"],
@@ -192,14 +178,14 @@ fn updated_projection_from_mutation(
         "epoch": ack["manifestHead"]["epoch"],
         "previousManifestHash": prev_leaf["manifestHash"],
         "eventHash": ack["eventHash"],
-        "parentContainerId": next_parent_id,
-        "parentManifestHash": next_parent_mh,
+        "parentContainerId": parent_src["parentContainerId"],
+        "parentManifestHash": parent_src["parentManifestHash"],
         "metadataDocumentId": prev_state["metadataDocumentId"],
         "systemSlot": prev_state["systemSlot"],
-        "containerKeyEpochId": next_kek_ep_id,
-        "containerKeyPublicKey": next_kek_pk,
+        "containerKeyEpochId": kek_src["containerKeyEpochId"],
+        "containerKeyPublicKey": kek_src["containerKeyPublicKey"],
         "directGrants": grants,
-        "referencedPrincipalHeads": prev_state["referencedPrincipalHeads"],
+        "referencedPrincipalHeads": next_principal_heads,
         "referencedUserDeviceHeads": next_user_heads,
     }))
     .unwrap();

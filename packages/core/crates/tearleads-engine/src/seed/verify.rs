@@ -23,7 +23,7 @@ use crate::crdt::{decode_base64, import_snapshot};
 use super::SeedError;
 use super::deterministic::{
     derive_contacts_system_slot_v1, derive_contacts_system_slot_v2, derive_stable_document_id,
-    seed_digest_bytes, seed_folder_id, seed_local_id,
+    seed_folder_id, seed_local_id,
 };
 use super::documents::{
     ContinuityFolder, SeedDocument, continuity_documents, continuity_folders, continuity_seed_tag,
@@ -52,8 +52,9 @@ pub struct VerifySeedReport {
     pub plaintext_bytes_verified: u64,
 }
 
-/// Checks whether a document's discovered container and linked container set
-/// match `expected_folder` (`verifySeedDownloads.ts::hasSeedPlacement`).
+/// Checks whether a document's discovered container equals `expected_folder`
+/// and its linked container list includes `expected_folder`
+/// (`verifySeedDownloads.ts::hasSeedPlacement`).
 #[must_use]
 pub fn has_seed_placement(links: &[String], discovered_in: &str, expected_folder: &str) -> bool {
     discovered_in == expected_folder && links.iter().any(|id| id == expected_folder)
@@ -81,8 +82,8 @@ pub fn check_synced_placement(
     Ok(())
 }
 
-/// Verifies `source` matches `expected` byte-for-byte in `256 KiB` chunks and
-/// matches SHA-256 digest (`verifySeedDownloads.ts::checkSeedBytes`).
+/// Verifies `source` matches `expected` byte-for-byte in `256 KiB` chunks
+/// without allocating a full-file copy (`verifySeedDownloads.ts::checkSeedBytes`).
 ///
 /// # Errors
 /// Returns [`SeedError::VerificationFailed`] if length or bytes differ.
@@ -96,7 +97,6 @@ pub fn verify_seed_bytes(
             "Attachment bytes differ: {label}"
         )));
     }
-    let mut actual_all = Vec::with_capacity(expected.len());
     let mut offset = 0_usize;
     while offset < expected.len() {
         let len = (expected.len() - offset).min(VERIFY_CHUNK_BYTES);
@@ -113,13 +113,7 @@ pub fn verify_seed_bytes(
                 "Attachment bytes differ: {label}"
             )));
         }
-        actual_all.extend_from_slice(&chunk);
         offset += len;
-    }
-    if seed_digest_bytes(&actual_all) != seed_digest_bytes(expected) {
-        return Err(SeedError::VerificationFailed(format!(
-            "Attachment SHA-256 differs: {label}"
-        )));
     }
     Ok(())
 }

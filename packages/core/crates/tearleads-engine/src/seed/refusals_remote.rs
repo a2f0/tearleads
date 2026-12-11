@@ -288,6 +288,17 @@ where
 {
     let collab_recovery_key = derive_collaborator_recovery_key(owner_signing_private_key)?;
     let registered = registrar.register_member(&collab_recovery_key)?;
+    if registered.user_id != collab_mutation_ctx.author.signer_user_id
+        || registered.organization_id != collab_mutation_ctx.author.organization_id
+    {
+        return Err(SeedError::InvalidSpec(format!(
+            "collaborator registrar returned user={} org={}, but mutation_ctx author is user={} org={}",
+            registered.user_id,
+            registered.organization_id,
+            collab_mutation_ctx.author.signer_user_id,
+            collab_mutation_ctx.author.organization_id,
+        )));
+    }
     let ts = collab_mutation_ctx.now_iso;
     let folder_id = derive_seed_uuid(
         collab_signing_private_key,

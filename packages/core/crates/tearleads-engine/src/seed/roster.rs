@@ -26,7 +26,10 @@ use crate::sync::validate_path_segment;
 use super::SeedError;
 use super::deterministic::derive_member_recovery_key;
 use super::documents::ContinuityGroup;
-use super::roster_grants::{collect_projection_targets, ensure_custom_group_with_members};
+use super::roster_grants::{
+    collect_projection_targets, ensure_custom_group_with_members, extract_encapsulation_public_key,
+    extract_member_envelopes,
+};
 pub use super::roster_grants::{folder_grant_already_held, grant_folder_groups};
 
 /// Registered member identity returned by [`MemberRegistrar::register_member`].
@@ -361,6 +364,9 @@ where
         let _ = client.post_json(&path, Some(&signed.request_json), true)?;
         let next_state_hash = signed.head.state_hash.clone();
         ctx.member_group_policy.head = signed.head;
+        ctx.member_group_policy.encapsulation_public_key =
+            extract_encapsulation_public_key(&signed.request_json)?;
+        ctx.member_group_policy.member_envelopes = extract_member_envelopes(&signed.request_json)?;
         ctx.member_group_policy.projection.push(target_proj);
         let sort_order = i64::try_from(ctx.group_members.len()).unwrap_or(i64::MAX);
         ctx.group_members.push(OrgGroupMemberRow {

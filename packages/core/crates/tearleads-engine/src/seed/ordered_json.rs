@@ -182,7 +182,8 @@ impl OrderedJson {
     }
 
     /// Serializes `self` as compact JSON preserving exact object key order,
-    /// matching JavaScript `JSON.stringify`.
+    /// matching JavaScript `JSON.stringify` for strings, booleans, nulls,
+    /// JS safe integers (`|n| <= 2^53 - 1`), and finite numbers.
     #[must_use]
     pub fn to_json_string(&self) -> String {
         let mut out = String::new();
@@ -206,7 +207,15 @@ impl OrderedJson {
                     use std::fmt::Write;
                     let _ = write!(out, "{f:.0}");
                 } else if let Ok(s) = serde_json::to_string(f) {
-                    out.push_str(&s);
+                    if let Some((mantissa, exp)) = s.split_once('e')
+                        && !exp.starts_with(['+', '-'])
+                    {
+                        out.push_str(mantissa);
+                        out.push_str("e+");
+                        out.push_str(exp);
+                    } else {
+                        out.push_str(&s);
+                    }
                 } else {
                     out.push_str("null");
                 }

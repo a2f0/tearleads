@@ -27,6 +27,7 @@ use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
+use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::spec::{SeedFolderAccess, SeedFolderGrant};
 
@@ -82,6 +83,7 @@ where
         let _ = client.post_json(&path, Some(&signed.request_json), true)?;
         let pk_b64 = extract_encapsulation_public_key(&signed.request_json)?;
         snapshot.encapsulation_public_key = pk_b64;
+        snapshot.member_envelopes = extract_member_envelopes(&signed.request_json)?;
         snapshot.head = signed.head;
         snapshot.projection.push(target_proj);
         report.custom_group_additions += 1;
@@ -175,6 +177,9 @@ where
     });
     let _ = client.post_json(&create_path, Some(&body), true)?;
     ctx.organization_policy.head = signed_org.head;
+    ctx.organization_policy.encapsulation_public_key =
+        extract_encapsulation_public_key(&signed_org.request_json)?;
+    ctx.organization_policy.member_envelopes = extract_member_envelopes(&signed_org.request_json)?;
     let pk_b64 = extract_encapsulation_public_key(&signed_group.request_json)?;
     let created = CurrentPrincipalPolicySnapshot {
         head: signed_group.head,
@@ -182,7 +187,7 @@ where
         payload_ciphertext: payload_ct,
         projection: init_proj,
         grants: Vec::new(),
-        member_envelopes: extract_member_envelopes(&signed_group.request_json),
+        member_envelopes: extract_member_envelopes(&signed_group.request_json)?,
     };
     ctx.existing_custom_groups
         .insert(group_name.to_owned(), created.clone());
@@ -190,7 +195,7 @@ where
     Ok(snapshot_to_policy_ref(&created))
 }
 
-fn extract_encapsulation_public_key(request_json: &Value) -> Result<String, SeedError> {
+pub(super) fn extract_encapsulation_public_key(request_json: &Value) -> Result<String, SeedError> {
     request_json
         .get("state")
         .and_then(|s| s.get("encapsulationPublicKey"))
@@ -204,16 +209,20 @@ fn extract_encapsulation_public_key(request_json: &Value) -> Result<String, Seed
         })
 }
 
-fn extract_member_envelopes(request_json: &Value) -> Vec<PrincipalMemberEnvelope> {
-    let Some(items) = request_json
+pub(super) fn extract_member_envelopes(
+    request_json: &Value,
+) -> Result<Vec<PrincipalMemberEnvelope>, SeedError> {
+    let items = request_json
         .get("memberEnvelopes")
         .and_then(Value::as_array)
-    else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
+        .ok_or_else(|| {
+            SeedError::Sync(crate::sync::SyncError::Protocol(
+                "signed policy request missing memberEnvelopes array".to_owned(),
+            ))
+        })?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let env = (|| {
             Some(PrincipalMemberEnvelope {
                 user_id: item.get("userId")?.as_str()?.to_owned(),
                 user_device_state_hash: item.get("userDeviceStateHash")?.as_str()?.to_owned(),
@@ -222,8 +231,15 @@ fn extract_member_envelopes(request_json: &Value) -> Vec<PrincipalMemberEnvelope
                 kem_cipher_text: item.get("kemCipherText")?.as_str()?.to_owned(),
                 wrapped_key: item.get("wrappedKey")?.as_str()?.to_owned(),
             })
-        })
-        .collect()
+        })()
+        .ok_or_else(|| {
+            SeedError::Sync(crate::sync::SyncError::Protocol(
+                "signed policy request contains malformed memberEnvelope".to_owned(),
+            ))
+        })?;
+        out.push(env);
+    }
+    Ok(out)
 }
 
 fn snapshot_to_policy_ref(snapshot: &CurrentPrincipalPolicySnapshot) -> GroupPrincipalPolicyRef {
@@ -284,7 +300,9 @@ pub fn folder_grant_already_held(
 
 /// Applies declared folder group grants idempotently via
 /// [`crate::sync::mutations::share_container`], returning the count of newly
-/// created grants (`grantFolder` parity).
+/// created grants (`grantFolder` parity). Refreshes `folder_projection` from
+/// the server after each share so subsequent grants, documents, and child
+/// folders cite the latest verified container manifest.
 ///
 /// # Errors
 /// Returns [`SeedError`] if a referenced group is missing or `share_container` fails.
@@ -296,7 +314,7 @@ pub fn grant_folder_groups<S, H, K, C, R>(
     rng: &mut R,
     held: &mut HeldProjectionCitations,
     folder_id: &str,
-    folder_projection: Value,
+    folder_projection: &mut Value,
     grants: &[SeedFolderGrant],
     group_policies_by_name: &BTreeMap<String, GroupPrincipalPolicyRef>,
     existing_grants: &[OrgContainerGrantRow],
@@ -310,8 +328,20 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let mut merged_policies = mutation_ctx.group_policies.clone();
+    for policy_ref in group_policies_by_name.values() {
+        merged_policies.insert(policy_ref.principal_id.clone(), policy_ref.clone());
+    }
+    let effective_ctx = ContainerMutationContext {
+        author: mutation_ctx.author,
+        caller_keys: mutation_ctx.caller_keys,
+        user_targets: mutation_ctx.user_targets,
+        group_policies: &merged_policies,
+        signer_public_keys: mutation_ctx.signer_public_keys,
+        now_iso: mutation_ctx.now_iso,
+    };
+
     let mut granted = 0_usize;
-    let projection = folder_projection;
     for grant in grants {
         let Some(policy_ref) = group_policies_by_name.get(&grant.group) else {
             return Err(SeedError::InvalidSpec(format!(
@@ -338,12 +368,14 @@ where
             rng,
             held,
             folder_id,
-            projection.clone(),
+            folder_projection.clone(),
             &recipient,
             None,
-            mutation_ctx,
+            &effective_ctx,
             known_keks,
         )?;
+        *folder_projection =
+            fetch_verified_container_projection(client, folder_id, held, &effective_ctx)?;
         granted += 1;
     }
     Ok(granted)

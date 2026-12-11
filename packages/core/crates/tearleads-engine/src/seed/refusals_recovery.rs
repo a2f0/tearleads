@@ -4,9 +4,7 @@
 use tearleads_client::ports::{SqlValue, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
-use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, get_history_checkpoint, save_history_checkpoint_cas,
-};
+use tearleads_client::repos::history::DocumentHistoryCheckpoint;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
@@ -20,7 +18,8 @@ use super::SeedError;
 use super::deterministic::{SYNC_REFUSALS_NAMESPACE, derive_seed_uuid};
 use super::refusals::SeedSyncRefusalsLocalInput;
 use super::refusals_local::{
-    OfflineNoteSpec, create_offline_loro_note, exec_raw, unlink_to_orphan,
+    OfflineNoteSpec, create_offline_loro_note, exec_raw, save_checkpoint_or_conflict,
+    unlink_to_orphan,
 };
 
 pub(super) fn seed_blocked_folder_creates<S: StoragePort + ?Sized>(
@@ -268,10 +267,7 @@ fn seed_retained_folder<S: StoragePort + ?Sized>(
     set_document_text(&meta_doc, "Former Team Retained Folder")?;
     let meta_snap_b64 = encode_base64(&export_full_history_snapshot(&meta_doc)?);
     let meta_vv = encode_version_vector(&meta_doc);
-    let existing_meta_rev =
-        get_history_checkpoint(storage, "container-metadata", &retained_folder_id)?
-            .map(|c| c.revision);
-    let _ = save_history_checkpoint_cas(
+    save_checkpoint_or_conflict(
         storage,
         &DocumentHistoryCheckpoint {
             app_kind: "container-metadata".to_owned(),
@@ -281,7 +277,6 @@ fn seed_retained_folder<S: StoragePort + ?Sized>(
             revision: "retained-folder".to_owned(),
             updated_at: ts.to_owned(),
         },
-        existing_meta_rev.as_deref(),
     )?;
     exec_raw(
         storage,

@@ -270,7 +270,7 @@ fn seed_one_document_local<S, B, A>(
     input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
-) -> Result<String, SeedError>
+) -> Result<Option<String>, SeedError>
 where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
@@ -320,15 +320,17 @@ where
         } => {
             report.documents_created += 1;
             report.attachments_written += attachments_written;
+            Ok(Some(local_id))
         }
         LocalSeedDocumentOutcome::SkippedExisting { .. } => {
             report.documents_skipped_existing += 1;
+            Ok(Some(local_id))
         }
         LocalSeedDocumentOutcome::SkippedPurged { .. } => {
             report.documents_skipped_purged += 1;
+            Ok(None)
         }
     }
-    Ok(local_id)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -355,7 +357,7 @@ where
             continue;
         };
         for note in &folder.notes {
-            let local_id = seed_one_document_local(
+            let local_id_opt = seed_one_document_local(
                 storage,
                 blob_store,
                 asset_source,
@@ -366,7 +368,10 @@ where
                 timestamp_iso,
                 report,
             )?;
-            if input.apply_member_additions && !note.additions.is_empty() {
+            if input.apply_member_additions
+                && !note.additions.is_empty()
+                && let Some(local_id) = local_id_opt
+            {
                 report.note_additions_applied += apply_local_note_additions(
                     storage,
                     &local_id,
@@ -378,7 +383,7 @@ where
             }
         }
         for file in &folder.files {
-            let local_id = seed_one_document_local(
+            let local_id_opt = seed_one_document_local(
                 storage,
                 blob_store,
                 asset_source,
@@ -389,7 +394,10 @@ where
                 timestamp_iso,
                 report,
             )?;
-            if input.apply_member_additions && !file.additions.is_empty() {
+            if input.apply_member_additions
+                && !file.additions.is_empty()
+                && let Some(local_id) = local_id_opt
+            {
                 report.file_additions_applied += apply_local_file_additions(
                     storage,
                     &local_id,
