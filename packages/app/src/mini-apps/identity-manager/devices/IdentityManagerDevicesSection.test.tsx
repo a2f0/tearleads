@@ -171,7 +171,22 @@ test("lists devices, supports inline rename, remove confirmation, and pairing ap
     expect((platform as HTMLSelectElement).value).toBe("ios");
     expect((os as HTMLInputElement).value).toBe("iPadOS");
     expect(view.getByText(/The new device reported this/)).toBeTruthy();
+    // The bound is 64 UTF-8 bytes: thirty CJK characters are 90 of them.
+    const approve = view.getByRole("button", { name: "Approve Device" });
+    fireEvent.change(os, { target: { value: "\u6f22".repeat(30) } });
+    expect(view.getByRole("alert").textContent).toContain(
+      "The operating system is too long",
+    );
+    expect(os.getAttribute("aria-invalid")).toBe("true");
+    expect((approve as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(os, { target: { value: "iPad\u202eOS" } });
+    expect(view.getByRole("alert").textContent).toContain(
+      "invisible formatting characters",
+    );
+    expect((approve as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(os, { target: { value: "  iPadOS 19  " } });
+    expect(view.queryByRole("alert")).toBeNull();
+    expect((approve as HTMLButtonElement).disabled).toBe(false);
     await act(async () => {
       fireEvent.click(view.getByRole("button", { name: "Approve Device" }));
     });

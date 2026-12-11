@@ -3,6 +3,7 @@ import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   openUserDeviceDescriptor,
+  type UserDeviceDescriptor,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
@@ -10,14 +11,20 @@ import type { RegistrationRequest } from "@tearleads/validators/request";
 import { execSqlClientFromExecSql } from "../../../test/helpers/data/execSqlClient";
 import { respondToRegistration } from "../../../test/helpers/data/organizationProvisioningResponder";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
-import { type RegistrationApi, registerIdentity } from "./registerIdentity";
+import {
+  type RegisterIdentityInput,
+  type RegistrationApi,
+  registerIdentity,
+} from "./registerIdentity";
 
 const TRUST_DOMAIN = "https://api.example.test";
 
-test("registration seals the install's descriptor into its genesis entry", async () => {
-  const { close, execSql } = await createTestExecSql(
-    "registration-device-descriptor",
-  );
+/** Registers with `deviceDescriptor`, returning what genesis sealed. */
+async function registerWithDescriptor(
+  name: string,
+  deviceDescriptor: UserDeviceDescriptor,
+): Promise<UserDeviceDescriptor> {
+  const { close, execSql } = await createTestExecSql(name);
   const captured: {
     state: RegistrationRequest["initialUserDeviceState"] | null;
   } = { state: null };
@@ -33,7 +40,7 @@ test("registration seals the install's descriptor into its genesis entry", async
       apiClient,
       containerId: crypto.randomUUID(),
       dbClient: execSqlClientFromExecSql(execSql),
-      deviceDescriptor: { os: "Windows 11", platform: "web" },
+      deviceDescriptor,
       encapsulationKeyPair: generateKemSeedAndKeyPair(),
       identityTrustDomain: TRUST_DOMAIN,
       pinLocalUserIdentity: async () => undefined,
@@ -52,15 +59,53 @@ test("registration seals the install's descriptor into its genesis entry", async
     if (!device?.encryptedDescriptor || !secret) {
       throw new Error("expected a sealed descriptor and its epoch secret");
     }
-    expect(
-      await openUserDeviceDescriptor({
-        deviceId: device.deviceId,
-        encryptedDescriptor: device.encryptedDescriptor,
-        secret,
-        userId: response.userId,
-      }),
-    ).toEqual({ os: "Windows 11", platform: "web" });
+    return await openUserDeviceDescriptor({
+      deviceId: device.deviceId,
+      encryptedDescriptor: device.encryptedDescriptor,
+      secret,
+      userId: response.userId,
+    });
   } finally {
     close();
   }
+}
+
+test("registration seals the install's descriptor into its genesis entry", async () => {
+  expect(
+    await registerWithDescriptor("registration-device-descriptor", {
+      os: "Windows 11",
+      platform: "web",
+    }),
+  ).toEqual({ os: "Windows 11", platform: "web" });
+});
+
+test("registration trims the descriptor as the session does", async () => {
+  expect(
+    await registerWithDescriptor("registration-device-descriptor-trim", {
+      os: " macOS ",
+      platform: "desktop",
+    }),
+  ).toEqual({ os: "macOS", platform: "desktop" });
+  expect(
+    await registerWithDescriptor("registration-device-descriptor-blank", {
+      os: "   ",
+      platform: "desktop",
+    }),
+  ).toEqual({ os: null, platform: "desktop" });
+});
+
+test("registration refuses a descriptor it cannot seal before generating anything", async () => {
+  const untouched = new Proxy({} as RegisterIdentityInput, {
+    get: (_target, key) => {
+      if (key === "deviceDescriptor") {
+        return { os: "mac\u202eOS", platform: "desktop" };
+      }
+      throw new Error(`input.${String(key)} was read`);
+    },
+  });
+  const refused = registerIdentity(untouched);
+  await expect(refused).rejects.toBeInstanceOf(RangeError);
+  await expect(refused).rejects.toThrow(
+    "without control or invisible formatting characters",
+  );
 });

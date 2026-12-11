@@ -2,7 +2,12 @@ import type {
   UserDeviceDescriptor,
   UserDevicePlatform,
 } from "@tearleads/client-sdk";
-import { USER_DEVICE_PLATFORMS } from "@tearleads/crypto";
+import {
+  USER_DEVICE_PLATFORMS,
+  type UserDeviceDescriptorRefusal,
+  userDeviceDescriptorRefusal,
+} from "@tearleads/crypto";
+import { MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES } from "@tearleads/validators/util";
 
 /** How each platform reads to a person. */
 export const DEVICE_PLATFORM_LABELS = {
@@ -35,6 +40,27 @@ export function descriptorFromDraft(
 ): UserDeviceDescriptor | null {
   if (draft.platform === null) return null;
   return { os: draft.os.trim() || null, platform: draft.platform };
+}
+
+const DRAFT_PROBLEMS = {
+  os_not_plain_text:
+    "Remove control or invisible formatting characters from the operating system.",
+  too_long: `The operating system is too long. It must fit in ${MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES} bytes, and characters such as accented letters take more than one.`,
+  unsupported_platform: "Choose a platform from the list.",
+} as const satisfies Record<UserDeviceDescriptorRefusal, string>;
+
+/**
+ * Why the draft cannot be sealed, in words for the person editing it, or null
+ * when it can. The bound is in UTF-8 bytes, not the characters an input's
+ * `maxLength` counts, so the form checks it here.
+ */
+export function deviceDescriptorDraftProblem(
+  draft: DeviceDescriptorDraft,
+): string | null {
+  const descriptor = descriptorFromDraft(draft);
+  if (descriptor === null) return null;
+  const refusal = userDeviceDescriptorRefusal(descriptor);
+  return refusal === null ? null : DRAFT_PROBLEMS[refusal];
 }
 
 export function formatDeviceDescriptor(

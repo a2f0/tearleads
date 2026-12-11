@@ -19,7 +19,10 @@ import {
 } from "../../mini-app/MiniAppLayout";
 import { QrScanControl, type QrScanCopy } from "../../shared/QrScanControl";
 import { DeviceDescriptorFields } from "../device-descriptor/DeviceDescriptorFields";
-import type { DeviceDescriptorDraft } from "../device-descriptor/deviceDescriptorText";
+import {
+  type DeviceDescriptorDraft,
+  deviceDescriptorDraftProblem,
+} from "../device-descriptor/deviceDescriptorText";
 import {
   INITIAL_APPROVE_DEVICE_PAIRING_STATE,
   transitionApproveDevicePairing,
@@ -212,9 +215,10 @@ function ConfirmDeviceForm({
   const { countdownExpired, remainingLabel } = usePairingCountdown(
     candidate.expiresAt,
   );
+  const descriptorProblem = deviceDescriptorDraftProblem(descriptorDraft);
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!approving) onApprove();
+    if (!approving && descriptorProblem === null) onApprove();
   };
   return (
     <MiniAppModalForm onSubmit={handleSubmit}>
@@ -256,6 +260,7 @@ function ConfirmDeviceForm({
         disabled={approving}
         draft={descriptorDraft}
         onChange={onDescriptorChange}
+        problem={descriptorProblem}
         reported={candidate.reportedDescriptor !== null}
       />
       {error && (
@@ -272,7 +277,11 @@ function ConfirmDeviceForm({
         >
           Back
         </MiniAppButton>
-        <MiniAppButton loading={approving} type="submit">
+        <MiniAppButton
+          disabled={descriptorProblem !== null}
+          loading={approving}
+          type="submit"
+        >
           {approving ? "Approving..." : "Approve Device"}
         </MiniAppButton>
       </MiniAppActions>
