@@ -6,6 +6,8 @@ import {
 import { ensureRosterProfileForUser } from "@tearleads/app-domain/stores/org-manager/rosterProfile";
 import type {
   ContainerNode,
+  EngineSliceParamsMap,
+  EngineSliceView,
   OrganizationDirectoryUser,
   Organizations,
 } from "@tearleads/client-sdk";
@@ -33,9 +35,15 @@ import {
   isOrgManagerOperationScopeActive,
   type OrgManagerOperationScope,
 } from "./orgManagerOperationScope";
+import { useOrgManagerEngineSlice } from "./useOrgManagerEngineSlice";
 
 interface OrgManagerBehavior {
   captureOperationScope: () => OrgManagerOperationScope | null;
+  /**
+   * Live SQLite-backed Rust `"org-manager"` ViewModel slice when
+   * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
+   */
+  engineSlice?: EngineSliceView<"org-manager"> | null | undefined;
   ensureRosterProfileDocument: (
     user: OrganizationDirectoryUser,
     names?: RosterProfileNames | undefined,
@@ -91,9 +99,11 @@ interface OrgManagerMembershipActions {
   ) => ReturnType<Organizations["removeUserFromGroup"]>;
 }
 
-type OrgManagerContextValue = OrgManagerBehavior &
+type OrgManagerContextValue = Omit<OrgManagerBehavior, "engineSlice"> &
   OrgManagerMembershipActions &
-  OrgManagerOrganizationActions;
+  OrgManagerOrganizationActions & {
+    readonly engineSlice: EngineSliceView<"org-manager"> | null;
+  };
 
 export const OrgManagerContext = createContext<OrgManagerContextValue | null>(
   null,
@@ -138,6 +148,7 @@ export function createOrgManagerContextValue(
         expectedGroupName,
       }),
     ...behavior,
+    engineSlice: behavior.engineSlice ?? null,
     removeUserFromGroup: (groupId, removedUserId, expectedGroupName) =>
       organizations.removeUserFromGroup({
         groupId,
@@ -312,8 +323,19 @@ function useEnsureOrganizationProfileDocument(
 
 export function OrgManagerProvider({ children }: PropsWithChildren) {
   const { organizations } = useTearleads();
+  const runtime = useTearleadsRuntime();
   const { captureOperationScope, isOperationScopeActive } =
     useOrgManagerOperationScope();
+  const orgManagerSliceParams = useMemo<EngineSliceParamsMap["org-manager"]>(
+    () => ({
+      ...(runtime.auth.organizationId
+        ? { organizationId: runtime.auth.organizationId }
+        : {}),
+      ...(runtime.auth.userId ? { requesterUserId: runtime.auth.userId } : {}),
+    }),
+    [runtime.auth.organizationId, runtime.auth.userId],
+  );
+  const engineSlice = useOrgManagerEngineSlice(orgManagerSliceParams);
   const { containerStore: containerContentsStore } =
     useDeviceFirstContainerContents();
   // DeviceFirstProvider owns the shared store's runtime lifecycle. This
@@ -344,6 +366,7 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
     () =>
       createOrgManagerContextValue(organizations, {
         captureOperationScope,
+        engineSlice,
         ensureOrganizationMetadataContainer,
         ensureOrganizationProfileDocument,
         ensureRosterProfileContainer,
@@ -354,6 +377,7 @@ export function OrgManagerProvider({ children }: PropsWithChildren) {
       }),
     [
       captureOperationScope,
+      engineSlice,
       ensureOrganizationMetadataContainer,
       ensureOrganizationProfileDocument,
       ensureRosterProfileContainer,

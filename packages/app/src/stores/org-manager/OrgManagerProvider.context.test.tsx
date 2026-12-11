@@ -81,6 +81,7 @@ test("Org Manager keeps its narrow bound surface and positional adapters", async
       "captureOperationScope",
       "createGroup",
       "deleteGroup",
+      "engineSlice",
       "ensureOrganizationMetadataContainer",
       "ensureOrganizationProfileDocument",
       "ensureRosterProfileContainer",

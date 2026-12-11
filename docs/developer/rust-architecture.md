@@ -100,8 +100,7 @@ CLI) through two focused hubs:
 - **App Domain ViewModel bridge
   ([`rustViewModels.ts`](../../packages/app-domain/src/utils/rustViewModels.ts))**:
   lazily constructs `RuntimeViewModelServiceClient`,
-  `DocumentProjectorServiceClient`, `SliceViewModelServiceClient`, and
-  `ViewModelServiceClient` (`RustViewModelSliceHub` + `VersionedSliceSnapshot`)
+  `DocumentProjectorServiceClient`, and `SliceViewModelServiceClient`
   for [`packages/app-domain`](../../packages/app-domain/) and
   [`packages/app`](../../packages/app/).
 - **Reactive Rust Engine Client & React hooks
@@ -114,7 +113,8 @@ CLI) through two focused hubs:
   (`runtime`, `explorer`, `document-session`, `document-history`, `calendar`,
   `sync-queues`, `org-manager`, `favorites`, `contacts`, `system-monitor`),
   wired into `AppRuntimeProvider` via `AppHostConfig.createEngineClient` and
-  surfaced in System Monitor Environment through `useOptionalEngineSlice` and
-  `useEngineSyncStatus` (no production app flow calls `EngineProvider.open()`
-  yet; active vaults remain on `DatabaseProvider` / `Tearleads` until the UI
-  cutover).
+  consumed across every store domain in
+  [`packages/app/src/stores/`](../../packages/app/src/stores/), Calendar,
+  and System Monitor Environment through `useOptionalEngineSlice` and
+  `useEngineSyncStatus` with seamless fallback to legacy SDK stores while
+  `engineRuntimeMode` defaults to `"legacy"`.

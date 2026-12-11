@@ -103,7 +103,6 @@
         "@tearleads/crypto": "workspace:*",
         "@tearleads/diagnostics": "workspace:*",
         "@tearleads/encoding": "workspace:*",
-        "@tearleads/loro": "workspace:*",
         "@tearleads/ui": "workspace:*",
         "@tearleads/validators": "workspace:*",
         "@tearleads/windowing": "workspace:*",
@@ -115,6 +114,7 @@
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "catalog:testing",
+        "@tearleads/loro": "workspace:*",
         "@tearleads/sqlite-worker": "workspace:*",
         "@tearleads/test-utils": "workspace:*",
         "@testing-library/react": "catalog:testing",
@@ -170,12 +170,12 @@
         "@tearleads/client-sdk": "workspace:*",
         "@tearleads/core": "workspace:*",
         "@tearleads/crypto": "workspace:*",
-        "@tearleads/loro": "workspace:*",
+        "@tearleads/encoding": "workspace:*",
         "@tearleads/validators": "workspace:*",
         "drizzle-orm": "0.45.4",
       },
       "devDependencies": {
-        "@tearleads/encoding": "workspace:*",
+        "@tearleads/loro": "workspace:*",
         "@tearleads/test-utils": "workspace:*",
         "@types/bun": "catalog:",
       },
@@ -2210,6 +2210,8 @@
     "@testing-library/dom/aria-query": ["aria-query@5.3.0", "", { "dependencies": { "dequal": "^2.0.3" } }, "sha512-b0P0sZPKtyu8HkeRAfCq0IfURZK+SuwMjY1UXGBU27wpAiTwQAIlq56IbIO+ytk/JjS1fMR14ee5WBBfKi5J6A=="],
 
     "anymatch/picomatch": ["picomatch@2.3.2", "", {}, "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="],
+
+    "app-web/@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#c614c5a", {}, "a2f0-continuity-c614c5a", "sha512-C1JmiKMyRioNuTG54d7N12N3ub2YZ+Q3TRG+qe0tsMQ7MDFZ9mDAEjDDkHnDrL6adFSMhOJBXloR0I7C9fLNvw=="],
 
     "astro/cookie": ["cookie@2.0.1", "", {}, "sha512-yuToqVvRrj6pfDXREyQAAv8SkAEk/8GS3jQRTiUMm66TVtBYmqQeoEjL2Lmq8Rpo6271vH76InTChTitEAm65w=="],
 

@@ -1,4 +1,3 @@
-import type { VersionedSliceSnapshot } from "@tearleads/app-domain/utils/rustViewModels";
 import type {
   EngineClient,
   EngineSliceId,
@@ -56,17 +55,6 @@ export function useTearleadsExternalStoreSnapshot<TSnapshot>(store: {
   subscribe(listener: () => void): () => void;
 }): TSnapshot {
   return useTearleadsExternalValue(store.subscribe, store.getSnapshot);
-}
-
-/**
- * React `useSyncExternalStore` adapter over a slice-scoped Rust ViewModel
- * store returning `{ revision, state }`.
- */
-export function useRustSliceSnapshot<TState>(store: {
-  getVersionedSnapshot(): VersionedSliceSnapshot<TState>;
-  subscribe(listener: () => void): () => void;
-}): VersionedSliceSnapshot<TState> {
-  return useTearleadsExternalValue(store.subscribe, store.getVersionedSnapshot);
 }
 
 /**

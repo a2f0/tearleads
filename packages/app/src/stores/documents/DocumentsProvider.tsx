@@ -5,6 +5,7 @@ import {
   type DocumentHistoryView,
   type DocumentStore,
   type DocumentsRuntime,
+  type EngineSliceView,
   getOrCreateDocumentStore,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
@@ -29,10 +30,24 @@ import {
   DocumentHistoryViewContext,
   useHistoricalDocumentStore,
 } from "../document-history/historicalDocumentView";
+import {
+  applyDocumentSessionEngineSlice,
+  useDocumentSessionEngineSlice,
+} from "./useDocumentSessionEngineSlice";
 
 export { DEFAULT_DOCUMENT_ID };
 
+export interface AppDocumentContextValue extends DocumentContextValue {
+  /**
+   * Live SQLite-backed Rust `"document-session"` ViewModel slice when
+   * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
+   */
+  readonly engineSlice: EngineSliceView<"document-session"> | null;
+}
+
 export const DocumentContext = createContext<DocumentStore | null>(null);
+const DocumentEngineSliceContext =
+  createContext<EngineSliceView<"document-session"> | null>(null);
 // Stable across ordinary snapshots, replaced for database/account/key changes.
 export const DocumentWriteScopeContext = createContext<object | null>(null);
 
@@ -101,6 +116,7 @@ function DocumentsProviderSession({
 }: DocumentsProviderProps & { onReopen: () => void }) {
   const tearleads = useTearleads();
   const historyView = useContext(DocumentHistoryViewContext);
+  const engineSlice = useDocumentSessionEngineSlice(localId);
   const runtime = useRuntimeScopedMemo<DocumentsRuntime>(
     () =>
       containerId === undefined
@@ -169,18 +185,20 @@ function DocumentsProviderSession({
 
   return (
     <DocumentContext.Provider value={store}>
-      <DocumentWriteScopeContext.Provider value={writeScope}>
-        <DocumentReadOnlyContext.Provider value={readOnly}>
-          <RelinkedDocumentNotice onReopen={onReopen} store={store} />
-          {historyView === null ? (
-            children
-          ) : (
-            <PastDocumentVersion view={historyView}>
-              {children}
-            </PastDocumentVersion>
-          )}
-        </DocumentReadOnlyContext.Provider>
-      </DocumentWriteScopeContext.Provider>
+      <DocumentEngineSliceContext.Provider value={engineSlice}>
+        <DocumentWriteScopeContext.Provider value={writeScope}>
+          <DocumentReadOnlyContext.Provider value={readOnly}>
+            <RelinkedDocumentNotice onReopen={onReopen} store={store} />
+            {historyView === null ? (
+              children
+            ) : (
+              <PastDocumentVersion view={historyView}>
+                {children}
+              </PastDocumentVersion>
+            )}
+          </DocumentReadOnlyContext.Provider>
+        </DocumentWriteScopeContext.Provider>
+      </DocumentEngineSliceContext.Provider>
     </DocumentContext.Provider>
   );
 }
@@ -211,14 +229,16 @@ function PastDocumentVersion({
 
   return (
     <DocumentContext.Provider value={historicalStore}>
-      <DocumentWriteScopeContext.Provider value={null}>
-        <DocumentReadOnlyContext.Provider value={true}>
-          {/* The version belongs to this document only, not ones nested in it. */}
-          <DocumentHistoryViewContext.Provider value={null}>
-            {children}
-          </DocumentHistoryViewContext.Provider>
-        </DocumentReadOnlyContext.Provider>
-      </DocumentWriteScopeContext.Provider>
+      <DocumentEngineSliceContext.Provider value={null}>
+        <DocumentWriteScopeContext.Provider value={null}>
+          <DocumentReadOnlyContext.Provider value={true}>
+            {/* The version belongs to this document only, not ones nested in it. */}
+            <DocumentHistoryViewContext.Provider value={null}>
+              {children}
+            </DocumentHistoryViewContext.Provider>
+          </DocumentReadOnlyContext.Provider>
+        </DocumentWriteScopeContext.Provider>
+      </DocumentEngineSliceContext.Provider>
     </DocumentContext.Provider>
   );
 }
@@ -231,25 +251,31 @@ export function useDocumentReadOnly(): boolean {
   return useContext(DocumentReadOnlyContext);
 }
 
-export function useDocument(): DocumentContextValue {
+export function useDocument(): AppDocumentContextValue {
   const store = useContext(DocumentContext);
   if (!store) {
     throw new Error("useDocument must be used within a DocumentsProvider.");
   }
 
   const snapshot = useTearleadsExternalStoreSnapshot(store);
+  const engineSlice = useContext(DocumentEngineSliceContext);
   const readOnly = useContext(DocumentReadOnlyContext);
+  const effectiveSnapshot = useMemo(
+    () => applyDocumentSessionEngineSlice(snapshot, engineSlice),
+    [engineSlice, snapshot],
+  );
 
   return useMemo(
     () => ({
       ...projectFacade(store, documentContextStoreKeys),
-      ...snapshot,
+      ...effectiveSnapshot,
       // Fold the host read-only flag into both write gates so every editor and
       // attachment control (which all derive from these two booleans) goes
       // read-only for a trashed document even though the viewer still owns it.
-      canAttach: snapshot.canAttach && !readOnly,
-      canWrite: snapshot.canWrite && !readOnly,
+      canAttach: effectiveSnapshot.canAttach && !readOnly,
+      canWrite: effectiveSnapshot.canWrite && !readOnly,
+      engineSlice,
     }),
-    [readOnly, snapshot, store],
+    [effectiveSnapshot, engineSlice, readOnly, store],
   );
 }

@@ -1,6 +1,7 @@
 import type {
   ContainerContentsStoreRuntime,
   DeviceFirstContainerContents,
+  EngineSliceView,
 } from "@tearleads/client-sdk";
 import {
   createContext,
@@ -14,9 +15,15 @@ import {
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useDeviceFirstBinding } from "./useDeviceFirstBinding";
+import { useDeviceFirstEngineSlice } from "./useDeviceFirstEngineSlice";
 import { useDocumentIndexMaintenance } from "./useDocumentIndexMaintenance";
 
 interface DeviceFirstContextValue extends DeviceFirstContainerContents {
+  /**
+   * Live SQLite-backed Rust `"runtime"` ViewModel slice when `EngineProvider`
+   * has an open `EngineClient`, or `null` when running in legacy mode.
+   */
+  readonly engineSlice: EngineSliceView<"runtime"> | null;
   readonly runtime: ContainerContentsStoreRuntime;
 }
 
@@ -34,10 +41,11 @@ export function DeviceFirstProvider({ children }: PropsWithChildren) {
     logLabel: "Container contents",
     runtime,
   });
+  const engineSlice = useDeviceFirstEngineSlice();
   useDocumentIndexMaintenance(deviceFirst.documentIndexes);
   const value = useMemo(
-    () => ({ ...deviceFirst, runtime }),
-    [deviceFirst, runtime],
+    () => ({ ...deviceFirst, engineSlice, runtime }),
+    [deviceFirst, engineSlice, runtime],
   );
 
   return (

@@ -1,11 +1,16 @@
 import {
   type ContainerDocumentQueries,
   type DomainScope,
+  type EngineSliceView,
   type RecoverySummary,
   subscribeToDomainSyncCoordinator,
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useState } from "react";
+import {
+  projectSyncQueuesEngineRecoverySummary,
+  useSyncQueuesEngineSlice,
+} from "./useSyncQueuesEngineSlice";
 
 export const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
   activeOrgItemCount: 0,
@@ -76,6 +81,11 @@ export function buildAccessibleOrganizationIds(input: {
 }
 
 export interface RecoverySummaryReadState {
+  /**
+   * Live SQLite-backed Rust `"sync-queues"` ViewModel slice when
+   * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
+   */
+  readonly engineSlice?: EngineSliceView<"sync-queues"> | null | undefined;
   readonly loaded: boolean;
   readonly summary: RecoverySummary;
 }
@@ -104,41 +114,39 @@ async function fetchRecoverySummaryForScope(params: {
   });
 }
 
-/**
- * Shared Recovery summary subscription for Explorer, Outgoing, Sync Status
- * tray, and System Monitor. Follows the same sync-coordinator and document
- * persistence signals as `syncQueueStores.ts` so all surfaces agree on counts.
- */
-export function useRecoverySummary(params: {
-  readonly accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+function useLegacyRecoverySummary(params: {
   readonly currentOrganizationId: string | null;
   readonly dbReady: boolean;
-  readonly defaultOrganizationId?: string | null | undefined;
+  readonly defaultOrganizationId: string | null | undefined;
   readonly documentQueries: Pick<
     ContainerDocumentQueries,
     "getRecoverySummary"
   >;
   readonly domainScope: DomainScope;
-  readonly revision?: number | undefined;
+  readonly engineActive: boolean;
+  readonly revision: number;
+  readonly stableAccessibleIds: ReadonlyArray<string> | undefined;
 }): RecoverySummaryReadState {
   const {
-    accessibleOrganizationIds,
     currentOrganizationId,
     dbReady,
     defaultOrganizationId,
     documentQueries,
     domainScope,
-    revision = 0,
+    engineActive,
+    revision,
+    stableAccessibleIds,
   } = params;
   const [state, setState] = useState<RecoverySummaryReadState>(
     INITIAL_RECOVERY_SUMMARY_STATE,
   );
-  const stableAccessibleIds = useStableOrganizationIds(
-    accessibleOrganizationIds,
-  );
 
   useEffect(() => {
-    if (!dbReady || typeof documentQueries.getRecoverySummary !== "function") {
+    if (
+      engineActive ||
+      !dbReady ||
+      typeof documentQueries.getRecoverySummary !== "function"
+    ) {
       setState(INITIAL_RECOVERY_SUMMARY_STATE);
       return;
     }
@@ -201,9 +209,83 @@ export function useRecoverySummary(params: {
     defaultOrganizationId,
     documentQueries,
     domainScope,
+    engineActive,
     revision,
     stableAccessibleIds,
   ]);
 
-  return dbReady ? state : INITIAL_RECOVERY_SUMMARY_STATE;
+  return dbReady
+    ? { ...state, engineSlice: null }
+    : { ...INITIAL_RECOVERY_SUMMARY_STATE, engineSlice: null };
+}
+
+/**
+ * Shared Recovery summary subscription for Explorer, Outgoing, Sync Status
+ * tray, and System Monitor. Follows the same sync-coordinator and document
+ * persistence signals as `syncQueueStores.ts` so all surfaces agree on counts.
+ */
+export function useRecoverySummary(params: {
+  readonly accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  readonly currentOrganizationId: string | null;
+  readonly dbReady: boolean;
+  readonly defaultOrganizationId?: string | null | undefined;
+  readonly documentQueries: Pick<
+    ContainerDocumentQueries,
+    "getRecoverySummary"
+  >;
+  readonly domainScope: DomainScope;
+  readonly revision?: number | undefined;
+}): RecoverySummaryReadState {
+  const {
+    accessibleOrganizationIds,
+    currentOrganizationId,
+    dbReady,
+    defaultOrganizationId,
+    documentQueries,
+    domainScope,
+    revision = 0,
+  } = params;
+  const stableAccessibleIds = useStableOrganizationIds(
+    accessibleOrganizationIds,
+  );
+  const engineSlice = useSyncQueuesEngineSlice();
+  const legacyReadState = useLegacyRecoverySummary({
+    currentOrganizationId,
+    dbReady,
+    defaultOrganizationId,
+    documentQueries,
+    domainScope,
+    engineActive: engineSlice !== null,
+    revision,
+    stableAccessibleIds,
+  });
+
+  const resolvedAccessible = useMemo(
+    () =>
+      buildAccessibleOrganizationIds({
+        currentOrganizationId,
+        defaultOrganizationId,
+        knownOrganizationIds: stableAccessibleIds,
+      }),
+    [currentOrganizationId, defaultOrganizationId, stableAccessibleIds],
+  );
+
+  const engineReadState = useMemo<RecoverySummaryReadState | null>(() => {
+    if (engineSlice === null) {
+      return null;
+    }
+    if (engineSlice.status !== "ready") {
+      return { ...INITIAL_RECOVERY_SUMMARY_STATE, engineSlice };
+    }
+    return {
+      engineSlice,
+      loaded: true,
+      summary: projectSyncQueuesEngineRecoverySummary(engineSlice.state, {
+        accessibleOrganizationIds: resolvedAccessible,
+        currentOrganizationId,
+      }),
+    };
+  }, [currentOrganizationId, engineSlice, resolvedAccessible]);
+
+  return engineReadState ?? legacyReadState;
 }
