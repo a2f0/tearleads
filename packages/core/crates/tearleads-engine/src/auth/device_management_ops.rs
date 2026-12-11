@@ -84,6 +84,10 @@ where
                 signed_at: now_iso,
             },
         )?;
+        // Marked durably BEFORE `PUT /auth/device-state` (matching
+        // `deviceManagement.ts:commitRemovalBundle`) so a crash or lost HTTP
+        // response after the server commits still triggers personal-org policy
+        // rotation on restart; downstream rotation reconciles against live head.
         if !device_removing_itself {
             mark_pending_personal_org_rotation(
                 storage,
@@ -189,6 +193,8 @@ where
                 signed_at: now_iso,
             },
         )?;
+        // Marked durably BEFORE `PUT /auth/device-state` so a crash or lost
+        // response after server commit still triggers personal-org rotation.
         mark_pending_personal_org_rotation(
             storage,
             &api_origin,

@@ -234,6 +234,11 @@ where
             "two-factor enable requires a non-empty TOTP code".to_owned(),
         ));
     }
+    if !is_sha256_hex(setup_challenge) {
+        return Err(SyncError::Protocol(
+            "two-factor enable requires a 64-hex setupChallenge".to_owned(),
+        ));
+    }
     let root_fp = validate_root_signing_public_key(root_signing_public_key)?;
     let api_origin = client.api_origin().to_owned();
     let signing_bytes = two_factor_enable_signing_bytes(&api_origin, &root_fp, setup_challenge)?;

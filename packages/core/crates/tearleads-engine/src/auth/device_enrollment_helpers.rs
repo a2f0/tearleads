@@ -11,18 +11,17 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::identity_pins::{
     UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
 };
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
-use super::device_chain_read::{
-    VerifiedDeviceChainSnapshot, build_enrollment_row, decode_enrollment_keys,
-    fetch_optional_verified_device_chain,
-};
+use super::device_chain_read::{VerifiedDeviceChainSnapshot, fetch_optional_verified_device_chain};
 use super::device_enrollment::{
     DeviceEnrollmentOutcome, MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial,
 };
 use super::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, GeneratedDeviceKeys,
-    UserDeviceDescriptor, author_user_device_state, generate_user_device_keys,
+    UserDeviceDescriptor, author_user_device_state, encode_key_epoch_secrets,
+    generate_user_device_keys,
 };
 use super::device_state_author::AuthoredDeviceStateBundle;
 use crate::sync::SyncError;
@@ -388,4 +387,51 @@ where
             signed_at: now_iso,
         },
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_enrollment_row(
+    api_origin: &str,
+    user_id: &str,
+    status: DeviceEnrollmentStatus,
+    keys: &GeneratedDeviceKeys,
+    secrets: &[[u8; 32]],
+    chain_version: i64,
+    chain_state_hash: &str,
+    now_iso: &str,
+) -> Result<UserDeviceEnrollment, SyncError> {
+    Ok(UserDeviceEnrollment {
+        identity_trust_domain: api_origin.to_owned(),
+        user_id: user_id.to_owned(),
+        status,
+        device_id: keys.device_id.clone(),
+        signing_public_key: encode_canonical_base64(&keys.signing_public_key),
+        signing_private_key: encode_canonical_base64(&keys.signing_secret_key),
+        encapsulation_public_key: encode_canonical_base64(&keys.encapsulation_public_key),
+        encapsulation_secret_key: encode_canonical_base64(&keys.encapsulation_secret_key),
+        key_epoch_secrets: encode_key_epoch_secrets(secrets)?,
+        chain_version,
+        chain_state_hash: chain_state_hash.to_owned(),
+        updated_at: now_iso.to_owned(),
+    })
+}
+
+pub(crate) fn decode_enrollment_keys(
+    row: &UserDeviceEnrollment,
+) -> Result<GeneratedDeviceKeys, SyncError> {
+    let dec = |val: &str, label: &str| {
+        decode_canonical_base64(val).ok_or_else(|| {
+            SyncError::Crypto(format!("stored device enrollment {label} invalid base64"))
+        })
+    };
+    Ok(GeneratedDeviceKeys {
+        device_id: row.device_id.clone(),
+        signing_public_key: dec(&row.signing_public_key, "signing_public_key")?,
+        signing_secret_key: Zeroizing::new(dec(&row.signing_private_key, "signing_private_key")?),
+        encapsulation_public_key: dec(&row.encapsulation_public_key, "encapsulation_public_key")?,
+        encapsulation_secret_key: Zeroizing::new(dec(
+            &row.encapsulation_secret_key,
+            "encapsulation_secret_key",
+        )?),
+    })
 }

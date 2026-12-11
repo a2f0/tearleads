@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::device_enrollments::{DeviceEnrollmentStatus, UserDeviceEnrollment};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
     advance_user_device_chain_checkpoint, get_user_device_chain_checkpoint,
@@ -21,12 +20,8 @@ use tearleads_core::keying::{Obligations, read_artifact};
 use tearleads_core::pqc::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
 };
-use zeroize::Zeroizing;
 
-use super::device_keys::{
-    AuthoredDeviceStateBundle, DevicePublicKeys, GeneratedDeviceKeys, PreviousChainContext,
-    encode_key_epoch_secrets,
-};
+use super::device_keys::{AuthoredDeviceStateBundle, DevicePublicKeys, PreviousChainContext};
 use super::req_str;
 use crate::sync::device_chain::{MAX_DEVICE_CHAIN_PAGES, USER_DEVICE_CHAIN_PAGE_LIMIT};
 use crate::sync::http::SyncHttpClient;
@@ -123,6 +118,59 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    fetch_optional_verified_device_chain_inner(
+        storage,
+        client,
+        user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
+        now_iso,
+        true,
+    )
+}
+
+/// Fetches and cryptographically verifies the user's device chain against any
+/// stored `user_device_chain_checkpoints` row WITHOUT mutating SQLite, so
+/// multi-step workflows (such as pairing finish) can perform additional checks
+/// before committing the checkpoint atomically in a single `SAVEPOINT`.
+pub(crate) fn fetch_optional_verified_device_chain_unpersisted<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+    now_iso: &str,
+) -> Result<Option<VerifiedDeviceChainSnapshot>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    fetch_optional_verified_device_chain_inner(
+        storage,
+        client,
+        user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
+        now_iso,
+        false,
+    )
+}
+
+fn fetch_optional_verified_device_chain_inner<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+    now_iso: &str,
+    persist_checkpoint: bool,
+) -> Result<Option<VerifiedDeviceChainSnapshot>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     validate_path_segment(user_id, "userId")?;
     let root_signing_fp = hex_lower(&sha256_bytes(root_signing_public_key));
     let root_recovery_fp = hex_lower(&sha256_bytes(root_recovery_public_key));
@@ -205,18 +253,20 @@ where
         devices,
         key_epoch_fingerprints,
     };
-    let checkpoint = advance_user_device_chain_checkpoint(
-        storage,
-        &UserDeviceChainCheckpoint {
-            identity_trust_domain: client.api_origin().to_owned(),
-            user_id: user_id.to_owned(),
-            root_signing_key_fingerprint: root_signing_fp,
-            root_recovery_key_fingerprint: root_recovery_fp,
-            version: head_version_sql,
-            state_hash: head_hash,
-            updated_at: now_iso.to_owned(),
-        },
-    )?;
+    let candidate_checkpoint = UserDeviceChainCheckpoint {
+        identity_trust_domain: client.api_origin().to_owned(),
+        user_id: user_id.to_owned(),
+        root_signing_key_fingerprint: root_signing_fp,
+        root_recovery_key_fingerprint: root_recovery_fp,
+        version: head_version_sql,
+        state_hash: head_hash,
+        updated_at: now_iso.to_owned(),
+    };
+    let checkpoint = if persist_checkpoint {
+        advance_user_device_chain_checkpoint(storage, &candidate_checkpoint)?
+    } else {
+        candidate_checkpoint
+    };
 
     let state_hashes: Vec<String> = advance.state_hashes.iter().map(|h| hex_lower(h)).collect();
     Ok(Some(VerifiedDeviceChainSnapshot {
@@ -422,52 +472,5 @@ fn fetch_all_chain_links<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         links: all_links,
         head_version: server_head_ver,
         head_state_hash: server_head_hash,
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_enrollment_row(
-    api_origin: &str,
-    user_id: &str,
-    status: DeviceEnrollmentStatus,
-    keys: &GeneratedDeviceKeys,
-    secrets: &[[u8; 32]],
-    chain_version: i64,
-    chain_state_hash: &str,
-    now_iso: &str,
-) -> Result<UserDeviceEnrollment, SyncError> {
-    Ok(UserDeviceEnrollment {
-        identity_trust_domain: api_origin.to_owned(),
-        user_id: user_id.to_owned(),
-        status,
-        device_id: keys.device_id.clone(),
-        signing_public_key: encode_canonical_base64(&keys.signing_public_key),
-        signing_private_key: encode_canonical_base64(&keys.signing_secret_key),
-        encapsulation_public_key: encode_canonical_base64(&keys.encapsulation_public_key),
-        encapsulation_secret_key: encode_canonical_base64(&keys.encapsulation_secret_key),
-        key_epoch_secrets: encode_key_epoch_secrets(secrets)?,
-        chain_version,
-        chain_state_hash: chain_state_hash.to_owned(),
-        updated_at: now_iso.to_owned(),
-    })
-}
-
-pub(crate) fn decode_enrollment_keys(
-    row: &UserDeviceEnrollment,
-) -> Result<GeneratedDeviceKeys, SyncError> {
-    let dec = |val: &str, label: &str| {
-        decode_canonical_base64(val).ok_or_else(|| {
-            SyncError::Crypto(format!("stored device enrollment {label} invalid base64"))
-        })
-    };
-    Ok(GeneratedDeviceKeys {
-        device_id: row.device_id.clone(),
-        signing_public_key: dec(&row.signing_public_key, "signing_public_key")?,
-        signing_secret_key: Zeroizing::new(dec(&row.signing_private_key, "signing_private_key")?),
-        encapsulation_public_key: dec(&row.encapsulation_public_key, "encapsulation_public_key")?,
-        encapsulation_secret_key: Zeroizing::new(dec(
-            &row.encapsulation_secret_key,
-            "encapsulation_secret_key",
-        )?),
     })
 }

@@ -5,7 +5,7 @@ use tearleads_client::ports::{HttpMethod, HttpPort, HttpRequest, HttpResponse, P
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
-use tearleads_client::subsystems::identity::PairingSessionState;
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::ml_dsa87_verify;
 
@@ -13,9 +13,9 @@ use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
 use crate::auth::device_pairing::{
-    DevicePairingPollOutcome, PAIRING_STATUS_TOKEN_HEADER, approve_device_pairing,
-    cancel_device_pairing, finish_device_pairing, inspect_device_pairing, poll_device_pairing,
-    start_device_pairing,
+    DevicePairingPollOutcome, InitiatorPairingState, PAIRING_STATUS_TOKEN_HEADER,
+    approve_device_pairing, cancel_device_pairing, finish_device_pairing, inspect_device_pairing,
+    poll_device_pairing, start_device_pairing,
 };
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
@@ -33,6 +33,7 @@ enum PairingFault {
     TamperInspectSigningKey,
     TamperApprovalTag,
     HideHeadStateHashOnSync,
+    FailCompleteOnce,
 }
 
 struct StatefulPairingHttp {
@@ -111,6 +112,10 @@ impl StatefulPairingHttp {
             return Some(json_resp(200, &json!({ "cancelled": true })));
         }
         if request.method == HttpMethod::Post && request.url.ends_with("/complete") {
+            if self.fault == PairingFault::FailCompleteOnce {
+                self.fault = PairingFault::None;
+                return Some(json_resp(503, &json!({ "error": "transient failure" })));
+            }
             let body: Value = serde_json::from_slice(&request.body).unwrap();
             self.completion = Some(json!({
                 "pairingId": self.pairing_id,
@@ -297,7 +302,7 @@ fn end_to_end_two_device_pairing_recovers_all_epochs_and_verifies_security_guard
     };
     let mut session =
         start_device_pairing(origin, &mut http, &crypto, &mut rng, Some(&desc_b)).unwrap();
-    assert_eq!(session.state, PairingSessionState::Pending);
+    assert_eq!(session.state, InitiatorPairingState::Pending);
     assert!(session.token.starts_with("tearleads-pair:v1:"));
     assert_eq!(session.sas_code.len(), 9);
     assert!(matches!(
@@ -317,36 +322,14 @@ fn end_to_end_two_device_pairing_recovers_all_epochs_and_verifies_security_guard
     }
     http.fault = PairingFault::None;
 
-    // Device A inspects cleanly & approves Device B (with 1x 409 conflict retry!).
+    // Device A inspects & approves Device B: 1x 409 conflict retry + transient 503 on `/complete`
+    // -> idempotent retry skips a second PUT /auth/device-state and finishes `/complete`!
     http.chain.remaining_put_conflicts = 1;
-    let approval_outcome = {
-        let mut client_a = SyncHttpClient::new(origin, &mut http, &clock).unwrap();
-        client_a
-            .set_session(make_approver_session(user_id))
-            .unwrap();
-        let candidate = inspect_device_pairing(&mut client_a, &crypto, &session.token).unwrap();
-        assert_eq!(candidate.sas_code, session.sas_code);
-        assert_eq!(candidate.descriptor.as_ref(), Some(&desc_b));
-        let actor_a = DeviceMutationActor::Device {
-            device_id: &approver.device_id,
-            signing_secret_key: &approver.sign_sk,
-            encapsulation_secret_key: &approver.kem_sk,
-        };
-        approve_device_pairing(
-            &mut db_a,
-            &mut client_a,
-            &crypto,
-            &mut rng,
-            user_id,
-            &root.signing_public_key,
-            &root.recovery_public_key,
-            actor_a,
-            &candidate,
-            Some("New iPhone"),
-            "2026-06-01T00:02:00.000Z",
-        )
-        .unwrap()
-    };
+    http.fault = PairingFault::FailCompleteOnce;
+    let approval_outcome = approve_with_transient_complete_retry(
+        &mut db_a, &mut http, &clock, &mut rng, origin, user_id, &root, &approver, &session,
+        &desc_b,
+    );
     assert_eq!(approval_outcome.version, 3);
 
     verify_initiator_guards_and_finish(
@@ -359,6 +342,67 @@ fn end_to_end_two_device_pairing_recovers_all_epochs_and_verifies_security_guard
         &mut session,
         &approver.secrets,
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn approve_with_transient_complete_retry(
+    db_a: &mut impl tearleads_client::ports::StoragePort,
+    http: &mut StatefulPairingHttp,
+    clock: &FixedClock,
+    rng: &mut TestRng,
+    origin: &str,
+    user_id: &str,
+    root: &crate::auth::device_enrollment::RootKeyMaterial,
+    approver: &ApproverSetup,
+    session: &crate::auth::device_pairing::InitiatorPairingSession,
+    desc_b: &UserDeviceDescriptor,
+) -> crate::auth::device_pairing::ApprovedDevicePairingOutcome {
+    let crypto = PureRustBulkCrypto;
+    let mut client_a = SyncHttpClient::new(origin, http, clock).unwrap();
+    client_a
+        .set_session(make_approver_session(user_id))
+        .unwrap();
+    let candidate = inspect_device_pairing(&mut client_a, &crypto, &session.token).unwrap();
+    assert_eq!(candidate.sas_code, session.sas_code);
+    assert_eq!(candidate.descriptor.as_ref(), Some(desc_b));
+    let actor_a = DeviceMutationActor::Device {
+        device_id: &approver.device_id,
+        signing_secret_key: &approver.sign_sk,
+        encapsulation_secret_key: &approver.kem_sk,
+    };
+    let err = approve_device_pairing(
+        db_a,
+        &mut client_a,
+        &crypto,
+        rng,
+        user_id,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+        actor_a,
+        &candidate,
+        Some("New iPhone"),
+        "2026-06-01T00:02:00.000Z",
+    )
+    .unwrap_err();
+    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    let puts_after_first = client_a.http().chain.put_count;
+    let outcome = approve_device_pairing(
+        db_a,
+        &mut client_a,
+        &crypto,
+        rng,
+        user_id,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+        actor_a,
+        &candidate,
+        Some("New iPhone"),
+        "2026-06-01T00:02:01.000Z",
+    )
+    .unwrap();
+    // Idempotent retry MUST NOT issue another PUT /auth/device-state!
+    assert_eq!(client_a.http().chain.put_count, puts_after_first);
+    outcome
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -378,14 +422,14 @@ fn verify_initiator_guards_and_finish(
         poll_device_pairing(origin, http, session).unwrap_err(),
         SyncError::Crypto(_)
     ));
-    assert_eq!(session.state, PairingSessionState::Pending);
+    assert_eq!(session.state, InitiatorPairingState::Pending);
     http.fault = PairingFault::None;
 
     assert!(matches!(
         poll_device_pairing(origin, http, session).unwrap(),
         DevicePairingPollOutcome::Approved(_)
     ));
-    assert_eq!(session.state, PairingSessionState::Approved);
+    assert!(matches!(session.state, InitiatorPairingState::Approved(_)));
 
     http.fault = PairingFault::HideHeadStateHashOnSync;
     {
@@ -401,7 +445,18 @@ fn verify_initiator_guards_and_finish(
         )
         .unwrap_err();
         assert!(matches!(err, SyncError::Crypto(_)));
-        assert_eq!(session.state, PairingSessionState::Approved);
+        assert!(matches!(session.state, InitiatorPairingState::Approved(_)));
+        // Failed finish leaves ZERO root identity pin or enrollment persisted!
+        assert!(
+            get_trusted_user_identity_pin(db_b, origin, user_id)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            get_user_device_enrollment(db_b, origin, user_id)
+                .unwrap()
+                .is_none()
+        );
     }
     http.fault = PairingFault::None;
 
@@ -418,15 +473,22 @@ fn verify_initiator_guards_and_finish(
         )
         .unwrap()
     };
+    assert_eq!(session.state, InitiatorPairingState::Finished);
     assert_eq!(finished.chain_version, 3);
     assert_eq!(finished.key_epoch_secrets.len(), 2);
     assert_eq!(finished.key_epoch_secrets[0], expected_secrets[0]);
     assert_eq!(finished.key_epoch_secrets[1], expected_secrets[1]);
+    assert!(
+        get_trusted_user_identity_pin(db_b, origin, user_id)
+            .unwrap()
+            .is_some()
+    );
     let saved = get_user_device_enrollment(db_b, origin, user_id)
         .unwrap()
         .unwrap();
     assert_eq!(saved.status, DeviceEnrollmentStatus::Enrolled);
     assert_eq!(saved.device_id, session.device_keys.device_id);
-    assert!(cancel_device_pairing(origin, http, session).unwrap());
-    assert!(http.cancelled);
+    // Terminal Finished state refuses polling and cancellation!
+    assert!(poll_device_pairing(origin, http, session).is_err());
+    assert!(cancel_device_pairing(origin, http, session).is_err());
 }

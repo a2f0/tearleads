@@ -257,6 +257,9 @@ where
         .ok_or_else(|| SyncError::Crypto("missing head key epoch secret".to_owned()))?;
     let mut out = Vec::with_capacity(snap.head_state.devices.len());
     for entry in &snap.head_state.devices {
+        // Any active peer device may write a label or descriptor, so an entry
+        // that fails decryption reads as `None` rather than blocking the device
+        // list (matching `deviceManagement.ts` peer-DoS protection).
         let label = entry.encrypted_label.as_deref().and_then(|sealed| {
             open_user_device_label(crypto, head_secret, user_id, &entry.device_id, sealed).ok()
         });

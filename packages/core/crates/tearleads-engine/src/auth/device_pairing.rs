@@ -1,19 +1,13 @@
 //! Multi-device pairing initiator workflow (`POST /auth/device-pairing`,
 //! `GET /auth/device-pairing/{pairingId}/status`,
 //! `DELETE /auth/device-pairing/{pairingId}`) driven by
-//! [`tearleads_client::subsystems::identity::PairingSessionState`], plus
-//! re-exports of the approver/responder workflow.
+//! [`InitiatorPairingState`], plus re-exports of the approver/responder workflow.
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpHeader, HttpMethod, HttpPort, RngPort, StoragePort,
 };
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, save_user_device_enrollment,
-};
-use tearleads_client::subsystems::identity::{
-    PairingSessionEvent, PairingSessionState, transition_pairing_session,
-};
+use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::device::device_pairing_commitment;
@@ -27,9 +21,8 @@ use tearleads_core::pqc::{
 };
 use zeroize::Zeroizing;
 
-use super::device_enrollment::{
-    build_enrollment_row, fetch_optional_verified_device_chain, self_pin_root_identity,
-};
+use super::device_chain_read::fetch_optional_verified_device_chain_unpersisted;
+use super::device_enrollment::build_enrollment_row;
 use super::device_keys::{
     UserDeviceDescriptor, generate_user_device_keys, seal_device_pairing_descriptor,
 };
@@ -37,9 +30,11 @@ pub use super::device_pairing_approver::{
     ApprovedDevicePairingOutcome, DevicePairingCandidate, approve_device_pairing,
     inspect_device_pairing,
 };
+use super::device_pairing_types::persist_paired_enrollment_atomically;
 pub use super::device_pairing_types::{
-    ApprovedPairingPayload, DevicePairingPollOutcome, FinishedDevicePairing,
-    InitiatorPairingSession, PAIRING_STATUS_TOKEN_HEADER,
+    ApprovedPairingPayload, DevicePairingPollOutcome, FinishedDevicePairing, InitiatorPairingEvent,
+    InitiatorPairingSession, InitiatorPairingState, PAIRING_STATUS_TOKEN_HEADER,
+    transition_initiator_pairing,
 };
 use super::{
     canonical_domain_bytes, canonical_obj, canonical_u64, is_lower_hex_of_len, req_str,
@@ -151,7 +146,7 @@ where
     let sas_code = format_device_pairing_sas_code(&commitment_hex)?;
 
     Ok(InitiatorPairingSession {
-        state: PairingSessionState::Pending,
+        state: InitiatorPairingState::Pending,
         device_keys,
         pairing_nonce_hex,
         pairing_id,
@@ -160,24 +155,32 @@ where
         token,
         sas_code,
         expires_at,
-        approved: None,
     })
 }
 
 /// Polls `GET /auth/device-pairing/{pairingId}/status` with `X-Pairing-Status-Token`,
 /// verifying the constant-time HMAC approval tag and advancing `session.state`
-/// from `Pending` to `Approved` upon completion.
+/// from `Pending` to `Approved(payload)` upon completion.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP error, invalid root public keys, invalid HMAC
-/// approval tag, or malformed status response.
+/// Returns [`SyncError`] if the session is in a non-pollable state (`Finishing`,
+/// `Finished`, or `Cancelled`), or on HTTP error, invalid root public keys,
+/// invalid HMAC approval tag, or malformed status response.
 pub fn poll_device_pairing<H: HttpPort + ?Sized>(
     api_origin: &str,
     http: &mut H,
     session: &mut InitiatorPairingSession,
 ) -> Result<DevicePairingPollOutcome, SyncError> {
-    if let Some(approved) = &session.approved {
-        return Ok(DevicePairingPollOutcome::Approved(approved.clone()));
+    match &session.state {
+        InitiatorPairingState::Pending => {}
+        InitiatorPairingState::Approved(approved) => {
+            return Ok(DevicePairingPollOutcome::Approved(approved.clone()));
+        }
+        other => {
+            return Err(SyncError::Protocol(format!(
+                "cannot poll pairing session in state {other:?}"
+            )));
+        }
     }
     let path = format!("/auth/device-pairing/{}/status", session.pairing_id);
     let headers = [HttpHeader {
@@ -248,21 +251,21 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
         approval_tag,
         expires_at,
     };
-    let (next_state, use_approved, _) =
-        transition_pairing_session(session.state, PairingSessionEvent::Approve);
-    session.state = next_state;
-    if use_approved {
-        session.approved = Some(payload.clone());
-    }
+    session.state = transition_initiator_pairing(
+        &session.state,
+        InitiatorPairingEvent::ObserveApproved(payload.clone()),
+    )?;
     Ok(DevicePairingPollOutcome::Approved(payload))
 }
 
-/// Finishes an approved pairing session on the new device: pins the verified root
-/// identity, logs in with the new device's ML-DSA-87 signing key, verifies the
-/// device chain, unwraps all user key epoch secrets via ML-KEM-1024 + sealed
-/// keyring opening, and persists the `Enrolled` row in `user_device_enrollments`.
+/// Finishes an approved pairing session on the new device: logs in with the new
+/// device's ML-DSA-87 signing key, verifies the device chain and `headStateHash`,
+/// unwraps all user key epoch secrets via ML-KEM-1024 + sealed keyring opening,
+/// and atomically persists the root identity pin, chain checkpoint, and
+/// `Enrolled` row inside one SQLite `SAVEPOINT`.
 ///
-/// On failure, transitions `session.state` back to `Approved` so callers may retry.
+/// Transitions `Approved -> Finishing -> Finished` on success, or reverts
+/// `Finishing -> Approved` on failure (leaving SQLite untouched).
 ///
 /// # Errors
 /// Returns [`SyncError`] if the session is not `Approved`, or if auth, chain
@@ -284,18 +287,16 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let Some(approved) = session.approved.clone() else {
-        return Err(SyncError::Protocol(
-            "cannot finish pairing before approval has been verified".to_owned(),
-        ));
+    let next_state =
+        transition_initiator_pairing(&session.state, InitiatorPairingEvent::BeginFinish)?;
+    let approved = match &next_state {
+        InitiatorPairingState::Finishing(payload) => payload.clone(),
+        _ => {
+            return Err(SyncError::Protocol(
+                "pairing session did not enter Finishing state".to_owned(),
+            ));
+        }
     };
-    let (next_state, _, changed) =
-        transition_pairing_session(session.state, PairingSessionEvent::BeginFinish);
-    if !changed {
-        return Err(SyncError::Protocol(
-            "pairing session is not in Approved state".to_owned(),
-        ));
-    }
     session.state = next_state;
 
     let res = finish_pairing_inner(
@@ -308,10 +309,20 @@ where
         auth_options,
         now_iso,
     );
-    if res.is_err() {
-        let (reverted, _, _) =
-            transition_pairing_session(session.state, PairingSessionEvent::FinishFailed);
-        session.state = reverted;
+    match &res {
+        Ok(_) => {
+            session.state = transition_initiator_pairing(
+                &session.state,
+                InitiatorPairingEvent::FinishSucceeded,
+            )?;
+        }
+        Err(_) => {
+            if let Ok(reverted) =
+                transition_initiator_pairing(&session.state, InitiatorPairingEvent::FinishFailed)
+            {
+                session.state = reverted;
+            }
+        }
     }
     res
 }
@@ -335,15 +346,6 @@ where
     R: RngPort + ?Sized,
 {
     let api_origin = client.api_origin().to_owned();
-    let _ = self_pin_root_identity(
-        storage,
-        &api_origin,
-        &approved.user_id,
-        &approved.root_signing_public_key,
-        &approved.root_recovery_public_key,
-        now_iso,
-    )?;
-
     let mut opts = auth_options.clone();
     opts.user_id = Some(approved.user_id.as_str());
     let authenticated = authenticate_with_signing_key(
@@ -354,7 +356,9 @@ where
         &opts,
     )?;
 
-    let Some(snap) = fetch_optional_verified_device_chain(
+    // Verify chain read-only before any SQLite mutation so failed finish leaves
+    // zero pin, checkpoint, or enrollment writes behind.
+    let Some(snap) = fetch_optional_verified_device_chain_unpersisted(
         storage,
         client,
         &approved.user_id,
@@ -407,7 +411,15 @@ where
         &snap.checkpoint.state_hash,
         now_iso,
     )?;
-    let enrollment = save_user_device_enrollment(storage, &row, true)?;
+
+    let enrollment = persist_paired_enrollment_atomically(
+        storage,
+        &api_origin,
+        approved,
+        &snap.checkpoint,
+        &row,
+        now_iso,
+    )?;
     Ok(FinishedDevicePairing {
         authenticated,
         enrollment,
@@ -417,30 +429,43 @@ where
     })
 }
 
-/// Cancels an active pairing rendezvous via unauthenticated
-/// `DELETE /auth/device-pairing/{pairingId}` with `X-Pairing-Status-Token`.
+/// Cancels an active (`Pending` or `Approved`) pairing rendezvous via
+/// unauthenticated `DELETE /auth/device-pairing/{pairingId}` with
+/// `X-Pairing-Status-Token`, transitioning `session.state` to `Cancelled`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP failure (other than `404`, which returns `Ok(false)`).
+/// Returns [`SyncError`] if the session cannot be cancelled (`Finishing`,
+/// `Finished`, or already `Cancelled`), on HTTP failure (other than `404`,
+/// which transitions to `Cancelled` and returns `Ok(false)`), or if the
+/// server omits the boolean `cancelled` response field.
 pub fn cancel_device_pairing<H: HttpPort + ?Sized>(
     api_origin: &str,
     http: &mut H,
     session: &mut InitiatorPairingSession,
 ) -> Result<bool, SyncError> {
-    let (next_state, _, _) =
-        transition_pairing_session(session.state, PairingSessionEvent::RequestCancel);
-    session.state = next_state;
+    let next_state = transition_initiator_pairing(&session.state, InitiatorPairingEvent::Cancel)?;
     let path = format!("/auth/device-pairing/{}", session.pairing_id);
     let headers = [HttpHeader {
         name: PAIRING_STATUS_TOKEN_HEADER.to_owned(),
         value: (*session.status_token).clone(),
     }];
     match send_unauthenticated_json(api_origin, http, HttpMethod::Delete, &path, &headers, None) {
-        Ok(resp) => Ok(resp
-            .get("cancelled")
-            .and_then(Value::as_bool)
-            .unwrap_or(true)),
-        Err(SyncError::HttpStatus { status: 404, .. }) => Ok(false),
+        Ok(resp) => {
+            let cancelled = resp
+                .get("cancelled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| {
+                    SyncError::Protocol(
+                        "DELETE /auth/device-pairing missing boolean cancelled field".to_owned(),
+                    )
+                })?;
+            session.state = next_state;
+            Ok(cancelled)
+        }
+        Err(SyncError::HttpStatus { status: 404, .. }) => {
+            session.state = next_state;
+            Ok(false)
+        }
         Err(err) => Err(err),
     }
 }

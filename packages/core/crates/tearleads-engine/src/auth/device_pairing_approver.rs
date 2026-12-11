@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::device::device_pairing_commitment;
 use tearleads_core::keying::device::pairing::{
@@ -329,6 +330,48 @@ where
             root_recovery_public_key,
             now_iso,
         )?;
+        // Idempotent retry: if a prior attempt already committed this candidate's
+        // device keys to the chain (e.g. `/complete` failed transiently), verify
+        // exact fingerprint equality and resume directly to `/complete` without
+        // authoring a duplicate `PUT /auth/device-state`.
+        if let Some(existing) = snap
+            .chain
+            .devices
+            .iter()
+            .find(|d| d.device_id == candidate.device_id)
+        {
+            if !existing.active {
+                return Err(SyncError::Protocol(
+                    "pairing candidate device was already removed from device chain".to_owned(),
+                ));
+            }
+            let expected_sign_fp = hex_lower(&sha256_bytes(&candidate.signing_public_key));
+            let expected_enc_fp = hex_lower(&sha256_bytes(&candidate.encapsulation_public_key));
+            if existing.signing_key_fingerprint != expected_sign_fp
+                || existing.encapsulation_key_fingerprint != expected_enc_fp
+            {
+                return Err(SyncError::Crypto(
+                    "pairing candidate deviceId already active with mismatched key fingerprints"
+                        .to_owned(),
+                ));
+            }
+            let Some(secrets) =
+                recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
+            else {
+                continue;
+            };
+            let raw: Vec<[u8; 32]> = secrets.iter().map(|s| **s).collect();
+            let version = u32::try_from(snap.checkpoint.version).map_err(|_| {
+                SyncError::Protocol("device chain checkpoint version out of u32 range".to_owned())
+            })?;
+            return Ok(CommittedPairingHead {
+                version,
+                state_hash: snap.checkpoint.state_hash,
+                raw_secrets: raw,
+                root_signing_fp: snap.head_state.root_signing_key_fingerprint,
+                root_recovery_fp: snap.head_state.root_recovery_key_fingerprint,
+            });
+        }
         enforce_actor_headroom(&snap.chain, actor, false, true)?;
         let Some(secrets) = recover_secrets_for_mutation(client, crypto, &snap, actor, attempt)?
         else {

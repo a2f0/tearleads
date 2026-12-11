@@ -12,11 +12,11 @@ pub use super::device_chain_read::{
     VerifiedDeviceChainSnapshot, commit_device_state_bundle, fetch_optional_verified_device_chain,
     self_pin_root_identity,
 };
-pub(crate) use super::device_chain_read::{build_enrollment_row, decode_enrollment_keys};
 use super::device_enrollment_helpers::{
     author_enrollment_transition, finalize_committed_enrollment, prepare_pending_enrollment,
     resolve_enrollment_secrets, resolve_if_device_already_in_chain, sync_existing_enrolled_device,
 };
+pub(crate) use super::device_enrollment_helpers::{build_enrollment_row, decode_enrollment_keys};
 use super::device_keys::UserDeviceDescriptor;
 pub use super::device_keys::{decode_key_epoch_secrets, encode_key_epoch_secrets};
 use crate::sync::SyncError;
@@ -218,7 +218,7 @@ where
 pub(crate) fn is_device_state_conflict(err: &SyncError) -> bool {
     matches!(
         err,
-        SyncError::HttpStatus { status: 409, code, .. }
-            if code.is_none() || code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE)
+        SyncError::HttpStatus { status: 409, code: Some(code), .. }
+            if code == USER_DEVICE_STATE_CONFLICT_CODE
     )
 }

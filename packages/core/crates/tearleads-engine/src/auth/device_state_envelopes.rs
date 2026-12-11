@@ -255,6 +255,9 @@ fn carry_label<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     let Some(old_secret) = prev_secret else {
         return Ok(Some(sealed.to_owned()));
     };
+    // Any active peer device may write a label, so one that fails decryption is
+    // dropped on epoch rotation rather than blocking removal of that peer
+    // (matching `userDeviceStateAuthoring.ts:carrySealedField`).
     let Ok(label) = open_user_device_label(crypto, old_secret, user_id, &entry.device_id, sealed)
     else {
         return Ok(None);
@@ -284,6 +287,9 @@ fn carry_descriptor<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     let Some(old_secret) = prev_secret else {
         return Ok(Some(sealed.to_owned()));
     };
+    // Any active peer device may write a descriptor, so one that fails
+    // decryption is dropped on epoch rotation rather than blocking removal of
+    // that peer (matching `userDeviceStateAuthoring.ts:carrySealedField`).
     let Ok(desc) =
         open_user_device_descriptor(crypto, old_secret, user_id, &entry.device_id, sealed)
     else {

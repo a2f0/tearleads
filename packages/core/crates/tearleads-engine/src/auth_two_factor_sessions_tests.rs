@@ -241,6 +241,21 @@ fn two_factor_setup_stops_after_second_403_and_surfaces_org_required_error() {
         SyncError::HttpStatus { status: 403, code: Some(ref c), .. }
             if c == TWO_FACTOR_REQUIRED_BY_ORGANIZATION_CODE
     ));
+
+    // Malformed setupChallenge rejected locally without issuing HTTP requests!
+    let sent_before = client.http().seen.len();
+    let bad_challenge = enable_two_factor(
+        &mut client,
+        &mut rng,
+        &root_pub,
+        &root_secret,
+        "not-64-hex",
+        "123456",
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(bad_challenge, SyncError::Protocol(_)));
+    assert_eq!(client.http().seen.len(), sent_before);
 }
 
 #[test]
@@ -324,5 +339,62 @@ fn deterministic_registration_ids_match_typescript_golden_vectors() {
     assert_eq!(
         derive_stable_document_id(&format!("org-profile:{org_id}")),
         "669a204e-acca-4b54-8fbe-9b3974fcff06"
+    );
+}
+
+#[test]
+fn pairing_cancel_transitions_to_terminal_cancelled_and_requires_cancelled_bool() {
+    use crate::auth::device_pairing::{
+        InitiatorPairingState, cancel_device_pairing, finish_device_pairing, poll_device_pairing,
+        start_device_pairing,
+    };
+    use crate::blobs::PureRustBulkCrypto;
+    use crate::sync::auth::AuthenticateOptions;
+    use crate::test_support::{TempTestDir, open_chacha_db};
+
+    let dir = TempTestDir::new("auth-pairing-cancel");
+    let mut db = open_chacha_db(&dir, "init.db", 0x53);
+    let mut rng = TestRng(19);
+    let clock = FixedClock(1_765_000_000_000);
+    let origin = "https://api.tearleads.test";
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(
+            201,
+            &json!({
+                "pairingId": "0123456789abcdef0123456789abcdef",
+                "statusToken": "aa".repeat(32),
+                "expiresAt": "2026-06-01T00:10:00.000Z",
+            }),
+        ),
+        json_resp(200, &json!({})),
+        json_resp(200, &json!({ "cancelled": true })),
+    ]);
+    let mut session =
+        start_device_pairing(origin, &mut http, &PureRustBulkCrypto, &mut rng, None).unwrap();
+
+    // Missing `cancelled` bool field in 200 response fails without transitioning!
+    assert!(matches!(
+        cancel_device_pairing(origin, &mut http, &mut session).unwrap_err(),
+        SyncError::Protocol(_)
+    ));
+    assert_eq!(session.state, InitiatorPairingState::Pending);
+
+    assert!(cancel_device_pairing(origin, &mut http, &mut session).unwrap());
+    assert_eq!(session.state, InitiatorPairingState::Cancelled);
+    // Terminal Cancelled state refuses poll, finish, and second cancel!
+    assert!(poll_device_pairing(origin, &mut http, &mut session).is_err());
+    assert!(cancel_device_pairing(origin, &mut http, &mut session).is_err());
+    let mut client = SyncHttpClient::new(origin, &mut http, &clock).unwrap();
+    assert!(
+        finish_device_pairing(
+            &mut db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut session,
+            &AuthenticateOptions::default(),
+            "2026-06-01T00:04:00.000Z",
+        )
+        .is_err()
     );
 }

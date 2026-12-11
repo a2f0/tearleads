@@ -50,6 +50,8 @@ mod auth_device_enrollment_tests;
 #[cfg(test)]
 mod auth_device_pairing_tests;
 #[cfg(test)]
+mod auth_device_security_tests;
+#[cfg(test)]
 mod auth_register_tests;
 #[cfg(test)]
 mod auth_two_factor_sessions_tests;
