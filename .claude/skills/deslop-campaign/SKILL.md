@@ -147,7 +147,11 @@ A campaign slice adds:
 1. **Record the ratchet.** Run `bun run lint:duplication -- --apply` and
    commit the lowered baseline with the slice. In the PR body, give the `dup`
    count of each targeted directory before and after. Any entry the recording
-   raised needs its reason there too.
+   raised needs its reason there too. A lowered entry can be overrun by a
+   concurrent merge, so just before merging, check the branch merged with a
+   freshly fetched `main` as the
+   [ratchet's race note](../../../docs/developer/static-analysis.md#duplication-ratchet)
+   shows, and integrate and record again if it fails.
 2. **Prove a test consolidation kept coverage.** A deleted test fails by not
    running, so a passing suite proves nothing here. For a slice that deletes
    or merges test cases:
@@ -211,7 +215,8 @@ bun run metrics:lines --pr <n1> --pr <n2> --agent "<agent>" --effort "<effort>"
 ```
 
 Generate the data from the fetched `origin/main`, never from a branch that
-merged it, and regenerate it there on a conflict, as
+merged it, regenerate it there on a conflict, and then ship it and publish
+the site, all as
 [cleanup passes](../../../packages/metrics/README.md#cleanup-passes) explains.
 
 Then survey once more and report each targeted directory's `dup` count at the

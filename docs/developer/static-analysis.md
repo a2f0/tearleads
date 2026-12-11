@@ -313,10 +313,24 @@ record the merged counts with `--apply` in a pull request that names the two
 merges. Until it lands, every pull request's next `Lint` run fails, since CI
 checks the merge with `main`, and so does the push gate of every branch that
 contains the break; a pull request blocked meanwhile records the same counts
-and names the same merges. Entries therefore fail only on growth, not on
-unrecorded drops: an exact rule like source shape's would also fail `main`
-when one pull request records a drop while a concurrent one copies the same
-code again.
+and names the same merges.
+
+A recorded drop is exposed to the same race: if one pull request lowers an
+entry while a concurrent one adds copies within the room its base still had,
+`main` ends above the lowered entry. So a pull request that lowers entries
+checks the branch merged with a freshly fetched `main` just before merging,
+in a scratch worktree outside the checkout, and records again if that fails:
+
+```sh
+git worktree add --detach <scratch> HEAD
+git -C <scratch> merge --no-commit origin/main
+(cd <scratch> && "$OLDPWD/node_modules/.bin/agent-tool" deslop \
+  --baseline scripts/checks/duplicationBaseline.json)
+```
+
+Entries fail only on growth, not on unrecorded drops, because an exact rule
+like source shape's would make every pull request that removes duplication
+record it, and so widen this race to all of them.
 
 Replayed over the 40 pull requests merged before it (#3858 to #3899), the
 ratchet would have stopped 22, for 120 directory growths: half of them 16 lines
