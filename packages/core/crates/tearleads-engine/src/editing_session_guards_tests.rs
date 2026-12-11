@@ -483,13 +483,11 @@ fn sync_refresh_all_isolates_per_session_failures() -> Result<(), Box<dyn std::e
     rec.snapshot_end_version = next_vv;
     let _ = upsert_document(&mut conn, &rec)?;
 
-    // sync_refresh_all reports doc-1-bad's failure AND still refreshes doc-2-ok!
+    // sync_refresh_all reports doc-1-bad's failure, closes clean doc-1-bad, AND refreshes doc-2-ok!
     let failures = mgr.sync_refresh_all(&mut conn);
     assert_eq!(failures.len(), 1);
-    assert_eq!(
-        failures.first().map(|(lid, _)| lid.as_str()),
-        Some("doc-1-bad")
-    );
+    assert_eq!(failures.first().map(|(l, _)| l.as_str()), Some("doc-1-bad"));
+    assert!(!mgr.is_open("doc-1-bad"));
     let ok_snap = mgr
         .get("doc-2-ok")
         .ok_or("missing")?

@@ -27,7 +27,7 @@ use crate::crdt::document_shape::{
 use crate::crdt::{
     create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
     encode_version_vector, export_updates_since, import_snapshot, import_updates,
-    merge_version_vectors,
+    merge_version_vectors, satisfies_version_vector,
 };
 use crate::materializer::{
     DocumentMaterializationInput, ProjectionSliceChanges, materialize_document_projections,
@@ -270,14 +270,10 @@ pub(super) fn load_existing_session_parts<S: StoragePort + ?Sized>(
         .unwrap_or_else(|| current_vv.clone());
     let queued = list_queued_history_updates(storage, &options.app_kind, &options.local_id)?;
     let projection = get_document_projection(storage, &options.local_id)?;
-    let container_id = options
-        .container_id
-        .clone()
-        .or_else(|| projection.as_ref().and_then(|p| p.container_id.clone()));
-    let organization_id = options
-        .organization_id
-        .clone()
-        .or_else(|| projection.as_ref().and_then(|p| p.organization_id.clone()));
+    // Existing documents preserve their stored placement; never let open options
+    // rewrite container_id/organization_id without a link update and placement intent.
+    let container_id = projection.as_ref().and_then(|p| p.container_id.clone());
+    let organization_id = projection.as_ref().and_then(|p| p.organization_id.clone());
     Ok(LoadedSessionParts {
         doc: reconstructed.doc,
         record,
@@ -446,6 +442,15 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
             let mut fresh = get_document(tx, input.app_kind, input.local_id)?.ok_or_else(|| {
                 RepoError::InvalidInput(format!("document '{}' was deleted", input.local_id))
             })?;
+            if !fresh.snapshot_end_version.is_empty()
+                && !satisfies_version_vector(Some(&current_vv), &fresh.snapshot_end_version)
+                    .unwrap_or(false)
+            {
+                return Err(RepoError::Conflict(format!(
+                    "session '{}' version vector is behind stored snapshot_end_version",
+                    input.local_id
+                )));
+            }
             fresh.snapshot_end_version.clone_from(&current_vv);
             fresh.pending_base_version = Some(if input.effective_defer {
                 input.pending_base_version.to_owned()

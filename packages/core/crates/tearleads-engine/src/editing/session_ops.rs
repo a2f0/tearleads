@@ -9,17 +9,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, ValueOrContainer};
 
 use crate::crdt::document_shape::{
-    DOCUMENT_CONTENT_MAP_KEY, DOCUMENT_FIELDS_MAP_KEY, DOCUMENT_METADATA_MAP_KEY,
-    DOCUMENT_ROWS_LIST_KEY, DOCUMENT_TEXT_KEY, DocumentAttachment, DocumentRowAttribution,
-    list_document_attachments,
+    DOCUMENT_CONTENT_MAP_KEY, DOCUMENT_FIELDS_MAP_KEY, DOCUMENT_ROWS_LIST_KEY, DOCUMENT_TEXT_KEY,
+    DocumentAttachment, DocumentRowAttribution, list_document_attachments,
 };
 
 use super::error::EditingError;
 use super::session_ops_validate::{validate_attachment, validate_edit_plan};
-use super::session_types::{DocumentSessionEdit, TextSpliceEncoding, normalize_icon_id};
+use super::session_types::{
+    DocumentSessionEdit, TextSpliceEncoding, write_stored_document_icon_no_commit,
+};
 
 const ATTACHMENT_KEY_PREFIX: &str = "attachment:";
-const DOCUMENT_ICON_KEY: &str = "icon";
 const ROW_META_PREFIX: &str = "@";
 const ROW_ID_KEY: &str = "@id";
 const ROW_CREATED_BY_KEY: &str = "@createdBy";
@@ -84,34 +84,6 @@ fn apply_field_patch_no_commit(
         }
     }
     Ok(changed)
-}
-
-fn write_icon_no_commit(doc: &LoroDoc, icon: Option<&str>) -> Result<bool, EditingError> {
-    let map = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
-    let current = map.get(DOCUMENT_ICON_KEY);
-    let next = normalize_icon_id(icon);
-    match next {
-        None => {
-            if current.is_none() {
-                return Ok(false);
-            }
-            map.delete(DOCUMENT_ICON_KEY)
-                .map_err(crate::crdt::EngineCrdtError::from)?;
-            Ok(true)
-        }
-        Some(slug) => {
-            if matches!(
-                current,
-                Some(ValueOrContainer::Value(LoroValue::String(ref existing)))
-                    if existing.as_str() == slug.as_str()
-            ) {
-                return Ok(false);
-            }
-            map.insert(DOCUMENT_ICON_KEY, slug.as_str())
-                .map_err(crate::crdt::EngineCrdtError::from)?;
-            Ok(true)
-        }
-    }
 }
 
 fn upsert_row_no_commit(
@@ -390,7 +362,7 @@ fn apply_edit_no_commit(
             settle_deferred: false,
         }),
         DocumentSessionEdit::SetIcon { icon } => Ok(AppliedEditOutcome {
-            mutated: write_icon_no_commit(doc, icon.as_deref())?,
+            mutated: write_stored_document_icon_no_commit(doc, icon.as_deref())?,
             settle_deferred: false,
         }),
         DocumentSessionEdit::UpsertRow {

@@ -324,3 +324,113 @@ fn apply_reconciled_prunes_stale_links_when_documents_drop_out_of_delta() {
         Some(vec!["c-2".to_owned()])
     );
 }
+
+#[test]
+fn reopen_existing_session_ignores_caller_container_override()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempTestDir::new("editing-reopen-placement");
+    let mut conn = open_chacha_db(&dir, "placement.db", 0x43);
+    let mut rng = TestRng(53);
+    insert_container(&mut conn, "c-orig", "org-1", "Original")?;
+    insert_container(&mut conn, "c-other", "org-1", "Other")?;
+
+    let mut mgr = DocumentSessionManager::new();
+    let mut create_opts = OpenDocumentSessionOptions::new("doc-place", 620, "2026-04-01T00:00:00Z");
+    create_opts.container_id = Some("c-orig".to_owned());
+    create_opts.create_if_missing = true;
+    create_opts.initial_text = Some("Stored in c-orig".to_owned());
+    let _ = mgr.open_session(&mut conn, &mut rng, &create_opts)?;
+    assert!(mgr.close_session("doc-place"));
+
+    let mut reopen_opts = OpenDocumentSessionOptions::new("doc-place", 620, "2026-04-01T00:01:00Z");
+    reopen_opts.container_id = Some("c-other".to_owned());
+    reopen_opts.create_if_missing = false;
+    let reopened = mgr.open_session(&mut conn, &mut rng, &reopen_opts)?;
+    assert_eq!(reopened.container_id.as_deref(), Some("c-orig"));
+
+    let edited = mgr.apply_edit(
+        &mut conn,
+        &mut rng,
+        "doc-place",
+        &crate::editing::DocumentSessionEdit::SetText {
+            text: "Updated still in c-orig".to_owned(),
+        },
+        crate::editing::DocumentSessionCommitMode::Immediate,
+        "2026-04-01T00:02:00Z",
+    )?;
+    assert_eq!(edited.container_id.as_deref(), Some("c-orig"));
+    let proj = tearleads_client::repos::documents::get_document_projection(&mut conn, "doc-place")?
+        .ok_or("missing projection")?;
+    assert_eq!(proj.container_id.as_deref(), Some("c-orig"));
+    Ok(())
+}
+
+struct FailOnSavepointStorage<'a, S: tearleads_client::ports::StoragePort> {
+    inner: &'a mut S,
+}
+
+impl<S: tearleads_client::ports::StoragePort> tearleads_client::ports::StoragePort
+    for FailOnSavepointStorage<'_, S>
+{
+    fn exec(
+        &mut self,
+        query: &SqlQuery,
+    ) -> Result<tearleads_client::ports::SqlQueryResult, tearleads_client::ports::PortError> {
+        if query.sql.contains("doc_session_commit") {
+            return Err(tearleads_client::ports::PortError::Busy(
+                "simulated flush failure".to_owned(),
+            ));
+        }
+        self.inner.exec(query)
+    }
+
+    fn exec_many(
+        &mut self,
+        sql: &str,
+        rows: &[Vec<tearleads_client::ports::SqlValue>],
+    ) -> Result<u64, tearleads_client::ports::PortError> {
+        self.inner.exec_many(sql, rows)
+    }
+}
+
+#[test]
+fn reconcile_deleted_containers_keeps_session_open_when_flush_fails()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempTestDir::new("editing-del-flush-fail");
+    let mut conn = open_chacha_db(&dir, "del-flush-fail.db", 0x44);
+    let mut rng = TestRng(59);
+    insert_container(&mut conn, "c-del", "org-1", "Delete Me")?;
+
+    let mut mgr = DocumentSessionManager::new();
+    let mut opts = OpenDocumentSessionOptions::new("doc-dirty", 630, "2026-04-01T00:00:00Z");
+    opts.container_id = Some("c-del".to_owned());
+    opts.create_if_missing = true;
+    opts.initial_text = Some("Base".to_owned());
+    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    let _ = mgr.apply_edit(
+        &mut conn,
+        &mut rng,
+        "doc-dirty",
+        &crate::editing::DocumentSessionEdit::SetText {
+            text: "Unsaved critical edits".to_owned(),
+        },
+        crate::editing::DocumentSessionCommitMode::StageOnly,
+        "2026-04-01T00:01:00Z",
+    )?;
+
+    let deleted = std::collections::BTreeSet::from(["c-del".to_owned()]);
+    let mut failing = FailOnSavepointStorage { inner: &mut conn };
+    let failures =
+        mgr.reconcile_deleted_containers(&mut failing, &mut rng, &deleted, "2026-04-01T00:02:00Z");
+    assert_eq!(failures.len(), 1);
+    assert_eq!(
+        failures.first().map(|(lid, _)| lid.as_str()),
+        Some("doc-dirty")
+    );
+    assert!(mgr.is_open("doc-dirty"));
+    assert!(
+        mgr.get("doc-dirty")
+            .is_some_and(crate::editing::DocumentSession::unsaved_local_edits)
+    );
+    Ok(())
+}

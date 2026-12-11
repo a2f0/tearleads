@@ -87,11 +87,9 @@ pub fn read_stored_document_icon(doc: &LoroDoc) -> Option<String> {
     }
 }
 
-/// Writes or clears `metadata.icon` in `doc`, returning `true` when the CRDT map changed.
-///
-/// # Errors
-/// Returns [`EngineCrdtError::Loro`] if modifying the metadata map fails.
-pub fn write_stored_document_icon(
+/// Writes or clears `metadata.icon` in `doc` without calling `doc.commit()`,
+/// returning `true` when the CRDT map changed.
+pub(crate) fn write_stored_document_icon_no_commit(
     doc: &LoroDoc,
     icon: Option<&str>,
 ) -> Result<bool, EngineCrdtError> {
@@ -104,7 +102,6 @@ pub fn write_stored_document_icon(
                 return Ok(false);
             }
             map.delete(DOCUMENT_ICON_KEY)?;
-            doc.commit();
             Ok(true)
         }
         Some(slug) => {
@@ -116,10 +113,24 @@ pub fn write_stored_document_icon(
                 return Ok(false);
             }
             map.insert(DOCUMENT_ICON_KEY, slug.as_str())?;
-            doc.commit();
             Ok(true)
         }
     }
+}
+
+/// Writes or clears `metadata.icon` in `doc`, returning `true` when the CRDT map changed.
+///
+/// # Errors
+/// Returns [`EngineCrdtError::Loro`] if modifying the metadata map fails.
+pub fn write_stored_document_icon(
+    doc: &LoroDoc,
+    icon: Option<&str>,
+) -> Result<bool, EngineCrdtError> {
+    let changed = write_stored_document_icon_no_commit(doc, icon)?;
+    if changed {
+        doc.commit();
+    }
+    Ok(changed)
 }
 
 /// Options for opening or creating an interactive CRDT document session.

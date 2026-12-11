@@ -327,7 +327,6 @@ impl LocalProjectionCoordinator {
     pub fn refresh_persisted_document(
         &mut self,
         document: &ProjectionDocumentSummary,
-        _placement_changed: bool,
     ) -> Vec<String> {
         self.document_revision = self.document_revision.saturating_add(1);
         let mut affected = BTreeSet::new();

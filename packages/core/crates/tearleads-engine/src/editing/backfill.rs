@@ -206,7 +206,7 @@ fn write_calendar_backfill<S: StoragePort + ?Sized>(
 fn backfill_one_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     candidate: &StaleDocumentCandidate,
-) -> Result<bool, EditingError> {
+) -> Result<(), EditingError> {
     let reconstructed =
         reconstruct_document_from_storage(storage, "documents", &candidate.local_id, 1)?;
     let doc = &reconstructed.doc;
@@ -250,7 +250,7 @@ fn backfill_one_document<S: StoragePort + ?Sized>(
         }
         Ok(())
     })?;
-    Ok(true)
+    Ok(())
 }
 
 fn backfill_containers_bounded<S: StoragePort + ?Sized>(
@@ -363,11 +363,8 @@ pub fn run_index_backfill_batch_with_cursor<S: StoragePort + ?Sized>(
         let candidates = list_stale_documents(storage, batch_limit, after_document_local_id)?;
         for candidate in &candidates {
             match backfill_one_document(storage, candidate) {
-                Ok(true) => {
+                Ok(()) => {
                     processed_documents += 1;
-                    last_visited_local_id = Some(candidate.local_id.clone());
-                }
-                Ok(false) => {
                     last_visited_local_id = Some(candidate.local_id.clone());
                 }
                 Err(err) if is_backfill_document_decode_error(&err) => {

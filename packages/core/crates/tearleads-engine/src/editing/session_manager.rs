@@ -107,21 +107,28 @@ impl DocumentSessionManager {
     /// DB rows were deleted.
     ///
     /// A failure on one session is collected and returned without interrupting
-    /// refreshes of sibling open sessions.
+    /// refreshes of sibling open sessions. Clean sessions (`!unsaved_local_edits`)
+    /// whose refresh fails are closed so stale in-memory snapshots do not linger;
+    /// dirty sessions remain open so staged user edits are never dropped silently.
     pub fn sync_refresh_all<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
     ) -> Vec<(String, EditingError)> {
-        let mut deleted = Vec::new();
+        let mut to_close = Vec::new();
         let mut failures = Vec::new();
         for (local_id, session) in &mut self.sessions {
             match session.refresh_from_storage(storage) {
                 Ok(true) => {}
-                Ok(false) => deleted.push(local_id.clone()),
-                Err(err) => failures.push((local_id.clone(), err)),
+                Ok(false) => to_close.push(local_id.clone()),
+                Err(err) => {
+                    if !session.unsaved_local_edits() {
+                        to_close.push(local_id.clone());
+                    }
+                    failures.push((local_id.clone(), err));
+                }
             }
         }
-        for local_id in deleted {
+        for local_id in to_close {
             self.sessions.remove(&local_id);
         }
         failures
@@ -129,8 +136,10 @@ impl DocumentSessionManager {
 
     /// Reconciles open sessions after `deleted_container_ids` were removed:
     /// sessions in unrelated containers stay open untouched; sessions whose
-    /// `container_id` was deleted refresh their placement from SQLite, flush
-    /// any staged writable edits so no work is lost, and then close.
+    /// `container_id` was deleted refresh from storage, reload their updated
+    /// placement, flush any staged writable edits, and close ONLY when those
+    /// steps succeed (leaving a session open on failure so staged edits are
+    /// never silently dropped).
     pub fn reconcile_deleted_containers<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -149,19 +158,36 @@ impl DocumentSessionManager {
             .collect();
         let mut failures = Vec::new();
         for local_id in affected {
+            let mut should_close = true;
             if let Some(session) = self.sessions.get_mut(&local_id) {
-                match get_document_projection(storage, &local_id) {
-                    Ok(proj) => session.container_id = proj.and_then(|p| p.container_id),
-                    Err(err) => failures.push((local_id.clone(), EditingError::Repo(err))),
-                }
-                if session.unsaved_local_edits()
-                    && session.can_write()
-                    && let Err(err) = session.persist_dirty_delta(storage, rng, false, now_iso)
-                {
-                    failures.push((local_id.clone(), err));
+                match session.refresh_from_storage(storage) {
+                    Ok(false) => {}
+                    Err(err) => {
+                        failures.push((local_id.clone(), err));
+                        should_close = false;
+                    }
+                    Ok(true) => match get_document_projection(storage, &local_id) {
+                        Err(err) => {
+                            failures.push((local_id.clone(), EditingError::Repo(err)));
+                            should_close = false;
+                        }
+                        Ok(proj) => {
+                            session.container_id = proj.and_then(|p| p.container_id);
+                            if session.unsaved_local_edits()
+                                && session.can_write()
+                                && let Err(err) =
+                                    session.persist_dirty_delta(storage, rng, false, now_iso)
+                            {
+                                failures.push((local_id.clone(), err));
+                                should_close = false;
+                            }
+                        }
+                    },
                 }
             }
-            self.sessions.remove(&local_id);
+            if should_close {
+                self.sessions.remove(&local_id);
+            }
         }
         failures
     }

@@ -204,6 +204,14 @@ fn identity_of_cut(signed: &LoroDoc, meet: &VersionVector) -> Option<String> {
     canonical_history_identity(&prefix, meet).ok()
 }
 
+fn identity_at_meet(doc: &LoroDoc, doc_vv: &VersionVector, meet: &VersionVector) -> Option<String> {
+    if meet == doc_vv {
+        canonical_history_identity(doc, doc_vv).ok()
+    } else {
+        identity_of_cut(doc, meet)
+    }
+}
+
 fn doc_frontiers(doc: &LoroDoc) -> Vec<HistoryVersionEntry> {
     doc.vv_to_frontiers(&doc.oplog_vv())
         .iter()
@@ -237,22 +245,10 @@ pub fn verify_remote_history_against_local<T: AsRef<[u8]>>(
 
     let matches = if meet.is_empty() {
         true
-    } else if meet == local_vv {
-        match (
-            canonical_history_identity(local_doc, &local_vv),
-            canonical_history_identity(&signed, &meet),
-        ) {
-            (Ok(l), Ok(r)) => l == r,
-            _ => false,
-        }
     } else {
-        let signed_id = if meet == signed_vv {
-            canonical_history_identity(&signed, &signed_vv).ok()
-        } else {
-            identity_of_cut(&signed, &meet)
-        };
-        let local_id = canonical_history_identity(local_doc, &meet).ok();
-        signed_id.is_some() && signed_id == local_id
+        let local_id = identity_at_meet(local_doc, &local_vv, &meet);
+        let signed_id = identity_at_meet(&signed, &signed_vv, &meet);
+        local_id.is_some() && local_id == signed_id
     };
 
     if matches {

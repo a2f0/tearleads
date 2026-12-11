@@ -220,17 +220,26 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
             if let Some(ref mut sync) = state.sync {
                 sync.engine.drop_container_lanes(&all_ids);
             }
+            let mut retained_session_ids = Vec::new();
             if !state.editing_sessions.is_empty() {
                 let now_iso = format_epoch_ms_iso(host.now_ms());
                 let mut rng = HostRng::new(host);
-                let _ = state.editing_sessions.reconcile_deleted_containers(
+                let failures = state.editing_sessions.reconcile_deleted_containers(
                     &mut storage,
                     &mut rng,
                     &all_ids,
                     &now_iso,
                 );
+                retained_session_ids = failures.into_iter().map(|(lid, _)| lid).collect();
             }
-            Ok(json!({ "deletedCount": present }))
+            if retained_session_ids.is_empty() {
+                Ok(json!({ "deletedCount": present }))
+            } else {
+                Ok(json!({
+                    "deletedCount": present,
+                    "retainedSessionIds": retained_session_ids,
+                }))
+            }
         }
     }
 }
