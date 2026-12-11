@@ -267,6 +267,12 @@ where
         ctx,
         known_keks,
     )?;
+    let leaf_cid = super::plan_helpers::read_projection_leaf(&projection)?.container_id;
+    if leaf_cid != container_id {
+        return Err(SyncError::Protocol(format!(
+            "share_container target {container_id} disagrees with projection leaf {leaf_cid}"
+        )));
+    }
     let plan = build_container_share_plan(
         crypto,
         rng,

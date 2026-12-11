@@ -18,11 +18,14 @@ use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::push_queued_document_updates_with_heal;
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::mutations::{
-    ContainerCreatePlan, ContainerRotationPlanInput, MetadataDocumentCreatePlan,
-    build_container_rekey_plan, build_metadata_document_create_plan,
+    ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
+    MetadataDocumentCreatePlan, build_child_container_create_plan, build_container_rekey_plan,
+    build_metadata_document_create_plan,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync_container_query_helpers::encode_document_query_response;
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response,
+};
 use crate::sync_container_security_tests::sign_document_link_manifest;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
@@ -260,6 +263,26 @@ fn document_push_heal_refreshes_frontier_target_and_manifest_hashes_after_409() 
     ));
 }
 
+fn sync_ok_resp(did: &str, update_id: &str, lsn: &str) -> tearleads_client::ports::HttpResponse {
+    json_resp(
+        200,
+        &json!({
+            "documentId": did,
+            "acceptedOutgoingUpdateIds": [update_id],
+            "commitLsn": lsn,
+            "commitLsnMode": "tracked",
+            "contentKeyBundles": [],
+            "pullPage": {
+                "hasMore": false,
+                "nextCursor": Value::Null,
+                "throughUpdateCount": 0,
+                "throughUpdateId": Value::Null,
+            },
+            "updates": [],
+        }),
+    )
+}
+
 fn handle_409_refresh_request(
     req: &tearleads_client::ports::HttpRequest,
     first_sync: &mut bool,
@@ -295,21 +318,182 @@ fn handle_409_refresh_request(
         body["outgoingUpdates"][0]["writeHeader"]["accessManifestHash"],
         expected_manifest_hash
     );
-    json_resp(
-        200,
-        &json!({
-            "documentId": did,
-            "acceptedOutgoingUpdateIds": [update_id],
-            "commitLsn": "0/200",
-            "commitLsnMode": "tracked",
-            "contentKeyBundles": [],
-            "pullPage": {
-                "hasMore": false,
-                "nextCursor": Value::Null,
-                "throughUpdateCount": 0,
-                "throughUpdateId": Value::Null,
-            },
-            "updates": [],
-        }),
+    sync_ok_resp(did, update_id, "0/200")
+}
+
+#[test]
+fn document_push_heal_refetches_stale_doc_when_ancestor_already_repaired_elsewhere() {
+    let dir = TempTestDir::new("doc-already-repaired");
+    let mut db = open_chacha_db(&dir, "client.db", 14);
+    let crypto = PureRustBulkCrypto;
+    let mut key_rng = TestRng(121);
+    let mut rng = SplitMixRng(0xCAFE_0000_0000_0004);
+    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
+    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
+    let caller_keys = alice.caller_keys();
+    let mut user_targets = BTreeMap::new();
+    user_targets.insert("alice".to_owned(), alice.target.clone());
+    let group_policies = BTreeMap::new();
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
+    let mut known_keks = BTreeMap::new();
+    let mut held = HeldProjectionCitations::default();
+    let clock = FixedClock(14_000);
+
+    // Build root -> mid, doc in mid, then root rekeys (root_v2) leaving stale_mid_proj stale,
+    // AND another peer has already repaired mid on the server (fresh_mid_v2)!
+    let mid = build_child_container_create_plan(
+        &crypto,
+        &mut rng,
+        &ChildContainerCreateInput {
+            container_id: Some("ctr-mid"),
+            metadata_document_id: Some("meta-mid"),
+            system_slot: None,
+            parent_projection: &root.writer_projection,
+            initial_group_grants: &[],
+            author: &alice.author,
+            caller_keys: &caller_keys,
+            group_policies: &group_policies,
+            known_keks: &known_keks,
+            signed_at: ctx.now_iso,
+        },
     )
+    .unwrap();
+    let doc_plan =
+        build_metadata_document_create_plan(&mut rng, &mid, &alice.author, ctx.now_iso).unwrap();
+    let root_v2 = rekey_once(&mut rng, &root.writer_projection, &alice, &ctx);
+    let mut stale_mid_proj = mid.writer_projection.clone();
+    stale_mid_proj["path"][0] = root_v2.writer_projection["path"][0].clone();
+    stale_mid_proj["containerKeks"][0] = root_v2.writer_projection["containerKeks"][0].clone();
+    let fresh_mid_v2 = rekey_once(&mut rng, &stale_mid_proj, &alice, &ctx);
+
+    let (stale_doc_proj, fresh_doc_proj, fresh_target_hash) =
+        build_repaired_elsewhere_doc_projections(&doc_plan, &stale_mid_proj, &fresh_mid_v2);
+    let update_id = "66666666-6666-4666-8666-666666666666";
+    queue_local_note_update(&mut db, update_id, ctx.now_iso);
+
+    let server_mid = fresh_mid_v2.writer_projection;
+    let did = doc_plan.document_id.clone();
+    let mut http = DynamicMockHttp::new(move |req| {
+        handle_repaired_elsewhere_request(
+            req,
+            &server_mid,
+            &fresh_doc_proj,
+            &did,
+            update_id,
+            &fresh_target_hash,
+        )
+    });
+    let mut client = authed_mock_client(&mut http, &clock);
+    let base_frontier = DocumentPullFrontier {
+        document_id: doc_plan.document_id.clone(),
+        expected_link_set_manifest_hash: doc_plan.manifest_hash,
+        content_key_epoch: 1,
+        expected_target_hash: "stale".to_owned(),
+        local_version_vector: None,
+        max_page_updates: Some(64),
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: None,
+    };
+    let res = push_queued_document_updates_with_heal(
+        &mut db,
+        &mut client,
+        &crypto,
+        &mut rng,
+        &mut held,
+        "note",
+        "local-note-ref",
+        &doc_plan.document_id,
+        stale_doc_proj,
+        &base_frontier,
+        0,
+        &ctx,
+        &mut known_keks,
+    )
+    .unwrap();
+    assert_eq!(res.repaired_containers, Vec::<String>::new());
+    assert!(res.healed_material.is_some());
+    assert!(matches!(
+        res.outcome,
+        DocumentPushOutcome::Synced {
+            settled_count: 1,
+            ..
+        }
+    ));
+}
+
+fn handle_repaired_elsewhere_request(
+    req: &tearleads_client::ports::HttpRequest,
+    server_mid: &Value,
+    fresh_doc_proj: &Value,
+    did: &str,
+    update_id: &str,
+    fresh_target_hash: &str,
+) -> tearleads_client::ports::HttpResponse {
+    if req.url.ends_with("/containers/writer-projections/query") {
+        return encode_container_query_response(&[server_mid]);
+    }
+    if req.url.ends_with("/documents/writer-projections/query") {
+        return encode_document_query_response(fresh_doc_proj);
+    }
+    assert!(req.url.contains("/sync"), "unexpected url {}", req.url);
+    let body: Value = serde_json::from_slice(&req.body).unwrap();
+    assert_eq!(body["contentKeyBundle"]["contentKeyEpoch"], 2);
+    assert_eq!(body["expectedTargetHash"], fresh_target_hash);
+    sync_ok_resp(did, update_id, "0/300")
+}
+
+fn build_repaired_elsewhere_doc_projections(
+    doc_plan: &MetadataDocumentCreatePlan,
+    stale_mid_proj: &Value,
+    fresh_mid_v2: &crate::sync::mutations::ContainerRotationPlan,
+) -> (Value, Value, String) {
+    let mut stale_ckb = doc_plan.request["contentKeyBundle"].clone();
+    stale_ckb["documentId"] = json!(doc_plan.document_id);
+    let stale_targets = json!([{
+        "containerId": "ctr-mid",
+        "containerManifestHash": stale_mid_proj["path"][1]["manifestHash"],
+        "containerKeyEpochId": stale_mid_proj["containerKeks"][1]["containerKeyEpochId"],
+        "containerKeyEpoch": 1,
+    }]);
+    let stale_th = compute_document_content_key_target_hash(&stale_targets).unwrap();
+    let stale_doc_proj = json!({
+        "documentId": doc_plan.document_id,
+        "documentManifest": doc_plan.manifest_bundle,
+        "authorizingContainerPaths": [stale_mid_proj],
+        "linkedContainerPublicPaths": [],
+        "contentKeyBundle": stale_ckb,
+        "documentKekTargets": {
+            "linkSetManifestHash": doc_plan.manifest_hash,
+            "documentKeyTargetHash": stale_th,
+            "targets": stale_targets,
+        },
+    });
+    let fresh_targets = json!([{
+        "containerId": "ctr-mid",
+        "containerManifestHash": fresh_mid_v2.head.manifest_hash,
+        "containerKeyEpochId": fresh_mid_v2.container_key_epoch_id,
+        "containerKeyEpoch": 2,
+    }]);
+    let fresh_th = compute_document_content_key_target_hash(&fresh_targets).unwrap();
+    let fresh_doc_proj = json!({
+        "documentId": doc_plan.document_id,
+        "documentManifest": doc_plan.manifest_bundle,
+        "authorizingContainerPaths": [fresh_mid_v2.writer_projection],
+        "linkedContainerPublicPaths": [],
+        "contentKeyBundle": stale_ckb,
+        "documentKekTargets": {
+            "linkSetManifestHash": doc_plan.manifest_hash,
+            "documentKeyTargetHash": fresh_th,
+            "targets": fresh_targets,
+        },
+    });
+    (stale_doc_proj, fresh_doc_proj, fresh_th)
 }

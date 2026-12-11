@@ -368,6 +368,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let was_stale = first_stale_document_container(&current_projection).is_some();
     let newly = repair_document_ancestors_standalone(
         storage,
         client,
@@ -379,7 +380,7 @@ where
         ctx,
         known_keks,
     )?;
-    if newly.is_empty() {
+    if newly.is_empty() && !was_stale {
         return Ok(current_projection);
     }
     repaired_containers.extend(newly);

@@ -164,15 +164,16 @@ pub struct ContainerMutationPlanHead {
     pub effective_access_level: String,
 }
 
-/// Parses a `409 container_descendant_rekeys_required` or
-/// `409 document_sync_descendant_rekeys_required` error, returning
+/// Parses a `409 container_descendant_rekeys_required` error, returning
 /// `Ok(Some(required_container_ids))` when present, `Ok(None)` for unrelated
 /// errors, or `Err(SyncError::ContainerCarriedRekeyLimit)` / `SyncError::Protocol`
-/// when `requiredContainerIds` exceeds `MAX_ROTATION_CONTAINER_REKEYS` or is malformed.
+/// when `requiredContainerIds` exceeds `MAX_ROTATION_CONTAINER_REKEYS`, is
+/// missing/empty, or contains invalid entries.
 ///
 /// # Errors
 /// Returns [`SyncError::ContainerCarriedRekeyLimit`] if `requiredContainerIds`
-/// exceeds `MAX_ROTATION_CONTAINER_REKEYS`, or [`SyncError::Protocol`] if malformed.
+/// exceeds `MAX_ROTATION_CONTAINER_REKEYS`, or [`SyncError::Protocol`] if missing,
+/// empty, or malformed.
 pub fn parse_descendant_rekeys_required(err: &SyncError) -> Result<Option<Vec<String>>, SyncError> {
     let SyncError::HttpStatus {
         status: 409,
@@ -183,18 +184,20 @@ pub fn parse_descendant_rekeys_required(err: &SyncError) -> Result<Option<Vec<St
     else {
         return Ok(None);
     };
-    if code != CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED
-        && code != CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED
-    {
+    if code != CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED {
         return Ok(None);
     }
-    let Some(arr) = body
+    let arr = body
         .as_ref()
         .and_then(|b| b.get("requiredContainerIds"))
         .and_then(Value::as_array)
-    else {
-        return Ok(Some(Vec::new()));
-    };
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| {
+            SyncError::Protocol(
+                "409 container_descendant_rekeys_required missing non-empty requiredContainerIds"
+                    .to_owned(),
+            )
+        })?;
     if arr.len() > MAX_ROTATION_CONTAINER_REKEYS {
         return Err(SyncError::ContainerCarriedRekeyLimit);
     }

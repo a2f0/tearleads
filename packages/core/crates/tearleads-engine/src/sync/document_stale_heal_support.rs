@@ -253,6 +253,11 @@ where
             SyncError::Crypto("unable to recover current document DEK from log".to_owned())
         })?
     };
+    // Pass an empty KEK map for epochs < stale_epoch so every historical DEK
+    // re-sealed into a newly signed keyring is transitively authenticated from
+    // the signed stale_epoch commitment (inline keyring or predecessorBridge
+    // chain), never laundered from an unsigned /dek-log target wrap backstop.
+    let no_unauthenticated_backstops = BTreeMap::new();
     let recovered = recover_document_dek_epochs(
         crypto,
         document_id,
@@ -261,7 +266,7 @@ where
         stale_commitment,
         stale_bundle.get("sealedKeyring"),
         &log_epochs,
-        collected_keks,
+        &no_unauthenticated_backstops,
     )?;
     let mut entries = Vec::with_capacity(usize::try_from(stale_epoch).unwrap_or(0));
     for ep in 1..=stale_epoch {

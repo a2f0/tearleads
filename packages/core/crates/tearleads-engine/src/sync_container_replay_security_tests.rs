@@ -10,12 +10,17 @@ use tearleads_core::verification::KeyingVerificationCode;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
-use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
+use crate::sync::crypto_dek::derive_document_content_key_commitment;
+use crate::sync::crypto_dek_wrap::{
+    DocumentDekWrapTarget, compute_document_content_key_target_hash,
+    wrap_document_dek_for_container,
+};
 use crate::sync::document_stale_heal::plan_stale_document_content_key_heal;
 use crate::sync::mutations::{
-    AccessEventSignInput, ContainerRotationPlanInput, build_container_rekey_plan,
-    build_metadata_document_create_plan, derive_container_manifest_from_state, rekey_container,
-    sign_access_event, verify_container_writer_projection,
+    AccessEventSignInput, ContainerCreatePlan, ContainerRotationPlan, ContainerRotationPlanInput,
+    MetadataDocumentCreatePlan, build_container_rekey_plan, build_metadata_document_create_plan,
+    derive_container_manifest_from_state, rekey_container, sign_access_event,
+    verify_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_security_tests::sign_document_link_manifest;
@@ -23,6 +28,7 @@ use crate::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
     signer_keys_for,
 };
+use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 #[test]
@@ -75,8 +81,7 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     )
     .unwrap();
 
-    // Attack 1: dishonest server injects a direct grant for Bob into the rekey leaf's state
-    // and recomputes manifest + manifestHash (leaving Alice's signed rekey event untouched!).
+    // Attack 1: inject direct grant for Bob into rekey leaf state.
     let mut injected = rekeyed.writer_projection.clone();
     let mut forged_state = injected["path"][0]["state"].clone();
     forged_state["directGrants"] = json!([
@@ -112,7 +117,7 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
         Err(SyncError::Keying(_))
     ));
 
-    // Attack 2: dishonest server tampers level.parentContainerKeyEpochId vs keyEpoch.parentContainerKeyEpochId.
+    // Attack 2: tamper level.parentContainerKeyEpochId vs keyEpoch.
     let mut forged_parent = rekeyed.writer_projection;
     forged_parent["containerKeks"][0]["parentContainerKeyEpochId"] =
         json!("tearleads.container-kek.v2.sha256:forged");
@@ -147,7 +152,7 @@ fn forged_linked_public_path_key_epoch_refused() {
         &alice,
         now,
     );
-    // Dishonest server claims containerKeyEpoch = 99 on an epoch-1 linkedContainerPublicPaths entry!
+    // Dishonest server claims containerKeyEpoch = 99 on an epoch-1 linked public path.
     let bad_targets = json!([
         {
             "containerId": "ctr-other",
@@ -211,8 +216,7 @@ fn trusted_non_admin_self_grant_refused() {
     let group_policies = BTreeMap::new();
     let now = "2026-04-01T00:00:00.000Z";
 
-    // Bob has a trusted org signing key but NO grant on Alice's ctr-root, yet signs a
-    // structurally valid `container.grant` self-granting admin on ctr-root.
+    // Bob has a trusted signing key but no grant on ctr-root.
     let grant_body = json!({
         "eventType": "container.grant",
         "containerKeyEpochId": root.container_key_epoch_id,
@@ -286,8 +290,7 @@ fn trusted_non_admin_rekey_refused() {
     let group_policies = BTreeMap::new();
     let now = "2026-04-01T00:00:00.000Z";
 
-    // Bob has a trusted org signing key but NO write/admin grant on ctr-root, yet signs a
-    // structurally valid `container.rekey` swapping `containerKeyPublicKey`.
+    // Bob has a trusted signing key but no write/admin grant on ctr-root.
     let (bob_pk, _) = ml_kem1024_keygen(&[0x55_u8; 64]).unwrap();
     let next_epoch_id = format!("tearleads.container-kek.v2.sha256:{}", "c".repeat(64));
     let rekey_body = json!({
@@ -347,4 +350,146 @@ fn trusted_non_admin_rekey_refused() {
         ),
         "expected Keying(Unauthorized), got {rekey_err:?}"
     );
+}
+
+fn doc_proj_for_root_epoch(
+    doc_plan: &MetadataDocumentCreatePlan,
+    root_plan: &ContainerRotationPlan,
+    key_epoch: u32,
+    ckb: &Value,
+) -> Value {
+    let targets = json!([{
+        "containerId": "ctr-root",
+        "containerManifestHash": root_plan.head.manifest_hash,
+        "containerKeyEpochId": root_plan.container_key_epoch_id,
+        "containerKeyEpoch": key_epoch,
+    }]);
+    let th = compute_document_content_key_target_hash(&targets).unwrap();
+    json!({
+        "documentId": doc_plan.document_id,
+        "documentManifest": doc_plan.manifest_bundle,
+        "authorizingContainerPaths": [root_plan.writer_projection],
+        "linkedContainerPublicPaths": [],
+        "contentKeyBundle": ckb,
+        "documentKekTargets": {
+            "linkSetManifestHash": doc_plan.manifest_hash,
+            "documentKeyTargetHash": th,
+            "targets": targets,
+        },
+    })
+}
+
+#[test]
+fn dek_log_unauthenticated_target_backstop_refused() {
+    let crypto = PureRustBulkCrypto;
+    let mut key_rng = TestRng(129);
+    let mut rng = SplitMixRng(0xF00D_0000_0000_0005);
+    let alice = UserActor::new(&mut key_rng, "org-1", "alice", "dev-a");
+    let root = make_root_plan(&mut key_rng, "org-1", "ctr-root", &alice);
+    let caller_keys = alice.caller_keys();
+    let user_targets = BTreeMap::from([("alice".to_owned(), alice.target.clone())]);
+    let group_policies = BTreeMap::new();
+    let signer_keys = signer_keys_for(&[&alice]);
+    let known_keks = BTreeMap::new();
+    let clock = FixedClock(16_000);
+    let now = "2026-04-01T00:00:00.000Z";
+    let rekey = |r: &mut SplitMixRng, proj: &Value| {
+        build_container_rekey_plan(
+            &crypto,
+            r,
+            &ContainerRotationPlanInput {
+                projection: proj,
+                keyring_entries_override: None,
+                author: &alice.author,
+                caller_keys: &caller_keys,
+                user_targets: &user_targets,
+                group_policies: &group_policies,
+                known_keks: &known_keks,
+                signed_at: now,
+            },
+        )
+        .unwrap()
+    };
+    let doc_plan =
+        build_metadata_document_create_plan(&mut rng, &root, &alice.author, now).unwrap();
+    let root_v2 = rekey(&mut rng, &root.writer_projection);
+    let mut ckb1 = doc_plan.request["contentKeyBundle"].clone();
+    ckb1["documentId"] = json!(doc_plan.document_id);
+    let proj_v2 = doc_proj_for_root_epoch(&doc_plan, &root_v2, 2, &ckb1);
+    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
+    let healed2 = {
+        let mut c = authed_mock_client(&mut http_noop, &clock);
+        plan_stale_document_content_key_heal(
+            &mut c,
+            &crypto,
+            &mut rng,
+            &proj_v2,
+            &alice.author,
+            &caller_keys,
+            &known_keks,
+            &signer_keys,
+            &group_policies,
+            now,
+        )
+        .unwrap()
+    };
+    let root_v3 = rekey(&mut rng, &root_v2.writer_projection);
+    // Server omits sealedKeyring + bridge and supplies invented epoch-1 wrap: MUST REFUSE.
+    let mut no_kr_ep2 = healed2.response_bundle;
+    no_kr_ep2["sealedKeyring"] = Value::Null;
+    let proj_v3 = doc_proj_for_root_epoch(&doc_plan, &root_v3, 3, &no_kr_ep2);
+    let log_payload = forged_dek_log_payload(
+        &mut rng,
+        &doc_plan.document_id,
+        &root,
+        &healed2.content_key_commitment,
+    );
+    let mut http_log = DynamicMockHttp::new(move |req| {
+        assert!(req.url.contains("/dek-log"));
+        json_resp(200, &log_payload)
+    });
+    let mut c_log = authed_mock_client(&mut http_log, &clock);
+    assert!(matches!(
+        plan_stale_document_content_key_heal(
+            &mut c_log, &crypto, &mut rng, &proj_v3, &alice.author, &caller_keys, &known_keks,
+            &signer_keys, &group_policies, now,
+        ),
+        Err(SyncError::Crypto(msg)) if msg.contains("incomplete document DEK history")
+    ));
+}
+
+fn forged_dek_log_payload(
+    rng: &mut SplitMixRng,
+    doc_id: &str,
+    root: &ContainerCreatePlan,
+    ep2_comm: &str,
+) -> Value {
+    let invented_dek = [0xAB_u8; 32];
+    let invented_comm = derive_document_content_key_commitment(doc_id, 1, &invented_dek).unwrap();
+    let forged_wrap = wrap_document_dek_for_container(
+        rng,
+        &DocumentDekWrapTarget {
+            document_id: doc_id,
+            content_key_epoch: 1,
+            container_id: "ctr-root",
+            container_manifest_hash: &root.head.manifest_hash,
+            container_key_epoch_id: &root.container_key_epoch_id,
+            container_key_epoch: 1,
+            container_public_key_b64: root.head.state["containerKeyPublicKey"].as_str().unwrap(),
+        },
+        &invented_dek,
+    )
+    .unwrap()
+    .to_json();
+    json!({
+        "documentId": doc_id,
+        "hasMore": false,
+        "epochs": [
+            { "contentKeyEpoch": 1, "contentKeyCommitment": invented_comm,
+              "predecessorBridge": Value::Null, "sealedKeyring": Value::Null,
+              "targets": [forged_wrap] },
+            { "contentKeyEpoch": 2, "contentKeyCommitment": ep2_comm,
+              "predecessorBridge": Value::Null, "sealedKeyring": Value::Null, "targets": [] },
+        ],
+    })
 }

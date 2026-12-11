@@ -207,25 +207,26 @@ pub(super) fn collect_policy_refs_for_paths(
 /// submitted requests, speculative projections, and persisted SQLite levels use
 /// the exact same deterministic ordering.
 pub(super) fn sort_container_wraps_canonically(wraps: &mut [Value]) {
+    fn field_str<'a>(v: &'a Value, key: &str) -> &'a str {
+        v.get(key).and_then(Value::as_str).unwrap_or_default()
+    }
     wraps.sort_by(|a, b| {
-        let key_of = |v: &Value| {
-            format!(
-                "{}:{}:{}:{}",
-                v.get("containerKeyEpochId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                v.get("recipientKind")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                v.get("recipientId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                v.get("recipientKeyEpochId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
+        compare_canonical_strings(
+            field_str(a, "containerKeyEpochId"),
+            field_str(b, "containerKeyEpochId"),
+        )
+        .then_with(|| {
+            compare_canonical_strings(field_str(a, "recipientKind"), field_str(b, "recipientKind"))
+        })
+        .then_with(|| {
+            compare_canonical_strings(field_str(a, "recipientId"), field_str(b, "recipientId"))
+        })
+        .then_with(|| {
+            compare_canonical_strings(
+                field_str(a, "recipientKeyEpochId"),
+                field_str(b, "recipientKeyEpochId"),
             )
-        };
-        compare_canonical_strings(&key_of(a), &key_of(b))
+        })
     });
 }
 

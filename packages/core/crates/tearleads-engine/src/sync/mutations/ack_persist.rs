@@ -201,9 +201,17 @@ pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>
     let bundle_row = build_verified_manifest_bundle_row(plan, &ack.bundle_digest, now_iso)?;
     let epoch_i64 = i64::try_from(plan.epoch)
         .map_err(|_| SyncError::Protocol("recite epoch exceeds i64".to_owned()))?;
+    let checked_pins: Vec<(&str, &str, i64, &str)> = expected_path_pins
+        .iter()
+        .map(|&(org_id, ctr_id, exp_epoch, exp_hash)| {
+            let exp_i64 = i64::try_from(exp_epoch).map_err(|_| {
+                SyncError::Protocol("expected recite pin epoch exceeds i64".to_owned())
+            })?;
+            Ok((org_id, ctr_id, exp_i64, exp_hash))
+        })
+        .collect::<Result<Vec<_>, SyncError>>()?;
     let advanced = run_in_savepoint(storage, "ack_container_recite", |tx| {
-        for &(org_id, ctr_id, exp_epoch, exp_hash) in expected_path_pins {
-            let exp_i64 = i64::try_from(exp_epoch).unwrap_or(i64::MAX);
+        for &(org_id, ctr_id, exp_i64, exp_hash) in &checked_pins {
             let pinned = get_access_manifest_checkpoint(tx, "container", org_id, ctr_id)?;
             if pinned.is_none_or(|cp| cp.epoch != exp_i64 || cp.manifest_hash != exp_hash) {
                 return Ok(false);
