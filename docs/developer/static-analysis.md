@@ -295,6 +295,12 @@ review; [`deslop-campaign`](../../.claude/skills/deslop-campaign/SKILL.md)
 does this for every slice. When GitHub reports a conflict in the baseline,
 take either side (`git checkout --theirs -- scripts/checks/duplicationBaseline.json`)
 and run `--apply` on the merged tree instead of merging entries by hand.
+Merges do not wait for an up-to-date branch, so two pull requests can each
+pass and together grow a directory, such as one under the threshold that both
+add to. Replaying each consecutive pair of the 40 pull requests below as if
+they were concurrent found no such case; if one reaches `main`, record the
+merged counts there with `--apply` through a pull request that names the two
+merges.
 
 Replayed over the 40 pull requests merged before it (#3858 to #3899), the
 ratchet would have stopped 22, for 120 directory growths: half of them 16 lines
