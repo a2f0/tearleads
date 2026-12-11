@@ -298,9 +298,12 @@ and run `--apply` on the merged tree instead of merging entries by hand.
 Merges do not wait for an up-to-date branch, so two pull requests can each
 pass and together grow a directory, such as one under the threshold that both
 add to. Replaying each consecutive pair of the 40 pull requests below as if
-they were concurrent found no such case; if one reaches `main`, record the
-merged counts there with `--apply` through a pull request that names the two
-merges.
+they were concurrent found no such case. If one reaches `main`, record the
+merged counts with `--apply` in a pull request that names the two merges.
+Until it lands, the check fails on every branch that contains the break, in
+the push gate as in CI, so a branch blocked meanwhile records the same counts
+and names the same merges. Like the gate's Biome and Knip steps, the check
+reads the working tree, so uncommitted edits count too.
 
 Replayed over the 40 pull requests merged before it (#3858 to #3899), the
 ratchet would have stopped 22, for 120 directory growths: half of them 16 lines

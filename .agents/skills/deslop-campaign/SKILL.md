@@ -154,11 +154,13 @@ A campaign slice adds:
      beside the test that now covers its inputs and assertions.
    - **Compare coverage:** keep test consolidation out of slices that edit
      production files, so line numbers stay comparable. From the workspace
-     whose tests changed, run the slice's test files at the base and at the
-     branch head, writing lcov to a scratch directory outside the checkout:
+     whose tests changed, run the slice's test files at its merge base
+     (`git merge-base <branch> origin/main`, so only the slice differs) and
+     at the branch head, writing lcov to a scratch directory outside the
+     checkout:
 
      ```sh
-     git checkout --detach <base>
+     git checkout --detach "$(git merge-base <branch> origin/main)"
      (cd packages/api && API_DATABASE=memory bun test <paths> \
        --coverage --coverage-reporter=lcov --coverage-dir=<scratch>/base)
      git checkout <branch>
@@ -200,15 +202,9 @@ describes, with one `--pr` for each pass:
 bun run metrics:lines --pr <n1> --pr <n2> --agent "<agent>" --effort "<effort>"
 ```
 
-The collector walks `HEAD`'s first-parent history, which on a branch that
-merged `main` runs through the branch's own commits instead of `main`'s. So
-generate the data from a clean checkout detached at the freshly fetched
-`origin/main`, never from such a branch, and copy
-`packages/metrics/data/codebaseLines.json` and `apiSurface.json` onto a branch
-created from that same commit. If GitHub later reports a conflict in them,
-merge the pinned base, then regenerate both files at the new `origin/main` in
-the detached checkout and copy them over, rather than resolving the data by
-hand.
+Generate the data from the fetched `origin/main`, never from a branch that
+merged it, and regenerate it there on a conflict, as
+[cleanup passes](../../../packages/metrics/README.md#cleanup-passes) explains.
 
 Then survey once more and report each targeted directory's `dup` count at the
 start and end of the campaign, and its baseline entry.

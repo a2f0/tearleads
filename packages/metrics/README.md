@@ -102,7 +102,12 @@ When a pass's pull requests have merged:
    and do not need backfilling.
 2. Ship `packages/metrics/data/codebaseLines.json`, and
    `packages/metrics/data/apiSurface.json` when the same run changed it,
-   through `ship-pr` as `chore(metrics): record cleanup passes`.
+   through `ship-pr` as `chore(metrics): record cleanup passes`. The
+   collectors walk `HEAD`'s first-parent history, which on a branch that
+   merged `main` runs through the branch's own commits. So when GitHub
+   reports a conflict in these files, merge the pinned base, regenerate both
+   in a clean checkout detached at the newly fetched `origin/main`, and copy
+   them over rather than resolving the data by hand.
 3. Once that merges, publish from the updated `main` with
    `scripts/deploy/deployProductionMetrics.sh --skip-terraform`, plus
    `scripts/deploy/deployStagingMetrics.sh --skip-terraform` while staging
