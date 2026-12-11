@@ -130,7 +130,7 @@
     "packages/app/src/providers/db": 801,
     "packages/app/src/providers/identity": 378,
     "packages/app/src/providers/local-keyring": 290,
-    "packages/app/src/providers/sdk": 981,
+    "packages/app/src/providers/sdk": 983,
     "packages/app/src/providers/seed": 256,
     "packages/app/src/providers/system-bootstrap": 284,
     "packages/app/src/shell/pane/tests": 2176,
