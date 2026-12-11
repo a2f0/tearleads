@@ -1,0 +1,62 @@
+//! Organization administration and Root administration imperative workflows
+//! over `tearleads-client` I/O ports (`StoragePort`, `HttpPort`, `ClockPort`,
+//! `RngPort`) and `tearleads-core` keying/PQC primitives.
+
+/// Authenticated JSON HTTP client with `GET`/`POST`/`PUT`/`DELETE` body support,
+/// Bearer auth, API version tracking, and `202` principal-history preparation retry.
+pub mod http;
+/// Organization billing workflows (status, history, management URL, trial, native
+/// eligibility/claim, Stripe checkout/portal/cancel/plan change, presentation view).
+pub mod org_billing;
+mod org_billing_parse;
+/// Typed models for organization billing snapshots, history, eligibility, and Stripe plans.
+pub mod org_billing_types;
+/// Organization creation (`POST /organizations`), durable provisioning attempts,
+/// and purged-organization replacement recovery.
+pub mod org_create;
+/// On-device SQLite organization data-usage measurement.
+pub mod org_device_usage;
+/// Organization container share/revoke, profile & roster management, 2FA toggle,
+/// and user memberships.
+pub mod org_grants;
+/// Signed organization leave requests (authoring, verification, filing, withdrawal).
+pub mod org_leave;
+/// Organization read-model v6 reconciler, committed-delta application, and snapshot reads.
+pub mod org_read_model;
+mod org_read_model_parse;
+/// Purged personal-organization replacement authorization signing, verification, and pinning.
+pub mod org_replacement;
+/// Organization data-usage snapshot sync, local snapshot reads, and pending blob deletions.
+pub mod org_usage;
+/// Pending blob deletions wire parser and organization listing.
+pub mod pending_blobs;
+/// Paged principal & projection policy history verification and Merkle index persistence.
+pub mod policy_history;
+/// Organization display policy history, directory payload hash verification, and diffs.
+pub mod policy_history_org;
+/// Merkle inclusion-proof resolution and entry verification against persisted history.
+pub mod policy_history_proof;
+mod policy_history_walk;
+/// Durable write-ahead journal for principal policy mutations with fail-closed recovery.
+pub mod policy_journal;
+mod policy_journal_codec;
+/// Core principal policy authoring, ML-KEM-1024 envelope wrapping, and ML-DSA-87 signing.
+pub mod policy_mutations;
+/// Group container-grant policy mutations and organization directory successor builders.
+pub mod policy_mutations_grants;
+/// High-level principal policy builders (initial group/org, add/remove member, rotate key).
+pub mod policy_mutations_ops;
+/// Principal policy wire types and v2 `OrganizationAuthorityDescriptor` codec.
+pub mod policy_types;
+/// Authenticated Root Admin API client covering all 18 `/root/*` endpoints with
+/// fail-closed [`root::RootAdminContext`] gating.
+pub mod root;
+/// Root Admin endpoints for ops-health, scheduled jobs/runs, RevenueCat, and audit trail.
+pub mod root_ops;
+mod root_ops_parse;
+/// Typed models for root admin ops-health reports and scheduled job/run inspection.
+pub mod root_ops_types;
+mod root_parse;
+/// Typed models for root admin identities, organizations, usage, RevenueCat, and audit trail.
+pub mod root_types;
+mod wire;

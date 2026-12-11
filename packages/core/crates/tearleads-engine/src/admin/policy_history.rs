@@ -1,0 +1,266 @@
+//! Paged principal & projection policy history fetching and orchestration.
+
+use serde_json::Value;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
+
+use super::http::AdminHttpClient;
+pub use super::policy_history_proof::load_verified_principal_history_entry;
+use super::policy_history_walk::{
+    HistoryWalkState, checkpoint_to_json, extract_state_hash, finalize_verified_history,
+    parse_policy_page, validate_principal_kind, walk_and_verify_page,
+};
+use super::policy_types::PrincipalHeadRef;
+use super::wire::push_query_param;
+use crate::sync::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::{SyncError, is_sha256_hex, validate_path_segment};
+
+const MAX_HISTORY_PAGES: usize = 512;
+
+/// Canonical `principal_history_*` scope identifier (`"{principal_type}:{principal_id}"`).
+#[must_use]
+pub fn principal_history_scope_id(principal_type: &str, principal_id: &str) -> String {
+    format!("{principal_type}:{principal_id}")
+}
+
+/// Request parameters for [`fetch_and_verify_principal_policy_history`].
+#[derive(Debug, Clone, Copy)]
+pub struct PrincipalHistoryFetchRequest<'a> {
+    /// Owning organization identifier.
+    pub organization_id: &'a str,
+    /// `"organization"` or `"group"`.
+    pub principal_type: &'a str,
+    /// Principal UUID.
+    pub principal_id: &'a str,
+    /// Optional pinned head `stateHash` (when `None`, performs unpinned discovery on page 1).
+    pub pinned_state_hash: Option<&'a str>,
+    /// Trusted signer ML-DSA-87 public keys.
+    pub signers: &'a [PrincipalPolicySignerKey],
+    /// Optional external-authority anchor JSON.
+    pub external_authority: Option<&'a Value>,
+    /// Expected head references that must appear in the verified chain.
+    pub expected_references: &'a [PrincipalHeadRef],
+    /// Current ISO-8601 timestamp for checkpoint persistence.
+    pub now_iso: &'a str,
+    /// Current epoch milliseconds for stage `touched_at`.
+    pub now_epoch_ms: i64,
+    /// Optional unique stage ID.
+    pub stage_id: Option<&'a str>,
+}
+
+/// Request parameters for [`fetch_and_verify_projection_policy_history`].
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectionHistoryFetchRequest<'a> {
+    /// Owning organization identifier.
+    pub organization_id: &'a str,
+    /// `"organization"` or `"group"`.
+    pub principal_type: &'a str,
+    /// Principal UUID.
+    pub principal_id: &'a str,
+    /// Opaque server `grant` query token (`GET /principals/history?grant=...`).
+    pub grant: &'a str,
+    /// Optional client-held signed `currentState` JSON matching `known_state_hash`.
+    pub known_current_state: Option<&'a Value>,
+    /// Trusted signer ML-DSA-87 public keys.
+    pub signers: &'a [PrincipalPolicySignerKey],
+    /// Optional external-authority anchor JSON.
+    pub external_authority: Option<&'a Value>,
+    /// Expected head references that must appear in the verified chain.
+    pub expected_references: &'a [PrincipalHeadRef],
+    /// Current ISO-8601 timestamp for checkpoint persistence.
+    pub now_iso: &'a str,
+    /// Current epoch milliseconds for stage `touched_at`.
+    pub now_epoch_ms: i64,
+}
+
+/// Verified summary produced after paging, checking ML-DSA-87 signatures, and
+/// persisting the Merkle history index for a principal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedPrincipalHistorySummary {
+    /// Principal scope identifier (`"{type}:{id}"`).
+    pub scope_id: String,
+    /// Verified final head reference.
+    pub head: PrincipalHeadRef,
+    /// Verified Merkle index root hash (64-hex lowercase).
+    pub index_root_hash: String,
+    /// Total verified entries (`== head.version`).
+    pub tree_size: u64,
+    /// Number of HTTP pages fetched.
+    pub pages_fetched: usize,
+}
+
+/// Pages `GET /principals/{principal_type}/{principal_id}/policy`, verifies every
+/// chain link & ML-DSA-87 signature, enforces `principal_policy_checkpoints`
+/// anti-rollback/equivocation, and persists entries, Merkle nodes, stage, and prefix.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid IDs, HTTP error, signature/chain/checkpoint refusal,
+/// pagination loop/stall, or storage failure.
+pub fn fetch_and_verify_principal_policy_history<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    req: &PrincipalHistoryFetchRequest<'_>,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    validate_principal_kind(req.principal_type)?;
+    validate_path_segment(req.principal_id, "principalId")?;
+    if let Some(hash) = req.pinned_state_hash
+        && !is_sha256_hex(hash)
+    {
+        return Err(SyncError::Protocol(
+            "pinned stateHash must be 64-hex".to_owned(),
+        ));
+    }
+    let checkpoint = pin_principal_policy_owner(
+        storage,
+        req.principal_type,
+        req.principal_id,
+        req.organization_id,
+    )?;
+    let cp_json = checkpoint_to_json(&checkpoint.pin);
+    let mut walk = HistoryWalkState::new();
+    let mut after_version: u64 = 0;
+    let mut active_pin = req.pinned_state_hash.map(str::to_owned);
+
+    for _ in 0..MAX_HISTORY_PAGES {
+        let mut path = format!(
+            "/principals/{}/{}/policy",
+            req.principal_type, req.principal_id
+        );
+        if let Some(pin) = active_pin.as_deref() {
+            push_query_param(&mut path, "stateHash", pin);
+            push_query_param(&mut path, "afterVersion", &after_version.to_string());
+        }
+        let body = client.get_json(&path, true)?;
+        let slice = parse_policy_page(&body, after_version, None)?;
+        if active_pin.is_none() {
+            active_pin = Some(extract_state_hash(&slice.current_state)?);
+        }
+        walk_and_verify_page(
+            &mut walk,
+            req.principal_type,
+            req.principal_id,
+            &slice.entries,
+            req.signers,
+            req.external_authority,
+            req.expected_references,
+            cp_json.as_ref(),
+            slice.next_after_version.is_some(),
+        )?;
+        match slice.next_after_version {
+            Some(next) if next > after_version => after_version = next,
+            Some(_) => {
+                return Err(SyncError::Protocol(
+                    "principal history cursor did not advance".to_owned(),
+                ));
+            }
+            None => {
+                return finalize_verified_history(
+                    storage,
+                    &mut walk,
+                    req.organization_id,
+                    req.principal_type,
+                    req.principal_id,
+                    &slice.current_state,
+                    &checkpoint.pin,
+                    req.now_iso,
+                    req.now_epoch_ms,
+                    req.stage_id,
+                );
+            }
+        }
+    }
+    Err(SyncError::Protocol(
+        "principal policy history exceeded maximum page cap".to_owned(),
+    ))
+}
+
+/// Pages `GET /principals/history?grant=...&afterVersion=...[&knownStateHash=...]`,
+/// verifies every chain link & ML-DSA-87 signature, enforces local checkpoints, and
+/// persists the Merkle history index.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid grant/IDs, HTTP error, cryptographic refusal,
+/// missing `currentState` when `known_current_state` is absent, or storage failure.
+pub fn fetch_and_verify_projection_policy_history<S, H, K>(
+    storage: &mut S,
+    client: &mut AdminHttpClient<'_, H, K>,
+    req: &ProjectionHistoryFetchRequest<'_>,
+) -> Result<VerifiedPrincipalHistorySummary, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    validate_principal_kind(req.principal_type)?;
+    validate_path_segment(req.principal_id, "principalId")?;
+    if req.grant.is_empty() || req.grant.len() > 4096 {
+        return Err(SyncError::Protocol(
+            "projection history grant must be 1..=4096 bytes".to_owned(),
+        ));
+    }
+    let known_hash = req
+        .known_current_state
+        .map(extract_state_hash)
+        .transpose()?;
+    let checkpoint = pin_principal_policy_owner(
+        storage,
+        req.principal_type,
+        req.principal_id,
+        req.organization_id,
+    )?;
+    let cp_json = checkpoint_to_json(&checkpoint.pin);
+    let mut walk = HistoryWalkState::new();
+    let mut after_version: u64 = 0;
+
+    for _ in 0..MAX_HISTORY_PAGES {
+        let mut path = "/principals/history".to_owned();
+        push_query_param(&mut path, "grant", req.grant);
+        push_query_param(&mut path, "afterVersion", &after_version.to_string());
+        if let Some(hash) = known_hash.as_deref() {
+            push_query_param(&mut path, "knownStateHash", hash);
+        }
+        let body = client.get_json(&path, true)?;
+        let slice = parse_policy_page(&body, after_version, req.known_current_state)?;
+        walk_and_verify_page(
+            &mut walk,
+            req.principal_type,
+            req.principal_id,
+            &slice.entries,
+            req.signers,
+            req.external_authority,
+            req.expected_references,
+            cp_json.as_ref(),
+            slice.next_after_version.is_some(),
+        )?;
+        match slice.next_after_version {
+            Some(next) if next > after_version => after_version = next,
+            Some(_) => {
+                return Err(SyncError::Protocol(
+                    "projection history cursor did not advance".to_owned(),
+                ));
+            }
+            None => {
+                return finalize_verified_history(
+                    storage,
+                    &mut walk,
+                    req.organization_id,
+                    req.principal_type,
+                    req.principal_id,
+                    &slice.current_state,
+                    &checkpoint.pin,
+                    req.now_iso,
+                    req.now_epoch_ms,
+                    None,
+                );
+            }
+        }
+    }
+    Err(SyncError::Protocol(
+        "projection policy history exceeded maximum page cap".to_owned(),
+    ))
+}
