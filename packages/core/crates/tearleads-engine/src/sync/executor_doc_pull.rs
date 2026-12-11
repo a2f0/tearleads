@@ -31,6 +31,7 @@ use super::document_sync_wire::{
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::build_document_write_authorizations_for_updates;
+use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
 use super::executor_keys::recover_document_deks_for_pull;
 use super::executor_trust::fetch_and_verify_document_projection;
@@ -41,7 +42,6 @@ use super::peer_rebase::{
 use super::projections_citations::HeldProjectionCitations;
 use super::tail_settlement::reconstruct_document_from_storage;
 
-const MAX_STATE_STALE_RETRIES: u32 = 3;
 const MAX_PULL_PAGES_PER_SYNC: u32 = 64;
 
 /// Derives the deterministic per-document Loro peer ID when `documents.peer_salt`

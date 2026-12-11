@@ -10,7 +10,7 @@ use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::containers::{TombstoneReason, get_container};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::device_signer_name;
@@ -26,7 +26,9 @@ use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::test_support::{FixedClock, TestRng};
 
 use super::containers_apply::apply_parent_lane_page;
-use super::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
+use super::containers_types::{
+    ContainerSummaryWire, ContainerTombstoneWire, ParentLaneCrawlOutcome,
+};
 use super::coordinator::SyncLaneExecutor;
 use super::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use super::document_sync_types::WriterKeyIdentity;
@@ -255,40 +257,44 @@ fn parse_document_sync_response_handles_authorization_targets_field() {
     assert!(parse_document_sync_response(&bad, "doc-1", 1).is_err());
 }
 
-#[test]
-fn root_lane_accepts_shared_subfolder_while_child_lane_rejects_mismatched_parent() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
-    let shared_child = ContainerSummaryWire {
-        id: "shared-sub".to_owned(),
+fn make_summary(id: &str, parent_id: Option<&str>, access: &str) -> ContainerSummaryWire {
+    ContainerSummaryWire {
+        id: id.to_owned(),
         organization_id: "org-1".to_owned(),
-        parent_id: Some("inaccessible-alice-root".to_owned()),
-        effective_access_level: "write".to_owned(),
-        metadata_document_id: "meta-1".to_owned(),
+        parent_id: parent_id.map(str::to_owned),
+        effective_access_level: access.to_owned(),
+        metadata_document_id: format!("meta-{id}"),
         system_slot: None,
         restoration_id: None,
         created_at: "2026-04-07T00:00:00.000Z".to_owned(),
         updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
-    };
+    }
+}
+
+#[test]
+fn root_lane_accepts_shared_subfolder_while_child_lane_rejects_mismatched_parent() {
+    let mut storage = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let shared_child = make_summary("shared-sub", Some("inaccessible-alice-root"), "write");
     let mut root_out = ParentLaneCrawlOutcome::default();
-    let applied = apply_parent_lane_page(
-        &mut storage,
-        &ContainerSyncLane::Parent(None),
-        None,
-        std::slice::from_ref(&shared_child),
-        &[],
-        None,
-        "rev-1",
-        "2026-04-07T00:00:00.000Z",
-        &mut root_out,
-    )
-    .unwrap();
-    assert!(applied);
+    assert!(
+        apply_parent_lane_page(
+            &mut storage,
+            &ContainerSyncLane::Parent(None),
+            None,
+            std::slice::from_ref(&shared_child),
+            &[],
+            None,
+            "rev-1",
+            "2026-04-07T00:00:00.000Z",
+            &mut root_out,
+        )
+        .unwrap()
+    );
     let stored = get_container(&mut storage, "shared-sub").unwrap().unwrap();
     assert_eq!(stored.parent_id.as_deref(), Some("inaccessible-alice-root"));
     assert!(stored.root_lane_member);
 
-    let mut child_out = ParentLaneCrawlOutcome::default();
     let err = apply_parent_lane_page(
         &mut storage,
         &ContainerSyncLane::Parent(Some("other-parent".to_owned())),
@@ -298,12 +304,100 @@ fn root_lane_accepts_shared_subfolder_while_child_lane_rejects_mismatched_parent
         None,
         "rev-2",
         "2026-04-07T00:00:00.000Z",
-        &mut child_out,
+        &mut ParentLaneCrawlOutcome::default(),
     )
     .unwrap_err();
     assert!(
         err.to_string()
             .contains("disagrees with requested parent lane")
+    );
+}
+
+#[test]
+fn root_lane_refuses_items_and_tombstones_citing_locally_held_parent() {
+    let mut storage = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let items = [
+        make_summary("local-root", None, "admin"),
+        make_summary("shared-sub", Some("inaccessible-alice-root"), "write"),
+    ];
+    assert!(
+        apply_parent_lane_page(
+            &mut storage,
+            &ContainerSyncLane::Parent(None),
+            None,
+            &items,
+            &[],
+            None,
+            "rev-1",
+            "2026-04-07T00:00:00.000Z",
+            &mut ParentLaneCrawlOutcome::default(),
+        )
+        .unwrap()
+    );
+    let shared_tomb = ContainerTombstoneWire {
+        container_id: "shared-sub".to_owned(),
+        parent_id: Some("inaccessible-alice-root".to_owned()),
+        reason: TombstoneReason::AccessRevoked,
+        updated_at: "2026-04-07T00:01:00.000Z".to_owned(),
+    };
+    assert!(
+        apply_parent_lane_page(
+            &mut storage,
+            &ContainerSyncLane::Parent(None),
+            None,
+            &[],
+            &[shared_tomb],
+            None,
+            "rev-2",
+            "2026-04-07T00:01:00.000Z",
+            &mut ParentLaneCrawlOutcome::default(),
+        )
+        .unwrap()
+    );
+    assert!(get_container(&mut storage, "shared-sub").unwrap().is_none());
+
+    let smuggled_item = make_summary("child-of-local-root", Some("local-root"), "admin");
+    let item_err = apply_parent_lane_page(
+        &mut storage,
+        &ContainerSyncLane::Parent(None),
+        None,
+        &[smuggled_item],
+        &[],
+        None,
+        "rev-3",
+        "2026-04-07T00:02:00.000Z",
+        &mut ParentLaneCrawlOutcome::default(),
+    )
+    .unwrap_err();
+    assert!(
+        item_err
+            .to_string()
+            .contains("cites accessible parentId local-root")
+    );
+
+    let smuggled_tomb = ContainerTombstoneWire {
+        container_id: "child-of-local-root".to_owned(),
+        parent_id: Some("local-root".to_owned()),
+        reason: TombstoneReason::Deleted,
+        updated_at: "2026-04-07T00:03:00.000Z".to_owned(),
+    };
+    let tomb_err = apply_parent_lane_page(
+        &mut storage,
+        &ContainerSyncLane::Parent(None),
+        None,
+        &[],
+        &[smuggled_tomb],
+        None,
+        "rev-4",
+        "2026-04-07T00:03:00.000Z",
+        &mut ParentLaneCrawlOutcome::default(),
+    )
+    .unwrap_err();
+    assert!(
+        tomb_err
+            .to_string()
+            .contains("cites accessible parentId local-root")
     );
 }
 

@@ -27,6 +27,10 @@ mod scenarios_doc;
 
 use std::time::Duration;
 
+use tearleads_core::canonical::device_signer_name;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_engine::sync::document_pull::WriterKeyIdentity;
+use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::ContainerShareRecipient;
 use tearleads_engine::sync::mutations::workflows::{
     create_container, rekey_container, share_container,
@@ -68,6 +72,55 @@ fn live_api_01_auth_device_chain_key_recovery_and_realtime_ws() {
 
     assert_eq!(alice1.own_chain.devices.len(), 2);
     assert_eq!(alice2.own_chain.devices.len(), 2);
+    assert_eq!(alice1.own_state_hashes.len(), 2);
+    let alice_h1 = &alice1.own_state_hashes[0];
+    let alice_h2 = &alice1.own_state_hashes[1];
+    let d1_fp = hex_lower(&sha256_bytes(&provision.alice.devices[0].signing_pk));
+    let d2_fp = hex_lower(&sha256_bytes(&provision.alice.devices[1].signing_pk));
+    let d1_at_h1 = device_signer_name(&provision.alice.devices[0].device_id, alice_h1).unwrap();
+    let d1_at_h2 = device_signer_name(&provision.alice.devices[0].device_id, alice_h2).unwrap();
+    let d2_at_h1 = device_signer_name(&provision.alice.devices[1].device_id, alice_h1).unwrap();
+    let d2_at_h2 = device_signer_name(&provision.alice.devices[1].device_id, alice_h2).unwrap();
+    assert!(
+        bob.executor
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new(
+                &provision.alice.user_id,
+                &d1_at_h1,
+                &d1_fp
+            )),
+        "Bob must retain Alice Device 1 trust at earlier v1 head"
+    );
+    assert!(
+        bob.executor
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new(
+                &provision.alice.user_id,
+                &d1_at_h2,
+                &d1_fp
+            )),
+        "Bob must trust Alice Device 1 at current v2 head"
+    );
+    assert!(
+        !bob.executor
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new(
+                &provision.alice.user_id,
+                &d2_at_h1,
+                &d2_fp
+            )),
+        "Bob must NOT trust Alice Device 2 at v1 before enrollment"
+    );
+    assert!(
+        bob.executor
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new(
+                &provision.alice.user_id,
+                &d2_at_h2,
+                &d2_fp
+            )),
+        "Bob must trust Alice Device 2 at v2 after enrollment"
+    );
     assert_eq!(
         *alice1.recovered_epoch1_secret, *alice2.recovered_epoch1_secret,
         "Device 1 and Device 2 must unwrap identical epoch-1 user encryption secrets via /auth/device-state/keys"

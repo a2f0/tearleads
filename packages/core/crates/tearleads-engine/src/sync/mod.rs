@@ -60,6 +60,9 @@ pub mod error;
 pub mod executor;
 mod executor_attach;
 mod executor_authz;
+#[cfg(test)]
+mod executor_chain_tests;
+mod executor_chains;
 mod executor_doc;
 mod executor_doc_ops;
 mod executor_doc_pull;

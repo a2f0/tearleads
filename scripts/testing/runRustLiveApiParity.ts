@@ -102,14 +102,17 @@ async function waitForReadyOrigin(
       );
     }
     buffer += decoder.decode(next.value, { stream: true });
-    for (const line of buffer.split("\n")) {
-      const trimmed = line.trim();
+    let newlineIdx = buffer.indexOf("\n");
+    while (newlineIdx !== -1) {
+      const trimmed = buffer.slice(0, newlineIdx).trim();
+      buffer = buffer.slice(newlineIdx + 1);
       if (trimmed.startsWith("READY ")) {
         const origin = trimmed.slice("READY ".length).trim();
         if (origin.startsWith("http://127.0.0.1:")) {
           return origin;
         }
       }
+      newlineIdx = buffer.indexOf("\n");
     }
   }
   throw new Error(
@@ -180,8 +183,14 @@ async function main(): Promise<void> {
     },
   );
 
-  const forwardSignal = () => {
-    serverProc.kill("SIGTERM");
+  let cargoProc: Bun.Subprocess<"ignore", "inherit", "inherit"> | undefined;
+  const forwardSignal = (signal: NodeJS.Signals) => {
+    if (cargoProc && cargoProc.exitCode === null) {
+      cargoProc.kill(signal);
+    }
+    if (serverProc.exitCode === null) {
+      serverProc.kill("SIGTERM");
+    }
   };
   process.on("SIGINT", forwardSignal);
   process.on("SIGTERM", forwardSignal);
@@ -197,7 +206,7 @@ async function main(): Promise<void> {
     drainPromise = drainReaderInBackground(stdoutReader);
 
     const extraCargoArgs = process.argv.slice(2);
-    const cargoProc = Bun.spawn(
+    cargoProc = Bun.spawn(
       [
         "cargo",
         "test",

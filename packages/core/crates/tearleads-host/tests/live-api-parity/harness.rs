@@ -26,7 +26,8 @@ use tearleads_engine::sync::auth::{AuthenticateOptions, fetch_and_pin_user_ident
 use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::device_chain::{
-    SyncUserDeviceChainParams, fetch_and_open_user_device_keys, sync_user_device_chain,
+    SyncUserDeviceChainParams, SyncedUserDeviceChain, fetch_and_open_user_device_keys,
+    sync_user_device_chain,
 };
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -59,6 +60,7 @@ pub struct LiveClient {
     pub engine: SyncEngine,
     pub executor: DefaultSyncLaneExecutor,
     pub own_chain: UserDeviceChain,
+    pub own_state_hashes: Vec<String>,
     pub recovered_epoch1_secret: Zeroizing<[u8; 32]>,
     pub user_id: String,
 }
@@ -144,14 +146,26 @@ impl LiveClient {
         let mut client = engine
             .http_client(&mut http, &clock)
             .expect("engine http_client");
-        let alice_chain = pin_and_verify_user_chain(store.db_mut(), &mut client, &provision.alice);
-        let bob_chain = pin_and_verify_user_chain(store.db_mut(), &mut client, &provision.bob);
+        let alice_synced = pin_and_verify_user_chain(store.db_mut(), &mut client, &provision.alice);
+        let bob_synced = pin_and_verify_user_chain(store.db_mut(), &mut client, &provision.bob);
 
-        let (own_chain, own_head_state) = if user.user_id == provision.alice.user_id {
-            alice_chain.clone()
+        let own_synced = if user.user_id == provision.alice.user_id {
+            &alice_synced
         } else {
-            bob_chain.clone()
+            &bob_synced
         };
+        let own_chain = own_synced.chain.clone();
+        let own_state_hashes: Vec<String> = own_synced
+            .advance
+            .state_hashes
+            .iter()
+            .map(|h| hex_lower(h))
+            .collect();
+        let own_head_state = own_synced
+            .advance
+            .head
+            .clone()
+            .expect("verified own chain head state");
         let recovered = fetch_and_open_user_device_keys(
             &mut client,
             &crypto,
@@ -188,22 +202,22 @@ impl LiveClient {
             signer_public_key: device.signing_pk.clone(),
             signer_secret_key: device.signing_sk.clone(),
         };
-        let alice_h = alice_chain
-            .0
+        let alice_h = alice_synced
+            .chain
             .head_state_hash
             .clone()
             .unwrap_or_else(|| provision.alice.user_device_state_hash.clone());
-        let bob_h = bob_chain
-            .0
+        let bob_h = bob_synced
+            .chain
             .head_state_hash
             .clone()
             .unwrap_or_else(|| provision.bob.user_device_state_hash.clone());
         let mut executor = DefaultSyncLaneExecutor::new(author, caller_keys, APP_KIND, peer_id);
         executor
-            .register_trusted_user_chain(&provision.alice.root_signing_pk, alice_chain.0)
+            .register_synced_user_chain(&provision.alice.root_signing_pk, &alice_synced)
             .expect("Alice chain");
         executor
-            .register_trusted_user_chain(&provision.bob.root_signing_pk, bob_chain.0)
+            .register_synced_user_chain(&provision.bob.root_signing_pk, &bob_synced)
             .expect("Bob chain");
         for (target_user, head_hash) in [(&provision.alice, alice_h), (&provision.bob, bob_h)] {
             executor.register_user_target(UserEncryptionTarget {
@@ -226,6 +240,7 @@ impl LiveClient {
             engine,
             executor,
             own_chain,
+            own_state_hashes,
             recovered_epoch1_secret: epoch1_secret,
             user_id: user.user_id.clone(),
         }
@@ -315,13 +330,13 @@ impl LiveClient {
         new_text: &str,
         forced_update_id: Option<String>,
     ) -> String {
-        let recon = reconstruct_document_from_storage(
-            self.store.db_mut(),
-            APP_KIND,
-            local_id,
-            self.executor.peer_id(),
-        )
-        .expect("reconstruct doc for edit");
+        let doc_peer_id = self
+            .executor
+            .peer_id_for_document(self.store.db_mut(), APP_KIND, local_id)
+            .expect("peer_id_for_document");
+        let recon =
+            reconstruct_document_from_storage(self.store.db_mut(), APP_KIND, local_id, doc_peer_id)
+                .expect("reconstruct doc for edit");
         let before_vv = encode_version_vector(&recon.doc);
         set_document_text(&recon.doc, new_text).expect("set_document_text");
         let bytes = export_updates_since(&recon.doc, Some(&before_vv)).expect("export delta");
@@ -348,14 +363,13 @@ impl LiveClient {
     }
 
     pub fn reconstruct_doc(&mut self, local_id: &str) -> LoroDoc {
-        reconstruct_document_from_storage(
-            self.store.db_mut(),
-            APP_KIND,
-            local_id,
-            self.executor.peer_id(),
-        )
-        .expect("reconstruct doc")
-        .doc
+        let doc_peer_id = self
+            .executor
+            .peer_id_for_document(self.store.db_mut(), APP_KIND, local_id)
+            .expect("peer_id_for_document");
+        reconstruct_document_from_storage(self.store.db_mut(), APP_KIND, local_id, doc_peer_id)
+            .expect("reconstruct doc")
+            .doc
     }
 
     pub fn read_note_text_and_title(&mut self, local_id: &str) -> (String, String) {
@@ -371,10 +385,7 @@ fn pin_and_verify_user_chain(
     storage: &mut tearleads_sqlite::NativeSqliteConnection,
     client: &mut SyncHttpClient<'_, NativeHttpPort, NativeClock>,
     user: &ProvisionedUser,
-) -> (
-    UserDeviceChain,
-    tearleads_core::keying::device::state::UserDeviceState,
-) {
+) -> SyncedUserDeviceChain {
     let pin = fetch_and_pin_user_identity(
         storage,
         client,
@@ -387,7 +398,7 @@ fn pin_and_verify_user_chain(
         pin.signing_key_fingerprint,
         hex_lower(&sha256_bytes(&user.root_signing_pk))
     );
-    let synced = sync_user_device_chain(
+    sync_user_device_chain(
         storage,
         client,
         SyncUserDeviceChainParams {
@@ -398,7 +409,5 @@ fn pin_and_verify_user_chain(
             now_iso: NOW_ISO,
         },
     )
-    .expect("sync_user_device_chain via GET /auth/device-states/{uid}");
-    let head = synced.advance.head.expect("verified chain head state");
-    (synced.chain, head)
+    .expect("sync_user_device_chain via GET /auth/device-states/{uid}")
 }

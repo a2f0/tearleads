@@ -1,25 +1,23 @@
 //! Cryptographic trust helpers for [`super::executor::DefaultSyncLaneExecutor`]:
-//! device-chain signer registration, verified projection fetching with
-//! held-citation eviction retry, and post-verification citation caching.
+//! verified projection fetching with held-citation eviction retry and
+//! post-verification citation caching.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_core::canonical::device_signer_name;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::device::progress::{HeldSigningKey, UserDeviceChain};
 
 use crate::blobs::BlobStorePort;
 
 use super::SyncError;
 use super::coordinator_types::SyncLaneExecutor;
+use super::document_stale_heal_support::collect_document_container_keks;
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_attach::execute_attachment_sync;
 use super::executor_doc::execute_document_sync;
+use super::executor_keys::unwrap_and_cache_container_keks;
 use super::executor_principals::warm_referenced_group_policies_for_projection;
-use super::hex_lower;
 use super::http::SyncHttpClient;
 use super::mutations::author::GroupPrincipalPolicyRef;
 use super::mutations::projection_verify::{
@@ -30,74 +28,6 @@ use super::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
     UsedHeldCitations, to_served_access_manifest_bundle,
 };
-
-/// Registers a user's root identity key (`signing-key:<root_fp>`, `"root"`) and
-/// every *active* verified device signing key held in `chain` into `signers`,
-/// evicting any previously registered keys for `chain.user_id` once all active
-/// key fingerprints in `chain` have been verified (so removed/revoked devices
-/// are never trusted as current signers).
-pub(super) fn register_chain_signers(
-    signers: &mut BTreeMap<WriterKeyIdentity, Vec<u8>>,
-    root_signing_public_key: &[u8],
-    chain: &UserDeviceChain,
-) -> Result<(), SyncError> {
-    let root_fp = hex_lower(&sha256_bytes(root_signing_public_key));
-    if root_fp != chain.root_signing_key_fingerprint {
-        return Err(SyncError::Crypto(format!(
-            "root signing public key fingerprint disagrees with device chain for {}",
-            chain.user_id
-        )));
-    }
-    let mut next_entries: Vec<(WriterKeyIdentity, Vec<u8>)> = Vec::new();
-    let root_device_id = format!("signing-key:{root_fp}");
-    next_entries.push((
-        WriterKeyIdentity::new(&chain.user_id, &root_device_id, &root_fp),
-        root_signing_public_key.to_vec(),
-    ));
-    next_entries.push((
-        WriterKeyIdentity::new(&chain.user_id, "root", &root_fp),
-        root_signing_public_key.to_vec(),
-    ));
-    for dev in &chain.devices {
-        if !dev.active {
-            continue;
-        }
-        if let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key {
-            let actual_fp = hex_lower(&sha256_bytes(pk));
-            if actual_fp != dev.signing_key_fingerprint {
-                return Err(SyncError::Crypto(format!(
-                    "device {} signing public key disagrees with signed chain fingerprint",
-                    dev.device_id
-                )));
-            }
-            if let Some(ref head_sh) = chain.head_state_hash
-                && let Some(signer_name) = device_signer_name(&dev.device_id, head_sh)
-            {
-                next_entries.push((
-                    WriterKeyIdentity::new(
-                        &chain.user_id,
-                        &signer_name,
-                        &dev.signing_key_fingerprint,
-                    ),
-                    pk.clone(),
-                ));
-            }
-            next_entries.push((
-                WriterKeyIdentity::new(
-                    &chain.user_id,
-                    &dev.device_id,
-                    &dev.signing_key_fingerprint,
-                ),
-                pk.clone(),
-            ));
-        }
-    }
-    signers.retain(|id, _| id.writer_user_id != chain.user_id);
-    for (id, pk) in next_entries {
-        let _ = signers.insert(id, pk);
-    }
-    Ok(())
-}
 
 /// Fetches, warms any referenced `group` principal policies (and caller group
 /// ML-KEM unwrap keys), and cryptographically verifies a single
@@ -367,6 +297,87 @@ pub(super) fn cache_verified_document_projection(
             }
         }
     }
+}
+
+/// Unwraps current (and optionally unrecovered historical `/kek-log`) container
+/// KEKs along a verified `DocumentWriterProjection`'s authorizing paths.
+pub(super) fn hydrate_projection_keks<H, K, C>(
+    exec: &mut DefaultSyncLaneExecutor,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    doc_projection: &Value,
+    recover_history: bool,
+) -> Result<(), SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let collected = collect_document_container_keks(
+        crypto,
+        doc_projection,
+        exec.caller_keys(),
+        exec.known_container_keks(),
+    )?;
+    for (k, v) in collected {
+        let _ = exec.known_container_keks_mut().insert(k, v);
+    }
+    if let Some(paths) = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+    {
+        let caller = exec.caller_keys().clone();
+        let mut any_ok = false;
+        let mut first_err: Option<SyncError> = None;
+        for p in paths {
+            let leaf = p
+                .get("containerKeks")
+                .and_then(Value::as_array)
+                .and_then(|a| a.last());
+            let cid = leaf
+                .and_then(|k| k.get("containerId"))
+                .and_then(Value::as_str);
+            let ep = leaf
+                .and_then(|k| k.get("containerKeyEpoch"))
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok());
+            let need_log = recover_history
+                && ep.is_some_and(|e| {
+                    e > 1
+                        && cid.is_some_and(|id| {
+                            exec.recovered_kek_log_epochs_mut()
+                                .get(id)
+                                .copied()
+                                .is_none_or(|prev| prev < e)
+                        })
+                });
+            if recover_history && !need_log {
+                any_ok = true;
+                continue;
+            }
+            match unwrap_and_cache_container_keks(
+                client,
+                crypto,
+                p,
+                &caller,
+                exec.known_container_keks_mut(),
+                need_log,
+            ) {
+                Ok(_) => {
+                    if need_log && let (Some(id), Some(e)) = (cid, ep) {
+                        let _ = exec.recovered_kek_log_epochs_mut().insert(id.to_owned(), e);
+                    }
+                    any_ok = true;
+                }
+                Err(err) if first_err.is_none() => first_err = Some(err),
+                Err(_) => {}
+            }
+        }
+        if !any_ok && let Some(err) = first_err {
+            return Err(err);
+        }
+    }
+    Ok(())
 }
 
 impl<S, H, B, C, K, R> SyncLaneExecutor<S, H, B, C, K, R> for DefaultSyncLaneExecutor

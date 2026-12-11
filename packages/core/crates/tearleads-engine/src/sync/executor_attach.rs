@@ -25,14 +25,15 @@ use super::attachments::{
     reconcile_removed_attachment_slots, upload_and_bind_document_attachment,
 };
 use super::document_pull::read_sendable_processed_cursor;
-use super::document_stale_heal_support::{collect_document_container_keks, req_field};
+use super::document_stale_heal_support::req_field;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::build_current_document_authorization;
 use super::executor_doc::execute_document_sync;
 use super::executor_doc_pull::resolve_document_peer_id;
-use super::executor_keys::{build_attachment_access_material, unwrap_and_cache_container_keks};
+use super::executor_keys::build_attachment_access_material;
 use super::executor_trust::{
     fetch_and_verify_document_projection, fetch_and_verify_document_projection_cached,
+    hydrate_projection_keks,
 };
 use super::http::SyncHttpClient;
 use super::projections_citations::HeldProjectionCitations;
@@ -82,7 +83,7 @@ where
         document_id,
         now_iso,
     )?;
-    hydrate_projection_keks(exec, client, crypto, &doc_projection)?;
+    hydrate_projection_keks(exec, client, crypto, &doc_projection, false)?;
 
     let initial_access = build_attachment_access_material(&doc_projection, document_id)?;
     upload_pending_attachments(
@@ -127,54 +128,6 @@ where
     Ok(())
 }
 
-fn hydrate_projection_keks<H, K, C>(
-    exec: &mut DefaultSyncLaneExecutor,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    doc_projection: &Value,
-) -> Result<(), SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
-    let collected = collect_document_container_keks(
-        crypto,
-        doc_projection,
-        exec.caller_keys(),
-        exec.known_container_keks(),
-    )?;
-    for (k, v) in collected {
-        let _ = exec.known_container_keks_mut().insert(k, v);
-    }
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        let caller = exec.caller_keys().clone();
-        let mut any_ok = false;
-        let mut first_err: Option<SyncError> = None;
-        for p in paths {
-            match unwrap_and_cache_container_keks(
-                client,
-                crypto,
-                p,
-                &caller,
-                exec.known_container_keks_mut(),
-                true,
-            ) {
-                Ok(_) => any_ok = true,
-                Err(err) if first_err.is_none() => first_err = Some(err),
-                Err(_) => {}
-            }
-        }
-        if !any_ok && let Some(err) = first_err {
-            return Err(err);
-        }
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 fn upload_pending_attachments<S, H, B, C, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
@@ -198,7 +151,7 @@ where
     R: RngPort + ?Sized,
 {
     let app_kind = exec.default_app_kind().to_owned();
-    for _version_round in 0..=MAX_DOCUMENT_VERSION_REFRESHES {
+    for version_round in 0..=MAX_DOCUMENT_VERSION_REFRESHES {
         let pending_rows = list_pending_attachments(storage, local_id)?;
         if pending_rows.is_empty() {
             return Ok(());
@@ -234,6 +187,11 @@ where
         if !need_doc_sync_retry {
             return Ok(());
         }
+        if version_round == MAX_DOCUMENT_VERSION_REFRESHES {
+            return Err(SyncError::Protocol(format!(
+                "attachment upload exhausted {MAX_DOCUMENT_VERSION_REFRESHES} document version refreshes for {document_id}"
+            )));
+        }
         execute_document_sync(
             exec,
             storage,
@@ -247,7 +205,9 @@ where
             now_iso,
         )?;
     }
-    Ok(())
+    Err(SyncError::Protocol(format!(
+        "attachment upload exhausted {MAX_DOCUMENT_VERSION_REFRESHES} document version refreshes for {document_id}"
+    )))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -275,7 +235,14 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let recon = reconstruct_document_from_storage(storage, app_kind, local_id, exec.peer_id())?;
+    let doc_peer_id = resolve_document_peer_id(
+        storage,
+        app_kind,
+        local_id,
+        exec.peer_id(),
+        &exec.author().signer_user_id,
+    )?;
+    let recon = reconstruct_document_from_storage(storage, app_kind, local_id, doc_peer_id)?;
     let current_slots = list_document_attachments(&recon.doc);
     if !current_slots.iter().any(|s| s.slot_id == pending.slot_id) {
         return Ok(false);
@@ -443,6 +410,7 @@ where
     if doc_attachments.is_empty() {
         return Ok(());
     }
+    hydrate_projection_keks(exec, client, crypto, doc_projection, true)?;
     let slots: Vec<DocumentAttachmentSlotIntent> = doc_attachments
         .into_iter()
         .map(|a| DocumentAttachmentSlotIntent {

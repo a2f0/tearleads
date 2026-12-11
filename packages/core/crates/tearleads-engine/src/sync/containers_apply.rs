@@ -1,7 +1,7 @@
 //! Savepoint-atomic page application helpers for container parent-lane and
 //! document-lane discovery crawlers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
@@ -44,7 +44,9 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     outcome: &mut ParentLaneCrawlOutcome,
 ) -> Result<bool, SyncError> {
     let is_root_lane = expected_parent_id.is_none();
-    if !is_root_lane {
+    if is_root_lane {
+        validate_root_lane_parents(storage, items, tombstones)?;
+    } else {
         for item in items {
             if item.parent_id.as_deref() != expected_parent_id {
                 return Err(SyncError::Protocol(format!(
@@ -128,6 +130,38 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
         outcome.tombstoned_container_ids.extend(page_tombstoned);
     }
     Ok(applied)
+}
+
+fn validate_root_lane_parents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    items: &[ContainerSummaryWire],
+    tombstones: &[ContainerTombstoneWire],
+) -> Result<(), SyncError> {
+    let live_ids: BTreeSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    let tomb_ids: BTreeSet<&str> = tombstones.iter().map(|t| t.container_id.as_str()).collect();
+    for item in items {
+        if let Some(pid) = item.parent_id.as_deref()
+            && (live_ids.contains(pid)
+                || (!tomb_ids.contains(pid) && get_container(storage, pid)?.is_some()))
+        {
+            return Err(SyncError::Protocol(format!(
+                "root-lane container {} cites accessible parentId {pid}",
+                item.id
+            )));
+        }
+    }
+    for tomb in tombstones {
+        if let Some(pid) = tomb.parent_id.as_deref()
+            && !tomb_ids.contains(pid)
+            && get_container(storage, pid)?.is_some()
+        {
+            return Err(SyncError::Protocol(format!(
+                "root-lane container tombstone {} cites accessible parentId {pid}",
+                tomb.container_id
+            )));
+        }
+    }
+    Ok(())
 }
 
 enum ParentLaneGate {
@@ -418,12 +452,8 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
             }
         }
 
-        // Document-lane unlink tombstones carry `{ containerId, documentId, updatedAt }`
-        // with no `accessEpoch` and are commit-ordered on the requested container lane.
-        // All page items were already validated above to include `container_id` in
-        // `linkedContainerIds` and all tombstones to match `container_id`. Keep live
-        // items on earlier or equal instants (same tie-break as `documentDiscoveryInputs.ts`,
-        // comparing normalized ISO-8601 UTC instants rather than raw strings).
+        // Commit-ordered unlink tombstones on the requested lane keep live items
+        // on earlier or equal normalized UTC instants (`documentDiscoveryInputs.ts`).
         for tomb in tombstones {
             if item_updated_at_by_id
                 .get(tomb.document_id.as_str())

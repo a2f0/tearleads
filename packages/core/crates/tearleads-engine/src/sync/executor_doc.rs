@@ -26,7 +26,7 @@ use super::projections_citations::HeldProjectionCitations;
 use super::tail_settlement::compact_deferred_tail_cas;
 
 const MAX_DOCUMENT_SYNC_PASSES: u32 = 16;
-const MAX_STATE_STALE_RETRIES: u32 = 3;
+pub(super) const MAX_STATE_STALE_RETRIES: u32 = 3;
 const MAX_PEER_REBASE_RETRIES: u32 = 3;
 const MAX_CONFLICT_RETRIES: u32 = 3;
 

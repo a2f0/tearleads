@@ -99,19 +99,21 @@ fn register_trusted_user_chain_evicts_previously_active_revoked_device() {
         .unwrap();
     let name_v2 = device_signer_name(dev_uuid, &h2).unwrap();
     assert!(
-        !exec
-            .signer_public_keys()
-            .contains_key(&WriterKeyIdentity::new("u-peer", &name_v1, &dev_fp))
+        exec.signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new("u-peer", &name_v1, &dev_fp)),
+        "historical v1 signer name must stay verifiable after later revocation"
     );
     assert!(
         !exec
             .signer_public_keys()
-            .contains_key(&WriterKeyIdentity::new("u-peer", &name_v2, &dev_fp))
+            .contains_key(&WriterKeyIdentity::new("u-peer", &name_v2, &dev_fp)),
+        "revoked device must be refused under the post-removal v2 head"
     );
     assert!(
         !exec
             .signer_public_keys()
-            .contains_key(&WriterKeyIdentity::new("u-peer", dev_uuid, &dev_fp))
+            .contains_key(&WriterKeyIdentity::new("u-peer", dev_uuid, &dev_fp)),
+        "revoked device bare id must be evicted once inactive"
     );
 }
 

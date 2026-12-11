@@ -16,14 +16,17 @@ use tearleads_core::keying::device::progress::UserDeviceChain;
 use zeroize::Zeroizing;
 
 use super::SyncError;
+use super::device_chain::SyncedUserDeviceChain;
 use super::document_sync_types::WriterKeyIdentity;
+use super::executor_chains::{
+    TrustedUserChainHistory, register_chain_snapshot_signers, register_synced_chain_signers,
+};
 use super::executor_doc_ops::create_document_in_container;
 use super::executor_doc_pull::resolve_document_peer_id;
 use super::executor_doc_purge::{
     fetch_and_verify_purge_proof_impl, submit_and_commit_document_purge,
 };
 use super::executor_keys::verify_and_unwrap_container_impl;
-use super::executor_trust::register_chain_signers;
 pub use super::executor_types::{
     CreatedDocumentResult, SyncExecutorStats, VerifiedContainerProjection,
 };
@@ -46,10 +49,12 @@ pub struct DefaultSyncLaneExecutor {
     default_app_kind: String,
     peer_id: u64,
     signer_public_keys: BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    trusted_chain_histories: BTreeMap<String, TrustedUserChainHistory>,
     trusted_user_chains: BTreeMap<String, UserDeviceChain>,
     user_targets: BTreeMap<String, UserEncryptionTarget>,
     group_policies: BTreeMap<String, GroupPrincipalPolicyRef>,
     known_container_keks: BTreeMap<String, Zeroizing<[u8; 32]>>,
+    recovered_kek_log_epochs: BTreeMap<String, u32>,
     removed_slot_states: BTreeMap<String, BTreeMap<String, RemovedSlotDetachState>>,
     rejected_served_bindings: BTreeSet<(String, String, String)>,
     stats: SyncExecutorStats,
@@ -91,10 +96,12 @@ impl DefaultSyncLaneExecutor {
             default_app_kind: default_app_kind.into(),
             peer_id,
             signer_public_keys,
+            trusted_chain_histories: BTreeMap::new(),
             trusted_user_chains: BTreeMap::new(),
             user_targets: BTreeMap::new(),
             group_policies: BTreeMap::new(),
             known_container_keks: BTreeMap::new(),
+            recovered_kek_log_epochs: BTreeMap::new(),
             removed_slot_states: BTreeMap::new(),
             rejected_served_bindings: BTreeSet::new(),
             stats: SyncExecutorStats::default(),
@@ -122,18 +129,46 @@ impl DefaultSyncLaneExecutor {
         Ok(())
     }
 
-    /// Registers a verified [`UserDeviceChain`] and its pinned root signing public key,
-    /// populating both the root signer (`signing-key:<root_fp>`) and every verified
-    /// device signing key held in the chain.
+    /// Registers a verified [`SyncedUserDeviceChain`] (preserving every verified
+    /// historical head `(version -> stateHash)` and each device's `[added, removed)`
+    /// activity window from [`tearleads_core::keying::device::progress::ChainAdvance`])
+    /// and atomically rebuilds trusted signer entries for `synced.chain.user_id`.
     ///
     /// # Errors
-    /// Returns [`SyncError::Crypto`] if any public key disagrees with its signed fingerprint.
+    /// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any public key
+    /// fingerprint disagrees or the chain rolls back / equivocates.
+    pub fn register_synced_user_chain(
+        &mut self,
+        root_signing_public_key: &[u8],
+        synced: &SyncedUserDeviceChain,
+    ) -> Result<(), SyncError> {
+        register_synced_chain_signers(
+            &mut self.trusted_chain_histories,
+            &mut self.signer_public_keys,
+            root_signing_public_key,
+            synced,
+        )?;
+        let _ = self
+            .trusted_user_chains
+            .insert(synced.chain.user_id.clone(), synced.chain.clone());
+        Ok(())
+    }
+
+    /// Registers a verified [`UserDeviceChain`] snapshot and its pinned root signing
+    /// public key, preserving prior verified heads when advancing to a newer version.
+    /// Prefer [`Self::register_synced_user_chain`] when a [`SyncedUserDeviceChain`]
+    /// from [`super::device_chain::sync_user_device_chain`] is available.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any public key
+    /// disagrees with its signed fingerprint or the snapshot rolls back / equivocates.
     pub fn register_trusted_user_chain(
         &mut self,
         root_signing_public_key: &[u8],
         chain: UserDeviceChain,
     ) -> Result<(), SyncError> {
-        register_chain_signers(
+        register_chain_snapshot_signers(
+            &mut self.trusted_chain_histories,
             &mut self.signer_public_keys,
             root_signing_public_key,
             &chain,
@@ -447,6 +482,10 @@ impl DefaultSyncLaneExecutor {
         &mut self,
     ) -> &mut BTreeSet<(String, String, String)> {
         &mut self.rejected_served_bindings
+    }
+
+    pub(super) fn recovered_kek_log_epochs_mut(&mut self) -> &mut BTreeMap<String, u32> {
+        &mut self.recovered_kek_log_epochs
     }
 
     pub(super) fn stats_mut(&mut self) -> &mut SyncExecutorStats {
