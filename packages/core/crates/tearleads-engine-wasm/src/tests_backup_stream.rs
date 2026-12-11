@@ -258,7 +258,6 @@ fn streaming_encrypted_backup_round_trip_restores_data_bumps_all_slices_and_clea
         &json!({
             "password": "correct horse battery staple",
             "totalBytes": total_bytes,
-            "restoreBlobs": true,
         }),
     );
     let restore_id = begin_restore["result"]["sessionId"]
@@ -381,7 +380,8 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
     );
     assert_eq!(aborted_again["result"]["aborted"], false);
 
-    // Restore session with wrong expected totalBytes fails cleanly and removes session.
+    // Restore session with wrong expected totalBytes fails cleanly while keeping staged chunks
+    // intact for retry or explicit abort.
     let rest = call_ok(
         &host,
         &mut state,
@@ -403,6 +403,13 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
     );
     assert_eq!(mismatch["ok"], false);
     assert_eq!(mismatch["code"], "invalid_params");
+    assert!(state.backup_sessions.sessions.contains_key(&rest_id));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "abortBackupSession",
+        &json!({ "sessionId": rest_id }),
+    );
     assert!(!state.backup_sessions.sessions.contains_key(&rest_id));
 
     // Active restore session is cleaned up by clearSession.
@@ -436,25 +443,21 @@ fn migrate_schema_sweeps_orphaned_backup_stream_chunks_and_enforces_size_cap() {
     let blob_key_b64 = encode_canonical_base64(&[0x78_u8; 32]);
     let (host, mut state) = seed_host_with_blob(&blob_key_b64);
 
-    // Combining password + allowUnencrypted: true is rejected (matching TS validator).
-    let conflict = call_state(
-        &host,
-        &mut state,
-        "beginBackupExport",
-        &json!({ "password": "pw", "allowUnencrypted": true }),
-    );
-    assert_eq!(conflict["ok"], false);
-    assert_eq!(conflict["code"], "invalid_params");
-
-    // Declared totalBytes exceeding 4 GiB cap is rejected.
-    let over_cap = call_state(
-        &host,
-        &mut state,
-        "beginBackupRestore",
-        &json!({ "allowUnencrypted": true, "totalBytes": 5_000_000_000_u64 }),
-    );
-    assert_eq!(over_cap["ok"], false);
-    assert_eq!(over_cap["code"], "invalid_params");
+    // Combining password + allowUnencrypted: true and exceeding 4 GiB cap are rejected.
+    for (method, params) in [
+        (
+            "beginBackupExport",
+            json!({ "password": "pw", "allowUnencrypted": true }),
+        ),
+        (
+            "beginBackupRestore",
+            json!({ "allowUnencrypted": true, "totalBytes": 5_000_000_000_u64 }),
+        ),
+    ] {
+        let err = call_state(&host, &mut state, method, &params);
+        assert_eq!(err["ok"], false);
+        assert_eq!(err["code"], "invalid_params");
+    }
 
     // Stage export and restore chunks (including idempotent retry of chunk 0), then simulate crash.
     let _ = call_ok(

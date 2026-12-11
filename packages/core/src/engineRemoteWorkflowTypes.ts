@@ -78,6 +78,7 @@ export type EngineRemoteContainerMutationInput =
     (
       | {
           readonly operation: "create";
+          readonly claimToken: string;
           readonly parentProjection: Readonly<Record<string, unknown>>;
           readonly containerId?: string;
           readonly metadataDocumentId?: string;
@@ -106,6 +107,7 @@ export type EngineRemoteContainerMutationInput =
         }
       | {
           readonly operation: "move";
+          readonly claimToken: string;
           readonly sourceProjection?: Readonly<Record<string, unknown>>;
           readonly destProjection?: Readonly<Record<string, unknown>>;
           readonly containerId?: string;
@@ -114,6 +116,7 @@ export type EngineRemoteContainerMutationInput =
         }
       | {
           readonly operation: "rekey";
+          readonly claimToken: string;
           readonly projection: Readonly<Record<string, unknown>>;
           readonly keyringEntriesOverride?: ReadonlyArray<{
             readonly containerKeyEpochId: string;
@@ -122,6 +125,7 @@ export type EngineRemoteContainerMutationInput =
         }
       | {
           readonly operation: "revoke";
+          readonly claimToken: string;
           readonly projection: Readonly<Record<string, unknown>>;
           readonly subjectType: string;
           readonly subjectId: string;
@@ -207,12 +211,14 @@ export type EngineRemoteAuthWorkflowInput = {
   | { readonly operation: "twoFactorStatus"; readonly nowIso?: string }
   | {
       readonly operation: "twoFactorSetup";
+      readonly claimToken: string;
       readonly rootSigningPublicKeyBase64: string;
       readonly rootSigningSecretKeyBase64: string;
       readonly nowIso?: string;
     }
   | {
       readonly operation: "twoFactorEnable";
+      readonly claimToken: string;
       readonly rootSigningPublicKeyBase64: string;
       readonly rootSigningSecretKeyBase64: string;
       readonly setupChallenge: string;
@@ -221,9 +227,14 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
-      readonly operation:
-        | "twoFactorDisable"
-        | "twoFactorRegenerateRecoveryCodes";
+      readonly operation: "twoFactorDisable";
+      readonly code: string;
+      readonly method: "totp" | "recovery_code";
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "twoFactorRegenerateRecoveryCodes";
+      readonly claimToken: string;
       readonly code: string;
       readonly method: "totp" | "recovery_code";
       readonly nowIso?: string;

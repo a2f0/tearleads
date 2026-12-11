@@ -314,35 +314,45 @@ fn remote_workflow_replay_divergence_aborts_on_early_return() {
 }
 
 #[test]
-fn sensitive_workflow_without_claim_token_redacts_and_stashes_nothing() {
+fn secret_returning_workflows_reject_missing_claim_token_before_http() {
     let (host, mut state) = setup_authed_sync();
+    let req = serde_json::to_vec(&json!({
+        "method": "remoteAuthWorkflow",
+        "params": {
+            "operation": "twoFactorRegenerateRecoveryCodes",
+            "code": "123456",
+            "method": "totp",
+        }
+    }))
+    .unwrap();
+    let resp: Value =
+        serde_json::from_slice(&dispatch_engine_command_with_state(&host, &mut state, &req))
+            .unwrap();
+    assert_eq!(resp["ok"], false);
+    assert_eq!(resp["code"], "invalid_params");
+
+    // No HTTP request was scheduled in the sync runtime!
+    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
+    assert!(status["result"]["pendingHttpRequestId"].is_null());
+
+    // Logout while a mutating POST is in flight reports logout_cancelled_outcome_unknown!
+    let claim = "logout-claim-token-0123456789abcdef";
     let start = call_ok(
         &host,
         &mut state,
         "remoteAuthWorkflow",
         &json!({
             "operation": "twoFactorRegenerateRecoveryCodes",
+            "claimToken": claim,
             "code": "123456",
             "method": "totp",
         }),
     );
-    let req_id = first_send_http_id(&start);
-    let done = deliver_json(
-        &host,
-        &mut state,
-        req_id,
-        200,
-        &json!({ "recoveryCodes": ["R-1"] }),
-    );
-    let wf = &done["result"]["lastWorkflowResult"];
-    assert_eq!(wf["ok"], true);
-    assert!(wf["data"].get("recoveryCodes").is_none());
-    assert!(wf.get("sensitiveResultAvailable").is_none());
-    let claim = call_ok(
-        &host,
-        &mut state,
-        "takeRemoteWorkflowResult",
-        &json!({ "workflowId": req_id, "claimToken": "any-random-nonce-0123456789abcdef" }),
-    );
-    assert_eq!(claim["result"]["found"], false);
+    let wf_id = first_send_http_id(&start);
+    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
+    let wf = &logged_out["result"]["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false);
+    assert_eq!(wf["requestId"], wf_id);
+    assert_eq!(wf["errorCode"], "logout_cancelled_outcome_unknown");
+    assert_eq!(wf["serverMayHaveCommitted"], true);
 }

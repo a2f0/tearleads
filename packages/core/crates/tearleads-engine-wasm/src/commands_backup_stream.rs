@@ -373,10 +373,12 @@ pub(crate) fn cmd_append_backup_restore_chunk<H: EngineHostCallbacks>(
     state
         .backup_sessions
         .record_staging_ahead(host, session_id, "restore", next_idx + 1);
-    store
-        .write_blob(&restore_chunk_key(session_id, next_idx), &bytes)
-        .map_err(|e| ("blob_error", e.to_string()))?;
+    let write_res = store.write_blob(&restore_chunk_key(session_id, next_idx), &bytes);
     drop(bytes);
+    if let Err(err) = write_res {
+        state.backup_sessions.sync_staging_index(host);
+        return Err(("blob_error", err.to_string()));
+    }
 
     if let Some(BackupStreamSession::Restore(sess)) =
         state.backup_sessions.sessions.get_mut(session_id)
@@ -402,82 +404,68 @@ pub(crate) fn cmd_finish_backup_restore<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let session_id = req_str(params, "sessionId")?;
-    let session = state.backup_sessions.take_restore(session_id)?;
-
-    let outcome = (|| -> Result<Value, (&'static str, String)> {
-        let BackupStreamSession::Restore(ref res) = session else {
-            return Err((
-                "backup_session_not_found",
-                format!("no active backup restore session '{session_id}'"),
-            ));
-        };
-        if res.total_bytes_received == 0 {
-            return Err((
-                "invalid_params",
-                "backup restore session received zero bytes".to_owned(),
-            ));
-        }
-        if let Some(expected) = res.expected_total_bytes
-            && res.total_bytes_received != expected
-        {
-            return Err((
-                "invalid_params",
-                format!(
-                    "received bytes ({}) do not match declared totalBytes ({expected})",
-                    res.total_bytes_received
-                ),
-            ));
-        }
-
-        let source = StagedRestoreByteSource::new(
-            host,
-            session_id,
-            &res.blob_encryption,
-            &res.chunks,
-            res.total_bytes_received,
-        );
-        let dyn_source: &dyn BlobByteSource = &source;
-        let hdr = read_backup_file_header_from_source(dyn_source)
-            .map_err(|e| ("backup_error", e.to_string()))?;
-        if !hdr.encrypted && !res.allow_unencrypted {
-            return Err((
-                "invalid_params",
-                "finishBackupRestore requires 'allowUnencrypted: true' to restore an unencrypted archive"
-                    .to_owned(),
-            ));
-        }
-        let now_ms = host.now_ms();
-        let now_iso = format_epoch_ms_iso(now_ms);
-        let mut storage = HostStoragePort::new(host);
-        let mut blobs = res.blob_encryption.open_store(host)?;
-        let crypto = PureRustBulkCrypto;
-        let clock = FixedClock(now_ms);
-        let restored = restore_local_backup_from_source(
-            &mut storage,
-            &mut blobs,
-            &crypto,
-            &clock,
-            dyn_source,
-            &RestoreLocalBackupOptions {
-                password: res.password.as_deref().map(String::as_str),
-                trust_domain: res.trust_domain.as_deref(),
-                now_iso: &now_iso,
-            },
-        )
+    let password_override = opt_str(params, "password")?;
+    let Some(BackupStreamSession::Restore(res)) = state.backup_sessions.sessions.get(session_id)
+    else {
+        return Err(missing_session("restore", session_id));
+    };
+    if res.total_bytes_received == 0 {
+        return Err(invalid("backup restore session received zero bytes"));
+    }
+    if let Some(expected) = res.expected_total_bytes
+        && res.total_bytes_received != expected
+    {
+        return Err(invalid(format!(
+            "received bytes ({}) do not match declared totalBytes ({expected})",
+            res.total_bytes_received
+        )));
+    }
+    let source = StagedRestoreByteSource::new(
+        host,
+        session_id,
+        &res.blob_encryption,
+        &res.chunks,
+        res.total_bytes_received,
+    );
+    let dyn_source: &dyn BlobByteSource = &source;
+    let hdr = read_backup_file_header_from_source(dyn_source)
         .map_err(|e| ("backup_error", e.to_string()))?;
+    if !hdr.encrypted && !res.allow_unencrypted {
+        return Err(invalid(
+            "finishBackupRestore requires 'allowUnencrypted: true' to restore an unencrypted archive",
+        ));
+    }
+    let now_ms = host.now_ms();
+    let now_iso = format_epoch_ms_iso(now_ms);
+    let mut storage = HostStoragePort::new(host);
+    let mut blobs = res.blob_encryption.open_store(host)?;
+    let crypto = PureRustBulkCrypto;
+    let clock = FixedClock(now_ms);
+    let restored = restore_local_backup_from_source(
+        &mut storage,
+        &mut blobs,
+        &crypto,
+        &clock,
+        dyn_source,
+        &RestoreLocalBackupOptions {
+            password: password_override.or_else(|| res.password.as_deref().map(String::as_str)),
+            trust_domain: res.trust_domain.as_deref(),
+            now_iso: &now_iso,
+        },
+    )
+    .map_err(|e| ("backup_error", e.to_string()))?;
 
-        Ok(json!({
-            "tableCount": restored.manifest.summary.table_count,
-            "rowCount": restored.manifest.summary.row_count,
-            "restoredBlobCount": restored.restored_blob_count,
-            "rebuiltFtsTables": restored.rebuilt_fts_tables,
-            "signingFingerprint": restored.manifest.source.signing_fingerprint,
-        }))
-    })();
-
-    cleanup_session_chunks(host, session_id, &session);
-    state.backup_sessions.sync_staging_index(host);
-    outcome
+    if let Ok(session) = state.backup_sessions.take_restore(session_id) {
+        cleanup_session_chunks(host, session_id, &session);
+        state.backup_sessions.sync_staging_index(host);
+    }
+    Ok(json!({
+        "tableCount": restored.manifest.summary.table_count,
+        "rowCount": restored.manifest.summary.row_count,
+        "restoredBlobCount": restored.restored_blob_count,
+        "rebuiltFtsTables": restored.rebuilt_fts_tables,
+        "signingFingerprint": restored.manifest.source.signing_fingerprint,
+    }))
 }
 
 pub(crate) fn cmd_abort_backup_session<H: EngineHostCallbacks>(

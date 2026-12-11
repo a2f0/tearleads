@@ -388,7 +388,7 @@ fn native_engine_streaming_backup_round_trip() {
     let begin_rest = call_engine(
         dst,
         "beginBackupRestore",
-        &json!({ "allowUnencrypted": true, "restoreBlobs": false }),
+        &json!({ "allowUnencrypted": true }),
     );
     let rest_id = begin_rest["result"]["sessionId"]
         .as_str()

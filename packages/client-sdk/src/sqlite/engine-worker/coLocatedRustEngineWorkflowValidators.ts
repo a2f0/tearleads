@@ -59,6 +59,18 @@ function isPosInt(value: unknown): boolean {
 const MIN_CLAIM_TOKEN_LEN = 16;
 const MAX_CLAIM_TOKEN_LEN = 256;
 
+const SECRET_CONTAINER_OPS = new Set<string>([
+  "create",
+  "move",
+  "rekey",
+  "revoke",
+]);
+const SECRET_AUTH_OPS = new Set<string>([
+  "twoFactorSetup",
+  "twoFactorEnable",
+  "twoFactorRegenerateRecoveryCodes",
+]);
+
 function isValidClaimToken(value: unknown): boolean {
   return (
     typeof value === "string" &&
@@ -302,33 +314,40 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
     "remoteContainerMutation",
     (obj) => {
       const input = prop(obj, "input");
-      return (
-        isPlainRecord(input) &&
-        isKnownOperation(prop(input, "operation"), REMOTE_CONTAINER_OPS) &&
-        isOptClaimToken(prop(input, "claimToken"))
-      );
+      if (!isPlainRecord(input)) return false;
+      const op = prop(input, "operation");
+      if (!isKnownOperation(op, REMOTE_CONTAINER_OPS)) return false;
+      const token = prop(input, "claimToken");
+      return SECRET_CONTAINER_OPS.has(String(op))
+        ? isValidClaimToken(token)
+        : isOptClaimToken(token);
     },
   ],
   [
     "remoteAuthWorkflow",
     (obj) => {
       const input = prop(obj, "input");
-      return (
-        isPlainRecord(input) &&
-        isKnownOperation(prop(input, "operation"), REMOTE_AUTH_OPS) &&
-        isOptClaimToken(prop(input, "claimToken"))
-      );
+      if (!isPlainRecord(input)) return false;
+      const op = prop(input, "operation");
+      if (!isKnownOperation(op, REMOTE_AUTH_OPS)) return false;
+      const token = prop(input, "claimToken");
+      return SECRET_AUTH_OPS.has(String(op))
+        ? isValidClaimToken(token)
+        : isOptClaimToken(token);
     },
   ],
   [
     "remoteOrgWorkflow",
     (obj) => {
       const input = prop(obj, "input");
-      return (
-        isPlainRecord(input) &&
-        isKnownOperation(prop(input, "operation"), REMOTE_ORG_OPS) &&
-        isOptClaimToken(prop(input, "claimToken"))
-      );
+      if (!isPlainRecord(input)) return false;
+      const op = prop(input, "operation");
+      if (!isKnownOperation(op, REMOTE_ORG_OPS)) return false;
+      const token = prop(input, "claimToken");
+      const needsToken =
+        op === "billing" &&
+        prop(input, "action") === "createStripeCheckoutSession";
+      return needsToken ? isValidClaimToken(token) : isOptClaimToken(token);
     },
   ],
   [

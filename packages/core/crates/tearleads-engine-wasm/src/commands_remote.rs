@@ -22,13 +22,13 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 use crate::remote_secrets::{
-    RemoteResultMeta, apply_held_citations_delta, parse_optional_claim_token_digest,
+    RemoteResultMeta, apply_held_citations_delta, encode_step_limit_result,
+    parse_claim_token_for_spec,
 };
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
-    RemoteWorkflowOpState, encode_diverged_result, encode_step_limit_result,
-    encode_sync_error_payload, http_request_digest, is_mutating_http_method,
-    push_invalidation_effect, run_in_remote_savepoint,
+    RemoteWorkflowOpState, encode_diverged_result, encode_sync_error_payload, http_request_digest,
+    is_mutating_http_method, push_invalidation_effect, run_in_remote_savepoint,
 };
 use crate::session_state::WasmEngineState;
 use crate::sync_effects::{PendingHttpOp, StepHttpPort, TapePhase};
@@ -59,7 +59,7 @@ fn start_tape_cmd<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let now_ms = host.now_ms();
     let now_iso = resolve_now_iso(params, now_ms)?;
-    let claim_token_digest = parse_optional_claim_token_digest(params)?;
+    let claim_token_digest = parse_claim_token_for_spec(&spec, params)?;
     require_sync(state)?.start_remote_tape(
         host,
         spec,

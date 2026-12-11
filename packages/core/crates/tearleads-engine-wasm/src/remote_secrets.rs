@@ -11,7 +11,13 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
 
-use crate::remote_tape::{encode_remote_workflow_result, encode_remote_workflow_result_flagged};
+use crate::commands_remote_auth::AuthWorkflowSpec;
+use crate::commands_remote_containers::ContainerMutationOp;
+use crate::commands_remote_org::{OrgBillingOp, OrgWorkflowSpec};
+use crate::remote_tape::{
+    MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteTapeSpec, encode_remote_workflow_result,
+    encode_remote_workflow_result_flagged,
+};
 use crate::session_state::WasmEngineState;
 
 /// Maximum number of unclaimed sensitive workflow results held in memory.
@@ -48,6 +54,57 @@ pub(crate) fn parse_optional_claim_token_digest(
         ));
     };
     Ok(Some(sha256_bytes(token.as_bytes())))
+}
+
+/// Returns `true` for every remote workflow operation whose output can carry
+/// sensitive key material or credentials (`containerKekBase64`,
+/// `metadataDocumentDekBase64`, `secret`, `otpauthUri`, `recoveryCodes`,
+/// `deviceToken`, `clientSecret`).
+pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
+    match spec {
+        RemoteTapeSpec::ContainerMutation(s) => matches!(
+            s.op,
+            ContainerMutationOp::Create { .. }
+                | ContainerMutationOp::Move { .. }
+                | ContainerMutationOp::Rekey { .. }
+                | ContainerMutationOp::Revoke { .. }
+        ),
+        RemoteTapeSpec::AuthWorkflow(s) => matches!(
+            **s,
+            AuthWorkflowSpec::TwoFactorSetup { .. }
+                | AuthWorkflowSpec::TwoFactorEnable { .. }
+                | AuthWorkflowSpec::TwoFactorRegenerateRecoveryCodes { .. }
+        ),
+        RemoteTapeSpec::OrgWorkflow(s) => matches!(
+            **s,
+            OrgWorkflowSpec::Billing {
+                action: OrgBillingOp::CreateStripeCheckoutSession { .. },
+                ..
+            }
+        ),
+        RemoteTapeSpec::RootAdmin(_) => false,
+    }
+}
+
+/// Validates `claimToken` before any HTTP request is emitted, refusing missing
+/// tokens on secret-returning operations so committed server secrets can never
+/// be silently dropped.
+pub(crate) fn parse_claim_token_for_spec(
+    spec: &RemoteTapeSpec,
+    params: &Value,
+) -> Result<Option<[u8; 32]>, (&'static str, String)> {
+    let digest = parse_optional_claim_token_digest(params)?;
+    if spec_requires_claim_token(spec) && digest.is_none() {
+        return Err((
+            "invalid_params",
+            format!(
+                "{} '{}' requires a 'claimToken' nonce ({MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters)",
+                spec.workflow_kind(),
+                spec.operation_name()
+            ),
+        ));
+    }
+    Ok(digest)
 }
 
 /// Keys stripped from broadcast `syncStatus.lastWorkflowResult` so passive
@@ -266,6 +323,32 @@ pub(crate) fn apply_held_citations_delta(
         &initial.directories,
         updated.directories,
     );
+}
+
+/// Encodes a terminal step-limit-exceeded remote workflow error result.
+pub(crate) fn encode_step_limit_result(
+    kind: &'static str,
+    operation: &'static str,
+    workflow_id: u64,
+    completed: &[RecordedHttpStep],
+) -> Value {
+    let committed = completed
+        .iter()
+        .any(RecordedHttpStep::server_may_have_committed);
+    let code = if committed {
+        "step_limit_outcome_unknown"
+    } else {
+        "step_limit_exceeded"
+    };
+    let error =
+        format!("remote workflow exceeded maximum of {MAX_REMOTE_WORKFLOW_STEPS} HTTP steps");
+    encode_remote_workflow_result(
+        kind,
+        operation,
+        Some(workflow_id),
+        false,
+        json!({ "error": error, "errorCode": code, "serverMayHaveCommitted": committed }),
+    )
 }
 
 /// One-shot command: `takeRemoteWorkflowResult`.

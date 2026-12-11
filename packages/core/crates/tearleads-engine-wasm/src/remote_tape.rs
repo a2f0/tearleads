@@ -202,6 +202,22 @@ impl RemoteWorkflowOpState {
         }
     }
 
+    pub(crate) fn server_may_have_committed(&self) -> bool {
+        match self {
+            Self::Tape {
+                pending_request_mutating,
+                completed,
+                ..
+            } => {
+                *pending_request_mutating
+                    || completed
+                        .iter()
+                        .any(RecordedHttpStep::server_may_have_committed)
+            }
+            Self::OrgReadModel(_) => false,
+        }
+    }
+
     pub(crate) const fn operation_name(&self) -> &'static str {
         match self {
             Self::Tape { spec, .. } => spec.operation_name(),
@@ -372,32 +388,6 @@ pub(crate) fn encode_remote_workflow_result_flagged(
     Value::Object(map)
 }
 
-/// Encodes a terminal step-limit-exceeded remote workflow error result.
-pub(crate) fn encode_step_limit_result(
-    kind: &'static str,
-    operation: &'static str,
-    workflow_id: u64,
-    completed: &[RecordedHttpStep],
-) -> Value {
-    let committed = completed
-        .iter()
-        .any(RecordedHttpStep::server_may_have_committed);
-    let code = if committed {
-        "step_limit_outcome_unknown"
-    } else {
-        "step_limit_exceeded"
-    };
-    let error =
-        format!("remote workflow exceeded maximum of {MAX_REMOTE_WORKFLOW_STEPS} HTTP steps");
-    encode_remote_workflow_result(
-        kind,
-        operation,
-        Some(workflow_id),
-        false,
-        json!({ "error": error, "errorCode": code, "serverMayHaveCommitted": committed }),
-    )
-}
-
 /// Encodes a terminal replay-divergence error workflow result, distinguishing
 /// pure-read/rejected divergences from those where a mutating server request
 /// may already have committed (`replay_diverged_outcome_unknown`).
@@ -408,7 +398,7 @@ pub(crate) fn encode_diverged_result(
     msg: &str,
     server_may_have_committed: bool,
 ) -> Value {
-    let error_code = if server_may_have_committed {
+    let code = if server_may_have_committed {
         "replay_diverged_outcome_unknown"
     } else {
         "replay_diverged"
@@ -418,11 +408,7 @@ pub(crate) fn encode_diverged_result(
         operation,
         request_id,
         false,
-        json!({
-            "error": msg,
-            "errorCode": error_code,
-            "serverMayHaveCommitted": server_may_have_committed,
-        }),
+        json!({ "error": msg, "errorCode": code, "serverMayHaveCommitted": server_may_have_committed }),
     )
 }
 

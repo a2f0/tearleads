@@ -162,8 +162,9 @@ workflow families:
   redact secret outputs (`secret`, `otpauthUri`, `recoveryCodes`,
   `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`) from
   broadcast `syncStatus.lastWorkflowResult` for one-shot retrieval via
-  `takeRemoteWorkflowResult`, bound to an initiator-supplied `claimToken` nonce
-  (16–256 chars, verified in constant time; fail-closed when omitted).
+  `takeRemoteWorkflowResult`, requiring an initiator-supplied `claimToken` nonce
+  (16–256 chars, verified in constant time) up front on every secret-returning
+  operation before any HTTP request is emitted.
 
 ## Cross-browser benchmarks
 
