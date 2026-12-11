@@ -37,7 +37,7 @@ const BLOCKED_CONTAINER_CREATE_FIXTURES: usize = 2;
 const RECOVERY_FIXTURES: usize = 5;
 const QUARANTINED_DOCUMENT_FIXTURES: usize = 1;
 
-/// Populates all 15 deterministic local SQLite sync-refusal and recovery
+/// Populates all 16 deterministic local SQLite sync-refusal and recovery
 /// fixtures (+1 optional device-local `local_sync_notices` row), structured to
 /// stay inert during online sync passes, matching `seedSyncRefusalsLocalState`
 /// in `seedSyncRefusalsLocal.ts`. Re-running refreshes deterministic fixture

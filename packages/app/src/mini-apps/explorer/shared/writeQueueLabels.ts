@@ -110,8 +110,11 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
     "This move linked the new folder, but removing the previous link was refused.",
   writeQueueRefusalParentNotSynced:
     "Waiting for its parent folder to sync first.",
+  // Covers `document_sync_peer_owned` and `document_sync_dependency_uncommitted`.
+  // The advice targets the case users meet: a restore lost another writer's
+  // edit, which only that writer's next edit sends again.
   writeQueueRefusalPeerOwnershipTerminal:
-    "Another device owns this pending sync state.",
+    "The server refused this edit because it builds on another writer's changes. It syncs once that writer edits the document again; you can also retry or save a copy.",
   writeQueueRefusalRekeyAttemptsExhausted:
     "Sync could not complete key rotation.",
   writeQueueRefusalRemoteNotFoundUncoded:

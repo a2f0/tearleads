@@ -99,6 +99,14 @@ export const OUTBOUND_DOCUMENT_REFUSALS: readonly DocumentRefusalSpec[] = [
       "Repeated update ID rekey attempts were exhausted after lost acknowledgements.",
     title: "Refusal: Rekey Attempts Exhausted",
   },
+  {
+    body: "Queued edit builds on another writer's change that a server restore lost. It syncs once that writer edits the document again, which sends the lost change.",
+    code: "peer_ownership_terminal",
+    key: "original-writer-offline",
+    message:
+      "Document peer is owned by another user (409 document_sync_peer_owned).",
+    title: "Refusal: Original Writer Offline",
+  },
 ];
 
 export interface RefusedMoveSpec {
