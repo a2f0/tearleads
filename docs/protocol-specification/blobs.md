@@ -127,16 +127,21 @@ carrying:
   acknowledges by hash (`bindingId`, `previousBindingId`,
   `documentManifestHash`, `eventHash`, `contentKeyEpoch`, `writeHeaderHash`,
   `blobKeyTargetHash`, `blobAccessManifestHash`); clients **MUST** compare
-  every hash against what they signed. When `documentSync` is present, the API
-  locks the document head `FOR UPDATE` (instead of `FOR SHARE`) and the
-  update's authorizing container heads before any blob row to preserve global
-  lock order (`container head -> document head -> blob row`), committing the
-  update under full sync checks (`TLP-04-R09`) or rolling back the entire bind
-  (`409` if the update requires a head the bind did not lock). Explorer import
-  uses this for single-attachment creations; clients settle their queued row
-  only when acknowledged, retrying once without `documentSync` on `400`/`403`/
-  `404`/`409` refusals other than `attachment_document_changed` or
-  `attachment_access_state_stale`.
+  every hash against what they signed, and the bind's
+  [realtime hint](../developer/api/realtime-hints.md) names the resolved target
+  containers. When `documentSync` is present, the API locks the document head
+  `FOR UPDATE` (instead of `FOR SHARE`) and the update's authorizing container
+  heads before any blob row to preserve global lock order
+  (`container head -> document head -> blob row`), committing the update under
+  full sync checks (`TLP-04-R09`) or rolling back the entire bind (`409` if the
+  update requires a head the bind did not lock). The response's `documentSync`
+  acknowledges the accepted update ids, the post-commit position, and its mode
+  (matching `initialSync`), and the realtime hint also names those update ids.
+  Explorer import uses this for single-attachment creations; clients settle
+  their queued row only when acknowledged (a lost response leaves the row
+  queued, with slot adoption and update-id recovery unchanged), retrying once
+  without `documentSync` on `400`/`403`/`404`/`409` refusals other than
+  `attachment_document_changed` or `attachment_access_state_stale`.
 
 ### Access-State Currency And Stage-Reusing Replan
 
@@ -167,28 +172,36 @@ Because `expectedBindingId` cannot see encrypted document edits that remove or
 replace a slot, binds and detaches carry `documentVersionVector` (and optional
 `processedThroughUpdateId`):
 
-- **`TLP-05-R08` (Bind version check & peer-ownership guard):** The API
-  **MUST** refuse (`400`) a bind whose `documentVersionVector` extends a peer
-  owned by another user past its committed frontier
+- **`TLP-05-R08` (Bind version check & peer-ownership guard):** Only after
+  signed bind verification, write authority, and `expectedBindingId` pass
+  (preventing an unauthorized update oracle), and while holding the document
+  head lock, the API **MUST** run the two version checks in order
+  ([`documentVersionPrecondition.ts`](../../packages/api/src/workflows/blobs/mutations/documentVersionPrecondition.ts)):
+  first, refuse with `409 attachment_document_changed` if any committed update
+  after `processedThroughUpdateId` (or any committed update when
+  absent/unknown) declares a span containing an op missing from
+  `documentVersionVector` (an update with no span is ignored; a version ahead
+  of the server with the uploader's unsent ops still binds); second, refuse
+  with a terminal `400` if `documentVersionVector` extends a peer owned by
+  another user past its committed frontier
   ([`extendsPeerOwnedByOthers`](../../packages/api/src/documents/documentPeerOwners.ts)).
-  Only after write authority and `expectedBindingId` verify (preventing an
-  unauthorized update oracle), under the document head lock, the API **MUST**
-  refuse with `409 attachment_document_changed` if any committed update after
-  `processedThroughUpdateId` (or any committed update when absent/unknown)
-  declares a span containing an op missing from `documentVersionVector` (an
-  update with no span is ignored; a version ahead of the server with the
-  uploader's unsent ops still binds).
+  Because every document update write locks the same document head `FOR UPDATE`
+  first, no update can commit between this check and the binding row, so an
+  edit committed before the bind always wins.
 - **`TLP-05-R09` (Client retry & voided-span progress):** On
   `409 attachment_document_changed`, the uploader retains its completed stage,
   signed event, and wrapped keys, pulls the document, re-checks the slot, and
   retries at the newer version or abandons if the slot no longer asks for the
   bytes (bounded to `3` immediate re-checks per upload call plus `3` consecutive
   re-armed document-store passes before marking stuck until a later sync
-  signal). Sending `processedThroughUpdateId` ensures updates with false spans
-  (voided by readers, or held at most
+  signal). Because the API trusts the spans each update declares without
+  checking them against ciphertext, sending `processedThroughUpdateId` is what
+  keeps updates with false spans (voided by readers, or held at most
   [`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)
-  process lifetimes on runtime failure) cannot block binds indefinitely. The
-  API never refuses a document update because of a binding.
+  process lifetimes on runtime failure) from refusing binds indefinitely; the
+  cursor guards only the uploader's own race, so a writer sending a false
+  cursor gains nothing (it could already bind at a current version). The API
+  never refuses a document update because of a binding.
 
 ### Detach, Removed-Slot Reconciliation, And Plaintext Digest (`TLP-05-R10` – `TLP-05-R11`)
 
@@ -216,13 +229,14 @@ replace a slot, binds and detaches carry `documentVersionVector` (and optional
   ciphertext, and decrypted plaintext against the current authenticated
   document entry before committing inside a guarded SQLite transaction (while
   document intent is current and the durable slot still names the observed
-  copy; replaced bytes enter the orphan reclaim queue). A digest mismatch alone
-  is not tampering evidence because a newer document edit may arrive before its
-  blob upload.
+  copy; replaced bytes enter the orphan reclaim queue). An older valid binding
+  with different content **MUST** remain unavailable and **MUST NOT** replace
+  bytes already held locally; a digest mismatch alone is not tampering evidence
+  because a newer document edit may arrive before its blob upload.
 
 | Blob Mutation Code ([`blobMutationError.ts`](../../packages/validators/src/response/blobMutationError.ts)) | Trigger & Client Action |
 | --- | --- |
-| `409 attachment_access_state_stale` | Cited container/document head or blob KEK targets advanced; evict projection, re-wrap same DEK keeping stage, re-sign, retry (max `3`) |
+| `409 attachment_access_state_stale` | Cited container/document head or blob KEK targets advanced; evict projection, re-wrap same content key keeping stage, re-sign, retry (max `3`) |
 | `409 attachment_document_changed` | Missing committed op (bind/detach) or uncommitted op in `bind_document_version` (detach); keep stage, pull, re-check slot, retry or abandon |
 | `409 container_unavailable` | Cited container path element has no live row; terminal refusal |
 

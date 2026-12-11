@@ -31,16 +31,21 @@ authenticated control-plane operation without a signed artifact.
   pointer, stamps `dereferencedAt` on newly unreferenced blobs (preserving any
   existing stamp; detached bindings never keep a blob live), and returns
   `purgedAt`.
-- **`TLP-06-R02` (Retained purge proof & redacted snapshots):** The API
-  **MUST** retain the signed document manifest chain, the exact signed
+- **`TLP-06-R02` (Retained purge proof, proof scoping & redacted snapshots):**
+  The API **MUST** retain the signed document manifest chain, the exact signed
   authorization path, and redacted principal-policy snapshots (signed public
   state chain and committed membership/grant projections, with **no** encrypted
   payload, epoch-key row, or member envelope) for every referenced group head
   at `GET /documents/:documentId/purge` ([proof contract](../sync/document-purge-verification.md)).
-  Only callers authorized through that purge-time path may retrieve it (users
-  whose only path was unlinked earlier **MUST** be refused). Group deletion can
-  therefore erase recoverable key material without making earlier purges
-  unverifiable.
+  The API **MUST** enforce caller-scoped proof authorization: callers
+  authorized through the purge-time path receive a terminal snapshot (users
+  whose only access came through a path unlinked earlier **MUST** be refused);
+  serving full manifest history **MUST** require that caller's recorded
+  observation of a signed document head, and serving from an explicit earlier
+  checkpoint **MUST** require that caller's recorded observation of that exact
+  head (history includes cited public container/policy evidence, never keys).
+  Group deletion can therefore erase recoverable key material without making
+  earlier purges unverifiable.
 
 ### Client Purge-Proof Verification (`TLP-06-R03`)
 
@@ -74,7 +79,7 @@ only, never authority for encryption targets or access proofs (`TLP-06-R05`):
 | Failure Class | Wire Signal | Normative Handling |
 | --- | --- | --- |
 | **Schema / syntax error** | `400` validation error (plus coded `400 organization_read_model_cursor_invalid`, `400 document_sync_content_key_epoch_ahead`) | Reject before persistence; clients **MUST NOT** infer recovery from uncoded `error` text |
-| **Auth / authority refusal** | `401` (coded `session_refresh_required`, `two_factor_*`) or `403` (coded `organization_two_factor_required`, `organization_presentation_access_denied`, or signer/session mismatch) | Fail closed; refresh session only on exact `401 session_refresh_required`; keep local org copy on `403 organization_two_factor_required` |
+| **Auth / authority refusal** | `401` (`session_refresh_required`, `two_factor_required`, `two_factor_invalid`), `429` (`two_factor_locked`), or `403` (`organization_two_factor_required`, `organization_presentation_access_denied`, or signer/session mismatch) | Fail closed; refresh session only on exact `401 session_refresh_required`; keep local org copy on `403 organization_two_factor_required` |
 | **Coded permanent absence** | Exact `404 container_not_found`, `404 document_not_found`, or `404 multipart_blob_stage_not_found` | Sole authority for anti-resurrection fences, local teardown / purge-proof fetch, or stage replacement; bare `404` **MUST** fail closed without destructive action |
 | **Coded conflict** | Exact `409` codes in `TLP-02` – `TLP-05` (stale state, carried rekeys, peer ownership, uncommitted dependencies, version preconditions, expired stage) | Follow exact coded recovery (replan, rebase onto fresh peer or relay missing ops per [peer ownership](../sync/peer-ownership.md#billing-purge-recovery), adopt on exact `*_manifest_already_exists`); missing or unknown codes are terminal |
 | **Cryptographic / checkpoint failure** | Local `KeyingVerificationError` (tampered signature, hash, chain, rollback, fork, or mismatched acknowledgement) | Refuse material, do not cache or decrypt, and append typed code + object refs to local security-incident ledger |

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="516" viewBox="0 0 600 516" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>Tearleads modular protocol specification architecture</title>
-  <desc>The Tearleads protocol specification is organized into six modular normative specifications (TLP-01 through TLP-06) spanning the access, document, and attachment planes, backed by three executable contract layers: Zod and OpenAPI wire grammar, the Rust core cryptographic trust kernel with deterministic vectors, and TLA+, Lean 4, and Kani formal verification.</desc>
+  <desc>The Tearleads protocol specification is organized into six modular normative specifications (TLP-01 through TLP-06) spanning the access, document, and attachment planes, backed by executable contract layers: Wire Grammar (Zod and OpenAPI), Trust Kernel (Rust core cryptographic verifiers and deterministic vectors), and Formal Proofs (TLA+, Lean 4, and Kani).</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
