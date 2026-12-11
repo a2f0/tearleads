@@ -177,23 +177,6 @@ export function useExplorerContextMenu(
     [openContextMenu, selectContainer],
   );
 
-  // Open the item menu without navigating away from the container listing.
-  const handleItemContextMenu = useCallback(
-    (event: MouseEvent<HTMLElement>, row: ContainerItemRow) => {
-      if (row.itemKind === "container") {
-        openContextMenu(event, { kind: "container", containerId: row.id });
-        return;
-      }
-
-      openContextMenu(event, {
-        kind: "document",
-        containerId: explorerDocumentRouteContainerId(row.containerId),
-        localId: row.localId,
-      });
-    },
-    [openContextMenu],
-  );
-
   // An open document's own header menu: the same menu as its row in a listing.
   const handleDocumentContextMenu = useCallback(
     (event: MouseEvent<HTMLElement>, document: ExplorerMenuDocument) => {
@@ -204,6 +187,19 @@ export function useExplorerContextMenu(
       });
     },
     [openContextMenu],
+  );
+
+  // Open the item menu without navigating away from the container listing.
+  const handleItemContextMenu = useCallback(
+    (event: MouseEvent<HTMLElement>, row: ContainerItemRow) => {
+      if (row.itemKind === "container") {
+        openContextMenu(event, { kind: "container", containerId: row.id });
+        return;
+      }
+
+      handleDocumentContextMenu(event, row);
+    },
+    [handleDocumentContextMenu, openContextMenu],
   );
 
   const contextMenuNode = contextMenu?.id

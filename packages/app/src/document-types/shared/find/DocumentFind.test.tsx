@@ -149,9 +149,17 @@ test("the header box waits until the document's Find can open", () => {
   ).toBeNull();
 
   view.rerender(<JsonInHeaderHost ready />);
-  expect(
-    within(view.getByTestId("pane-header")).getByLabelText("Find text"),
-  ).toBeTruthy();
+  const header = within(view.getByTestId("pane-header"));
+  fireEvent.change(header.getByLabelText("Find text"), {
+    target: { value: "alpha" },
+  });
+  expect(header.getByText("1 of 3")).toBeTruthy();
+
+  // Find that is already open keeps its box, and the close control, while the
+  // document is briefly not ready.
+  view.rerender(<JsonInHeaderHost ready={false} />);
+  expect(header.getByText("1 of 3")).toBeTruthy();
+  expect(header.getByRole("button", { name: "Close find" })).toBeTruthy();
 });
 
 test("a viewer embedded in a document keeps its Find in its own body", () => {

@@ -44,7 +44,7 @@ function documentFindBarProps(find: DocumentFindBarModel) {
 
 /**
  * Draws a document's Find bar where its host wants it: in the host header's
- * slot for as long as Find is available there, or atop the document body while
+ * slot while Find is available or open there, or atop the document body while
  * Find is open. `className` styles only the body bar.
  */
 export function DocumentFind(props: {
@@ -61,7 +61,9 @@ export function DocumentFind(props: {
       />
     ) : null;
   }
-  if (!find.available || headerSlot.target === null) {
+  // An open Find keeps its box even if it stops being available, so its marks
+  // never outlive the controls that clear them.
+  if ((!find.available && !find.isOpen) || headerSlot.target === null) {
     return null;
   }
   return createPortal(
