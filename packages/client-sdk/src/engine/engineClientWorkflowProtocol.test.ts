@@ -42,7 +42,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
     }
   });
 
-  test("validates worker protocol payloads for all 21 new workflow commands", () => {
+  test("validates worker protocol payloads for each workflow command", () => {
     const scope = {
       identityTrustDomain: "api.example",
       organizationId: "org-1",
@@ -154,7 +154,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
         method: "remoteAuthWorkflow",
       },
       {
-        id: 18,
+        id: 23,
         input: {
           actor: {
             deviceId: "dev-1",
