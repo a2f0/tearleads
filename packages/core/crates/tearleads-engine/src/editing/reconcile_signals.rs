@@ -15,6 +15,54 @@ use super::local_projection_queries::ProjectionContainerNode;
 
 const ORGANIZATION_ROSTER_PROFILE_SLOT_NAMESPACE: &str = "tearleads.organization-roster-profiles";
 
+/// Explicit hydration lifecycle for [`super::local_projection::LocalProjectionCoordinator`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LocalProjectionHydrationStatus {
+    /// Neither database readiness nor initial container tree has been observed.
+    #[default]
+    Uninitialized,
+    /// Database is ready; awaiting initial container tree load.
+    DatabaseReady,
+    /// Container tree was loaded before database readiness settled.
+    ContainersLoaded,
+    /// Both database readiness and container tree are established; summaries
+    /// hydration has been published.
+    Hydrated,
+}
+
+impl LocalProjectionHydrationStatus {
+    /// Returns `true` when the container tree has been loaded.
+    #[must_use]
+    pub const fn is_ready(self) -> bool {
+        matches!(self, Self::ContainersLoaded | Self::Hydrated)
+    }
+
+    /// Returns `true` when both DB readiness and container tree are established.
+    #[must_use]
+    pub const fn is_hydrated(self) -> bool {
+        matches!(self, Self::Hydrated)
+    }
+
+    pub(super) const fn on_db_ready(self, db_ready: bool) -> (Self, bool) {
+        if !db_ready {
+            return (Self::Uninitialized, false);
+        }
+        match self {
+            Self::Uninitialized => (Self::DatabaseReady, false),
+            Self::ContainersLoaded => (Self::Hydrated, true),
+            Self::DatabaseReady | Self::Hydrated => (self, false),
+        }
+    }
+
+    pub(super) const fn on_containers_loaded(self) -> (Self, bool) {
+        match self {
+            Self::Uninitialized => (Self::ContainersLoaded, false),
+            Self::DatabaseReady => (Self::Hydrated, true),
+            Self::ContainersLoaded | Self::Hydrated => (self, false),
+        }
+    }
+}
+
 /// Reconcile signal raised by `LocalProjectionCoordinator` for background
 /// sync lanes (`LocalProjectionReconcileSignal`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

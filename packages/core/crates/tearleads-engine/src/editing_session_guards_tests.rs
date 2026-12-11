@@ -1,13 +1,17 @@
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
+    DocumentRecord, DocumentSyncFailure, get_document, get_document_projection, upsert_document,
 };
 use tearleads_client::repos::history::{
-    HistoryUpdateState, list_history_tail_updates, list_queued_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
+    list_history_tail_updates, list_queued_history_updates, settle_queued_history_update,
 };
 
-use crate::crdt::document_shape::DocumentAttachment;
-use crate::crdt::empty_version_vector;
+use crate::crdt::document_shape::{DocumentAttachment, DocumentRowAttribution, set_document_text};
+use crate::crdt::{
+    create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
+    encode_version_vector, export_updates_since, get_import_blob_metadata, import_updates,
+};
 use crate::editing::{
     DOCUMENTS_APP_KIND, DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
     DocumentSessionWriteAccess, EditingError, OpenDocumentSessionOptions,
@@ -193,5 +197,154 @@ fn verify_read_only_and_purged_guards(
         "2026-04-01T00:00:55Z",
     );
     assert!(matches!(purged_err, Err(EditingError::RemotelyPurged(_))));
+    Ok(())
+}
+
+#[test]
+fn open_session_preserves_sync_columns_merges_remote_pull_and_clears_queue_flag()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempTestDir::new("editing-sync-interleave");
+    let mut conn = open_chacha_db(&dir, "sync-open.db", 0x15);
+    let mut rng = TestRng(23);
+    seed_container(&mut conn, "c-1")?;
+
+    let mut mgr = DocumentSessionManager::new();
+    let mut opts = OpenDocumentSessionOptions::new("doc-sync", 111, "2026-04-01T00:00:00Z");
+    opts.container_id = Some("c-1".to_owned());
+    opts.create_if_missing = true;
+    opts.initial_text = Some("Local start".to_owned());
+    let opened = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    assert!(opened.has_pending_local_writes);
+
+    // Simulate sync push ack (clearing queued updates + writing sync-owned columns)
+    // AND a remote pull from peer 222 while the session stays open!
+    let remote_doc = create_document_with_peer_id(222)?;
+    let local_bytes = export_updates_since(mgr.get("doc-sync").ok_or("missing")?.doc(), None)?;
+    import_updates(&remote_doc, &[local_bytes.as_slice()])?;
+    let base_vv = encode_version_vector(&remote_doc);
+    set_document_text(&remote_doc, "Local start + remote")?;
+    let remote_delta = export_updates_since(&remote_doc, Some(&base_vv))?;
+    let remote_vv = encode_version_vector(&remote_doc);
+
+    let queued_uid = opened
+        .queued_update_id
+        .as_deref()
+        .ok_or("missing queued uid")?;
+    assert!(settle_queued_history_update(
+        &mut conn,
+        DOCUMENTS_APP_KIND,
+        "doc-sync",
+        queued_uid,
+    )?);
+    append_history_updates(
+        &mut conn,
+        &[DocumentHistoryUpdate {
+            id: "remote:u1".to_owned(),
+            app_kind: DOCUMENTS_APP_KIND.to_owned(),
+            local_id: "doc-sync".to_owned(),
+            update_data: encode_base64(&remote_delta),
+            created_at: "2026-04-01T00:01:00Z".to_owned(),
+            state: HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                rekey_count: 0,
+            },
+        }],
+    )?;
+    let mut rec = get_document(&mut conn, DOCUMENTS_APP_KIND, "doc-sync")?.ok_or("missing")?;
+    rec.document_id = Some("srv-sync-1".to_owned());
+    rec.last_commit_lsn = Some("42".to_owned());
+    rec.committed_version = Some(remote_vv.clone());
+    rec.access_state_hash = Some("ash-xyz".to_owned());
+    rec.pull_continuation = Some("cont-7".to_owned());
+    rec.snapshot_end_version.clone_from(&remote_vv);
+    rec.pending_base_version = Some(remote_vv);
+    let _ = upsert_document(&mut conn, &rec)?;
+
+    // Refresh sees live queue cleared (has_pending_local_writes == false) & remote text merged!
+    mgr.sync_refresh_all(&mut conn)?;
+    let refreshed = mgr.open_session(
+        &mut conn,
+        &mut rng,
+        &OpenDocumentSessionOptions::new("doc-sync", 111, "2026-04-01T00:01:30Z"),
+    )?;
+    assert!(!refreshed.has_pending_local_writes);
+    assert_eq!(refreshed.document_id.as_deref(), Some("srv-sync-1"));
+    assert_eq!(refreshed.text, "Local start + remote");
+
+    // Next local keystroke preserves EVERY sync-owned column AND merges remote text!
+    let after = mgr.apply_edit(
+        &mut conn,
+        &mut rng,
+        "doc-sync",
+        &DocumentSessionEdit::SpliceText {
+            pos: 20,
+            delete_len: 0,
+            insert: " + local2".to_owned(),
+            encoding: crate::editing::TextSpliceEncoding::Unicode,
+        },
+        DocumentSessionCommitMode::Immediate,
+        "2026-04-01T00:02:00Z",
+    )?;
+    assert_eq!(after.text, "Local start + remote + local2");
+    let persisted = get_document(&mut conn, DOCUMENTS_APP_KIND, "doc-sync")?.ok_or("missing")?;
+    assert_eq!(persisted.document_id.as_deref(), Some("srv-sync-1"));
+    assert_eq!(persisted.last_commit_lsn.as_deref(), Some("42"));
+    assert_eq!(persisted.access_state_hash.as_deref(), Some("ash-xyz"));
+    assert_eq!(persisted.pull_continuation.as_deref(), Some("cont-7"));
+    let proj = get_document_projection(&mut conn, "doc-sync")?.ok_or("missing proj")?;
+    assert_eq!(proj.title, "Local start + remote + local2");
+
+    // Newly queued update contains ONLY peer 111's incremental delta (non-empty start_vv).
+    let queued = list_queued_history_updates(&mut conn, DOCUMENTS_APP_KIND, "doc-sync")?;
+    assert_eq!(queued.len(), 1);
+    let raw = decode_base64(&queued.first().ok_or("missing queued")?.update_data)?;
+    let meta = get_import_blob_metadata(&raw)?;
+    assert_ne!(meta.partial_start_version_vector, empty_version_vector());
+    Ok(())
+}
+
+#[test]
+fn batch_edit_rolls_back_atomically_on_partial_error() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempTestDir::new("editing-batch-rollback");
+    let mut conn = open_chacha_db(&dir, "batch.db", 0x16);
+    let mut rng = TestRng(31);
+    seed_container(&mut conn, "c-1")?;
+
+    let mut mgr = DocumentSessionManager::new();
+    let mut opts = OpenDocumentSessionOptions::new("doc-b", 120, "2026-04-01T00:00:00Z");
+    opts.create_if_missing = true;
+    opts.initial_text = Some("Original".to_owned());
+    let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+
+    let err = mgr.apply_edit(
+        &mut conn,
+        &mut rng,
+        "doc-b",
+        &DocumentSessionEdit::Batch(vec![
+            DocumentSessionEdit::SetText {
+                text: "Should roll back".to_owned(),
+            },
+            DocumentSessionEdit::UpsertRow {
+                row_id: String::new(),
+                fields: std::collections::BTreeMap::new(),
+                replace_all_fields: false,
+                attribution: DocumentRowAttribution {
+                    user_id: "u1".to_owned(),
+                    at: "2026-04-01T00:01:00Z".to_owned(),
+                },
+            },
+        ]),
+        DocumentSessionCommitMode::StageOnly,
+        "2026-04-01T00:01:00Z",
+    );
+    assert!(matches!(err, Err(EditingError::InvalidInput(_))));
+    let session = mgr.get("doc-b").ok_or("missing")?;
+    assert!(!session.unsaved_local_edits());
+    assert_eq!(
+        session
+            .snapshot(None, ProjectionSliceChanges::default())
+            .text,
+        "Original"
+    );
     Ok(())
 }

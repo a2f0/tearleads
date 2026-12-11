@@ -271,11 +271,13 @@ export interface EngineInspectDocumentHistoryResult {
 
 export interface EngineIndexBackfillBatchResult {
   readonly processedDocuments: number;
+  readonly failedDocuments: number;
   readonly processedContainers: number;
   readonly prunedDocumentOrphans: number;
   readonly prunedContainerOrphans: number;
   readonly remainingDocuments: number;
   readonly remainingContainers: number;
+  readonly nextDocumentCursor: string | null;
   readonly done: boolean;
 }
 
@@ -293,5 +295,6 @@ export interface EngineSessionMethods {
   runIndexBackfillBatch(options?: {
     readonly batchLimit?: number;
     readonly readOnly?: boolean;
+    readonly afterDocumentLocalId?: string;
   }): EngineIndexBackfillBatchResult;
 }

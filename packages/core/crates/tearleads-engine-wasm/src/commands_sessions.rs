@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::editing::{
     DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND, DocumentHistoryViewer,
-    MAX_BLAME_CHARACTER_COUNT, OpenDocumentSessionOptions, compute_document_blame_report,
-    read_local_founding_update_from_storage, run_index_backfill_batch,
+    DocumentSessionCommitMode, MAX_BLAME_CHARACTER_COUNT, OpenDocumentSessionOptions,
+    compute_document_blame_report, read_local_founding_update_from_storage,
+    run_index_backfill_batch_with_cursor,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
 use tearleads_viewmodels::slice::SliceId;
@@ -34,12 +35,19 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
     let runtime_seed = req_str(params, "runtimePeerSeed")?;
     let user_id = opt_str(params, "userId")?;
     let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
+    if app_kind != DOCUMENTS_APP_KIND {
+        return Err((
+            "invalid_params",
+            format!("openDocumentSession only supports appKind '{DOCUMENTS_APP_KIND}'"),
+        ));
+    }
     let now_iso = format_epoch_ms_iso(host.now_ms());
 
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
     let existing = get_document(&mut storage, app_kind, local_id)
         .map_err(|e| ("repo_error", e.to_string()))?;
+    let existed_before = existing.is_some();
     let peer_salt = existing.as_ref().and_then(|doc| doc.peer_salt.as_deref());
     let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
 
@@ -68,7 +76,11 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
         .editing_sessions
         .open_session(&mut storage, &mut rng, &options)
         .map_err(|err| map_editing_error(&err))?;
-    Ok(encode_session_snapshot(&snapshot))
+    let mut encoded = encode_session_snapshot(&snapshot);
+    if let Some(obj) = encoded.as_object_mut() {
+        obj.insert("created".to_owned(), Value::Bool(!existed_before));
+    }
+    Ok(encoded)
 }
 
 pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
@@ -82,15 +94,21 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     let mut rng = HostRng::new(host);
 
     if let Some(action) = opt_str(params, "action")? {
-        let snap = match action {
-            "flush" => state
-                .editing_sessions
-                .flush_session(&mut storage, &mut rng, local_id, &now_iso)
-                .map_err(|err| map_editing_error(&err))?,
-            "settleDeferredInitialUpdate" => state
-                .editing_sessions
-                .settle_deferred_initial_update(&mut storage, &mut rng, local_id, &now_iso)
-                .map_err(|err| map_editing_error(&err))?,
+        let (snap, persisted) = match action {
+            "flush" => (
+                state
+                    .editing_sessions
+                    .flush_session(&mut storage, &mut rng, local_id, &now_iso)
+                    .map_err(|err| map_editing_error(&err))?,
+                true,
+            ),
+            "settleDeferredInitialUpdate" => (
+                state
+                    .editing_sessions
+                    .settle_deferred_initial_update(&mut storage, &mut rng, local_id, &now_iso)
+                    .map_err(|err| map_editing_error(&err))?,
+                true,
+            ),
             "markRelinkedElsewhere" => {
                 if !state.editing_sessions.mark_relinked_elsewhere(local_id) {
                     return Err((
@@ -104,7 +122,10 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
                         format!("no open document session for '{local_id}'"),
                     ));
                 };
-                session.snapshot(None, ProjectionSliceChanges::default())
+                (
+                    session.snapshot(None, ProjectionSliceChanges::default()),
+                    false,
+                )
             }
             other => {
                 return Err((
@@ -113,7 +134,11 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
                 ));
             }
         };
-        return Ok(encode_session_snapshot(&snap));
+        let mut encoded = encode_session_snapshot(&snap);
+        if let Some(obj) = encoded.as_object_mut() {
+            obj.insert("persisted".to_owned(), Value::Bool(persisted));
+        }
+        return Ok(encoded);
     }
 
     let edit_val = params.get("edit").ok_or_else(|| {
@@ -125,6 +150,7 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     let default_user_id = opt_str(params, "userId")?.unwrap_or("local");
     let edit = parse_session_edit(edit_val, default_user_id, &now_iso)?;
     let commit_mode = parse_commit_mode(params)?;
+    let persisted = commit_mode != DocumentSessionCommitMode::StageOnly;
 
     let snap = state
         .editing_sessions
@@ -137,7 +163,11 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
             &now_iso,
         )
         .map_err(|err| map_editing_error(&err))?;
-    Ok(encode_session_snapshot(&snap))
+    let mut encoded = encode_session_snapshot(&snap);
+    if let Some(obj) = encoded.as_object_mut() {
+        obj.insert("persisted".to_owned(), Value::Bool(persisted));
+    }
+    Ok(encoded)
 }
 
 pub(crate) fn cmd_close_document_session(
@@ -248,27 +278,28 @@ pub(crate) fn cmd_run_index_backfill_batch<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let read_only = opt_bool(params, "readOnly", false)?;
+    let after_cursor = opt_str(params, "afterDocumentLocalId")?;
     let batch_limit = if read_only {
         0
     } else {
         opt_limit(params, "batchLimit", DEFAULT_BACKFILL_BATCH_LIMIT, 500)?
     };
     let mut storage = HostStoragePort::new(host);
-    let result = run_index_backfill_batch(&mut storage, batch_limit)
+    let result = run_index_backfill_batch_with_cursor(&mut storage, batch_limit, after_cursor)
         .map_err(|err| map_editing_error(&err))?;
     Ok(encode_backfill_result(&result))
 }
 
 pub(crate) fn dirty_slices_for_session_command(method: &str, result: &Value) -> Vec<SliceId> {
     match method {
-        "openDocumentSession" if result.get("queuedUpdateId").is_some_and(Value::is_string) => {
+        "openDocumentSession" if result.get("created").and_then(Value::as_bool) == Some(true) => {
             crate::commands_slices::dirty_slices_for_save_document(&Value::Null, result)
         }
         "applyDocumentSessionEdit" => {
-            if result.get("unsavedLocalEdits").and_then(Value::as_bool) == Some(true) {
-                vec![SliceId::DocumentSession]
-            } else {
+            if result.get("persisted").and_then(Value::as_bool) == Some(true) {
                 crate::commands_slices::dirty_slices_for_save_document(&Value::Null, result)
+            } else {
+                vec![SliceId::DocumentSession]
             }
         }
         "runIndexBackfillBatch" => {

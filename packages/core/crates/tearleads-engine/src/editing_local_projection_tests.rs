@@ -6,12 +6,14 @@ use tearleads_client::repos::documents::{
     DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, upsert_document,
     upsert_document_projection,
 };
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_client::repos::history::{
+    DocumentHistoryCheckpoint, list_queued_history_updates, save_history_checkpoint_cas,
+};
 
 use crate::crdt::document_shape::DocumentAttachment;
 use crate::crdt::{
-    create_document_with_peer_id, empty_version_vector, encode_base64, encode_version_vector,
-    export_all_updates,
+    create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
+    encode_version_vector, export_all_updates, get_import_blob_metadata,
 };
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionCommitMode,
@@ -218,6 +220,20 @@ fn verify_growth_and_primary_doc(
         "2026-04-01T00:05:00Z",
     )?;
     assert_eq!(updated.primary_document_id.as_deref(), Some("srv-hyd"));
+
+    // Updating primaryDocumentId a second time emits an incremental delta (not full history).
+    let cleared =
+        set_container_primary_document(conn, rng, "c-work", None, 601, "2026-04-01T00:05:01Z")?;
+    assert!(cleared.primary_document_id.is_none());
+    let outbox_rows = list_queued_history_updates(conn, CONTAINER_METADATA_APP_KIND, "c-work")?;
+    assert_eq!(outbox_rows.len(), 2);
+    let second = outbox_rows.last().ok_or("missing second outbox row")?;
+    let second_bytes = decode_base64(&second.update_data)?;
+    let second_meta = get_import_blob_metadata(&second_bytes)?;
+    assert_ne!(
+        second_meta.partial_start_version_vector,
+        empty_version_vector()
+    );
     assert!(matches!(
         set_container_primary_document(
             conn,

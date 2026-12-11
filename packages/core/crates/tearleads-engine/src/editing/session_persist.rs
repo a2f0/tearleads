@@ -1,46 +1,45 @@
-//! Atomic SQLite persistence helpers for [`DocumentSession`] creation and
-//! dirty-delta commits.
+//! Atomic SQLite persistence and storage-refresh helpers for
+//! [`DocumentSession`] creation, sync reconciliation, and dirty-delta commits.
 
 use std::collections::BTreeMap;
 
 use loro::LoroDoc;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, list_document_container_links,
-    replace_document_container_links, upsert_document,
+    DocumentRecord, DocumentSyncFailure, get_document, get_document_projection,
+    list_document_container_links, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, SettledTailOrigin,
-    append_history_updates,
+    append_history_updates, get_history_checkpoint, list_history_tail_updates,
+    list_queued_history_updates,
 };
-use tearleads_client::repos::run_in_savepoint;
-use zeroize::Zeroize as _;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::crdt::document_shape::{
     initialize_document_kind, set_document_text, upsert_document_row, write_seed_tag,
     write_structured_fields,
 };
 use crate::crdt::{
-    create_document_with_peer_id, empty_version_vector, encode_base64, encode_version_vector,
-    export_updates_since,
+    create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
+    encode_version_vector, export_updates_since, import_snapshot, import_updates,
+    merge_version_vectors,
 };
 use crate::materializer::{
     DocumentMaterializationInput, ProjectionSliceChanges, materialize_document_projections,
 };
 use crate::sync::document_write::random_uuid_v4;
+use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::error::EditingError;
 use super::session_types::{
-    OpenDocumentSessionOptions, normalize_effective_access_level, read_stored_document_icon,
-    write_stored_document_icon,
+    DOCUMENTS_APP_KIND, OpenDocumentSessionOptions, normalize_effective_access_level,
+    read_stored_document_icon, write_stored_document_icon,
 };
 
 pub(super) struct CreatedSessionParts {
-    pub doc: LoroDoc,
-    pub record: DocumentRecord,
-    pub container_id: Option<String>,
-    pub pending_base_version: String,
-    pub last_durable_version: String,
+    pub loaded: LoadedSessionParts,
     pub queued_update_id: Option<String>,
     pub slice_changes: ProjectionSliceChanges,
 }
@@ -181,9 +180,14 @@ pub(super) fn create_and_persist_session<S: StoragePort + ?Sized, R: RngPort + ?
         updated_at: options.now_iso.clone(),
     };
 
+    let is_documents_app = options.app_kind == DOCUMENTS_APP_KIND;
     let icon = read_stored_document_icon(&doc);
     let link_key = record.document_id.as_deref().unwrap_or(&options.local_id);
-    let existing_links = list_document_container_links(storage, link_key)?;
+    let existing_links = if is_documents_app {
+        list_document_container_links(storage, link_key)?
+    } else {
+        Vec::new()
+    };
     let effective_container = options
         .container_id
         .as_deref()
@@ -193,6 +197,9 @@ pub(super) fn create_and_persist_session<S: StoragePort + ?Sized, R: RngPort + ?
         let _ = upsert_document(tx, &record)?;
         if let Some(ref row) = history_row {
             append_history_updates(tx, std::slice::from_ref(row))?;
+        }
+        if !is_documents_app {
+            return Ok(ProjectionSliceChanges::default());
         }
         let mat = materialize_document_projections(
             tx,
@@ -218,19 +225,151 @@ pub(super) fn create_and_persist_session<S: StoragePort + ?Sized, R: RngPort + ?
     })?;
 
     Ok(CreatedSessionParts {
-        doc,
-        record,
-        container_id: effective_container.map(str::to_owned),
-        pending_base_version,
-        last_durable_version: end_vv,
+        loaded: LoadedSessionParts {
+            doc,
+            record,
+            container_id: effective_container.map(str::to_owned),
+            organization_id: options.organization_id.clone(),
+            pending_base_version,
+            last_durable_version: end_vv,
+            has_queued_updates: queued_update_id.is_some(),
+        },
         queued_update_id,
         slice_changes,
     })
 }
 
+pub(super) struct LoadedSessionParts {
+    pub doc: LoroDoc,
+    pub record: DocumentRecord,
+    pub container_id: Option<String>,
+    pub organization_id: Option<String>,
+    pub pending_base_version: String,
+    pub last_durable_version: String,
+    pub has_queued_updates: bool,
+}
+
+pub(super) fn load_existing_session_parts<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    options: &OpenDocumentSessionOptions,
+    record: DocumentRecord,
+) -> Result<LoadedSessionParts, EditingError> {
+    let reconstructed = reconstruct_document_from_storage(
+        storage,
+        &options.app_kind,
+        &options.local_id,
+        options.peer_id,
+    )?;
+    let current_vv = encode_version_vector(&reconstructed.doc);
+    let pending_base_version = record
+        .pending_base_version
+        .clone()
+        .unwrap_or_else(|| current_vv.clone());
+    let queued = list_queued_history_updates(storage, &options.app_kind, &options.local_id)?;
+    let projection = get_document_projection(storage, &options.local_id)?;
+    let container_id = options
+        .container_id
+        .clone()
+        .or_else(|| projection.as_ref().and_then(|p| p.container_id.clone()));
+    let organization_id = options
+        .organization_id
+        .clone()
+        .or_else(|| projection.as_ref().and_then(|p| p.organization_id.clone()));
+    Ok(LoadedSessionParts {
+        doc: reconstructed.doc,
+        record,
+        container_id,
+        organization_id,
+        pending_base_version,
+        last_durable_version: current_vv,
+        has_queued_updates: !queued.is_empty(),
+    })
+}
+
+pub(super) struct StorageRefreshOutcome {
+    pub record: DocumentRecord,
+    pub pending_base_version: String,
+    pub last_durable_version: String,
+    pub has_queued_updates: bool,
+}
+
+fn merge_storage_history_into_doc<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    doc: &LoroDoc,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<(), EditingError> {
+    if let Some(cp) = get_history_checkpoint(storage, app_kind, local_id)?
+        && !cp.snapshot.is_empty()
+    {
+        let bytes = Zeroizing::new(decode_base64(&cp.snapshot)?);
+        import_snapshot(doc, &bytes)?;
+    }
+    let tail_rows = list_history_tail_updates(storage, app_kind, local_id)?;
+    if !tail_rows.is_empty() {
+        let mut decoded = Vec::with_capacity(tail_rows.len());
+        for row in &tail_rows {
+            decoded.push(Zeroizing::new(decode_base64(&row.update_data)?));
+        }
+        import_updates(doc, &decoded)?;
+    }
+    Ok(())
+}
+
+/// Refreshes an open session's metadata, live queued-update status, and remote
+/// CRDT updates from SQLite without discarding staged local edits.
+///
+/// Returns `Ok(None)` if the underlying `documents` row was deleted.
+pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    doc: &LoroDoc,
+    app_kind: &str,
+    local_id: &str,
+    last_durable_version: &str,
+    pending_base_version: &str,
+    defer_initial_update: bool,
+) -> Result<Option<StorageRefreshOutcome>, EditingError> {
+    let Some(fresh) = get_document(storage, app_kind, local_id)? else {
+        return Ok(None);
+    };
+    let mut next_pending_base = pending_base_version.to_owned();
+    let mut next_durable = last_durable_version.to_owned();
+    if fresh.snapshot_end_version != last_durable_version {
+        merge_storage_history_into_doc(storage, doc, app_kind, local_id)?;
+        next_durable.clone_from(&fresh.snapshot_end_version);
+        if !defer_initial_update {
+            let remote_marker = fresh
+                .committed_version
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    fresh
+                        .pending_base_version
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                })
+                .or_else(|| {
+                    (!fresh.snapshot_end_version.is_empty())
+                        .then_some(fresh.snapshot_end_version.as_str())
+                });
+            if let Some(marker) = remote_marker {
+                next_pending_base = merge_version_vectors(&[pending_base_version, marker])?;
+            }
+        }
+    }
+    let has_queued_updates = !list_queued_history_updates(storage, app_kind, local_id)?.is_empty();
+    Ok(Some(StorageRefreshOutcome {
+        record: fresh,
+        pending_base_version: next_pending_base,
+        last_durable_version: next_durable,
+        has_queued_updates,
+    }))
+}
+
 pub(super) struct DeltaPersistInput<'a> {
     pub doc: &'a LoroDoc,
-    pub record: &'a DocumentRecord,
+    pub app_kind: &'a str,
+    pub local_id: &'a str,
     pub container_id: Option<&'a str>,
     pub organization_id: Option<&'a str>,
     pub pending_base_version: &'a str,
@@ -244,6 +383,7 @@ pub(super) struct DeltaPersistResult {
     pub updated_record: Option<DocumentRecord>,
     pub current_vv: String,
     pub queued_update_id: Option<String>,
+    pub has_queued_updates: bool,
     pub slice_changes: ProjectionSliceChanges,
 }
 
@@ -263,8 +403,8 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
         rng,
         &mut delta,
         &HistoryRowSpec {
-            app_kind: &input.record.app_kind,
-            local_id: &input.record.local_id,
+            app_kind: input.app_kind,
+            local_id: input.local_id,
             start_vv: export_from,
             end_vv: &current_vv,
             defer_sync: input.effective_defer,
@@ -273,48 +413,66 @@ pub(super) fn persist_session_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized
     )?;
 
     if history_row.is_none() && !input.unsaved_local_edits {
+        let has_queued =
+            !list_queued_history_updates(storage, input.app_kind, input.local_id)?.is_empty();
         return Ok(DeltaPersistResult {
             updated_record: None,
             current_vv,
             queued_update_id: None,
+            has_queued_updates: has_queued,
             slice_changes: ProjectionSliceChanges::default(),
         });
     }
 
-    let mut next_record = input.record.clone();
-    next_record.snapshot_end_version.clone_from(&current_vv);
-    next_record.pending_base_version = Some(if input.effective_defer {
-        input.pending_base_version.to_owned()
-    } else {
-        current_vv.clone()
-    });
-    input.now_iso.clone_into(&mut next_record.updated_at);
-
+    let is_documents_app = input.app_kind == DOCUMENTS_APP_KIND;
     let icon = read_stored_document_icon(input.doc);
-    let slice_changes = run_in_savepoint(storage, "doc_session_commit", |tx| {
-        let _ = upsert_document(tx, &next_record)?;
-        if let Some(ref row) = history_row {
-            append_history_updates(tx, std::slice::from_ref(row))?;
-        }
-        let mat = materialize_document_projections(
-            tx,
-            input.doc,
-            &DocumentMaterializationInput {
-                local_id: &next_record.local_id,
-                document_id: next_record.document_id.as_deref(),
-                container_id: input.container_id,
-                organization_id: input.organization_id,
-                icon: icon.as_deref(),
-                updated_at: input.now_iso,
-            },
-        )?;
-        Ok(mat.slice_changes)
-    })?;
+    let (next_record, has_queued_updates, slice_changes) =
+        run_in_savepoint(storage, "doc_session_commit", |tx| {
+            // Re-read inside the savepoint so sync-owned columns (`document_id`,
+            // `last_commit_lsn`, `committed_version`, `access_state_hash`,
+            // `pull_continuation`, `sync_failure`) are never reverted!
+            let mut fresh = get_document(tx, input.app_kind, input.local_id)?.ok_or_else(|| {
+                RepoError::InvalidInput(format!("document '{}' was deleted", input.local_id))
+            })?;
+            fresh.snapshot_end_version.clone_from(&current_vv);
+            fresh.pending_base_version = Some(if input.effective_defer {
+                input.pending_base_version.to_owned()
+            } else {
+                current_vv.clone()
+            });
+            input.now_iso.clone_into(&mut fresh.updated_at);
+
+            let _ = upsert_document(tx, &fresh)?;
+            if let Some(ref row) = history_row {
+                append_history_updates(tx, std::slice::from_ref(row))?;
+            }
+            let changes = if is_documents_app {
+                let mat = materialize_document_projections(
+                    tx,
+                    input.doc,
+                    &DocumentMaterializationInput {
+                        local_id: &fresh.local_id,
+                        document_id: fresh.document_id.as_deref(),
+                        container_id: input.container_id,
+                        organization_id: input.organization_id,
+                        icon: icon.as_deref(),
+                        updated_at: input.now_iso,
+                    },
+                )?;
+                mat.slice_changes
+            } else {
+                ProjectionSliceChanges::default()
+            };
+            let has_queued =
+                !list_queued_history_updates(tx, &fresh.app_kind, &fresh.local_id)?.is_empty();
+            Ok((fresh, has_queued, changes))
+        })?;
 
     Ok(DeltaPersistResult {
         updated_record: Some(next_record),
         current_vv,
         queued_update_id,
+        has_queued_updates,
         slice_changes,
     })
 }

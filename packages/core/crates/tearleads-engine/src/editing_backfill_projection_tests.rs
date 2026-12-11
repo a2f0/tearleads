@@ -4,13 +4,14 @@ use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::search::{
-    DocumentSearchEntry, search_containers_hybrid, search_documents_hybrid,
-    upsert_container_search_entry, upsert_document_search_entry,
+    DocumentSearchEntry, delete_document_search_entry, search_containers_hybrid,
+    search_documents_hybrid, upsert_container_search_entry, upsert_document_search_entry,
 };
 
 use crate::editing::{
-    CALENDAR_INDEXABLE_DOCUMENT_KINDS, DocumentSessionManager, OpenDocumentSessionOptions,
-    is_calendar_indexable_kind, read_index_backfill_progress, run_index_backfill_batch,
+    CALENDAR_INDEXABLE_DOCUMENT_KINDS, DOCUMENTS_APP_KIND, DocumentSessionManager,
+    OpenDocumentSessionOptions, is_calendar_indexable_kind, read_index_backfill_progress,
+    run_index_backfill_batch, run_index_backfill_batch_with_cursor,
 };
 use crate::projectors::{
     ALL_REGISTERED_DOCUMENT_KINDS, RawFieldValue, extract_document_calendar_projection,
@@ -139,11 +140,9 @@ fn incremental_backfill_converges_across_batches_without_reindexing_fresh_rows()
     }
 
     // Leave doc-4 fresh, mark doc-0..doc-3 stale in search & calendar, and insert orphan rows.
-    let _ = conn.exec(&SqlQuery {
-        sql: r#"DELETE FROM "document_search_content" WHERE local_id IN ('doc-0','doc-1','doc-2','doc-3')"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })?;
+    for lid in ["doc-0", "doc-1", "doc-2", "doc-3"] {
+        let _ = delete_document_search_entry(&mut conn, lid)?;
+    }
     let _ = conn.exec(&SqlQuery {
         sql: r#"DELETE FROM "document_calendar_index" WHERE local_id IN ('doc-0','doc-2')"#
             .to_owned(),
@@ -202,5 +201,69 @@ fn incremental_backfill_converges_across_batches_without_reindexing_fresh_rows()
     );
     let cal = query_calendar_items_overlapping(&mut conn, "2026-06-01", "2026-06-30")?;
     assert!(cal.iter().any(|item| item.local_id == "doc-0"));
+    Ok(())
+}
+
+#[test]
+fn backfill_skips_corrupt_document_and_converges_across_cursor_batches()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempTestDir::new("editing-backfill-corrupt");
+    let mut conn = open_chacha_db(&dir, "corrupt.db", 0x35);
+    let mut rng = TestRng(17);
+    insert_container(&mut conn, "c-1", "Folder", "admin")?;
+
+    let mut mgr = DocumentSessionManager::new();
+    for (lid, token) in [
+        ("doc-a", "TokenAlpha"),
+        ("doc-b", "TokenBravo"),
+        ("doc-c", "TokenCharlie"),
+        ("doc-d", "TokenDelta"),
+    ] {
+        let mut opts = OpenDocumentSessionOptions::new(lid, 550, "2026-04-01T00:00:00Z");
+        opts.container_id = Some("c-1".to_owned());
+        opts.create_if_missing = true;
+        opts.initial_text = Some(token.to_owned());
+        let _ = mgr.open_session(&mut conn, &mut rng, &opts)?;
+    }
+
+    // Corrupt doc-a's history payload and clear all search entries so all 4 are stale.
+    let _ = conn.exec(&SqlQuery {
+        sql: r#"UPDATE "document_history_updates" SET update_data = '!!!not-valid-base64!!!' WHERE app_kind = 'documents' AND local_id = 'doc-a'"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })?;
+    for lid in ["doc-a", "doc-b", "doc-c", "doc-d"] {
+        let _ = delete_document_search_entry(&mut conn, lid)?;
+    }
+    let _ = DOCUMENTS_APP_KIND;
+
+    // Batch 1 (limit 2): doc-a fails and is skipped; doc-b is indexed; cursor advances to doc-b.
+    let b1 = run_index_backfill_batch_with_cursor(&mut conn, 2, None)?;
+    assert_eq!(b1.failed_documents, 1);
+    assert_eq!(b1.processed_documents, 1);
+    assert_eq!(b1.next_document_cursor.as_deref(), Some("doc-b"));
+    assert!(!b1.done);
+
+    // Batch 2 (resuming after doc-b): doc-c and doc-d are indexed and pass converges cleanly!
+    let b2 =
+        run_index_backfill_batch_with_cursor(&mut conn, 2, b1.next_document_cursor.as_deref())?;
+    assert_eq!(b2.failed_documents, 0);
+    assert_eq!(b2.processed_documents, 2);
+    assert!(b2.next_document_cursor.is_none());
+    assert!(b2.done);
+
+    // All three healthy documents are searchable despite doc-a's corruption.
+    assert_eq!(
+        search_documents_hybrid(&mut conn, "TokenBravo", 10)?,
+        vec!["doc-b"]
+    );
+    assert_eq!(
+        search_documents_hybrid(&mut conn, "TokenCharlie", 10)?,
+        vec!["doc-c"]
+    );
+    assert_eq!(
+        search_documents_hybrid(&mut conn, "TokenDelta", 10)?,
+        vec!["doc-d"]
+    );
     Ok(())
 }

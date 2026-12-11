@@ -16,6 +16,76 @@ pub enum DocumentIndexName {
     Calendar,
 }
 
+/// Pass-result events reported back to [`DocumentIndexesCoordinator`].
+/// Lifecycle control (`Start`, `Stop`, `Request`) is owned exclusively by
+/// `retain`, `release`, `dispose`, `on_runtime_ready_changed`, and `request_refresh`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentIndexPassOutcome {
+    /// Incremental progress reported by an in-flight pass.
+    Progress {
+        /// Pass identifier that produced this update.
+        pass_id: u64,
+        /// Count of indexed documents so far.
+        indexed_count: u64,
+        /// Total indexable documents.
+        total_count: u64,
+    },
+    /// Pass finished cleanly.
+    Completed {
+        /// Pass identifier that completed.
+        pass_id: u64,
+        /// Count of indexed documents after the pass.
+        indexed_count: u64,
+        /// Documents newly indexed during this pass.
+        indexed_this_run: u64,
+        /// Total indexable documents.
+        total_count: u64,
+    },
+    /// Pass failed with a non-abort error.
+    Failed {
+        /// Pass identifier that failed.
+        pass_id: u64,
+        /// Human-readable error message.
+        message: String,
+    },
+    /// Pass ended without a result (aborted or database closed).
+    Abandoned {
+        /// Pass identifier that was abandoned.
+        pass_id: u64,
+    },
+}
+
+impl From<DocumentIndexPassOutcome> for DocumentIndexEvent {
+    fn from(outcome: DocumentIndexPassOutcome) -> Self {
+        match outcome {
+            DocumentIndexPassOutcome::Progress {
+                pass_id,
+                indexed_count,
+                total_count,
+            } => Self::Progress {
+                pass_id,
+                indexed_count,
+                total_count,
+            },
+            DocumentIndexPassOutcome::Completed {
+                pass_id,
+                indexed_count,
+                indexed_this_run,
+                total_count,
+            } => Self::Completed {
+                pass_id,
+                indexed_count,
+                indexed_this_run,
+                total_count,
+            },
+            DocumentIndexPassOutcome::Failed { pass_id, message } => {
+                Self::Failed { pass_id, message }
+            }
+            DocumentIndexPassOutcome::Abandoned { pass_id } => Self::Abandoned { pass_id },
+        }
+    }
+}
+
 /// Combined snapshot across both local document indexes (`DocumentIndexesSnapshot`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DocumentIndexesSnapshot {
@@ -156,9 +226,17 @@ impl DocumentIndexesCoordinator {
         }
     }
 
-    /// Dispatches a pass lifecycle event (`Progress`, `Completed`, `Failed`,
-    /// `Abandoned`) for one named index, returning any queued follow-up pass.
-    pub fn dispatch(
+    /// Reports a pass outcome (`Progress`, `Completed`, `Failed`, or
+    /// `Abandoned`) for one named index, returning any coalesced follow-up pass.
+    pub fn report_outcome(
+        &mut self,
+        name: DocumentIndexName,
+        outcome: DocumentIndexPassOutcome,
+    ) -> Option<DocumentIndexPass> {
+        self.dispatch_event(name, outcome.into())
+    }
+
+    fn dispatch_event(
         &mut self,
         name: DocumentIndexName,
         event: DocumentIndexEvent,
@@ -182,7 +260,7 @@ impl DocumentIndexesCoordinator {
     ) -> Vec<(DocumentIndexName, DocumentIndexPass)> {
         let mut passes = Vec::new();
         for name in [DocumentIndexName::Search, DocumentIndexName::Calendar] {
-            if let Some(pass) = self.dispatch(name, event.clone()) {
+            if let Some(pass) = self.dispatch_event(name, event.clone()) {
                 passes.push((name, pass));
             }
         }

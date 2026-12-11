@@ -8,21 +8,18 @@ use std::collections::BTreeMap;
 
 use loro::{LoroDoc, PeerID};
 use tearleads_client::ports::{RngPort, StoragePort};
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, get_document_projection,
-};
-use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, get_document};
 
 use crate::crdt::document_shape::{list_document_attachments, list_document_rows, read_seed_tag};
 use crate::crdt::{encode_version_vector, satisfies_version_vector};
 use crate::materializer::ProjectionSliceChanges;
 use crate::projectors::project_loro_document_with_rows;
-use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::error::EditingError;
 use super::session_ops::apply_edit_to_doc;
 use super::session_persist::{
-    DeltaPersistInput, create_and_persist_session, persist_session_delta,
+    DeltaPersistInput, create_and_persist_session, load_existing_session_parts,
+    persist_session_delta, refresh_session_from_storage,
 };
 use super::session_types::{
     DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionSnapshot,
@@ -108,6 +105,18 @@ impl DocumentSession {
         &self.doc
     }
 
+    /// Returns `true` when in-memory edits have not yet been flushed to SQLite.
+    #[must_use]
+    pub const fn unsaved_local_edits(&self) -> bool {
+        self.unsaved_local_edits
+    }
+
+    /// Returns `true` when creation's initial update is currently deferred.
+    #[must_use]
+    pub fn defer_initial_update(&self) -> bool {
+        self.initial_update_hold == InitialUpdateHold::Deferred
+    }
+
     /// Transitions this live session into the read-only `relinked_elsewhere`
     /// state after another local record took over its server document ID.
     pub fn mark_relinked_elsewhere(&mut self) {
@@ -124,23 +133,18 @@ impl DocumentSession {
     ) -> DocumentSessionSnapshot {
         let rows = list_document_rows(&self.doc);
         let projected = project_loro_document_with_rows(&self.doc, &rows);
-        let attachments = list_document_attachments(&self.doc);
-        let icon = read_stored_document_icon(&self.doc);
-        let seed_tag = read_seed_tag(&self.doc);
-        let version_vector = encode_version_vector(&self.doc);
-
         DocumentSessionSnapshot {
             local_id: self.local_id.clone(),
             document_id: self.record.document_id.clone(),
             container_id: self.container_id.clone(),
             document_kind: projected.document_kind,
             title: projected.title,
-            icon,
-            seed_tag,
+            icon: read_stored_document_icon(&self.doc),
+            seed_tag: read_seed_tag(&self.doc),
             text: projected.text,
             structured_fields: projected.structured_fields,
             rows,
-            attachments,
+            attachments: list_document_attachments(&self.doc),
             field_validation_issues: projected.field_validation_issues,
             effective_access_level: normalize_effective_access_level(
                 &self.record.effective_access_level,
@@ -150,7 +154,7 @@ impl DocumentSession {
             defer_initial_update: self.initial_update_hold == InitialUpdateHold::Deferred,
             has_pending_local_writes: self.has_pending_local_writes(),
             unsaved_local_edits: self.unsaved_local_edits,
-            version_vector,
+            version_vector: encode_version_vector(&self.doc),
             pending_base_version: self.pending_base_version.clone(),
             queued_update_id,
             slice_changes,
@@ -172,6 +176,29 @@ impl DocumentSession {
         }
     }
 
+    fn refresh_from_storage<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+    ) -> Result<bool, EditingError> {
+        let Some(refreshed) = refresh_session_from_storage(
+            storage,
+            &self.doc,
+            &self.app_kind,
+            &self.local_id,
+            &self.last_durable_version,
+            &self.pending_base_version,
+            self.initial_update_hold == InitialUpdateHold::Deferred,
+        )?
+        else {
+            return Ok(false);
+        };
+        self.record = refreshed.record;
+        self.pending_base_version = refreshed.pending_base_version;
+        self.last_durable_version = refreshed.last_durable_version;
+        self.has_queued_updates = refreshed.has_queued_updates;
+        Ok(true)
+    }
+
     fn persist_dirty_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -186,7 +213,8 @@ impl DocumentSession {
             rng,
             &DeltaPersistInput {
                 doc: &self.doc,
-                record: &self.record,
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
                 container_id: self.container_id.as_deref(),
                 organization_id: self.organization_id.as_deref(),
                 pending_base_version: &self.pending_base_version,
@@ -196,14 +224,12 @@ impl DocumentSession {
                 now_iso,
             },
         )?;
+        self.has_queued_updates = result.has_queued_updates;
         if let Some(updated_record) = result.updated_record {
             self.record = updated_record;
             self.last_durable_version.clone_from(&result.current_vv);
             if !effective_defer {
                 self.pending_base_version = result.current_vv;
-                if result.queued_update_id.is_some() {
-                    self.has_queued_updates = true;
-                }
             }
             self.unsaved_local_edits = false;
         }
@@ -276,9 +302,32 @@ impl DocumentSessionManager {
         }
     }
 
-    /// Opens an existing document into memory (reusing an already-open session
-    /// if present), or creates and persists a new document when
-    /// `options.create_if_missing` is `true`.
+    /// Refreshes all open sessions against SQLite after a sync pull/push,
+    /// merging remote CRDT ops into live `LoroDoc`s, refreshing sync-owned
+    /// metadata and live queue state, and dropping sessions whose DB rows were
+    /// deleted.
+    ///
+    /// # Errors
+    /// Returns [`EditingError`] on SQLite or CRDT import failure.
+    pub fn sync_refresh_all<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+    ) -> Result<(), EditingError> {
+        let mut deleted = Vec::new();
+        for (local_id, session) in &mut self.sessions {
+            if !session.refresh_from_storage(storage)? {
+                deleted.push(local_id.clone());
+            }
+        }
+        for local_id in deleted {
+            self.sessions.remove(&local_id);
+        }
+        Ok(())
+    }
+
+    /// Opens an existing document into memory (refreshing an already-open
+    /// session against SQLite if present), or creates and persists a new
+    /// document when `options.create_if_missing` is `true`.
     ///
     /// # Errors
     /// Returns [`EditingError`] on missing document (when `create_if_missing`
@@ -294,89 +343,79 @@ impl DocumentSessionManager {
                 "local_id must not be empty".to_owned(),
             ));
         }
-        if let Some(existing) = self.sessions.get(&options.local_id) {
-            return Ok(existing.snapshot(None, ProjectionSliceChanges::default()));
+        if let Some(existing) = self.sessions.get_mut(&options.local_id) {
+            if existing.refresh_from_storage(storage)? {
+                return Ok(existing.snapshot(None, ProjectionSliceChanges::default()));
+            }
+            self.sessions.remove(&options.local_id);
         }
 
         if let Some(record) = get_document(storage, &options.app_kind, &options.local_id)? {
-            return self.open_existing_session(storage, options, record);
+            let loaded = load_existing_session_parts(storage, options, record)?;
+            let session = Self::build_session(options, loaded, false);
+            let snap = session.snapshot(None, ProjectionSliceChanges::default());
+            self.sessions.insert(options.local_id.clone(), session);
+            return Ok(snap);
         }
         if !options.create_if_missing {
             return Err(EditingError::DocumentNotFound(options.local_id.clone()));
         }
 
         let created = create_and_persist_session(storage, rng, options)?;
-        let has_queued = created.queued_update_id.is_some();
-        let session = DocumentSession {
-            app_kind: options.app_kind.clone(),
-            local_id: options.local_id.clone(),
-            peer_id: options.peer_id,
-            doc: created.doc,
-            record: created.record,
-            container_id: created.container_id,
-            organization_id: options.organization_id.clone(),
-            initial_update_hold: if options.defer_initial_update {
-                InitialUpdateHold::Deferred
-            } else {
-                InitialUpdateHold::Ready
-            },
-            relinked_elsewhere: false,
-            pending_base_version: created.pending_base_version,
-            last_durable_version: created.last_durable_version,
-            unsaved_local_edits: false,
-            has_queued_updates: has_queued,
-        };
+        let session = Self::build_session(options, created.loaded, options.defer_initial_update);
         let snap = session.snapshot(created.queued_update_id, created.slice_changes);
         self.sessions.insert(options.local_id.clone(), session);
         Ok(snap)
     }
 
-    fn open_existing_session<S: StoragePort + ?Sized>(
-        &mut self,
-        storage: &mut S,
+    fn build_session(
         options: &OpenDocumentSessionOptions,
-        record: DocumentRecord,
-    ) -> Result<DocumentSessionSnapshot, EditingError> {
-        let reconstructed = reconstruct_document_from_storage(
-            storage,
-            &options.app_kind,
-            &options.local_id,
-            options.peer_id,
-        )?;
-        let current_vv = encode_version_vector(&reconstructed.doc);
-        let pending_base_version = record
-            .pending_base_version
-            .clone()
-            .unwrap_or_else(|| current_vv.clone());
-        let queued = list_queued_history_updates(storage, &options.app_kind, &options.local_id)?;
-        let projection = get_document_projection(storage, &options.local_id)?;
-        let container_id = options
-            .container_id
-            .clone()
-            .or_else(|| projection.as_ref().and_then(|p| p.container_id.clone()));
-        let organization_id = options
-            .organization_id
-            .clone()
-            .or_else(|| projection.as_ref().and_then(|p| p.organization_id.clone()));
-
-        let session = DocumentSession {
+        loaded: super::session_persist::LoadedSessionParts,
+        defer_initial_update: bool,
+    ) -> DocumentSession {
+        DocumentSession {
             app_kind: options.app_kind.clone(),
             local_id: options.local_id.clone(),
             peer_id: options.peer_id,
-            doc: reconstructed.doc,
-            record,
-            container_id,
-            organization_id,
-            initial_update_hold: InitialUpdateHold::Ready,
+            doc: loaded.doc,
+            record: loaded.record,
+            container_id: loaded.container_id,
+            organization_id: loaded.organization_id,
+            initial_update_hold: if defer_initial_update {
+                InitialUpdateHold::Deferred
+            } else {
+                InitialUpdateHold::Ready
+            },
             relinked_elsewhere: false,
-            pending_base_version,
-            last_durable_version: current_vv,
+            pending_base_version: loaded.pending_base_version,
+            last_durable_version: loaded.last_durable_version,
             unsaved_local_edits: false,
-            has_queued_updates: !queued.is_empty(),
+            has_queued_updates: loaded.has_queued_updates,
+        }
+    }
+
+    fn get_writable_refreshed<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        local_id: &str,
+    ) -> Result<&mut DocumentSession, EditingError> {
+        let exists = {
+            let session = self
+                .sessions
+                .get_mut(local_id)
+                .ok_or_else(|| EditingError::SessionNotOpen(local_id.to_owned()))?;
+            session.refresh_from_storage(storage)?
         };
-        let snap = session.snapshot(None, ProjectionSliceChanges::default());
-        self.sessions.insert(options.local_id.clone(), session);
-        Ok(snap)
+        if !exists {
+            self.sessions.remove(local_id);
+            return Err(EditingError::DocumentNotFound(local_id.to_owned()));
+        }
+        let session = self
+            .sessions
+            .get_mut(local_id)
+            .ok_or_else(|| EditingError::SessionNotOpen(local_id.to_owned()))?;
+        session.check_writable()?;
+        Ok(session)
     }
 
     /// Applies one fine-grained [`DocumentSessionEdit`] to an open session
@@ -394,12 +433,7 @@ impl DocumentSessionManager {
         commit_mode: DocumentSessionCommitMode,
         now_iso: &str,
     ) -> Result<DocumentSessionSnapshot, EditingError> {
-        let session = self
-            .sessions
-            .get_mut(local_id)
-            .ok_or_else(|| EditingError::SessionNotOpen(local_id.to_owned()))?;
-        session.check_writable()?;
-
+        let session = self.get_writable_refreshed(storage, local_id)?;
         let outcome = apply_edit_to_doc(&session.doc, edit)?;
         if outcome.mutated {
             session.unsaved_local_edits = true;
@@ -433,11 +467,7 @@ impl DocumentSessionManager {
         local_id: &str,
         now_iso: &str,
     ) -> Result<DocumentSessionSnapshot, EditingError> {
-        let session = self
-            .sessions
-            .get_mut(local_id)
-            .ok_or_else(|| EditingError::SessionNotOpen(local_id.to_owned()))?;
-        session.check_writable()?;
+        let session = self.get_writable_refreshed(storage, local_id)?;
         let (queued_update_id, slice_changes) =
             session.persist_dirty_delta(storage, rng, false, now_iso)?;
         Ok(session.snapshot(queued_update_id, slice_changes))
@@ -455,11 +485,7 @@ impl DocumentSessionManager {
         local_id: &str,
         now_iso: &str,
     ) -> Result<DocumentSessionSnapshot, EditingError> {
-        let session = self
-            .sessions
-            .get_mut(local_id)
-            .ok_or_else(|| EditingError::SessionNotOpen(local_id.to_owned()))?;
-        session.check_writable()?;
+        let session = self.get_writable_refreshed(storage, local_id)?;
         if session.initial_update_hold != InitialUpdateHold::Deferred {
             return Ok(session.snapshot(None, ProjectionSliceChanges::default()));
         }

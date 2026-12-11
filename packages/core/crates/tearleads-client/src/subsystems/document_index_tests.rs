@@ -1,7 +1,7 @@
 use super::document_index::{
     DocumentIndexEffect, DocumentIndexEvent, DocumentIndexMachineState, DocumentIndexName,
-    DocumentIndexPassRequest, DocumentIndexPhase, DocumentIndexState, DocumentIndexesCoordinator,
-    READY_INDEX_PASS, REFRESH_INDEX_PASS, transition_document_index,
+    DocumentIndexPassOutcome, DocumentIndexPassRequest, DocumentIndexPhase, DocumentIndexState,
+    DocumentIndexesCoordinator, READY_INDEX_PASS, REFRESH_INDEX_PASS, transition_document_index,
 };
 
 #[test]
@@ -228,9 +228,9 @@ fn document_indexes_coordinator_retain_release_and_dispose() {
     );
 
     // Complete Search pass 1 and Calendar pass 1.
-    let next_search = coord.dispatch(
+    let next_search = coord.report_outcome(
         DocumentIndexName::Search,
-        DocumentIndexEvent::Completed {
+        DocumentIndexPassOutcome::Completed {
             pass_id: 1,
             indexed_count: 4,
             indexed_this_run: 4,
@@ -238,9 +238,9 @@ fn document_indexes_coordinator_retain_release_and_dispose() {
         },
     );
     assert!(next_search.is_none());
-    let next_cal = coord.dispatch(
+    let next_cal = coord.report_outcome(
         DocumentIndexName::Calendar,
-        DocumentIndexEvent::Completed {
+        DocumentIndexPassOutcome::Completed {
             pass_id: 1,
             indexed_count: 2,
             indexed_this_run: 2,

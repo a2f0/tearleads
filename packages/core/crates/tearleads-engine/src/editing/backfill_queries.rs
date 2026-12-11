@@ -179,7 +179,19 @@ pub(super) fn read_progress_rows<S: StoragePort + ?Sized>(
 
 pub(super) fn count_remaining_stale_documents<S: StoragePort + ?Sized>(
     storage: &mut S,
+    after_local_id: Option<&str>,
 ) -> Result<usize, RepoError> {
+    let mut bindings = vec![
+        SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
+        SqlValue::Integer(DOCUMENT_SEARCH_INDEX_VERSION),
+        SqlValue::Integer(DOCUMENT_CALENDAR_INDEX_VERSION),
+    ];
+    let cursor_sql = if let Some(cursor) = after_local_id {
+        bindings.push(SqlValue::Text(cursor.to_owned()));
+        "AND d.local_id > ?4"
+    } else {
+        ""
+    };
     let stale_docs = query_rows(
         storage,
         &format!(
@@ -193,6 +205,7 @@ pub(super) fn count_remaining_stale_documents<S: StoragePort + ?Sized>(
                  ON ci.local_id = d.local_id
                WHERE d.document_kind <> ?1
                  AND NOT (doc.document_id IS NOT NULL AND doc.snapshot_end_version = '')
+                 {cursor_sql}
                  AND (
                    s.local_id IS NULL
                    OR s.index_version <> ?2
@@ -207,11 +220,7 @@ pub(super) fn count_remaining_stale_documents<S: StoragePort + ?Sized>(
                    )
                  )"#
         ),
-        vec![
-            SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
-            SqlValue::Integer(DOCUMENT_SEARCH_INDEX_VERSION),
-            SqlValue::Integer(DOCUMENT_CALENDAR_INDEX_VERSION),
-        ],
+        bindings,
     )?;
     let search_orphans = query_rows(
         storage,
@@ -285,8 +294,21 @@ pub(super) fn count_remaining_stale_containers<S: StoragePort + ?Sized>(
 pub(super) fn list_stale_documents<S: StoragePort + ?Sized>(
     storage: &mut S,
     limit: usize,
+    after_local_id: Option<&str>,
 ) -> Result<Vec<StaleDocumentCandidate>, RepoError> {
     let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut bindings = vec![
+        SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
+        SqlValue::Integer(DOCUMENT_SEARCH_INDEX_VERSION),
+        SqlValue::Integer(DOCUMENT_CALENDAR_INDEX_VERSION),
+        SqlValue::Integer(limit_i64),
+    ];
+    let cursor_sql = if let Some(cursor) = after_local_id {
+        bindings.push(SqlValue::Text(cursor.to_owned()));
+        "AND d.local_id > ?5"
+    } else {
+        ""
+    };
     let rows = query_rows(
         storage,
         &format!(
@@ -318,6 +340,7 @@ pub(super) fn list_stale_documents<S: StoragePort + ?Sized>(
                  ON ci.local_id = d.local_id
                WHERE d.document_kind <> ?1
                  AND NOT (doc.document_id IS NOT NULL AND doc.snapshot_end_version = '')
+                 {cursor_sql}
                  AND (
                    s.local_id IS NULL
                    OR s.index_version <> ?2
@@ -334,12 +357,7 @@ pub(super) fn list_stale_documents<S: StoragePort + ?Sized>(
                ORDER BY d.local_id ASC
                LIMIT ?4"#
         ),
-        vec![
-            SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
-            SqlValue::Integer(DOCUMENT_SEARCH_INDEX_VERSION),
-            SqlValue::Integer(DOCUMENT_CALENDAR_INDEX_VERSION),
-            SqlValue::Integer(limit_i64),
-        ],
+        bindings,
     )?;
 
     let mut out = Vec::with_capacity(rows.len());

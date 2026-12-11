@@ -307,3 +307,116 @@ fn wasm_backfill_batch_and_clear_session_eviction() -> Result<(), Box<dyn std::e
     assert_eq!(closed_after_clear["closed"], false);
     Ok(())
 }
+
+fn rev_for(revs: &Value, slice: &str) -> u64 {
+    revs["revisions"]
+        .as_array()
+        .and_then(|arr| {
+            arr.iter()
+                .find(|entry| entry["slice"].as_str() == Some(slice))
+        })
+        .and_then(|entry| entry["revision"].as_u64())
+        .unwrap_or(0)
+}
+
+#[test]
+fn wasm_session_dirty_slices_app_kind_guard_and_unsaved_save_refusal()
+-> Result<(), Box<dyn std::error::Error>> {
+    let host = NativeCallbackHost::open_memory()?;
+    let mut state = WasmEngineState::new();
+    let _ = call_cmd_with_state(&host, &mut state, "migrateSchema", &json!({}))?;
+
+    // Non-'documents' appKind is rejected on openDocumentSession.
+    let bad_kind = call_cmd_raw_with_state(
+        &host,
+        &mut state,
+        "openDocumentSession",
+        &json!({
+            "localId": "c-meta",
+            "appKind": "container-metadata",
+            "runtimePeerSeed": "seed-s",
+            "createIfMissing": true,
+        }),
+    );
+    assert_eq!(bad_kind["ok"], false);
+    assert_eq!(bad_kind["code"], "invalid_params");
+
+    // Creating a deferred session DOES dirty Explorer and DocumentSession.
+    let r0 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
+    let _ = call_cmd_with_state(
+        &host,
+        &mut state,
+        "openDocumentSession",
+        &json!({
+            "localId": "doc-sl",
+            "runtimePeerSeed": "seed-s",
+            "createIfMissing": true,
+            "deferInitialUpdate": true,
+            "initialText": "Slice check",
+        }),
+    )?;
+    let r1 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
+    assert!(rev_for(&r1, "explorer") > rev_for(&r0, "explorer"));
+    assert!(rev_for(&r1, "document-session") > rev_for(&r0, "document-session"));
+
+    // Re-opening an already-existing session dirties NO slices.
+    let _ = call_cmd_with_state(
+        &host,
+        &mut state,
+        "openDocumentSession",
+        &json!({ "localId": "doc-sl", "runtimePeerSeed": "seed-s" }),
+    )?;
+    let r2 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
+    assert_eq!(rev_for(&r2, "explorer"), rev_for(&r1, "explorer"));
+
+    // stageOnly dirties ONLY document-session, and blocks saveDocument until flushed.
+    let _ = call_cmd_with_state(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": "doc-sl",
+            "commitMode": "stageOnly",
+            "edit": { "kind": "setText", "text": "Staged text" }
+        }),
+    )?;
+    let r3 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
+    assert!(rev_for(&r3, "document-session") > rev_for(&r2, "document-session"));
+    assert_eq!(rev_for(&r3, "explorer"), rev_for(&r2, "explorer"));
+
+    let refused_save = call_cmd_raw_with_state(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "doc-sl",
+            "runtimePeerSeed": "seed-s",
+            "text": "Clobber attempt",
+        }),
+    );
+    assert_eq!(refused_save["ok"], false);
+    assert_eq!(refused_save["code"], "unsaved_session_edits");
+
+    // markRelinkedElsewhere dirties ONLY document-session (never explorer/sync-queues).
+    let _ = call_cmd_with_state(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({ "localId": "doc-sl", "action": "markRelinkedElsewhere" }),
+    )?;
+    let r4 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
+    assert!(rev_for(&r4, "document-session") > rev_for(&r3, "document-session"));
+    assert_eq!(rev_for(&r4, "explorer"), rev_for(&r3, "explorer"));
+    assert_eq!(rev_for(&r4, "sync-queues"), rev_for(&r3, "sync-queues"));
+
+    // readOnly backfill probe dirties NO slices.
+    let _ = call_cmd_with_state(
+        &host,
+        &mut state,
+        "runIndexBackfillBatch",
+        &json!({ "readOnly": true }),
+    )?;
+    let r5 = call_cmd_with_state(&host, &mut state, "listSliceRevisions", &json!({}))?;
+    assert_eq!(rev_for(&r5, "explorer"), rev_for(&r4, "explorer"));
+    Ok(())
+}

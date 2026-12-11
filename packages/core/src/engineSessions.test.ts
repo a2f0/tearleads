@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import {
   createAsyncEngineHost,
   createEngineWasmHost,
+  dirtyEngineSlicesForMethod,
   type EngineWasmBlobStore,
   type EngineWasmSqliteDatabase,
 } from "./engineWasm";
@@ -184,6 +185,8 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       if (method === "runIndexBackfillBatch") {
         return {
           done: true,
+          failedDocuments: 0,
+          nextDocumentCursor: null,
           processedContainers: 0,
           processedDocuments: 2,
           prunedContainerOrphans: 0,
@@ -204,5 +207,29 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       "closeDocumentSession",
       "runIndexBackfillBatch",
     ]);
+  });
+
+  test("dirtyEngineSlicesForMethod matches Rust gating for sessions and backfill", () => {
+    expect(dirtyEngineSlicesForMethod("openDocumentSession")).toEqual([]);
+    expect(
+      dirtyEngineSlicesForMethod("openDocumentSession", { created: true }),
+    ).toContain("explorer");
+    expect(
+      dirtyEngineSlicesForMethod("applyDocumentSessionEdit", {
+        persisted: false,
+      }),
+    ).toEqual(["document-session"]);
+    expect(
+      dirtyEngineSlicesForMethod("applyDocumentSessionEdit", {
+        documentKind: "contact",
+        persisted: true,
+      }),
+    ).toContain("contacts");
+    expect(dirtyEngineSlicesForMethod("runIndexBackfillBatch")).toEqual([]);
+    expect(
+      dirtyEngineSlicesForMethod("runIndexBackfillBatch", {
+        backfillChanged: true,
+      }),
+    ).toEqual(["explorer", "calendar", "system-monitor"]);
   });
 });

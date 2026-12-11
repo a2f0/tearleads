@@ -15,7 +15,7 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::crdt::{
     create_document_with_peer_id, decode_base64, encode_base64, encode_version_vector,
-    export_all_updates, import_updates,
+    export_all_updates, export_updates_since, import_updates,
 };
 use crate::sync::document_write::random_uuid_v4;
 
@@ -54,12 +54,19 @@ fn is_hydrated_linked_document<S: StoragePort + ?Sized>(
     Ok(!rows.is_empty())
 }
 
+struct UpdatedMetaDoc {
+    before_vv: String,
+    end_vv: String,
+    checkpoint_b64: String,
+    outbox_delta_b64: String,
+}
+
 fn build_updated_meta_doc(
     container: &ContainerRecord,
     existing_cp: Option<&DocumentHistoryCheckpoint>,
     document_id: Option<&str>,
     peer_id: PeerID,
-) -> Result<(String, String, String), EditingError> {
+) -> Result<UpdatedMetaDoc, EditingError> {
     let doc = create_document_with_peer_id(peer_id)?;
     if let Some(cp) = existing_cp
         && !cp.snapshot.is_empty()
@@ -89,10 +96,18 @@ fn build_updated_meta_doc(
     }
     doc.commit();
     let mut all_updates = export_all_updates(&doc)?;
-    let updates_b64 = encode_base64(&all_updates);
+    let checkpoint_b64 = encode_base64(&all_updates);
     all_updates.zeroize();
+    let mut delta_updates = export_updates_since(&doc, Some(&before_vv))?;
+    let outbox_delta_b64 = encode_base64(&delta_updates);
+    delta_updates.zeroize();
     let end_vv = encode_version_vector(&doc);
-    Ok((before_vv, end_vv, updates_b64))
+    Ok(UpdatedMetaDoc {
+        before_vv,
+        end_vv,
+        checkpoint_b64,
+        outbox_delta_b64,
+    })
 }
 
 fn build_next_meta_record(
@@ -161,15 +176,16 @@ pub fn set_container_primary_document<S: StoragePort + ?Sized, R: RngPort + ?Siz
 
     let existing_cp = get_history_checkpoint(storage, CONTAINER_METADATA_APP_KIND, container_id)?;
     let existing_doc_row = get_document(storage, CONTAINER_METADATA_APP_KIND, container_id)?;
-    let (before_vv, end_vv, updates_b64) =
+    let updated_meta =
         build_updated_meta_doc(&container, existing_cp.as_ref(), document_id, peer_id)?;
     let outbox_id = random_uuid_v4(rng)?;
-    let next_meta_record = build_next_meta_record(existing_doc_row, &container, &end_vv, now_iso);
+    let next_meta_record =
+        build_next_meta_record(existing_doc_row, &container, &updated_meta.end_vv, now_iso);
     let next_cp = DocumentHistoryCheckpoint {
         app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
         local_id: container_id.to_owned(),
-        snapshot: updates_b64.clone(),
-        end_version_vector: end_vv.clone(),
+        snapshot: updated_meta.checkpoint_b64,
+        end_version_vector: updated_meta.end_vv.clone(),
         revision: now_iso.to_owned(),
         updated_at: now_iso.to_owned(),
     };
@@ -178,13 +194,13 @@ pub fn set_container_primary_document<S: StoragePort + ?Sized, R: RngPort + ?Siz
         id: format!("outbox:{outbox_id}"),
         app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
         local_id: container_id.to_owned(),
-        update_data: updates_b64,
+        update_data: updated_meta.outbox_delta_b64,
         created_at: now_iso.to_owned(),
         state: HistoryUpdateState::Outbox {
             update_id: outbox_id,
             partial: Some(PartialVersionRange {
-                start_version_vector: before_vv,
-                end_version_vector: end_vv,
+                start_version_vector: updated_meta.before_vv,
+                end_version_vector: updated_meta.end_vv,
             }),
             rekey_count: 0,
         },

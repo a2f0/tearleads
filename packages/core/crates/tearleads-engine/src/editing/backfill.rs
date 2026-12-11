@@ -39,21 +39,26 @@ use super::error::EditingError;
 /// `BACKFILL_BATCH_SIZE` (`16`).
 pub const DEFAULT_BACKFILL_BATCH_LIMIT: usize = 16;
 
-/// Result returned by [`run_index_backfill_batch`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Result returned by [`run_index_backfill_batch`] and
+/// [`run_index_backfill_batch_with_cursor`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IndexBackfillBatchResult {
     /// Number of stale/missing documents rebuilt in this batch.
     pub processed_documents: usize,
+    /// Number of stale/missing documents skipped because their history failed to decode.
+    pub failed_documents: usize,
     /// Number of stale/missing containers rebuilt in this batch.
     pub processed_containers: usize,
     /// Number of orphaned document search/calendar rows pruned in this batch.
     pub pruned_document_orphans: usize,
     /// Number of orphaned container search rows pruned in this batch.
     pub pruned_container_orphans: usize,
-    /// Remaining stale documents + remaining document orphan rows.
+    /// Remaining stale documents after the batch cursor + remaining document orphan rows.
     pub remaining_documents: usize,
     /// Remaining stale containers + remaining container orphan rows.
     pub remaining_containers: usize,
+    /// Exclusive keyset cursor (`local_id`) for the next batch when work remains.
+    pub next_document_cursor: Option<String>,
     /// `true` iff both `remaining_documents == 0` and `remaining_containers == 0`.
     pub done: bool,
 }
@@ -305,30 +310,49 @@ fn backfill_containers_bounded<S: StoragePort + ?Sized>(
     Ok((processed, pruned))
 }
 
-/// Executes one bounded incremental backfill batch across
-/// `document_search_content`, `document_calendar_index`, and
-/// `container_search_content` (+ paired FTS5 virtual tables).
+/// Executes one bounded incremental backfill batch from the start of the
+/// stale-document ordering across `document_search_content`,
+/// `document_calendar_index`, and `container_search_content`.
+///
+/// # Errors
+/// Returns [`EditingError`] on SQLite query failure.
+pub fn run_index_backfill_batch<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    batch_limit: usize,
+) -> Result<IndexBackfillBatchResult, EditingError> {
+    run_index_backfill_batch_with_cursor(storage, batch_limit, None)
+}
+
+/// Executes one bounded incremental backfill batch resuming after
+/// `after_document_local_id` so an undecodable/corrupt document is skipped
+/// cleanly instead of aborting the batch or wedging convergence.
 ///
 /// When `batch_limit == 0`, performs no writes and returns exact remaining
 /// counts (`processed_* = 0`).
 ///
 /// # Errors
-/// Returns [`EditingError`] on SQLite or CRDT reconstruction error.
-pub fn run_index_backfill_batch<S: StoragePort + ?Sized>(
+/// Returns [`EditingError`] on SQLite query failure.
+pub fn run_index_backfill_batch_with_cursor<S: StoragePort + ?Sized>(
     storage: &mut S,
     batch_limit: usize,
+    after_document_local_id: Option<&str>,
 ) -> Result<IndexBackfillBatchResult, EditingError> {
     let mut processed_documents = 0_usize;
+    let mut failed_documents = 0_usize;
     let mut processed_containers = 0_usize;
     let mut pruned_document_orphans = 0_usize;
     let mut pruned_container_orphans = 0_usize;
+    let mut last_visited_local_id: Option<String> = after_document_local_id.map(str::to_owned);
 
     if batch_limit > 0 {
         pruned_document_orphans = prune_document_orphans_bounded(storage, batch_limit)?;
-        let candidates = list_stale_documents(storage, batch_limit)?;
+        let candidates = list_stale_documents(storage, batch_limit, after_document_local_id)?;
         for candidate in &candidates {
-            if backfill_one_document(storage, candidate)? {
-                processed_documents += 1;
+            last_visited_local_id = Some(candidate.local_id.clone());
+            match backfill_one_document(storage, candidate) {
+                Ok(true) => processed_documents += 1,
+                Ok(false) => {}
+                Err(_) => failed_documents += 1,
             }
         }
         let (ctr_processed, ctr_pruned) = backfill_containers_bounded(storage, batch_limit)?;
@@ -336,15 +360,27 @@ pub fn run_index_backfill_batch<S: StoragePort + ?Sized>(
         pruned_container_orphans = ctr_pruned;
     }
 
-    let remaining_documents = count_remaining_stale_documents(storage)?;
+    let cursor_for_count = if failed_documents > 0 || after_document_local_id.is_some() {
+        last_visited_local_id.as_deref()
+    } else {
+        None
+    };
+    let remaining_documents = count_remaining_stale_documents(storage, cursor_for_count)?;
     let remaining_containers = count_remaining_stale_containers(storage)?;
+    let next_document_cursor = if remaining_documents > 0 {
+        last_visited_local_id
+    } else {
+        None
+    };
     Ok(IndexBackfillBatchResult {
         processed_documents,
+        failed_documents,
         processed_containers,
         pruned_document_orphans,
         pruned_container_orphans,
         remaining_documents,
         remaining_containers,
+        next_document_cursor,
         done: remaining_documents == 0 && remaining_containers == 0,
     })
 }

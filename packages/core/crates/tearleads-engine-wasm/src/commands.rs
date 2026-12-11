@@ -106,7 +106,7 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "deleteContainers" => cmd_delete_containers(host, state, params),
         "searchContainers" => cmd_search_containers(host, params),
         "recordContainerTombstone" => cmd_record_container_tombstone(host, params),
-        "saveDocument" => cmd_save_document(host, state, params),
+        "saveDocument" => cmd_save_document_guarded(host, state, params),
         "readDocument" => cmd_read_document(host, params),
         "deleteDocument" => cmd_delete_document(host, state, params),
         "openDocumentSession" => cmd_open_document_session(host, state, params),
@@ -164,7 +164,7 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
 
     match outcome {
         Ok(result) => {
-            evict_stale_editing_sessions(method, params, state);
+            reconcile_editing_sessions(host, method, params, state);
             let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
             let dirty = dirty_slices_for_command(method, params, &result, sync_changed);
             if !dirty.is_empty() {
@@ -177,7 +177,33 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
     }
 }
 
-fn evict_stale_editing_sessions(method: &str, params: &Value, state: &mut WasmEngineState) {
+fn cmd_save_document_guarded<H: EngineHostCallbacks>(
+    host: &H,
+    state: &WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    if let Some(lid) = params.get("localId").and_then(Value::as_str)
+        && state
+            .editing_sessions
+            .get(lid)
+            .is_some_and(tearleads_engine::editing::DocumentSession::unsaved_local_edits)
+    {
+        return Err((
+            "unsaved_session_edits",
+            format!(
+                "document session '{lid}' has unflushed stageOnly edits; flush or close it before calling saveDocument"
+            ),
+        ));
+    }
+    cmd_save_document(host, state, params)
+}
+
+fn reconcile_editing_sessions<H: EngineHostCallbacks>(
+    host: &H,
+    method: &str,
+    params: &Value,
+    state: &mut WasmEngineState,
+) {
     match method {
         "saveDocument" | "deleteDocument" => {
             if let Some(local_id) = params.get("localId").and_then(Value::as_str) {
@@ -186,6 +212,16 @@ fn evict_stale_editing_sessions(method: &str, params: &Value, state: &mut WasmEn
         }
         "restoreBackup" | "deleteContainers" => {
             state.editing_sessions.clear();
+        }
+        "syncStep"
+        | "syncDeliverHttpResponse"
+        | "syncOnWsFrame"
+        | "syncPullDocumentPage"
+        | "syncFetchPurgeProof"
+            if !state.editing_sessions.is_empty() =>
+        {
+            let mut storage = HostStoragePort::new(host);
+            let _ = state.editing_sessions.sync_refresh_all(&mut storage);
         }
         _ => {}
     }

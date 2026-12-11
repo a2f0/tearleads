@@ -8,7 +8,8 @@
 //! dropped cleanly.
 
 pub use super::document_index_coordinator::{
-    DocumentIndexName, DocumentIndexesCoordinator, DocumentIndexesSnapshot,
+    DocumentIndexName, DocumentIndexPassOutcome, DocumentIndexesCoordinator,
+    DocumentIndexesSnapshot,
 };
 
 /// What the latest pass over a local document index reported. `Ready` comes

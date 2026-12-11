@@ -213,11 +213,13 @@ pub(crate) fn encode_blame_report(report: &DocumentBlameReport) -> Value {
 pub(crate) fn encode_backfill_result(res: &IndexBackfillBatchResult) -> Value {
     json!({
         "processedDocuments": res.processed_documents,
+        "failedDocuments": res.failed_documents,
         "processedContainers": res.processed_containers,
         "prunedDocumentOrphans": res.pruned_document_orphans,
         "prunedContainerOrphans": res.pruned_container_orphans,
         "remainingDocuments": res.remaining_documents,
         "remainingContainers": res.remaining_containers,
+        "nextDocumentCursor": res.next_document_cursor,
         "done": res.done,
     })
 }

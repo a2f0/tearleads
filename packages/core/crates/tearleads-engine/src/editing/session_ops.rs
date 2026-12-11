@@ -397,6 +397,12 @@ pub(crate) fn apply_edit_to_doc(
             apply_attachment_removal(doc, slot_ids)
         }
         DocumentSessionEdit::Batch(edits) => {
+            // Validate every sub-edit on a forked scratch copy first so a
+            // mid-batch error never leaves partial ops in the live document.
+            let scratch = doc.fork();
+            for item in edits {
+                let _ = apply_edit_to_doc(&scratch, item)?;
+            }
             let mut combined = AppliedEditOutcome::default();
             for item in edits {
                 let res = apply_edit_to_doc(doc, item)?;

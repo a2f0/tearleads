@@ -16,9 +16,9 @@ use super::local_projection_queries::{
     load_container_projection_nodes, query_container_document_summaries,
 };
 pub use super::reconcile_signals::{
-    LocalProjectionReconcileReason, LocalProjectionReconcileSignal, ReconcileSignalState,
-    has_remote_backed_container_membership_growth, is_reconcilable_container_node,
-    is_remote_backed_container_node,
+    LocalProjectionHydrationStatus, LocalProjectionReconcileReason, LocalProjectionReconcileSignal,
+    ReconcileSignalState, has_remote_backed_container_membership_growth,
+    is_reconcilable_container_node, is_remote_backed_container_node,
 };
 
 /// Discovered remote document target produced by the primer (`DiscoveredDocumentTarget`).
@@ -54,9 +54,7 @@ pub struct LocalProjectionSnapshot {
 /// Stateful device-first local projection coordinator (`LocalProjectionStore`).
 #[derive(Debug, Clone, Default)]
 pub struct LocalProjectionCoordinator {
-    ready: bool,
-    db_ready: bool,
-    hydrated_container_summaries: bool,
+    hydration: LocalProjectionHydrationStatus,
     home_organization_id: Option<String>,
     connection_generation: u64,
     document_revision: u64,
@@ -94,12 +92,18 @@ impl LocalProjectionCoordinator {
         &self.signals
     }
 
+    /// Returns the explicit hydration lifecycle status.
+    #[must_use]
+    pub const fn hydration_status(&self) -> LocalProjectionHydrationStatus {
+        self.hydration
+    }
+
     /// Returns a cloned read-only [`LocalProjectionSnapshot`].
     #[must_use]
     pub fn snapshot(&self) -> LocalProjectionSnapshot {
         LocalProjectionSnapshot {
-            ready: self.ready,
-            hydrated_container_summaries: self.hydrated_container_summaries,
+            ready: self.hydration.is_ready(),
+            hydrated_container_summaries: self.hydration.is_hydrated(),
             active_container_id: self.signals.active_container_id.clone(),
             containers: self.containers.clone(),
             document_summaries_by_container_id: self.summaries_by_container_id.clone(),
@@ -134,10 +138,7 @@ impl LocalProjectionCoordinator {
     /// zero, flushes any held `IdleBackfill` signal if hydrated.
     pub fn end_foreground_activity(&mut self) -> Vec<LocalProjectionReconcileSignal> {
         self.signals.foreground_busy_count = self.signals.foreground_busy_count.saturating_sub(1);
-        if self.signals.foreground_busy_count == 0
-            && self.hydrated_container_summaries
-            && self.ready
-        {
+        if self.signals.foreground_busy_count == 0 && self.hydration.is_hydrated() {
             self.signals.flush_pending()
         } else {
             Vec::new()
@@ -147,8 +148,7 @@ impl LocalProjectionCoordinator {
     /// Resets the projection cache and latches (e.g., on DB detach or scope switch).
     pub fn reset(&mut self) {
         self.document_revision = self.document_revision.saturating_add(1);
-        self.ready = false;
-        self.hydrated_container_summaries = false;
+        self.hydration = LocalProjectionHydrationStatus::Uninitialized;
         self.containers.clear();
         self.summaries_by_container_id.clear();
         self.summary_generation_by_container_id.clear();
@@ -171,7 +171,6 @@ impl LocalProjectionCoordinator {
         connection_generation: u64,
         pending_connect_attempt: Option<u32>,
     ) -> Vec<LocalProjectionReconcileSignal> {
-        self.db_ready = db_ready;
         self.home_organization_id = home_organization_id;
         self.signals.pending_connect_attempt = pending_connect_attempt;
 
@@ -191,6 +190,9 @@ impl LocalProjectionCoordinator {
             return Vec::new();
         }
 
+        let (next_hydration, became_hydrated) = self.hydration.on_db_ready(true);
+        self.hydration = next_hydration;
+
         let (next_resume, should_resume) = transition_owed_discovery_resume(
             self.signals.owed_discovery_resume,
             OwedDiscoveryResumeEvent::Runtime {
@@ -204,7 +206,7 @@ impl LocalProjectionCoordinator {
                 .latch(LocalProjectionReconcileReason::OwedDiscovery);
         }
         self.signals.observe_idle_backfill(acknowledged);
-        self.publish_hydration()
+        self.publish_hydration(became_hydrated)
     }
 
     /// Replaces the container tree (e.g., loaded from SQLite or updated by sync),
@@ -214,11 +216,10 @@ impl LocalProjectionCoordinator {
         containers: Vec<ProjectionContainerNode>,
     ) -> Vec<LocalProjectionReconcileSignal> {
         let previous = std::mem::replace(&mut self.containers, containers);
-        self.ready = true;
-        let was_hydrated = self.hydrated_container_summaries;
-        let mut emitted = self.publish_hydration();
-        let did_mark_hydrated = !was_hydrated && self.hydrated_container_summaries;
-        if !did_mark_hydrated
+        let (next_hydration, became_hydrated) = self.hydration.on_containers_loaded();
+        self.hydration = next_hydration;
+        let mut emitted = self.publish_hydration(became_hydrated);
+        if !became_hydrated
             && !self.signals.is_idle_backfill_held()
             && has_remote_backed_container_membership_growth(
                 &previous,
@@ -245,7 +246,8 @@ impl LocalProjectionCoordinator {
         storage: &mut S,
         require_hydrated: bool,
     ) -> Result<Vec<LocalProjectionReconcileSignal>, EditingError> {
-        self.db_ready = true;
+        let (next_hydration, _) = self.hydration.on_db_ready(true);
+        self.hydration = next_hydration;
         let nodes = load_container_projection_nodes(storage)?;
         let signals = self.apply_containers(nodes);
         if let Some(active_id) = self.signals.active_container_id.clone() {
@@ -426,10 +428,9 @@ impl LocalProjectionCoordinator {
         targets
     }
 
-    fn publish_hydration(&mut self) -> Vec<LocalProjectionReconcileSignal> {
+    fn publish_hydration(&mut self, became_hydrated: bool) -> Vec<LocalProjectionReconcileSignal> {
         let mut emitted = Vec::new();
-        if !self.hydrated_container_summaries && self.db_ready && self.ready {
-            self.hydrated_container_summaries = true;
+        if became_hydrated {
             emitted.push(LocalProjectionReconcileSignal {
                 reason: LocalProjectionReconcileReason::Hydrated,
                 active_container_id: self.signals.active_container_id.clone(),
@@ -449,7 +450,7 @@ impl LocalProjectionCoordinator {
                     .latch(LocalProjectionReconcileReason::OwedDiscovery);
             }
         }
-        if self.hydrated_container_summaries && self.ready {
+        if self.hydration.is_hydrated() {
             emitted.extend(self.signals.flush_pending());
         }
         emitted

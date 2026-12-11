@@ -39,7 +39,7 @@ pub mod session_types;
 pub use backfill::{
     CALENDAR_INDEXABLE_DOCUMENT_KINDS, DEFAULT_BACKFILL_BATCH_LIMIT, IndexBackfillBatchResult,
     IndexBackfillProgress, is_calendar_indexable_kind, read_index_backfill_progress,
-    run_index_backfill_batch,
+    run_index_backfill_batch, run_index_backfill_batch_with_cursor,
 };
 pub use blame::{
     CharacterOpId, DocumentAttributionInterval, DocumentBlameRange, DocumentBlameReport,
@@ -67,10 +67,10 @@ pub use history_verify::{
     verify_remote_history_against_local, verify_update_sequence_in_scratch,
 };
 pub use local_projection::{
-    DiscoveredDocumentTarget, LocalProjectionCoordinator, LocalProjectionReconcileReason,
-    LocalProjectionReconcileSignal, LocalProjectionSnapshot, ReconcileSignalState,
-    has_remote_backed_container_membership_growth, is_reconcilable_container_node,
-    is_remote_backed_container_node,
+    DiscoveredDocumentTarget, LocalProjectionCoordinator, LocalProjectionHydrationStatus,
+    LocalProjectionReconcileReason, LocalProjectionReconcileSignal, LocalProjectionSnapshot,
+    ReconcileSignalState, has_remote_backed_container_membership_growth,
+    is_reconcilable_container_node, is_remote_backed_container_node,
 };
 pub use local_projection_queries::{
     ContainerProjectionDelta, ProjectionContainerNode, ProjectionDocumentSummary,

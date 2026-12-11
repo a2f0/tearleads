@@ -376,6 +376,8 @@ export function decodeBackfillResult(
   const label = "runIndexBackfillBatch";
   return {
     done: reqBoolean(res, "done", label),
+    failedDocuments: reqNumber(res, "failedDocuments", label),
+    nextDocumentCursor: optStringOrNull(res, "nextDocumentCursor", label),
     processedContainers: reqNumber(res, "processedContainers", label),
     processedDocuments: reqNumber(res, "processedDocuments", label),
     prunedContainerOrphans: reqNumber(res, "prunedContainerOrphans", label),
