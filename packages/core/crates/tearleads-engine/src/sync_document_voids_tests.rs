@@ -116,6 +116,7 @@ pub(crate) fn build_encrypted_wire_update(
         plaintext_hash: env.plaintext_hash,
         encrypted_data: env.encrypted_data,
         write_header: signed.header_json,
+        authorization_targets: None,
     }
 }
 

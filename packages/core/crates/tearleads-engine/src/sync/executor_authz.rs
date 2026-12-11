@@ -1,0 +1,439 @@
+//! Verified [`DocumentWriteAuthorizationEvidence`] and container-path
+//! builders for [`super::executor::DefaultSyncLaneExecutor`], covering current
+//! projections, historical pulled updates (`syncResponseAuthorization.ts`
+//! parity), and document purge proofs.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value, json};
+use tearleads_core::canonical::compare_canonical_strings;
+
+use super::SyncError;
+use super::crypto_dek_wrap::compute_document_content_key_target_hash;
+use super::document_stale_heal_support::req_field;
+use super::document_sync_types::{DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence};
+use super::mutations::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
+
+/// Builds `DocumentWriteAuthorizationEvidence` for the current verified
+/// `doc_projection` head (used for attachment hydration & current-head updates).
+pub(super) fn build_current_document_authorization(
+    doc_projection: &Value,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
+    let doc_manifest = doc_projection
+        .get("documentManifest")
+        .ok_or_else(|| SyncError::Protocol("doc projection missing documentManifest".to_owned()))?;
+    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
+        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
+    })?;
+    let manifest_hash = req_field(doc_manifest, "manifestHash", "documentManifest")?;
+    let state = doc_manifest
+        .get("state")
+        .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
+    let auth_paths = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| {
+            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
+        })?;
+    let mut containers = Vec::new();
+    let mut index_by_hash: BTreeMap<String, usize> = BTreeMap::new();
+    let mut chains = Vec::with_capacity(auth_paths.len());
+    let mut flat_paths = Vec::with_capacity(auth_paths.len() * 2);
+    for auth_path in auth_paths {
+        let Some(path_arr) = auth_path.get("path").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut chain = Vec::with_capacity(path_arr.len());
+        for node in path_arr {
+            let idx = intern_container_path_entry(node, &mut containers, &mut index_by_hash)?;
+            chain.push(idx);
+        }
+        if !chain.is_empty() {
+            let chain_idx = chains.len();
+            let len = chain.len();
+            chains.push(chain);
+            flat_paths.push(chain_idx);
+            flat_paths.push(len);
+        }
+    }
+    let principal_policies = build_optional_policies(group_policies);
+    Ok(DocumentWriteAuthorizationEvidence {
+        document_manifest: json!({
+            "manifestHash": manifest_hash,
+            "state": state,
+        }),
+        document_kek_targets: kek_targets.clone(),
+        containers,
+        chains,
+        authorizing_container_paths: flat_paths,
+        principal_policies,
+        historical: false,
+    })
+}
+
+/// Builds `BTreeMap<(accessManifestHash, targetHash), DocumentWriteAuthorizationEvidence>`
+/// covering BOTH the current verified projection head AND every historical
+/// `(accessManifestHash, targetHash)` referenced by `updates`, matching
+/// `syncResponseAuthorization.ts`.
+pub(super) fn build_document_write_authorizations_for_updates(
+    doc_projection: &Value,
+    historical_bundles: &[Value],
+    updates: &[DocumentSyncUpdateWire],
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> Result<BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>, SyncError> {
+    let mut map = BTreeMap::new();
+    let current = build_current_document_authorization(doc_projection, group_policies)?;
+    let current_manifest_hash = req_field(
+        &current.document_manifest,
+        "manifestHash",
+        "documentManifest",
+    )?
+    .to_owned();
+    let current_target_hash = req_field(
+        &current.document_kek_targets,
+        "documentKeyTargetHash",
+        "documentKekTargets",
+    )?
+    .to_owned();
+    let _ = map.insert((current_manifest_hash, current_target_hash), current);
+
+    let (doc_by_hash, ctr_by_hash) = index_verified_projection_manifests(doc_projection);
+    let mut bundle_by_epoch: BTreeMap<u32, &Value> = BTreeMap::new();
+    if let Some(cur_b) = doc_projection.get("contentKeyBundle")
+        && let Some(ep) = cur_b
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+    {
+        let _ = bundle_by_epoch.insert(ep, cur_b);
+    }
+    for b in historical_bundles {
+        if let Some(ep) = b
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+        {
+            let _ = bundle_by_epoch.insert(ep, b);
+        }
+    }
+
+    let document_id = req_field(doc_projection, "documentId", "doc projection")?;
+    let principal_policies = build_optional_policies(group_policies);
+    for update in updates {
+        let access_hash = req_field(&update.write_header, "accessManifestHash", "writeHeader")?;
+        let target_hash = req_field(&update.write_header, "targetHash", "writeHeader")?;
+        let key = (access_hash.to_owned(), target_hash.to_owned());
+        if map.contains_key(&key) {
+            continue;
+        }
+        let evi = build_historical_update_authorization(
+            update,
+            document_id,
+            access_hash,
+            target_hash,
+            doc_projection,
+            &doc_by_hash,
+            &ctr_by_hash,
+            &bundle_by_epoch,
+            principal_policies.as_ref(),
+        )?;
+        let _ = map.insert(key, evi);
+    }
+    Ok(map)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_historical_update_authorization(
+    update: &DocumentSyncUpdateWire,
+    document_id: &str,
+    access_hash: &str,
+    target_hash: &str,
+    doc_projection: &Value,
+    doc_by_hash: &BTreeMap<String, &Value>,
+    ctr_by_hash: &BTreeMap<String, &Value>,
+    bundle_by_epoch: &BTreeMap<u32, &Value>,
+    principal_policies: Option<&Value>,
+) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
+    let doc_bundle = doc_by_hash.get(access_hash).copied().ok_or_else(|| {
+        SyncError::Crypto(format!(
+            "pulled update {} cites unverified document manifest {access_hash}",
+            update.id
+        ))
+    })?;
+    let doc_state = doc_bundle
+        .get("state")
+        .ok_or_else(|| SyncError::Protocol("document manifest missing state".to_owned()))?;
+    let mut sorted_targets = resolve_update_target_refs(update, doc_projection, bundle_by_epoch)?;
+    sorted_targets.sort_by(|a, b| {
+        let ca = a.get("containerId").and_then(Value::as_str).unwrap_or("");
+        let cb = b.get("containerId").and_then(Value::as_str).unwrap_or("");
+        compare_canonical_strings(ca, cb)
+    });
+    let computed_target_hash =
+        compute_document_content_key_target_hash(&Value::Array(sorted_targets.clone()))?;
+    if computed_target_hash != target_hash {
+        return Err(SyncError::Crypto(format!(
+            "pulled update {} authorizationTargets hash disagrees with writeHeader targetHash",
+            update.id
+        )));
+    }
+    let deps = update
+        .write_header
+        .get("dependencyManifestHashes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::Protocol("writeHeader missing dependencyManifestHashes".to_owned())
+        })?;
+    let (containers, chains, flat_paths) =
+        reconstruct_dependency_paths_evidence(deps, ctr_by_hash)?;
+    let linked_mh: Vec<Value> = sorted_targets
+        .iter()
+        .filter_map(|t| t.get("containerManifestHash").cloned())
+        .collect();
+    let linked_ke: Vec<Value> = sorted_targets
+        .iter()
+        .filter_map(|t| t.get("containerKeyEpochId").cloned())
+        .collect();
+    Ok(DocumentWriteAuthorizationEvidence {
+        document_manifest: json!({
+            "manifestHash": access_hash,
+            "state": doc_state,
+        }),
+        document_kek_targets: json!({
+            "documentId": document_id,
+            "linkSetManifestHash": access_hash,
+            "documentKeyTargetHash": target_hash,
+            "linkedContainerManifestHashes": linked_mh,
+            "linkedContainerKeyEpochIds": linked_ke,
+            "targets": sorted_targets,
+        }),
+        containers,
+        chains,
+        authorizing_container_paths: flat_paths,
+        principal_policies: principal_policies.cloned(),
+        historical: true,
+    })
+}
+
+/// Extracts a verified container path array (`[{ manifestHash, state, principals }]`)
+/// from a verified `ContainerWriterProjection` or `DocumentWriterProjection`
+/// for `verify_and_commit_document_purge_proof`.
+pub(super) fn extract_verified_container_path_json(projection: &Value) -> Result<Value, SyncError> {
+    let path_arr = if let Some(p) = projection.get("path").and_then(Value::as_array) {
+        p
+    } else if let Some(p) = projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|first| first.get("path"))
+        .and_then(Value::as_array)
+    {
+        p
+    } else {
+        return Err(SyncError::Protocol(
+            "projection missing verified container path".to_owned(),
+        ));
+    };
+    let mut entries = Vec::with_capacity(path_arr.len());
+    for bundle in path_arr {
+        entries.push(container_path_entry_from_bundle(bundle)?);
+    }
+    Ok(Value::Array(entries))
+}
+
+fn build_optional_policies(
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> Option<Value> {
+    if group_policies.is_empty() {
+        None
+    } else {
+        Some(build_referenced_principal_policies_json(group_policies))
+    }
+}
+
+fn container_path_entry_from_bundle(bundle: &Value) -> Result<Value, SyncError> {
+    let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
+    let state = bundle
+        .get("state")
+        .ok_or_else(|| SyncError::Protocol("container manifest bundle missing state".to_owned()))?;
+    let principals = state
+        .get("referencedPrincipalHeads")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    Ok(json!({
+        "manifestHash": mh,
+        "state": state,
+        "principals": principals,
+    }))
+}
+
+fn intern_container_path_entry(
+    bundle: &Value,
+    containers: &mut Vec<Value>,
+    index_by_hash: &mut BTreeMap<String, usize>,
+) -> Result<usize, SyncError> {
+    let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
+    if let Some(&idx) = index_by_hash.get(mh) {
+        return Ok(idx);
+    }
+    let idx = containers.len();
+    containers.push(container_path_entry_from_bundle(bundle)?);
+    let _ = index_by_hash.insert(mh.to_owned(), idx);
+    Ok(idx)
+}
+
+fn index_verified_projection_manifests(
+    doc_projection: &Value,
+) -> (BTreeMap<String, &Value>, BTreeMap<String, &Value>) {
+    let mut docs = BTreeMap::new();
+    let mut ctrs = BTreeMap::new();
+    insert_bundle_by_hash(doc_projection.get("documentManifest"), &mut docs);
+    insert_bundle_array(doc_projection.get("documentManifestHistory"), &mut docs);
+    insert_bundle_array(
+        doc_projection.get("documentContainerManifestHistory"),
+        &mut ctrs,
+    );
+    if let Some(paths) = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+    {
+        for p in paths {
+            insert_bundle_array(p.get("path"), &mut ctrs);
+            if let Some(keks) = p.get("containerKeks").and_then(Value::as_array) {
+                for lvl in keks {
+                    insert_bundle_array(lvl.get("containerManifestHistory"), &mut ctrs);
+                }
+            }
+        }
+    }
+    if let Some(dep_paths) = doc_projection
+        .get("documentManifestContainerPaths")
+        .and_then(Value::as_array)
+    {
+        for p in dep_paths {
+            insert_bundle_array(Some(p), &mut ctrs);
+        }
+    }
+    (docs, ctrs)
+}
+
+fn insert_bundle_by_hash<'a>(bundle: Option<&'a Value>, map: &mut BTreeMap<String, &'a Value>) {
+    if let Some(b) = bundle
+        && let Some(mh) = b.get("manifestHash").and_then(Value::as_str)
+    {
+        let _ = map.insert(mh.to_owned(), b);
+    }
+}
+
+fn insert_bundle_array<'a>(arr: Option<&'a Value>, map: &mut BTreeMap<String, &'a Value>) {
+    if let Some(items) = arr.and_then(Value::as_array) {
+        for b in items {
+            insert_bundle_by_hash(Some(b), map);
+        }
+    }
+}
+
+fn resolve_update_target_refs(
+    update: &DocumentSyncUpdateWire,
+    doc_projection: &Value,
+    bundle_by_epoch: &BTreeMap<u32, &Value>,
+) -> Result<Vec<Value>, SyncError> {
+    if let Some(ref targets) = update.authorization_targets {
+        return Ok(targets.iter().map(extract_target_ref_fields).collect());
+    }
+    let source = bundle_by_epoch
+        .get(&update.access_epoch)
+        .copied()
+        .or_else(|| doc_projection.get("contentKeyBundle"))
+        .ok_or_else(|| {
+            SyncError::Protocol("missing contentKeyBundle for target refill".to_owned())
+        })?;
+    let targets = source
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::Protocol("contentKeyBundle missing targets".to_owned()))?;
+    Ok(targets.iter().map(extract_target_ref_fields).collect())
+}
+
+fn extract_target_ref_fields(entry: &Value) -> Value {
+    let mut obj = Map::new();
+    for key in [
+        "containerId",
+        "containerManifestHash",
+        "containerKeyEpochId",
+        "containerKeyEpoch",
+    ] {
+        if let Some(v) = entry.get(key) {
+            obj.insert(key.to_owned(), v.clone());
+        }
+    }
+    Value::Object(obj)
+}
+
+#[allow(clippy::type_complexity)]
+fn reconstruct_dependency_paths_evidence(
+    deps: &[Value],
+    ctr_by_hash: &BTreeMap<String, &Value>,
+) -> Result<(Vec<Value>, Vec<Vec<usize>>, Vec<usize>), SyncError> {
+    let mut dep_hashes: Vec<&str> = Vec::with_capacity(deps.len());
+    for d in deps {
+        let h = d.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+            SyncError::Protocol("dependencyManifestHashes entry must be string".to_owned())
+        })?;
+        dep_hashes.push(h);
+    }
+    let mut parent_hashes: BTreeSet<&str> = BTreeSet::new();
+    for &h in &dep_hashes {
+        if let Some(bundle) = ctr_by_hash.get(h)
+            && let Some(pmh) = bundle
+                .get("state")
+                .and_then(|s| s.get("parentManifestHash"))
+                .and_then(Value::as_str)
+        {
+            let _ = parent_hashes.insert(pmh);
+        }
+    }
+    let leaves: Vec<&str> = dep_hashes
+        .iter()
+        .copied()
+        .filter(|h| !parent_hashes.contains(h))
+        .collect();
+    let mut containers = Vec::new();
+    let mut index_by_hash = BTreeMap::new();
+    let mut chains = Vec::new();
+    let mut flat_paths = Vec::new();
+    for leaf_mh in leaves {
+        let mut reversed = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut cursor = Some(leaf_mh);
+        while let Some(mh) = cursor {
+            if !seen.insert(mh) {
+                return Err(SyncError::Crypto(
+                    "cycle in historical container dependency path".to_owned(),
+                ));
+            }
+            let bundle = ctr_by_hash.get(mh).copied().ok_or_else(|| {
+                SyncError::Crypto(format!("missing verified container manifest {mh}"))
+            })?;
+            reversed.push(bundle);
+            cursor = bundle
+                .get("state")
+                .and_then(|s| s.get("parentManifestHash"))
+                .and_then(Value::as_str);
+        }
+        reversed.reverse();
+        let mut chain = Vec::with_capacity(reversed.len());
+        for bundle in reversed {
+            let idx = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
+            chain.push(idx);
+        }
+        let chain_idx = chains.len();
+        let len = chain.len();
+        chains.push(chain);
+        flat_paths.push(chain_idx);
+        flat_paths.push(len);
+    }
+    Ok((containers, chains, flat_paths))
+}

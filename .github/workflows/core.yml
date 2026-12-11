@@ -46,3 +46,6 @@ jobs:
 
       - name: Test Rust, build WASM, and run TypeScript bindings tests
         run: bun run --cwd packages/core test:all
+
+      - name: Run Rust live-API parity suite
+        run: bun run test:rust-live-api

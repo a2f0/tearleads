@@ -38,6 +38,8 @@ const baseConfig = {
         // Spawned Node harness and its local-only control Worker.
         "test/helpers/hibernatingWorkerChild.ts",
         "test/helpers/hibernationControlWorker.ts",
+        // Spawned live Hono + PGlite + WebSocket parity server for Rust host tests.
+        "test/helpers/rustLiveApiParityServer.ts",
         "scripts/blobGc.ts",
         "scripts/stripeSeatSync.ts",
         "scripts/workerDefines.ts",

@@ -44,20 +44,22 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     outcome: &mut ParentLaneCrawlOutcome,
 ) -> Result<bool, SyncError> {
     let is_root_lane = expected_parent_id.is_none();
-    for item in items {
-        if item.parent_id.as_deref() != expected_parent_id {
-            return Err(SyncError::Protocol(format!(
-                "container {} parentId {:?} disagrees with requested parent lane {:?}",
-                item.id, item.parent_id, expected_parent_id
-            )));
+    if !is_root_lane {
+        for item in items {
+            if item.parent_id.as_deref() != expected_parent_id {
+                return Err(SyncError::Protocol(format!(
+                    "container {} parentId {:?} disagrees with requested parent lane {:?}",
+                    item.id, item.parent_id, expected_parent_id
+                )));
+            }
         }
-    }
-    for tomb in tombstones {
-        if tomb.parent_id.as_deref() != expected_parent_id {
-            return Err(SyncError::Protocol(format!(
-                "container tombstone {} parentId {:?} disagrees with requested parent lane {:?}",
-                tomb.container_id, tomb.parent_id, expected_parent_id
-            )));
+        for tomb in tombstones {
+            if tomb.parent_id.as_deref() != expected_parent_id {
+                return Err(SyncError::Protocol(format!(
+                    "container tombstone {} parentId {:?} disagrees with requested parent lane {:?}",
+                    tomb.container_id, tomb.parent_id, expected_parent_id
+                )));
+            }
         }
     }
     let mut page_hydrated = Vec::new();

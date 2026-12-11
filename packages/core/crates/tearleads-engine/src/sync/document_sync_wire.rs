@@ -259,6 +259,15 @@ fn parse_sync_update(
         .filter(|v| v.is_object())
         .cloned()
         .ok_or_else(|| SyncError::Protocol("sync update missing writeHeader object".to_owned()))?;
+    let authorization_targets = match val.get("authorizationTargets") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(arr)) => Some(arr.clone()),
+        Some(_) => {
+            return Err(SyncError::Protocol(
+                "sync update authorizationTargets must be array or null".to_owned(),
+            ));
+        }
+    };
     Ok(DocumentSyncUpdateWire {
         id: req_str(val, "id", "sync update")?.to_owned(),
         document_id: doc_id.to_owned(),
@@ -293,6 +302,7 @@ fn parse_sync_update(
         plaintext_hash: req_str(val, "plaintextHash", "sync update")?.to_owned(),
         encrypted_data: req_str(val, "encryptedData", "sync update")?.to_owned(),
         write_header,
+        authorization_targets,
     })
 }
 

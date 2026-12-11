@@ -45,6 +45,9 @@ pub mod vfs_write;
 pub mod ws_port;
 
 #[cfg(test)]
+use loro as _;
+
+#[cfg(test)]
 mod disk_blobs_stream_tests;
 #[cfg(test)]
 mod host_tests;

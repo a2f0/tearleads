@@ -2433,6 +2433,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
+ "loro",
  "rustix",
  "secret-service",
  "security-framework",
