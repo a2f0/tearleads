@@ -1,6 +1,8 @@
-# Protocol Specification: Delete And Failure
+# TLP-06: Deletion, Failure Semantics & Conformance
 
-Part of the [protocol specification](../protocol-specification.md).
+Part of the [protocol specification](../protocol-specification.md)
+(`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
+([foundations.md](./foundations.md#status-and-normative-conventions)).
 
 ## Delete And Purge Semantics
 
@@ -8,112 +10,115 @@ Removal is terminal and structural. Link, unlink, share, revoke, rekey, move,
 and document purge carry signed access events; container delete is an
 authenticated control-plane operation without a signed artifact.
 
-`POST /documents/:documentId/purge` accepts a signed `document.purge` event. The
-signature binds the current document manifest, the sole linked container, and
-every manifest hash in the exact current root-to-leaf container path that
-authorized the purge. The API independently verifies the event, exact heads,
-root completeness, path contiguity, organization scope, and signer admin access,
-stores the terminal event, and then removes the document's mutable row, content
-keys, encrypted updates with their spans and
-[peer owners](../glossary/sync.md#peer-owner), attachments, and live-head
-pointer. It retains the signed document manifest chain and the exact signed
-authorization path plus its verification dependencies so a device authorized
-through that purge-time path can retrieve the
-[proof](../sync/document-purge-verification.md) from
-`GET /documents/:documentId/purge` after the live document is gone. A user whose
-only access came through a path unlinked before the purge cannot retrieve it.
+| Operation | Route & Signed Artifact | Reversible? | Preconditions | Peer Signal & Blob Effect |
+| --- | --- | --- | --- | --- |
+| **Trash relocation** | `document.link` + `document.unlink` or `container.move` under Trash system slot | Yes (ordinary signed relocation) | Trash is a `systemSlot` container and cannot be deleted or purged; move guards only the moved container's own slot | Normal manifest/link updates; no purge tombstone; blobs stay bound |
+| **Document purge** | `POST /documents/:documentId/purge` (signed `document.purge` event) | No (terminal) | Admin on sole linked container path; document linked to **exactly 1** container (unlink multi-links first); not a container metadata document | Retains signed manifest chain + authorization path + redacted group snapshots at `GET /documents/:documentId/purge`; sole-reference blobs stamped with `dereferencedAt` for GC grace period (revivable by bind during grace; multi-bound blobs untouched) |
+| **Leaf container delete** | `DELETE /containers/:containerId` (authenticated admin control-plane, unsigned) | No (terminal) | Admin; empty, non-root, non-system leaf container (no child containers or linked user documents; own metadata document excluded from guard) | Single transaction writes per-recipient `deleted` sync tombstone (sole peer signal), deletes container row, tears down metadata document and orphaned blobs (stamped using DB wall clock after row locks so lock waits never consume GC grace) |
 
-The proof carries redacted principal-policy snapshots for every group head its
-container evidence references. Each snapshot retains the signed public state
-chain and committed membership/grant projections, but no encrypted payload,
-epoch-key row, or member envelope. Clients verify those signatures and
-commitments before using historical group membership. Group deletion can
-therefore erase recoverable server-side key material without making an earlier
-terminal purge unverifiable.
+### Signed Document Purge And Retained Proofs (`TLP-06-R01` – `TLP-06-R02`)
 
-Purge-path access permits a terminal snapshot. A caller's recorded observation
-of a signed document head also permits full history; an explicit earlier
-checkpoint requires that caller's observation of that exact head. History
-includes cited public container/policy evidence, not keys. The SDK
-authenticates before reading local pins (verified manifest checkpoints) and
-verifies one response without refetching. Deletion requires an exact pin or
-signed transitions from a pin or genesis. Missing history with no local
-checkpoint defers deletion without an incident. A conflicting checkpoint
-records an incident; snapshots cannot advance it. A newer path pin, ancestors
-included, withholds deletion without incidents or retry loops: ancestry
-cannot order the purge signature. The SDK commits the terminal purge
-checkpoint in the same local SQLite transaction that removes the matching
-document row and its side state. A stale local generation, identity
-replacement, failed cleanup, or interruption rolls back both the checkpoint and
-deletion so the verified proof can be retried safely. After a lost POST
-response, a coded not-found retry uses the retained proof.
+- **`TLP-06-R01` (Server purge verification & teardown):**
+  `POST /documents/:documentId/purge` **MUST** verify the signed
+  `document.purge` event (binding current document manifest, sole linked
+  container, and every manifest hash in the exact current root-to-leaf
+  authorizing path), exact heads, root completeness, path contiguity,
+  organization scope, signer admin access, single-container link count, and
+  non-metadata-document status (returning `404` for unknown document ids). It
+  stores the terminal event, removes the mutable document row, content keys,
+  encrypted updates (with spans and
+  [peer owners](../glossary/sync.md#peer-owner)), attachments, and live-head
+  pointer, stamps `dereferencedAt` on newly unreferenced blobs (preserving any
+  existing stamp; detached bindings never keep a blob live), and returns
+  `purgedAt`.
+- **`TLP-06-R02` (Retained purge proof, proof scoping & redacted snapshots):**
+  The API **MUST** retain the signed document manifest chain, the exact signed
+  authorization path, and redacted principal-policy snapshots (signed public
+  state chain and committed membership/grant projections, with **no** encrypted
+  payload, epoch-key row, or member envelope) for every referenced group head
+  at `GET /documents/:documentId/purge` ([proof contract](../sync/document-purge-verification.md)).
+  The API **MUST** enforce caller-scoped proof authorization: callers
+  authorized through the purge-time path receive a terminal snapshot (users
+  whose only access came through a path unlinked earlier **MUST** be refused);
+  serving full manifest history **MUST** require that caller's recorded
+  observation of a signed document head, and serving from an explicit earlier
+  checkpoint **MUST** require that caller's recorded observation of that exact
+  head (history includes cited public container/policy evidence, never keys).
+  Group deletion can therefore erase recoverable key material without making
+  earlier purges unverifiable.
 
-The API also requires that the document is linked to exactly one container (a
-document with several links must first be unlinked down to one) and that the
-target is not a container metadata document, which is torn down only with its
-container. An unknown document id returns not found. Blobs referenced only by
-the purged document are soft-deleted under the [attachment
-retention](../sync/attachment-retention.md) lifecycle: `dereferencedAt` is
-stamped (an existing stamp keeps its original time) while bytes, objects, and
-key material wait for the garbage-collection sweep, and a bind during the grace
-period revives the blob. A blob still referenced by another active binding is
-untouched; detached bindings do not keep a blob live. The response returns
-`purgedAt`.
+### Client Purge-Proof Verification (`TLP-06-R03`)
 
-`DELETE /containers/:containerId` is an admin-only structural delete for empty,
-non-system, non-root leaf containers. A root or system-slot container cannot be
-deleted. Child containers or any linked user document make the delete a
-conflict; the container's own metadata document, which every container links to
-itself, is excluded from that guard. An unknown container id returns not found.
-A successful delete runs in one transaction: it writes a per-recipient
-`deleted` sync tombstone (the peer discovery signal), removes the container
-row, then tears down its metadata document: the
-[`containerMetadataDocuments`](../../packages/api-shared/src/schema/documentLinks.ts)
-binding and, when the composite create path materialized document rows, those
-rows and any blobs they orphan (dereferenced after required row locks using the
-database wall clock, so lock waits cannot consume the garbage-collection grace
-period). The metadata document gets no purge tombstone because it is withheld
-from client discovery; the container tombstone is the sole peer signal. Any
-guard failure rolls the whole transaction back.
+Clients **MUST** authenticate before reading local pins (verified manifest
+checkpoints), verify the single response without refetching (checking redacted
+group signatures/commitments before using historical membership), and apply
+this exact decision matrix:
 
-Trash is itself a system-slot container and so cannot be deleted or purged.
-Sending an item to Trash is an ordinary signed relocation — never a delete — and
-stays reversible. A document is relocated by replacing its link set (link Trash,
-unlink its source containers); a container is relocated by re-parenting it under
-Trash with `container.move`. The move workflow guards only the moved container's
-own system slot, not the destination's, so a normal folder and its whole subtree
-may be moved into Trash, and moved back out again to restore it. Terminal
-removal is the separate, structural step:
-`POST /documents/:documentId/purge` for a document and
-`DELETE /containers/:containerId` for a folder — a non-empty folder is torn
-down by a client-orchestrated cascade of those two primitives applied
-leaf-first.
+| Local Checkpoint State vs. Purge Proof | Normative Client Action |
+| --- | --- |
+| Exact local document pin or signed transitions from pin/genesis | Commit terminal purge checkpoint and delete local document row + side state in one SQLite transaction (stale generation, identity replacement, cleanup failure, or interruption rolls back both for safe retry) |
+| Missing history with no local checkpoint | Defer deletion without recording a security incident |
+| Conflicting document checkpoint | Record a security incident; snapshots **MUST NOT** advance a conflicting checkpoint |
+| Newer checkpoint anywhere on authorizing path (ancestors included) | Withhold deletion without incidents or retry loops (ancestry cannot order the purge signature) |
+| Lost `POST /purge` response followed by coded `404 document_not_found` | Fetch and verify the retained proof from `GET /documents/:documentId/purge` |
+
+### Leaf Container Teardown (`TLP-06-R04`)
+
+Tearing down a non-empty folder is a client-orchestrated leaf-first cascade of
+`POST /documents/:documentId/purge` and `DELETE /containers/:containerId`. A
+container's metadata document receives no purge tombstone because it is withheld
+from client discovery; any guard failure on `DELETE /containers/:containerId`
+**MUST** roll back the entire transaction.
 
 ## Failure Semantics
 
-The protocol is fail-closed:
+The protocol is strictly [fail-closed](../glossary/access.md#fail-closed).
+[Projection tables](../glossary/sync.md#projection-row) are caches and indexes
+only, never authority for encryption targets or access proofs (`TLP-06-R05`):
 
-- malformed route JSON returns validation errors
-- stale manifest heads, stale key targets, and stale recipient keys return
-  conflicts
-- a sync whose update extends a Loro peer past its committed frontier when
-  another user is the peer's [owner](../glossary/sync.md#peer-owner) returns
-  `409 document_sync_peer_owned` and commits nothing, naming the refused peers
-  and their committed frontiers in `peerFrontiers`
-- a sync whose update declares a
-  [dependency frontier](../glossary/sync.md#dependency-frontier) past its
-  peer's committed frontier returns `409 document_sync_dependency_uncommitted`
-  with the same `peerFrontiers` and commits nothing
-- a client refused either way rebases its unsent operations onto a fresh peer;
-  when a named `document_sync_dependency_uncommitted` frontier is below what it
-  has seen committed, it sends the missing operations again under their own
-  peers and writes nothing again
-  ([peer ownership](../sync/peer-ownership.md#billing-purge-recovery))
-- missing signed policy material prevents managed-principal key derivation
-- signer/session mismatches return forbidden
-- unavailable policy, key, blob, or document material is an availability
-  failure, not permission to bypass verification
+| Failure Class | Wire Signal | Normative Handling |
+| --- | --- | --- |
+| **Schema / syntax error** | Uncoded `400` validation error | Reject before persistence; clients **MUST NOT** infer recovery from uncoded `error` text |
+| **Coded semantic `400`** | Exact `400 organization_read_model_cursor_invalid` or `400 document_sync_content_key_epoch_ahead` | Follow exact coded recovery: restart cursor pagination (`TLP-02-R07`) or refresh projection once (`TLP-04-R13`); unknown `400` codes are terminal |
+| **Auth / authority refusal** | `401` (`session_refresh_required`, `two_factor_required`, `two_factor_invalid`), `429` (`two_factor_locked`), `403` (`organization_two_factor_required` or signer/session mismatch), or `403`/`404` (`organization_presentation_access_denied`) | Fail closed; refresh session only on exact `401 session_refresh_required`; keep local org copy on `403 organization_two_factor_required`; hide/purge local presentation projection only on exact `403`/`404 organization_presentation_access_denied` ([`TLP-02-R07`](./identity-and-policy.md#session-and-read-model-error-codes-tlp-02-r07)) |
+| **Coded permanent absence** | Exact `404 container_not_found`, `404 document_not_found`, or `404 multipart_blob_stage_not_found` | Sole authority for anti-resurrection fences, local teardown / purge-proof fetch, or stage replacement; bare `404` **MUST** fail closed without destructive action |
+| **Coded conflict** | Exact `409` codes in `TLP-02` – `TLP-05` (stale state, carried rekeys, peer ownership, uncommitted dependencies, version preconditions, expired stage) | Follow exact coded recovery (replan, rebase onto fresh peer or relay missing ops per [peer ownership](../sync/peer-ownership.md#billing-purge-recovery), adopt on exact `*_manifest_already_exists`); missing or unknown codes are terminal |
+| **Cryptographic / checkpoint failure** | Local `KeyingVerificationError` (tampered signature, hash, chain, rollback, fork, or mismatched acknowledgement) | Refuse material, do not cache or decrypt, and append typed code + object refs to local security-incident ledger |
+| **Unavailable material** | Network timeout, `5xx`, missing policy/key/blob/document material | Availability failure only — **MUST NOT** degrade to bypassing verification or accepting unsigned rows |
 
-[Projection tables](../glossary/sync.md#projection-row) are indexes and caches for
-list and lookup performance, not authority for encryption targets or access
-proofs.
+## Conformance, Vectors, And Formal Verification
+
+Independent clients and clean-room verifiers implementing `TLP-01` through
+`TLP-06` **SHOULD** validate against all four executable conformance suites
+([formal/README.md](../../formal/README.md)):
+
+| Suite | Command / Path | What It Proves |
+| --- | --- | --- |
+| **Canonical & keying vectors** | [`packages/core/crates/tearleads-core/src/canonical/vectors/`](../../packages/core/crates/tearleads-core/src/canonical/vectors/) and `*Vectors.test.ts` in [`packages/crypto/src/keying/`](../../packages/crypto/src/keying/) | Byte-exact canonical JSON, UTF-16 ordering, all 38 domain hashes, nonce domains, user device chains, and write headers |
+| **Lean 4 proofs & replayed vectors** | [`formal/lean/vectors/`](../../formal/lean/vectors/) (`transparency.json`, `access.json`, `backup_anchors.json`) + `bun run check:protocol-proofs` | Unbounded soundness/completeness of transparency Merkle proofs (Gate F3), container path-access/checkpoint/KEK-lineage algebra (Gate F4), UTF-16 ordering, and `.tbu` v19 backup anchors |
+| **TLA+ models & trace bridges** | [`formal/tla/protocol-models.txt`](../../formal/tla/protocol-models.txt) + `bun run check:protocol-models`, `check:protocol-negative-controls`, `check:no-brick-projection` | Exhaustive bounded state-space safety/liveness across keying, sync, attachments, local trust, realtime, and backup restore, plus fault-injected trace projections |
+| **Kani, Bolero, & property conformance** | `bun run test:protocol-conformance` + [`packages/core/crates/tearleads-fuzz/`](../../packages/core/crates/tearleads-fuzz/) | Randomized signed-graph mutation properties (`fast-check`), CBMC `#[kani::proof]` harnesses on production Rust functions, and nightly `libFuzzer` |
+
+## Security Considerations
+
+Across `TLP-01` through `TLP-06`, the protocol enforces end-to-end content
+confidentiality and client-verifiable access transitions against an untrusted
+server while explicitly documenting its remaining boundaries (detailed in
+[security-guarantees/boundaries.md](../security-guarantees/boundaries.md)):
+
+- **Metadata visibility:** Container topology, document link sets, group
+  memberships, rotation counts (`sealed_keyring` length), and co-linked
+  structural manifests (`linkedContainerPublicPaths`) are server- or
+  writer-visible by design; plaintext content and secret keys stay opaque.
+- **First-contact identity & global freshness:** Durable full-bundle pins and
+  monotonic local checkpoints block post-observation key substitution,
+  rollback, and same-epoch forks; detecting cold-start rollback or split views
+  across isolated devices requires out-of-band identity links, gossip, or
+  external transparency witnessing.
+- **Availability & malicious authorized writers:** Server withholding, durable
+  processed-cursor omissions, and authorized writers signing well-formed but
+  undecryptable wraps/bridges/keyrings are bounded availability faults (with
+  `kek-log` / `dek-log` wrap backstops) rather than confidentiality bypasses.
+- **Forward-only revocation:** Revoking access rotates keys for future writes
+  while keeping retained history readable to current members; already-learned
+  keys or plaintext remain in the hands of prior holders.

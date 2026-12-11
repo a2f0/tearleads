@@ -5,6 +5,9 @@
 
 /// Organization administration and Root administration imperative workflows.
 pub mod admin;
+/// User registration, device enrollment/management, multi-device pairing, 2FA,
+/// and active session workflows over `tearleads-client` ports.
+pub mod auth;
 /// End-to-end `.tbu` v19 local backup codec, export, and verified restore.
 pub mod backup;
 /// Encrypted Blob Store v2 chunked AES-256-GCM streaming and PBKDF2-SHA256.
@@ -42,6 +45,18 @@ mod admin_policy_tests;
 mod admin_root_ops_tests;
 #[cfg(test)]
 mod admin_root_tests;
+#[cfg(test)]
+mod auth_device_enrollment_tests;
+#[cfg(test)]
+mod auth_device_pairing_tests;
+#[cfg(test)]
+mod auth_device_pin_and_edge_tests;
+#[cfg(test)]
+mod auth_device_security_tests;
+#[cfg(test)]
+mod auth_register_tests;
+#[cfg(test)]
+mod auth_two_factor_sessions_tests;
 #[cfg(test)]
 mod backup_e2e_tests;
 #[cfg(test)]

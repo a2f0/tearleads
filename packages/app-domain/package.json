@@ -87,7 +87,8 @@
     "./stores/org-manager/rosterSeed": "./src/stores/org-manager/rosterSeed.ts",
     "./stores/systemContainers": "./src/stores/systemContainers.ts",
     "./utils/organizationGroupNames": "./src/utils/organizationGroupNames.ts",
-    "./utils/rustViewModels": "./src/utils/rustViewModels.ts"
+    "./utils/rustViewModels": "./src/utils/rustViewModels.ts",
+    "./utils/versionVector": "./src/utils/versionVector.ts"
   },
   "scripts": {
     "test": "bun test src"
@@ -97,12 +98,12 @@
     "@tearleads/client-sdk": "workspace:*",
     "@tearleads/core": "workspace:*",
     "@tearleads/crypto": "workspace:*",
-    "@tearleads/loro": "workspace:*",
+    "@tearleads/encoding": "workspace:*",
     "@tearleads/validators": "workspace:*",
     "drizzle-orm": "0.45.4"
   },
   "devDependencies": {
-    "@tearleads/encoding": "workspace:*",
+    "@tearleads/loro": "workspace:*",
     "@tearleads/test-utils": "workspace:*",
     "@types/bun": "catalog:"
   }

@@ -2,124 +2,63 @@ import { expect, test } from "bun:test";
 import {
   INACTIVE_ORGANIZATION_ROSTER_NAMES,
   type OrganizationDirectory,
-  type OrganizationRosterNamesState,
   transitionOrganizationRosterNames,
 } from "./organizationRosterNamesState";
 
-const names = new Map([["user-1", "Ada Lovelace"]]);
-const directory = { organizationId: "org-1" } as OrganizationDirectory;
+const NAMES = new Map([["user-1", "Ada Lovelace"]]);
+const DIRECTORY = { organizationId: "org-1" } as OrganizationDirectory;
 
-function ready(scopeKey: string): OrganizationRosterNamesState {
-  return { directory, names, scopeKey, status: "ready" };
-}
+// Exhaustive scope/load/failure coverage lives in `cargo test -p tearleads-viewmodels`
+// (`slices/tests_org_contacts.rs`). This test exercises all 4 statuses, all 3
+// event variants, and null-directory / Map forwarding end-to-end through Rust.
+test("organizationRosterNamesState adapter covers every status, event, and payload boundary", () => {
+  const loading = transitionOrganizationRosterNames(
+    INACTIVE_ORGANIZATION_ROSTER_NAMES,
+    { scopeKey: "a", type: "scopeChanged" },
+  );
+  expect(loading).toEqual({ scopeKey: "a", status: "loading" });
 
-test("a new scope loads, and leaving every scope is inactive", () => {
+  // Failed from loading transitions to failed; loaded(null) returns to loading while read model catches up.
+  const failed = transitionOrganizationRosterNames(loading, {
+    scopeKey: "a",
+    type: "failed",
+  });
+  expect(failed).toEqual({ scopeKey: "a", status: "failed" });
   expect(
-    transitionOrganizationRosterNames(INACTIVE_ORGANIZATION_ROSTER_NAMES, {
+    transitionOrganizationRosterNames(failed, {
+      directory: null,
+      names: NAMES,
+      scopeKey: "a",
+      type: "loaded",
+    }),
+  ).toEqual({ scopeKey: "a", status: "loading" });
+
+  const ready = transitionOrganizationRosterNames(loading, {
+    directory: DIRECTORY,
+    names: NAMES,
+    scopeKey: "a",
+    type: "loaded",
+  });
+  expect(ready).toEqual({
+    directory: DIRECTORY,
+    names: NAMES,
+    scopeKey: "a",
+    status: "ready",
+  });
+  // Failed while ready preserves ready identity; same scope is a no-op; null scope -> inactive.
+  expect(
+    transitionOrganizationRosterNames(ready, { scopeKey: "a", type: "failed" }),
+  ).toBe(ready);
+  expect(
+    transitionOrganizationRosterNames(ready, {
       scopeKey: "a",
       type: "scopeChanged",
     }),
-  ).toEqual({ scopeKey: "a", status: "loading" });
+  ).toBe(ready);
   expect(
-    transitionOrganizationRosterNames(ready("a"), {
-      scopeKey: "b",
-      type: "scopeChanged",
-    }),
-  ).toEqual({ scopeKey: "b", status: "loading" });
-  expect(
-    transitionOrganizationRosterNames(ready("a"), {
+    transitionOrganizationRosterNames(ready, {
       scopeKey: null,
       type: "scopeChanged",
     }),
   ).toBe(INACTIVE_ORGANIZATION_ROSTER_NAMES);
-});
-
-test("the same scope keeps its roster while a reload is pending", () => {
-  const state = ready("a");
-  expect(
-    transitionOrganizationRosterNames(state, {
-      scopeKey: "a",
-      type: "scopeChanged",
-    }),
-  ).toBe(state);
-});
-
-test("only a load for the current scope lands", () => {
-  const loading: OrganizationRosterNamesState = {
-    scopeKey: "b",
-    status: "loading",
-  };
-  expect(
-    transitionOrganizationRosterNames(loading, {
-      directory,
-      names,
-      scopeKey: "a",
-      type: "loaded",
-    }),
-  ).toBe(loading);
-  expect(
-    transitionOrganizationRosterNames(INACTIVE_ORGANIZATION_ROSTER_NAMES, {
-      directory,
-      names,
-      scopeKey: "a",
-      type: "loaded",
-    }),
-  ).toBe(INACTIVE_ORGANIZATION_ROSTER_NAMES);
-  expect(
-    transitionOrganizationRosterNames(loading, {
-      directory,
-      names,
-      scopeKey: "b",
-      type: "loaded",
-    }),
-  ).toEqual(ready("b"));
-});
-
-test("a load that finds no directory yet keeps loading, and a later failure is failed", () => {
-  const loading: OrganizationRosterNamesState = {
-    scopeKey: "a",
-    status: "loading",
-  };
-  const waiting = transitionOrganizationRosterNames(loading, {
-    directory: null,
-    names: new Map(),
-    scopeKey: "a",
-    type: "loaded",
-  });
-  expect(waiting).toEqual(loading);
-  expect(
-    transitionOrganizationRosterNames(waiting, {
-      scopeKey: "a",
-      type: "failed",
-    }),
-  ).toEqual({ scopeKey: "a", status: "failed" });
-  // A roster already shown is dropped once the projection is another's.
-  expect(
-    transitionOrganizationRosterNames(ready("a"), {
-      directory: null,
-      names: new Map(),
-      scopeKey: "a",
-      type: "loaded",
-    }),
-  ).toEqual(loading);
-});
-
-test("a failed first load is failed, and a failed reload keeps the roster", () => {
-  const failed = transitionOrganizationRosterNames(
-    { scopeKey: "a", status: "loading" },
-    { scopeKey: "a", type: "failed" },
-  );
-  expect(failed).toEqual({ scopeKey: "a", status: "failed" });
-  const state = ready("a");
-  expect(
-    transitionOrganizationRosterNames(state, { scopeKey: "a", type: "failed" }),
-  ).toBe(state);
-  expect(
-    transitionOrganizationRosterNames(failed, {
-      directory,
-      names,
-      scopeKey: "a",
-      type: "loaded",
-    }),
-  ).toEqual(ready("a"));
 });

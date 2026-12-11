@@ -1,11 +1,16 @@
 import {
   type ContainerDocumentQueries,
   type DomainScope,
+  type EngineSliceView,
   type RecoverySummary,
   subscribeToDomainSyncCoordinator,
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useState } from "react";
+import {
+  projectSyncQueuesEngineRecoverySummary,
+  useSyncQueuesEngineSlice,
+} from "./useSyncQueuesEngineSlice";
 
 export const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
   activeOrgItemCount: 0,
@@ -76,12 +81,24 @@ export function buildAccessibleOrganizationIds(input: {
 }
 
 export interface RecoverySummaryReadState {
+  /**
+   * Live SQLite-backed Rust `"sync-queues"` ViewModel slice when
+   * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
+   */
+  readonly engineSlice?: EngineSliceView<"sync-queues"> | null | undefined;
   readonly loaded: boolean;
+  /**
+   * True when derived from the Rust `"sync-queues"` slice while legacy SQLite
+   * is disabled (`orphanedDocumentCount` and `retainedFolderCount` are not yet
+   * carried by `"sync-queues"`).
+   */
+  readonly partial?: boolean | undefined;
   readonly summary: RecoverySummary;
 }
 
 const INITIAL_RECOVERY_SUMMARY_STATE: RecoverySummaryReadState = {
   loaded: false,
+  partial: false,
   summary: EMPTY_RECOVERY_SUMMARY,
 };
 
@@ -104,40 +121,35 @@ async function fetchRecoverySummaryForScope(params: {
   });
 }
 
-/**
- * Shared Recovery summary subscription for Explorer, Outgoing, Sync Status
- * tray, and System Monitor. Follows the same sync-coordinator and document
- * persistence signals as `syncQueueStores.ts` so all surfaces agree on counts.
- */
-export function useRecoverySummary(params: {
-  readonly accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+function useLegacyRecoverySummary(params: {
   readonly currentOrganizationId: string | null;
   readonly dbReady: boolean;
-  readonly defaultOrganizationId?: string | null | undefined;
+  readonly defaultOrganizationId: string | null | undefined;
   readonly documentQueries: Pick<
     ContainerDocumentQueries,
     "getRecoverySummary"
   >;
   readonly domainScope: DomainScope;
-  readonly revision?: number | undefined;
+  readonly engineRevision: number | null;
+  readonly revision: number;
+  readonly stableAccessibleIds: ReadonlyArray<string> | undefined;
 }): RecoverySummaryReadState {
   const {
-    accessibleOrganizationIds,
     currentOrganizationId,
     dbReady,
     defaultOrganizationId,
     documentQueries,
     domainScope,
-    revision = 0,
+    engineRevision,
+    revision,
+    stableAccessibleIds,
   } = params;
   const [state, setState] = useState<RecoverySummaryReadState>(
     INITIAL_RECOVERY_SUMMARY_STATE,
   );
-  const stableAccessibleIds = useStableOrganizationIds(
-    accessibleOrganizationIds,
-  );
 
   useEffect(() => {
+    void engineRevision;
     if (!dbReady || typeof documentQueries.getRecoverySummary !== "function") {
       setState(INITIAL_RECOVERY_SUMMARY_STATE);
       return;
@@ -160,7 +172,7 @@ export function useRecoverySummary(params: {
           setState((previous) =>
             previous.loaded && areRecoverySummariesEqual(previous.summary, next)
               ? previous
-              : { loaded: true, summary: next },
+              : { loaded: true, partial: false, summary: next },
           );
         })
         .catch(() => {
@@ -201,9 +213,89 @@ export function useRecoverySummary(params: {
     defaultOrganizationId,
     documentQueries,
     domainScope,
+    engineRevision,
     revision,
     stableAccessibleIds,
   ]);
 
   return dbReady ? state : INITIAL_RECOVERY_SUMMARY_STATE;
+}
+
+/**
+ * Shared Recovery summary subscription for Explorer, Outgoing, Sync Status
+ * tray, and System Monitor. Follows the same sync-coordinator and document
+ * persistence signals as `syncQueueStores.ts` so all surfaces agree on counts.
+ */
+export function useRecoverySummary(params: {
+  readonly accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
+  readonly currentOrganizationId: string | null;
+  readonly dbReady: boolean;
+  readonly defaultOrganizationId?: string | null | undefined;
+  readonly documentQueries: Pick<
+    ContainerDocumentQueries,
+    "getRecoverySummary"
+  >;
+  readonly domainScope: DomainScope;
+  readonly revision?: number | undefined;
+}): RecoverySummaryReadState {
+  const {
+    accessibleOrganizationIds,
+    currentOrganizationId,
+    dbReady,
+    defaultOrganizationId,
+    documentQueries,
+    domainScope,
+    revision = 0,
+  } = params;
+  const stableAccessibleIds = useStableOrganizationIds(
+    accessibleOrganizationIds,
+  );
+  const engineSlice = useSyncQueuesEngineSlice();
+  const engineRevision =
+    engineSlice?.status === "ready" ? engineSlice.revision : null;
+  const legacyReadState = useLegacyRecoverySummary({
+    currentOrganizationId,
+    dbReady,
+    defaultOrganizationId,
+    documentQueries,
+    domainScope,
+    engineRevision,
+    revision,
+    stableAccessibleIds,
+  });
+
+  const resolvedAccessible = useMemo(
+    () =>
+      buildAccessibleOrganizationIds({
+        currentOrganizationId,
+        defaultOrganizationId,
+        knownOrganizationIds: stableAccessibleIds,
+      }),
+    [currentOrganizationId, defaultOrganizationId, stableAccessibleIds],
+  );
+
+  const engineReadState = useMemo<RecoverySummaryReadState | null>(() => {
+    // Prefer the full SQLite summary whenever legacy SQLite is open so
+    // orphaned-document and retained-folder counts are never under-counted.
+    if (dbReady || engineSlice === null) {
+      return null;
+    }
+    if (engineSlice.status !== "ready") {
+      return { ...INITIAL_RECOVERY_SUMMARY_STATE, engineSlice, partial: true };
+    }
+    return {
+      engineSlice,
+      loaded: true,
+      partial: true,
+      summary: projectSyncQueuesEngineRecoverySummary(engineSlice.state, {
+        accessibleOrganizationIds: resolvedAccessible,
+        currentOrganizationId,
+      }),
+    };
+  }, [currentOrganizationId, dbReady, engineSlice, resolvedAccessible]);
+
+  return useMemo(
+    () => engineReadState ?? { ...legacyReadState, engineSlice },
+    [engineReadState, engineSlice, legacyReadState],
+  );
 }

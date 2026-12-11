@@ -9,6 +9,8 @@ import type {
   ContainerContentsContextValue,
   ContainerContentsStore,
   ContainerNode,
+  EngineSliceParamsMap,
+  EngineSliceView,
   LocalProjectionView,
   ReconciliationService,
 } from "@tearleads/client-sdk";
@@ -28,6 +30,10 @@ import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import { ensureTrashSystemContainer } from "../systemContainerTrash";
+import {
+  mapEngineContainersToExplorerNodes,
+  useExplorerEngineSlice,
+} from "./useExplorerEngineSlice";
 import { useExplorerSystemProvisioning } from "./useExplorerSystemProvisioning";
 
 export {
@@ -41,6 +47,7 @@ interface ExplorerContextModel {
   contactsSystemSlot: ContainerSystemSlot | null;
   currentOrganizationId: string | null;
   currentRootContainerId: string | null;
+  engineSlice?: EngineSliceView<"explorer"> | null | undefined;
   logError: (message: string | Error, cause?: unknown) => void;
   reconciler: ReconciliationService;
   store: ContainerContentsStore;
@@ -55,6 +62,11 @@ interface ExplorerContextValue extends ContainerContentsContextValue {
   builtInSystemContainers: ReadonlyArray<BuiltInSystemContainer>;
   canResolveTrashContainer: boolean;
   contactsSystemSlot: ContainerSystemSlot | null;
+  /**
+   * Live SQLite-backed Rust `"explorer"` ViewModel slice when `EngineProvider`
+   * has an open `EngineClient`, or `null` when running in legacy mode.
+   */
+  engineSlice: EngineSliceView<"explorer"> | null;
   ensureTrashContainer: () => Promise<ContainerNode | null>;
   reconciler: ReconciliationService;
   trashContainerId: string | null;
@@ -137,6 +149,27 @@ function useEnsureExplorerTrashContainer(
   ]);
 }
 
+function useEngineProjectedExplorerNodes(
+  engineSlice: EngineSliceView<"explorer"> | null,
+  legacyNodes: ReadonlyArray<ContainerNode>,
+  legacyReady: boolean,
+): ReadonlyArray<ContainerNode> | null {
+  const legacyNodesById = useMemo(
+    () => new Map(legacyNodes.map((node) => [node.id, node])),
+    [legacyNodes],
+  );
+  return useMemo(
+    () =>
+      engineSlice?.status === "ready"
+        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers, {
+            legacyNodesById,
+            readOnly: !legacyReady,
+          })
+        : null,
+    [engineSlice, legacyNodesById, legacyReady],
+  );
+}
+
 export function ExplorerProvider({
   children,
   showBuiltInSystemContainers = false,
@@ -149,6 +182,24 @@ export function ExplorerProvider({
     view,
   } = useDeviceFirstContainerContents();
   const storeSnapshot = useTearleadsExternalStoreSnapshot(store);
+  const explorerSliceParams = useMemo<EngineSliceParamsMap["explorer"]>(
+    () => ({
+      ...(runtime.auth.organizationId
+        ? { organizationId: runtime.auth.organizationId }
+        : {}),
+      ...(runtime.state.containerId
+        ? { containerId: runtime.state.containerId }
+        : {}),
+    }),
+    [runtime.auth.organizationId, runtime.state.containerId],
+  );
+  const engineSlice = useExplorerEngineSlice(explorerSliceParams);
+  const engineNodes = useEngineProjectedExplorerNodes(
+    engineSlice,
+    storeSnapshot.nodes,
+    storeSnapshot.ready,
+  );
+  const activeNodes = engineNodes ?? storeSnapshot.nodes;
   const isPersonalOrganization = runtime.auth.isAuthenticated
     ? runtime.auth.organizationId !== null &&
       runtime.auth.organizationId === runtime.auth.defaultOrganizationId
@@ -160,7 +211,7 @@ export function ExplorerProvider({
     visibleSystemSlots,
   } = useExplorerSystemProvisioning({
     isPersonalOrganization,
-    nodes: storeSnapshot.nodes,
+    nodes: activeNodes,
     organizationId: runtime.auth.organizationId,
     rootContainerId: runtime.state.containerId,
     showBuiltInSystemContainers,
@@ -172,6 +223,7 @@ export function ExplorerProvider({
       contactsSystemSlot,
       currentOrganizationId: runtime.auth.organizationId,
       currentRootContainerId: runtime.state.containerId,
+      engineSlice,
       logError: tearleads.logError,
       reconciler,
       store,
@@ -182,6 +234,7 @@ export function ExplorerProvider({
     [
       builtInSystemContainers,
       contactsSystemSlot,
+      engineSlice,
       reconciler,
       runtime.auth.organizationId,
       runtime.state.containerId,
@@ -211,6 +264,7 @@ export function useExplorer(): ExplorerContextValue {
     contactsSystemSlot,
     currentOrganizationId,
     currentRootContainerId,
+    engineSlice = null,
     reconciler,
     store,
     trashSystemSlot,
@@ -219,6 +273,13 @@ export function useExplorer(): ExplorerContextValue {
   } = context;
   const snapshot = useTearleadsExternalStoreSnapshot(store);
   const ensureTrashContainer = useEnsureExplorerTrashContainer(context);
+  const engineNodes = useEngineProjectedExplorerNodes(
+    engineSlice,
+    snapshot.nodes,
+    snapshot.ready,
+  );
+  const sourceNodes = engineNodes ?? snapshot.nodes;
+  const ready = engineNodes !== null ? true : snapshot.ready;
 
   return useMemo(
     () => ({
@@ -233,21 +294,23 @@ export function useExplorer(): ExplorerContextValue {
       canResolveTrashContainer:
         snapshot.ready && canResolveExplorerTrashContainer(trashSystemSlot),
       contactsSystemSlot,
+      engineSlice,
       ensureTrashContainer,
       reconciler,
+      ready,
       knownNodes: getVisibleExplorerNodes(
-        snapshot.nodes,
+        sourceNodes,
         visibleSystemSlots,
         currentOrganizationId,
         true,
       ),
       nodes: getVisibleExplorerNodes(
-        snapshot.nodes,
+        sourceNodes,
         visibleSystemSlots,
         currentOrganizationId,
       ),
       trashContainerId: getExplorerSystemContainerId(
-        snapshot.nodes,
+        sourceNodes,
         trashSystemSlot,
         currentOrganizationId,
         currentRootContainerId,
@@ -258,9 +321,12 @@ export function useExplorer(): ExplorerContextValue {
     }),
     [
       builtInSystemContainers,
+      engineSlice,
       ensureTrashContainer,
+      ready,
       reconciler,
       snapshot,
+      sourceNodes,
       store,
       contactsSystemSlot,
       currentOrganizationId,

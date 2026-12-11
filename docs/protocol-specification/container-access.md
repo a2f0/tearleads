@@ -1,303 +1,248 @@
-# Protocol Specification: Container Access
+# TLP-03: Container Access & KEK Protocol
 
-Part of the [protocol specification](../protocol-specification.md).
+Part of the [protocol specification](../protocol-specification.md)
+(`draft-tearleads-protocol-00`). Normative keywords follow `TLP-01`
+([foundations.md](./foundations.md#status-and-normative-conventions)).
 
 ## Container Access And KEK Protocol
 
-[Container](../glossary/access.md#container) create bodies and manifest
-structural state carry a required nullable `systemSlot`. A non-null slot is
-signed, immutable, and allowed only on a root child created by a root
-administrator. Composite create requests must repeat the exact signed value.
-Normal children may still be created by writers.
+### System Slots And Destination Adoption (`TLP-03-R01` – `TLP-03-R02`)
 
-Before adopting a listed root or system destination, the SDK verifies its writer
-projection and uses the manifest's parent edge, metadata document id, and slot.
-Pre-login content merges only into the session root id with a signed parentless
-manifest in the session organization. Login returns that root id (or null after
-purge); the login response alone does not authenticate its role. Shared system
-containers remain valid destinations. Projection GETs require read access;
-signed mutations still enforce their own write/admin authority. Destination
-classification verifies signed history without advancing write checkpoints. Root
-and system containers cannot move, so their roles and parent identity remain
-stable across later [grants](../glossary/access.md#grant), recitations, and
-[rekeys](../glossary/keys.md#rekey).
+- **`TLP-03-R01` (Immutable `systemSlot`):** [Container](../glossary/access.md#container)
+  create bodies and manifest structural state **MUST** carry a nullable
+  `systemSlot`. A non-null `systemSlot` is signed, immutable, and **MUST** be
+  allowed only on a root child created by a root administrator (normal children
+  may still be created by writers). Composite create requests **MUST** repeat
+  the exact signed value. Root and system containers **MUST NOT** move, keeping
+  their roles and parent identity stable across later
+  [grants](../glossary/access.md#grant), recitations, and
+  [rekeys](../glossary/keys.md#rekey).
+- **`TLP-03-R02` (Verified destination classification):** Before adopting a
+  listed root or system destination, clients **MUST** verify its writer
+  projection and take its parent edge, metadata document id, and `systemSlot`
+  from the signed manifest. Pre-login content **MUST** merge only into the
+  session root id with a signed parentless manifest in the session organization
+  (the login response naming that root id, or `null` after purge, does not
+  authenticate its role). Shared system containers remain valid destinations.
+  Projection `GET`s require read access while signed mutations enforce their
+  own write/admin authority; destination classification verifies signed history
+  without advancing write checkpoints.
 
-Signed container mutation routes are:
+### Signed Container Mutation Routes (`TLP-03-R03` – `TLP-03-R04`)
 
-- `POST /containers/with-metadata-document`
-- `POST /containers/:containerId/share`
-- `POST /containers/:containerId/revoke`
-- `POST /containers/:containerId/rekey`
-- `POST /containers/:containerId/move`
-- `POST /containers/:containerId/recite`
-  ([`ContainerReciteRequest`](../../packages/validators/src/request/container.ts))
+| Route | Request Schema | Notes & Structural Carry Cap |
+| --- | --- | --- |
+| `POST /containers/with-metadata-document` | Wraps [`ContainerMutationRequest`](../../packages/validators/src/request/container.ts) + [`DocumentCreateRequest`](../../packages/validators/src/request/document.ts) + optional `initialMetadataSync` | Seed follows [document create seed](../sync/document-link-and-sync-protocol.md) rules; direct grants subject to 256-node carry ceiling |
+| `POST /containers/:containerId/share` | `ContainerMutationRequest` | Enforces 256-node carry ceiling under org lock (`409 container_carried_rekey_limit_reached`), including group policy grant additions |
+| `POST /containers/:containerId/revoke` | `ContainerRotationRequest` | Adds optional carried `containerRekeys[]` (up to [`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts) = `256`); never refused by carry ceiling; requires full owed closure |
+| `POST /containers/:containerId/rekey` | `ContainerRotationRequest` | Same carried closure rule; never refused by carry ceiling |
+| `POST /containers/:containerId/move` | `ContainerRotationRequest` | Subtree move under non-root parent enforces 256-node carry ceiling; requires full owed closure |
+| `POST /containers/:containerId/recite` | `ContainerReciteRequest` | Advances manifest head only; cites previous head and current path |
 
-Share uses
-[`ContainerMutationRequest`](../../packages/validators/src/request/container.ts);
-the three rotation routes (`revoke`, `rekey`, `move`) use
-`ContainerRotationRequest`, which adds optional carried descendant
-`containerRekeys[]` (up to
-[`MAX_ROTATION_CONTAINER_REKEYS`](../../packages/validators/src/util/containerKekKeyringWire.ts),
-256). The carry ceiling is enforced structurally under the organization lock on
-`share` (including group policy grant additions and creates with direct grants),
-subtree `move` under a non-root parent, and multi-container document `link`
-(`409 container_carried_rekey_limit_reached`), never on `revoke`, `rekey`,
-`unlink`, or `purge`, so rotations require the full owed closure with no lazy
-remainder. The container with metadata document create route wraps a
-`ContainerMutationRequest` with the initial metadata
-[`DocumentCreateRequest`](../../packages/validators/src/request/document.ts),
-and an optional `initialMetadataSync` seed that follows the
-[document create seed](../sync/document-link-and-sync-protocol.md) rules.
-Recitation uses `ContainerReciteRequest`.
+- **`TLP-03-R03` (Required mutation artifacts):** Every signed container
+  mutation request **MUST** carry:
+  1. signed `event` and typed `body`;
+  2. `expectedManifestHash` (never the manifest itself — the API derives the
+     manifest from the event and stored state and **MUST** refuse any hash
+     mismatch);
+  3. optional manifest citation lists (`previousManifestRef`,
+     `previousContainerPathRefs`, `parentContainerPathRefs`,
+     `destinationParentContainerPathRefs`, `containerManifestHistoryRefs`) of
+     `{containerId, manifestHash}` naming stored manifests — a list **MUST
+     NOT** cite one manifest twice, and history **MUST** cite only the mutated
+     container named by `previousManifestRef` (violations **MUST** reject with
+     `400` before reading citations; history loads in one bulk read);
+  4. `principalPolicyRefs`: `{principalType, principalId, version, stateHash}`
+     heads (at most `4,096`,
+     [`MAX_CONTAINER_PRINCIPAL_POLICY_REFS`](../../packages/validators/src/util/containerLimits.ts)),
+     never inline policies;
+  5. a container key epoch and KEK wraps for derived recipient targets (direct
+     users, [managed principals](../glossary/principals.md#managed-principal),
+     or parent container KEK);
+  6. required nullable
+     [predecessor bridge](../glossary/keys.md#container-kek-predecessor-bridge)
+     and [sealed keyring](../glossary/keys.md#container-kek-keyring) (`null`
+     for creates and same-epoch mutations; both populated and hash-committed in
+     the signed event body for every KEK rotation);
+  7. `parentKekRef` (`{containerId, containerKeyEpochId, keyEpochHash}`) citing
+     the parent's current KEK epoch for child containers (API loads from its
+     store and **MUST** refuse any other epoch with
+     `409 container_mutation_state_stale`), plus optional direct user recipient
+     keys.
+- **`TLP-03-R04` (Server citation & policy verification):** The API **MUST**
+  verify the signed event, derive the manifest, verify every referenced
+  principal policy head (refusing stale heads with `409 principal_policy_stale`
+  plus readable current heads, and authorizing from its own verified copy whose
+  `stateHash` pins projection and grant roots), resolve every cited manifest
+  from its own artifacts (re-verifying stored bundles because database rows are
+  not a trust boundary; refusing missing hashes or mismatched `containerId`
+  with `409`), require `previousManifestRef` and every path element to be
+  current heads, require `event.dependencyManifestHashes` to equal the cited
+  hashes, pin the derived manifest to `expectedManifestHash`, and verify
+  derived recipient targets and container KEK state.
 
-Each signed mutation request carries:
+## Rotation Verification And KEK Log
 
-- signed event and event body
-- the expected manifest hash, never the manifest: the API derives the manifest
-  from the event and the state it already stores, and refuses the request when
-  the derived manifest's hash differs
-- optional `previousManifestRef`, `previousContainerPathRefs`,
-  `parentContainerPathRefs`, `destinationParentContainerPathRefs`, and
-  `containerManifestHistoryRefs`: `{containerId, manifestHash}` citations of
-  manifests the server already stores, never the bundles themselves. No list
-  may cite one manifest twice, and history cites only the mutated container
-  (the one `previousManifestRef` names), so both are refused with `400`
-  before any citation is read; the history then loads in one bulk read
-- `principalPolicyRefs`: `{principalType, principalId, version, stateHash}`
-  heads of the principal policies the mutation was planned against, at most
-  4,096
-  ([`MAX_CONTAINER_PRINCIPAL_POLICY_REFS`](../../packages/validators/src/util/containerLimits.ts)),
-  never the policies themselves
-- a container key epoch
-- a required nullable
-  [predecessor bridge](../glossary/keys.md#container-kek-predecessor-bridge) (`null`
-  for creates and same-epoch mutations; populated for every KEK rotation)
-- a required nullable [sealed keyring](../glossary/keys.md#container-kek-keyring)
-  (`null` for creates and same-epoch mutations; for every rotation, the complete
-  predecessor key history sealed under the new KEK, with its hash committed in
-  the signed event body)
-- KEK wraps for derived recipient targets
-- `parentKekRef`: `{containerId, containerKeyEpochId, keyEpochHash}`, citing
-  the parent's current KEK epoch for a child container (never the parent's
-  full KEK state; the API loads that epoch from its own store and refuses a
-  citation of any other epoch with `409 container_mutation_state_stale`), and
-  optional direct user recipient keys
+- **`TLP-03-R05` (Rotation artifact checks):** For every KEK rotation, the API
+  **MUST** verify that:
+  1. the predecessor bridge connects the stored current epoch to the exact
+     proposed next epoch;
+  2. the sealed keyring is sealed to the new epoch with exact byte length
+     `8 + (n - 1) * 64 + 16` for key epoch `n` (over- and under-length both
+     rejected);
+  3. both artifact hashes equal the hashes signed in the event body;
+  4. the proposed epoch does not exceed
+     [`MAX_CONTAINER_KEY_EPOCH`](../../packages/validators/src/util/containerKekKeyringWire.ts)
+     (`65,536`; see [limits-hard.md](../limits-hard.md#container-keying)).
+- **`TLP-03-R06` (History-inclusive delivery & rebuild log):** Writer
+  projections are gated by current access and **MUST** return the sealed
+  keyring for each path epoch (`null` exactly at epoch 1), without returning
+  superseded recipient envelopes or filtering historical epochs by requester
+  membership era. Consequently, current document access includes retained
+  history. `GET /containers/:containerId/kek-log` serves the append-only
+  rotation log paged at `256` epochs per page (`CONTAINER_KEK_LOG_PAGE_LIMIT`;
+  see [limits-hard.md](../limits-hard.md#container-keying)) — returning each
+  epoch's write-once bridge, retained cross-epoch wraps, and at most one
+  historical keyring per request — as the rebuild/repair path for any current
+  reader.
 
-The API verifies the signed event, derives the manifest, checks predecessor and
-path heads, verifies referenced principal policies, derives recipient targets,
-and verifies the container KEK state. Each principal policy ref must name the
-principal's current head, or the mutation is refused with
-`409 principal_policy_stale` and the current heads the requester may read; the
-API then authorizes from its own verified copy of each head. The `stateHash`
-commits the signed state, and with it the projection and grant roots, so the
-head pins everything an inline policy would have carried. Every cited manifest
-is resolved from the API's own artifacts: a manifest an earlier mutation of the
-same batch verified, or the stored bundle, re-verified because database rows are
-not a trust boundary. A citation whose hash is not stored, or whose
-`containerId` names a different container, is refused with `409`. The previous
-manifest and every path element must also be the container's current head, and
-the signed event's `dependencyManifestHashes` must equal the cited hashes, so a
-stale or uncited head is refused. The server derives the new manifest and pins
-it with `expectedManifestHash`; a recitation cites its previous head and current
-path the same way. Container KEK wraps target direct users,
-[managed principals](../glossary/principals.md#managed-principal), or the parent
-container KEK. A child container can inherit access through parent KEK edges without
-rewriting every descendant object when an ancestor grant changes.
+## Writer Projections And Known Citations
 
-For a rotation, the API also verifies that the bridge connects the stored
-current epoch to exactly the proposed next epoch, that the keyring is sealed to
-the new epoch with a ciphertext length exactly matching the epoch number
-(`8 + (n - 1) * 64 + 16` bytes — over- and under-length both reject), and that
-both artifact hashes match the signed event body. Epoch numbers above
-[`MAX_CONTAINER_KEY_EPOCH`](../../packages/validators/src/util/containerKekKeyringWire.ts)
-(65536) are rejected at rotation time as a runaway-rotation backstop; the other
-protocol bounds are listed in [limits-hard.md](../limits-hard.md). Writer
-projections are gated by current access and return the sealed keyring for each
-path epoch (null exactly at epoch 1). Consequently current document access
-includes retained history; projections do not return superseded recipient
-envelopes or filter old epochs by requester membership era.
-`GET /containers/:containerId/kek-log` serves the append-only rotation log —
-every epoch with its write-once bridge and sealed keyring — as the
-rebuild/repair read path for any current reader.
+Container and document writer projections deduplicate manifest bundles and
+allow clients to omit already-verified bytes via `knownCitations` hints
+(greenfield wire shape `#2903`, no pre-deduplication compatibility path):
 
-Container and document writer projections carry each access-manifest bundle
-once, in a `bundles` map keyed by manifest hash. Every manifest position cites
-that map by hash: the container `path`, each KEK's `containerManifestHistory`,
-and, for documents, every authorizing path, `linkedContainerPublicPaths`,
-`documentManifest`, `documentManifestHistory`,
-`documentContainerManifestHistory`, and each `documentManifestContainerPaths`
-row. A served bundle is the stored signed
-event, body and manifest with a reduced `state`: the derived fields the
-bundle's own signed bytes name are left off, namely the version, object id,
-organization, epoch, predecessor and event hash the hash-committed manifest
-carries, and for a container the key epoch and public key its signed body
-carries. Exactly those fields are omitted. The state keeps every other field:
-a container's parent pin, metadata document, system slot, direct grants,
-principal heads, and `referencedUserDeviceHeads`, and a document's linked
-containers. The parent pin appears only in a create or move body and the others
-only as hashes in the manifest, so filling them back would need the predecessor
-chain; the principal heads and `referencedUserDeviceHeads`, which every
-container manifest names in full, are kept as served state for now. No signed
-bytes change. A
-cited hash without a bundle, a bundle stored under a key other than its own
-`manifestHash`, or a bundle nothing cites is a response-shape failure. The
-client resolves every citation to its own copy of the bundle before any cache
-or verifier sees the projection and fills each omitted field back from that
-bundle's manifest and body; a served copy of such a field never overrides the
-signed one. The verifier then derives the state from the recursively verified
-predecessor and requires the completed state to equal it, recomputes each cited
-manifest's hash before any position that cites it is trusted, resolves a
-container's parent path from the parent pin its signed bodies name rather than
-the served state, and selects cited ancestors by the manifest's object id.
-Document purge proofs carry the full stored state: a purge may verify the
-document head as a hash-only snapshot. Clients built before this served shape
-cannot decode it; it ships as a greenfield flag day with no compatibility path
-(#2903).
+![Writer projection deduplication and knownCitations omission: client sends verified-cache digests (max 512 manifests, 512 KEK levels, 64 directories) from the same organization; API serves uncached bundles once with reduced state, stubs matched KEK levels, and nulls matched directory payloads; client refills strictly from cited bytes and falls back to one unhinted refetch on any mismatch.](../diagrams/projection-known-citations.svg)
 
-A projection query (`POST /containers/writer-projections/query` or
-`POST /documents/writer-projections/query`) may send `knownCitations` in its
-JSON body: unique digests of bytes the device durably holds verified.
-`knownCitations.manifests` names manifest bundles by manifest hash and
-`knownCitations.kekLevels` names container KEK levels by a domain-separated
-SHA-256 of their canonical wire JSON (its manifest history cited by hash), up to
-[`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts)
-(512) of each. After its ordinary authorization and stored-evidence
-verification, the API omits the bundle of each listed hash the projection cites
-and lists those hashes in the required `omittedBundles`; every other cited hash
-travels in `bundles`, and unknown hashes are ignored. A KEK level whose served
-bytes have a listed digest travels as `{levelDigest, containerManifestHistory}`,
-so its manifest citations still count; a rotated epoch, a new wrap, or any other
-change gives the level a new digest, and it travels in full. A hash must not be
-both served and omitted, and an omitted hash must be cited. The client fills an
-omitted bundle, and replaces each level stub with its own copy of the held
-level, only from the bytes its request cited, and only when the held level's
-manifest citations equal the stub's; otherwise it refetches once with no hints.
-Hints grant nothing: the projection is authorized, and the rebuilt projection
-validated and verified, exactly as without them.
+### Deduplicated Bundles And Reduced State (`TLP-03-R07`)
 
-Beside those, `knownCitations.directories` may carry up to
-[`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts)
-(64) organization state hashes: organization states whose directory payloads the
-device holds in its verified policy bundles. The client cites one only when the
-payload hashes to the `payloadCiphertextHash` its signed state commits. The API
-serves
-`policyEvidenceByOrganization[organizationId].organizationPayloads[].payload` as
-`null` for each cited state, and the client fills each null from the payload it
-cited before verifying the evidence as usual; an uncited null makes the response
-unusable, and the client refetches once with no hints (see [directory payload
-citations](../principals/projection-policy-evidence.md#directory-payload-citations)).
+Every access-manifest bundle travels at most once in a `bundles` map keyed by
+`manifestHash`. Every manifest position (`path`, each KEK's
+`containerManifestHistory`, and for documents: authorizing paths,
+`linkedContainerPublicPaths`, `documentManifest`, `documentManifestHistory`,
+`documentContainerManifestHistory`, and `documentManifestContainerPaths` rows)
+cites that map by hash.
 
-The client cites from its
-[verified-bundle cache](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff),
-never across organizations: the latest verified KEK level of each container on
-the target's lineage, then those objects' bundles, then its organization's most
-recently verified bundles. Lineage follows stored container parents. A container
-the device has not stored yet, such as a folder a hydration pass prefetches from
-a listing, takes its listed parent's lineage, and the listing's organization is
-one more source that must agree; a wrong listing only changes which held bytes
-are cited.
+| Reduced-State Category | Fields ([`servedManifestBundle.ts`](../../packages/validators/src/util/servedManifestBundle.ts)) | Client Reconstruction Rule |
+| --- | --- | --- |
+| **Omitted from served `state`** (exact set; container & document bundles only — blob bundles keep full state) | From `manifest`: `version`, `organizationId`, `epoch`, `previousManifestHash`, `eventHash`, plus `containerId` (for containers) or `documentId` (for documents) copied from `manifest.objectId`. From `event.body` (container bundles only, when plain object): `containerKeyEpochId` and `containerKeyPublicKey`. | Client **MUST** resolve every citation to its own bundle copy before any cache or verifier inspects the projection, refilling omitted fields solely from that bundle's signed manifest and body (a served copy **MUST NOT** override signed fields). |
+| **Retained in served `state`** | Container parent pin, metadata document, `systemSlot`, direct grants, `referencedPrincipalHeads`, `referencedUserDeviceHeads`; document linked containers | Verifier **MUST** derive state from the recursively verified predecessor, require equality with completed state, recompute every cited `manifestHash`, resolve parent paths from signed bodies' parent pins rather than served state, and select cited ancestors by manifest `objectId`. |
+| **Response-shape failures** | Cited hash missing from `bundles`/`omittedBundles`, key mismatch (`key !== bundle.manifestHash`), or uncited bundle | **MUST** fail closed as a response-shape failure. *(Document purge proofs still carry full stored state so a purge may verify a hash-only snapshot.)* |
 
-Principal rotations and membership mutations rematerialize every retained
-group container grant in the same transaction as the new principal state. The
-resulting container mutation names the new principal head and wraps the current
-container KEK to that head. A user restored onto a fresh client therefore needs
-only the current verified principal policy and the current container grant to
-recover every still-authorized container; recovery never walks historical
-principal keys and does not depend on another user performing a repair action.
+### Verified-Cache Hints (`knownCitations`) (`TLP-03-R08`)
 
-Completeness is authenticated by the principal state itself. `grantRoot` is
-the digest of the sorted canonical `{containerId, accessLevel}` projection and
-`grantCount` binds its cardinality. Policy requests and bundles include the
-full projection for every state. During a transition the client plans from the
-verified current/next projections, and the API recomputes the required union
-from stored verified manifests. The policy state and the exact container batch
-commit or roll back together; standalone group-grant changes are accepted only
-when they already match the current signed projection.
+`POST /containers/writer-projections/query` and
+`POST /documents/writer-projections/query` **MAY** include `knownCitations`
+containing unique digests from bytes the device durably verified within the
+**same organization** (never across organizations). The client cites in order:
+first the latest verified KEK level of each container on the target's lineage
+(following stored container parents, or a listed parent's lineage for an
+unstored prefetched folder when listing organization agrees), then those
+objects' bundles, then the organization's most recently verified bundles:
 
-Container access recovery relies on current rematerialized grants rather than
-decrypting historical principal keys. While
-`GET /principals/:principalType/:principalId/policy/member-envelopes` serves a
-live principal's full state envelopes to policy-read-authorized callers for
-verifying historical `memberEnvelopesRoot` commitments (and deleted groups erase
-their envelopes), KEK recovery never depends on unwrapping historical principal
-keys. Removed users cannot read the replacement wraps; users later re-added
-receive the current principal key and recover through the grant's current
-rematerialization.
+| Hint Field | Digest & Cap | Server Omission Shape | Client Refill & Fallback |
+| --- | --- | --- | --- |
+| `knownCitations.manifests` | Manifest hashes; max `512` ([`MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts)) | Lists omitted cited hashes in required `omittedBundles` (never in both `bundles` and `omittedBundles`; every omitted hash **MUST** be cited) | Refill strictly from request's own cited bytes; else refetch once with no hints |
+| `knownCitations.kekLevels` | Domain-separated SHA-256 (`tearleads.keying.container-kek-level-citation`) of canonical level wire JSON; max `512` | Returns stub `{levelDigest, containerManifestHistory}` so manifest citations still count; any change yields a new digest and travels in full | Replace stub only from cited held level whose manifest citations equal the stub's; else refetch once with no hints |
+| `knownCitations.directories` | Organization state hashes whose payloads match signed `payloadCiphertextHash`; max `64` ([`MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS`](../../packages/validators/src/request/writerProjectionQuery.ts)) | Sets `policyEvidenceByOrganization[orgId].organizationPayloads[].payload` to `null` ([directory payload citations](../principals/projection-policy-evidence.md#directory-payload-citations)) | Refill each `null` from cited payload before ordinary verification; uncited `null` triggers one unhinted refetch |
 
-Document and blob writes may carry signed `container.rekey` requests inline in
-`containerRekeys[]`. The API applies those rekeys inside the same transaction
-before resolving document/blob targets. If the enclosing write fails, the rekey
-rolls back with it.
+Hints **MUST NOT** grant any authorization: the API authorizes and verifies
+stored evidence identically, and clients verify the rebuilt projection
+identically to an unhinted response.
 
-For document sync, a stale inline rekey returns
-`document_sync_state_stale`. When the stale state is a principal policy, the
-response may include the current `principalHeads[]` the requester may read;
-clients recover those heads through ordinary policy reads before refetching the
-writer projection and replanning.
+## Principal Rematerialization And Inline Rekeys
 
-An absent target on `DELETE /containers/:containerId`, a document-listing lane,
-or writer-projection reads returns `404 container_not_found` (a lane `failure`).
-Clients may treat that exact pair as permanent absence: delete installs a
-maximal anti-resurrection fence, document listing treats the lane as
-unavailable, and restoration sweeps may purge retained dormant metadata. A bare,
-malformed, unknown, or wrong-status tag is not deletion authority and fails
-closed.
+- **`TLP-03-R09` (Atomic group-grant rematerialization):** Principal rotations
+  and membership mutations **MUST** rematerialize every retained group
+  container grant in the same transaction as the new principal state (naming
+  the new principal head and wrapping the current container KEK to it).
+  Completeness is authenticated by the principal state's `grantRoot` (canonical
+  sorted `{containerId, accessLevel}` digest) and `grantCount`: clients plan
+  from verified current/next projections, the API recomputes the required union
+  from stored verified manifests, and the policy plus exact container batch
+  commit or roll back together (standalone group-grant changes are accepted
+  only when already matching the signed projection). A fresh client therefore
+  needs only the current verified principal policy and current container grant
+  to recover still-authorized containers, never historical principal keys (even
+  though `/policy/member-envelopes` serves live principals' historical sets for
+  `memberEnvelopesRoot` verification, and deleted groups erase their envelopes).
+  Removed users cannot read replacement wraps; re-added users receive the
+  current principal key and recover through current rematerialization.
+- **`TLP-03-R10` (Inline `containerRekeys[]`):** Document and blob writes
+  **MAY** carry signed `container.rekey` requests inline in
+  `containerRekeys[]`. The API **MUST** apply them in the same transaction
+  before resolving document/blob targets and roll them back if the enclosing
+  write fails. On document sync, a stale inline rekey returns
+  `409 document_sync_state_stale` and **MAY** include readable current
+  `principalHeads[]` for stale principal policies, which clients recover via
+  ordinary policy reads before refetching the writer projection and replanning.
+- **`TLP-03-R11` (Coded permanent absence):** An absent target on
+  `DELETE /containers/:containerId`, a document-listing lane, or
+  writer-projection reads returns `404 container_not_found` (a lane `failure`).
+  Clients **MAY** treat that exact status-and-code pair as permanent absence
+  (installing a maximal anti-resurrection fence on delete, marking the listing
+  lane unavailable, or purging dormant metadata during restoration sweeps). Any
+  bare, malformed, unknown, or wrong-status tag is not deletion authority and
+  **MUST** fail closed.
 
-A successful container mutation (create, share, revoke, rekey, move, recite,
-with-metadata-document, the carried `containerRekeys`, and each
-`containerMutations` entry of a principal policy commit) acknowledges by hash.
-The response carries the identity the client signed (`containerId`,
-`organizationId`, `parentId`, `systemSlot`), the server-assigned `createdAt` and
-`updatedAt`, `eventHash`, `manifestHead`, and, except for a recitation,
-`containerKek` with `containerKeyEpochId`, `containerKeyEpoch`, `keyEpochHash`,
-`keyTargetHash`, `keyringHash` (null exactly at epoch 1), and
-`parentContainerKeyEpochId`, plus `bundleDigest`, the citation digest of the
-bundle a writer projection would serve for the new head (a domain-separated
-SHA-256 of its canonical `event`, `manifest`, `manifestHash`, and served
-`state`). It never echoes the signed event, body, manifest,
-state, key epoch, wraps, keyring, recipient targets, or KEK history. The client
-compares each hash with the plan it signed and records state built from that
-plan; any mismatch refuses the acknowledgement. The manifest hash commits to
-the derived state, and `keyTargetHash` commits to every wrap recipient, so a
-wrap stored for anyone else cannot match. Later writer projections still verify
-what the server stored. When the client's own plan yields the same
-`bundleDigest`, the acknowledgement transaction also stores that bundle in the
-[verified-bundle cache](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff),
-so the author's next projection read cites its own head instead of
-downloading it back; a different digest only means the bundle travels.
+## Acknowledgements And Conflict Codes
 
-Document creates (including a with-metadata-document's metadata document and
-every provisioning document) and link-set mutations acknowledge the same way:
-`id`, the signed `eventHash`, the committed `manifestHash`, the stored
-`contentKeyEpoch`, the resolved KEK `targetHash`, the head's
-`bundleDigest`, and, for a create, `createdAt` and the seed's `initialSync`.
-Organization provisioning adds `rootBundleDigest` for the root container. The
-client records the manifest, content-key bundle, and KEK targets from its plan,
-and caches each authored bundle whose digest matches. A document sync likewise
-returns no current content-key bundle or KEK targets: the client persists the
-bundle and targets its request named. An attachment bind returns the binding
-identity, `eventHash`, `contentKeyEpoch`, `writeHeaderHash`, and the hashes of
-the resolved KEK targets, `blobKeyTargetHash`, and blob access manifest,
-`blobAccessManifestHash`; the client compares both with what it signed. It no
-longer echoes the event, wraps, write header, KEK targets, or write
-authorization, which a staged upload's bind stores as exactly the targets its
-bundle wraps to.
+### Hash-Only Acknowledgements (`TLP-03-R12`)
 
-Behavior-bearing container mutation conflicts use stable tags. A stale parent
-or concurrent mutation returns `409 container_mutation_state_stale`; a
-stable-id create retry returns `409 container_manifest_already_exists`, which
-proves the container committed and permits lost-response adoption. A compound
-create may instead return `409 document_manifest_already_exists`; that conflict
-can roll back the newly created container, so it is terminal unless the client
-independently verifies both remote artifacts. Clients replan or adopt only on
-the exact status and code. Missing, malformed, and unknown tags are terminal.
-A create for a system slot the organization already holds returns an uncoded
-`409` with `systemSlotTaken: true`. It is terminal too: the client never sends
-that create again and folds its copy into the listed container. No conflict
-body carries database statement text.
+Mutations acknowledge by hash and **MUST NOT** echo the signed event, body,
+manifest, state, key epoch, wraps, keyring, recipient targets, or KEK history.
+Clients **MUST** compare every returned hash against the plan they signed,
+refuse any mismatch, record state built from their plan, and cache authored
+bundles in their
+[verified-bundle cache](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff)
+when `bundleDigest` matches (a differing digest simply skips local caching so
+the next projection carries the bundle):
+
+| Mutation Family | Returned Acknowledgement Fields |
+| --- | --- |
+| **Container mutations** (create, share, revoke, rekey, move, recite, with-metadata-document, carried `containerRekeys`, policy `containerMutations`) | Signed identity (`containerId`, `organizationId`, `parentId`, `systemSlot`), `createdAt`, `updatedAt`, `eventHash`, `manifestHead`, `bundleDigest` (`tearleads.keying.access-manifest-bundle-citation` over canonical `event`, `manifest`, `manifestHash`, served `state`), and (except recite) `containerKek` (`containerKeyEpochId`, `containerKeyEpoch`, `keyEpochHash`, `keyTargetHash`, `keyringHash` — `null` at epoch 1 — `parentContainerKeyEpochId`) |
+| **Document creates & link-set mutations** (including metadata & provisioning documents) | `id`, `eventHash`, `manifestHash`, `contentKeyEpoch`, resolved KEK `targetHash`, `bundleDigest`, plus `createdAt` and `initialSync` on create (organization provisioning adds `rootBundleDigest`) |
+| **Document sync & attachment binds** | Sync omits active content-key bundle and KEK targets (client persists its planned bundle/targets); attachment bind returns binding identity, `eventHash`, `contentKeyEpoch`, `writeHeaderHash`, `blobKeyTargetHash`, and `blobAccessManifestHash` |
+
+### Container Mutation Conflict Codes (`TLP-03-R13`)
+
+Clients **MUST** replan or adopt solely on exact status plus code (from
+[`containerMutationError.ts`](../../packages/validators/src/response/containerMutationError.ts);
+compound creates also admit document-domain codes; missing, malformed, or
+unknown tags are terminal; conflict bodies **MUST NOT** carry database
+statement text):
+
+| Status & Code | Meaning | Normative Client Action |
+| --- | --- | --- |
+| `409 container_mutation_state_stale` | Stale parent, predecessor, or concurrent mutation | Refetch writer projection and replan |
+| `409 principal_policy_stale` | Cited `principalPolicyRefs` behind current head | Recover current readable heads via policy reads, refetch projection, and replan |
+| `409 container_ancestor_rekeys_required` | First direct grant sits below a chain pinned to a retired epoch | Re-key the stale ancestor chain first (`requiredContainerIds`), then retry |
+| `409 container_descendant_rekeys_required` | Rotation omitted owed carried descendant rekeys | Sign and carry the rekeys named in `requiredContainerIds` parent-first, then retry |
+| `409 container_descendant_rekeys_inaccessible` | Self-revoker lacks write access on owed carried levels | Terminal; another authorized member must complete the revoke |
+| `409 container_carried_rekey_limit_reached` | Share, move, or multi-link would exceed 256 carry nodes | Terminal structural refusal |
+| `409 container_path_too_deep` | Create or move exceeds `MAX_CONTAINER_PATH_LENGTH` (`100`) | Terminal for that path; abandon queued move or keep create intent until re-parented |
+| `409 container_manifest_already_exists` | Stable-id create retry hit committed container | Proves container committed; **MAY** adopt lost response |
+| `409 document_manifest_already_exists` | Compound create conflicted on document manifest | **MUST** treat as terminal unless client independently verifies both remote artifacts (conflict can roll back newly created container) |
+| `409` with `systemSlotTaken: true` (uncoded) | Organization already holds requested `systemSlot` | Terminal; **MUST NOT** retry create; fold local copy into listed container |
+| `409 container_unavailable` | Cited path element's `containers` row was deleted (distinct from `404 container_not_found`, `TLP-03-R11`) | Terminal refusal on mutation |
 
 ## Document Link And Sync Protocol
 
-The normative link, write-verification, pagination, checkpoint, and conflict
-rules live in
-[Document Link and Sync Protocol](../sync/document-link-and-sync-protocol.md).
+The normative link-set, write-verification, DEK-rotation, pagination,
+checkpoint, and conflict rules live in
+[TLP-04: Document Link-Set & E2EE Sync Protocol](./document-sync.md) (with
+extended client sync scheduling notes in
+[document-link-and-sync-protocol.md](../sync/document-link-and-sync-protocol.md)).
+
+## Security Considerations And Conformance
+
+- **Trust boundary:** Database rows, projection caches, and `knownCitations`
+  hints are non-authoritative performance layers; both server and client
+  re-verify signed lineage and commitments end to end.
+- **Formal models & proofs:** Covered by
+  [`NoBrickedDevice.tla`](../../formal/tla/container-keying/NoBrickedDevice.tla),
+  [`InaccessibleIntermediateRepair.tla`](../../formal/tla/container-keying/InaccessibleIntermediateRepair.tla),
+  [`KeyringReachability.tla`](../../formal/tla/container-keying/KeyringReachability.tla),
+  [`ManifestHistory.tla`](../../formal/tla/container-keying/ManifestHistory.tla),
+  and Lean 4 Gate F4
+  ([`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json)).

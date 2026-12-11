@@ -22,10 +22,10 @@ not depend on React, DOM components, icon packs, or deployment shells:
   `./provisionedSystemContainers`, `stores/systemContainers`,
   `stores/org-manager/`, and
   [`utils/rustViewModels.ts`](src/utils/rustViewModels.ts) (synchronous
-  `@tearleads/core` `tearleads-viewmodels` clients, `VersionedSliceSnapshot`,
-  and `RustViewModelSliceHub` keyed by `SliceId`, backing `app-domain` and
-  `packages/app` while the 26 document projectors under `document-projectors/`
-  stay in parity with
+  `@tearleads/core` `tearleads-viewmodels` clients backing `app-domain` and
+  `packages/app` while live SQLite-backed slices flow through `EngineClient`,
+  and the 26 document projectors under `document-projectors/` stay in parity
+  with
   [`crates/tearleads-engine/src/projectors/`](../core/crates/tearleads-engine/src/projectors/)).
 
 ## Boundary Rules

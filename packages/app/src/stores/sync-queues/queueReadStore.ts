@@ -1,9 +1,3 @@
-import {
-  createRustSliceStore,
-  getSharedAppViewModelHub,
-  type VersionedSliceSnapshot,
-} from "@tearleads/app-domain/utils/rustViewModels";
-import { SliceId } from "@tearleads/core";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
   IDLE_QUEUE_READ_LOOP,
@@ -26,10 +20,16 @@ import {
  */
 export interface QueueReadStore<TSource, TItem> {
   getSnapshot: () => QueueReadState<TItem>;
-  getVersionedSnapshot: () => VersionedSliceSnapshot<QueueReadState<TItem>>;
   /** Re-read at once, for Refresh; ignored while nothing watches. */
   readNow: () => void;
   subscribe: (listener: () => void) => () => void;
+  /**
+   * Deduplicated engine-driven refresh hook: tracks the latest Rust
+   * `"sync-queues"` revision seen on this store instance and runs one
+   * `readNow()` whenever the revision advances. Passing `null` resets the
+   * cursor when the engine closes.
+   */
+  syncEngineRevision: (revision: number | null) => void;
   /**
    * Keep the queue current, reading it with `source`, until the returned
    * function is called. The first watch, and a watch with a source other than
@@ -60,23 +60,57 @@ function looksTheSame<TItem>(
   );
 }
 
+function createEngineRevisionTracker() {
+  let lastRevision: number | null = null;
+  return {
+    reset() {
+      lastRevision = null;
+    },
+    sync(revision: number | null, onAdvance: () => void) {
+      if (revision === null) {
+        lastRevision = null;
+        return;
+      }
+      const previous = lastRevision;
+      lastRevision = revision;
+      if (previous !== null && previous !== revision) {
+        onAdvance();
+      }
+    },
+  };
+}
+
+function createListenerRegistry() {
+  const listeners = new Set<() => void>();
+  return {
+    notify() {
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
 export function createQueueReadStore<TSource, TItem>(
   options: QueueReadStoreOptions<TSource, TItem>,
 ): QueueReadStore<TSource, TItem> {
   let state: QueueReadState<TItem> = INITIAL_QUEUE_READ;
-  // What views read: the newest state that changed what they show, backed by
-  // `SliceId.SYNC_QUEUES` revision tracking so a read starting, which only
-  // retags the state, does not re-render views.
-  const sliceStore = createRustSliceStore<QueueReadState<TItem>>(
-    getSharedAppViewModelHub(),
-    SliceId.SYNC_QUEUES,
-    state,
-  );
+  // What views read: the newest state that changed what they show, so a read
+  // starting (which only retags the state) does not re-render views.
+  let published: QueueReadState<TItem> = state;
+  const listeners = createListenerRegistry();
   let loop = IDLE_QUEUE_READ_LOOP;
   // Open watches, oldest first; the newest one's source is read.
   const watches: Array<{ readonly source: TSource }> = [];
   let stopFollowingChanges: (() => void) | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const engineRevisions = createEngineRevisionTracker();
 
   function currentSource(): TSource | undefined {
     return watches.at(-1)?.source;
@@ -86,8 +120,9 @@ export function createQueueReadStore<TSource, TItem>(
     const next = transitionQueueRead(state, event);
     if (next === state) return;
     state = next;
-    if (looksTheSame(sliceStore.getSnapshot(), next)) return;
-    sliceStore.publish(next);
+    if (looksTheSame(published, next)) return;
+    published = next;
+    listeners.notify();
   }
 
   function step(event: QueueReadLoopEvent) {
@@ -141,12 +176,16 @@ export function createQueueReadStore<TSource, TItem>(
   }
 
   return {
-    getSnapshot: sliceStore.getSnapshot,
-    getVersionedSnapshot: sliceStore.getVersionedSnapshot,
+    getSnapshot: () => published,
     readNow() {
       if (watches.length > 0) step({ immediate: true, type: "requested" });
     },
-    subscribe: sliceStore.subscribe,
+    subscribe: listeners.subscribe,
+    syncEngineRevision(revision) {
+      engineRevisions.sync(revision, () => {
+        if (watches.length > 0) step({ immediate: true, type: "requested" });
+      });
+    },
     watch(source) {
       const entry = { source };
       const previousSource = currentSource();
@@ -166,6 +205,7 @@ export function createQueueReadStore<TSource, TItem>(
         // reads at once.
         stopFollowingChanges?.();
         stopFollowingChanges = null;
+        engineRevisions.reset();
         step({ type: "unwatched" });
       };
     },

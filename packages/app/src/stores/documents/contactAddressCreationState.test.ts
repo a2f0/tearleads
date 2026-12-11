@@ -4,104 +4,66 @@ import {
   transitionContactAddressCreation as transition,
 } from "./contactAddressCreationState";
 
-const creating: ContactAddressCreationState = { status: "creating" };
-const fields = { street: "Original", postalCode: "00123" };
+const CREATING: ContactAddressCreationState = { status: "creating" };
+const FIELDS = { postalCode: "00123", street: "Original" };
 
-test("creation records identity once and keeps edited retry cells until acknowledged", () => {
-  const unconfirmed = transition(creating, {
-    type: "returned",
+// Exhaustive transition and guard coverage lives in `cargo test -p tearleads-viewmodels`
+// (`slices/tests_documents.rs`). This test exercises all 5 statuses and all 6
+// event variants end-to-end through the TS ↔ proto ↔ Rust ViewModel adapter.
+test("contactAddressCreationState adapter covers every status, event, and field-record patch", () => {
+  // creating -> refused -> retry -> creating
+  const refused = transition(CREATING, { type: "refused" });
+  expect(refused).toEqual({ status: "refused" });
+  expect(transition(refused, { type: "retry" })).toEqual({
+    status: "creating",
+  });
+
+  // creating -> unconfirmed -> reconciled(false) -> creating
+  const unconfirmed = transition(CREATING, {
+    fields: FIELDS,
     id: "original-id",
-    fields,
+    type: "returned",
   });
   expect(unconfirmed).toEqual({
-    status: "unconfirmed",
+    fields: FIELDS,
     id: "original-id",
-    fields,
+    status: "unconfirmed",
   });
+  expect(
+    transition(unconfirmed, { exists: false, type: "reconciled" }),
+  ).toEqual({ status: "creating" });
+
+  // unconfirmed -> reconciled(true) -> identified -> edit -> edit (accumulates) -> saved
   const identified = transition(unconfirmed, {
-    type: "reconciled",
     exists: true,
+    type: "reconciled",
   });
   expect(identified).toEqual({
+    fields: FIELDS,
+    id: "original-id",
     status: "identified",
-    id: "original-id",
-    fields,
   });
   expect(
-    transition(identified, { type: "returned", id: "duplicate", fields }),
+    transition(identified, { fields: FIELDS, id: "dup", type: "returned" }),
   ).toBe(identified);
-  const updating = transition(identified, {
+
+  const updating1 = transition(identified, {
+    fields: { ...FIELDS, street: "Edited" },
     type: "edit",
-    fields: { ...fields, street: "Edited" },
   });
-  expect(updating).toEqual({
-    status: "updating",
+  const updating2 = transition(updating1, {
+    fields: { postalCode: "99999", street: "Edited" },
+    type: "edit",
+  });
+  expect(updating2).toEqual({
+    fields: { postalCode: "99999", street: "Edited" },
     id: "original-id",
-    fields: { ...fields, street: "Edited" },
-    patch: { street: "Edited" },
-  });
-  const retry = transition(updating, { type: "edit", fields });
-  expect(retry).toEqual({
+    patch: { postalCode: "99999", street: "Edited" },
     status: "updating",
+  });
+  expect(transition(updating2, { type: "saved" })).toEqual({
+    fields: { postalCode: "99999", street: "Edited" },
     id: "original-id",
-    fields,
-    patch: { street: "Original" },
+    status: "identified",
   });
-  const saved = transition(retry, { type: "saved" });
-  expect(saved).toEqual(identified);
-  expect(transition(saved, { type: "edit", fields })).toEqual({
-    status: "updating",
-    id: "original-id",
-    fields,
-    patch: {},
-  });
-});
-
-test("only an unconfirmed absent creation may be attempted again after reconciliation", () => {
-  const unconfirmed = transition(creating, {
-    type: "returned",
-    id: "possibly-pending",
-    fields,
-  });
-  expect(transition(unconfirmed, { type: "edit", fields })).toBe(unconfirmed);
-  expect(transition(unconfirmed, { type: "saved" })).toBe(unconfirmed);
-  expect(
-    transition(unconfirmed, { type: "returned", id: "duplicate", fields }),
-  ).toBe(unconfirmed);
-  expect(
-    transition(unconfirmed, { type: "reconciled", exists: false }),
-  ).toEqual(creating);
-  const identified = transition(unconfirmed, {
-    type: "reconciled",
-    exists: true,
-  });
-  expect(transition(identified, { type: "reconciled", exists: false })).toBe(
-    identified,
-  );
-  const updating = transition(identified, { type: "edit", fields });
-  expect(transition(updating, { type: "reconciled", exists: false })).toBe(
-    updating,
-  );
-  expect(transition(creating, { type: "reconciled", exists: false })).toBe(
-    creating,
-  );
-});
-
-test("an unknown creation identity cannot be edited or acknowledged", () => {
-  expect(transition(creating, { type: "edit", fields })).toBe(creating);
-  expect(transition(creating, { type: "saved" })).toBe(creating);
-});
-
-test("a null addRow refusal moves to refused and retries without losing the state machine", () => {
-  const refused = transition(creating, { type: "refused" });
-  expect(refused).toEqual({ status: "refused" });
-  expect(transition(refused, { type: "edit", fields })).toBe(refused);
-  expect(transition(refused, { type: "saved" })).toBe(refused);
-  expect(transition(refused, { type: "reconciled", exists: true })).toBe(
-    refused,
-  );
-  expect(transition(refused, { type: "returned", id: "ignored", fields })).toBe(
-    refused,
-  );
-  expect(transition(refused, { type: "retry" })).toEqual(creating);
 });

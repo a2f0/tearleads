@@ -1,9 +1,9 @@
 import { loadDocumentIdentityCandidates } from "@tearleads/app-domain/stores/documents/documentIdentityCandidates";
+import { versionVectorsEqual } from "@tearleads/app-domain/utils/versionVector";
 import {
   defaultDocumentsPersistence,
   deriveStableDocumentId,
 } from "@tearleads/client-sdk";
-import { versionVectorsEqual } from "@tearleads/loro";
 import type { ContactsStoreState } from "./contactStoreTypes";
 import type { ResolvedSelfContactIdentity } from "./selfContact";
 

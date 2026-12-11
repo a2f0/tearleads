@@ -25,10 +25,15 @@ The release binary is emitted at
 ## Commands
 
 Global flags (`--env production|staging|development`, `--identity <id>`,
-`--trace` / `TEARLEADS_TRACE=1`) and command-scoped flags (`--ephemeral`,
-`--key-stdin`, and `--api-url <origin>` on `whoami`, `orgs`, `ls`, and `backup`;
-`--offline` and `--org <id>` on `ls` and `backup`) are parsed and validated in
-[`args.rs`](src/args.rs) (types in [`args_types.rs`](src/args_types.rs)):
+`--trace` / `TEARLEADS_TRACE=1`) and command-scoped flags (`--ephemeral` on
+`whoami`, `orgs`, `ls`, `backup`, `restore-keepass`, and
+`restore-matrix-secrets`; `--key-stdin` and `--api-url <origin>` on online
+sign-in commands; `--offline` on `ls` and `backup`; `--org <id>` on `ls`,
+`backup`, and restore/export commands; `--name <folder>` on restore/export
+commands; `--key-file <path>` on `restore-keepass` and `export-keepass`) are
+parsed and validated in [`args.rs`](src/args.rs) (validation in
+[`args_validate.rs`](src/args_validate.rs), types in
+[`args_types.rs`](src/args_types.rs)):
 
 | Command | Role |
 | --- | --- |
@@ -41,6 +46,10 @@ Global flags (`--env production|staging|development`, `--identity <id>`,
 | `ls [--org <id>] [--offline]` | Sign in and refresh container folders and display names (or read the local encrypted store with `--offline`) |
 | `backup [output-file] [--offline] [--org <id>] [--no-blobs] [--no-password] [--force]` | Sign in, sync the account (skipping paused non-personal orgs and hydrating attachments unless `--no-blobs`), and stream a `.tbu` v19 archive (or export only the local store with `--offline`). With a persistent store, `--org <id>` scopes sync while the archive exports the local store; add `--ephemeral` to isolate the archive to `<id>` |
 | `restore <file.tbu> [--inspect] [--force]` | Inspect or restore a `.tbu` v19 archive into the local encrypted store |
+| `restore-matrix-secrets <dir> [--name <folder>]` | Walk a matrix-secrets directory safely (`O_NOFOLLOW \| O_NONBLOCK`, skipping dotfiles/links/special/>1 MiB) and upload `.env` documents and `Contents` passcodes into a new folder tree |
+| `export-matrix-secrets <dir> [--name <folder>]` | Sync a personal folder via an ephemeral store and write `.env` and `Contents` passcode files safely (`0700`/`0600`, non-overwriting, case+NFC collision guarded) |
+| `restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]` | Decrypt a KDBX 3.1/4 database (AES-256 / ChaCha20, Argon2d/Argon2id / AES-KDF, optional key file, skipping recycle bin) and upload groups and passcodes |
+| `export-keepass <file.kdbx> [--name <folder>] [--key-file <path>]` | Sync a personal folder via an ephemeral store and write a new `0600` KDBX 4 (AES-256, Argon2id) database without overwriting existing files |
 | `storage path\|status\|clear` | Show data directory path, inspect SQLite/blob sizes, or clear local data under `StoreLock` |
 | `fs ls [path]` | List entries in a VFS directory (default `/`) |
 | `fs stat <path>` | Show POSIX-style metadata for a VFS node |
@@ -51,9 +60,11 @@ Global flags (`--env production|staging|development`, `--identity <id>`,
 
 Passing `--ephemeral`, `--key-stdin`, or `--api-url` runs online commands
 against an ephemeral in-memory store (`NativeAccountStore::open_ephemeral`)
-that never touches or locks the persistent account store on disk. Passing
-`--trace` or setting `TEARLEADS_TRACE=1` emits timestamped phase spans and
-per-endpoint HTTP timings/summaries to stderr.
+that never touches or locks the persistent account store on disk.
+`export-matrix-secrets` and `export-keepass` always run against an ephemeral
+in-memory store so every folder listing is complete. Passing `--trace` or
+setting `TEARLEADS_TRACE=1` emits timestamped phase spans and per-endpoint HTTP
+timings/summaries to stderr.
 
 ## On-disk and keychain compatibility with `@tearleads/cli`
 
@@ -75,8 +86,7 @@ Both CLIs share:
 - **Added in Rust CLI:** `fs` VFS inspection, safe tree export, and in-place
   note update (`tearleads-host` VFS seam).
 - **Only in TypeScript `@tearleads/cli`:** `register`, `seed`, `verify-seed`,
-  `seed-sync-refusals`, `restore-keepass`, `restore-matrix-secrets`,
-  `export-keepass`, and `export-matrix-secrets`.
+  and `seed-sync-refusals`.
 - **Backup archive streaming:** Like `@tearleads/cli`, Rust `backup` and
   `restore` stream `.tbu` v19 archives chunk by chunk (5 MiB parts) over
   positional file I/O with no 256 MiB archive size cap.
