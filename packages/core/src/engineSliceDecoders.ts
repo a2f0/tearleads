@@ -92,16 +92,41 @@ function decodeRuntimeSlice(
   };
 }
 
+function optCount(
+  state: Record<string, unknown>,
+  key: string,
+  label: string,
+): number | undefined {
+  const val = prop(state, key);
+  if (val === undefined || val === null) return undefined;
+  if (typeof val !== "number" || !Number.isFinite(val)) {
+    throw new Error(`Invalid ${label}: '${key}' must be a finite number`);
+  }
+  return val;
+}
+
 function decodeExplorerSlice(
   revision: number,
   state: Record<string, unknown>,
 ): EngineSliceSnapshot<"explorer"> {
+  const pendingDownloadCount = optCount(
+    state,
+    "pendingDownloadCount",
+    "explorerSlice",
+  );
+  const recoveryFolderCount = optCount(
+    state,
+    "recoveryFolderCount",
+    "explorerSlice",
+  );
   return {
     revision,
     slice: "explorer",
     state: {
       containers: decodeContainers(state),
       documents: decodeDocuments(state),
+      ...(pendingDownloadCount !== undefined ? { pendingDownloadCount } : {}),
+      ...(recoveryFolderCount !== undefined ? { recoveryFolderCount } : {}),
       searchContainerIds: decodeStringArray(
         state,
         "searchContainerIds",
@@ -230,18 +255,32 @@ const SLICE_SNAPSHOT_DECODERS: {
   }),
   "org-manager": decodeOrgManagerSlice,
   runtime: decodeRuntimeSlice,
-  "sync-queues": (revision, state) => ({
-    revision,
-    slice: "sync-queues",
-    state: {
-      intents: decodeIntents(state),
-      notices: decodeNotices(state),
-      syncStatus: decodeOptionalSyncStatus(
-        prop(state, "syncStatus"),
-        "syncQueuesSlice.syncStatus",
-      ),
-    },
-  }),
+  "sync-queues": (revision, state) => {
+    const pendingDownloadCount = optCount(
+      state,
+      "pendingDownloadCount",
+      "syncQueuesSlice",
+    );
+    const recoveryFolderCount = optCount(
+      state,
+      "recoveryFolderCount",
+      "syncQueuesSlice",
+    );
+    return {
+      revision,
+      slice: "sync-queues",
+      state: {
+        intents: decodeIntents(state),
+        notices: decodeNotices(state),
+        ...(pendingDownloadCount !== undefined ? { pendingDownloadCount } : {}),
+        ...(recoveryFolderCount !== undefined ? { recoveryFolderCount } : {}),
+        syncStatus: decodeOptionalSyncStatus(
+          prop(state, "syncStatus"),
+          "syncQueuesSlice.syncStatus",
+        ),
+      },
+    };
+  },
   "system-monitor": decodeSystemMonitorSlice,
 };
 

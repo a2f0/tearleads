@@ -8,7 +8,7 @@ use tearleads_client::ports::{
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{BlobError, BlobStorePort};
-use zeroize::Zeroize as _;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::sql_codec::{
     decode_blob_response, decode_sql_response, encode_blob_request, encode_sql_request,
@@ -158,21 +158,68 @@ impl ClockPort for FixedClock {
     }
 }
 
-/// [`RngPort`] backed by [`EngineHostCallbacks::fill_random`].
-#[derive(Debug)]
+const MAX_RNG_TAPE_BYTES: usize = 1024 * 1024;
+
+/// [`RngPort`] backed by [`EngineHostCallbacks::fill_random`], optionally
+/// recording/replaying deterministic entropy through a [`Zeroizing`] tape so
+/// step-driven workflows avoid duplicate `RngPort` monomorphizations.
 pub(crate) struct HostRng<'a, H: EngineHostCallbacks> {
     host: &'a H,
+    tape: Option<(&'a mut Zeroizing<Vec<u8>>, usize)>,
+}
+
+impl<H: EngineHostCallbacks> std::fmt::Debug for HostRng<'_, H> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostRng")
+            .field("taped", &self.tape.is_some())
+            .finish()
+    }
 }
 
 impl<'a, H: EngineHostCallbacks> HostRng<'a, H> {
     pub(crate) const fn new(host: &'a H) -> Self {
-        Self { host }
+        Self { host, tape: None }
+    }
+
+    pub(crate) fn with_tape(host: &'a H, tape: &'a mut Zeroizing<Vec<u8>>) -> Self {
+        Self {
+            host,
+            tape: Some((tape, 0)),
+        }
     }
 }
 
 impl<H: EngineHostCallbacks> RngPort for HostRng<'_, H> {
     fn fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), PortError> {
-        self.host.fill_random(dst)
+        let Some((tape, cursor)) = self.tape.as_mut() else {
+            return self.host.fill_random(dst);
+        };
+        let mut offset = 0_usize;
+        if let Some(existing) = tape.get(*cursor..) {
+            let avail = existing.len().min(dst.len());
+            if let (Some(dst_head), Some(src_head)) = (dst.get_mut(..avail), existing.get(..avail))
+            {
+                dst_head.copy_from_slice(src_head);
+                offset = avail;
+                *cursor += avail;
+            }
+        }
+        if offset < dst.len() {
+            let need = dst.len() - offset;
+            if tape.len().saturating_add(need) > MAX_RNG_TAPE_BYTES {
+                return Err(PortError::Io(
+                    "remote workflow RNG tape exceeded 1 MiB limit".to_owned(),
+                ));
+            }
+            let mut fresh = Zeroizing::new(vec![0_u8; need]);
+            self.host.fill_random(&mut fresh)?;
+            tape.extend_from_slice(&fresh);
+            if let Some(dst_tail) = dst.get_mut(offset..) {
+                dst_tail.copy_from_slice(&fresh);
+            }
+            *cursor += need;
+        }
+        Ok(())
     }
 }
 

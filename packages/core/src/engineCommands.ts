@@ -44,6 +44,7 @@ import {
   reqString,
 } from "./engineWasmDecoders";
 import { assertBoundedPayload } from "./engineWasmState";
+import { createEngineWorkflowMethods } from "./engineWorkflowMethods";
 
 type EngineCallJson = (
   method: string,
@@ -373,6 +374,7 @@ export function createEngineDomainMethods(
     ...createContainerMethods(callJson),
     ...createDocumentMethods(callJson, runtimePeerSeed),
     ...createEngineSessionMethods(callJson, runtimePeerSeed),
+    ...createEngineWorkflowMethods(callJson, runtimePeerSeed),
     ...createOrgAndRuntimeMethods(callJson),
     ...createProjectionQueryMethods(callJson),
   };

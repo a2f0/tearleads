@@ -1,0 +1,304 @@
+import type { EnginePolicyJournalScope } from "./engineWorkflowTypes";
+
+export interface EngineRemoteRootKeysInput {
+  readonly signingPublicKeyBase64: string;
+  readonly signingSecretKeyBase64: string;
+  readonly recoveryPublicKeyBase64: string;
+  readonly recoverySecretKeyBase64: string;
+}
+
+export interface EngineRemoteDeviceDescriptorInput {
+  readonly platform: "android" | "cli" | "desktop" | "ios" | "web";
+  readonly os?: string;
+}
+
+export type EngineRemoteDeviceActorInput =
+  | ({ readonly kind: "root" } & EngineRemoteRootKeysInput)
+  | {
+      readonly kind: "device";
+      readonly deviceId: string;
+      readonly signingSecretKeyBase64: string;
+      readonly encapsulationSecretKeyBase64: string;
+    };
+
+export interface EngineRemoteContainerMutationAuthorInput {
+  readonly organizationId: string;
+  readonly signerUserId: string;
+  readonly signerDeviceId: string;
+  readonly signerPublicKeyBase64: string;
+  readonly signerSecretKeyBase64: string;
+}
+
+export interface EngineRemoteContainerMutationBaseInput {
+  readonly author: EngineRemoteContainerMutationAuthorInput;
+  readonly callerKeys?: {
+    readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
+    readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
+  };
+  readonly userTargets?: ReadonlyArray<{
+    readonly userId: string;
+    readonly userDeviceStateHash: string;
+    readonly userKeyEpoch: number;
+    readonly publicKeyBase64: string;
+    readonly keyFingerprint: string;
+  }>;
+  readonly groupPolicies?: ReadonlyArray<{
+    readonly principalId: string;
+    readonly version: number;
+    readonly keyEpoch: number;
+    readonly stateHash: string;
+    readonly keyFingerprint: string;
+    readonly encapsulationPublicKeyBase64: string;
+    readonly memberUserIds: ReadonlyArray<string>;
+    readonly historicalHeads?: ReadonlyArray<{
+      readonly version: number;
+      readonly keyEpoch: number;
+      readonly stateHash: string;
+      readonly keyFingerprint: string;
+      readonly memberUserIds: ReadonlyArray<string>;
+    }>;
+  }>;
+  readonly signerPublicKeys?: ReadonlyArray<{
+    readonly userId: string;
+    readonly deviceId: string;
+    readonly keyFingerprint: string;
+    readonly publicKeyBase64: string;
+  }>;
+  readonly knownKeks?: Readonly<Record<string, string>>;
+  readonly nowIso?: string;
+}
+
+export type EngineRemoteContainerMutationInput =
+  EngineRemoteContainerMutationBaseInput &
+    (
+      | {
+          readonly operation: "create";
+          readonly parentProjection: Readonly<Record<string, unknown>>;
+          readonly containerId?: string;
+          readonly metadataDocumentId?: string;
+          readonly systemSlot?: string;
+          readonly initialGroupGrants?: ReadonlyArray<{
+            readonly principalId: string;
+            readonly accessLevel: string;
+          }>;
+        }
+      | {
+          readonly operation: "share";
+          readonly containerId: string;
+          readonly projection: Readonly<Record<string, unknown>>;
+          readonly recipient:
+            | {
+                readonly kind: "user";
+                readonly userId: string;
+                readonly accessLevel: string;
+              }
+            | {
+                readonly kind: "group";
+                readonly principalId: string;
+                readonly accessLevel: string;
+              };
+          readonly readModelCursor?: string;
+        }
+      | {
+          readonly operation: "move";
+          readonly sourceProjection?: Readonly<Record<string, unknown>>;
+          readonly destProjection?: Readonly<Record<string, unknown>>;
+          readonly containerId?: string;
+          readonly destinationParentId?: string;
+          readonly adoptAppliedMove?: boolean;
+        }
+      | {
+          readonly operation: "rekey";
+          readonly projection: Readonly<Record<string, unknown>>;
+          readonly keyringEntriesOverride?: ReadonlyArray<{
+            readonly containerKeyEpochId: string;
+            readonly keyMaterialBase64: string;
+          }>;
+        }
+      | {
+          readonly operation: "revoke";
+          readonly projection: Readonly<Record<string, unknown>>;
+          readonly subjectType: string;
+          readonly subjectId: string;
+        }
+    );
+
+export type EngineRemoteAuthWorkflowInput =
+  | {
+      readonly operation: "register";
+      readonly rootKeys: EngineRemoteRootKeysInput;
+      readonly acceptedLegalTermsVersion: string;
+      readonly userId?: string;
+      readonly rootContainerId?: string;
+      readonly deviceLabel?: string;
+      readonly deviceDescriptor?: EngineRemoteDeviceDescriptorInput;
+      readonly organizationProfileName?: string;
+      readonly rosterProfileNickname?: string;
+      readonly systemContainers?: ReadonlyArray<{
+        readonly slotNamespace: string;
+        readonly name: string;
+        readonly icon?: string;
+      }>;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "deviceStateRead";
+      readonly userId: string;
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootRecoveryPublicKeyBase64: string;
+      readonly selfPinRoot?: boolean;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "enrollDevice";
+      readonly userId: string;
+      readonly rootKeys: EngineRemoteRootKeysInput;
+      readonly label?: string;
+      readonly descriptor?: EngineRemoteDeviceDescriptorInput;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "listDevices";
+      readonly userId: string;
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootRecoveryPublicKeyBase64: string;
+      readonly unwrapSecretKeyBase64: string;
+      readonly currentDeviceId?: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "renameDevice";
+      readonly userId: string;
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootRecoveryPublicKeyBase64: string;
+      readonly actor: EngineRemoteDeviceActorInput;
+      readonly targetDeviceId: string;
+      readonly newLabel?: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "removeDevice";
+      readonly userId: string;
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootRecoveryPublicKeyBase64: string;
+      readonly actor: EngineRemoteDeviceActorInput;
+      readonly targetDeviceId: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "rotateDeviceKeyEpoch";
+      readonly userId: string;
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootRecoveryPublicKeyBase64: string;
+      readonly actor: EngineRemoteDeviceActorInput;
+      readonly nowIso?: string;
+    }
+  | { readonly operation: "twoFactorStatus"; readonly nowIso?: string }
+  | {
+      readonly operation: "twoFactorSetup";
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootSigningSecretKeyBase64: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "twoFactorEnable";
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootSigningSecretKeyBase64: string;
+      readonly setupChallenge: string;
+      readonly totpCode: string;
+      readonly rememberDevice?: boolean;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation:
+        | "twoFactorDisable"
+        | "twoFactorRegenerateRecoveryCodes";
+      readonly code: string;
+      readonly method: "totp" | "recovery_code";
+      readonly nowIso?: string;
+    }
+  | { readonly operation: "listSessions"; readonly nowIso?: string }
+  | {
+      readonly operation: "revokeSession";
+      readonly sessionId: string;
+      readonly nowIso?: string;
+    };
+
+export type EngineRemoteOrgWorkflowInput =
+  | {
+      readonly operation: "syncReadModel" | "syncDataUsage";
+      readonly organizationId: string;
+      readonly requesterUserId: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "listPendingBlobDeletions";
+      readonly organizationId: string;
+      readonly cursor?: string;
+      readonly limit?: number;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "billing";
+      readonly organizationId: string;
+      readonly action:
+        | "getStatus"
+        | "getHistory"
+        | "getManagementUrl"
+        | "checkNativeEligibility"
+        | "startTrial"
+        | "claimNativeSubscription"
+        | "getStripeOptions"
+        | "createStripeCheckout"
+        | "createStripeCheckoutSession"
+        | "cancelStripeSubscription"
+        | "changeStripePlan";
+      readonly store?: "app_store" | "play_store" | "test_store";
+      readonly priceId?: string;
+      readonly returnUrl?: string;
+      readonly currentSeatCount?: number;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "policyJournalRecover";
+      readonly scope: EnginePolicyJournalScope;
+      readonly signingPublicKeyBase64: string;
+      readonly readModelCursor?: string;
+      readonly nowIso?: string;
+    };
+
+export interface EngineRemoteRootAdminInput {
+  readonly isRoot: boolean;
+  readonly operation:
+    | "listIdentities"
+    | "getIdentity"
+    | "listIdentityOrganizations"
+    | "listOrganizations"
+    | "getOrganization"
+    | "listOrganizationIdentities"
+    | "getOrganizationDataUsage"
+    | "listDataUsageReport"
+    | "listPendingBlobDeletions"
+    | "getOpsHealthReport"
+    | "listJobs"
+    | "listJobRuns"
+    | "getJobRun"
+    | "listOrganizationRevenuecatEvents"
+    | "listRevenuecatEventsReport"
+    | "listAuditEvents"
+    | "suspendIdentity"
+    | "liftIdentitySuspension";
+  readonly userId?: string;
+  readonly organizationId?: string;
+  readonly cursor?: string;
+  readonly limit?: number;
+  readonly search?: string;
+  readonly fingerprint?: string;
+  readonly rootOnly?: boolean;
+  readonly jobId?: string;
+  readonly runId?: string;
+  readonly status?: "running" | "succeeded" | "failed";
+  readonly disposition?: "unmatched" | "ignored" | "both";
+  readonly subjectId?: string;
+  readonly nowIso?: string;
+}

@@ -9,15 +9,37 @@ use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_viewmodels::slice::{SliceId, SliceRevision};
 use zeroize::{Zeroize as _, Zeroizing};
 
+use crate::backup_stream_store::BackupStreamSessionStore;
 use crate::commands::req_str;
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Blob encryption key + namespace installed once per WASM instance.
+#[derive(Clone)]
 pub struct InstalledBlobEncryption {
     key: Zeroizing<[u8; 32]>,
     namespace: String,
+}
+
+impl InstalledBlobEncryption {
+    pub(crate) fn new(key: Zeroizing<[u8; 32]>, namespace: String) -> Self {
+        Self { key, namespace }
+    }
+
+    pub(crate) fn open_store<'a, H: EngineHostCallbacks>(
+        &self,
+        host: &'a H,
+    ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
+        EncryptedBlobStore::new(
+            HostBlobStore::new(host),
+            PureRustBulkCrypto,
+            HostRng::new(host),
+            self.namespace.clone(),
+            EncryptedBlobKey::RawKey(self.key.clone()),
+        )
+        .map_err(|e| ("blob_error", e.to_string()))
+    }
 }
 
 impl std::fmt::Debug for InstalledBlobEncryption {
@@ -36,6 +58,7 @@ pub struct WasmEngineState {
     pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
     pub(crate) sync: Option<WasmSyncRuntime>,
     pub(crate) editing_sessions: DocumentSessionManager,
+    pub(crate) backup_sessions: BackupStreamSessionStore,
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
 }
 
@@ -58,6 +81,7 @@ impl WasmEngineState {
         self.blob_encryption = None;
         self.sync = None;
         self.editing_sessions.clear();
+        self.backup_sessions.clear_metadata_only();
     }
 
     /// Returns the monotonic revision counter for `slice`.
@@ -105,30 +129,23 @@ impl WasmEngineState {
     /// # Errors
     /// Returns `("invalid_params" | "blob_error", message)` if no valid 32-byte
     /// key and non-empty namespace are available.
+    pub(crate) fn resolve_blob_encryption(
+        &self,
+        params: &Value,
+    ) -> Result<InstalledBlobEncryption, (&'static str, String)> {
+        if let Some(ref installed) = self.blob_encryption {
+            return Ok(installed.clone());
+        }
+        let (key, namespace) = decode_blob_key_params(params)?;
+        Ok(InstalledBlobEncryption::new(key, namespace))
+    }
+
     pub(crate) fn open_encrypted_blob_store<'a, H: EngineHostCallbacks>(
         &self,
         host: &'a H,
         params: &Value,
     ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
-        if let Some(ref installed) = self.blob_encryption {
-            return EncryptedBlobStore::new(
-                HostBlobStore::new(host),
-                PureRustBulkCrypto,
-                HostRng::new(host),
-                installed.namespace.clone(),
-                EncryptedBlobKey::RawKey(installed.key.clone()),
-            )
-            .map_err(|e| ("blob_error", e.to_string()));
-        }
-        let (key, namespace) = decode_blob_key_params(params)?;
-        EncryptedBlobStore::new(
-            HostBlobStore::new(host),
-            PureRustBulkCrypto,
-            HostRng::new(host),
-            namespace,
-            EncryptedBlobKey::RawKey(key),
-        )
-        .map_err(|e| ("blob_error", e.to_string()))
+        self.resolve_blob_encryption(params)?.open_store(host)
     }
 }
 

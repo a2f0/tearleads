@@ -8,14 +8,25 @@
 //! `sqlite3.wasm` (`opfs-sahpool`) handle and blob store with zero per-statement
 //! `postMessage`, zero `TransactionLease`, and zero `wasm-bindgen`.
 
+mod backup_stream_store;
 /// Coarse domain command dispatcher (`migrateSchema`, `saveDocument`, etc.).
 pub mod commands;
 mod commands_backup;
+mod commands_backup_stream;
 mod commands_containers;
 mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_documents;
 mod commands_org;
+mod commands_projection;
+mod commands_remote;
+mod commands_remote_auth;
+mod commands_remote_auth_parse;
+mod commands_remote_containers;
+mod commands_remote_containers_parse;
+mod commands_remote_org;
+mod commands_remote_org_local;
+mod commands_remote_root;
 mod commands_sessions;
 mod commands_sessions_encode;
 mod commands_sessions_parse;
@@ -23,8 +34,10 @@ mod commands_slices;
 mod commands_sync;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
+mod remote_tape;
 /// Per-instance session state (installed blob key + persistent sync runtime).
 pub mod session_state;
+mod slice_dirty;
 mod sql_codec;
 mod sync_doc_lane;
 mod sync_effects;
@@ -41,9 +54,15 @@ mod test_host;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_backup_stream;
+#[cfg(test)]
 mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_delete_cleanup;
+#[cfg(test)]
+mod tests_projection;
+#[cfg(test)]
+mod tests_remote;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

@@ -16,10 +16,42 @@ export type AsyncEngineSyncMethods = {
     : EngineWasmSyncMethods[K];
 };
 
+function createAsyncRemoteWorkflowMethods(
+  callJson: AsyncSyncCallJson,
+): Pick<
+  AsyncEngineSyncMethods,
+  | "remoteAuthWorkflow"
+  | "remoteContainerMutation"
+  | "remoteOrgWorkflow"
+  | "remoteRootAdmin"
+> {
+  return {
+    async remoteAuthWorkflow(input) {
+      return decodeSyncStatus(
+        await callJson("remoteAuthWorkflow", { ...input }),
+      );
+    },
+    async remoteContainerMutation(input) {
+      return decodeSyncStatus(
+        await callJson("remoteContainerMutation", { ...input }),
+      );
+    },
+    async remoteOrgWorkflow(input) {
+      return decodeSyncStatus(
+        await callJson("remoteOrgWorkflow", { ...input }),
+      );
+    },
+    async remoteRootAdmin(input) {
+      return decodeSyncStatus(await callJson("remoteRootAdmin", { ...input }));
+    },
+  };
+}
+
 export function createAsyncSyncMethods(
   callJson: AsyncSyncCallJson,
 ): AsyncEngineSyncMethods {
   return {
+    ...createAsyncRemoteWorkflowMethods(callJson),
     async syncDeliverHttpError(requestId, message) {
       return decodeSyncStatus(
         await callJson("syncDeliverHttpError", { message, requestId }),

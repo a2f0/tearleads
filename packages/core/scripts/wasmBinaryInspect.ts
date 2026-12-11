@@ -71,7 +71,7 @@ export interface WasmSizeDiff {
 export const DEFAULT_WASM_GZIP_BUDGET_BYTES = 600_000;
 
 /** Default gzip ceiling matching `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES` in `scripts/buildEngineWasm.sh`. */
-export const DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES = 1_350_000;
+export const DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES = 1_750_000;
 
 function roundPct(part: number, total: number): number {
   if (total <= 0) return 0;

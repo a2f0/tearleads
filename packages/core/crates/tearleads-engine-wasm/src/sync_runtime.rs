@@ -297,6 +297,9 @@ impl WasmSyncRuntime {
             PendingHttpOp::DocumentAttachmentsList(op) => {
                 Some(self.finish_document_attachments_list(host, &op, response))
             }
+            PendingHttpOp::RemoteWorkflow(op) => {
+                self.deliver_remote_workflow(host, *op, response, &mut effects)
+            }
             PendingHttpOp::Logout { .. } => None,
         };
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {

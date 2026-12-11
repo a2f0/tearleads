@@ -59,7 +59,7 @@ fn decode_bounded_base64(
     Ok(bytes)
 }
 
-fn parse_optional_bool(
+pub(crate) fn parse_optional_bool(
     params: &Value,
     field: &str,
     default: bool,
@@ -71,7 +71,9 @@ fn parse_optional_bool(
         .ok_or_else(|| ("invalid_params", format!("'{field}' must be a boolean")))
 }
 
-fn parse_optional_kdf_iterations(params: &Value) -> Result<Option<u32>, (&'static str, String)> {
+pub(crate) fn parse_optional_kdf_iterations(
+    params: &Value,
+) -> Result<Option<u32>, (&'static str, String)> {
     let Some(raw) = params.get("kdfIterations") else {
         return Ok(None);
     };

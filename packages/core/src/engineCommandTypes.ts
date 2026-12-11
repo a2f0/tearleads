@@ -17,6 +17,7 @@ import type {
   EngineWasmSaveDocumentResult,
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
+import type { EngineWorkflowMethods } from "./engineWorkflowTypes";
 
 export interface EngineDeleteDocumentResult {
   readonly localId: string;
@@ -198,7 +199,9 @@ export interface EngineDeviceEnrollmentSummary {
   readonly updatedAt: string;
 }
 
-export interface EngineDomainMethods extends EngineSessionMethods {
+export interface EngineDomainMethods
+  extends EngineSessionMethods,
+    EngineWorkflowMethods {
   version(): EngineWasmVersionInfo;
   migrateSchema(): EngineWasmMigrateResult;
   upsertContainer(params: EngineWasmContainerInput): { readonly id: string };

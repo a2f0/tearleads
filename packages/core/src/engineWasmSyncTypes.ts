@@ -1,3 +1,10 @@
+import type {
+  EngineRemoteAuthWorkflowInput,
+  EngineRemoteContainerMutationInput,
+  EngineRemoteOrgWorkflowInput,
+  EngineRemoteRootAdminInput,
+} from "./engineRemoteWorkflowTypes";
+
 export interface EngineWasmSyncConfig {
   readonly apiOrigin: string;
   readonly appKind?: string;
@@ -129,6 +136,12 @@ export type EngineWasmContainerProjectionItem =
       readonly failure: EngineWasmProjectionFailure;
     };
 
+export type EngineWasmRemoteWorkflowKind =
+  | "remoteContainerMutation"
+  | "remoteAuthWorkflow"
+  | "remoteOrgWorkflow"
+  | "remoteRootAdmin";
+
 export type EngineWasmSyncWorkflowResult =
   | {
       readonly kind: "documentPullPage";
@@ -181,6 +194,22 @@ export type EngineWasmSyncWorkflowResult =
       readonly ok: false;
       readonly documentId: string;
       readonly error: string;
+    }
+  | {
+      readonly kind: EngineWasmRemoteWorkflowKind;
+      readonly operation: string;
+      readonly requestId: number | null;
+      readonly ok: true;
+      readonly data: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly kind: EngineWasmRemoteWorkflowKind;
+      readonly operation: string;
+      readonly requestId: number | null;
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | null;
+      readonly errorCode?: string | null;
     };
 
 export interface EngineWasmSyncStatus {
@@ -240,6 +269,18 @@ export interface EngineWasmSyncMethods {
    * HTTP slot; rejects with `[sync_http_busy]` while another request is in flight.
    */
   syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;
+  /** Runs a step-driven container mutation (`create`/`share`/`move`/`rekey`/`revoke`) over the shared HTTP slot. */
+  remoteContainerMutation(
+    input: EngineRemoteContainerMutationInput,
+  ): EngineWasmSyncStatus;
+  /** Runs a step-driven auth/device/2FA/sessions workflow over the shared HTTP slot. */
+  remoteAuthWorkflow(
+    input: EngineRemoteAuthWorkflowInput,
+  ): EngineWasmSyncStatus;
+  /** Runs a step-driven organization admin/billing/usage/read-model/policy-journal workflow over the shared HTTP slot. */
+  remoteOrgWorkflow(input: EngineRemoteOrgWorkflowInput): EngineWasmSyncStatus;
+  /** Runs a step-driven fail-closed `/root/*` operator endpoint over the shared HTTP slot. */
+  remoteRootAdmin(input: EngineRemoteRootAdminInput): EngineWasmSyncStatus;
   syncStep(): EngineWasmSyncStatus;
   syncDeliverHttpResponse(
     requestId: number,

@@ -23,6 +23,10 @@ import type {
   EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,
 } from "./engineWasmSyncTypes";
+import {
+  decodeRemoteWorkflowResult,
+  isRemoteWorkflowKind,
+} from "./engineWorkflowDecoders";
 
 function optNumberOrNull(
   obj: Record<string, unknown>,
@@ -245,8 +249,11 @@ function decodePullResponse(raw: unknown): EngineWasmDocumentPullResponse {
 function decodeWorkflowResult(raw: unknown): EngineWasmSyncWorkflowResult {
   const rec = asRecord(raw, "lastWorkflowResult");
   const kind = reqString(rec, "kind", "lastWorkflowResult");
-  const requestId = reqNumber(rec, "requestId", "lastWorkflowResult");
   const ok = reqBoolean(rec, "ok", "lastWorkflowResult");
+  if (isRemoteWorkflowKind(kind)) {
+    return decodeRemoteWorkflowResult(rec, kind, ok);
+  }
+  const requestId = reqNumber(rec, "requestId", "lastWorkflowResult");
   switch (kind) {
     case "documentPullPage":
       return ok
@@ -362,13 +369,33 @@ export function decodeSyncStatus(
   };
 }
 
+type SyncCallJson = (
+  method: string,
+  params: Record<string, unknown>,
+) => Record<string, unknown>;
+
+function createRemoteWorkflowSyncMethods(callJson: SyncCallJson) {
+  return {
+    remoteAuthWorkflow: (
+      input: Parameters<EngineWasmSyncMethods["remoteAuthWorkflow"]>[0],
+    ) => decodeSyncStatus(callJson("remoteAuthWorkflow", { ...input })),
+    remoteContainerMutation: (
+      input: Parameters<EngineWasmSyncMethods["remoteContainerMutation"]>[0],
+    ) => decodeSyncStatus(callJson("remoteContainerMutation", { ...input })),
+    remoteOrgWorkflow: (
+      input: Parameters<EngineWasmSyncMethods["remoteOrgWorkflow"]>[0],
+    ) => decodeSyncStatus(callJson("remoteOrgWorkflow", { ...input })),
+    remoteRootAdmin: (
+      input: Parameters<EngineWasmSyncMethods["remoteRootAdmin"]>[0],
+    ) => decodeSyncStatus(callJson("remoteRootAdmin", { ...input })),
+  };
+}
+
 export function createEngineWasmSyncMethods(
-  callJson: (
-    method: string,
-    params: Record<string, unknown>,
-  ) => Record<string, unknown>,
+  callJson: SyncCallJson,
 ): EngineWasmSyncMethods {
   return {
+    ...createRemoteWorkflowSyncMethods(callJson),
     syncDeliverHttpError(requestId, message) {
       return decodeSyncStatus(
         callJson("syncDeliverHttpError", { message, requestId }),

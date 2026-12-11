@@ -1,0 +1,257 @@
+import type {
+  EngineDocumentAttributionInterval,
+  EngineDocumentBlameReport,
+} from "./engineSessionTypes";
+import type {
+  EngineWasmBackupExportOptions,
+  EngineWasmBackupRestoreOptions,
+  EngineWasmBackupRestoreResult,
+} from "./engineWasmTypes";
+
+export type EngineBackupStreamBeginExportOptions =
+  EngineWasmBackupExportOptions & {
+    readonly chunkSizeBytes?: number;
+  };
+
+export interface EngineBackupStreamBeginExportResult {
+  readonly sessionId: string;
+  readonly fileName: string;
+  readonly totalBytes: number;
+  readonly chunkSizeBytes: number;
+  readonly chunkCount: number;
+  readonly tableCount: number;
+  readonly rowCount: number;
+  readonly blobCount: number;
+  readonly blobBytes: number;
+}
+
+export interface EngineBackupStreamReadChunkResult {
+  readonly sessionId: string;
+  readonly chunkIndex: number;
+  readonly bytes: Uint8Array;
+  readonly byteLength: number;
+  readonly bytesRead: number;
+  readonly totalBytes: number;
+  readonly done: boolean;
+}
+
+export interface EngineBackupStreamFinishExportResult {
+  readonly sessionId: string;
+  readonly fileName: string;
+  readonly totalBytes: number;
+  readonly bytesRead: number;
+  readonly completed: boolean;
+}
+
+export interface EngineBackupStreamBeginRestoreOptions
+  extends EngineWasmBackupRestoreOptions {
+  readonly totalBytes?: number;
+}
+
+export interface EngineBackupStreamBeginRestoreResult {
+  readonly sessionId: string;
+}
+
+export interface EngineBackupStreamAppendChunkResult {
+  readonly sessionId: string;
+  readonly chunkIndex: number;
+  readonly byteLength: number;
+  readonly totalBytesReceived: number;
+}
+
+export interface EngineBackupStreamAbortResult {
+  readonly sessionId: string;
+  readonly aborted: boolean;
+}
+
+export interface EngineProjectionContainerNode {
+  readonly id: string;
+  readonly organizationId: string;
+  readonly parentId: string | null;
+  readonly metadataDocumentId: string | null;
+  readonly systemSlot: string | null;
+  readonly name: string | null;
+  readonly icon: string | null;
+  readonly primaryDocumentId: string | null;
+  readonly effectiveAccessLevel: string;
+  readonly rootLaneMember: boolean;
+  readonly metadataReady: boolean;
+}
+
+export interface EngineSetContainerPrimaryDocumentInput {
+  readonly containerId: string;
+  readonly documentId?: string | null;
+  readonly runtimePeerSeed?: string;
+  readonly userId?: string;
+}
+
+export interface EngineSetContainerPrimaryDocumentResult {
+  readonly container: EngineProjectionContainerNode;
+}
+
+export interface EngineRecoveryFolderSummary {
+  readonly containerId: string;
+  readonly organizationId: string;
+  readonly name: string | null;
+  readonly icon: string | null;
+  readonly primaryDocumentId: string | null;
+  readonly pendingUpdateCount: number;
+  readonly hasStructuralIntent: boolean;
+  readonly revision: string;
+}
+
+export interface EngineDiscardRecoveryFolderResult {
+  readonly containerId: string;
+  readonly discarded: boolean;
+}
+
+export type EnginePendingDownloadItem =
+  | {
+      readonly kind: "content";
+      readonly localId: string;
+      readonly documentId: string;
+      readonly objectKind: "document" | "container";
+      readonly title: string | null;
+      readonly reason: "initial" | "continuation";
+      readonly lastError: string | null;
+    }
+  | {
+      readonly kind: "attachment";
+      readonly localId: string;
+      readonly documentId: string;
+      readonly title: string | null;
+      readonly lastError: string | null;
+      readonly slotId: string;
+      readonly fileName: string;
+    };
+
+export interface EngineInspectDocumentBlameInput {
+  readonly localId: string;
+  readonly appKind?: string;
+  readonly maxCharacters?: number;
+  readonly stopIndex?: number;
+  readonly attributionSegments?: ReadonlyArray<EngineDocumentAttributionInterval>;
+}
+
+export interface EngineInspectDocumentBlameResult {
+  readonly localId: string;
+  readonly stopCount: number;
+  readonly stopIndex: number;
+  readonly blame: EngineDocumentBlameReport;
+}
+
+export interface EngineOrgDeviceDocumentUsageBreakdown {
+  readonly category:
+    | "containerMetadata"
+    | "rosterProfiles"
+    | "organizationMetadata"
+    | "user";
+  readonly byteLength: number;
+  readonly documentCount: number;
+}
+
+export interface EngineOrgDeviceDataUsageResult {
+  readonly organizationId: string;
+  readonly documents: {
+    readonly breakdown: ReadonlyArray<EngineOrgDeviceDocumentUsageBreakdown>;
+    readonly byteLength: number;
+    readonly documentCount: number;
+  };
+  readonly blobs: {
+    readonly blobCount: number;
+    readonly byteLength: number;
+  };
+  readonly totalByteLength: number;
+}
+
+export interface EnginePolicyJournalDeviceSignerScope {
+  readonly deviceId: string;
+  readonly fingerprint: string;
+}
+
+export interface EnginePolicyJournalScope {
+  readonly identityTrustDomain: string;
+  readonly organizationId: string;
+  readonly userId: string;
+  readonly signingFingerprint: string;
+  readonly deviceSigner?: EnginePolicyJournalDeviceSignerScope | null;
+}
+
+export interface EngineAuthoredPrincipalMutation {
+  readonly kind: "compound" | "group-create" | "group-delete";
+  readonly groupId: string;
+  readonly request: Readonly<Record<string, unknown>>;
+}
+
+export type EnginePolicyJournalStatusResult =
+  | { readonly status: "empty" }
+  | {
+      readonly status: "pending";
+      readonly mutation: EngineAuthoredPrincipalMutation;
+    }
+  | {
+      readonly status: "unreadable";
+      readonly recordId: string;
+      readonly reason: "authentication" | "format";
+    };
+
+export interface EngineAbandonPolicyJournalInput {
+  readonly scope: EnginePolicyJournalScope;
+  readonly signingPublicKeyBase64: string;
+  readonly expectedMutation: EngineAuthoredPrincipalMutation;
+  readonly acknowledgeUnknownOutcome: boolean;
+}
+
+export interface EngineDiscardUnreadablePolicyJournalInput {
+  readonly scope: EnginePolicyJournalScope;
+  readonly signingPublicKeyBase64: string;
+  readonly expectedRecordId: string;
+  readonly acknowledgeUnknownOutcome: boolean;
+}
+
+export interface EngineWorkflowMethods {
+  beginBackupExport(
+    options: EngineBackupStreamBeginExportOptions,
+  ): EngineBackupStreamBeginExportResult;
+  readBackupExportChunk(sessionId: string): EngineBackupStreamReadChunkResult;
+  finishBackupExport(sessionId: string): EngineBackupStreamFinishExportResult;
+  beginBackupRestore(
+    options?: EngineBackupStreamBeginRestoreOptions,
+  ): EngineBackupStreamBeginRestoreResult;
+  appendBackupRestoreChunk(
+    sessionId: string,
+    bytes: Uint8Array,
+    chunkIndex?: number,
+  ): EngineBackupStreamAppendChunkResult;
+  finishBackupRestore(sessionId: string): EngineWasmBackupRestoreResult;
+  abortBackupSession(sessionId: string): EngineBackupStreamAbortResult;
+  setContainerPrimaryDocument(
+    params: EngineSetContainerPrimaryDocumentInput,
+  ): EngineSetContainerPrimaryDocumentResult;
+  listRecoveryFolders(options?: {
+    readonly currentOrganizationId?: string;
+    readonly accessibleOrganizationIds?: ReadonlyArray<string>;
+  }): ReadonlyArray<EngineRecoveryFolderSummary>;
+  discardRecoveryFolder(
+    containerId: string,
+    organizationId: string,
+    expectedRevision: string,
+  ): EngineDiscardRecoveryFolderResult;
+  listPendingDownloads(): ReadonlyArray<EnginePendingDownloadItem>;
+  inspectDocumentBlame(
+    params: EngineInspectDocumentBlameInput,
+  ): EngineInspectDocumentBlameResult;
+  measureOrgDeviceDataUsage(
+    organizationId: string,
+  ): EngineOrgDeviceDataUsageResult;
+  getPolicyJournalStatus(
+    scope: EnginePolicyJournalScope,
+    signingPublicKeyBase64: string,
+  ): EnginePolicyJournalStatusResult;
+  abandonPolicyJournal(params: EngineAbandonPolicyJournalInput): {
+    readonly abandoned: boolean;
+  };
+  discardUnreadablePolicyJournal(
+    params: EngineDiscardUnreadablePolicyJournalInput,
+  ): { readonly discarded: boolean };
+}

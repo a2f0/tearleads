@@ -16,6 +16,8 @@ use tearleads_engine::sync::containers::{
 use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
 
+use crate::remote_tape::RemoteWorkflowOpState;
+
 /// In-flight state for a step-driven multi-page container parent-lane crawl.
 #[derive(Debug)]
 pub(crate) struct ParentLanePageState {
@@ -85,6 +87,7 @@ pub(crate) enum PendingHttpOp {
     PurgeProofFetch(Box<PurgeProofOpState>),
     ContainerProjectionsQuery(Box<ContainerProjectionsOpState>),
     DocumentAttachmentsList(Box<DocumentAttachmentsOpState>),
+    RemoteWorkflow(Box<RemoteWorkflowOpState>),
     Logout { request_id: u64 },
 }
 
@@ -98,6 +101,7 @@ impl PendingHttpOp {
             Self::PurgeProofFetch(p) => p.request_id,
             Self::ContainerProjectionsQuery(q) => q.request_id,
             Self::DocumentAttachmentsList(a) => a.request_id,
+            Self::RemoteWorkflow(r) => r.request_id(),
         }
     }
 }
@@ -107,9 +111,9 @@ pub(crate) const MAX_SYNC_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SYNC_HTTP_BASE64_LEN: usize = MAX_SYNC_HTTP_BODY_BYTES.div_ceil(3) * 4;
 pub(crate) const STEP_HTTP_YIELD_MARKER: &str = "__tearleads_step_http_yield__";
 
-/// Single-shot [`HttpPort`] supporting capture-before-yield and replay-on-resume
-/// so `tearleads-engine`'s exact `SyncHttpClient` request builders and response
-/// parsers execute without duplicating wire formats or blocking on async `fetch`.
+/// Step-driven [`HttpPort`] supporting single-shot capture/replay and
+/// multi-step tape replay so `tearleads-engine`'s exact `SyncHttpClient` and
+/// `AdminHttpClient` share ONE concrete `HttpPort` monomorphization.
 #[derive(Debug)]
 pub(crate) enum StepHttpPort {
     Capture {
@@ -117,6 +121,11 @@ pub(crate) enum StepHttpPort {
     },
     Replay {
         response: Option<Result<HttpResponse, PortError>>,
+    },
+    Tape {
+        completed: Vec<Result<HttpResponse, PortError>>,
+        cursor: usize,
+        captured: Option<HttpRequest>,
     },
 }
 
@@ -131,10 +140,32 @@ impl StepHttpPort {
         }
     }
 
+    pub(crate) const fn tape(completed: Vec<Result<HttpResponse, PortError>>) -> Self {
+        Self::Tape {
+            completed,
+            cursor: 0,
+            captured: None,
+        }
+    }
+
     pub(crate) fn take_captured(self) -> Option<HttpRequest> {
         match self {
-            Self::Capture { captured } => captured,
+            Self::Capture { captured } | Self::Tape { captured, .. } => captured,
             Self::Replay { .. } => None,
+        }
+    }
+
+    pub(crate) fn into_tape_parts(
+        self,
+    ) -> (Vec<Result<HttpResponse, PortError>>, Option<HttpRequest>) {
+        match self {
+            Self::Tape {
+                completed,
+                captured,
+                ..
+            } => (completed, captured),
+            Self::Capture { captured } => (Vec::new(), captured),
+            Self::Replay { .. } => (Vec::new(), None),
         }
     }
 }
@@ -153,6 +184,20 @@ impl HttpPort for StepHttpPort {
                     "step-driven HTTP replay received unexpected second request".to_owned(),
                 ))
             }),
+            Self::Tape {
+                completed,
+                cursor,
+                captured,
+            } => {
+                if let Some(entry) = completed.get(*cursor) {
+                    *cursor += 1;
+                    return entry.clone();
+                }
+                if captured.is_none() {
+                    *captured = Some(request.clone());
+                }
+                Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
+            }
         }
     }
 }

@@ -1,0 +1,375 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import {
+  diffEngineSliceRevisions,
+  dirtyEngineSlicesForMethod,
+  indexEngineSliceRevisions,
+} from "./engineSliceHelpers";
+import { encodeBase64 } from "./engineWasmCodec";
+import { isEngineSliceId, openNativeMemoryEngine } from "./native";
+
+describe("@tearleads/core engine streaming backup, projection, and remote workflows", () => {
+  test("round-trips multi-chunk streaming backup export, restore, and abort cleanup", () => {
+    const blobKey = new Uint8Array(32).fill(0x2a);
+    const src = openNativeMemoryEngine({
+      blobEncryption: { key: blobKey, namespace: "ts-stream-ns" },
+      runtimePeerSeed: "ts-stream-src",
+    });
+    const dst = openNativeMemoryEngine({
+      blobEncryption: { key: blobKey, namespace: "ts-stream-ns" },
+      runtimePeerSeed: "ts-stream-dst",
+    });
+    try {
+      src.migrateSchema();
+      src.upsertContainer({
+        displayName: "Streamed",
+        id: "ctr-ts-1",
+        organizationId: "org-ts-1",
+      });
+      src.saveDocument({
+        containerId: "ctr-ts-1",
+        documentId: "srv-doc-ts-1",
+        localId: "doc-ts-1",
+        text: "chunked backup body ".repeat(100),
+      });
+
+      const started = src.beginBackupExport({
+        allowUnencrypted: true,
+        chunkSizeBytes: 1024,
+        includeBlobs: false,
+      });
+      expect(started.chunkCount).toBeGreaterThanOrEqual(2);
+      expect(started.totalBytes).toBeGreaterThan(1024);
+
+      const chunks: Uint8Array[] = [];
+      let totalRead = 0;
+      for (;;) {
+        const chunk = src.readBackupExportChunk(started.sessionId);
+        chunks.push(chunk.bytes);
+        totalRead += chunk.byteLength;
+        expect(chunk.bytesRead).toBe(totalRead);
+        if (chunk.done) {
+          break;
+        }
+      }
+      expect(totalRead).toBe(started.totalBytes);
+      const doneExport = src.finishBackupExport(started.sessionId);
+      expect(doneExport.completed).toBe(true);
+
+      // Abort idempotency check.
+      const toAbort = src.beginBackupExport({
+        allowUnencrypted: true,
+        chunkSizeBytes: 1024,
+        includeBlobs: false,
+      });
+      expect(src.abortBackupSession(toAbort.sessionId).aborted).toBe(true);
+      expect(src.abortBackupSession(toAbort.sessionId).aborted).toBe(false);
+
+      // Restore into fresh engine and check slice-revision parity.
+      dst.migrateSchema();
+      const beforeRestore = indexEngineSliceRevisions(dst.listSliceRevisions());
+      const restoreSession = dst.beginBackupRestore({
+        allowUnencrypted: true,
+        totalBytes: started.totalBytes,
+      });
+      chunks.forEach((bytes, idx) => {
+        const appended = dst.appendBackupRestoreChunk(
+          restoreSession.sessionId,
+          bytes,
+          idx,
+        );
+        expect(appended.chunkIndex).toBe(idx);
+      });
+      expect(
+        diffEngineSliceRevisions(beforeRestore, dst.listSliceRevisions()),
+      ).toEqual([]);
+
+      const restored = dst.finishBackupRestore(restoreSession.sessionId);
+      expect(restored.rowCount).toBeGreaterThan(0);
+      const afterRestore = [
+        ...diffEngineSliceRevisions(beforeRestore, dst.listSliceRevisions()),
+      ].sort();
+      expect(afterRestore).toEqual(
+        dirtyEngineSlicesForMethod("finishBackupRestore")
+          .filter(isEngineSliceId)
+          .sort(),
+      );
+      expect(dst.readDocument("doc-ts-1").text).toBe(
+        "chunked backup body ".repeat(100),
+      );
+    } finally {
+      src.close();
+      dst.close();
+    }
+  });
+
+  test("executes projection, blame, local org/policy-journal, and dirty-slice parity", () => {
+    const engine = openNativeMemoryEngine({ runtimePeerSeed: "ts-proj-seed" });
+    try {
+      engine.migrateSchema();
+      engine.upsertContainer({
+        displayName: "Projects",
+        id: "ctr-p1",
+        organizationId: "org-p1",
+      });
+      engine.saveDocument({
+        containerId: "ctr-p1",
+        documentId: "srv-p1",
+        localId: "doc-p1",
+        text: "initial text",
+      });
+      engine.saveDocument({
+        containerId: "ctr-p1",
+        documentId: "srv-p1",
+        localId: "doc-p1",
+        runtimePeerSeed: "ts-proj-seed-2",
+        text: "initial text with edit",
+      });
+
+      const assertParity = (
+        method: string,
+        expected: ReadonlyArray<string>,
+        fn: () => void,
+      ) => {
+        const before = indexEngineSliceRevisions(engine.listSliceRevisions());
+        fn();
+        const actual: ReadonlyArray<string> = [
+          ...diffEngineSliceRevisions(before, engine.listSliceRevisions()),
+        ].sort();
+        expect({ actual, method }).toEqual({
+          actual: [...expected].sort(),
+          method,
+        });
+      };
+
+      assertParity(
+        "setContainerPrimaryDocument",
+        dirtyEngineSlicesForMethod("setContainerPrimaryDocument"),
+        () => {
+          const updated = engine.setContainerPrimaryDocument({
+            containerId: "ctr-p1",
+            documentId: "srv-p1",
+          });
+          expect(updated.container.primaryDocumentId).toBe("srv-p1");
+        },
+      );
+
+      assertParity(
+        "inspectDocumentBlame",
+        dirtyEngineSlicesForMethod("inspectDocumentBlame"),
+        () => {
+          const blame = engine.inspectDocumentBlame({ localId: "doc-p1" });
+          expect(blame.stopCount).toBeGreaterThanOrEqual(2);
+          expect(blame.stopIndex).toBe(blame.stopCount - 1);
+          expect(blame.blame.textBlame?.totalCharacterCount).toBeGreaterThan(0);
+
+          const first = engine.inspectDocumentBlame({
+            localId: "doc-p1",
+            stopIndex: 0,
+          });
+          expect(first.stopIndex).toBe(0);
+        },
+      );
+
+      expect(
+        engine.listRecoveryFolders({ currentOrganizationId: "org-p1" }),
+      ).toEqual([]);
+      expect(engine.listPendingDownloads()).toEqual([]);
+
+      const explorer = engine.getSliceSnapshot("explorer", {
+        organizationId: "org-p1",
+      });
+      expect(explorer.state.pendingDownloadCount).toBe(0);
+      expect(explorer.state.recoveryFolderCount).toBe(0);
+
+      const queues = engine.getSliceSnapshot("sync-queues");
+      expect(queues.state.pendingDownloadCount).toBe(0);
+      expect(queues.state.recoveryFolderCount).toBe(0);
+
+      // Non-matching discard does not bump slices.
+      assertParity(
+        "discardRecoveryFolder(false)",
+        dirtyEngineSlicesForMethod("discardRecoveryFolder", {
+          discarded: false,
+        }),
+        () => {
+          const res = engine.discardRecoveryFolder(
+            "ctr-missing",
+            "org-p1",
+            "rev",
+          );
+          expect(res.discarded).toBe(false);
+        },
+      );
+
+      // Local org usage & policy journal.
+      const usage = engine.measureOrgDeviceDataUsage("org-p1");
+      expect(usage.organizationId).toBe("org-p1");
+      expect(usage.documents.documentCount).toBeGreaterThanOrEqual(1);
+
+      const pubBytes = new Uint8Array(32).fill(0x44);
+      const signingFingerprint = createHash("sha256")
+        .update(pubBytes)
+        .digest("hex");
+      const signingPublicKeyBase64 = encodeBase64(pubBytes);
+      const scope = {
+        identityTrustDomain: "api.example",
+        organizationId: "org-p1",
+        signingFingerprint,
+        userId: "u-1",
+      };
+      expect(
+        engine.getPolicyJournalStatus(scope, signingPublicKeyBase64),
+      ).toEqual({ status: "empty" });
+
+      expect(() =>
+        engine.abandonPolicyJournal({
+          acknowledgeUnknownOutcome: false,
+          expectedMutation: {
+            groupId: "g-1",
+            kind: "group-create",
+            request: {},
+          },
+          scope,
+          signingPublicKeyBase64,
+        }),
+      ).toThrow();
+
+      assertParity(
+        "abandonPolicyJournal(false)",
+        dirtyEngineSlicesForMethod("abandonPolicyJournal", {
+          abandoned: false,
+        }),
+        () => {
+          expect(
+            engine.abandonPolicyJournal({
+              acknowledgeUnknownOutcome: true,
+              expectedMutation: {
+                groupId: "g-1",
+                kind: "group-create",
+                request: {},
+              },
+              scope,
+              signingPublicKeyBase64,
+            }).abandoned,
+          ).toBe(false);
+        },
+      );
+
+      assertParity(
+        "discardUnreadablePolicyJournal(false)",
+        dirtyEngineSlicesForMethod("discardUnreadablePolicyJournal", {
+          discarded: false,
+        }),
+        () => {
+          expect(
+            engine.discardUnreadablePolicyJournal({
+              acknowledgeUnknownOutcome: true,
+              expectedRecordId: "rec-1",
+              scope,
+              signingPublicKeyBase64,
+            }).discarded,
+          ).toBe(false);
+        },
+      );
+    } finally {
+      engine.close();
+    }
+  });
+
+  test("drives step-based remoteAuthWorkflow, remoteOrgWorkflow, and fail-closed remoteRootAdmin", () => {
+    const engine = openNativeMemoryEngine({
+      runtimePeerSeed: "ts-remote-seed",
+    });
+    try {
+      engine.migrateSchema();
+      engine.syncInit({
+        apiOrigin: "https://api.example.test",
+        deviceId: "dev-1",
+        userId: "u-1",
+      });
+      const nowMs = Date.now();
+      engine.syncSetSession({
+        issuedAtMs: nowMs,
+        loginWsTicket: { issuedAtMs: nowMs, ticket: "ws-1" },
+        token: "tok-1",
+        userId: "u-1",
+      });
+
+      // Non-root remoteRootAdmin fails closed synchronously with zero HTTP effects.
+      const denied = engine.remoteRootAdmin({
+        isRoot: false,
+        operation: "listJobs",
+      });
+      expect(denied.effects).toEqual([]);
+      expect(denied.lastWorkflowResult).toMatchObject({
+        errorCode: "root_access_required",
+        kind: "remoteRootAdmin",
+        ok: false,
+        operation: "listJobs",
+        status: 403,
+      });
+
+      // Step-driven remoteAuthWorkflow: listSessions.
+      const listStart = engine.remoteAuthWorkflow({
+        operation: "listSessions",
+      });
+      const sendEff = listStart.effects.find((e) => e.type === "sendHttp");
+      expect(sendEff?.type).toBe("sendHttp");
+      if (sendEff?.type !== "sendHttp") {
+        throw new Error("Expected sendHttp effect");
+      }
+      expect(sendEff.url.endsWith("/auth/sessions")).toBe(true);
+      const sessionId = "a".repeat(64);
+      const fp = "b".repeat(64);
+      const listDone = engine.syncDeliverHttpResponse(sendEff.requestId, {
+        body: new TextEncoder().encode(
+          JSON.stringify({
+            sessions: [
+              {
+                createdAt: "2026-04-01T00:00:00.000Z",
+                id: sessionId,
+                ipAddresses: ["127.0.0.1"],
+                isCurrent: true,
+                lastActiveAt: "2026-04-01T00:05:00.000Z",
+                signingKeyFingerprint: fp,
+              },
+            ],
+          }),
+        ),
+        headers: [{ name: "content-type", value: "application/json" }],
+        status: 200,
+      });
+      expect(listDone.lastWorkflowResult?.ok).toBe(true);
+
+      // Step-driven remoteOrgWorkflow: billing changeStripePlan 503 -> { change: null }.
+      const billStart = engine.remoteOrgWorkflow({
+        action: "changeStripePlan",
+        currentSeatCount: 3,
+        operation: "billing",
+        organizationId: "org-b1",
+        priceId: "price_pro",
+      });
+      const billEff = billStart.effects.find((e) => e.type === "sendHttp");
+      expect(billEff?.type).toBe("sendHttp");
+      if (billEff?.type !== "sendHttp") {
+        throw new Error("Expected sendHttp effect");
+      }
+      const billDone = engine.syncDeliverHttpResponse(billEff.requestId, {
+        body: new TextEncoder().encode(
+          JSON.stringify({ error: "stripe_unavailable" }),
+        ),
+        headers: [{ name: "content-type", value: "application/json" }],
+        status: 503,
+      });
+      expect(billDone.lastWorkflowResult).toMatchObject({
+        data: { change: null },
+        kind: "remoteOrgWorkflow",
+        ok: true,
+        operation: "billing",
+      });
+    } finally {
+      engine.close();
+    }
+  });
+});

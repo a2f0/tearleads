@@ -24,8 +24,10 @@ use crate::commands_org::{
     cmd_get_org_read_model, cmd_list_local_intents, cmd_list_local_sync_notices,
     cmd_list_org_sync_pauses, cmd_list_security_incidents,
 };
+use crate::commands_projection::{count_pending_downloads, count_recovery_folders};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
+pub(crate) use crate::slice_dirty::{dirty_slices_for_command, dirty_slices_for_save_document};
 
 const MAX_FAVORITE_IDS: usize = 500;
 
@@ -33,191 +35,6 @@ fn take_field(mut obj: Value, key: &str) -> Value {
     obj.as_object_mut()
         .and_then(|m| m.remove(key))
         .unwrap_or(Value::Null)
-}
-
-fn expand_legacy_key(raw_key: &str, out: &mut Vec<SliceId>) {
-    match raw_key {
-        "containers" => out.extend([
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::OrgManager,
-            SliceId::SystemMonitor,
-        ]),
-        "documents" => out.extend([
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::DocumentHistory,
-            SliceId::Calendar,
-            SliceId::Favorites,
-            SliceId::Contacts,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ]),
-        "blobs" => out.extend([SliceId::DocumentSession, SliceId::SystemMonitor]),
-        _ => {}
-    }
-}
-
-fn push_effect_slices(result: &Value, out: &mut Vec<SliceId>) {
-    let Some(effects) = result.get("effects").and_then(Value::as_array) else {
-        return;
-    };
-    for eff in effects {
-        if eff.get("type").and_then(Value::as_str) != Some("invalidateSlices") {
-            continue;
-        }
-        let Some(keys) = eff.get("sliceKeys").and_then(Value::as_array) else {
-            continue;
-        };
-        let mut has_canonical = false;
-        for raw_key in keys.iter().filter_map(Value::as_str) {
-            if let Some(slice) = SliceId::parse_key(raw_key) {
-                has_canonical = true;
-                out.push(slice);
-            }
-        }
-        if !has_canonical {
-            for raw_key in keys.iter().filter_map(Value::as_str) {
-                expand_legacy_key(raw_key, out);
-            }
-        }
-    }
-}
-
-pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
-    let mut slices = vec![
-        SliceId::Explorer,
-        SliceId::DocumentSession,
-        SliceId::DocumentHistory,
-        SliceId::Favorites,
-        SliceId::SyncQueues,
-        SliceId::SystemMonitor,
-    ];
-    let kind = params
-        .get("documentKind")
-        .or_else(|| result.get("documentKind"))
-        .and_then(Value::as_str);
-    let contact_touched = result
-        .get("contactChanged")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || result
-            .get("contactProjected")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        || kind == Some("contact");
-    if contact_touched {
-        slices.push(SliceId::Contacts);
-    }
-    let calendar_touched = result
-        .get("calendarChanged")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || result
-            .get("calendarItemCount")
-            .and_then(Value::as_u64)
-            .is_some_and(|n| n > 0)
-        || kind == Some("calendar")
-        || kind == Some("event");
-    if calendar_touched {
-        slices.push(SliceId::Calendar);
-    }
-    slices
-}
-
-/// Computes the exact set of [`SliceId`] values affected by a succeeded command.
-#[must_use]
-pub(crate) fn dirty_slices_for_command(
-    method: &str,
-    params: &Value,
-    result: &Value,
-    sync_status_changed: bool,
-) -> Vec<SliceId> {
-    match method {
-        "migrateSchema" | "restoreBackup" | "clearSession" => SliceId::ALL.to_vec(),
-        "upsertContainer" | "recordContainerTombstone" => vec![
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::OrgManager,
-            SliceId::SystemMonitor,
-        ],
-        "deleteContainers" => vec![
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::Favorites,
-            SliceId::Contacts,
-            SliceId::OrgManager,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ],
-        "saveDocument" => dirty_slices_for_save_document(params, result),
-        "openDocumentSession" | "applyDocumentSessionEdit" | "runIndexBackfillBatch" => {
-            crate::commands_sessions::dirty_slices_for_session_command(method, result)
-        }
-        "deleteDocument" => vec![
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::DocumentHistory,
-            SliceId::Calendar,
-            SliceId::Favorites,
-            SliceId::Contacts,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ],
-        "setDocumentContainerLinks" => vec![
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::Favorites,
-            SliceId::Contacts,
-        ],
-        "setOrgSyncPause" => vec![
-            SliceId::Runtime,
-            SliceId::OrgManager,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ],
-        "syncInit" | "syncSetSession" | "syncLogout" => {
-            vec![
-                SliceId::Runtime,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ]
-        }
-        "syncRequestCrawl"
-        | "syncRequestDocumentSync"
-        | "syncRequestAttachmentSync"
-        | "syncPullDocumentPage"
-        | "syncFetchPurgeProof"
-        | "syncQueryContainerProjections"
-        | "syncListDocumentAttachments" => {
-            let mut slices = vec![
-                SliceId::Runtime,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ];
-            push_effect_slices(result, &mut slices);
-            slices
-        }
-        "syncStep"
-        | "syncDeliverHttpResponse"
-        | "syncDeliverHttpError"
-        | "syncOnWsOpen"
-        | "syncOnWsFrame"
-        | "syncOnWsClose"
-        | "syncOnTimer" => {
-            let mut slices = Vec::new();
-            push_effect_slices(result, &mut slices);
-            if sync_status_changed || !slices.is_empty() {
-                slices.extend([
-                    SliceId::Runtime,
-                    SliceId::SyncQueues,
-                    SliceId::SystemMonitor,
-                ]);
-            }
-            slices
-        }
-        _ => Vec::new(),
-    }
 }
 
 pub(crate) fn cmd_list_slice_revisions(state: &WasmEngineState) -> Value {
@@ -308,11 +125,16 @@ fn build_explorer_slice<H: EngineHostCallbacks>(
         } else {
             (json!([]), json!([]))
         };
+    let org_filter = opt_str(slice_params, "organizationId")?;
+    let recovery_folder_count = count_recovery_folders(host, org_filter)?;
+    let pending_download_count = count_pending_downloads(host)?;
     Ok(json!({
         "containers": take_field(containers_res, "containers"),
         "documents": documents,
         "searchDocumentIds": search_doc_ids,
         "searchContainerIds": search_ctr_ids,
+        "pendingDownloadCount": pending_download_count,
+        "recoveryFolderCount": recovery_folder_count,
     }))
 }
 
@@ -373,10 +195,14 @@ fn build_sync_queues_slice<H: EngineHostCallbacks>(
     let intents = cmd_list_local_intents(host, slice_params)?;
     let notices = cmd_list_local_sync_notices(host)?;
     let sync_status = state.sync.as_ref().map(|s| s.status_json(&[]));
+    let pending_download_count = count_pending_downloads(host)?;
+    let recovery_folder_count = count_recovery_folders(host, None)?;
     Ok(json!({
         "syncStatus": sync_status,
         "intents": take_field(intents, "intents"),
         "notices": take_field(notices, "notices"),
+        "pendingDownloadCount": pending_download_count,
+        "recoveryFolderCount": recovery_folder_count,
     }))
 }
 

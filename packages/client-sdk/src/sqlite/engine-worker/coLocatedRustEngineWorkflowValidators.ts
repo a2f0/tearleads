@@ -1,0 +1,327 @@
+const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
+const MAX_ORG_IDS = 1_000;
+
+export const WORKFLOW_ENGINE_METHODS = new Set<string>([
+  "beginBackupExport",
+  "readBackupExportChunk",
+  "finishBackupExport",
+  "beginBackupRestore",
+  "appendBackupRestoreChunk",
+  "finishBackupRestore",
+  "abortBackupSession",
+  "setContainerPrimaryDocument",
+  "listRecoveryFolders",
+  "discardRecoveryFolder",
+  "listPendingDownloads",
+  "inspectDocumentBlame",
+  "measureOrgDeviceDataUsage",
+  "getPolicyJournalStatus",
+  "abandonPolicyJournal",
+  "discardUnreadablePolicyJournal",
+  "remoteContainerMutation",
+  "remoteAuthWorkflow",
+  "remoteOrgWorkflow",
+  "remoteRootAdmin",
+]);
+
+function prop(obj: Record<string, unknown>, key: string): unknown {
+  return obj[key];
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isOptStr(value: unknown): boolean {
+  return value === undefined || isNonEmptyString(value);
+}
+
+function isOptBool(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
+}
+
+function isOptNonNegInt(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "number" && Number.isInteger(value) && value >= 0)
+  );
+}
+
+function isOptPosInt(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "number" && Number.isInteger(value) && value > 0)
+  );
+}
+
+function isValidJournalScope(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  const ds = prop(value, "deviceSigner");
+  const validDs =
+    ds === undefined ||
+    ds === null ||
+    (isPlainRecord(ds) &&
+      isNonEmptyString(prop(ds, "deviceId")) &&
+      isNonEmptyString(prop(ds, "fingerprint")));
+  return (
+    validDs &&
+    isNonEmptyString(prop(value, "identityTrustDomain")) &&
+    isNonEmptyString(prop(value, "organizationId")) &&
+    isNonEmptyString(prop(value, "userId")) &&
+    isNonEmptyString(prop(value, "signingFingerprint"))
+  );
+}
+
+const REMOTE_CONTAINER_OPS = new Set([
+  "create",
+  "share",
+  "move",
+  "rekey",
+  "revoke",
+]);
+const REMOTE_AUTH_OPS = new Set([
+  "register",
+  "deviceStateRead",
+  "enrollDevice",
+  "listDevices",
+  "renameDevice",
+  "removeDevice",
+  "rotateDeviceKeyEpoch",
+  "twoFactorStatus",
+  "twoFactorSetup",
+  "twoFactorEnable",
+  "twoFactorDisable",
+  "twoFactorRegenerateRecoveryCodes",
+  "listSessions",
+  "revokeSession",
+]);
+const REMOTE_ORG_OPS = new Set([
+  "syncReadModel",
+  "syncDataUsage",
+  "listPendingBlobDeletions",
+  "billing",
+  "policyJournalRecover",
+]);
+const REMOTE_ROOT_OPS = new Set([
+  "listIdentities",
+  "getIdentity",
+  "listIdentityOrganizations",
+  "listOrganizations",
+  "getOrganization",
+  "listOrganizationIdentities",
+  "getOrganizationDataUsage",
+  "listDataUsageReport",
+  "listPendingBlobDeletions",
+  "getOpsHealthReport",
+  "listJobs",
+  "listJobRuns",
+  "getJobRun",
+  "listOrganizationRevenuecatEvents",
+  "listRevenuecatEventsReport",
+  "listAuditEvents",
+  "suspendIdentity",
+  "liftIdentitySuspension",
+]);
+
+function isValidStopIndex(v: unknown): boolean {
+  return (
+    v === undefined ||
+    (typeof v === "number" && Number.isSafeInteger(v) && v >= -1)
+  );
+}
+
+function isKnownOperation(op: unknown, allowed: ReadonlySet<string>): boolean {
+  return typeof op === "string" && allowed.has(op);
+}
+
+const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
+  string,
+  (obj: Record<string, unknown>) => boolean
+> = new Map<string, (obj: Record<string, unknown>) => boolean>([
+  [
+    "beginBackupExport",
+    (obj) => {
+      const opts = prop(obj, "options");
+      if (!isPlainRecord(opts)) return false;
+      const password = prop(opts, "password");
+      const allowUnencrypted = prop(opts, "allowUnencrypted");
+      const validAuth =
+        password !== undefined
+          ? isNonEmptyString(password) && allowUnencrypted !== true
+          : allowUnencrypted === true;
+      return (
+        validAuth &&
+        isOptPosInt(prop(opts, "chunkSizeBytes")) &&
+        isOptBool(allowUnencrypted) &&
+        isOptBool(prop(opts, "includeBlobs"))
+      );
+    },
+  ],
+  ["readBackupExportChunk", (obj) => isNonEmptyString(prop(obj, "sessionId"))],
+  ["finishBackupExport", (obj) => isNonEmptyString(prop(obj, "sessionId"))],
+  [
+    "beginBackupRestore",
+    (obj) => {
+      const opts = prop(obj, "options");
+      if (opts === undefined) return true;
+      return (
+        isPlainRecord(opts) &&
+        isOptStr(prop(opts, "password")) &&
+        isOptBool(prop(opts, "allowUnencrypted")) &&
+        isOptStr(prop(opts, "trustDomain")) &&
+        isOptNonNegInt(prop(opts, "totalBytes"))
+      );
+    },
+  ],
+  [
+    "appendBackupRestoreChunk",
+    (obj) => {
+      const bytes = prop(obj, "bytes");
+      return (
+        isNonEmptyString(prop(obj, "sessionId")) &&
+        bytes instanceof Uint8Array &&
+        bytes.byteLength > 0 &&
+        bytes.byteLength <= MAX_STREAM_CHUNK_BYTES &&
+        isOptNonNegInt(prop(obj, "chunkIndex"))
+      );
+    },
+  ],
+  ["finishBackupRestore", (obj) => isNonEmptyString(prop(obj, "sessionId"))],
+  ["abortBackupSession", (obj) => isNonEmptyString(prop(obj, "sessionId"))],
+  [
+    "setContainerPrimaryDocument",
+    (obj) => {
+      const params = prop(obj, "params");
+      if (!isPlainRecord(params)) return false;
+      const docId = prop(params, "documentId");
+      return (
+        isNonEmptyString(prop(params, "containerId")) &&
+        (docId === undefined || docId === null || isNonEmptyString(docId)) &&
+        isOptStr(prop(params, "userId"))
+      );
+    },
+  ],
+  [
+    "listRecoveryFolders",
+    (obj) => {
+      const orgIds = prop(obj, "accessibleOrganizationIds");
+      return (
+        isOptStr(prop(obj, "currentOrganizationId")) &&
+        (orgIds === undefined ||
+          (Array.isArray(orgIds) &&
+            orgIds.length <= MAX_ORG_IDS &&
+            orgIds.every(isNonEmptyString)))
+      );
+    },
+  ],
+  [
+    "discardRecoveryFolder",
+    (obj) =>
+      isNonEmptyString(prop(obj, "containerId")) &&
+      isNonEmptyString(prop(obj, "organizationId")) &&
+      isNonEmptyString(prop(obj, "expectedRevision")),
+  ],
+  ["listPendingDownloads", () => true],
+  [
+    "inspectDocumentBlame",
+    (obj) => {
+      const params = prop(obj, "params");
+      return (
+        isPlainRecord(params) &&
+        isNonEmptyString(prop(params, "localId")) &&
+        isOptStr(prop(params, "appKind")) &&
+        isOptPosInt(prop(params, "maxCharacters")) &&
+        isValidStopIndex(prop(params, "stopIndex"))
+      );
+    },
+  ],
+  [
+    "measureOrgDeviceDataUsage",
+    (obj) => isNonEmptyString(prop(obj, "organizationId")),
+  ],
+  [
+    "getPolicyJournalStatus",
+    (obj) =>
+      isValidJournalScope(prop(obj, "scope")) &&
+      isNonEmptyString(prop(obj, "signingPublicKeyBase64")),
+  ],
+  [
+    "abandonPolicyJournal",
+    (obj) => {
+      const params = prop(obj, "params");
+      return (
+        isPlainRecord(params) &&
+        isValidJournalScope(prop(params, "scope")) &&
+        isNonEmptyString(prop(params, "signingPublicKeyBase64")) &&
+        isPlainRecord(prop(params, "expectedMutation")) &&
+        typeof prop(params, "acknowledgeUnknownOutcome") === "boolean"
+      );
+    },
+  ],
+  [
+    "discardUnreadablePolicyJournal",
+    (obj) => {
+      const params = prop(obj, "params");
+      return (
+        isPlainRecord(params) &&
+        isValidJournalScope(prop(params, "scope")) &&
+        isNonEmptyString(prop(params, "signingPublicKeyBase64")) &&
+        isNonEmptyString(prop(params, "expectedRecordId")) &&
+        typeof prop(params, "acknowledgeUnknownOutcome") === "boolean"
+      );
+    },
+  ],
+  [
+    "remoteContainerMutation",
+    (obj) => {
+      const input = prop(obj, "input");
+      return (
+        isPlainRecord(input) &&
+        isKnownOperation(prop(input, "operation"), REMOTE_CONTAINER_OPS)
+      );
+    },
+  ],
+  [
+    "remoteAuthWorkflow",
+    (obj) => {
+      const input = prop(obj, "input");
+      return (
+        isPlainRecord(input) &&
+        isKnownOperation(prop(input, "operation"), REMOTE_AUTH_OPS)
+      );
+    },
+  ],
+  [
+    "remoteOrgWorkflow",
+    (obj) => {
+      const input = prop(obj, "input");
+      return (
+        isPlainRecord(input) &&
+        isKnownOperation(prop(input, "operation"), REMOTE_ORG_OPS)
+      );
+    },
+  ],
+  [
+    "remoteRootAdmin",
+    (obj) => {
+      const input = prop(obj, "input");
+      return (
+        isPlainRecord(input) &&
+        typeof prop(input, "isRoot") === "boolean" &&
+        isKnownOperation(prop(input, "operation"), REMOTE_ROOT_OPS)
+      );
+    },
+  ],
+]);
+
+export function hasValidWorkflowMethodPayload(
+  obj: Record<string, unknown>,
+  method: string,
+): boolean {
+  const validator = WORKFLOW_METHOD_VALIDATORS.get(method);
+  return validator ? validator(obj) === true : false;
+}

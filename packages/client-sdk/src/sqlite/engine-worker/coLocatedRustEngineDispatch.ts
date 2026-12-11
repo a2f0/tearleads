@@ -158,7 +158,8 @@ function collectWorkerTransferables(
 ): Transferable[] {
   if (!response.ok) return [];
   const bytes =
-    response.payload.kind === "backupExported"
+    response.payload.kind === "backupExported" ||
+    response.payload.kind === "backupExportChunk"
       ? response.payload.result.bytes
       : response.payload.kind === "blobRead"
         ? response.payload.bytes
@@ -463,6 +464,6 @@ export function dispatchRustEngineCommand(
     case "syncLogout":
       return dispatchRustSyncCommand(engine, request, syncRunner);
     default:
-      return dispatchExtraEngineCommand(engine, request);
+      return dispatchExtraEngineCommand(engine, request, syncRunner);
   }
 }

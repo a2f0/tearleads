@@ -2,11 +2,13 @@ import {
   type AsyncEngineHost,
   dispatchAsyncEngineSliceSnapshot,
 } from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "./engineClientTypes";
+import { dispatchAsyncWorkflowCommand } from "./remoteEngineWorkflowDispatch";
 
 type CoreRemoteCommand = Extract<
   EngineClientCommand,
@@ -203,7 +205,7 @@ type ContainerDocExtraCommand = Extract<
 
 type OrgSliceExtraCommand = Exclude<
   ExtraRemoteCommand,
-  ContainerDocExtraCommand
+  ContainerDocExtraCommand | CoLocatedRustEngineWorkflowCommand
 >;
 
 async function dispatchContainerDocExtra(
@@ -369,6 +371,8 @@ async function dispatchOrgSliceExtra(
 function dispatchExtraCommand(
   engine: AsyncEngineHost,
   command: ExtraRemoteCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "getContainer":
@@ -382,6 +386,32 @@ function dispatchExtraCommand(
     case "listDocumentHistory":
     case "listContacts":
       return dispatchContainerDocExtra(engine, command);
+    case "beginBackupExport":
+    case "readBackupExportChunk":
+    case "finishBackupExport":
+    case "beginBackupRestore":
+    case "appendBackupRestoreChunk":
+    case "finishBackupRestore":
+    case "abortBackupSession":
+    case "setContainerPrimaryDocument":
+    case "listRecoveryFolders":
+    case "discardRecoveryFolder":
+    case "listPendingDownloads":
+    case "inspectDocumentBlame":
+    case "measureOrgDeviceDataUsage":
+    case "getPolicyJournalStatus":
+    case "abandonPolicyJournal":
+    case "discardUnreadablePolicyJournal":
+    case "remoteContainerMutation":
+    case "remoteAuthWorkflow":
+    case "remoteOrgWorkflow":
+    case "remoteRootAdmin":
+      return dispatchAsyncWorkflowCommand(
+        engine,
+        command,
+        syncRunner,
+        isClosed,
+      );
     default:
       return dispatchOrgSliceExtra(engine, command);
   }
@@ -417,6 +447,6 @@ export function dispatchAsyncRustEngineCommand(
     case "syncLogout":
       return dispatchSyncCommand(engine, command, syncRunner, isClosed);
     default:
-      return dispatchExtraCommand(engine, command);
+      return dispatchExtraCommand(engine, command, syncRunner, isClosed);
   }
 }
