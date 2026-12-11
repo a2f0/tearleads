@@ -215,6 +215,7 @@ export interface EngineDomainMethods extends EngineSessionMethods {
     options?: { readonly force?: boolean },
   ): {
     readonly deletedCount: number;
+    readonly retainedSessionIds?: ReadonlyArray<string>;
   };
   searchContainers(query: string, limit?: number): ReadonlyArray<string>;
   recordContainerTombstone(

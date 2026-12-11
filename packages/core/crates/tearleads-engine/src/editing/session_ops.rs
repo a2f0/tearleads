@@ -409,13 +409,33 @@ fn apply_edit_no_commit(
 }
 
 /// Validates and applies one [`DocumentSessionEdit`] (or nested
-/// [`DocumentSessionEdit::Batch`]) directly to `doc` in memory as a single
-/// CRDT commit without forking the document.
+/// [`DocumentSessionEdit::Batch`]) as a single CRDT commit.
+///
+/// Single edits mutate `doc` directly after upfront validation (zero forking on
+/// the keystroke path). Multi-step [`DocumentSessionEdit::Batch`] edits execute
+/// against a peer-preserving fork and swap into `*doc` only on success so no
+/// mid-batch failure can ever leak uncommitted ops into the live document.
 pub(crate) fn apply_edit_to_doc(
-    doc: &LoroDoc,
+    doc: &mut LoroDoc,
     edit: &DocumentSessionEdit,
 ) -> Result<AppliedEditOutcome, EditingError> {
     validate_edit_plan(doc, edit)?;
+    if let DocumentSessionEdit::Batch(edits) = edit
+        && edits.len() > 1
+    {
+        let working = doc.fork();
+        working
+            .set_peer_id(doc.peer_id())
+            .map_err(crate::crdt::EngineCrdtError::from)?;
+        let before = working.oplog_vv();
+        let mut outcome = apply_edit_no_commit(&working, edit)?;
+        if outcome.mutated {
+            working.commit();
+            outcome.mutated = working.oplog_vv() != before;
+        }
+        *doc = working;
+        return Ok(outcome);
+    }
     let before = doc.oplog_vv();
     let mut outcome = apply_edit_no_commit(doc, edit)?;
     if outcome.mutated {

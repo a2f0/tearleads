@@ -144,6 +144,18 @@ impl DocumentSession {
         self.lifecycle.unsaved_local_edits()
     }
 
+    /// Returns `(unsaved_local_edits, pending_base_version, current_version_vector)`
+    /// without running document projectors, for detecting whether an edit/flush
+    /// mutated durable state.
+    #[must_use]
+    pub fn persistence_fingerprint(&self) -> (bool, String, String) {
+        (
+            self.lifecycle.unsaved_local_edits(),
+            self.pending_base_version.clone(),
+            encode_version_vector(&self.doc),
+        )
+    }
+
     /// Returns `true` when creation's initial update is currently deferred.
     #[must_use]
     pub const fn defer_initial_update(&self) -> bool {

@@ -92,8 +92,18 @@ function createAsyncContainerMethods(
         ids: [...ids],
         ...(options?.force !== undefined ? { force: options.force } : {}),
       });
+      const rawRetained = prop(res, "retainedSessionIds");
       return {
         deletedCount: reqNumber(res, "deletedCount", "deleteContainers"),
+        ...(rawRetained !== undefined && rawRetained !== null
+          ? {
+              retainedSessionIds: decodeStringArray(
+                res,
+                "retainedSessionIds",
+                "deleteContainers.retainedSessionIds",
+              ),
+            }
+          : {}),
       };
     },
     async getContainer(id) {

@@ -94,15 +94,12 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
 
+    let pre_state = state
+        .editing_sessions
+        .get(local_id)
+        .map(tearleads_engine::editing::DocumentSession::persistence_fingerprint);
+
     if let Some(action) = opt_str(params, "action")? {
-        let pre_state = state.editing_sessions.get(local_id).map(|session| {
-            let snap = session.snapshot(None, ProjectionSliceChanges::default());
-            (
-                snap.unsaved_local_edits,
-                snap.pending_base_version,
-                snap.version_vector,
-            )
-        });
         let (snap, persisted) = match action {
             "flush" => {
                 let snap = state
@@ -163,7 +160,6 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
         parse_session_edit_with_attachments(local_id, edit_val, default_user_id, &now_iso)?;
     let commit_mode = parse_commit_mode(params)?;
     verify_attachment_blobs(host, state, params, &attachment_projections)?;
-    let persisted = commit_mode != DocumentSessionCommitMode::StageOnly;
 
     let snap = state
         .editing_sessions
@@ -179,6 +175,8 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
             },
         )
         .map_err(|err| map_editing_error(&err))?;
+    let persisted = commit_mode != DocumentSessionCommitMode::StageOnly
+        && (did_session_persist(pre_state.as_ref(), &snap) || !attachment_projections.is_empty());
     let mut encoded = encode_session_snapshot(&snap);
     if let Some(obj) = encoded.as_object_mut() {
         obj.insert("persisted".to_owned(), Value::Bool(persisted));

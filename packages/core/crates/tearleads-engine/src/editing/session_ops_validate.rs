@@ -70,11 +70,13 @@ impl TextValidationSim {
                 "text splice ({pos}..+{delete_len}) exceeds document length {current_len}"
             )));
         }
-        if delete_len == 0 {
+        let needs_utf16_boundary_check =
+            encoding == TextSpliceEncoding::Utf16 && self.utf16_len != self.unicode_len;
+        if delete_len == 0 && !needs_utf16_boundary_check {
             self.unicode_len = self.unicode_len.saturating_add(insert.chars().count());
             self.utf16_len = self.utf16_len.saturating_add(insert.encode_utf16().count());
             if let Some(ref mut s) = self.materialized {
-                let byte_idx = byte_offset_for_unit(s, pos, encoding);
+                let byte_idx = try_byte_offset_for_unit(s, pos, encoding)?;
                 s.insert_str(byte_idx, insert);
             }
             return Ok(());
@@ -82,8 +84,8 @@ impl TextValidationSim {
         let s = self
             .materialized
             .get_or_insert_with(|| doc.get_text(DOCUMENT_TEXT_KEY).to_string());
-        let start_byte = byte_offset_for_unit(s, pos, encoding);
-        let end_byte = byte_offset_for_unit(s, pos.saturating_add(delete_len), encoding);
+        let start_byte = try_byte_offset_for_unit(s, pos, encoding)?;
+        let end_byte = try_byte_offset_for_unit(s, pos.saturating_add(delete_len), encoding)?;
         s.replace_range(start_byte..end_byte, insert);
         self.unicode_len = s.chars().count();
         self.utf16_len = s.encode_utf16().count();
@@ -91,18 +93,34 @@ impl TextValidationSim {
     }
 }
 
-fn byte_offset_for_unit(s: &str, unit_pos: usize, encoding: TextSpliceEncoding) -> usize {
+fn try_byte_offset_for_unit(
+    s: &str,
+    unit_pos: usize,
+    encoding: TextSpliceEncoding,
+) -> Result<usize, EditingError> {
     let mut units = 0_usize;
     for (byte_idx, ch) in s.char_indices() {
-        if units >= unit_pos {
-            return byte_idx;
+        if units == unit_pos {
+            return Ok(byte_idx);
         }
-        units = units.saturating_add(match encoding {
+        let step = match encoding {
             TextSpliceEncoding::Unicode => 1,
             TextSpliceEncoding::Utf16 => ch.len_utf16(),
-        });
+        };
+        if units.saturating_add(step) > unit_pos {
+            return Err(EditingError::InvalidInput(format!(
+                "UTF-16 splice offset {unit_pos} splits a surrogate pair"
+            )));
+        }
+        units = units.saturating_add(step);
     }
-    s.len()
+    if units == unit_pos {
+        Ok(s.len())
+    } else {
+        Err(EditingError::InvalidInput(format!(
+            "text splice offset {unit_pos} exceeds length {units}"
+        )))
+    }
 }
 
 fn validate_plan_inner(

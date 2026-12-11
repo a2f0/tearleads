@@ -200,6 +200,9 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
           localId: String(Reflect.get(params, "localId") ?? ""),
         };
       }
+      if (method === "deleteContainers") {
+        return { deletedCount: 1, retainedSessionIds: ["doc-retained"] };
+      }
       if (method === "runIndexBackfillBatch") {
         return {
           done: true,
@@ -227,9 +230,15 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
     const bfRes = await asyncHost.runIndexBackfillBatch({ batchLimit: 4 });
     expect(bfRes.processedDocuments).toBe(2);
     expect(bfRes.done).toBe(true);
+    const delRes = await asyncHost.deleteContainers(["ctr-1"]);
+    expect(delRes).toEqual({
+      deletedCount: 1,
+      retainedSessionIds: ["doc-retained"],
+    });
     expect(calls.map((c) => c.method)).toEqual([
       "closeDocumentSession",
       "runIndexBackfillBatch",
+      "deleteContainers",
     ]);
   });
 

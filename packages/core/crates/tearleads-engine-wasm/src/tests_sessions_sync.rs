@@ -205,6 +205,16 @@ fn wasm_open_session_preserves_move_and_noop_flush_does_not_mark_persisted()
         &json!({ "localId": "doc-move", "action": "settleDeferredInitialUpdate" }),
     )?;
     assert_eq!(noop_settle["persisted"], false);
+    let noop_edit = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": "doc-move",
+            "edit": { "kind": "setText", "text": "Before move" }
+        }),
+    )?;
+    assert_eq!(noop_edit["persisted"], false);
     let revs_after = call_ok(&host, &mut state, "listSliceRevisions", &json!({}))?;
     assert_eq!(revs_before["revisions"][1], revs_after["revisions"][1]);
 
@@ -223,9 +233,37 @@ fn wasm_open_session_preserves_move_and_noop_flush_does_not_mark_persisted()
             "edit": { "kind": "setText", "text": "Edited after move" }
         }),
     )?;
+    assert_eq!(edited["persisted"], true);
     assert_eq!(edited["containerId"], "ctr-b");
     let mut storage = HostStoragePort::new(&host);
     let proj = get_document_projection(&mut storage, "doc-move")?.ok_or("missing projection")?;
     assert_eq!(proj.container_id.as_deref(), Some("ctr-b"));
+
+    // Stage an edit, mark relinked elsewhere (unflushable), then delete ctr-b:
+    // deleteContainers must keep the session open and report retainedSessionIds!
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": "doc-move",
+            "commitMode": "stageOnly",
+            "edit": { "kind": "setText", "text": "Staged before relink" }
+        }),
+    )?;
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({ "localId": "doc-move", "action": "markRelinkedElsewhere" }),
+    )?;
+    let del_res = call_ok(
+        &host,
+        &mut state,
+        "deleteContainers",
+        &json!({ "ids": ["ctr-b"] }),
+    )?;
+    assert_eq!(del_res["retainedSessionIds"], json!(["doc-move"]));
+    assert!(state.editing_sessions.is_open("doc-move"));
     Ok(())
 }

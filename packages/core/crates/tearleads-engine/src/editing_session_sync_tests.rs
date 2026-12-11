@@ -184,6 +184,41 @@ fn batch_edit_rolls_back_atomically_on_partial_error() -> Result<(), Box<dyn std
             .text,
         "Original"
     );
+
+    // Mid-batch UTF-16 surrogate-pair split must also roll back completely without leaking ops.
+    let split_err = mgr.apply_edit(
+        &mut conn,
+        &mut rng,
+        "doc-b",
+        &DocumentSessionEdit::Batch(vec![
+            DocumentSessionEdit::SetText {
+                text: "🚀".to_owned(),
+            },
+            DocumentSessionEdit::SpliceText {
+                pos: 1,
+                delete_len: 0,
+                insert: "x".to_owned(),
+                encoding: crate::editing::TextSpliceEncoding::Utf16,
+            },
+        ]),
+        DocumentSessionCommitMode::StageOnly,
+        "2026-04-01T00:02:00Z",
+    );
+    assert!(matches!(split_err, Err(EditingError::InvalidInput(_))));
+    let after_next = mgr.apply_edit(
+        &mut conn,
+        &mut rng,
+        "doc-b",
+        &DocumentSessionEdit::SpliceText {
+            pos: 8,
+            delete_len: 0,
+            insert: "!".to_owned(),
+            encoding: crate::editing::TextSpliceEncoding::Unicode,
+        },
+        DocumentSessionCommitMode::Immediate,
+        "2026-04-01T00:03:00Z",
+    )?;
+    assert_eq!(after_next.text, "Original!");
     Ok(())
 }
 

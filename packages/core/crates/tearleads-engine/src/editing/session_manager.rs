@@ -9,6 +9,7 @@ use tearleads_client::repos::documents::{get_document, get_document_projection};
 
 use crate::materializer::ProjectionSliceChanges;
 
+use super::backfill::is_backfill_document_decode_error;
 use super::error::EditingError;
 use super::session::DocumentSession;
 use super::session_ops::apply_edit_to_doc;
@@ -108,8 +109,9 @@ impl DocumentSessionManager {
     ///
     /// A failure on one session is collected and returned without interrupting
     /// refreshes of sibling open sessions. Clean sessions (`!unsaved_local_edits`)
-    /// whose refresh fails are closed so stale in-memory snapshots do not linger;
-    /// dirty sessions remain open so staged user edits are never dropped silently.
+    /// are closed only on decode/corruption failures (never on transient storage
+    /// errors like `PortError::Busy`); dirty sessions always remain open so
+    /// staged user edits are never dropped silently.
     pub fn sync_refresh_all<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -121,7 +123,7 @@ impl DocumentSessionManager {
                 Ok(true) => {}
                 Ok(false) => to_close.push(local_id.clone()),
                 Err(err) => {
-                    if !session.unsaved_local_edits() {
+                    if !session.unsaved_local_edits() && is_backfill_document_decode_error(&err) {
                         to_close.push(local_id.clone());
                     }
                     failures.push((local_id.clone(), err));
@@ -137,9 +139,9 @@ impl DocumentSessionManager {
     /// Reconciles open sessions after `deleted_container_ids` were removed:
     /// sessions in unrelated containers stay open untouched; sessions whose
     /// `container_id` was deleted refresh from storage, reload their updated
-    /// placement, flush any staged writable edits, and close ONLY when those
-    /// steps succeed (leaving a session open on failure so staged edits are
-    /// never silently dropped).
+    /// placement, flush any staged edits, and close ONLY when those steps
+    /// succeed (leaving a session open on flush failure or read-only/relinked
+    /// refusal so staged edits are never silently dropped).
     pub fn reconcile_deleted_containers<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -173,13 +175,16 @@ impl DocumentSessionManager {
                         }
                         Ok(proj) => {
                             session.container_id = proj.and_then(|p| p.container_id);
-                            if session.unsaved_local_edits()
-                                && session.can_write()
-                                && let Err(err) =
-                                    session.persist_dirty_delta(storage, rng, false, now_iso)
-                            {
-                                failures.push((local_id.clone(), err));
-                                should_close = false;
+                            if session.unsaved_local_edits() {
+                                let flush_res = session.check_writable().and_then(|()| {
+                                    session
+                                        .persist_dirty_delta(storage, rng, false, now_iso)
+                                        .map(|_| ())
+                                });
+                                if let Err(err) = flush_res {
+                                    failures.push((local_id.clone(), err));
+                                    should_close = false;
+                                }
                             }
                         }
                     },
@@ -302,7 +307,7 @@ impl DocumentSessionManager {
         req: &ApplySessionEditRequest<'_>,
     ) -> Result<DocumentSessionSnapshot, EditingError> {
         let session = self.get_writable_refreshed(storage, req.local_id)?;
-        let outcome = apply_edit_to_doc(&session.doc, req.edit)?;
+        let outcome = apply_edit_to_doc(&mut session.doc, req.edit)?;
         for att in req.attachment_projections {
             session
                 .pending_attachment_projections

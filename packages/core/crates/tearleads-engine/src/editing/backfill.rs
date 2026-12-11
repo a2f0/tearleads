@@ -311,7 +311,7 @@ fn backfill_containers_bounded<S: StoragePort + ?Sized>(
     Ok((processed, pruned))
 }
 
-fn is_backfill_document_decode_error(err: &EditingError) -> bool {
+pub(super) fn is_backfill_document_decode_error(err: &EditingError) -> bool {
     matches!(
         err,
         EditingError::Crdt(_)
