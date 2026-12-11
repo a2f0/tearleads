@@ -26,9 +26,9 @@ export type UserDevicePlatform = (typeof USER_DEVICE_PLATFORMS)[number];
 
 /**
  * What a device is: the platform it runs Tearleads on and, when known, its
- * operating system. It is a claim by whoever added the device, never attested,
- * and is sealed under the key epoch like a label, so only the user's own
- * active devices read it.
+ * operating system. It is a claim by whichever active device last wrote it,
+ * never attested, and is sealed under the key epoch like a label, so only the
+ * user's own active devices read it.
  */
 export interface UserDeviceDescriptor {
   readonly platform: UserDevicePlatform;

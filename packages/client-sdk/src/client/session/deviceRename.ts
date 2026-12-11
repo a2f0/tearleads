@@ -1,32 +1,6 @@
-import {
-  authorUserDeviceState,
-  KeyingVerificationError,
-  recoverUserKeyEpochSecrets,
-  userDeviceStateCheckpoint,
-} from "@tearleads/crypto";
 import { MAX_USER_DEVICE_LABEL_BYTES } from "@tearleads/validators/util";
-import {
-  saveUserDeviceEnrollment,
-  UserDeviceEnrollmentConflictError,
-} from "../../data/trustedUserIdentity";
-import {
-  type Deadlined,
-  type DeviceEnrollmentInput,
-  readVerifiedHead,
-  Unavailable,
-} from "./deviceEnrollment";
-import {
-  deadlined,
-  MAX_ATTEMPTS,
-  readOwnChain,
-  rootIdentity,
-  scopeOf,
-  standing,
-} from "./deviceManagement";
-import {
-  resolveChainMutationSigner,
-  resolveRecoveryTarget,
-} from "./deviceMutationSigner";
+import { type DeviceEnrollmentInput, Unavailable } from "./deviceEnrollment";
+import { updateUserDeviceField } from "./deviceFieldUpdate";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -52,113 +26,17 @@ export function normalizeDeviceLabel(
   return trimmed;
 }
 
-async function attemptRename(
-  input: Deadlined,
-  deviceId: string,
-  label: string | null,
-): Promise<RenameUserDeviceOutcome | null> {
-  const { progress, stored } = await readOwnChain(input);
-  const device = progress?.devices.find(
-    (candidate) => candidate.deviceId === deviceId,
-  );
-  if (!progress || !device || device.removedVersion !== null) {
-    return { status: "not_active" };
-  }
-  const activeOwnDevice =
-    stored?.status === "enrolled" &&
-    standing(progress, stored.deviceId) === "active"
-      ? stored
-      : null;
-  const signer = resolveChainMutationSigner(input, activeOwnDevice, {
-    addedDeviceCount: 0,
-    lifetimeDeviceCount: progress.devices.length,
-    nextKeyEpoch: progress.head.keyEpoch,
-    nextVersion: progress.head.version + 1,
-  });
-
-  const head = await readVerifiedHead(input, progress);
-  if (!head) return null;
-
-  const keyEpochSecrets = await recoverUserKeyEpochSecrets({
-    verified: head,
-    ...resolveRecoveryTarget(input, activeOwnDevice),
-  });
-
-  const authored = await authorUserDeviceState({
-    identity: rootIdentity(input),
-    progress,
-    addDevices: [],
-    removeDeviceIds: [],
-    updateDeviceLabels: { [deviceId]: label },
-    keyEpochSecrets,
-    signer,
-    signedAt: new Date().toISOString(),
-  });
-  if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
-
-  const result = await input.api.commitUserDeviceStateResult(
-    authored.bundle,
-    input.request,
-  );
-  if (!result.ok) {
-    if (result.status === 409) return null;
-    throw new Unavailable(result.message);
-  }
-  const committed = userDeviceStateCheckpoint(authored.progress);
-  if (
-    result.data.head.userId !== committed.userId ||
-    result.data.head.version !== committed.version ||
-    result.data.head.stateHash !== committed.stateHash
-  ) {
-    throw new Unavailable("the server reported a head it was not sent");
-  }
-
-  if (activeOwnDevice) {
-    await saveUserDeviceEnrollment(
-      input.execSql,
-      scopeOf(input),
-      {
-        ...activeOwnDevice,
-        keyEpochSecrets,
-        checkpoint: committed,
-      },
-      () => {
-        if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
-      },
-    ).catch((error: unknown) => {
-      if (
-        input.isCurrent() &&
-        !(error instanceof UserDeviceEnrollmentConflictError)
-      ) {
-        throw error;
-      }
-    });
-  }
-  return { status: "renamed", label };
-}
-
 /** Renames an active device in the user's device chain. */
 export async function renameUserDevice(
   caller: DeviceEnrollmentInput,
   deviceId: string,
   label: string | null,
 ): Promise<RenameUserDeviceOutcome> {
-  const input = deadlined(caller);
-  try {
-    const normalized = normalizeDeviceLabel(label);
-    for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
-      const outcome = await attemptRename(input, deviceId, normalized);
-      if (outcome) return outcome;
-    }
-    return { status: "unavailable", reason: "the chain kept changing" };
-  } catch (error) {
-    if (error instanceof KeyingVerificationError) throw error;
-    if (error instanceof Unavailable) {
-      return { status: "unavailable", reason: error.message };
-    }
-    if (!caller.isCurrent()) {
-      return { status: "unavailable", reason: "the sign-in ended" };
-    }
-    throw error;
-  }
+  const outcome = await updateUserDeviceField(caller, deviceId, () => ({
+    field: "label" as const,
+    value: normalizeDeviceLabel(label),
+  }));
+  return outcome.status === "updated"
+    ? { status: "renamed", label: outcome.update.value }
+    : outcome;
 }

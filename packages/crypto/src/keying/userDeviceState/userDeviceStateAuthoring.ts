@@ -66,6 +66,13 @@ export interface AuthorUserDeviceStateInput {
     | Readonly<Record<string, string | null>>
     | undefined;
   /**
+   * Optional descriptor updates for kept active devices, like
+   * `updateDeviceLabels`: any active device may rewrite or clear another's.
+   */
+  readonly updateDeviceDescriptors?:
+    | Readonly<Record<string, UserDeviceDescriptor | null>>
+    | undefined;
+  /**
    * Every key epoch's secret, oldest first, ending with the secret of the
    * state being authored. Appending a fresh secret rotates the key epoch.
    */
@@ -172,68 +179,88 @@ function keptDevices(
   return active.filter((device) => !removed.has(device.deviceId));
 }
 
+/** Refuses an update for a device the state does not keep active. */
+function assertUpdatesKept(
+  updates: Readonly<Record<string, unknown>> | undefined,
+  keptIds: ReadonlySet<string>,
+  field: string,
+): void {
+  for (const deviceId of Object.keys(updates ?? {})) {
+    if (!keptIds.has(deviceId)) {
+      throwVerification(
+        "missing_dependency",
+        `a user device ${field} update may target only a kept active device`,
+      );
+    }
+  }
+}
+
+/**
+ * A kept device's sealed field: sealed afresh when `updates` names the
+ * device (null clears it), otherwise carried from the head.
+ */
+async function keptSealedField<T>(
+  codec: SealedFieldCodec<T>,
+  updates: Readonly<Record<string, T | null>> | undefined,
+  input: {
+    readonly deviceId: string;
+    readonly sealed: string | null;
+    readonly head: UnsignedUserDeviceState | undefined;
+    readonly secrets: readonly Uint8Array[];
+    readonly userId: string;
+  },
+): Promise<string | null> {
+  const { deviceId, head, sealed, secrets, userId } = input;
+  if (updates && Object.hasOwn(updates, deviceId)) {
+    const value = updates[deviceId] ?? null;
+    return value === null
+      ? null
+      : codec.seal({
+          secret: requireSecret(secrets, secrets.length || 1),
+          userId,
+          deviceId,
+          value,
+        });
+  }
+  return head
+    ? carrySealedField(codec, { deviceId, sealed, head, secrets })
+    : null;
+}
+
 async function keptDeviceEntries(
   input: AuthorUserDeviceStateInput,
   kept: readonly UserDeviceChainDevice[],
-  currentSecret: Uint8Array,
 ): Promise<UserDeviceEntry[]> {
   const head = input.progress?.head;
-  const labelUpdates = input.updateDeviceLabels;
-  if (labelUpdates) {
-    const keptIds = new Set(kept.map((device) => device.deviceId));
-    for (const deviceId of Object.keys(labelUpdates)) {
-      if (!keptIds.has(deviceId)) {
-        throwVerification(
-          "missing_dependency",
-          "a user device label update may target only a kept active device",
-        );
-      }
-    }
-  }
+  const keptIds = new Set(kept.map((device) => device.deviceId));
+  assertUpdatesKept(input.updateDeviceLabels, keptIds, "label");
+  assertUpdatesKept(input.updateDeviceDescriptors, keptIds, "descriptor");
   return Promise.all(
     kept.map(async (device) => {
       const entry = head?.devices.find(
         (candidate) => candidate.deviceId === device.deviceId,
       );
-      let encryptedLabel: string | null;
-      if (labelUpdates && Object.hasOwn(labelUpdates, device.deviceId)) {
-        const nextLabel = labelUpdates[device.deviceId] ?? null;
-        encryptedLabel =
-          nextLabel === null
-            ? null
-            : await sealUserDeviceLabel({
-                secret: currentSecret,
-                userId: input.identity.userId,
-                deviceId: device.deviceId,
-                label: nextLabel,
-              });
-      } else {
-        encryptedLabel =
-          head && entry
-            ? await carrySealedField(LABEL_FIELD, {
-                deviceId: device.deviceId,
-                sealed: entry.encryptedLabel,
-                head,
-                secrets: input.keyEpochSecrets,
-              })
-            : null;
-      }
-      const encryptedDescriptor =
-        head && entry
-          ? await carrySealedField(DESCRIPTOR_FIELD, {
-              deviceId: device.deviceId,
-              sealed: entry.encryptedDescriptor,
-              head,
-              secrets: input.keyEpochSecrets,
-            })
-          : null;
+      const field = {
+        deviceId: device.deviceId,
+        head: entry ? head : undefined,
+        secrets: input.keyEpochSecrets,
+        userId: input.identity.userId,
+      };
       return {
         deviceId: device.deviceId,
         signingKeyFingerprint: device.signingKeyFingerprint,
         encapsulationKeyFingerprint: device.encapsulationKeyFingerprint,
         addedAt: device.addedAt,
-        encryptedLabel,
-        encryptedDescriptor,
+        encryptedLabel: await keptSealedField(
+          LABEL_FIELD,
+          input.updateDeviceLabels,
+          { ...field, sealed: entry?.encryptedLabel ?? null },
+        ),
+        encryptedDescriptor: await keptSealedField(
+          DESCRIPTOR_FIELD,
+          input.updateDeviceDescriptors,
+          { ...field, sealed: entry?.encryptedDescriptor ?? null },
+        ),
       };
     }),
   );
@@ -383,7 +410,7 @@ export async function authorUserDeviceState(
         userEncryptionPublicKey,
       ),
       devices: [
-        ...(await keptDeviceEntries(input, kept, currentSecret)),
+        ...(await keptDeviceEntries(input, kept)),
         ...(await addedDeviceEntries(input, currentSecret)),
       ],
       keyEnvelopesHash: await computeUserKeyEnvelopesHash(keyEnvelopes),

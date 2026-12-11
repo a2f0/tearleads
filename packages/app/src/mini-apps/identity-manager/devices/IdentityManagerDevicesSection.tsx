@@ -1,6 +1,5 @@
 import type {
-  RemoveUserDeviceOutcome,
-  RenameUserDeviceOutcome,
+  UserDeviceDescriptor,
   UserDeviceSummary,
 } from "@tearleads/client-sdk";
 import {
@@ -13,7 +12,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { formatDeviceDescriptor } from "../../../components/identity/device-descriptor/deviceDescriptorText";
+import { DeviceDescriptorFields } from "../../../components/identity/device-descriptor/DeviceDescriptorFields";
+import {
+  type DeviceDescriptorDraft,
+  descriptorFromDraft,
+  deviceDescriptorDraftProblem,
+  draftFromDescriptor,
+  formatDeviceDescriptor,
+} from "../../../components/identity/device-descriptor/deviceDescriptorText";
 import { ApproveDevicePairingDialog } from "../../../components/identity/device-pairing/ApproveDevicePairingDialog";
 import {
   MiniAppActions,
@@ -27,17 +33,19 @@ import {
   MiniAppStatus,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useLog } from "../../../providers/logging/LogProvider";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
 import {
   createInitialDevicesState,
+  type DeviceRowEdit,
   type DevicesEvent,
   type DevicesMutationState,
+  deviceRowEdit,
+  isDevicesMutationBusy,
   transitionDevicesState,
 } from "./devicesState";
+import {
+  useDeviceDescriptorSaveEffect,
+  useDevicesSectionActions,
+} from "./useDevicesSectionActions";
 import "./IdentityManagerDevices.css";
 
 function shortDeviceId(deviceId: string): string {
@@ -155,6 +163,116 @@ function DeviceRenameForm({
   );
 }
 
+function sameDescriptor(
+  a: UserDeviceDescriptor | null,
+  b: UserDeviceDescriptor | null,
+): boolean {
+  return a?.platform === b?.platform && a?.os === b?.os;
+}
+
+function DeviceDescriptorForm({
+  current,
+  draft,
+  onCancel,
+  onDraftChange,
+  onSubmit,
+  saving,
+}: {
+  /** What the device's descriptor is now; saving it unchanged would only add a chain version. */
+  readonly current: UserDeviceDescriptor | null;
+  readonly draft: DeviceDescriptorDraft;
+  readonly onCancel: () => void;
+  readonly onDraftChange: (draft: DeviceDescriptorDraft) => void;
+  readonly onSubmit: () => void;
+  readonly saving: boolean;
+}) {
+  const problem = deviceDescriptorDraftProblem(draft);
+  const canSave =
+    problem === null && !sameDescriptor(descriptorFromDraft(draft), current);
+  return (
+    <form
+      className="identity-manager-device-descriptor-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSave && !saving) onSubmit();
+      }}
+    >
+      <DeviceDescriptorFields
+        disabled={saving}
+        draft={draft}
+        note="Correct what this device is, or choose Not specified to clear it."
+        onChange={onDraftChange}
+        problem={problem}
+      />
+      <MiniAppActions>
+        <MiniAppButton disabled={!canSave} loading={saving} type="submit">
+          {saving ? "Saving..." : "Save"}
+        </MiniAppButton>
+        <MiniAppButton disabled={saving} onClick={onCancel} type="button">
+          Cancel
+        </MiniAppButton>
+      </MiniAppActions>
+    </form>
+  );
+}
+
+function DeviceRowActions({
+  device,
+  disabled,
+  dispatch,
+  edit,
+}: {
+  readonly device: UserDeviceSummary;
+  readonly disabled: boolean;
+  readonly dispatch: Dispatch<DevicesEvent>;
+  readonly edit: DeviceRowEdit | null;
+}) {
+  // An open editor hides the button that opened it; one saving keeps it shown.
+  const editingField = edit !== null && !edit.saving ? edit.field : null;
+  return (
+    <MiniAppActions>
+      {editingField !== "label" && (
+        <MiniAppButton
+          disabled={disabled}
+          onClick={() =>
+            dispatch({
+              deviceId: device.deviceId,
+              initialLabel: device.label ?? "",
+              type: "start-rename",
+            })
+          }
+          type="button"
+        >
+          Rename
+        </MiniAppButton>
+      )}
+      {editingField !== "descriptor" && (
+        <MiniAppButton
+          disabled={disabled}
+          onClick={() =>
+            dispatch({
+              deviceId: device.deviceId,
+              initialDraft: draftFromDescriptor(device.descriptor),
+              type: "start-describe",
+            })
+          }
+          type="button"
+        >
+          Edit platform
+        </MiniAppButton>
+      )}
+      <MiniAppButton
+        disabled={disabled}
+        onClick={() => dispatch({ device, type: "request-remove" })}
+        type="button"
+        variant="danger"
+      >
+        Remove
+      </MiniAppButton>
+    </MiniAppActions>
+  );
+}
+
 function DeviceListItem({
   device,
   disabled,
@@ -172,12 +290,8 @@ function DeviceListItem({
     draft: string,
   ) => void;
 }) {
-  const editingThis =
-    mutation?.status === "editing-label" &&
-    mutation.deviceId === device.deviceId;
-  const renamingThis =
-    mutation?.status === "renaming" && mutation.deviceId === device.deviceId;
-  const draft = editingThis || renamingThis ? mutation.draft : "";
+  const edit = deviceRowEdit(mutation, device.deviceId);
+  const cancel = () => dispatch({ type: "cancel-mutation" });
 
   return (
     <li className="identity-manager-device-card">
@@ -190,31 +304,12 @@ function DeviceListItem({
             <span className="identity-manager-device-badge">This device</span>
           )}
         </div>
-        <MiniAppActions>
-          {!editingThis && (
-            <MiniAppButton
-              disabled={disabled}
-              onClick={() =>
-                dispatch({
-                  deviceId: device.deviceId,
-                  initialLabel: device.label ?? "",
-                  type: "start-rename",
-                })
-              }
-              type="button"
-            >
-              Rename
-            </MiniAppButton>
-          )}
-          <MiniAppButton
-            disabled={disabled}
-            onClick={() => dispatch({ device, type: "request-remove" })}
-            type="button"
-            variant="danger"
-          >
-            Remove
-          </MiniAppButton>
-        </MiniAppActions>
+        <DeviceRowActions
+          device={device}
+          disabled={disabled}
+          dispatch={dispatch}
+          edit={edit}
+        />
       </div>
       {device.descriptor && (
         <div className="identity-manager-device-meta">
@@ -225,131 +320,38 @@ function DeviceListItem({
         ID: {shortDeviceId(device.deviceId)} · Added{" "}
         {formatAddedAt(device.addedAt)}
       </div>
-      {(editingThis || renamingThis) && (
+      {edit?.field === "label" && (
         <DeviceRenameForm
-          draft={draft}
-          onCancel={() => dispatch({ type: "cancel-mutation" })}
+          draft={edit.draft}
+          onCancel={cancel}
           onDraftChange={(next) =>
             dispatch({ draft: next, type: "change-draft" })
           }
-          onSubmit={(event) => onRenameSubmit(event, device.deviceId, draft)}
-          renaming={renamingThis}
+          onSubmit={(event) =>
+            onRenameSubmit(event, device.deviceId, edit.draft)
+          }
+          renaming={edit.saving}
+        />
+      )}
+      {edit?.field === "descriptor" && (
+        <DeviceDescriptorForm
+          current={device.descriptor}
+          draft={edit.draft}
+          onCancel={cancel}
+          onDraftChange={(next) =>
+            dispatch({ draft: next, type: "change-descriptor-draft" })
+          }
+          onSubmit={() =>
+            dispatch({
+              request: Symbol("update-device-descriptor"),
+              type: "submit-describe",
+            })
+          }
+          saving={edit.saving}
         />
       )}
     </li>
   );
-}
-
-function renameOutcomeError(
-  outcome: Exclude<RenameUserDeviceOutcome, { readonly status: "renamed" }>,
-): string {
-  return outcome.status === "not_active"
-    ? "That device is no longer active."
-    : `Could not rename device: ${outcome.reason}`;
-}
-
-function removeOutcomeError(
-  outcome: Exclude<RemoveUserDeviceOutcome, { readonly status: "removed" }>,
-): string {
-  return outcome.status === "not_active"
-    ? "That device was already removed."
-    : `Could not remove device: ${outcome.reason}`;
-}
-
-function errorMessageOr(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
-
-function useDevicesSectionActions(dispatch: Dispatch<DevicesEvent>) {
-  const tearleads = useTearleads();
-  const scope = useTearleadsRuntime().state.domainScope;
-  const { log, logError } = useLog();
-
-  const refreshDevices = useCallback(async () => {
-    if (tearleads.domainScope !== scope) return;
-    const request = Symbol("list-devices");
-    dispatch({ request, type: "load" });
-    try {
-      const devices = await tearleads.devices.list();
-      if (tearleads.domainScope !== scope) return;
-      dispatch({ devices, request, type: "loaded" });
-    } catch (error: unknown) {
-      if (tearleads.domainScope !== scope) return;
-      logError("Failed to load devices", error);
-      dispatch({
-        message: "Could not load account devices.",
-        request,
-        type: "load-failed",
-      });
-    }
-  }, [dispatch, logError, scope, tearleads]);
-
-  const renameDevice = useCallback(
-    async (deviceId: string, draft: string) => {
-      const request = Symbol("rename-device");
-      dispatch({ request, type: "submit-rename" });
-      try {
-        const outcome = await tearleads.devices.rename(
-          deviceId,
-          draft.trim() || null,
-        );
-        if (tearleads.domainScope !== scope) return;
-        if (outcome.status === "renamed") {
-          log("Device renamed");
-          dispatch({ error: null, request, type: "rename-finished" });
-          await refreshDevices();
-          return;
-        }
-        dispatch({
-          error: renameOutcomeError(outcome),
-          request,
-          type: "rename-finished",
-        });
-      } catch (error: unknown) {
-        if (tearleads.domainScope !== scope) return;
-        logError("Failed to rename device", error);
-        dispatch({
-          error: errorMessageOr(error, "Could not rename device."),
-          request,
-          type: "rename-finished",
-        });
-      }
-    },
-    [dispatch, log, logError, refreshDevices, scope, tearleads],
-  );
-
-  const removeDevice = useCallback(
-    async (device: UserDeviceSummary) => {
-      const request = Symbol("remove-device");
-      dispatch({ request, type: "confirm-remove" });
-      try {
-        const outcome = await tearleads.devices.remove(device.deviceId);
-        if (tearleads.domainScope !== scope) return;
-        if (outcome.status === "removed") {
-          log("Device removed");
-          dispatch({ error: null, request, type: "remove-finished" });
-          if (!outcome.thisInstall) await refreshDevices();
-          return;
-        }
-        dispatch({
-          error: removeOutcomeError(outcome),
-          request,
-          type: "remove-finished",
-        });
-      } catch (error: unknown) {
-        if (tearleads.domainScope !== scope) return;
-        logError("Failed to remove device", error);
-        dispatch({
-          error: errorMessageOr(error, "Could not remove device."),
-          request,
-          type: "remove-finished",
-        });
-      }
-    },
-    [dispatch, log, logError, refreshDevices, scope, tearleads],
-  );
-
-  return { refreshDevices, removeDevice, renameDevice, scope };
 }
 
 export function IdentityManagerDevicesSection() {
@@ -369,8 +371,8 @@ export function IdentityManagerDevicesSection() {
   }, [refreshDevices, scope]);
 
   const mutation = state.status === "ready" ? state.mutation : null;
-  const mutating =
-    mutation?.status === "renaming" || mutation?.status === "removing";
+  useDeviceDescriptorSaveEffect(mutation, dispatch, refreshDevices);
+  const mutating = mutation !== null && isDevicesMutationBusy(mutation);
   const rowDisabled = state.status !== "ready" || mutation?.status !== "idle";
 
   return (

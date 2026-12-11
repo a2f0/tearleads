@@ -12,12 +12,15 @@ export type ApproveDevicePairingState =
       readonly candidate: DevicePairingCandidate;
       /** What the user confirms: the candidate's report until they edit it. */
       readonly descriptor: DeviceDescriptorDraft;
+      /** The name the user is giving the device, as typed. */
+      readonly label: string;
       readonly error: string | null;
     }
   | {
       readonly status: "approving";
       readonly candidate: DevicePairingCandidate;
       readonly descriptor: DeviceDescriptorDraft;
+      readonly label: string;
       readonly request: symbol;
     }
   | { readonly status: "approved"; readonly deviceId: string };
@@ -39,6 +42,7 @@ export type ApproveDevicePairingEvent =
       readonly type: "edit-descriptor";
       readonly descriptor: DeviceDescriptorDraft;
     }
+  | { readonly type: "edit-label"; readonly label: string }
   | { readonly type: "approve"; readonly request: symbol }
   | {
       readonly type: "approved";
@@ -65,6 +69,7 @@ function transitionFetching(
       candidate: event.candidate,
       descriptor: draftFromDescriptor(event.candidate.reportedDescriptor),
       error: null,
+      label: "",
       status: "confirming",
     };
   }
@@ -86,6 +91,7 @@ function transitionApproving(
       candidate: state.candidate,
       descriptor: state.descriptor,
       error: event.message,
+      label: state.label,
       status: "confirming",
     };
   }
@@ -104,10 +110,14 @@ export function transitionApproveDevicePairing(
   if (state.status === "confirming" && event.type === "edit-descriptor") {
     return { ...state, descriptor: event.descriptor };
   }
+  if (state.status === "confirming" && event.type === "edit-label") {
+    return { ...state, label: event.label };
+  }
   if (state.status === "confirming" && event.type === "approve") {
     return {
       candidate: state.candidate,
       descriptor: state.descriptor,
+      label: state.label,
       request: event.request,
       status: "approving",
     };

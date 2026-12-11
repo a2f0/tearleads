@@ -340,6 +340,7 @@ export type {
   StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
+  UpdateUserDeviceDescriptorOutcome,
   UserDeviceSummary,
   UserDevices,
 } from "./session/installDevice";

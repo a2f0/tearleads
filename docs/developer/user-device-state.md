@@ -229,11 +229,11 @@ current epoch to every active device and the recovery key, seals the keyring,
 signs, and returns only a bundle the verifier accepts, so a refused request
 throws locally.
 
-Labels are the one part of a device entry any active device may rewrite. A
-rotation re-seals each kept label under the new epoch; a label that does not
-open is dropped to null, so a device that defaces labels cannot stop the
-rotation that removes it. A sealed [descriptor](user-device-descriptors.md),
-the platform and operating system a device was added as, is carried the same way.
+Labels and [descriptors](user-device-descriptors.md) are the parts of a device
+entry any active device may rewrite; the verifier holds only a kept entry's keys
+and `addedAt`. A rotation re-seals each kept label and descriptor under the new
+epoch; one that does not open is dropped to null, so a device that defaces them
+cannot stop the rotation that removes it.
 
 ## API
 

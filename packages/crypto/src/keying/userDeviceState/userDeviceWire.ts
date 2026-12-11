@@ -9,7 +9,7 @@ import {
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_DSA87_SIGNATURE_BYTES,
   ML_KEM1024_PUBLIC_KEY_BYTES,
-  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
+  SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES,
   sealedUserKeyringBytes,
   USER_KEY_EPOCH_SECRET_BYTES,
 } from "@tearleads/validators/util";
@@ -61,7 +61,7 @@ export type UserDeviceChainAdvance = ValueOf<
 const PROPERTY_LENGTH = 40;
 /** The longest a sealed label or descriptor is in base64. */
 const SEALED_FIELD_LENGTH = base64Length(
-  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES +
+  SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES +
     Math.max(MAX_USER_DEVICE_LABEL_BYTES, MAX_USER_DEVICE_DESCRIPTOR_BYTES),
 );
 /** The longest scalar a state holds beside its signature: a hash or an id. */
