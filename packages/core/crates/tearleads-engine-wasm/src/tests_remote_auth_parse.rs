@@ -2,9 +2,10 @@
 
 use serde_json::{Value, json};
 use tearleads_engine::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
-use tearleads_engine::auth::device_management::DeviceFieldUpdate;
+use tearleads_engine::auth::device_management::{DeviceFieldUpdate, UpdateUserDeviceFieldOutcome};
 
 use crate::commands_remote_auth::{AuthWorkflowSpec, parse_auth_workflow_spec};
+use crate::commands_remote_auth_devices::field_update_json;
 
 fn params(operation: &str, extra: &Value) -> Value {
     let mut params = json!({
@@ -85,5 +86,44 @@ fn a_descriptor_update_names_its_descriptor_and_a_known_platform() {
     assert_eq!(
         refusal(json!({ "descriptor": { "platform": "tv" } })).0,
         "invalid_params"
+    );
+}
+
+#[test]
+fn a_device_field_update_answers_with_the_field_it_wrote() {
+    let answer = |update| {
+        field_update_json(UpdateUserDeviceFieldOutcome {
+            device_id: "d-2".to_owned(),
+            update,
+            version: 7,
+            state_hash: "ab".repeat(32),
+        })
+    };
+    let base = |field: &str, value: Value| {
+        let mut expected = json!({ "deviceId": "d-2", "version": 7, "stateHash": "ab".repeat(32) });
+        expected
+            .as_object_mut()
+            .unwrap()
+            .insert(field.to_owned(), value);
+        expected
+    };
+    assert_eq!(
+        answer(DeviceFieldUpdate::Label(Some("Work Phone".to_owned()))),
+        base("label", json!("Work Phone"))
+    );
+    assert_eq!(
+        answer(DeviceFieldUpdate::Label(None)),
+        base("label", Value::Null)
+    );
+    assert_eq!(
+        answer(DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
+            platform: UserDevicePlatform::Desktop,
+            os: None,
+        }))),
+        base("descriptor", json!({ "platform": "desktop", "os": null }))
+    );
+    assert_eq!(
+        answer(DeviceFieldUpdate::Descriptor(None)),
+        base("descriptor", Value::Null)
     );
 }

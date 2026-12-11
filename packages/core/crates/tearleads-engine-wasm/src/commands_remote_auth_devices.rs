@@ -8,14 +8,33 @@ use tearleads_engine::auth::device_enrollment::{
 };
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{
-    DeviceFieldUpdate, list_user_devices, remove_user_device, rotate_user_device_key_epoch,
-    update_user_device_field,
+    DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, list_user_devices, remove_user_device,
+    rotate_user_device_key_epoch, update_user_device_field,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 
 use crate::commands_remote_auth::{AuthExecCtx, AuthWorkflowSpec};
 use crate::host_bridge::EngineHostCallbacks;
+
+/// The result of `renameDevice` (`label`) or `updateDeviceDescriptor`
+/// (`descriptor`), `null` when the field was cleared.
+pub(crate) fn field_update_json(outcome: UpdateUserDeviceFieldOutcome) -> Value {
+    match outcome.update {
+        DeviceFieldUpdate::Label(label) => json!({
+            "deviceId": outcome.device_id,
+            "label": label,
+            "version": outcome.version,
+            "stateHash": outcome.state_hash,
+        }),
+        DeviceFieldUpdate::Descriptor(descriptor) => json!({
+            "deviceId": outcome.device_id,
+            "descriptor": descriptor_json(descriptor.as_ref()),
+            "version": outcome.version,
+            "stateHash": outcome.state_hash,
+        }),
+    }
+}
 
 fn descriptor_json(descriptor: Option<&UserDeviceDescriptor>) -> Value {
     descriptor.map_or(Value::Null, |d| {
@@ -165,7 +184,7 @@ pub(crate) fn execute_device_list_or_update<H: EngineHostCallbacks>(
             target_device_id,
             update,
         } => {
-            let res = update_user_device_field(
+            let outcome = update_user_device_field(
                 ctx.storage,
                 ctx.client,
                 crypto,
@@ -178,21 +197,10 @@ pub(crate) fn execute_device_list_or_update<H: EngineHostCallbacks>(
                 update.clone(),
                 ctx.now_iso,
             )?;
-            let (field, value) = match res.update {
-                DeviceFieldUpdate::Label(label) => ("label", json!(label)),
-                DeviceFieldUpdate::Descriptor(descriptor) => {
-                    ("descriptor", descriptor_json(descriptor.as_ref()))
-                }
-            };
-            let mut data = json!({
-                "deviceId": res.device_id,
-                "version": res.version,
-                "stateHash": res.state_hash,
-            });
-            if let Some(obj) = data.as_object_mut() {
-                obj.insert(field.to_owned(), value);
-            }
-            Ok((data, vec!["runtime", "system-monitor"]))
+            Ok((
+                field_update_json(outcome),
+                vec!["runtime", "system-monitor"],
+            ))
         }
         _ => Err(SyncError::Protocol(
             "unexpected auth workflow variant in device list/update handler".to_owned(),

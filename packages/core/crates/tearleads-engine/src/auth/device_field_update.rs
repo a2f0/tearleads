@@ -38,11 +38,7 @@ impl DeviceFieldUpdate {
     pub fn normalized(self) -> Result<Self, SyncError> {
         match self {
             Self::Label(label) => {
-                let label = label
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
+                let label = label.as_deref().and_then(trimmed_text);
                 if label
                     .as_ref()
                     .is_some_and(|l| l.len() > MAX_USER_DEVICE_LABEL_BYTES)
@@ -56,12 +52,7 @@ impl DeviceFieldUpdate {
             Self::Descriptor(None) => Ok(Self::Descriptor(None)),
             Self::Descriptor(Some(descriptor)) => {
                 let descriptor = UserDeviceDescriptor {
-                    os: descriptor
-                        .os
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
+                    os: descriptor.os.as_deref().and_then(trimmed_text),
                     platform: descriptor.platform,
                 };
                 descriptor.encode_canonical()?;
@@ -69,6 +60,16 @@ impl DeviceFieldUpdate {
             }
         }
     }
+}
+
+/// `text` trimmed as ECMAScript `String.prototype.trim` trims it, so this and
+/// the SDK seal the same value: `str::trim` also strips U+0085 and keeps
+/// U+FEFF, which JavaScript does the other way round. `None` when nothing is
+/// left.
+fn trimmed_text(text: &str) -> Option<String> {
+    let trimmed =
+        text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// Result of [`update_user_device_field`].

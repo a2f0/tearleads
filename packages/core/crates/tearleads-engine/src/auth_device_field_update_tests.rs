@@ -269,3 +269,40 @@ fn a_descriptor_update_refuses_before_committing() {
     );
     assert_eq!(http.put_count, puts);
 }
+
+#[test]
+fn a_field_update_trims_as_the_sdk_does_and_refuses_what_cannot_seal() {
+    let label = |text: &str| DeviceFieldUpdate::Label(Some(text.to_owned())).normalized();
+    let os = |text: &str| {
+        DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
+            platform: UserDevicePlatform::Desktop,
+            os: Some(text.to_owned()),
+        }))
+        .normalized()
+    };
+    let os_of = |update: DeviceFieldUpdate| match update {
+        DeviceFieldUpdate::Descriptor(Some(descriptor)) => descriptor.os,
+        other => panic!("expected a descriptor, got {other:?}"),
+    };
+
+    assert_eq!(
+        label("  Work Phone\n").unwrap(),
+        DeviceFieldUpdate::Label(Some("Work Phone".to_owned()))
+    );
+    assert_eq!(label(" \t ").unwrap(), DeviceFieldUpdate::Label(None));
+    assert!(label(&"x".repeat(128)).is_ok());
+    assert!(matches!(
+        label(&"x".repeat(129)),
+        Err(SyncError::Protocol(_))
+    ));
+
+    // JavaScript's trim strips U+FEFF and keeps U+0085; so does this one.
+    assert_eq!(
+        os_of(os("\u{feff}iPadOS\u{3000}").unwrap()),
+        Some("iPadOS".to_owned())
+    );
+    assert_eq!(os_of(os("\u{feff} ").unwrap()), None);
+    assert!(matches!(os("\u{85}macOS"), Err(SyncError::Protocol(_))));
+    assert!(matches!(os("mac\u{202e}OS"), Err(SyncError::Protocol(_))));
+    assert!(matches!(os(&"x".repeat(65)), Err(SyncError::Protocol(_))));
+}
