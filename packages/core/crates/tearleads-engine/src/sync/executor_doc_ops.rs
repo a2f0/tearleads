@@ -1,6 +1,8 @@
 //! Document creation (`POST /documents`) for
 //! [`super::executor::DefaultSyncLaneExecutor`].
 
+use std::collections::BTreeMap;
+
 use loro::LoroDoc;
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
@@ -36,8 +38,8 @@ use super::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::mutations::author::{
-    AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
-    sign_access_event,
+    AccessEventSignInput, ContainerMutationAuthor, GroupPrincipalPolicyRef,
+    derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use super::projections_citations::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
@@ -115,7 +117,11 @@ where
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     held_citations.insert_served_bundle(plan.served_bundle);
-    let effective_access = read_container_effective_access(&ctr_proj);
+    let effective_access = derive_effective_access_from_verified_path(
+        &ctr_proj,
+        &exec.author().signer_user_id,
+        exec.group_policies(),
+    );
     persist_created_document(
         storage,
         rng,
@@ -338,11 +344,46 @@ fn assemble_create_plan_request(
     })
 }
 
-fn read_container_effective_access(ctr_proj: &Value) -> &str {
-    match ctr_proj.get("effectiveAccessLevel").and_then(Value::as_str) {
-        Some("admin") => "admin",
-        Some("read") => "read",
-        _ => "write",
+fn derive_effective_access_from_verified_path(
+    ctr_proj: &Value,
+    user_id: &str,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> &'static str {
+    let mut rank: u8 = 0;
+    if let Some(path) = ctr_proj.get("path").and_then(Value::as_array) {
+        for bundle in path {
+            let Some(grants) = bundle
+                .get("state")
+                .and_then(|s| s.get("directGrants"))
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            for grant in grants {
+                let stype = grant.get("subjectType").and_then(Value::as_str);
+                let sid = grant.get("subjectId").and_then(Value::as_str);
+                let matches = match (stype, sid) {
+                    (Some("user"), Some(uid)) => uid == user_id,
+                    (Some("group"), Some(gid)) => group_policies
+                        .get(gid)
+                        .is_some_and(|p| p.member_user_ids.iter().any(|m| m == user_id)),
+                    _ => false,
+                };
+                if !matches {
+                    continue;
+                }
+                match grant.get("accessLevel").and_then(Value::as_str) {
+                    Some("admin") => rank = rank.max(2),
+                    Some("write") => rank = rank.max(1),
+                    _ => {}
+                }
+            }
+        }
+    }
+    match rank {
+        2 => "admin",
+        1 => "write",
+        _ => "read",
     }
 }
 

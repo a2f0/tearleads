@@ -110,6 +110,9 @@ impl DefaultSyncLaneExecutor {
 
     /// Registers one trusted `(userId, deviceId, keyFingerprint) -> publicKey` binding,
     /// verifying that the SHA-256 fingerprint of `public_key` matches `identity`.
+    /// Note: later calls to [`Self::register_synced_user_chain`] or
+    /// [`Self::register_trusted_user_chain`] for the same `user_id` atomically replace
+    /// all trusted signers for that user so revoked device keys cannot linger.
     ///
     /// # Errors
     /// Returns [`SyncError::Crypto`] if `public_key` disagrees with `identity.writer_key_fingerprint`.

@@ -374,25 +374,25 @@ fn persist_verified_container_path_checkpoints<S: StoragePort + ?Sized>(
     projection: &Value,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let Some(path) = projection.get("path").and_then(Value::as_array) else {
-        return Ok(());
-    };
+    let path = projection
+        .get("path")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| {
+            SyncError::Protocol("verified container projection missing non-empty path".to_owned())
+        })?;
     let mut checkpoints = Vec::with_capacity(path.len());
     let mut bundle_rows = Vec::with_capacity(path.len());
     for bundle in path {
-        let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(state) = bundle.get("state") else {
-            continue;
-        };
-        let (Some(cid), Some(org_id), Some(epoch)) = (
-            state.get("containerId").and_then(Value::as_str),
-            state.get("organizationId").and_then(Value::as_str),
-            state.get("epoch").and_then(Value::as_i64),
-        ) else {
-            continue;
-        };
+        let mh = req_field(bundle, "manifestHash", "container path bundle")?;
+        let state = bundle
+            .get("state")
+            .ok_or_else(|| SyncError::Protocol("container path bundle missing state".to_owned()))?;
+        let cid = req_field(state, "containerId", "container path bundle.state")?;
+        let org_id = req_field(state, "organizationId", "container path bundle.state")?;
+        let epoch = state.get("epoch").and_then(Value::as_i64).ok_or_else(|| {
+            SyncError::Protocol("container path bundle.state missing integer epoch".to_owned())
+        })?;
         let served = to_served_access_manifest_bundle(bundle)?;
         let digest = compute_access_manifest_bundle_digest(&served)?;
         let raw = serde_json::to_string(&served)

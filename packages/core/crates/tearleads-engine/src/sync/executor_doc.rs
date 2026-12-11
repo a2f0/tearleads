@@ -82,6 +82,7 @@ where
     )?;
     let mut budget = PushLoopBudget::default();
 
+    let mut completed = false;
     for _pass in 0..MAX_DOCUMENT_SYNC_PASSES {
         match run_one_push_pass(
             exec,
@@ -98,13 +99,20 @@ where
             now_iso,
         )? {
             PushPassControl::Continue => {}
-            PushPassControl::Break => break,
+            PushPassControl::Break => {
+                completed = true;
+                break;
+            }
             PushPassControl::DoneNotFound => {
-                exec.stats_mut().document_syncs_run =
-                    exec.stats_mut().document_syncs_run.saturating_add(1);
+                exec.stats_mut().incr_document_sync();
                 return Ok(());
             }
         }
+    }
+    if !completed {
+        return Err(SyncError::Protocol(format!(
+            "document sync exceeded {MAX_DOCUMENT_SYNC_PASSES} passes for {document_id}"
+        )));
     }
 
     sync_document_access_metadata(
@@ -124,7 +132,7 @@ where
         &exec.author().signer_user_id,
     )?;
     let _ = compact_deferred_tail_cas(storage, app_kind, local_id, doc_peer_id, &new_rev, now_iso)?;
-    exec.stats_mut().document_syncs_run = exec.stats_mut().document_syncs_run.saturating_add(1);
+    exec.stats_mut().incr_document_sync();
     Ok(())
 }
 
@@ -184,7 +192,7 @@ where
         )?
     };
     if let Some(healed) = push_result.healed_material {
-        exec.stats_mut().stale_heals_run = exec.stats_mut().stale_heals_run.saturating_add(1);
+        exec.stats_mut().incr_stale_heal();
         if let Some(obj) = doc_projection.as_object_mut() {
             obj.insert("contentKeyBundle".to_owned(), healed.response_bundle);
         }
@@ -276,8 +284,7 @@ where
             Ok(PushPassControl::Break)
         }
         DocumentPushOutcome::RekeyedForRetry { settlement, .. } => {
-            exec.stats_mut().rekey_retries_run =
-                exec.stats_mut().rekey_retries_run.saturating_add(1);
+            exec.stats_mut().incr_rekey_retry();
             budget.rekey_passes = settlement.next_rekey_only_pass_count;
             if settlement.should_rearm {
                 return Ok(PushPassControl::Continue);
@@ -359,8 +366,7 @@ where
                 )?
             {
                 budget.rebase_retries = budget.rebase_retries.saturating_add(1);
-                exec.stats_mut().peer_rebases_run =
-                    exec.stats_mut().peer_rebases_run.saturating_add(1);
+                exec.stats_mut().incr_peer_rebase();
                 return Ok(PushPassControl::Continue);
             }
             pull_and_apply_all_pages(

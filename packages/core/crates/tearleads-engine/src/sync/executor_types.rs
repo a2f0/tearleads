@@ -24,6 +24,32 @@ pub struct SyncExecutorStats {
     pub stale_heals_run: u64,
 }
 
+impl SyncExecutorStats {
+    pub(super) const fn incr_document_sync(&mut self) {
+        self.document_syncs_run = self.document_syncs_run.saturating_add(1);
+    }
+
+    pub(super) const fn incr_attachment_sync(&mut self) {
+        self.attachment_syncs_run = self.attachment_syncs_run.saturating_add(1);
+    }
+
+    pub(super) const fn incr_pull_page(&mut self) {
+        self.pull_pages_applied = self.pull_pages_applied.saturating_add(1);
+    }
+
+    pub(super) const fn incr_rekey_retry(&mut self) {
+        self.rekey_retries_run = self.rekey_retries_run.saturating_add(1);
+    }
+
+    pub(super) const fn incr_peer_rebase(&mut self) {
+        self.peer_rebases_run = self.peer_rebases_run.saturating_add(1);
+    }
+
+    pub(super) const fn incr_stale_heal(&mut self) {
+        self.stale_heals_run = self.stale_heals_run.saturating_add(1);
+    }
+}
+
 /// Verified container writer projection together with its unwrapped leaf KEK.
 pub struct VerifiedContainerProjection {
     /// Verified `ContainerWriterProjection` JSON.

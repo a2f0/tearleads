@@ -132,6 +132,8 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     Ok(applied)
 }
 
+/// Allows inaccessible-parent shared subfolders (matching TS SDK
+/// `rootLaneMembershipSweep.ts`) while refusing locally known or same-page parents.
 fn validate_root_lane_parents<S: StoragePort + ?Sized>(
     storage: &mut S,
     items: &[ContainerSummaryWire],

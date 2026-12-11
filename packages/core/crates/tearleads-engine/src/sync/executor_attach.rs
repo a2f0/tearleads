@@ -124,7 +124,7 @@ where
         now_iso,
     )?;
 
-    exec.stats_mut().attachment_syncs_run = exec.stats_mut().attachment_syncs_run.saturating_add(1);
+    exec.stats_mut().incr_attachment_sync();
     Ok(())
 }
 

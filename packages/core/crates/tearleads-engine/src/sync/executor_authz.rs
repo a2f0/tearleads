@@ -42,21 +42,25 @@ pub(super) fn build_current_document_authorization(
     let mut chains = Vec::with_capacity(auth_paths.len());
     let mut flat_paths = Vec::with_capacity(auth_paths.len() * 2);
     for auth_path in auth_paths {
-        let Some(path_arr) = auth_path.get("path").and_then(Value::as_array) else {
-            continue;
-        };
+        let path_arr = auth_path
+            .get("path")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| {
+                SyncError::Protocol(
+                    "authorizingContainerPaths entry missing non-empty path".to_owned(),
+                )
+            })?;
         let mut chain = Vec::with_capacity(path_arr.len());
         for node in path_arr {
             let idx = intern_container_path_entry(node, &mut containers, &mut index_by_hash)?;
             chain.push(idx);
         }
-        if !chain.is_empty() {
-            let chain_idx = chains.len();
-            let len = chain.len();
-            chains.push(chain);
-            flat_paths.push(chain_idx);
-            flat_paths.push(len);
-        }
+        let chain_idx = chains.len();
+        let len = chain.len();
+        chains.push(chain);
+        flat_paths.push(chain_idx);
+        flat_paths.push(len);
     }
     let principal_policies = build_optional_policies(group_policies);
     Ok(DocumentWriteAuthorizationEvidence {

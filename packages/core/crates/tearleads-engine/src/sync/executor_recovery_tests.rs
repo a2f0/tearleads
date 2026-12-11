@@ -10,7 +10,10 @@ use serde_json::json;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
 };
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_client::repos::history::{
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
+    append_history_updates, list_queued_history_updates, save_history_checkpoint_cas,
+};
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::device_signer_name;
 use tearleads_core::hash::sha256_bytes;
@@ -19,14 +22,28 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
+use crate::crdt::document_shape::{
+    initialize_document_kind, read_document_text, set_document_text,
+};
+use crate::crdt::{
+    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
+    import_updates,
+};
+use crate::test_support::TestRng;
+
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
-use super::document_sync_types::{DocumentSyncUpdateWire, WriterKeyIdentity};
+use super::document_sync_types::{DocumentPeerFrontier, DocumentSyncUpdateWire, WriterKeyIdentity};
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::build_document_write_authorizations_for_updates;
-use super::executor_doc_pull::{commit_peer_rebase_cas, resolve_document_peer_id};
+use super::executor_doc_pull::{
+    PeerRecoveryCommit, apply_peer_refusal_recovery, commit_peer_recovery_cas,
+    resolve_document_peer_id,
+};
 use super::hex_lower;
 use super::mutations::author::ContainerMutationAuthor;
 use super::mutations::wraps::CallerUnwrapKeys;
+use super::peer_rebase::PeerRefusalKind;
+use super::tail_settlement::reconstruct_document_from_storage;
 
 fn make_author(seed_byte: u8) -> ContainerMutationAuthor {
     let (pk, sk) = ml_dsa87_keygen(&[seed_byte; 32]).unwrap();
@@ -117,29 +134,37 @@ fn register_trusted_user_chain_evicts_previously_active_revoked_device() {
     );
 }
 
-#[test]
-fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
-    let mut doc = DocumentRecord {
+fn make_doc_record(
+    local_id: &str,
+    document_id: &str,
+    committed_vv: Option<&str>,
+) -> DocumentRecord {
+    DocumentRecord {
         app_kind: "note".to_owned(),
-        local_id: "loc-1".to_owned(),
-        document_id: Some("doc-1".to_owned()),
+        local_id: local_id.to_owned(),
+        document_id: Some(document_id.to_owned()),
         access_epoch: 1,
         access_state_hash: Some("a".repeat(64)),
         effective_access_level: "write".to_owned(),
         last_commit_lsn: None,
-        pending_base_version: None,
+        pending_base_version: committed_vv.map(str::to_owned),
         pull_continuation: None,
         peer_salt: None,
-        committed_version: None,
+        committed_version: committed_vv.map(str::to_owned),
         recovery_generation: 0,
         recovery_document_id: None,
         snapshot_end_version: String::new(),
         restored_from_backup: false,
         sync_failure: DocumentSyncFailure::None,
         updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
-    };
+    }
+}
+
+#[test]
+fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
+    let mut storage = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let mut doc = make_doc_record("loc-1", "doc-1", None);
     let _ = upsert_document(&mut storage, &doc).unwrap();
     assert!(
         save_history_checkpoint_cas(
@@ -161,20 +186,23 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
         42
     );
 
-    let conflicted = commit_peer_rebase_cas(
+    let conflicted = commit_peer_recovery_cas(
         &mut storage,
         &mut doc,
-        "note",
-        "loc-1",
-        Some("rev-stale"),
-        "rev-next",
-        b"snap",
-        "vv1",
-        "out-1",
-        b"upd",
-        "cv1",
-        "salt-1",
-        "2026-04-07T00:00:01.000Z",
+        &PeerRecoveryCommit {
+            app_kind: "note",
+            local_id: "loc-1",
+            expected_prev_rev: Some("rev-stale"),
+            new_rev: "rev-next",
+            snap: b"snap",
+            end_vv: "vv1",
+            outbox_uid: "out-1",
+            update_bytes: b"upd",
+            committed_version: "cv1",
+            new_salt: Some("salt-1"),
+            consumed_row_ids: &[],
+            now_iso: "2026-04-07T00:00:01.000Z",
+        },
     )
     .unwrap();
     assert!(!conflicted, "stale CAS revision must return Ok(false)");
@@ -190,20 +218,23 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
         42
     );
 
-    let committed = commit_peer_rebase_cas(
+    let committed = commit_peer_recovery_cas(
         &mut storage,
         &mut doc,
-        "note",
-        "loc-1",
-        Some("rev-current"),
-        "rev-next",
-        b"snap",
-        "vv1",
-        "out-1",
-        b"upd",
-        "cv1",
-        "salt-1",
-        "2026-04-07T00:00:02.000Z",
+        &PeerRecoveryCommit {
+            app_kind: "note",
+            local_id: "loc-1",
+            expected_prev_rev: Some("rev-current"),
+            new_rev: "rev-next",
+            snap: b"snap",
+            end_vv: "vv1",
+            outbox_uid: "out-1",
+            update_bytes: b"upd",
+            committed_version: "cv1",
+            new_salt: Some("salt-1"),
+            consumed_row_ids: &[],
+            now_iso: "2026-04-07T00:00:02.000Z",
+        },
     )
     .unwrap();
     assert!(committed);
@@ -217,6 +248,101 @@ fn peer_rebase_cas_persists_peer_salt_and_aborts_cleanly_on_cas_conflict() {
         .peer_id_for_document(&mut storage, "note", "loc-1")
         .unwrap();
     assert_ne!(rotated_peer, 42);
+}
+
+#[test]
+fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
+    let mut storage = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+
+    let remote_doc = create_document_with_peer_id(10).unwrap();
+    initialize_document_kind(&remote_doc, "note").unwrap();
+    set_document_text(&remote_doc, "Base committed").unwrap();
+    let remote_bytes = export_updates_since(&remote_doc, None).unwrap();
+    let committed_vv = encode_version_vector(&remote_doc);
+
+    let local_doc = create_document_with_peer_id(42).unwrap();
+    import_updates(&local_doc, &[&remote_bytes]).unwrap();
+    let before_local_vv = encode_version_vector(&local_doc);
+    set_document_text(&local_doc, "Base committed + unsent local edit").unwrap();
+    let local_delta = export_updates_since(&local_doc, Some(&before_local_vv)).unwrap();
+
+    let _ = upsert_document(
+        &mut storage,
+        &make_doc_record("loc-relay", "doc-relay", Some(&committed_vv)),
+    )
+    .unwrap();
+    append_history_updates(
+        &mut storage,
+        &[
+            DocumentHistoryUpdate {
+                id: "remote:base".to_owned(),
+                app_kind: "note".to_owned(),
+                local_id: "loc-relay".to_owned(),
+                update_data: encode_base64(&remote_bytes),
+                created_at: "2026-04-07T00:00:00.000Z".to_owned(),
+                state: HistoryUpdateState::SettledTail {
+                    origin: SettledTailOrigin::Remote,
+                    rekey_count: 0,
+                },
+            },
+            DocumentHistoryUpdate {
+                id: "local:unsent-1".to_owned(),
+                app_kind: "note".to_owned(),
+                local_id: "loc-relay".to_owned(),
+                update_data: encode_base64(&local_delta),
+                created_at: "2026-04-07T00:00:01.000Z".to_owned(),
+                state: HistoryUpdateState::QueuedLocal {
+                    update_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+                    rekey_count: 0,
+                    partial: None,
+                },
+            },
+        ],
+    )
+    .unwrap();
+
+    // 3. Server reports regressed frontier (peer 10 -> 0) -> triggers Relay!
+    let mut rng = TestRng(77);
+    let recovered = apply_peer_refusal_recovery(
+        &mut storage,
+        &mut rng,
+        42,
+        "user-1",
+        "note",
+        "loc-relay",
+        PeerRefusalKind::DependencyUncommitted,
+        &[DocumentPeerFrontier {
+            peer_id: "10".to_owned(),
+            committed_end_counter: 0,
+        }],
+        "2026-04-07T00:00:02.000Z",
+    )
+    .unwrap();
+    assert!(
+        recovered,
+        "regressed dependency frontier must trigger Relay"
+    );
+
+    // 4. Outbox must hold the relay update, AND reconstructing immediately (without
+    // any pull from server) MUST preserve the unsent local edit!
+    let queued = list_queued_history_updates(&mut storage, "note", "loc-relay").unwrap();
+    assert_eq!(queued.len(), 1);
+    assert!(matches!(queued[0].state, HistoryUpdateState::Outbox { .. }));
+    let recon = reconstruct_document_from_storage(&mut storage, "note", "loc-relay", 42).unwrap();
+    assert_eq!(
+        read_document_text(&recon.doc),
+        "Base committed + unsent local edit",
+        "Relay recovery MUST NOT lose QueuedLocal edits before server pull!"
+    );
+    assert!(
+        get_document(&mut storage, "note", "loc-relay")
+            .unwrap()
+            .unwrap()
+            .peer_salt
+            .is_none(),
+        "Relay must keep peer_salt unchanged"
+    );
 }
 
 #[test]
