@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="518" viewBox="0 0 600 518" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Writer projection deduplication and knownCitations omission</title>
+  <desc>A client queries POST /containers/writer-projections/query or /documents/writer-projections/query with knownCitations digests (up to 512 manifests, 512 KEK levels, and 64 organization directory states) from its same-organization verified-bundle cache. The API runs ordinary authorization and stored-evidence verification, serves uncached bundles once with reduced state, omits cited manifests into omittedBundles, stubs cited KEK levels with levelDigest plus containerManifestHistory, and nulls cited directory payloads. The client refills strictly from its cited bytes, restores omitted signed fields from each bundle's own manifest and body, and verifies the rebuilt projection identically; any mismatch triggers one no-hints refetch.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <style>
+      .canvas,.box,.kbox { fill: #fff; }
+      .band { fill: #f8fafc; }
+      .box,.edge { stroke: #4b5563; }
+      .kbox,.kedge { stroke: #b45309; stroke-dasharray: 5 3; }
+      .box,.kbox,.edge,.kedge { stroke-width: 1.25; }
+      .edge,.kedge { fill: none; }
+      .arrowhead { fill: #4b5563; }
+      .arrowhead-key { fill: #b45309; }
+      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+      .name { font-size: 14px; font-weight: 600; }
+      .colhead,.name { fill: #111827; }
+      .meta { fill: #4b5563; font-size: 12px; }
+      .mono { fill: #374151; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .klabel { fill: #92400e; font-size: 12px; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .colhead,.name { fill: #fafafa; }
+        .meta,.arrowhead { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+        .klabel { fill: #fbbf24; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox,.kedge { stroke: #fbbf24; }
+        .arrowhead-key { fill: #fbbf24; }
+      }
+    </style>
+  </defs>
+  <rect width="600" height="518" class="canvas"/>
+  <rect y="142" width="600" height="196" class="band"/>
+
+  <text x="16" y="24" class="colhead">1. CLIENT QUERY WITH VERIFIED-CACHE HINTS (SAME ORG ONLY)</text>
+
+  <rect x="16" y="36" width="568" height="86" rx="4" class="box"/>
+  <text x="28" y="56" class="name">POST /{containers,documents}/writer-projections/query</text>
+  <text x="28" y="74" class="mono">knownCitations: manifests (512) · kekLevels (512) · directories (64)</text>
+  <text x="28" y="93" class="meta">Digests come only from bytes this device durably verified; hints grant zero authority.</text>
+  <text x="28" y="109" class="meta">Lineage prefers target parents first, then recent verified bundles in the same org.</text>
+
+  <path d="M52 122 V166" class="edge" marker-end="url(#arrow)"/>
+  <text x="64" y="152" class="meta">Server authorizes and verifies stored evidence as usual</text>
+
+  <rect x="16" y="168" width="568" height="154" rx="4" class="kbox"/>
+  <text x="28" y="188" class="name">2. API DEDUPLICATED &amp; OMITTED RESPONSE</text>
+  <text x="28" y="208" class="mono">bundles{hash -&gt; bundle} · served once with reduced state</text>
+  <text x="28" y="226" class="mono">omittedBundles[] · cited manifest hashes held by client</text>
+  <text x="28" y="244" class="mono">KEK level stub · {levelDigest, containerManifestHistory}</text>
+  <text x="28" y="262" class="mono">organizationPayloads[] · payload: null on directory-hint hit</text>
+  <text x="28" y="284" class="meta">Unknown hints are ignored; every omitted hash MUST be cited by the projection.</text>
+  <text x="28" y="302" class="meta">Any rotated KEK, new wrap, or changed bundle yields a new digest and travels in full.</text>
+
+  <path d="M52 322 V366" class="kedge" marker-end="url(#key-arrow)"/>
+  <text x="64" y="350" class="klabel">Client reconstructs before any cache or verifier inspects the projection</text>
+
+  <rect x="16" y="368" width="276" height="114" rx="4" class="box"/>
+  <text x="28" y="388" class="name">3a. Exact refill &amp; verification</text>
+  <text x="28" y="408" class="meta">1. Refill omitted items strictly from</text>
+  <text x="28" y="424" class="meta">the request's own cited cache bytes.</text>
+  <text x="28" y="440" class="meta">2. Restore omitted reduced-state fields</text>
+  <text x="28" y="456" class="meta">from signed manifest + body only.</text>
+  <text x="28" y="472" class="meta">3. Recompute hashes &amp; verify lineage.</text>
+
+  <path d="M292 425 H312" class="edge" marker-end="url(#arrow)"/>
+
+  <rect x="314" y="368" width="270" height="114" rx="4" class="box"/>
+  <text x="326" y="388" class="name">3b. Fail-closed fallback</text>
+  <text x="326" y="408" class="meta">Missing cited bundle, uncited null</text>
+  <text x="326" y="424" class="meta">directory payload, or KEK stub</text>
+  <text x="326" y="440" class="meta">citation mismatch rejects the response</text>
+  <text x="326" y="456" class="meta">and triggers one clean refetch with</text>
+  <text x="326" y="472" class="mono">knownCitations omitted.</text>
+
+  <text x="16" y="504" class="meta">Wire optimization only: security properties are identical to an unhinted full projection.</text>
+</svg>
