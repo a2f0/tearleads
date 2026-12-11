@@ -110,7 +110,7 @@ impl WasmSyncRuntime {
                         "syncReadModel",
                         Some(st.workflow_id),
                         false,
-                        encode_sync_error_payload(&err),
+                        encode_sync_error_payload(&err, false),
                     )),
                 }
             }
@@ -179,7 +179,7 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
                 "syncReadModel",
                 Some(st.workflow_id),
                 false,
-                encode_sync_error_payload(&err),
+                encode_sync_error_payload(&err, false),
             ),
             invalidate: &[],
         },

@@ -47,8 +47,15 @@ impl RecordedHttpStep {
     }
 }
 
-pub(crate) const fn is_mutating_http_method(method: HttpMethod) -> bool {
-    !matches!(method, HttpMethod::Get)
+/// Returns `true` when `req` could mutate remote server state (any non-GET
+/// request except known read-only POST endpoints such as `/auth/challenge` or
+/// `/query` projection queries).
+pub(crate) fn is_mutating_http_request(req: &HttpRequest) -> bool {
+    if matches!(req.method, HttpMethod::Get) {
+        return false;
+    }
+    let path = req.url.split(['?', '#']).next().unwrap_or("");
+    !(path.ends_with("/auth/challenge") || path.ends_with("/query"))
 }
 
 impl Drop for RecordedHttpStep {
@@ -304,10 +311,11 @@ where
 }
 
 /// Encodes a [`SyncError`] into a compact JSON error payload with optional
-/// HTTP `status` and structured `errorCode`.
+/// HTTP `status`, structured `errorCode`, and `serverMayHaveCommitted: true`
+/// when a prior mutating request in the workflow may already have committed.
 #[inline(never)]
-pub(crate) fn encode_sync_error_payload(err: &SyncError) -> Value {
-    match err {
+pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committed: bool) -> Value {
+    let mut payload = match err {
         SyncError::HttpStatus {
             status,
             code,
@@ -338,7 +346,11 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError) -> Value {
             "errorCode": "account_suspended",
         }),
         other => json!({ "error": other.to_string() }),
+    };
+    if server_may_have_committed && let Some(map) = payload.as_object_mut() {
+        map.insert("serverMayHaveCommitted".to_owned(), Value::Bool(true));
     }
+    payload
 }
 
 /// Formats a finished remote workflow envelope for `lastWorkflowResult`.

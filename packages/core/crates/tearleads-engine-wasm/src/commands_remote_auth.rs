@@ -23,8 +23,14 @@ pub(crate) use crate::commands_remote_auth_parse::{AuthWorkflowSpec, parse_auth_
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
+struct AuthExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
+    storage: &'a mut HostStoragePort<'s, H>,
+    client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
+    rng: &'a mut HostRng<'r, H>,
+    now_iso: &'a str,
+}
+
 /// Executes a tape-driven auth/device/2FA/sessions workflow against concrete ports.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
@@ -32,78 +38,111 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
     spec: &AuthWorkflowSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let crypto = &PureRustBulkCrypto;
+    let mut ctx = AuthExecCtx {
+        storage,
+        client,
+        rng,
+        now_iso,
+    };
     match spec {
-        AuthWorkflowSpec::Register {
+        AuthWorkflowSpec::Register { .. } => execute_register(&mut ctx, spec),
+        AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::EnrollDevice { .. } => {
+            execute_device_enrollment(&mut ctx, spec)
+        }
+        AuthWorkflowSpec::ListDevices { .. } | AuthWorkflowSpec::RenameDevice { .. } => {
+            execute_device_list_or_rename(&mut ctx, spec)
+        }
+        AuthWorkflowSpec::RemoveDevice { .. } | AuthWorkflowSpec::RotateDeviceKeyEpoch { .. } => {
+            execute_device_remove_or_rotate(&mut ctx, spec)
+        }
+        _ => execute_two_factor_and_sessions(ctx.client, ctx.rng, spec),
+    }
+}
+
+fn execute_register<H: EngineHostCallbacks>(
+    ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
+    spec: &AuthWorkflowSpec,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let AuthWorkflowSpec::Register {
+        root_keys,
+        accepted_legal_terms_version,
+        user_id,
+        root_container_id,
+        device_label,
+        device_descriptor,
+        organization_profile_name,
+        roster_profile_nickname,
+        system_containers,
+    } = spec
+    else {
+        return Err(SyncError::Protocol("expected register spec".to_owned()));
+    };
+    let outcome = register_user(
+        ctx.storage,
+        ctx.client,
+        &PureRustBulkCrypto,
+        ctx.rng,
+        &RegisterUserInput {
             root_keys,
             accepted_legal_terms_version,
-            user_id,
-            root_container_id,
-            device_label,
-            device_descriptor,
-            organization_profile_name,
-            roster_profile_nickname,
+            user_id: user_id.as_deref(),
+            root_container_id: root_container_id.as_deref(),
+            device_label: device_label.as_deref(),
+            device_descriptor: device_descriptor.as_ref(),
+            organization_profile_name: organization_profile_name.as_deref(),
+            roster_profile_nickname: roster_profile_nickname.as_deref(),
             system_containers,
-        } => {
-            let outcome = register_user(
-                storage,
-                client,
-                crypto,
-                rng,
-                &RegisterUserInput {
-                    root_keys,
-                    accepted_legal_terms_version,
-                    user_id: user_id.as_deref(),
-                    root_container_id: root_container_id.as_deref(),
-                    device_label: device_label.as_deref(),
-                    device_descriptor: device_descriptor.as_ref(),
-                    organization_profile_name: organization_profile_name.as_deref(),
-                    roster_profile_nickname: roster_profile_nickname.as_deref(),
-                    system_containers,
-                    now_iso,
-                },
-            )?;
-            let (data, slices) = match outcome {
-                RegisterUserOutcome::Registered(id) => (
-                    json!({
-                        "outcome": "registered",
-                        "userId": id.user_id,
-                        "organizationId": id.organization_id,
-                        "rootContainerId": id.root_container_id,
-                        "rootBundleDigest": id.root_bundle_digest,
-                        "rootMetadataDocumentId": id.root_metadata_document_id,
-                        "organizationMetadataContainerId": id.organization_metadata_container_id,
-                        "rosterProfileContainerId": id.roster_profile_container_id,
-                        "deviceId": id.device_keys.device_id,
-                        "deviceChainStateHash": id.device_chain_state_hash,
-                        "loginChallenge": id.login_challenge,
-                        "commitLsn": id.commit_lsn,
-                        "commitLsnMode": id.commit_lsn_mode,
-                        "committedUpdateIds": id.committed_update_ids,
-                    }),
-                    vec!["runtime", "explorer", "org-manager", "system-monitor"],
-                ),
-                RegisterUserOutcome::LegalTermsOutdated {
-                    accepted_version,
-                    message,
-                } => (
-                    json!({
-                        "outcome": "legal_terms_outdated",
-                        "acceptedVersion": accepted_version,
-                        "message": message,
-                    }),
-                    Vec::new(),
-                ),
-                RegisterUserOutcome::DuplicateSigningKey { message } => (
-                    json!({
-                        "outcome": "duplicate_signing_key",
-                        "message": message,
-                    }),
-                    Vec::new(),
-                ),
-            };
-            Ok((data, slices))
-        }
+            now_iso: ctx.now_iso,
+        },
+    )?;
+    let (data, slices) = match outcome {
+        RegisterUserOutcome::Registered(id) => (
+            json!({
+                "outcome": "registered",
+                "userId": id.user_id,
+                "organizationId": id.organization_id,
+                "rootContainerId": id.root_container_id,
+                "rootBundleDigest": id.root_bundle_digest,
+                "rootMetadataDocumentId": id.root_metadata_document_id,
+                "organizationMetadataContainerId": id.organization_metadata_container_id,
+                "rosterProfileContainerId": id.roster_profile_container_id,
+                "deviceId": id.device_keys.device_id,
+                "deviceChainStateHash": id.device_chain_state_hash,
+                "loginChallenge": id.login_challenge,
+                "commitLsn": id.commit_lsn,
+                "commitLsnMode": id.commit_lsn_mode,
+                "committedUpdateIds": id.committed_update_ids,
+            }),
+            vec!["runtime", "explorer", "org-manager", "system-monitor"],
+        ),
+        RegisterUserOutcome::LegalTermsOutdated {
+            accepted_version,
+            message,
+        } => (
+            json!({
+                "outcome": "legal_terms_outdated",
+                "acceptedVersion": accepted_version,
+                "message": message,
+            }),
+            Vec::new(),
+        ),
+        RegisterUserOutcome::DuplicateSigningKey { message } => (
+            json!({
+                "outcome": "duplicate_signing_key",
+                "message": message,
+            }),
+            Vec::new(),
+        ),
+    };
+    Ok((data, slices))
+}
+
+fn execute_device_enrollment<H: EngineHostCallbacks>(
+    ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
+    spec: &AuthWorkflowSpec,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let crypto = &PureRustBulkCrypto;
+    match spec {
         AuthWorkflowSpec::DeviceStateRead {
             user_id,
             root_signing_public_key,
@@ -111,23 +150,23 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
             self_pin_root,
         } => {
             if *self_pin_root {
-                let api_origin = client.api_origin().to_owned();
+                let api_origin = ctx.client.api_origin().to_owned();
                 let _ = self_pin_root_identity(
-                    storage,
+                    ctx.storage,
                     &api_origin,
                     user_id,
                     root_signing_public_key,
                     root_recovery_public_key,
-                    now_iso,
+                    ctx.now_iso,
                 )?;
             }
             let snap = fetch_optional_verified_device_chain(
-                storage,
-                client,
+                ctx.storage,
+                ctx.client,
                 user_id,
                 root_signing_public_key,
                 root_recovery_public_key,
-                now_iso,
+                ctx.now_iso,
             )?;
             let data = match snap {
                 None => json!({ "present": false }),
@@ -153,15 +192,15 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
             descriptor,
         } => {
             let outcome = enroll_user_device(
-                storage,
-                client,
+                ctx.storage,
+                ctx.client,
                 crypto,
-                rng,
+                ctx.rng,
                 user_id,
                 root_keys,
                 label.as_deref(),
                 descriptor.as_ref(),
-                now_iso,
+                ctx.now_iso,
             )?;
             let data = match outcome {
                 DeviceEnrollmentOutcome::Enrolled {
@@ -183,6 +222,18 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
             };
             Ok((data, vec!["runtime", "system-monitor"]))
         }
+        _ => Err(SyncError::Protocol(
+            "unexpected auth workflow variant in enrollment handler".to_owned(),
+        )),
+    }
+}
+
+fn execute_device_list_or_rename<H: EngineHostCallbacks>(
+    ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
+    spec: &AuthWorkflowSpec,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let crypto = &PureRustBulkCrypto;
+    match spec {
         AuthWorkflowSpec::ListDevices {
             user_id,
             root_signing_public_key,
@@ -191,15 +242,15 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
             current_device_id,
         } => {
             let devices = list_user_devices(
-                storage,
-                client,
+                ctx.storage,
+                ctx.client,
                 crypto,
                 user_id,
                 root_signing_public_key,
                 root_recovery_public_key,
                 unwrap_secret_key,
                 current_device_id.as_deref(),
-                now_iso,
+                ctx.now_iso,
             )?;
             let items: Vec<Value> = devices
                 .into_iter()
@@ -229,17 +280,17 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
             new_label,
         } => {
             let res = rename_user_device(
-                storage,
-                client,
+                ctx.storage,
+                ctx.client,
                 crypto,
-                rng,
+                ctx.rng,
                 user_id,
                 root_signing_public_key,
                 root_recovery_public_key,
                 actor.borrow(),
                 target_device_id,
                 new_label.as_deref(),
-                now_iso,
+                ctx.now_iso,
             )?;
             Ok((
                 json!({
@@ -251,6 +302,18 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
                 vec!["runtime", "system-monitor"],
             ))
         }
+        _ => Err(SyncError::Protocol(
+            "unexpected auth workflow variant in device list/rename handler".to_owned(),
+        )),
+    }
+}
+
+fn execute_device_remove_or_rotate<H: EngineHostCallbacks>(
+    ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
+    spec: &AuthWorkflowSpec,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let crypto = &PureRustBulkCrypto;
+    match spec {
         AuthWorkflowSpec::RemoveDevice {
             user_id,
             root_signing_public_key,
@@ -259,16 +322,16 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
             target_device_id,
         } => {
             let res = remove_user_device(
-                storage,
-                client,
+                ctx.storage,
+                ctx.client,
                 crypto,
-                rng,
+                ctx.rng,
                 user_id,
                 root_signing_public_key,
                 root_recovery_public_key,
                 actor.borrow(),
                 target_device_id,
-                now_iso,
+                ctx.now_iso,
             )?;
             Ok((
                 json!({
@@ -289,15 +352,15 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
             actor,
         } => {
             let res = rotate_user_device_key_epoch(
-                storage,
-                client,
+                ctx.storage,
+                ctx.client,
                 crypto,
-                rng,
+                ctx.rng,
                 user_id,
                 root_signing_public_key,
                 root_recovery_public_key,
                 actor.borrow(),
-                now_iso,
+                ctx.now_iso,
             )?;
             Ok((
                 json!({
@@ -309,6 +372,18 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
                 vec!["runtime", "system-monitor"],
             ))
         }
+        _ => Err(SyncError::Protocol(
+            "unexpected auth workflow variant in device remove/rotate handler".to_owned(),
+        )),
+    }
+}
+
+fn execute_two_factor_and_sessions<H: EngineHostCallbacks>(
+    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
+    spec: &AuthWorkflowSpec,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    match spec {
         AuthWorkflowSpec::TwoFactorStatus => {
             let st = get_two_factor_status(client)?;
             Ok((encode_two_factor_status(&st), Vec::new()))
@@ -403,6 +478,9 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
                 },
             ))
         }
+        _ => Err(SyncError::Protocol(
+            "unexpected auth workflow variant in 2FA/session handler".to_owned(),
+        )),
     }
 }
 

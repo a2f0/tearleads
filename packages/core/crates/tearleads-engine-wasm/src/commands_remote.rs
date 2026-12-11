@@ -28,7 +28,7 @@ use crate::remote_secrets::{
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
     RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
-    http_request_digest, is_mutating_http_method, push_invalidation_effect,
+    http_request_digest, is_mutating_http_request, push_invalidation_effect,
     run_in_remote_savepoint,
 };
 use crate::session_state::WasmEngineState;
@@ -200,7 +200,7 @@ impl WasmSyncRuntime {
                     session_user_id: self.engine.session().map(|s| s.user_id.clone()),
                     claim_token_digest,
                     pending_request_digest: http_request_digest(&request),
-                    pending_request_mutating: is_mutating_http_method(request.method),
+                    pending_request_mutating: is_mutating_http_request(&request),
                     now_ms,
                     now_iso,
                     completed,
@@ -336,9 +336,17 @@ impl WasmSyncRuntime {
         };
         match self.run_tape_step(host, &step_input, &mut st.completed, &mut st.rng_tape) {
             RemoteStepOutcome::Yield(next_request) => {
+                if st.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
+                    return Some(encode_step_limit_result(
+                        kind,
+                        operation,
+                        st.workflow_id,
+                        &st.completed,
+                    ));
+                }
                 st.request_id = self.driver.alloc_request_id();
                 st.pending_request_digest = http_request_digest(&next_request);
-                st.pending_request_mutating = is_mutating_http_method(next_request.method);
+                st.pending_request_mutating = is_mutating_http_request(&next_request);
                 self.schedule_remote_http(
                     RemoteWorkflowOpState::Tape(Box::new(st)),
                     next_request,
@@ -464,7 +472,7 @@ impl WasmSyncRuntime {
                 },
                 Err(err) => RemoteStepOutcome::Finished {
                     ok: false,
-                    payload: encode_sync_error_payload(&err),
+                    payload: encode_sync_error_payload(&err, may_have_committed),
                     invalidate_slices: Vec::new(),
                 },
             }

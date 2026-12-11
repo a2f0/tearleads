@@ -112,6 +112,7 @@ fn resolve_slice_badge_counts<H: EngineHostCallbacks>(
     let rev_key = (
         state.slice_revision(SliceId::Explorer).0,
         state.slice_revision(SliceId::SyncQueues).0,
+        state.slice_revision(SliceId::DocumentSession).0,
     );
     if let Some(cached) = state.slice_badge_counts.get(rev_key, org_filter) {
         return Ok(cached);

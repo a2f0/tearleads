@@ -33,7 +33,7 @@ bun run perf:rust-core -- --record --id <NNN-name> --label '<what changed>' \
 Companion Rust/WASM profiling commands live in [`@tearleads/core`](../core/README.md#commands):
 `bun run perf:wasm-size` (`--symbols --top 40 --out <path> --diff <base.json>`,
 plus `--engine` for `tearleads-engine-wasm`) attributes WASM binary sections
-and crate/function code size against the `600,000 B` (`1,350,000 B` for
+and crate/function code size against the `600,000 B` (`1,750,000 B` for
 `--engine`) gzip budget, and `bun run perf:rust-native` (`bench:rust` /
 `profile:rust`) measures pure native Rust latency and per-operation heap churn
 (`Allocs/op`, `Alloc B/op`, `Peak Live B`).

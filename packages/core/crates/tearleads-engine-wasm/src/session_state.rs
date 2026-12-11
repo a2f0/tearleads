@@ -60,7 +60,7 @@ const MAX_CACHED_BADGE_ORGS: usize = 16;
 /// while their revisions remain unchanged.
 #[derive(Debug, Default)]
 pub(crate) struct SliceBadgeCountCache {
-    revision_key: Option<(u64, u64)>,
+    revision_key: Option<(u64, u64, u64)>,
     by_org: BTreeMap<Option<String>, (usize, usize)>,
 }
 
@@ -70,7 +70,11 @@ impl SliceBadgeCountCache {
         self.by_org.clear();
     }
 
-    pub(crate) fn get(&self, rev_key: (u64, u64), org: Option<&str>) -> Option<(usize, usize)> {
+    pub(crate) fn get(
+        &self,
+        rev_key: (u64, u64, u64),
+        org: Option<&str>,
+    ) -> Option<(usize, usize)> {
         if self.revision_key != Some(rev_key) {
             return None;
         }
@@ -79,7 +83,7 @@ impl SliceBadgeCountCache {
 
     pub(crate) fn insert(
         &mut self,
-        rev_key: (u64, u64),
+        rev_key: (u64, u64, u64),
         org: Option<&str>,
         counts: (usize, usize),
     ) {
@@ -149,7 +153,10 @@ impl WasmEngineState {
                 if let Some(rev) = self.slice_revisions.get_mut(idx) {
                     *rev = rev.next();
                 }
-                if matches!(slice, SliceId::Explorer | SliceId::SyncQueues) {
+                if matches!(
+                    slice,
+                    SliceId::Explorer | SliceId::SyncQueues | SliceId::DocumentSession
+                ) {
                     self.slice_badge_counts.clear();
                 }
             }

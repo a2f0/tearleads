@@ -218,8 +218,7 @@ where
         crypto,
         rng,
         &ctx,
-        &root_container,
-        &roster_container,
+        (&root_container, &roster_container),
         &roster_profile_local_id,
         input.roster_profile_nickname,
         commit_ts_secs,
@@ -419,17 +418,16 @@ fn build_org_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_roster_profile_doc<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     ctx: &RegistrationAuthorContext<'_>,
-    root_container: &BuiltContainerPlan,
-    roster_container: &BuiltContainerPlan,
+    containers: (&BuiltContainerPlan, &BuiltContainerPlan),
     local_id: &str,
     nickname: Option<&str>,
     commit_ts_secs: i64,
 ) -> Result<BuiltSeededDocument, SyncError> {
+    let (root_container, roster_container) = containers;
     let doc_id = derive_stable_document_id(local_id);
     let mut fields = BTreeMap::new();
     fields.insert(

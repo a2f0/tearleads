@@ -275,3 +275,51 @@ fn session_actor_transition_aborts_inflight_workflow_and_reinit_wipes_stashed_se
     );
     assert_eq!(stale_claim["result"]["found"], false);
 }
+
+#[test]
+fn mutating_post_200_parse_failure_sets_server_may_have_committed_while_400_does_not() {
+    let (host, mut state) = setup_authed_sync();
+    // 1. Mutating POST returns 200 OK with malformed body (missing recoveryCodes):
+    //    local savepoint rolls back and lastWorkflowResult MUST flag serverMayHaveCommitted.
+    let s1 = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "twoFactorRegenerateRecoveryCodes",
+            "claimToken": "parse-fail-claim-0123456789abcdef",
+            "code": "123456",
+            "method": "totp",
+        }),
+    );
+    let wf1 = first_send_http_id(&s1);
+    let failed_200 = deliver_json(&host, &mut state, wf1, 200, &json!({ "unexpected": true }));
+    let res1 = &failed_200["result"]["lastWorkflowResult"];
+    assert_eq!(res1["ok"], false);
+    assert_eq!(res1["serverMayHaveCommitted"], true);
+
+    // 2. Clean 400 rejection on the same mutating endpoint proves no server commit occurred.
+    let s2 = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "twoFactorRegenerateRecoveryCodes",
+            "claimToken": "reject-400-claim-0123456789abcdef",
+            "code": "000000",
+            "method": "totp",
+        }),
+    );
+    let wf2 = first_send_http_id(&s2);
+    let rejected_400 = deliver_json(
+        &host,
+        &mut state,
+        wf2,
+        400,
+        &json!({ "code": "invalid_totp", "error": "Invalid code" }),
+    );
+    let res2 = &rejected_400["result"]["lastWorkflowResult"];
+    assert_eq!(res2["ok"], false);
+    assert_eq!(res2["status"], 400);
+    assert!(res2.get("serverMayHaveCommitted").is_none());
+}
