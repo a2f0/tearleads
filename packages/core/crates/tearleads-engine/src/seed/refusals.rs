@@ -69,7 +69,7 @@ pub const OUTBOUND_DOCUMENT_REFUSALS: &[DocumentRefusalSpec] = &[
         key: "original-writer-offline",
         code: "peer_ownership_terminal",
         title: "Refusal: Original Writer Offline",
-        body: "Queued edit builds on another writer's change that a server restore lost. It waits until that writer's device sends the change again.",
+        body: "Queued edit builds on another writer's change that a server restore lost. It stays refused until that writer edits the document again and this edit is retried.",
         message: "This edit depends on another writer's changes the server has not committed (409).",
     },
 ];

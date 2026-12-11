@@ -100,7 +100,7 @@ export const OUTBOUND_DOCUMENT_REFUSALS: readonly DocumentRefusalSpec[] = [
     title: "Refusal: Rekey Attempts Exhausted",
   },
   {
-    body: "Queued edit builds on another writer's change that a server restore lost. It waits until that writer's device sends the change again.",
+    body: "Queued edit builds on another writer's change that a server restore lost. It stays refused until that writer edits the document again and this edit is retried.",
     code: "peer_ownership_terminal",
     key: "original-writer-offline",
     message:

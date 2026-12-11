@@ -96,6 +96,14 @@ fn local_sync_refusals_seeds_all_16_and_17_fixtures_idempotently() {
         ),
         1
     );
+    // The offline original writer's edit is a document held by its refusal.
+    assert_eq!(
+        count_rows(
+            &mut db,
+            r#"SELECT COUNT(*) FROM "documents" WHERE "sync_failure_code" = 'peer_ownership_terminal'"#
+        ),
+        1
+    );
     // 2 blocked container creates + 3 refused doc moves + 1 detached pending container move = 6 intents.
     assert_eq!(list_all_local_intents(&mut db, 50).unwrap().len(), 6);
     assert_eq!(
