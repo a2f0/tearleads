@@ -22,7 +22,7 @@ import {
   wrapper,
 } from "../../../../test/helpers/billingPanelTestKit";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
-import { createAppHostConfig } from "../../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";
@@ -238,7 +238,7 @@ test("startTrial and subscribe drop synchronous double submissions before re-ren
     purchaseSync,
     reset: () => Promise.resolve(),
   } as never;
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     createPurchases: () => purchases,
     wsUrl: "ws://localhost",

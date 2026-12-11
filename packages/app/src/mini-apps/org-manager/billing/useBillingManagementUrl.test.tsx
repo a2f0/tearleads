@@ -1,10 +1,8 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
-import {
-  createAppHostConfig,
-  type OpenSubscriptionManagementFn,
-} from "../../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
+import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as LogProvider from "../../../providers/logging/LogProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
@@ -58,7 +56,7 @@ function renderOpenManagementHook(
 ) {
   const onNativeManagementClosed = mock(() => undefined);
   const logged = stubLog();
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     openSubscriptionManagement,
     wsUrl: "ws://localhost",
@@ -388,7 +386,7 @@ test("useOpenSubscriptionManagement clears errors and drops stale callbacks on s
     });
   const onNativeManagementClosed = mock(() => undefined);
   stubLog();
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     openSubscriptionManagement,
     wsUrl: "ws://localhost",

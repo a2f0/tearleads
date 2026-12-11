@@ -37,7 +37,7 @@ function installClipboard(writeText: Clipboard["writeText"]): void {
   });
 }
 
-const TEST_BUILD_INFO = createAppBuildInfo({
+const STAMPED_BUILD_INFO = createAppBuildInfo({
   commit: "abc1234",
   packageVersionsJson: JSON.stringify({
     app: "0.2.3",
@@ -50,7 +50,7 @@ const TEST_BUILD_INFO = createAppBuildInfo({
 function openMonitor() {
   const view = renderPane({
     hostConfig: createTestHostConfig().withOverrides({
-      buildInfo: TEST_BUILD_INFO,
+      buildInfo: STAMPED_BUILD_INFO,
     }),
     pinSystemMonitor: false,
   });
@@ -108,10 +108,32 @@ test("environment tab reports build identity from the host config", async () => 
   view.unmount();
 });
 
+test("environment tab reports a build the bundler did not stamp as unknown", async () => {
+  const view = renderPane({
+    hostConfig: createTestHostConfig(),
+    pinSystemMonitor: false,
+  });
+  openSystemMonitor(view);
+  fireEvent.click(await view.findByRole("tab", { name: "Environment" }));
+
+  for (const label of [
+    ENVIRONMENT_LABELS.appVersion,
+    ENVIRONMENT_LABELS.buildCommit,
+  ]) {
+    const cells = view.getByText(label).closest("tr")?.querySelectorAll("td");
+    expect(cells?.[cells.length - 1]?.textContent).toBe("unknown");
+  }
+  expect(
+    view.getByText(ENVIRONMENT_LABELS.platform).closest("tr")?.textContent,
+  ).toContain("web");
+
+  view.unmount();
+});
+
 test("environment tab reports the native build number from the host config reader", async () => {
   const view = renderPane({
     hostConfig: createTestHostConfig().withOverrides({
-      buildInfo: TEST_BUILD_INFO,
+      buildInfo: STAMPED_BUILD_INFO,
       readNativeBuildNumber: () => Promise.resolve("1042"),
     }),
     pinSystemMonitor: false,

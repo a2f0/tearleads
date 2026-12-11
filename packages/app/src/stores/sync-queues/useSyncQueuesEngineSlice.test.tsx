@@ -8,7 +8,7 @@ import {
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import {
   type EngineHostContextValue,
   EngineProvider,
@@ -117,7 +117,7 @@ test("useRecoverySummary projects partial live Rust sync-queues slice when legac
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: async () => createEngineClient(transport),
     wsUrl: "ws://localhost:3001/events",
@@ -283,7 +283,7 @@ test("useRecoverySummary preserves full SQLite counts when dbReady and useQueueR
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: async () => createEngineClient(transport),
     wsUrl: "ws://localhost:3001/events",

@@ -14,7 +14,7 @@ import {
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   type EngineHostContextValue,
@@ -166,7 +166,7 @@ test("useOptionalEngineSlice isolates slices, stabilizes params, and resets sync
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: async () => createEngineClient(transport),
     wsUrl: "ws://localhost:3001/events",
@@ -269,7 +269,7 @@ test.if(isNativeLibraryAvailable())(
       return null;
     }
 
-    const hostConfig = createAppHostConfig({
+    const hostConfig = createHostConfigForTest({
       apiBaseUrl: "http://localhost:3001",
       createEngineClient: async () => {
         const nativeEngine = openNativeMemoryEngine({
