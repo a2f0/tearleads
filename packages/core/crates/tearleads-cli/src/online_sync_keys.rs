@@ -158,6 +158,15 @@ impl SyncKeyContext {
             WriterKeyIdentity::new(user_id, "root", root_fp),
             root_pk.to_vec(),
         );
+        // Recovery-key CLI writers (restore-keepass, restore-matrix-secrets, and
+        // @tearleads/client-sdk author.ts) sign containers and documents using
+        // device ID `signing-key:<root_fp>` with the user's pinned root signing key.
+        // Registering it here ensures ls, backup, export-*, and fs verify those
+        // items through the same pinned root identity without trusting wire keys.
+        let _ = self.writer_public_keys.insert(
+            WriterKeyIdentity::new(user_id, &format!("signing-key:{root_fp}"), root_fp),
+            root_pk.to_vec(),
+        );
         for dev in devices {
             let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key else {
                 continue;

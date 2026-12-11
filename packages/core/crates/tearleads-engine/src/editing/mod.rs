@@ -1,0 +1,102 @@
+//! Interactive CRDT document editing sessions across all 26 kinds, document
+//! history timeline replay / founding-update inspection / scratch verification
+//! / field & text blame, bounded FTS5/calendar/container lazy backfill, and
+//! device-first local projection coordination.
+
+/// Bounded incremental FTS5 search, calendar, and container-search lazy backfill.
+pub mod backfill;
+mod backfill_queries;
+/// Structured field-level, row-level, and text-span writer attribution/blame.
+pub mod blame;
+mod blame_types;
+mod container_primary_doc;
+/// Unified typed error model for interactive editing, history, backfill, and projections.
+pub mod error;
+/// Document history timeline replay (`DocumentHistoryViewer`).
+pub mod history;
+/// Pure snapshot comparison between adjacent history stops.
+pub mod history_diff;
+/// Founding-update replay and scratch-state history verification.
+pub mod history_verify;
+/// Device-first local projection coordinator (`LocalProjectionStore` semantics).
+pub mod local_projection;
+/// SQLite queries and mutations for container nodes, hydrated summaries, and primary documents.
+pub mod local_projection_queries;
+/// Pending content and attachment download queue queries.
+pub mod pending_downloads;
+/// Reconcile signal latches, foreground pause gate, and remote container growth.
+pub mod reconcile_signals;
+/// Dormant recovery folder queries and revision-gated explicit discard.
+pub mod recovery_folders;
+/// Stateful in-memory interactive CRDT document session manager (`DocumentSessionManager`).
+pub mod session;
+mod session_manager;
+/// Fine-grained CRDT edit operators over `LoroDoc` across all 26 kinds.
+pub mod session_ops;
+mod session_ops_validate;
+mod session_persist;
+mod session_refresh;
+/// Explicit lifecycle state machine for open interactive document sessions.
+pub mod session_state;
+/// Session options, edit operations, snapshot shapes, and icon/access helpers.
+pub mod session_types;
+
+pub use backfill::{
+    CALENDAR_INDEXABLE_DOCUMENT_KINDS, DEFAULT_BACKFILL_BATCH_LIMIT, IndexBackfillBatchResult,
+    IndexBackfillProgress, is_calendar_indexable_kind, read_index_backfill_progress,
+    run_index_backfill_batch, run_index_backfill_batch_with_cursor,
+};
+pub use blame::{
+    CharacterOpId, DocumentAttributionInterval, DocumentBlameRange, DocumentBlameReport,
+    DocumentCharacterBlame, DocumentCharacterBlameSummary, DocumentContributor, DocumentFieldBlame,
+    DocumentRowBlame, DocumentTextBlameSummary, FieldEditor, MAX_BLAME_CHARACTER_COUNT,
+    OpIdAttribution, PeerWriterAttribution, TextCharBlameSource, compute_document_blame_report,
+    extract_field_editors, extract_text_char_blame_source, resolve_op_id_attribution,
+    summarize_document_blame, summarize_document_contributors, summarize_field_blame,
+    writer_by_peer_id,
+};
+pub use container_primary_doc::set_container_primary_document;
+pub use error::EditingError;
+pub use history::{
+    DocumentHistoryStop, DocumentHistoryViewer, HistoryVersionEntry, order_history_stops,
+    order_history_stops_by_lamport, read_document_history_view,
+};
+pub use history_diff::{
+    DocumentHistoryAttachmentsChange, DocumentHistoryChange, DocumentHistoryRowChange,
+    DocumentHistoryRowsChange, DocumentHistoryTextChange, DocumentHistoryView,
+    compare_document_history_views,
+};
+pub use history_verify::{
+    DocumentFoundingUpdate, HistoryVerificationVerdict, ScratchHistoryVerification,
+    read_founding_update, read_local_founding_update_from_storage,
+    verify_remote_history_against_local, verify_update_sequence_in_scratch,
+};
+pub use local_projection::{
+    DiscoveredDocumentTarget, LocalProjectionCoordinator, LocalProjectionHydrationStatus,
+    LocalProjectionReconcileReason, LocalProjectionReconcileSignal, LocalProjectionSnapshot,
+    ReconcileSignalState, has_remote_backed_container_membership_growth,
+    is_reconcilable_container_node, is_remote_backed_container_node,
+};
+pub use local_projection_queries::{
+    ContainerProjectionDelta, ProjectionContainerNode, ProjectionDocumentSummary,
+    compute_container_metadata_ready, load_container_projection_nodes, load_document_summary,
+    query_container_document_summaries,
+};
+pub use pending_downloads::{
+    PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
+    list_pending_downloads,
+};
+pub use recovery_folders::{RecoveryFolder, discard_recovery_folder, list_recovery_folders};
+pub use session::{DocumentSession, DocumentSessionManager};
+pub use session_manager::ApplySessionEditRequest;
+pub use session_ops::replace_document_attachment;
+pub use session_state::{
+    DocumentSessionLifecycle, DocumentSessionStateEvent, transition_session_lifecycle,
+};
+pub use session_types::{
+    CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentSessionCommitMode,
+    DocumentSessionEdit, DocumentSessionSnapshot, DocumentSessionWriteAccess,
+    OpenDocumentSessionOptions, TextSpliceEncoding, can_write_effective_access_level,
+    normalize_effective_access_level, normalize_icon_id, read_stored_document_icon,
+    write_stored_document_icon,
+};

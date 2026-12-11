@@ -1,3 +1,4 @@
+import type { EngineSessionMethods } from "./engineSessionTypes";
 import type { EngineWasmHostState } from "./engineWasmState";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type {
@@ -197,7 +198,7 @@ export interface EngineDeviceEnrollmentSummary {
   readonly updatedAt: string;
 }
 
-export interface EngineDomainMethods {
+export interface EngineDomainMethods extends EngineSessionMethods {
   version(): EngineWasmVersionInfo;
   migrateSchema(): EngineWasmMigrateResult;
   upsertContainer(params: EngineWasmContainerInput): { readonly id: string };
@@ -214,6 +215,7 @@ export interface EngineDomainMethods {
     options?: { readonly force?: boolean },
   ): {
     readonly deletedCount: number;
+    readonly retainedSessionIds?: ReadonlyArray<string>;
   };
   searchContainers(query: string, limit?: number): ReadonlyArray<string>;
   recordContainerTombstone(

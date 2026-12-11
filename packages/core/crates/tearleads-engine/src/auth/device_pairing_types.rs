@@ -1,0 +1,229 @@
+//! Data types and explicit lifecycle state machine for [`super::device_pairing`].
+
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
+    save_user_device_enrollment,
+};
+use tearleads_client::repos::identity_pins::{
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
+};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
+use zeroize::Zeroizing;
+
+use super::device_enrollment::self_pin_root_identity;
+use super::device_keys::GeneratedDeviceKeys;
+use crate::sync::SyncError;
+use crate::sync::auth::AuthenticatedSession;
+
+/// HTTP header carrying the unauthenticated pairing status/cancel capability token.
+pub const PAIRING_STATUS_TOKEN_HEADER: &str = "X-Pairing-Status-Token";
+
+/// Verified approval payload observed by [`super::device_pairing::poll_device_pairing`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedPairingPayload {
+    /// Approved user `UUIDv4`.
+    pub user_id: String,
+    /// Root ML-DSA-87 signing public key bytes (`2,592` bytes).
+    pub root_signing_public_key: Vec<u8>,
+    /// Root ML-KEM-1024 recovery public key bytes (`1,568` bytes).
+    pub root_recovery_public_key: Vec<u8>,
+    /// 64-hex head state hash committed by the approving device.
+    pub head_state_hash: String,
+    /// Verified 64-hex HMAC-SHA-256 approval tag.
+    pub approval_tag: String,
+    /// Server ISO-8601 expiry timestamp.
+    pub expires_at: String,
+}
+
+/// Explicit closed lifecycle state of an initiator pairing session, carrying
+/// the verified [`ApprovedPairingPayload`] directly in the states where it
+/// exists so state and payload can never diverge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitiatorPairingState {
+    /// Waiting for an existing device to approve the pairing rendezvous.
+    Pending,
+    /// Approving device completed pairing and the HMAC approval tag verified.
+    Approved(ApprovedPairingPayload),
+    /// Authenticating, verifying the chain, and unwrapping user keys.
+    Finishing(ApprovedPairingPayload),
+    /// Pairing completed and local enrollment persisted (terminal).
+    Finished,
+    /// Pairing rendezvous expired on the server (HTTP 404, terminal).
+    Expired,
+    /// Pairing rendezvous was cancelled (terminal).
+    Cancelled,
+}
+
+/// Typed events driving [`transition_initiator_pairing`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitiatorPairingEvent {
+    /// Verified `completed` status payload observed from the server.
+    ObserveApproved(ApprovedPairingPayload),
+    /// Server returned `404` for the pairing rendezvous before approval.
+    Expire,
+    /// Caller began [`super::device_pairing::finish_device_pairing`].
+    BeginFinish,
+    /// Finishing succeeded and local enrollment persisted.
+    FinishSucceeded,
+    /// Finishing failed; revert to `Approved` so the caller may retry.
+    FinishFailed,
+    /// Caller requested cancellation of an unfinished session.
+    Cancel,
+}
+
+/// Pure transition function for [`InitiatorPairingState`].
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] when `event` is illegal for `state`.
+pub fn transition_initiator_pairing(
+    state: &InitiatorPairingState,
+    event: InitiatorPairingEvent,
+) -> Result<InitiatorPairingState, SyncError> {
+    match (state, event) {
+        (InitiatorPairingState::Pending, InitiatorPairingEvent::ObserveApproved(payload)) => {
+            Ok(InitiatorPairingState::Approved(payload))
+        }
+        (InitiatorPairingState::Pending, InitiatorPairingEvent::Expire) => {
+            Ok(InitiatorPairingState::Expired)
+        }
+        (InitiatorPairingState::Approved(payload), InitiatorPairingEvent::BeginFinish) => {
+            Ok(InitiatorPairingState::Finishing(payload.clone()))
+        }
+        (InitiatorPairingState::Finishing(_), InitiatorPairingEvent::FinishSucceeded) => {
+            Ok(InitiatorPairingState::Finished)
+        }
+        (InitiatorPairingState::Finishing(payload), InitiatorPairingEvent::FinishFailed) => {
+            Ok(InitiatorPairingState::Approved(payload.clone()))
+        }
+        (
+            InitiatorPairingState::Pending | InitiatorPairingState::Approved(_),
+            InitiatorPairingEvent::Cancel,
+        ) => Ok(InitiatorPairingState::Cancelled),
+        (state, event) => Err(SyncError::Protocol(format!(
+            "illegal initiator pairing transition: event {event:?} in state {state:?}"
+        ))),
+    }
+}
+
+/// Active initiator pairing session driven by [`transition_initiator_pairing`].
+#[derive(Clone)]
+pub struct InitiatorPairingSession {
+    /// Explicit closed lifecycle state carrying any verified approval payload.
+    pub state: InitiatorPairingState,
+    /// Fresh install device keypairs generated for this pairing attempt.
+    pub device_keys: GeneratedDeviceKeys,
+    /// 32-hex secret pairing nonce (never leaves the out-of-band token).
+    pub pairing_nonce_hex: Zeroizing<String>,
+    /// 32-hex server rendezvous ID.
+    pub pairing_id: String,
+    /// 64-hex server capability token for polling/cancelling.
+    pub status_token: Zeroizing<String>,
+    /// 64-hex commitment binding `(pairingId, deviceId, signingPublicKey, encapsulationPublicKey)`.
+    pub commitment_hex: String,
+    /// Formatted `tearleads-pair:v1:...` out-of-band token for QR/copy.
+    pub token: Zeroizing<String>,
+    /// Human-comparable `XXXX-XXXX` SAS code.
+    pub sas_code: String,
+    /// Server ISO-8601 expiry timestamp.
+    pub expires_at: String,
+}
+
+impl std::fmt::Debug for InitiatorPairingSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InitiatorPairingSession")
+            .field("state", &self.state)
+            .field("device_keys", &self.device_keys)
+            .field("pairing_nonce_hex", &"[REDACTED]")
+            .field("pairing_id", &self.pairing_id)
+            .field("status_token", &"[REDACTED]")
+            .field("commitment_hex", &self.commitment_hex)
+            .field("token", &"[REDACTED]")
+            .field("sas_code", &self.sas_code)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// Outcome of one [`super::device_pairing::poll_device_pairing`] check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DevicePairingPollOutcome {
+    /// Approving device has not completed pairing yet.
+    Pending {
+        /// Server expiry timestamp.
+        expires_at: String,
+    },
+    /// Approving device completed pairing and the HMAC approval tag verified.
+    Approved(ApprovedPairingPayload),
+    /// Pairing rendezvous expired or was deleted on the server (HTTP 404).
+    Expired,
+}
+
+/// Result of [`super::device_pairing::finish_device_pairing`] after authenticating,
+/// verifying the chain, unwrapping the user key epoch secrets via ML-KEM-1024,
+/// and persisting enrollment.
+#[derive(Clone)]
+pub struct FinishedDevicePairing {
+    /// Authenticated session established with the newly enrolled device signing key.
+    pub authenticated: AuthenticatedSession,
+    /// Persisted `user_device_enrollments` row (`status == Enrolled`).
+    pub enrollment: UserDeviceEnrollment,
+    /// Verified chain version (`>= 1`).
+    pub chain_version: u32,
+    /// Verified chain state hash (64-hex).
+    pub chain_state_hash: String,
+    /// All recovered user key epoch secrets `1..=head_epoch` (oldest first).
+    pub key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
+}
+
+impl std::fmt::Debug for FinishedDevicePairing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FinishedDevicePairing")
+            .field("authenticated", &self.authenticated)
+            .field("enrollment", &self.enrollment)
+            .field("chain_version", &self.chain_version)
+            .field("chain_state_hash", &self.chain_state_hash)
+            .field(
+                "key_epoch_secrets",
+                &format!("[{} redacted]", self.key_epoch_secrets.len()),
+            )
+            .finish()
+    }
+}
+
+/// Persists the verified root identity pin, device-chain checkpoint, and
+/// `Enrolled` device row atomically inside one SQLite `SAVEPOINT`.
+pub(super) fn persist_paired_enrollment_atomically<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    approved: &ApprovedPairingPayload,
+    checkpoint: &UserDeviceChainCheckpoint,
+    row: &UserDeviceEnrollment,
+    now_iso: &str,
+) -> Result<UserDeviceEnrollment, SyncError> {
+    let mut inner_err: Option<SyncError> = None;
+    let saved = run_in_savepoint(storage, "finish_device_pairing", |tx| {
+        if let Err(err) = self_pin_root_identity(
+            tx,
+            api_origin,
+            &approved.user_id,
+            &approved.root_signing_public_key,
+            &approved.root_recovery_public_key,
+            now_iso,
+        ) {
+            inner_err = Some(err);
+            return Err(RepoError::Conflict(
+                "finish_device_pairing pin failed".to_owned(),
+            ));
+        }
+        let _ = advance_user_device_chain_checkpoint(tx, checkpoint)?;
+        let existing = get_user_device_enrollment(tx, api_origin, &approved.user_id)?;
+        let allow_recovery_replacement =
+            existing.is_some_and(|prev| prev.status == DeviceEnrollmentStatus::Removed);
+        save_user_device_enrollment(tx, row, allow_recovery_replacement)
+    });
+    if let Some(err) = inner_err {
+        return Err(err);
+    }
+    Ok(saved?)
+}

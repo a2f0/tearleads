@@ -1,0 +1,308 @@
+//! One live in-memory interactive CRDT document editing session
+//! ([`DocumentSession`]) backed by an explicit [`DocumentSessionLifecycle`]
+//! state machine, avoiding full SQLite reconstruction on every keystroke.
+
+use std::collections::BTreeMap;
+
+use loro::{LoroDoc, PeerID};
+use tearleads_client::ports::{RngPort, StoragePort};
+use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
+use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
+
+use crate::crdt::document_shape::{list_document_attachments, list_document_rows, read_seed_tag};
+use crate::crdt::{encode_version_vector, satisfies_version_vector};
+use crate::materializer::ProjectionSliceChanges;
+use crate::projectors::project_loro_document_with_rows;
+
+use super::error::EditingError;
+use super::session_persist::LoadedSessionParts;
+use super::session_refresh::{
+    DeltaPersistInput, persist_session_delta, refresh_session_from_storage,
+};
+use super::session_state::{
+    DocumentSessionLifecycle, DocumentSessionStateEvent, transition_session_lifecycle,
+};
+use super::session_types::{
+    DocumentSessionSnapshot, DocumentSessionWriteAccess, OpenDocumentSessionOptions,
+    can_write_effective_access_level, normalize_effective_access_level, read_stored_document_icon,
+};
+
+pub use super::session_manager::DocumentSessionManager;
+
+/// One live in-memory interactive CRDT document editing session.
+pub struct DocumentSession {
+    app_kind: String,
+    local_id: String,
+    peer_id: PeerID,
+    pub(super) doc: LoroDoc,
+    record: DocumentRecord,
+    pub(super) container_id: Option<String>,
+    organization_id: Option<String>,
+    pub(super) lifecycle: DocumentSessionLifecycle,
+    pending_base_version: String,
+    last_durable_version: String,
+    pub(super) pending_attachment_projections: BTreeMap<String, AttachmentBlobProjectionRecord>,
+}
+
+impl std::fmt::Debug for DocumentSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DocumentSession")
+            .field("app_kind", &self.app_kind)
+            .field("local_id", &self.local_id)
+            .field("peer_id", &self.peer_id)
+            .field("document_id", &self.record.document_id)
+            .field("container_id", &self.container_id)
+            .field("lifecycle", &self.lifecycle)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DocumentSession {
+    pub(super) fn from_loaded(
+        options: &OpenDocumentSessionOptions,
+        loaded: LoadedSessionParts,
+        explicit_defer_initial_update: bool,
+    ) -> Self {
+        let current_vv = encode_version_vector(&loaded.doc);
+        let lifecycle = DocumentSessionLifecycle::derive_initial(
+            &loaded.record,
+            &loaded.pending_base_version,
+            &current_vv,
+            loaded.has_queued_updates,
+            explicit_defer_initial_update,
+        );
+        Self {
+            app_kind: options.app_kind.clone(),
+            local_id: options.local_id.clone(),
+            peer_id: options.peer_id,
+            doc: loaded.doc,
+            record: loaded.record,
+            container_id: loaded.container_id,
+            organization_id: loaded.organization_id,
+            lifecycle,
+            pending_base_version: loaded.pending_base_version,
+            last_durable_version: loaded.last_durable_version,
+            pending_attachment_projections: BTreeMap::new(),
+        }
+    }
+
+    /// Returns the explicit lifecycle state for this session.
+    #[must_use]
+    pub const fn lifecycle(&self) -> DocumentSessionLifecycle {
+        self.lifecycle
+    }
+
+    /// Returns the primary container ID associated with this session, if any.
+    #[must_use]
+    pub fn container_id(&self) -> Option<&str> {
+        self.container_id.as_deref()
+    }
+
+    /// Returns the explicit write-authorization state for this session.
+    #[must_use]
+    pub fn write_access(&self) -> DocumentSessionWriteAccess {
+        if self.lifecycle.is_relinked_elsewhere() {
+            DocumentSessionWriteAccess::RelinkedElsewhere
+        } else if matches!(
+            self.record.sync_failure,
+            DocumentSyncFailure::RemotelyPurged { .. }
+        ) {
+            DocumentSessionWriteAccess::RemotelyPurged
+        } else if can_write_effective_access_level(&self.record.effective_access_level) {
+            DocumentSessionWriteAccess::Writable
+        } else {
+            DocumentSessionWriteAccess::ReadOnly
+        }
+    }
+
+    /// Returns `true` when this session currently authorizes writes.
+    #[must_use]
+    pub fn can_write(&self) -> bool {
+        self.write_access().can_write()
+    }
+
+    /// Returns `true` when unsaved in-memory edits, an unsettled deferred tail,
+    /// or durable queued updates exist for this document.
+    #[must_use]
+    pub fn has_pending_local_writes(&self) -> bool {
+        if self.lifecycle.unsaved_local_edits() || self.lifecycle.has_queued_updates() {
+            return true;
+        }
+        let current_vv = encode_version_vector(&self.doc);
+        !satisfies_version_vector(Some(&self.pending_base_version), &current_vv).unwrap_or(false)
+    }
+
+    /// Borrows the underlying live [`LoroDoc`] for read inspection.
+    #[must_use]
+    pub const fn doc(&self) -> &LoroDoc {
+        &self.doc
+    }
+
+    /// Returns `true` when in-memory edits have not yet been flushed to SQLite.
+    #[must_use]
+    pub const fn unsaved_local_edits(&self) -> bool {
+        self.lifecycle.unsaved_local_edits()
+    }
+
+    /// Returns `(unsaved_local_edits, pending_base_version, current_version_vector)`
+    /// without running document projectors, for detecting whether an edit/flush
+    /// mutated durable state.
+    #[must_use]
+    pub fn persistence_fingerprint(&self) -> (bool, String, String) {
+        (
+            self.lifecycle.unsaved_local_edits(),
+            self.pending_base_version.clone(),
+            encode_version_vector(&self.doc),
+        )
+    }
+
+    /// Returns `true` when creation's initial update is currently deferred.
+    #[must_use]
+    pub const fn defer_initial_update(&self) -> bool {
+        self.lifecycle.is_deferred_birth()
+    }
+
+    /// Transitions this live session into the read-only `relinked_elsewhere`
+    /// state after another local record took over its server document ID.
+    pub fn mark_relinked_elsewhere(&mut self) {
+        self.lifecycle = transition_session_lifecycle(
+            self.lifecycle,
+            DocumentSessionStateEvent::MarkRelinkedElsewhere,
+        );
+    }
+
+    /// Projects a complete [`DocumentSessionSnapshot`] from the live in-memory
+    /// `LoroDoc` without touching SQLite.
+    #[must_use]
+    pub fn snapshot(
+        &self,
+        queued_update_id: Option<String>,
+        slice_changes: ProjectionSliceChanges,
+    ) -> DocumentSessionSnapshot {
+        let rows = list_document_rows(&self.doc);
+        let projected = project_loro_document_with_rows(&self.doc, &rows);
+        DocumentSessionSnapshot {
+            local_id: self.local_id.clone(),
+            document_id: self.record.document_id.clone(),
+            container_id: self.container_id.clone(),
+            document_kind: projected.document_kind,
+            title: projected.title,
+            icon: read_stored_document_icon(&self.doc),
+            seed_tag: read_seed_tag(&self.doc),
+            text: projected.text,
+            structured_fields: projected.structured_fields,
+            rows,
+            attachments: list_document_attachments(&self.doc),
+            field_validation_issues: projected.field_validation_issues,
+            effective_access_level: normalize_effective_access_level(
+                &self.record.effective_access_level,
+            )
+            .to_owned(),
+            write_access: self.write_access(),
+            defer_initial_update: self.lifecycle.is_deferred_birth(),
+            has_pending_local_writes: self.has_pending_local_writes(),
+            unsaved_local_edits: self.lifecycle.unsaved_local_edits(),
+            version_vector: encode_version_vector(&self.doc),
+            pending_base_version: self.pending_base_version.clone(),
+            queued_update_id,
+            slice_changes,
+        }
+    }
+
+    pub(super) fn check_writable(&self) -> Result<(), EditingError> {
+        match self.write_access() {
+            DocumentSessionWriteAccess::Writable => Ok(()),
+            DocumentSessionWriteAccess::RelinkedElsewhere => {
+                Err(EditingError::RelinkedElsewhere(self.local_id.clone()))
+            }
+            DocumentSessionWriteAccess::RemotelyPurged => {
+                Err(EditingError::RemotelyPurged(self.local_id.clone()))
+            }
+            DocumentSessionWriteAccess::ReadOnly => {
+                Err(EditingError::ReadOnlyAccess(self.local_id.clone()))
+            }
+        }
+    }
+
+    pub(super) fn refresh_from_storage<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+    ) -> Result<bool, EditingError> {
+        let Some(refreshed) = refresh_session_from_storage(
+            storage,
+            &self.doc,
+            &self.app_kind,
+            &self.local_id,
+            &self.last_durable_version,
+            &self.pending_base_version,
+            self.lifecycle.is_deferred_birth(),
+        )?
+        else {
+            return Ok(false);
+        };
+        self.record = refreshed.record;
+        self.container_id = refreshed.container_id;
+        self.organization_id = refreshed.organization_id;
+        self.pending_base_version = refreshed.pending_base_version;
+        self.last_durable_version = refreshed.last_durable_version;
+        self.lifecycle = transition_session_lifecycle(
+            self.lifecycle,
+            DocumentSessionStateEvent::StorageRefreshed {
+                has_queued_updates: refreshed.has_queued_updates,
+                birth_settled: refreshed.birth_settled,
+            },
+        );
+        Ok(true)
+    }
+
+    pub(super) fn persist_dirty_delta<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        rng: &mut R,
+        defer_remote_sync: bool,
+        now_iso: &str,
+    ) -> Result<(Option<String>, ProjectionSliceChanges), EditingError> {
+        let effective_defer = defer_remote_sync || self.lifecycle.is_deferred_birth();
+        let staged_attachments: Vec<AttachmentBlobProjectionRecord> = self
+            .pending_attachment_projections
+            .values()
+            .cloned()
+            .collect();
+        let result = persist_session_delta(
+            storage,
+            rng,
+            &DeltaPersistInput {
+                doc: &self.doc,
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
+                container_id: self.container_id.as_deref(),
+                organization_id: self.organization_id.as_deref(),
+                pending_base_version: &self.pending_base_version,
+                last_durable_version: &self.last_durable_version,
+                unsaved_local_edits: self.lifecycle.unsaved_local_edits(),
+                effective_defer,
+                attachment_projections: &staged_attachments,
+                now_iso,
+            },
+        )?;
+        let cleared_unsaved = result.updated_record.is_some();
+        if let Some(updated_record) = result.updated_record {
+            self.record = updated_record;
+            self.container_id = result.container_id;
+            self.organization_id = result.organization_id;
+            self.last_durable_version.clone_from(&result.current_vv);
+            if !effective_defer {
+                self.pending_base_version = result.current_vv;
+            }
+            self.pending_attachment_projections.clear();
+        }
+        self.lifecycle = transition_session_lifecycle(
+            self.lifecycle,
+            DocumentSessionStateEvent::Persisted {
+                has_queued_updates: result.has_queued_updates,
+                cleared_unsaved,
+            },
+        );
+        Ok((result.queued_update_id, result.slice_changes))
+    }
+}

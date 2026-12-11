@@ -5,12 +5,18 @@
 
 /// Organization administration and Root administration imperative workflows.
 pub mod admin;
+/// User registration, device enrollment/management, multi-device pairing, 2FA,
+/// and active session workflows over `tearleads-client` ports.
+pub mod auth;
 /// End-to-end `.tbu` v19 local backup codec, export, and verified restore.
 pub mod backup;
 /// Encrypted Blob Store v2 chunked AES-256-GCM streaming and PBKDF2-SHA256.
 pub mod blobs;
 /// Native and `wasm32` Loro CRDT runtime and structured document shape helpers.
 pub mod crdt;
+/// Interactive CRDT document editing sessions, history timeline replay & blame,
+/// bounded FTS5/calendar/container backfill, and device-first local projections.
+pub mod editing;
 /// Local keyring persistence, HKDF purpose derivation, and PIN double-wrapping.
 pub mod keyring;
 /// Transactional SQLite projection materializer over `StoragePort`.
@@ -46,6 +52,18 @@ mod admin_root_ops_tests;
 #[cfg(test)]
 mod admin_root_tests;
 #[cfg(test)]
+mod auth_device_enrollment_tests;
+#[cfg(test)]
+mod auth_device_pairing_tests;
+#[cfg(test)]
+mod auth_device_pin_and_edge_tests;
+#[cfg(test)]
+mod auth_device_security_tests;
+#[cfg(test)]
+mod auth_register_tests;
+#[cfg(test)]
+mod auth_two_factor_sessions_tests;
+#[cfg(test)]
 mod backup_e2e_tests;
 #[cfg(test)]
 mod backup_refusal_tests;
@@ -59,6 +77,20 @@ mod backup_tests;
 mod blobs_tests;
 #[cfg(test)]
 mod crdt_interop_tests;
+#[cfg(test)]
+mod editing_backfill_projection_tests;
+#[cfg(test)]
+mod editing_history_blame_tests;
+#[cfg(test)]
+mod editing_local_projection_tests;
+#[cfg(test)]
+mod editing_projection_edge_tests;
+#[cfg(test)]
+mod editing_session_guards_tests;
+#[cfg(test)]
+mod editing_session_sync_tests;
+#[cfg(test)]
+mod editing_sessions_tests;
 #[cfg(test)]
 mod keyring_tests;
 #[cfg(test)]
