@@ -222,14 +222,27 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut ranked: Vec<(usize, &str, &Value)> = descendant_projections
-        .iter()
-        .filter_map(|p| {
-            let depth = p.get("path")?.as_array()?.len();
-            let cid = p.get("containerId")?.as_str()?;
-            Some((depth, cid, p))
-        })
-        .collect();
+    let mut ranked: Vec<(usize, &str, &Value)> = Vec::with_capacity(descendant_projections.len());
+    for proj in descendant_projections {
+        // Malformed or forged candidates ALWAYS fail hard before ranking/capping.
+        verify_container_writer_projection(proj, &[], ctx.signer_public_keys, ctx.group_policies)?;
+        let depth = proj
+            .get("path")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| {
+                SyncError::Protocol("recite candidate projection missing non-empty path".to_owned())
+            })?
+            .len();
+        let cid = proj
+            .get("containerId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                SyncError::Protocol("recite candidate projection missing containerId".to_owned())
+            })?;
+        ranked.push((depth, cid, proj));
+    }
     ranked.sort_by(|a, b| {
         a.0.cmp(&b.0)
             .then_with(|| compare_canonical_strings(a.1, b.1))
@@ -237,8 +250,6 @@ where
 
     let mut recited = Vec::new();
     for (_, cid, proj) in ranked.into_iter().take(MAX_RECITES_PER_PASS) {
-        // Forged/tampered projections ALWAYS fail hard before best-effort planning.
-        verify_container_writer_projection(proj, &[], ctx.signer_public_keys, ctx.group_policies)?;
         let plan = match build_container_recite_plan(
             rng,
             proj,

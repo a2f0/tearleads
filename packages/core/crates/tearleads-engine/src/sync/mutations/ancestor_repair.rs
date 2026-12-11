@@ -174,7 +174,7 @@ where
                 ctx.group_policies,
             ) {
                 Ok(p) => p,
-                Err(err) if is_repair_inaccessible_error(&err) => match inaccessible_policy {
+                Err(err) if is_fetch_inaccessible_error(&err) => match inaccessible_policy {
                     InaccessiblePolicy::ServerDecides => return Ok((projection, repaired_order)),
                     InaccessiblePolicy::Refuse => {
                         return Err(SyncError::ContainerKekRepairInaccessible {
@@ -208,7 +208,7 @@ where
                     ctx.group_policies,
                 )?;
             }
-            Err(err) if is_repair_inaccessible_error(&err) => match inaccessible_policy {
+            Err(err) if is_rekey_inaccessible_error(&err) => match inaccessible_policy {
                 InaccessiblePolicy::ServerDecides => return Ok((projection, repaired_order)),
                 InaccessiblePolicy::Refuse => {
                     return Err(SyncError::ContainerKekRepairInaccessible {
@@ -310,7 +310,7 @@ where
             ctx.group_policies,
         ) {
             Ok(p) => p,
-            Err(err) if is_repair_inaccessible_error(&err) => {
+            Err(err) if is_fetch_inaccessible_error(&err) => {
                 return Err(SyncError::ContainerKekRepairInaccessible { container_id });
             }
             Err(err) => return Err(err),
@@ -410,7 +410,7 @@ pub(super) fn fetch_single_container_projection<H: HttpPort + ?Sized, K: ClockPo
     )))
 }
 
-fn is_repair_inaccessible_error(err: &SyncError) -> bool {
+fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::ContainerAuthorAccess(_)
@@ -419,5 +419,16 @@ fn is_repair_inaccessible_error(err: &SyncError) -> bool {
                 status: 403 | 404,
                 ..
             }
+    )
+}
+
+/// Only access/key-reachability or HTTP 403 refusals on `POST /containers/{id}/rekey`
+/// classify as inaccessible; HTTP 404 on the rekey POST propagates as a routing/state error.
+fn is_rekey_inaccessible_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::ContainerAuthorAccess(_)
+            | SyncError::ContainerKekTargetUnreachable { .. }
+            | SyncError::HttpStatus { status: 403, .. }
     )
 }

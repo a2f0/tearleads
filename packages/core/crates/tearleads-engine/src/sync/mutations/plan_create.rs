@@ -12,10 +12,9 @@ use super::super::SyncError;
 use super::super::document_write::random_uuid_v4;
 use super::ack_verify::req_str;
 use super::author::{
-    AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
-    DerivedAccessManifestResult, GroupPrincipalPolicyRef, SignedAccessEventResult,
-    UserEncryptionTarget, build_container_key_epoch_json, derive_container_manifest_from_state,
-    sign_access_event,
+    AccessEventSignInput, ContainerMutationAuthor, DerivedAccessManifestResult,
+    GroupPrincipalPolicyRef, SignedAccessEventResult, UserEncryptionTarget,
+    build_container_key_epoch_json, derive_container_manifest_from_state, sign_access_event,
 };
 use super::plan_helpers::{
     build_speculative_kek_level, collect_policy_refs_for_paths, initial_group_grant_lists,
@@ -57,7 +56,7 @@ impl fmt::Debug for ContainerCreatePlan {
 }
 
 /// Inputs for [`build_child_container_create_plan`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ChildContainerCreateInput<'a> {
     /// Optional explicit container ID (`UUIDv4` minted if `None`).
     pub container_id: Option<&'a str>,
@@ -79,6 +78,18 @@ pub struct ChildContainerCreateInput<'a> {
     pub known_keks: &'a BTreeMap<String, Zeroizing<[u8; 32]>>,
     /// ISO-8601 UTC `signedAt` timestamp.
     pub signed_at: &'a str,
+}
+
+impl fmt::Debug for ChildContainerCreateInput<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChildContainerCreateInput")
+            .field("container_id", &self.container_id)
+            .field("metadata_document_id", &self.metadata_document_id)
+            .field("system_slot", &self.system_slot)
+            .field("author", &self.author)
+            .field("known_keks_count", &self.known_keks.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Builds a signed child `container.create` plan and speculative child projection.
@@ -262,14 +273,9 @@ pub fn build_root_container_create_plan<R: RngPort + ?Sized>(
     signed_at: &str,
 ) -> Result<ContainerCreatePlan, SyncError> {
     let (container_kek, epoch_id, pk_b64) = mint_epoch_one_kek(rng, container_id)?;
-    let direct_grants = vec![
-        ContainerDirectGrantInput {
-            subject_type: "user".to_owned(),
-            subject_id: admin_target.user_id.clone(),
-            access_level: "admin".to_owned(),
-        }
-        .to_json(),
-    ];
+    let direct_grants = vec![json!({
+        "subjectType": "user", "subjectId": admin_target.user_id, "accessLevel": "admin",
+    })];
     let user_heads = vec![admin_target.referenced_user_device_head_json()];
     let (body, signed, derived) = sign_and_derive_create(
         rng,
@@ -451,18 +457,13 @@ fn assemble_create_plan(parts: CreatePlanParts<'_>) -> Result<ContainerCreatePla
         &parts.wraps,
         &[],
     )?;
-    let mut path = parts.ancestor_path.to_vec();
+    let (mut path, mut keks) = (parts.ancestor_path.to_vec(), parts.ancestor_keks.to_vec());
     path.push(next_bundle);
-    let mut keks = parts.ancestor_keks.to_vec();
     keks.push(next_kek);
     let writer_projection = json!({
-        "containerId": parts.container_id,
-        "organizationId": parts.organization_id,
-        "parentContainerId": parts.parent_id,
-        "metadataDocumentId": parts.metadata_document_id,
-        "path": path,
-        "containerKeks": keks,
-        "policyEvidence": parts.policy_evidence,
+        "containerId": parts.container_id, "organizationId": parts.organization_id,
+        "parentContainerId": parts.parent_id, "metadataDocumentId": parts.metadata_document_id,
+        "path": path, "containerKeks": keks, "policyEvidence": parts.policy_evidence,
     });
     let head = ContainerMutationPlanHead {
         container_id: parts.container_id,

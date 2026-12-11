@@ -218,16 +218,18 @@ pub fn parse_and_verify_container_recite_ack(
 }
 
 pub(super) fn expected_targets_json(wraps: &[Value]) -> Result<Vec<Value>, SyncError> {
-    let mut rows: Vec<(String, Value)> = Vec::with_capacity(wraps.len());
-    let mut seen = BTreeSet::new();
+    let mut rows: Vec<((String, String, String), Value)> = Vec::with_capacity(wraps.len());
+    let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
     for wrap in wraps {
         let kind = req_str(wrap, "recipientKind", "wrap")?;
         let rid = req_str(wrap, "recipientId", "wrap")?;
         let ep_id = req_str(wrap, "recipientKeyEpochId", "wrap")?;
         let fp = req_str(wrap, "recipientKeyFingerprint", "wrap")?;
-        let key = format!("{kind}:{rid}:{ep_id}");
+        let key = (kind.to_owned(), rid.to_owned(), ep_id.to_owned());
         if !seen.insert(key.clone()) {
-            return Err(SyncError::Protocol(format!("duplicate wrap target {key}")));
+            return Err(SyncError::Protocol(format!(
+                "duplicate wrap target {kind}/{rid}/{ep_id}"
+            )));
         }
         rows.push((
             key,
@@ -239,7 +241,11 @@ pub(super) fn expected_targets_json(wraps: &[Value]) -> Result<Vec<Value>, SyncE
             }),
         ));
     }
-    rows.sort_by(|a, b| compare_canonical_strings(&a.0, &b.0));
+    rows.sort_by(|(a, _), (b, _)| {
+        compare_canonical_strings(&a.0, &b.0)
+            .then_with(|| compare_canonical_strings(&a.1, &b.1))
+            .then_with(|| compare_canonical_strings(&a.2, &b.2))
+    });
     Ok(rows.into_iter().map(|(_, v)| v).collect())
 }
 

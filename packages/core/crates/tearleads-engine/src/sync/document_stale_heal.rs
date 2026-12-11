@@ -333,6 +333,8 @@ where
                 writer_public_key: &ctx.author.signer_public_key,
                 writer_secret_key: ctx.author.signer_secret_key.clone(),
                 content_key_bundle: bundle_ref,
+                // Matches `outgoingUpdateSettlement.ts`: `409` settles nothing so
+                // `rekey_only_pass_count` stays unchanged on the single bounded retry.
                 rekey_only_pass_count,
                 now_iso: ctx.now_iso,
             },

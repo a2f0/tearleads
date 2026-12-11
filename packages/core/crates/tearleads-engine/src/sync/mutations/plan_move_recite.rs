@@ -129,6 +129,9 @@ pub fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    // `container.move` preserves `referencedPrincipalHeads` unchanged (matching
+    // `deriveContainerMoveManifest` in `moveArtifacts.ts`, which only updates
+    // `referencedUserDeviceHeads` in the move event body).
     let principal_heads = leaf
         .state
         .get("referencedPrincipalHeads")

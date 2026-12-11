@@ -38,11 +38,14 @@ use crate::sync::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_predecessor_bridge_hash,
     unwrap_container_kek_from_wrap, wrap_container_kek_for_recipient,
 };
+use crate::sync::mutations::{ChildContainerCreateInput, recite_held_descendants};
 use crate::sync::projections::{
     recover_document_dek_epochs, verify_signed_document_content_key_bundle,
 };
-use crate::sync_container_test_helpers::UserActor;
-use crate::test_support::TestRng;
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
+};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 #[test]
 fn container_kek_keyring_bridge_and_recipient_wrap_roundtrip() {
@@ -403,4 +406,56 @@ fn verify_dek_keyring_signed_bundle_and_recovery(
     };
     assert!(format!("{entry:?}").contains("[REDACTED]"));
     assert!(format!("{:?}", alice.author).contains("[REDACTED]"));
+}
+
+#[test]
+fn child_create_input_debug_redacts_known_keks_and_recite_rejects_malformed() {
+    let dir = TempTestDir::new("ctr-r8-redaction");
+    let mut db = open_chacha_db(&dir, "client.db", 18);
+    let mut rng = TestRng(141);
+    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
+    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+    let caller_keys = alice.caller_keys();
+    let group_policies = BTreeMap::new();
+    let known_keks = BTreeMap::from([("ep-canary".to_owned(), Zeroizing::new([0xDE_u8; 32]))]);
+    let child_input = ChildContainerCreateInput {
+        container_id: Some("ctr-child"),
+        metadata_document_id: Some("meta-child"),
+        system_slot: None,
+        parent_projection: &root.writer_projection,
+        initial_group_grants: &[],
+        author: &alice.author,
+        caller_keys: &caller_keys,
+        group_policies: &group_policies,
+        known_keks: &known_keks,
+        signed_at: "2026-04-01T00:00:00.000Z",
+    };
+    let debug_str = format!("{child_input:?}");
+    assert!(debug_str.contains("known_keks_count: 1"));
+    assert!(!debug_str.contains("222, 222, 222"));
+
+    let user_targets = BTreeMap::new();
+    let signer_keys = signer_keys_for(&[&alice]);
+    let ctx = make_ctx(
+        &alice,
+        &caller_keys,
+        &user_targets,
+        &group_policies,
+        &signer_keys,
+    );
+    let clock = FixedClock(18_000);
+    let mut http_noop = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
+    let mut client = authed_mock_client(&mut http_noop, &clock);
+
+    // Malformed candidate missing containerId or path MUST fail hard (never silently skipped).
+    let mut no_cid = root.writer_projection;
+    no_cid.as_object_mut().unwrap().remove("containerId");
+    assert!(matches!(
+        recite_held_descendants(&mut db, &mut client, &mut rng, &[no_cid], &ctx),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        recite_held_descendants(&mut db, &mut client, &mut rng, &[json!({})], &ctx),
+        Err(SyncError::Protocol(_))
+    ));
 }
