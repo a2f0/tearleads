@@ -2,6 +2,8 @@
 //! passcode/env document mappers (`packages/matrix-secrets` +
 //! `packages/cli/src/matrix-secrets` parity).
 
+use std::fmt;
+
 pub(crate) mod documents;
 pub(crate) mod env_file;
 pub(crate) mod read;
@@ -9,6 +11,8 @@ pub(crate) mod write;
 
 /// Maximum secret file size read into memory (`1 MiB`).
 pub(crate) const MATRIX_SECRETS_MAX_FILE_BYTES: usize = 1024 * 1024;
+/// Maximum cumulative bytes read across an entire matrix-secrets tree (`64 MiB`).
+pub(crate) const MATRIX_SECRETS_MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum number of entries traversed before refusing the directory.
 pub(crate) const MATRIX_SECRETS_MAX_ENTRIES: usize = 10_000;
 
@@ -26,7 +30,7 @@ pub(crate) struct MatrixSecretsSkipped {
 }
 
 /// Decoded contents of one regular file inside a matrix-secrets directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum MatrixSecretsFileContent {
     /// UTF-8 `.env` file (`app.env`, `app.env.local`, etc.).
     Env(String),
@@ -34,6 +38,16 @@ pub(crate) enum MatrixSecretsFileContent {
     Text(String),
     /// Non-UTF-8 or NUL-containing binary file.
     Binary(Vec<u8>),
+}
+
+impl fmt::Debug for MatrixSecretsFileContent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Env(s) => write!(f, "Env([REDACTED; {} bytes])", s.len()),
+            Self::Text(s) => write!(f, "Text([REDACTED; {} bytes])", s.len()),
+            Self::Binary(b) => write!(f, "Binary([REDACTED; {} bytes])", b.len()),
+        }
+    }
 }
 
 /// One file read from a matrix-secrets directory.
@@ -72,12 +86,21 @@ pub(crate) struct MatrixSecretsTree {
 }
 
 /// File contents ready to write during `export-matrix-secrets`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum MatrixSecretsOutputContent {
     /// UTF-8 text written directly.
     Text(String),
     /// Raw binary bytes.
     Binary(Vec<u8>),
+}
+
+impl fmt::Debug for MatrixSecretsOutputContent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(s) => write!(f, "Text([REDACTED; {} bytes])", s.len()),
+            Self::Binary(b) => write!(f, "Binary([REDACTED; {} bytes])", b.len()),
+        }
+    }
 }
 
 impl MatrixSecretsOutputContent {

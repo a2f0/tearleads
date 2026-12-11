@@ -2,6 +2,7 @@
 //! reader shared by `export-matrix-secrets` and `export-keepass`.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::projectors::project_document_state;
@@ -32,7 +33,7 @@ const DOCUMENTS_APP_KIND: &str = "documents";
 type DiscoveredDocMap = BTreeMap<String, (String, String, String)>;
 
 /// Projected snapshot of a pulled server document used by `export-*`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PulledDocumentSnapshot {
     /// Server document UUID.
     pub(crate) document_id: String,
@@ -46,6 +47,19 @@ pub(crate) struct PulledDocumentSnapshot {
     pub(crate) rows: Vec<BTreeMap<String, String>>,
     /// Number of attachments recorded on the document.
     pub(crate) attachment_count: usize,
+}
+
+impl fmt::Debug for PulledDocumentSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PulledDocumentSnapshot")
+            .field("document_id", &self.document_id)
+            .field("kind", &self.kind)
+            .field("title", &self.title)
+            .field("fields_count", &self.fields.len())
+            .field("rows_count", &self.rows.len())
+            .field("attachment_count", &self.attachment_count)
+            .finish()
+    }
 }
 
 /// Discovers and pulls every document across `subtree`, returning projected

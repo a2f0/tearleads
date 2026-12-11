@@ -11,7 +11,6 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::derive_peer_id;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::AuthenticatedSession;
-use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::ContainerMutationAuthor;
 use tearleads_engine::sync::projections::query_container_writer_projections;
@@ -92,14 +91,6 @@ where
         )
     })?;
     let signer_device_id = format!("signing-key:{}", derived.signing_fingerprint);
-    let _ = keys.writer_public_keys.insert(
-        WriterKeyIdentity::new(
-            &auth.session.user_id,
-            &signer_device_id,
-            &derived.signing_fingerprint,
-        ),
-        derived.keys.signing_public_key.clone(),
-    );
 
     tracer.span("sync principal policies", || {
         sync_principal_and_unwrap(
@@ -272,8 +263,6 @@ where
                     now_iso,
                 },
             )?;
-            let _ = metadata_ready.insert(container_id);
-        } else {
             let _ = metadata_ready.insert(container_id);
         }
     }

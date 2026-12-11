@@ -151,6 +151,7 @@ where
             CliError::Runtime("Missing verified writer projection for root container.".to_owned())
         })?;
     let mut known_keks = account.keys.flat_container_keks();
+    let mut created_keks: Vec<(String, String, Zeroizing<[u8; 32]>)> = Vec::new();
     let caller_keys = caller_unwrap_keys_from_sync(&account.keys);
     let user_targets = BTreeMap::new();
     let group_policies = BTreeMap::new();
@@ -166,6 +167,7 @@ where
                 user_targets: &user_targets,
                 group_policies: &group_policies,
                 known_keks: &mut known_keks,
+                created_keks: &mut created_keks,
                 now_iso,
             },
             root_projection,
@@ -176,12 +178,11 @@ where
             &mut created,
         )
     })?;
-    for (ep_id, kek) in known_keks {
+    for (child_id, ep_id, kek) in created_keks {
         let _ = account
             .keys
             .container_keks_by_epoch_id
-            .entry(ep_id)
-            .or_insert_with(|| (account.root_id.clone(), kek));
+            .insert(ep_id, (child_id, kek));
     }
     Ok(created)
 }
@@ -195,6 +196,7 @@ struct CreateFolderEnv<'a, 'c, H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
     user_targets: &'a BTreeMap<String, UserEncryptionTarget>,
     group_policies: &'a BTreeMap<String, GroupPrincipalPolicyRef>,
     known_keks: &'a mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    created_keks: &'a mut Vec<(String, String, Zeroizing<[u8; 32]>)>,
     now_iso: &'a str,
 }
 
@@ -250,6 +252,11 @@ where
     )?;
 
     let child_id = created.ack.container.container_id.clone();
+    env.created_keks.push((
+        child_id.clone(),
+        created.container_key_epoch_id,
+        created.container_kek,
+    ));
     let child_proj = created.writer_projection;
     let _ = env
         .account

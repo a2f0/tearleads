@@ -19,12 +19,14 @@ use crate::keepass::{KeepassError, KeepassErrorKind};
 type Aes256CbcEnc = cbc::Encryptor<Aes256>;
 type Aes256CbcDec = cbc::Decryptor<Aes256>;
 
-/// Safety cap on AES-KDF rounds (`100_000_000`) to prevent `DoS` from malicious files.
-const MAX_AES_KDF_ROUNDS: u64 = 100_000_000;
-/// Safety cap on Argon2 memory (`1 GiB`).
-const MAX_ARGON2_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
-/// Safety cap on Argon2 iterations (`1_000`).
-const MAX_ARGON2_ITERATIONS: u64 = 1_000;
+/// Safety cap on AES-KDF rounds (`50_000_000`) to prevent `DoS` from malicious files.
+const MAX_AES_KDF_ROUNDS: u64 = 50_000_000;
+/// Safety cap on Argon2 memory (`512 MiB`).
+const MAX_ARGON2_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+/// Safety cap on Argon2 iterations (`100`).
+const MAX_ARGON2_ITERATIONS: u64 = 100;
+/// Safety cap on combined Argon2 work (`memory_bytes * iterations <= 16 GiB`).
+const MAX_ARGON2_WORK_BYTES_ITERS: u64 = 16 * 1024 * 1024 * 1024;
 /// Safety cap on Argon2 parallelism (`64`).
 const MAX_ARGON2_PARALLELISM: u32 = 64;
 
@@ -158,7 +160,9 @@ fn try_parse_xml_key_file(text: &str) -> Result<Option<Zeroizing<[u8; 32]>>, Kee
     Ok(Some(out))
 }
 
-fn hex_nibble(b: u8) -> Option<u8> {
+/// Decodes one ASCII hexadecimal nibble (`0-9`, `a-f`, `A-F`).
+#[must_use]
+pub(crate) fn hex_nibble(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
         b'a'..=b'f' => Some(b - b'a' + 10),
@@ -167,11 +171,11 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-fn decode_hex_32(hex: &[u8]) -> Option<Zeroizing<[u8; 32]>> {
-    if hex.len() != 64 {
+fn decode_hex_exact<const N: usize>(hex: &[u8]) -> Option<[u8; N]> {
+    if hex.len() != N * 2 {
         return None;
     }
-    let mut out = Zeroizing::new([0_u8; 32]);
+    let mut out = [0_u8; N];
     for (idx, slot) in out.iter_mut().enumerate() {
         let hi = hex_nibble(*hex.get(idx * 2)?)?;
         let lo = hex_nibble(*hex.get(idx * 2 + 1)?)?;
@@ -180,17 +184,12 @@ fn decode_hex_32(hex: &[u8]) -> Option<Zeroizing<[u8; 32]>> {
     Some(out)
 }
 
+fn decode_hex_32(hex: &[u8]) -> Option<Zeroizing<[u8; 32]>> {
+    decode_hex_exact::<32>(hex).map(Zeroizing::new)
+}
+
 fn decode_hex_4(hex: &[u8]) -> Option<[u8; 4]> {
-    if hex.len() != 8 {
-        return None;
-    }
-    let mut out = [0_u8; 4];
-    for (idx, slot) in out.iter_mut().enumerate() {
-        let hi = hex_nibble(*hex.get(idx * 2)?)?;
-        let lo = hex_nibble(*hex.get(idx * 2 + 1)?)?;
-        *slot = (hi << 4) | lo;
-    }
-    Some(out)
+    decode_hex_exact::<4>(hex)
 }
 
 /// Runs `KeePass` AES-KDF (`rounds` iterations of AES-256-ECB on both 16-byte halves).
@@ -272,7 +271,10 @@ pub(crate) fn derive_argon2_kdf(
             "This database uses unsupported Argon2 memory parameters.",
         ));
     }
-    if input.iterations == 0 || input.iterations > MAX_ARGON2_ITERATIONS {
+    if input.iterations == 0
+        || input.iterations > MAX_ARGON2_ITERATIONS
+        || input.memory_bytes.saturating_mul(input.iterations) > MAX_ARGON2_WORK_BYTES_ITERS
+    {
         return Err(KeepassError::new(
             KeepassErrorKind::Unsupported,
             "This database uses unsupported Argon2 iteration parameters.",

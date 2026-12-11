@@ -46,6 +46,8 @@ mod cli_online_sync_tests;
 #[cfg(test)]
 mod cli_tests;
 #[cfg(test)]
+mod cli_transfer_edge_tests;
+#[cfg(test)]
 mod cli_transfer_mock_server;
 #[cfg(test)]
 mod cli_transfer_mock_state;
@@ -53,6 +55,8 @@ mod cli_transfer_mock_state;
 mod cli_transfer_mock_write;
 #[cfg(test)]
 mod cli_transfer_tests;
+#[cfg(test)]
+mod keepass_compat_tests;
 #[cfg(test)]
 mod keepass_map_tests;
 #[cfg(test)]

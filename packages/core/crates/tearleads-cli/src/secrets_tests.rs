@@ -110,8 +110,9 @@ fn safe_directory_walker_skips_dotfiles_symlinks_oversize_and_enforces_entry_cap
     }
 
     let opts = MatrixSecretsReadOptions {
-        max_file_bytes: 64,
-        max_entries: 100,
+        file_bytes: 64,
+        entries: 100,
+        total_bytes: 1024,
     };
     let tree = read_matrix_secrets_with_options(&root, opts)?;
     assert_eq!(tree.root.name, "vault");
@@ -167,11 +168,23 @@ fn safe_directory_walker_skips_dotfiles_symlinks_oversize_and_enforces_entry_cap
     let cap_err = read_matrix_secrets_with_options(
         &root,
         MatrixSecretsReadOptions {
-            max_file_bytes: 64,
-            max_entries: 2,
+            file_bytes: 64,
+            entries: 2,
+            total_bytes: 1024,
         },
     );
     assert!(cap_err.is_err());
+
+    // Cumulative total-bytes cap refusal.
+    let total_err = read_matrix_secrets_with_options(
+        &root,
+        MatrixSecretsReadOptions {
+            file_bytes: 64,
+            entries: 100,
+            total_bytes: 10,
+        },
+    );
+    assert!(total_err.is_err());
 
     // Non-directory refusal.
     let file_err = read_matrix_secrets(&root.join("app.env"));

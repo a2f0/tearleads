@@ -6,7 +6,7 @@ use std::io::Read;
 
 use flate2::read::GzDecoder;
 use subtle::ConstantTimeEq;
-use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
 use crate::keepass::kdbx_format::DecryptedKdbx;
@@ -34,7 +34,7 @@ pub(crate) fn parse_kdbx_xml(
         ));
     }
 
-    decrypt_protected_elements_in_order(&mut doc, &mut decrypted.inner_stream)?;
+    decrypt_protected_elements_in_order(&mut doc, None, &mut decrypted.inner_stream)?;
 
     let meta = doc.child("Meta");
     if decrypted.major_version == 3
@@ -101,6 +101,7 @@ pub(crate) fn parse_kdbx_xml(
 
 fn decrypt_protected_elements_in_order(
     el: &mut XmlElement,
+    parent_name: Option<&str>,
     stream: &mut InnerStreamCipher,
 ) -> Result<(), KeepassError> {
     if el.name == "Value"
@@ -117,15 +118,23 @@ fn decrypt_protected_elements_in_order(
             )
         })?);
         stream.apply_keystream(&mut bytes);
-        el.text = String::from_utf8(std::mem::take(&mut *bytes)).map_err(|_| {
-            KeepassError::new(
-                KeepassErrorKind::Corrupt,
-                "The database could not be read: decrypted Protected value is not valid UTF-8.",
-            )
-        })?;
+        if parent_name == Some("Binary") {
+            // Inline protected <Binary><Value> in older KDBX 3 files can hold
+            // arbitrary non-UTF-8 attachment bytes; advance the stream and keep
+            // the decrypted bytes base64-encoded for byte-length measurement.
+            el.text = encode_canonical_base64(&bytes);
+        } else {
+            el.text = String::from_utf8(std::mem::take(&mut *bytes)).map_err(|_| {
+                KeepassError::new(
+                    KeepassErrorKind::Corrupt,
+                    "The database could not be read: decrypted Protected value is not valid UTF-8.",
+                )
+            })?;
+        }
     }
+    let name = el.name.clone();
     for child in &mut el.children {
-        decrypt_protected_elements_in_order(child, stream)?;
+        decrypt_protected_elements_in_order(child, Some(&name), stream)?;
     }
     Ok(())
 }

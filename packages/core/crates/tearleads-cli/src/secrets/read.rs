@@ -14,24 +14,28 @@ use tearleads_host::clock_rng::format_utc_iso_ms;
 use crate::error::CliError;
 use crate::secrets::env_file::is_env_file_name;
 use crate::secrets::{
-    MATRIX_SECRETS_MAX_ENTRIES, MATRIX_SECRETS_MAX_FILE_BYTES, MatrixSecretsFile,
-    MatrixSecretsFileContent, MatrixSecretsFolder, MatrixSecretsSkipped, MatrixSecretsTree,
+    MATRIX_SECRETS_MAX_ENTRIES, MATRIX_SECRETS_MAX_FILE_BYTES, MATRIX_SECRETS_MAX_TOTAL_BYTES,
+    MatrixSecretsFile, MatrixSecretsFileContent, MatrixSecretsFolder, MatrixSecretsSkipped,
+    MatrixSecretsTree,
 };
 
 /// Bounds controlling [`read_matrix_secrets_with_options`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MatrixSecretsReadOptions {
     /// Maximum entry count before aborting the walk.
-    pub(crate) max_entries: usize,
+    pub(crate) entries: usize,
     /// Maximum single regular file size in bytes.
-    pub(crate) max_file_bytes: usize,
+    pub(crate) file_bytes: usize,
+    /// Maximum cumulative file bytes held in memory across the entire tree.
+    pub(crate) total_bytes: usize,
 }
 
 impl Default for MatrixSecretsReadOptions {
     fn default() -> Self {
         Self {
-            max_entries: MATRIX_SECRETS_MAX_ENTRIES,
-            max_file_bytes: MATRIX_SECRETS_MAX_FILE_BYTES,
+            entries: MATRIX_SECRETS_MAX_ENTRIES,
+            file_bytes: MATRIX_SECRETS_MAX_FILE_BYTES,
+            total_bytes: MATRIX_SECRETS_MAX_TOTAL_BYTES,
         }
     }
 }
@@ -39,8 +43,10 @@ impl Default for MatrixSecretsReadOptions {
 struct WalkState {
     display_dir: String,
     entries: usize,
+    total_bytes: usize,
     max_entries: usize,
     max_file_bytes: usize,
+    max_total_bytes: usize,
     skipped: MatrixSecretsSkipped,
 }
 
@@ -72,8 +78,10 @@ pub(crate) fn read_matrix_secrets_with_options(
     let mut state = WalkState {
         display_dir,
         entries: 0,
-        max_entries: options.max_entries,
-        max_file_bytes: options.max_file_bytes,
+        total_bytes: 0,
+        max_entries: options.entries,
+        max_file_bytes: options.file_bytes,
+        max_total_bytes: options.total_bytes,
         skipped: MatrixSecretsSkipped::default(),
     };
     let root = read_folder(&mut state, &resolved, root_name, String::new())?;
@@ -195,7 +203,10 @@ fn read_entry(
         return Ok(());
     }
     if ftype.is_dir() {
-        folders.push(read_folder(state, &abs_path, name, rel_path)?);
+        let _dir_guard = open_no_symlink_directory(&abs_path, &info)?;
+        let folder = read_folder(state, &abs_path, name, rel_path)?;
+        verify_directory_unchanged(&abs_path, &info)?;
+        folders.push(folder);
         return Ok(());
     }
     if !ftype.is_file() {
@@ -259,6 +270,13 @@ fn read_secret_file(
         state.skipped.too_large = state.skipped.too_large.saturating_add(1);
         return Ok(None);
     }
+    state.total_bytes = state.total_bytes.saturating_add(bytes.len());
+    if state.total_bytes > state.max_total_bytes {
+        return Err(CliError::Runtime(format!(
+            "{} holds more than {} bytes of secret files; is it a matrix-secrets folder?",
+            state.display_dir, state.max_total_bytes
+        )));
+    }
 
     let mtime_ms = info
         .modified()
@@ -284,4 +302,57 @@ fn classify_file_bytes(name: &str, bytes: Vec<u8>) -> MatrixSecretsFileContent {
         Ok(text) => MatrixSecretsFileContent::Text(text),
         Err(err) => MatrixSecretsFileContent::Binary(err.into_bytes()),
     }
+}
+
+#[cfg(unix)]
+fn open_no_symlink_directory(path: &Path, expected: &fs::Metadata) -> Result<fs::File, CliError> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let handle = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(path)
+        .map_err(|err| {
+            if err.raw_os_error() == Some(libc::ELOOP) {
+                CliError::Runtime(format!(
+                    "refused to follow symbolic link directory {}",
+                    path.display()
+                ))
+            } else {
+                CliError::Io(err)
+            }
+        })?;
+    let opened = handle.metadata()?;
+    if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
+        return Err(CliError::Runtime(format!(
+            "directory {} changed during traversal",
+            path.display()
+        )));
+    }
+    Ok(handle)
+}
+
+#[cfg(not(unix))]
+fn open_no_symlink_directory(_path: &Path, _expected: &fs::Metadata) -> Result<(), CliError> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn verify_directory_unchanged(path: &Path, expected: &fs::Metadata) -> Result<(), CliError> {
+    use std::os::unix::fs::MetadataExt;
+    let current = fs::symlink_metadata(path)?;
+    if current.file_type().is_symlink()
+        || current.dev() != expected.dev()
+        || current.ino() != expected.ino()
+    {
+        return Err(CliError::Runtime(format!(
+            "directory {} changed during traversal",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn verify_directory_unchanged(_path: &Path, _expected: &fs::Metadata) -> Result<(), CliError> {
+    Ok(())
 }

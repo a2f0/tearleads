@@ -2,6 +2,7 @@
 //! `passcode` documents (`secretDocuments.ts` and `secretFiles.ts` parity).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
@@ -37,7 +38,7 @@ pub(crate) const CONTENTS_ATTRIBUTE: &str = "Contents";
 pub(crate) const BASE64_CONTENTS_ATTRIBUTE: &str = "Contents (base64)";
 
 /// Document specification ready for seeded upload during restore.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RestoreDocumentSpec {
     /// Target container ID.
     pub(crate) folder_id: String,
@@ -51,8 +52,20 @@ pub(crate) struct RestoreDocumentSpec {
     pub(crate) source_id: String,
 }
 
+impl fmt::Debug for RestoreDocumentSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RestoreDocumentSpec")
+            .field("folder_id", &self.folder_id)
+            .field("kind", &self.kind)
+            .field("fields_count", &self.fields.len())
+            .field("rows_count", &self.rows.len())
+            .field("source_id", &self.source_id)
+            .finish()
+    }
+}
+
 /// Snapshot of a pulled document needed by matrix-secrets export.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ExportSecretDocument {
     /// Document kind (`env_file`, `passcode`, etc.).
     pub(crate) kind: String,
@@ -60,6 +73,16 @@ pub(crate) struct ExportSecretDocument {
     pub(crate) fields: BTreeMap<String, String>,
     /// Ordered row maps.
     pub(crate) rows: Vec<BTreeMap<String, String>>,
+}
+
+impl fmt::Debug for ExportSecretDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExportSecretDocument")
+            .field("kind", &self.kind)
+            .field("fields_count", &self.fields.len())
+            .field("rows_count", &self.rows.len())
+            .finish()
+    }
 }
 
 /// Result of converting a synced Tearleads document into an exported secret file.

@@ -3,9 +3,11 @@
 //! and `exportTree.ts` parity).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use tearleads_core::keying::base64::encode_canonical_base64;
 
+use crate::keepass::crypto::hex_nibble;
 use crate::keepass::kdbx_time::{
     civil_from_days, days_from_civil, is_valid_non_empty_keepass_uuid, parse_iso_to_unix_secs,
 };
@@ -47,15 +49,6 @@ pub(crate) fn keepass_uuid_from_tearleads_id(id: Option<&str>) -> Option<String>
         *slot = (hi << 4) | lo;
     }
     Some(encode_canonical_base64(&out))
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn restored_keepass_uuid(source_id: &str) -> Option<String> {
@@ -178,7 +171,7 @@ pub(crate) fn passcode_from_entry(folder_id: &str, entry: &KeepassEntry) -> Rest
 }
 
 /// Pulled document snapshot used to export a folder subtree to `KeePass`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ExportPasscodeDocument {
     /// Server document UUID.
     pub(crate) document_id: Option<String>,
@@ -192,6 +185,19 @@ pub(crate) struct ExportPasscodeDocument {
     pub(crate) rows: Vec<BTreeMap<String, String>>,
     /// Number of attachments on this document.
     pub(crate) attachment_count: usize,
+}
+
+impl fmt::Debug for ExportPasscodeDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExportPasscodeDocument")
+            .field("document_id", &self.document_id)
+            .field("kind", &self.kind)
+            .field("title", &self.title)
+            .field("fields_count", &self.fields.len())
+            .field("rows_count", &self.rows.len())
+            .field("attachment_count", &self.attachment_count)
+            .finish()
+    }
 }
 
 /// Result of mapping one passcode document to a [`KeepassOutputEntry`].

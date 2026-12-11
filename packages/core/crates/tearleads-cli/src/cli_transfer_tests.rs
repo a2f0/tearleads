@@ -25,7 +25,7 @@ use crate::runner::run_cli;
 use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv, make_identity};
 use crate::trace::Tracer;
 
-fn make_transfer_env(
+pub(crate) fn make_transfer_env(
     data_dir: Option<PathBuf>,
     server: &TransferMockServer,
     fill: u8,
