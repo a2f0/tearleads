@@ -1,0 +1,108 @@
+//! Container mutation authoring, HTTP submission, standalone parent-first
+//! ancestor KEK repair, carried descendant rekey planning, and atomic SQLite
+//! persistence (`packages/client-sdk/src/workflows/containers/` parity).
+
+/// Savepoint-atomic SQLite persistence for verified mutation acknowledgements.
+pub mod ack_persist;
+/// Cryptographic correlation of server mutation, rotation, create, and recite acks.
+pub mod ack_verify;
+/// Standalone parent-first ancestor KEK repair (`shareAncestorRepair.ts` parity).
+pub mod ancestor_repair;
+/// Access event ML-DSA-87 signing and canonical manifest derivation via `tearleads-core`.
+pub mod author;
+/// Carried descendant rekey planning and `409` resubmission (`carriedDescendantRekeys.ts` parity).
+pub mod carried_rekeys;
+mod plan_create;
+mod plan_helpers;
+mod plan_kek_rotate;
+mod plan_metadata_doc;
+mod plan_move_recite;
+mod plan_rekey;
+mod plan_revoke;
+mod plan_share;
+mod projection_replay;
+/// Cryptographic verification of container and document writer projections.
+pub mod projection_verify;
+mod projection_verify_doc;
+mod projection_verify_doc_chain;
+/// Wire constants, acknowledgement structs, and `409` conflict parsers.
+pub mod wire_types;
+/// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
+pub mod workflows;
+/// Imperative HTTP + SQLite container move, replay-move, and recite workflows.
+pub mod workflows_move_recite;
+/// Recipient KEK wrapping, KEK path unwrapping, and author path access verification.
+pub mod wraps;
+mod wraps_access;
+
+pub use self::ack_persist::{
+    persist_acknowledged_container_create_atomically,
+    persist_acknowledged_container_mutations_atomically,
+    persist_acknowledged_container_recite_atomically,
+};
+pub use self::ack_verify::{
+    parse_and_verify_container_create_ack, parse_and_verify_container_mutation_ack,
+    parse_and_verify_container_recite_ack, parse_and_verify_container_rotation_ack,
+};
+pub use self::ancestor_repair::{
+    StaleDocumentContainer, carries_direct_grant, first_stale_document_container,
+    first_stale_kek_level_id, projection_with_current_ancestors,
+    repair_document_ancestors_standalone,
+};
+pub use self::author::{
+    AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
+    DerivedAccessManifestResult, GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead,
+    SignedAccessEventResult, UserEncryptionTarget, build_container_key_epoch_json,
+    derive_container_manifest_from_state, derive_document_link_set_manifest_from_state,
+    sign_access_event,
+};
+pub use self::carried_rekeys::{
+    SubmittedContainerRotation, plan_carried_descendant_rekeys, rebase_container_writer_projection,
+    rebase_on_deepest_ancestor, submit_rotation_carrying_descendants,
+};
+pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
+#[cfg(test)]
+pub(crate) use self::plan_create::{
+    build_child_container_create_plan, build_root_container_create_plan,
+};
+pub use self::plan_metadata_doc::MetadataDocumentCreatePlan;
+#[cfg(test)]
+pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;
+#[cfg(test)]
+pub(crate) use self::plan_move_recite::build_container_move_plan;
+pub use self::plan_move_recite::{AppliedContainerMove, ContainerRecitePlan, MovePlanOutcome};
+#[cfg(test)]
+pub(crate) use self::plan_rekey::build_container_rekey_plan;
+pub use self::plan_rekey::{
+    ContainerRotationPlan, ContainerRotationPlanInput, speculative_projection_from_rotation_plan,
+};
+#[cfg(test)]
+pub(crate) use self::plan_share::build_container_share_plan;
+pub use self::plan_share::{ContainerSharePlan, ContainerShareRecipient};
+pub use self::projection_verify::{
+    verify_container_writer_projection, verify_document_writer_projection,
+};
+pub use self::wire_types::{
+    CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED,
+    CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
+    CODE_CONTAINER_MUTATION_STATE_STALE, CODE_CONTAINER_PATH_TOO_DEEP,
+    CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ContainerCreateWithMetadataAck,
+    ContainerMutationAck, ContainerMutationKekAck, ContainerMutationPlanHead, ContainerReciteAck,
+    ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_CONTAINER_RECITATION_EPOCH,
+    MAX_INLINE_CONTAINER_REKEYS, MAX_RECITES_PER_PASS, MAX_ROTATION_CONTAINER_REKEYS,
+    classify_container_mutation_http_error, parse_descendant_rekeys_required,
+};
+pub use self::workflows::{
+    ContainerMutationContext, CreatedContainerResult, RotatedContainerResult, create_container,
+    rekey_container, revoke_container, share_container,
+};
+pub use self::workflows_move_recite::{
+    MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
+    replay_move_container,
+};
+pub use self::wraps::{
+    CallerUnwrapKeys, assert_author_access_on_projection,
+    assert_parent_public_key_matches_held_kek, build_container_group_wrap,
+    build_container_parent_wrap, build_container_user_wrap, collect_signed_history_epoch_ids,
+    unwrap_container_kek_path_for_mutation,
+};

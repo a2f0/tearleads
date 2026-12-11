@@ -1,0 +1,297 @@
+//! Carried descendant rekey planning and `409 container_descendant_rekeys_required`
+//! submission (`carriedDescendantRekeys.ts` and `mutationSubmit.ts` parity).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
+use zeroize::Zeroizing;
+
+use super::super::SyncError;
+use super::super::http::SyncHttpClient;
+use super::super::projections::query_container_writer_projections;
+use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use super::ack_verify::parse_and_verify_container_rotation_ack;
+use super::plan_helpers::read_projection_leaf;
+use super::plan_rekey::{
+    ContainerRotationPlan, ContainerRotationPlanInput, build_container_rekey_plan,
+};
+use super::projection_verify::verify_container_writer_projection;
+use super::wire_types::{
+    ContainerMutationPlanHead, ContainerRotationAck, MAX_ROTATION_CONTAINER_REKEYS,
+    classify_container_mutation_http_error, parse_descendant_rekeys_required,
+};
+use super::workflows::ContainerMutationContext;
+
+/// Re-roots `descendant` on an unaccepted speculative `rotated` ancestor
+/// projection (`rebaseContainerWriterProjection` in `rekeyProjection.ts`).
+///
+/// Returns `None` when `descendant` does not sit strictly below `rotated`.
+#[must_use]
+pub fn rebase_container_writer_projection(descendant: &Value, rotated: &Value) -> Option<Value> {
+    let rot_keks = rotated.get("containerKeks")?.as_array()?;
+    let rot_path = rotated.get("path")?.as_array()?;
+    let desc_keks = descendant.get("containerKeks")?.as_array()?;
+    let desc_path = descendant.get("path")?.as_array()?;
+    if rot_keks.len() != rot_path.len() || desc_keks.len() != desc_path.len() {
+        return None;
+    }
+    let rotated_id = rot_keks.last()?.get("containerId")?.as_str()?;
+    let idx = desc_keks
+        .iter()
+        .position(|k| k.get("containerId").and_then(Value::as_str) == Some(rotated_id))?;
+    if idx + 1 >= desc_keks.len() {
+        return None;
+    }
+    let mut next_path = rot_path.clone();
+    next_path.extend(desc_path.iter().skip(idx + 1).cloned());
+    let mut next_keks = rot_keks.clone();
+    next_keks.extend(desc_keks.iter().skip(idx + 1).cloned());
+    let mut rebased = descendant.clone();
+    if let Some(obj) = rebased.as_object_mut() {
+        obj.insert("path".to_owned(), Value::Array(next_path));
+        obj.insert("containerKeks".to_owned(), Value::Array(next_keks));
+    }
+    Some(rebased)
+}
+
+/// Rebases a served descendant projection on the deepest already-planned
+/// speculative ancestor in `speculative_paths` (`rebaseOnDeepestAncestor` in
+/// `carriedDescendantRekeys.ts`).
+///
+/// Returns `None` if `served` does not sit below any speculative ancestor.
+#[must_use]
+pub fn rebase_on_deepest_ancestor(served: &Value, speculative_paths: &[Value]) -> Option<Value> {
+    let mut best: Option<(usize, Value)> = None;
+    for candidate in speculative_paths {
+        let depth = candidate
+            .get("path")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        if best
+            .as_ref()
+            .is_some_and(|(best_depth, _)| depth <= *best_depth)
+        {
+            continue;
+        }
+        if let Some(rebased) = rebase_container_writer_projection(served, candidate) {
+            best = Some((depth, rebased));
+        }
+    }
+    best.map(|(_, proj)| proj)
+}
+
+/// Plans carried descendant rekeys in server-named parent-first order for a
+/// primary rotation (`planCarriedDescendantRekeys` in `carriedDescendantRekeys.ts`).
+///
+/// Enforces:
+/// - deduplicated non-empty `required_container_ids` <= `MAX_ROTATION_CONTAINER_REKEYS`
+/// - every served projection matches its requested `containerId`
+/// - every served projection sits strictly below the primary rotation (or a
+///   deeper already-planned carried descendant)
+/// - every descendant belongs to the same organization as the primary rotation
+///
+/// # Errors
+/// Returns [`SyncError::ContainerCarriedRekeyLimit`] if the cap is exceeded,
+/// [`SyncError::Protocol`] if a served projection is unrelated or cross-org, or
+/// [`SyncError`] on HTTP/crypto/access failure.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_carried_descendant_rekeys<H, K, C, R>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    primary_plan: &ContainerRotationPlan,
+    required_container_ids: &[String],
+    ctx: &ContainerMutationContext<'_>,
+    base_known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<Vec<ContainerRotationPlan>, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut seen = BTreeSet::new();
+    let mut unique_ids = Vec::with_capacity(required_container_ids.len());
+    for id in required_container_ids {
+        if id.is_empty() {
+            return Err(SyncError::Protocol(
+                "requiredContainerIds contains empty container ID".to_owned(),
+            ));
+        }
+        if seen.insert(id.clone()) {
+            unique_ids.push(id.clone());
+        }
+    }
+    if unique_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if unique_ids.len() > MAX_ROTATION_CONTAINER_REKEYS {
+        return Err(SyncError::ContainerCarriedRekeyLimit);
+    }
+
+    let primary_org_id = &primary_plan.head.organization_id;
+    let batch = query_container_writer_projections(client, &unique_ids, false, held)?;
+    let mut served_by_id: BTreeMap<String, Value> = BTreeMap::new();
+    for item in batch.results {
+        match item {
+            DecodedContainerProjectionItem::Projection {
+                container_id,
+                projection,
+                ..
+            } => {
+                let _ = served_by_id.insert(container_id, projection);
+            }
+            DecodedContainerProjectionItem::Failure { failure, .. } => {
+                return Err(SyncError::HttpStatus {
+                    status: failure.status,
+                    code: failure.code,
+                    message: failure.error,
+                    retry_after_ms: None,
+                    body: None,
+                });
+            }
+        }
+    }
+
+    let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
+    let mut known_keks = base_known_keks.clone();
+    let _ = known_keks.insert(
+        primary_plan.container_key_epoch_id.clone(),
+        primary_plan.container_kek.clone(),
+    );
+    let mut planned = Vec::with_capacity(unique_ids.len());
+
+    for container_id in &unique_ids {
+        let served = served_by_id.get(container_id).ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "missing served writer projection for required descendant {container_id}"
+            ))
+        })?;
+        verify_container_writer_projection(
+            served,
+            &[],
+            ctx.signer_public_keys,
+            ctx.group_policies,
+        )?;
+        let served_leaf = read_projection_leaf(served)?;
+        if served_leaf.container_id != container_id {
+            return Err(SyncError::Protocol(format!(
+                "served descendant projection containerId {} disagreed with requested {container_id}",
+                served_leaf.container_id
+            )));
+        }
+        if served_leaf.organization_id != primary_org_id {
+            return Err(SyncError::Protocol(format!(
+                "descendant {container_id} belongs to organization {}, expected {primary_org_id}",
+                served_leaf.organization_id
+            )));
+        }
+        let rebased = rebase_on_deepest_ancestor(served, &speculative_paths).ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "required descendant {container_id} does not sit below the rotated container"
+            ))
+        })?;
+        let rekey_plan = build_container_rekey_plan(
+            crypto,
+            rng,
+            &ContainerRotationPlanInput {
+                projection: &rebased,
+                keyring_entries_override: None,
+                author: ctx.author,
+                caller_keys: ctx.caller_keys,
+                user_targets: ctx.user_targets,
+                group_policies: ctx.group_policies,
+                known_keks: &known_keks,
+                signed_at: ctx.now_iso,
+            },
+        )?;
+        let _ = known_keks.insert(
+            rekey_plan.container_key_epoch_id.clone(),
+            rekey_plan.container_kek.clone(),
+        );
+        speculative_paths.push(rekey_plan.writer_projection.clone());
+        planned.push(rekey_plan);
+    }
+
+    Ok(planned)
+}
+
+/// Output of [`submit_rotation_carrying_descendants`].
+#[derive(Debug)]
+pub struct SubmittedContainerRotation {
+    /// Verified server acknowledgement for primary + carried descendant rekeys.
+    pub ack: ContainerRotationAck,
+    /// Carried descendant rekey plans submitted with the rotation (in request order).
+    pub carried_plans: Vec<ContainerRotationPlan>,
+}
+
+/// Submits a rotation (`rekey`, `revoke`, or `move`) to `endpoint_path`.
+/// If the server replies `409 container_descendant_rekeys_required` with
+/// `requiredContainerIds`, plans those carried descendant rekeys via
+/// [`plan_carried_descendant_rekeys`], attaches `containerRekeys`, resubmits once,
+/// and cryptographically correlates every acknowledgement in the batch.
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, `ContainerCarriedRekeyLimit`,
+/// `ContainerPathTooDeep`, or ack correlation mismatch.
+#[allow(clippy::too_many_arguments)]
+pub fn submit_rotation_carrying_descendants<H, K, C, R>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    endpoint_path: &str,
+    primary_plan: &ContainerRotationPlan,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<SubmittedContainerRotation, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    match client.post_json(endpoint_path, Some(&primary_plan.request), true) {
+        Ok(resp) => {
+            let ack = parse_and_verify_container_rotation_ack(&primary_plan.head, &[], &resp)?;
+            Ok(SubmittedContainerRotation {
+                ack,
+                carried_plans: Vec::new(),
+            })
+        }
+        Err(err) => {
+            let Some(required_ids) = parse_descendant_rekeys_required(&err)? else {
+                return Err(classify_container_mutation_http_error(err));
+            };
+            if required_ids.is_empty() {
+                return Err(classify_container_mutation_http_error(err));
+            }
+            let carried_plans = plan_carried_descendant_rekeys(
+                client,
+                crypto,
+                rng,
+                held,
+                primary_plan,
+                &required_ids,
+                ctx,
+                known_keks,
+            )?;
+            let mut body = primary_plan.request.clone();
+            let carried_reqs: Vec<Value> =
+                carried_plans.iter().map(|p| p.request.clone()).collect();
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("containerRekeys".to_owned(), Value::Array(carried_reqs));
+            }
+            let resp = client
+                .post_json(endpoint_path, Some(&body), true)
+                .map_err(classify_container_mutation_http_error)?;
+            let carried_heads: Vec<ContainerMutationPlanHead> =
+                carried_plans.iter().map(|p| p.head.clone()).collect();
+            let ack =
+                parse_and_verify_container_rotation_ack(&primary_plan.head, &carried_heads, &resp)?;
+            Ok(SubmittedContainerRotation { ack, carried_plans })
+        }
+    }
+}

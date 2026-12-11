@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::{CanonicalJson, KeyingHashDomain, keying_domain_hash};
 use tearleads_core::envelope::dek::{DekRecipient, WrappedDekRef, unwrap_dek, wrap_dek};
@@ -166,6 +167,21 @@ pub struct ContainerKekKeyringWire {
     pub sealed: String,
 }
 
+impl ContainerKekKeyringWire {
+    /// Serializes this keyring into canonical wire JSON.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({
+            "version": self.version,
+            "sealingSuite": self.sealing_suite,
+            "containerId": self.container_id,
+            "containerKeyEpochId": self.container_key_epoch_id,
+            "iv": self.iv,
+            "sealed": self.sealed,
+        })
+    }
+}
+
 /// One predecessor container KEK entry opened from a [`ContainerKekKeyringWire`].
 pub struct OpenedContainerKekEntry {
     /// 1-based predecessor epoch number.
@@ -186,7 +202,7 @@ impl std::fmt::Debug for OpenedContainerKekEntry {
     }
 }
 
-fn container_kek_keyring_aad(
+pub(super) fn container_kek_keyring_aad(
     container_id: &str,
     container_key_epoch_id: &str,
 ) -> Result<Vec<u8>, SyncError> {
@@ -295,6 +311,30 @@ pub struct ContainerKekPredecessorBridgeInput<'a> {
     pub wrapped_key_b64: &'a str,
 }
 
+pub(super) fn container_kek_predecessor_bridge_aad(
+    container_id: &str,
+    predecessor_epoch_id: &str,
+    successor_epoch_id: &str,
+) -> Result<Vec<u8>, SyncError> {
+    let payload = canonical_obj(vec![
+        ("version", canonical_u64(1)?),
+        (
+            "wrappingSuite",
+            CanonicalJson::from(CONTAINER_KEK_PREDECESSOR_WRAP_SUITE),
+        ),
+        ("containerId", CanonicalJson::from(container_id)),
+        (
+            "predecessorContainerKeyEpochId",
+            CanonicalJson::from(predecessor_epoch_id),
+        ),
+        (
+            "successorContainerKeyEpochId",
+            CanonicalJson::from(successor_epoch_id),
+        ),
+    ])?;
+    canonical_domain_bytes("tearleads.container-kek-predecessor-bridge.aad", payload)
+}
+
 /// Opens a container KEK predecessor bridge sealed under `successor_kek` and
 /// verifies that `successor_kek` matches `successor_epoch_id`, the epochs are
 /// consecutive, the unwrapped predecessor KEK recomputes `predecessor_epoch_id`,
@@ -327,23 +367,11 @@ pub fn open_container_kek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
             "successor KEK fails material ID verification for bridge".to_owned(),
         ));
     }
-    let payload = canonical_obj(vec![
-        ("version", canonical_u64(1)?),
-        (
-            "wrappingSuite",
-            CanonicalJson::from(CONTAINER_KEK_PREDECESSOR_WRAP_SUITE),
-        ),
-        ("containerId", CanonicalJson::from(input.container_id)),
-        (
-            "predecessorContainerKeyEpochId",
-            CanonicalJson::from(input.predecessor_epoch_id),
-        ),
-        (
-            "successorContainerKeyEpochId",
-            CanonicalJson::from(input.successor_epoch_id),
-        ),
-    ])?;
-    let aad = canonical_domain_bytes("tearleads.container-kek-predecessor-bridge.aad", payload)?;
+    let aad = container_kek_predecessor_bridge_aad(
+        input.container_id,
+        input.predecessor_epoch_id,
+        input.successor_epoch_id,
+    )?;
     let iv = decode_canonical_base64(input.iv_b64)
         .ok_or_else(|| SyncError::Crypto("invalid base64 bridge IV".to_owned()))?;
     let wrapped = decode_canonical_base64(input.wrapped_key_b64)

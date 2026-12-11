@@ -1,0 +1,418 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{
+    HttpHeader, HttpPort, HttpRequest, HttpResponse, PortError, RngPort,
+};
+use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use zeroize::Zeroizing;
+
+use crate::sync::crypto_kek_wrap::{
+    compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
+    compute_container_key_epoch_hash, derive_principal_recipient_key_epoch_id,
+};
+use crate::sync::document_sync_wire::WriterKeyIdentity;
+use crate::sync::hex_lower;
+use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::sync::mutations::{
+    CallerUnwrapKeys, ContainerCreatePlan, ContainerMutationAuthor, ContainerMutationContext,
+    GroupPrincipalPolicyRef, UserEncryptionTarget, build_root_container_create_plan,
+    derive_container_manifest_from_state,
+};
+use crate::sync::projections_wire::{
+    compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
+};
+use crate::test_support::{FixedClock, TestRng};
+
+pub(crate) struct SplitMixRng(pub(crate) u64);
+
+impl RngPort for SplitMixRng {
+    fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), PortError> {
+        for chunk in dest.chunks_mut(8) {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            let bytes = (z ^ (z >> 31)).to_le_bytes();
+            for (slot, &b) in chunk.iter_mut().zip(bytes.iter()) {
+                *slot = b;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct RecordedRequest {
+    pub(crate) url: String,
+    pub(crate) body: Option<Value>,
+}
+
+pub(crate) struct DynamicMockHttp<F> {
+    handler: F,
+    pub(crate) requests: Vec<RecordedRequest>,
+}
+
+impl<F> DynamicMockHttp<F>
+where
+    F: FnMut(&HttpRequest) -> HttpResponse,
+{
+    pub(crate) fn new(handler: F) -> Self {
+        Self {
+            handler,
+            requests: Vec::new(),
+        }
+    }
+}
+
+impl<F> HttpPort for DynamicMockHttp<F>
+where
+    F: FnMut(&HttpRequest) -> HttpResponse,
+{
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        let parsed = (!request.body.is_empty())
+            .then(|| serde_json::from_slice::<Value>(&request.body).ok())
+            .flatten();
+        self.requests.push(RecordedRequest {
+            url: request.url.clone(),
+            body: parsed,
+        });
+        Ok((self.handler)(request))
+    }
+}
+
+pub(crate) fn authed_mock_client<'a, H: HttpPort>(
+    http: &'a mut H,
+    clock: &'a FixedClock,
+) -> SyncHttpClient<'a, H, FixedClock> {
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
+    client
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-test".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    client
+}
+
+pub(crate) struct UserActor {
+    pub(crate) author: ContainerMutationAuthor,
+    pub(crate) target: UserEncryptionTarget,
+    pub(crate) kem_sk: Zeroizing<Vec<u8>>,
+}
+
+impl UserActor {
+    pub(crate) fn new(rng: &mut TestRng, org_id: &str, user_id: &str, device_id: &str) -> Self {
+        let mut dsa_seed = [0_u8; 32];
+        rng.fill_bytes(&mut dsa_seed).unwrap();
+        let (verify_key, signing_key) = ml_dsa87_keygen(&dsa_seed).unwrap();
+        let mut kem_seed = [0_u8; 64];
+        rng.fill_bytes(&mut kem_seed).unwrap();
+        let (encap_key, decap_key) = ml_kem1024_keygen(&kem_seed).unwrap();
+        let fp = hex_lower(&sha256_bytes(&encap_key));
+        let state_hash = hex_lower(&sha256_bytes(format!("dev-head:{user_id}").as_bytes()));
+        Self {
+            author: ContainerMutationAuthor {
+                organization_id: org_id.to_owned(),
+                signer_user_id: user_id.to_owned(),
+                signer_device_id: device_id.to_owned(),
+                signer_public_key: verify_key,
+                signer_secret_key: Zeroizing::new(signing_key),
+            },
+            target: UserEncryptionTarget {
+                user_id: user_id.to_owned(),
+                user_device_state_hash: state_hash,
+                user_key_epoch: 1,
+                public_key: encap_key,
+                key_fingerprint: fp,
+            },
+            kem_sk: Zeroizing::new(decap_key),
+        }
+    }
+
+    pub(crate) fn caller_keys(&self) -> CallerUnwrapKeys {
+        let mut keys = CallerUnwrapKeys::default();
+        keys.user_secret_keys_by_fingerprint
+            .insert(self.target.key_fingerprint.clone(), self.kem_sk.clone());
+        keys
+    }
+}
+
+pub(crate) fn make_group_policy(
+    rng: &mut TestRng,
+    group_id: &str,
+    members: &[&str],
+) -> (GroupPrincipalPolicyRef, Zeroizing<Vec<u8>>, String) {
+    let mut kem_seed = [0_u8; 64];
+    rng.fill_bytes(&mut kem_seed).unwrap();
+    let (pk, sk) = ml_kem1024_keygen(&kem_seed).unwrap();
+    let fp = hex_lower(&sha256_bytes(&pk));
+    let state_hash = hex_lower(&sha256_bytes(format!("grp-head:{group_id}").as_bytes()));
+    let ep_id = derive_principal_recipient_key_epoch_id("group", group_id, 1, &state_hash);
+    let pol = GroupPrincipalPolicyRef {
+        principal_id: group_id.to_owned(),
+        version: 1,
+        key_epoch: 1,
+        state_hash,
+        key_fingerprint: fp,
+        encapsulation_public_key_b64: encode_canonical_base64(&pk),
+        member_user_ids: members.iter().map(|s| (*s).to_owned()).collect(),
+        historical_heads: Vec::new(),
+    };
+    (pol, Zeroizing::new(sk), ep_id)
+}
+
+pub(crate) fn make_root_plan(
+    rng: &mut TestRng,
+    org_id: &str,
+    container_id: &str,
+    alice: &UserActor,
+) -> ContainerCreatePlan {
+    build_root_container_create_plan(
+        rng,
+        container_id,
+        &format!("meta-{container_id}"),
+        org_id,
+        &alice.author,
+        &alice.target,
+        "2026-04-01T00:00:00.000Z",
+    )
+    .unwrap()
+}
+
+pub(crate) fn ack_from_mutation_request(
+    req: &Value,
+    prev_state: Option<&Value>,
+    prev_keyring: Option<&Value>,
+    parent_id: Option<&str>,
+    system_slot: Option<&str>,
+) -> Value {
+    let (body, event, key_epoch) = (&req["body"], &req["event"], &req["keyEpoch"]);
+    let ev_str = serde_json::to_string(event).unwrap();
+    let event_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&ev_str).unwrap(),
+    ));
+    let cid = event["objectId"].as_str().unwrap();
+    let oid = event["organizationId"].as_str().unwrap();
+    let epoch = prev_state.map_or(1, |s| s["epoch"].as_u64().unwrap() + 1);
+    let (grants, pheads, uheads, eff_parent_id, eff_parent_hash, meta_doc_id) =
+        next_state_fields_for_event(body, prev_state);
+    let derived = derive_container_manifest_from_state(&json!({
+        "version": 1,
+        "containerId": cid,
+        "organizationId": oid,
+        "epoch": epoch,
+        "previousManifestHash": event["previousManifestHash"],
+        "eventHash": event_hash,
+        "parentContainerId": eff_parent_id,
+        "parentManifestHash": eff_parent_hash,
+        "metadataDocumentId": meta_doc_id,
+        "systemSlot": system_slot,
+        "containerKeyEpochId": body["containerKeyEpochId"],
+        "containerKeyPublicKey": body["containerKeyPublicKey"],
+        "directGrants": grants,
+        "referencedPrincipalHeads": pheads,
+        "referencedUserDeviceHeads": uheads,
+    }))
+    .unwrap();
+    let full = json!({
+        "event": { "body": body, "event": event, "eventHash": event_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    let bundle_digest =
+        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
+            .unwrap();
+    let targets: Vec<Value> = req["wraps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            json!({
+                "recipientKind": w["recipientKind"],
+                "recipientId": w["recipientId"],
+                "recipientKeyEpochId": w["recipientKeyEpochId"],
+                "recipientKeyFingerprint": w["recipientKeyFingerprint"],
+            })
+        })
+        .collect();
+    let kr_val = if req["keyring"].is_null() {
+        prev_keyring
+    } else {
+        Some(&req["keyring"])
+    };
+    json!({
+        "bundleDigest": bundle_digest,
+        "containerId": cid,
+        "organizationId": oid,
+        "parentId": parent_id.map(Value::from).unwrap_or(eff_parent_id),
+        "systemSlot": system_slot,
+        "manifestHead": { "epoch": epoch, "manifestHash": derived.manifest_hash },
+        "eventHash": event_hash,
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z",
+        "containerKek": {
+            "containerKeyEpoch": key_epoch["keyEpoch"],
+            "containerKeyEpochId": key_epoch["id"],
+            "keyEpochHash": compute_container_key_epoch_hash(key_epoch).unwrap(),
+            "keyringHash": kr_val.map(|kr| compute_container_kek_keyring_hash(kr).unwrap()),
+            "keyTargetHash": compute_container_kek_recipient_target_hash(&Value::Array(targets)).unwrap(),
+            "parentContainerKeyEpochId": key_epoch["parentContainerKeyEpochId"],
+        },
+    })
+}
+
+fn next_state_fields_for_event(
+    body: &Value,
+    prev_state: Option<&Value>,
+) -> (Value, Value, Value, Value, Value, Value) {
+    match body["eventType"].as_str().unwrap() {
+        "container.create" => (
+            body["directGrants"].clone(),
+            body["referencedPrincipalHeads"].clone(),
+            body["referencedUserDeviceHeads"].clone(),
+            body["parentContainerId"].clone(),
+            body["parentManifestHash"].clone(),
+            body["metadataDocumentId"].clone(),
+        ),
+        "container.rekey" => {
+            let ps = prev_state.unwrap();
+            (
+                ps["directGrants"].clone(),
+                body["referencedPrincipalHeads"].clone(),
+                body["referencedUserDeviceHeads"].clone(),
+                ps["parentContainerId"].clone(),
+                body["parentManifestHash"].clone(),
+                ps["metadataDocumentId"].clone(),
+            )
+        }
+        "container.revoke" => {
+            let ps = prev_state.unwrap();
+            let (st, sid) = (
+                body["subjectType"].as_str().unwrap(),
+                body["subjectId"].as_str().unwrap(),
+            );
+            let grants: Vec<Value> = ps["directGrants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|g| {
+                    !(g["subjectType"].as_str() == Some(st) && g["subjectId"].as_str() == Some(sid))
+                })
+                .cloned()
+                .collect();
+            let ph: Vec<Value> = ps["referencedPrincipalHeads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|h| !(st == "group" && h["principalId"].as_str() == Some(sid)))
+                .cloned()
+                .collect();
+            (
+                Value::Array(grants),
+                Value::Array(ph),
+                body["referencedUserDeviceHeads"].clone(),
+                ps["parentContainerId"].clone(),
+                body["parentManifestHash"].clone(),
+                ps["metadataDocumentId"].clone(),
+            )
+        }
+        "container.move" => {
+            let ps = prev_state.unwrap();
+            (
+                ps["directGrants"].clone(),
+                ps["referencedPrincipalHeads"].clone(),
+                body["referencedUserDeviceHeads"].clone(),
+                body["parentContainerId"].clone(),
+                body["parentManifestHash"].clone(),
+                ps["metadataDocumentId"].clone(),
+            )
+        }
+        "container.grant" => {
+            let ps = prev_state.unwrap();
+            let g = &body["grant"];
+            let (st, sid) = (
+                g["subjectType"].as_str().unwrap(),
+                g["subjectId"].as_str().unwrap(),
+            );
+            let mut grants: Vec<Value> = ps["directGrants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|x| {
+                    !(x["subjectType"].as_str() == Some(st) && x["subjectId"].as_str() == Some(sid))
+                })
+                .cloned()
+                .collect();
+            grants.push(g.clone());
+            let mut ph = ps["referencedPrincipalHeads"].as_array().unwrap().clone();
+            if !body["referencedPrincipalHead"].is_null() {
+                ph.retain(|h| h["principalId"].as_str() != Some(sid));
+                ph.push(body["referencedPrincipalHead"].clone());
+            }
+            let mut uh = ps["referencedUserDeviceHeads"].as_array().unwrap().clone();
+            if !body["referencedUserDeviceHead"].is_null() {
+                uh.retain(|h| h["userId"].as_str() != Some(sid));
+                uh.push(body["referencedUserDeviceHead"].clone());
+            }
+            (
+                Value::Array(grants),
+                Value::Array(ph),
+                Value::Array(uh),
+                ps["parentContainerId"].clone(),
+                ps["parentManifestHash"].clone(),
+                ps["metadataDocumentId"].clone(),
+            )
+        }
+        other => panic!("unexpected eventType {other}"),
+    }
+}
+
+pub(crate) fn signer_keys_for(actors: &[&UserActor]) -> BTreeMap<WriterKeyIdentity, Vec<u8>> {
+    let mut map = BTreeMap::new();
+    for actor in actors {
+        let id = WriterKeyIdentity::new(
+            &actor.author.signer_user_id,
+            &actor.author.signer_device_id,
+            &actor.author.signer_key_fingerprint(),
+        );
+        let _ = map.insert(id, actor.author.signer_public_key.clone());
+    }
+    map
+}
+
+pub(crate) fn make_ctx<'a>(
+    actor: &'a UserActor,
+    caller_keys: &'a CallerUnwrapKeys,
+    user_targets: &'a BTreeMap<String, UserEncryptionTarget>,
+    group_policies: &'a BTreeMap<String, GroupPrincipalPolicyRef>,
+    signer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
+) -> ContainerMutationContext<'a> {
+    ContainerMutationContext {
+        author: &actor.author,
+        caller_keys,
+        user_targets,
+        group_policies,
+        signer_public_keys,
+        now_iso: "2026-04-01T00:00:00.000Z",
+    }
+}
+
+pub(crate) fn status_resp(status: u16, body: &Value) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: vec![HttpHeader {
+            name: "X-Tearleads-Api-Version".to_owned(),
+            value: "7".to_owned(),
+        }],
+        body: serde_json::to_vec(body).unwrap(),
+    }
+}
