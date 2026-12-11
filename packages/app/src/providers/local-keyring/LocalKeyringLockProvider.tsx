@@ -26,7 +26,7 @@ import {
   getBrowserStorage,
   hasPinWrappedManifest,
   initialLockSnapshot,
-  isBrowserKeyringSupported,
+  isLocalKeyringPinSupported,
   type LocalKeyringLockEnvironment,
   type LockState,
   pinCodeConfigKey,
@@ -50,19 +50,33 @@ function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
   const diagnostics = hostConfig.diagnostics;
   const localIdentityNamespace = hostConfig.localIdentityNamespace ?? null;
   const hostCreateLocalKeyring = hostConfig.createLocalKeyring;
+  const hostCreateLocalKeyringManifestStore =
+    hostConfig.createLocalKeyringManifestStore;
+  const hostCreateWrappingKeyKeystore = hostConfig.createWrappingKeyKeystore;
   const keyMaterialStorage = hostConfig.localKeyringKeyMaterialStorage;
-  // A host that supplies its own keyring owns wrapping entirely, so this
-  // provider has nothing to re-wrap and PIN locking cannot apply. A host that
-  // only declares a key-material mode (the WebView shells) still gets its
-  // keyring built here, so it keeps PIN locking.
+  // A host that supplies its own complete keyring owns wrapping entirely, so
+  // this provider has nothing to re-wrap and PIN locking cannot apply. A host
+  // that injects a wrapping-key keystore (OS Keychain / Android Keystore) or
+  // key-material mode still lets this provider compose PIN wrapping on top.
   const hostManaged = hostCreateLocalKeyring !== undefined;
-  const canManagePinCode = !hostManaged && isBrowserKeyringSupported(storage);
+  const canManagePinCode =
+    !hostManaged &&
+    isLocalKeyringPinSupported({
+      createLocalKeyringManifestStore: hostCreateLocalKeyringManifestStore,
+      createWrappingKeyKeystore: hostCreateWrappingKeyKeystore,
+      storage,
+    });
   const pinCodeConfigNamespace = canManagePinCode
     ? (localIdentityNamespace ?? DEFAULT_PIN_CODE_CONFIG_NAMESPACE)
     : null;
   const manifestStore = useMemo(
-    () => (canManagePinCode ? createBrowserLocalKeyringManifestStore() : null),
-    [canManagePinCode],
+    () =>
+      canManagePinCode
+        ? hostCreateLocalKeyringManifestStore
+          ? hostCreateLocalKeyringManifestStore()
+          : createBrowserLocalKeyringManifestStore()
+        : null,
+    [canManagePinCode, hostCreateLocalKeyringManifestStore],
   );
   const scopes = useMemo(
     () => appLocalKeyringScopes(localIdentityNamespace),
@@ -74,6 +88,8 @@ function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
       canManagePinCode,
       diagnostics,
       hostCreateLocalKeyring,
+      hostCreateLocalKeyringManifestStore,
+      hostCreateWrappingKeyKeystore,
       keyMaterialStorage,
       manifestStore,
       pinCodeConfigNamespace,
@@ -84,6 +100,8 @@ function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
       canManagePinCode,
       diagnostics,
       hostCreateLocalKeyring,
+      hostCreateLocalKeyringManifestStore,
+      hostCreateWrappingKeyKeystore,
       keyMaterialStorage,
       manifestStore,
       pinCodeConfigNamespace,
@@ -99,6 +117,9 @@ function useLocalKeyringLockRuntime(
   const [unlockedPinCode, setUnlockedPinCode] = useState<string | null>(null);
   const [lockState, setLockState] = useState<LockState>(() => ({
     ...initialLockSnapshot({
+      createLocalKeyringManifestStore:
+        environment.hostCreateLocalKeyringManifestStore,
+      createWrappingKeyKeystore: environment.hostCreateWrappingKeyKeystore,
       hostManaged: environment.hostCreateLocalKeyring !== undefined,
       namespace: environment.pinCodeConfigNamespace,
       storage: environment.storage,

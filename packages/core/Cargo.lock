@@ -2347,6 +2347,7 @@ dependencies = [
  "tearleads-proto",
  "thiserror 2.0.21",
  "unicode-normalization",
+ "zeroize",
 ]
 
 [[package]]
@@ -2461,6 +2462,7 @@ dependencies = [
  "tearleads-ffi",
  "tearleads-proto",
  "tearleads-sqlite",
+ "windows-sys",
  "zeroize",
 ]
 

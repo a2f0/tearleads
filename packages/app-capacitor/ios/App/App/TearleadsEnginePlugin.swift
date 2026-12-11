@@ -18,6 +18,10 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "blobWriteAbort", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "blobDelete", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "engineRpc", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keystoreDelete", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keystoreEnsure", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keystoreUnwrap", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keystoreWrap", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sqliteRpc", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "storageWipe", returnType: CAPPluginReturnPromise)
     ]
@@ -29,6 +33,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     private let sqliteDir: URL
     private let blobStore: TearleadsNativeBlobStore
     private let engineManager: TearleadsNativeEngineManager?
+    private let keystore = TearleadsNativeKeystore()
     private let sqliteManager: TearleadsNativeSqliteManager?
 
     override init() {
@@ -132,6 +137,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
                 "hasNativeData": hasNativeData,
                 "nativeBlobs": true,
                 "nativeEngine": plugin.engineManager != nil,
+                "nativeKeystore": true,
                 "nativeSqlite": plugin.sqliteManager != nil
             ])
         }
@@ -315,6 +321,76 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func keystoreEnsure(_ call: CAPPluginCall) {
+        guard let scopeHash = call.getString("scopeHash") else {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnQueue(call) { plugin in
+            let result = try plugin.keystore.ensure(scopeHash: scopeHash)
+            call.resolve([
+                "keyId": result.keyId,
+                "provider": result.provider
+            ])
+        }
+    }
+
+    @objc func keystoreWrap(_ call: CAPPluginCall) {
+        guard let keyId = call.getString("keyId"),
+              let aadBase64 = call.getString("aadBase64"),
+              let plaintextBase64 = call.getString("plaintextBase64") else {
+            call.reject("keyId, aadBase64, and plaintextBase64 are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnQueue(call) { plugin in
+            let result = try plugin.keystore.wrap(
+                keyId: keyId,
+                aadBase64: aadBase64,
+                plaintextBase64: plaintextBase64
+            )
+            call.resolve([
+                "algorithm": result.algorithm,
+                "ciphertextBase64": result.ciphertextBase64,
+                "ivBase64": result.ivBase64,
+                "keyId": result.keyId,
+                "provider": result.provider
+            ])
+        }
+    }
+
+    @objc func keystoreUnwrap(_ call: CAPPluginCall) {
+        guard let keyId = call.getString("keyId"),
+              let aadBase64 = call.getString("aadBase64"),
+              let ivBase64 = call.getString("ivBase64"),
+              let ciphertextBase64 = call.getString("ciphertextBase64") else {
+            call.reject(
+                "keyId, aadBase64, ivBase64, and ciphertextBase64 are required.",
+                "INVALID_ARGUMENT"
+            )
+            return
+        }
+        runOnQueue(call) { plugin in
+            let plaintextBase64 = try plugin.keystore.unwrap(
+                keyId: keyId,
+                aadBase64: aadBase64,
+                ivBase64: ivBase64,
+                ciphertextBase64: ciphertextBase64
+            )
+            call.resolve(["plaintextBase64": plaintextBase64])
+        }
+    }
+
+    @objc func keystoreDelete(_ call: CAPPluginCall) {
+        guard let scopeHash = call.getString("scopeHash") else {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnQueue(call) { plugin in
+            try plugin.keystore.delete(scopeHash: scopeHash)
+            call.resolve()
+        }
+    }
+
     @objc func storageWipe(_ call: CAPPluginCall) {
         runOnQueue(call) { plugin in
             if let engine = plugin.engineManager {
@@ -328,6 +404,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
                 try FileManager.default.removeItem(at: plugin.sqliteDir)
             }
             try plugin.blobStore.wipeAll()
+            try plugin.keystore.wipeAll()
             call.resolve()
         }
     }

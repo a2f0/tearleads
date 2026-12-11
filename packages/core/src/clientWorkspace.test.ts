@@ -27,6 +27,8 @@ describe("@tearleads/core client engine and ViewModel workspace services", () =>
       "RngPort",
       "BulkCryptoPort",
       "HostCapabilityPort",
+      "WrappingKeyPort",
+      "KeyringManifestStorePort",
     ]);
 
     const web = client.evaluateCapabilities({

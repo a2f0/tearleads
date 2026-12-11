@@ -13,6 +13,7 @@ tearleads-core = { path = "../tearleads-core" }
 tearleads-proto = { path = "../tearleads-proto" }
 thiserror.workspace = true
 unicode-normalization.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

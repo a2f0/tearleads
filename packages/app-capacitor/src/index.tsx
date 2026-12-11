@@ -25,6 +25,7 @@ import { createCapacitorFileViewer } from "./files/capacitorFileViewer";
 import { clearNativeAppCache } from "./files/clearNativeAppCache";
 import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
 import { createCapacitorNativeEngineClient } from "./native/capacitorNativeEngineClient";
+import { resolveCapacitorKeyringHostOptions } from "./native/capacitorNativeKeystore";
 import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
 import { renderStorageBootError } from "./native/capacitorStorageBoot";
 import { resolveCapacitorBootStorage } from "./native/storageBootRecoveryState";
@@ -87,7 +88,7 @@ if (!storageBoot.ok) {
     rootElem: elem,
   });
 } else {
-  const { useNativeEngine, useNativeStorage } = storageBoot;
+  const { useNativeEngine, useNativeKeystore, useNativeStorage } = storageBoot;
   const hostConfig = createAppHostConfig({
     apiBaseUrl,
     diagnostics,
@@ -117,22 +118,17 @@ if (!storageBoot.ok) {
     createEngineClient: useNativeEngine
       ? (options) => createCapacitorNativeEngineClient(TearleadsEngine, options)
       : undefined,
-    // Capacitor runs inside a WebView (Android System WebView / iOS WKWebView).
-    // The default browser keyring persists its wrapping key as a live,
-    // non-extractable CryptoKey via IndexedDB structured clone; a WKWebView cannot
-    // do that without keychain access and throws DataCloneError, which takes down
-    // keyring init (SQLite cipher key, identity persistence, crypto session) on
-    // boot and leaves the app keyless — identity auto-provisioning silently fails
-    // and every gated pane shows "Local keys required". Persist raw bytes instead
-    // (the same fix the Electrobun shell uses, client-sdk #1185) so keyring init
-    // works across both WebViews.
-    //
-    // Declared as a mode rather than by overriding createLocalKeyring: the
-    // override made the keyring host-managed, which disabled PIN locking on
-    // mobile ("Unavailable" in Identity Manager). The mode produces a
-    // byte-identical wrapping-key record — same database, store, and provider —
-    // so existing installs keep reading the keyring they already wrote.
-    localKeyringKeyMaterialStorage: "raw-bytes",
+    // Native mobile storage with TearleadsEngine keystore support uses iOS
+    // Keychain / Android Keystore (keeping PIN locking enabled and migrating
+    // pre-existing raw-bytes manifests). Legacy `"webview"`-pinned installs
+    // retain raw-bytes compatibility until reset; browser dev shells use
+    // standard non-extractable CryptoKey IndexedDB.
+    ...resolveCapacitorKeyringHostOptions({
+      isNativePlatform: Capacitor.isNativePlatform(),
+      platform: Capacitor.getPlatform(),
+      plugin: TearleadsEngine,
+      useNativeKeystore,
+    }),
     // Neither native WebView implements window.print(), so a print action would
     // silently do nothing; the share sheet a download opens offers Print.
     disablePrinting: Capacitor.isNativePlatform(),

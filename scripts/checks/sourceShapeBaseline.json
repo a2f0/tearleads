@@ -61,11 +61,11 @@
     },
     "docs/developer/client-sdk/public-api.md": {
       "lines": 915,
-      "bytes": 69987
+      "bytes": 70265
     },
     "docs/limits-hard.md": {
       "lines": 316,
-      "bytes": 55688
+      "bytes": 55687
     },
     "docs/subsystems.md": {
       "lines": 154,
@@ -92,12 +92,12 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 901,
-      "bytes": 26292
+      "lines": 908,
+      "bytes": 26551
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 641,
-      "bytes": 48552
+      "lines": 648,
+      "bytes": 48975
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,

@@ -7,8 +7,8 @@ import SectionHeader from "./SectionHeader.astro";
  * Section 05 on /security. Sources: docs/cipher-suites.md (primitives, KDF
  * parameters, and chunked blob format), docs/security-guarantees/ "Local
  * At-Rest Key Wrapping", packages/app-electrobun/src/renderer/index.tsx and
- * packages/app-capacitor/src/index.tsx (localKeyringKeyMaterialStorage:
- * "raw-bytes"), packages/app-electrobun/src/bun/nativeHost.ts,
+ * packages/app-capacitor/src/index.tsx (createWrappingKeyKeystore backed by OS
+ * Keychain / Android Keystore), packages/app-electrobun/src/bun/nativeHost.ts,
  * packages/app-capacitor/src/native/tearleadsEnginePlugin.ts,
  * packages/cli/src/recoveryKeyStore.ts, client-sdk localKeyring/{types,browser,
  * indexedDbKeystore,localKeyringPinCodeSupport}.ts, client-sdk
