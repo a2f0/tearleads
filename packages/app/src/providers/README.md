@@ -1,12 +1,14 @@
 # App Runtime Providers
 
 This directory contains pane-level runtime providers and SDK-backed runtime
-hooks: host configuration, identity and the local keyring, database lifecycle,
-the reactive Rust engine lifecycle
-([`engine/EngineProvider.tsx`](engine/EngineProvider.tsx) and
-[`engine/useEngineSlice.ts`](engine/useEngineSlice.ts)), crypto session state,
-the SDK runtime ([`sdk/TearleadsProvider.tsx`](sdk/TearleadsProvider.tsx)), API
-and server-event state, logging and diagnostics, billing and purchases, file
+hooks: host configuration and unified capabilities
+([`host/AppCapabilitiesProvider.tsx`](host/AppCapabilitiesProvider.tsx)),
+identity and the local keyring, database lifecycle, the reactive Rust engine
+lifecycle ([`engine/EngineProvider.tsx`](engine/EngineProvider.tsx),
+[`engine/AppRuntimeLifecycleProvider.tsx`](engine/AppRuntimeLifecycleProvider.tsx),
+and [`engine/useEngineSlice.ts`](engine/useEngineSlice.ts)), crypto session
+state, the SDK runtime ([`sdk/TearleadsProvider.tsx`](sdk/TearleadsProvider.tsx)),
+API and server-event state, logging and diagnostics, billing and purchases, file
 saving and viewing, sync mode, feature flags, and system bootstrap.
 
 [`AppRuntimeProvider.tsx`](AppRuntimeProvider.tsx) owns the required runtime

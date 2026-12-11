@@ -1,3 +1,7 @@
+import type {
+  EngineSliceParamsMap,
+  EngineSliceView,
+} from "@tearleads/client-sdk";
 import {
   createContext,
   type PropsWithChildren,
@@ -8,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import {
   addFavoriteRecord,
@@ -30,6 +35,11 @@ export { getFavoriteRecordKey } from "./favoritesModel";
 
 export interface FavoritesContextValue {
   readonly addFavorite: (target: FavoriteTarget) => void;
+  /**
+   * Live SQLite-backed Rust `"favorites"` ViewModel slice when `EngineProvider`
+   * has an open `EngineClient`, or `null` when running in legacy mode.
+   */
+  readonly engineSlice: EngineSliceView<"favorites"> | null;
   readonly favorites: ReadonlyArray<FavoriteRecord>;
   readonly isFavorite: (target: FavoriteTarget) => boolean;
   readonly removeFavorite: (target: FavoriteTarget) => void;
@@ -122,6 +132,22 @@ export function FavoritesStorageProvider({
   const storageKey = scopeId ? getFavoritesStorageKey(scopeId) : null;
   const { applyUpdate, favorites } = useScopedLocalFavorites(storageKey);
 
+  const favoritesSliceParams = useMemo<
+    EngineSliceParamsMap["favorites"]
+  >(() => {
+    const containerIds: string[] = [];
+    const documentLocalIds: string[] = [];
+    for (const record of favorites) {
+      if (record.kind === "container") {
+        containerIds.push(record.id);
+      } else {
+        documentLocalIds.push(record.id);
+      }
+    }
+    return { containerIds, documentLocalIds };
+  }, [favorites]);
+  const engineSlice = useOptionalEngineSlice("favorites", favoritesSliceParams);
+
   const favoriteKeys = useMemo(
     () => new Set(favorites.map(getFavoriteRecordKey)),
     [favorites],
@@ -156,12 +182,20 @@ export function FavoritesStorageProvider({
   const value = useMemo<FavoritesContextValue>(
     () => ({
       addFavorite,
+      engineSlice,
       favorites,
       isFavorite,
       removeFavorite,
       toggleFavorite,
     }),
-    [addFavorite, favorites, isFavorite, removeFavorite, toggleFavorite],
+    [
+      addFavorite,
+      engineSlice,
+      favorites,
+      isFavorite,
+      removeFavorite,
+      toggleFavorite,
+    ],
   );
 
   return (

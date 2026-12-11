@@ -8,6 +8,7 @@ import {
   useContext,
   useRef,
 } from "react";
+import { useOptionalAppCapabilities } from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 
 const DirectCheckoutContext = createContext<DirectCheckoutCapability | null>(
@@ -15,14 +16,9 @@ const DirectCheckoutContext = createContext<DirectCheckoutCapability | null>(
 );
 
 /**
- * Exposes the platform's {@link DirectCheckoutCapability} — the in-app card
- * form (issue #1654) — mirroring `PurchasesProvider`. Shells without a
- * payment-element provider fall back to the unavailable stub, so
- * `useDirectCheckout()` is always safe to call and billing UI gates on
- * `isAvailable`.
- *
- * Built exactly once per mount via a ref: the capability lazily loads the
- * provider script and caches it, so it must not be rebuilt on re-render.
+ * Standalone provider kept for tests mounting `DirectCheckoutProvider` outside
+ * `AppRuntimeProvider` (which provides direct checkout through
+ * `AppCapabilitiesProvider`).
  */
 export function DirectCheckoutProvider({ children }: PropsWithChildren) {
   const { createDirectCheckout } = useAppHostConfig();
@@ -39,8 +35,10 @@ export function DirectCheckoutProvider({ children }: PropsWithChildren) {
   );
 }
 
-export function useDirectCheckout() {
-  const context = useContext(DirectCheckoutContext);
+export function useDirectCheckout(): DirectCheckoutCapability {
+  const standalone = useContext(DirectCheckoutContext);
+  const capabilities = useOptionalAppCapabilities();
+  const context = standalone ?? capabilities?.directCheckout ?? null;
   if (!context) {
     throw new Error(
       "useDirectCheckout must be used within a DirectCheckoutProvider.",

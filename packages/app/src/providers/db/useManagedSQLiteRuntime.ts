@@ -37,6 +37,8 @@ type SQLiteRuntimeStatus = DatabaseStatus;
 export interface DatabaseContextValue {
   id: string | null;
   client: DatabaseSnapshot["client"];
+  /** True when legacy SQLite worker is disabled (e.g. `rust-engine` mode). */
+  disabled?: boolean;
   status: SQLiteRuntimeStatus;
   /**
    * Clear the current database (→ idle). A reusable host closes it and renews

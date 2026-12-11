@@ -20,7 +20,19 @@ import { usePersistentStoragePolicy } from "./usePersistentStoragePolicy";
 
 const DatabaseContext = createContext<DatabaseContextValue | null>(null);
 
-export function DatabaseProvider({ children }: PropsWithChildren) {
+const DISABLED_DATABASE_CONTEXT: DatabaseContextValue = {
+  clearWorker: () => {},
+  client: null,
+  disabled: true,
+  ensureIdentityReady: async () => undefined,
+  id: null,
+  purgeIdentityDatabase: async () => undefined,
+  purgeWorker: async () => undefined,
+  status: "idle",
+  waitingForAnotherTab: false,
+};
+
+function ManagedDatabaseProvider({ children }: PropsWithChildren) {
   const {
     createSQLiteRuntime = createDefaultSQLiteRuntime,
     reuseDatabaseWorker = false,
@@ -55,6 +67,20 @@ export function DatabaseProvider({ children }: PropsWithChildren) {
       {children}
     </DatabaseContext.Provider>
   );
+}
+
+export function DatabaseProvider({
+  children,
+  disabled = false,
+}: PropsWithChildren<{ readonly disabled?: boolean | undefined }>) {
+  if (disabled) {
+    return (
+      <DatabaseContext.Provider value={DISABLED_DATABASE_CONTEXT}>
+        {children}
+      </DatabaseContext.Provider>
+    );
+  }
+  return <ManagedDatabaseProvider>{children}</ManagedDatabaseProvider>;
 }
 
 export function useDatabase(): DatabaseContextValue {

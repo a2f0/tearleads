@@ -28,6 +28,7 @@ async function installGeneratedIdentity(
     readonly persistLocalIdentity: (
       shouldPersist?: () => boolean,
     ) => Promise<void>;
+    readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
     readonly tearleads: Tearleads;
   },
   isCurrent: () => boolean,
@@ -51,15 +52,17 @@ async function installGeneratedIdentity(
     seedPhrase,
     signingKeyPair,
   });
-  // Another tab's transaction can hold the statements off; they did not run,
-  // so they run again rather than fail an automatic generation that is not
-  // retried until reload (#3360).
-  await retryWhileDatabaseBusy(
-    () => tearleads.session.bootstrapLocalRootContainer(),
-    { isCurrent },
-  );
-  if (!isCurrent()) {
-    return false;
+  if (!input.skipLegacyDatabaseBootstrap) {
+    // Another tab's transaction can hold the statements off; they did not run,
+    // so they run again rather than fail an automatic generation that is not
+    // retried until reload (#3360).
+    await retryWhileDatabaseBusy(
+      () => tearleads.session.bootstrapLocalRootContainer(),
+      { isCurrent },
+    );
+    if (!isCurrent()) {
+      return false;
+    }
   }
 
   await options?.beforePersist?.(signingFingerprint);
@@ -79,6 +82,7 @@ export function useGenerateKey(input: {
   readonly persistLocalIdentity: (
     shouldPersist?: () => boolean,
   ) => Promise<void>;
+  readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
   readonly tearleads: Tearleads;
 }): (options?: GenerateKeyOptions) => Promise<boolean> {
   const {
@@ -86,6 +90,7 @@ export function useGenerateKey(input: {
     generationIdRef,
     generationInFlight,
     persistLocalIdentity,
+    skipLegacyDatabaseBootstrap,
     tearleads,
   } = input;
 
@@ -101,7 +106,12 @@ export function useGenerateKey(input: {
 
       try {
         return await installGeneratedIdentity(
-          { ensureIdentityDatabaseReady, persistLocalIdentity, tearleads },
+          {
+            ensureIdentityDatabaseReady,
+            persistLocalIdentity,
+            skipLegacyDatabaseBootstrap,
+            tearleads,
+          },
           () => generationIdRef.current === generationId,
           options,
         );
@@ -126,6 +136,7 @@ export function useGenerateKey(input: {
       generationIdRef,
       generationInFlight,
       persistLocalIdentity,
+      skipLegacyDatabaseBootstrap,
       tearleads,
     ],
   );

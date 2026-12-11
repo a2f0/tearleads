@@ -5,11 +5,16 @@ import {
   useRef,
 } from "react";
 import type { FileViewer } from "../../host/FileViewer";
+import { useOptionalAppCapabilities } from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 
-const FileViewerContext = createContext<FileViewer | null>(null);
+const UNSET_FILE_VIEWER = Symbol("unset-file-viewer");
 
-/** Owns the optional native viewer once for the lifetime of the app runtime. */
+const FileViewerContext = createContext<
+  FileViewer | null | typeof UNSET_FILE_VIEWER
+>(UNSET_FILE_VIEWER);
+
+/** Standalone provider kept for focused unit tests mounting `FileViewer` directly. */
 export function FileViewerProvider({ children }: PropsWithChildren) {
   const { createFileViewer } = useAppHostConfig();
   const initializedRef = useRef(false);
@@ -28,5 +33,10 @@ export function FileViewerProvider({ children }: PropsWithChildren) {
 
 /** Returns the app runtime's shared optional native viewer. */
 export function useFileViewer(): FileViewer | null {
-  return useContext(FileViewerContext);
+  const standalone = useContext(FileViewerContext);
+  const capabilities = useOptionalAppCapabilities();
+  if (standalone !== UNSET_FILE_VIEWER) {
+    return standalone;
+  }
+  return capabilities?.fileViewer ?? null;
 }

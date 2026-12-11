@@ -149,8 +149,9 @@ mod tests {
         ErrorCode, PingRequest, PingResponse, RpcRequest, RpcResponse, rpc_response,
     };
     use tearleads_proto::viewmodels::v1::{
-        CreateViewModelSessionRequest, CreateViewModelSessionResponse,
-        DisposeViewModelSessionRequest, DisposeViewModelSessionResponse,
+        AppRuntimeEffect, AppRuntimeEventKind, AppRuntimeStatus, CreateViewModelSessionRequest,
+        CreateViewModelSessionResponse, DisposeViewModelSessionRequest,
+        DisposeViewModelSessionResponse, TransitionAppRuntimeRequest, TransitionAppRuntimeResponse,
     };
 
     use super::*;
@@ -202,6 +203,20 @@ mod tests {
             },
         );
         assert!(disposed.disposed);
+
+        let runtime: TransitionAppRuntimeResponse = call(
+            "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime",
+            &TransitionAppRuntimeRequest {
+                status: AppRuntimeStatus::Keyless.into(),
+                generation: 0,
+                event_kind: AppRuntimeEventKind::IdentitySelected.into(),
+                event_generation: 0,
+                has_identity: true,
+            },
+        );
+        assert_eq!(runtime.status, i32::from(AppRuntimeStatus::OpeningEngine));
+        assert_eq!(runtime.effect, i32::from(AppRuntimeEffect::OpenEngine));
+        assert_eq!(runtime.generation, 1);
     }
 
     #[test]

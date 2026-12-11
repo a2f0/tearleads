@@ -8,21 +8,15 @@ import {
   useContext,
   useRef,
 } from "react";
+import { useOptionalAppCapabilities } from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 
 const PurchasesContext = createContext<PurchasesCapability | null>(null);
 
 /**
- * Exposes the platform's {@link PurchasesCapability} to the app. The concrete
- * capability is injected by the platform shell through
- * `AppHostConfig.createPurchases` (mirroring `createSQLiteRuntime` /
- * `createLocalKeyring`); shells without an in-app-purchase provider fall back to
- * the unavailable stub, so `usePurchases()` is always safe to call and billing UI
- * gates on `isAvailable`.
- *
- * The capability is constructed exactly once per mount via a ref: it wraps a
- * long-lived provider session (RevenueCat is configured lazily on first use), so
- * it must not be rebuilt on re-render.
+ * Standalone provider kept for tests mounting `PurchasesProvider` outside
+ * `AppRuntimeProvider` (which provides purchases through
+ * `AppCapabilitiesProvider`).
  */
 export function PurchasesProvider({ children }: PropsWithChildren) {
   const { createPurchases } = useAppHostConfig();
@@ -40,11 +34,13 @@ export function PurchasesProvider({ children }: PropsWithChildren) {
 }
 
 export function useOptionalPurchases(): PurchasesCapability | null {
-  return useContext(PurchasesContext);
+  const standalone = useContext(PurchasesContext);
+  const capabilities = useOptionalAppCapabilities();
+  return standalone ?? capabilities?.purchases ?? null;
 }
 
-export function usePurchases() {
-  const context = useContext(PurchasesContext);
+export function usePurchases(): PurchasesCapability {
+  const context = useOptionalPurchases();
   if (!context) {
     throw new Error("usePurchases must be used within a PurchasesProvider.");
   }

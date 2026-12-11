@@ -1,6 +1,7 @@
 import { useOptionalTheme } from "@tearleads/windowing";
 import { useMemo } from "react";
 import { useApiVersion } from "../../../providers/api/useApiVersion";
+import { useOptionalAppRuntimeLifecycle } from "../../../providers/engine/AppRuntimeLifecycleProvider";
 import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   useEngineSyncStatus,
@@ -59,34 +60,94 @@ export const ENVIRONMENT_LABELS = {
   touch: "Touch",
   storage: "Storage",
   rustEngine: "Rust Engine",
+  rustEngineMonitor: "Rust Engine Monitor",
   userAgent: "User Agent",
 } as const;
 
 function formatReadyRustEngineLabel(
   runtimeSlice: ReturnType<typeof useOptionalEngineSlice<"runtime">>,
+  systemMonitorSlice: ReturnType<
+    typeof useOptionalEngineSlice<"system-monitor">
+  >,
   syncStatus: ReturnType<typeof useEngineSyncStatus>,
 ): string {
-  if (runtimeSlice?.status !== "ready") {
-    return "Ready";
+  if (runtimeSlice?.status === "ready") {
+    const { schemaVersion, tableCount, version } = runtimeSlice.state;
+    const syncLifecycle = syncStatus?.lifecycle ?? runtimeSlice.state.lifecycle;
+    const syncSegment = syncLifecycle ? ` · sync ${syncLifecycle}` : "";
+    return `Ready (v${version} · schema v${schemaVersion} · ${tableCount} tables${syncSegment})`;
   }
-  const { schemaVersion, tableCount, version } = runtimeSlice.state;
-  const syncLifecycle = syncStatus?.lifecycle ?? runtimeSlice.state.lifecycle;
-  const syncSegment = syncLifecycle ? ` · sync ${syncLifecycle}` : "";
-  return `Ready (v${version} · schema v${schemaVersion} · ${tableCount} tables${syncSegment})`;
+  if (systemMonitorSlice?.status === "ready") {
+    const { schemaVersion, tableCount, version } = systemMonitorSlice.state;
+    const syncLifecycle =
+      syncStatus?.lifecycle ??
+      systemMonitorSlice.state.syncStatus?.lifecycle ??
+      null;
+    const syncSegment = syncLifecycle ? ` · sync ${syncLifecycle}` : "";
+    return `Ready (v${version} · schema v${schemaVersion} · ${tableCount} tables${syncSegment})`;
+  }
+  return "Ready";
+}
+
+function formatRustEngineMonitorLabel(
+  systemMonitorSlice: ReturnType<
+    typeof useOptionalEngineSlice<"system-monitor">
+  >,
+): string | null {
+  if (systemMonitorSlice?.status !== "ready") {
+    return null;
+  }
+  const {
+    pausedOrganizationIds,
+    recentIncidents,
+    recentIntents,
+    recentNotices,
+  } = systemMonitorSlice.state;
+  return `${recentIntents.length} intents · ${recentNotices.length} notices · ${recentIncidents.length} incidents · ${pausedOrganizationIds.length} paused orgs`;
 }
 
 function formatRustEngineLabel(
+  runtimeLifecycle: ReturnType<typeof useOptionalAppRuntimeLifecycle>,
   engineHost: ReturnType<typeof useOptionalEngineHost>,
   runtimeSlice: ReturnType<typeof useOptionalEngineSlice<"runtime">>,
+  systemMonitorSlice: ReturnType<
+    typeof useOptionalEngineSlice<"system-monitor">
+  >,
   syncStatus: ReturnType<typeof useEngineSyncStatus>,
   hasFactory: boolean,
 ): string {
+  if (runtimeLifecycle?.mode === "rust-engine") {
+    switch (runtimeLifecycle.state.status) {
+      case "locked":
+        return "Locked";
+      case "keyless":
+        return engineHost?.available ? "Keyless" : "Unavailable";
+      case "opening_engine":
+        return "Opening";
+      case "restoring_session":
+        return "Restoring session";
+      case "bootstrapping":
+        return "Bootstrapping";
+      case "error":
+        return "Error";
+      case "ready":
+        return formatReadyRustEngineLabel(
+          runtimeSlice,
+          systemMonitorSlice,
+          syncStatus,
+        );
+    }
+  }
   if (engineHost === null) {
     return hasFactory ? "Available" : "Unavailable";
   }
   switch (engineHost.state.status) {
     case "ready":
-      return formatReadyRustEngineLabel(runtimeSlice, syncStatus);
+      return formatReadyRustEngineLabel(
+        runtimeSlice,
+        systemMonitorSlice,
+        syncStatus,
+      );
     case "opening":
       return "Opening";
     case "error":
@@ -105,8 +166,10 @@ function formatRustEngineLabel(
  */
 export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
   const hostConfig = useAppHostConfig();
+  const runtimeLifecycle = useOptionalAppRuntimeLifecycle();
   const engineHost = useOptionalEngineHost();
   const runtimeSlice = useOptionalEngineSlice("runtime");
+  const systemMonitorSlice = useOptionalEngineSlice("system-monitor");
   const syncStatus = useEngineSyncStatus();
   const theme = useOptionalTheme();
   const osColorScheme = useOsColorScheme();
@@ -122,11 +185,15 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
   const activeTheme = theme?.activeTheme.id;
   const { platformVersion } = highEntropyHints;
   const rustEngineLabel = formatRustEngineLabel(
+    runtimeLifecycle,
     engineHost,
     runtimeSlice,
+    systemMonitorSlice,
     syncStatus,
     hostConfig.createEngineClient !== undefined,
   );
+  const rustEngineMonitorLabel =
+    formatRustEngineMonitorLabel(systemMonitorSlice);
 
   return useMemo(() => {
     const userAgent = readUserAgent();
@@ -191,6 +258,14 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
       { label: ENVIRONMENT_LABELS.touch, value: readTouchSupport() },
       { label: ENVIRONMENT_LABELS.storage, value: storage },
       { label: ENVIRONMENT_LABELS.rustEngine, value: rustEngineLabel },
+      ...(rustEngineMonitorLabel === null
+        ? []
+        : [
+            {
+              label: ENVIRONMENT_LABELS.rustEngineMonitor,
+              value: rustEngineMonitorLabel,
+            },
+          ]),
       ...Object.entries(buildInfo?.packageVersions ?? {}).map(
         ([name, version]) => ({ label: `Package: ${name}`, value: version }),
       ),
@@ -208,6 +283,7 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
     platformVersion,
     reducedMotion,
     rustEngineLabel,
+    rustEngineMonitorLabel,
     storage,
     viewport,
     wsUrl,

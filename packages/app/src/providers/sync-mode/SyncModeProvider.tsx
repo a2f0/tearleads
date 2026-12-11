@@ -7,31 +7,21 @@ import {
   useState,
 } from "react";
 import {
+  type SyncModeContextValue,
+  useOptionalAppCapabilities,
+} from "../host/AppCapabilitiesProvider";
+import {
   loadSyncMode,
   type SyncMode,
   saveSyncMode,
 } from "./syncModePreference";
 
-interface SyncModeContextValue {
-  /** The persisted user preference ("sync" replicates, "local-only" stays on-device). */
-  readonly mode: SyncMode;
-  /** Convenience boolean: whether sync mode is selected (`mode === "sync"`). */
-  readonly syncEnabled: boolean;
-  /** Choose a mode; persisted and pushed into the SDK by {@link TearleadsProvider}. */
-  readonly setMode: (mode: SyncMode) => void;
-}
-
 const SyncModeContext = createContext<SyncModeContextValue | null>(null);
 
 /**
- * Owns the local-only vs sync mode preference. Kept above `TearleadsProvider`
- * (pure React state, no SDK dependency) so the SDK bridge and the events
- * WebSocket gate can consume it; the preference persists across reloads.
- *
- * This provider only records *intent*. `TearleadsProvider` mirrors it onto
- * `session.setSyncEnabled`, which the resolved runtime `state.online` folds in
- * so every server-sync path pauses in local-only mode. Actual replication also
- * requires being signed in and online, and the server enforces org billing.
+ * Standalone provider kept for tests mounting `SyncModeProvider` outside
+ * `AppRuntimeProvider` (which provides sync mode through
+ * `AppCapabilitiesProvider`).
  */
 export function SyncModeProvider({ children }: PropsWithChildren) {
   const [mode, setModeState] = useState<SyncMode>(loadSyncMode);
@@ -54,7 +44,9 @@ export function SyncModeProvider({ children }: PropsWithChildren) {
 }
 
 export function useSyncMode(): SyncModeContextValue {
-  const context = useContext(SyncModeContext);
+  const standalone = useContext(SyncModeContext);
+  const capabilities = useOptionalAppCapabilities();
+  const context = standalone ?? capabilities?.syncMode ?? null;
   if (!context) {
     throw new Error("useSyncMode must be used within a SyncModeProvider.");
   }

@@ -1,13 +1,14 @@
 use tearleads_proto::Message as _;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
 use tearleads_proto::viewmodels::v1::{
-    ContainerInterestBindingEffect, ContainerInterestBindingEventKind,
-    ContainerInterestBindingStatus, DeviceResetGateEventKind, DeviceResetGateStatus,
-    PaneRuntimePolicy, PreferredNavigationMode, ProvisionedPullEventKind, ProvisionedPullStatus,
-    ReconciliationPassEventKind, ReconciliationPassStatus, ResolveAppHostProfileRequest,
-    ResolveAppHostProfileResponse, RootBootstrapEventKind, RootBootstrapStatus, SeedActionKind,
-    SeedRunnerEventKind, SeedRunnerStatus, ServerEventsConnectionEventKind,
-    ServerEventsConnectionStatus, SystemBootstrapEventKind, SystemBootstrapStatus,
+    AppRuntimeEffect, AppRuntimeEventKind, AppRuntimeStatus, ContainerInterestBindingEffect,
+    ContainerInterestBindingEventKind, ContainerInterestBindingStatus, DeviceResetGateEventKind,
+    DeviceResetGateStatus, PaneRuntimePolicy, PreferredNavigationMode, ProvisionedPullEventKind,
+    ProvisionedPullStatus, ReconciliationPassEventKind, ReconciliationPassStatus,
+    ResolveAppHostProfileRequest, ResolveAppHostProfileResponse, RootBootstrapEventKind,
+    RootBootstrapStatus, SeedActionKind, SeedRunnerEventKind, SeedRunnerStatus,
+    ServerEventsConnectionEventKind, ServerEventsConnectionStatus, SystemBootstrapEventKind,
+    SystemBootstrapStatus, TransitionAppRuntimeRequest, TransitionAppRuntimeResponse,
     TransitionContainerInterestBindingRequest, TransitionContainerInterestBindingResponse,
     TransitionDeviceResetGateRequest, TransitionDeviceResetGateResponse,
     TransitionProvisionedPullRequest, TransitionProvisionedPullResponse,
@@ -261,4 +262,154 @@ fn connection_binding_pass_and_seed_runner_round_trip_and_reject_unspecified() {
         },
     );
     assert_eq!(err, i32::from(ErrorCode::InvalidArgument));
+}
+
+fn call_app_runtime(req: TransitionAppRuntimeRequest) -> TransitionAppRuntimeResponse {
+    call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime",
+        &req,
+    )
+}
+
+#[test]
+fn app_runtime_rpc_round_trips_boot_switch_and_lock() {
+    let unlocked = call_app_runtime(TransitionAppRuntimeRequest {
+        status: AppRuntimeStatus::Locked.into(),
+        generation: 0,
+        event_kind: AppRuntimeEventKind::Unlock.into(),
+        event_generation: 0,
+        has_identity: false,
+    });
+    assert_eq!(unlocked.status, i32::from(AppRuntimeStatus::Keyless));
+    assert_eq!(unlocked.effect, i32::from(AppRuntimeEffect::None));
+
+    let opening = call_app_runtime(TransitionAppRuntimeRequest {
+        status: unlocked.status,
+        generation: unlocked.generation,
+        event_kind: AppRuntimeEventKind::IdentitySelected.into(),
+        event_generation: 0,
+        has_identity: true,
+    });
+    assert_eq!(opening.status, i32::from(AppRuntimeStatus::OpeningEngine));
+    assert_eq!(opening.generation, 1);
+    assert_eq!(opening.effect, i32::from(AppRuntimeEffect::OpenEngine));
+
+    let switched = call_app_runtime(TransitionAppRuntimeRequest {
+        status: opening.status,
+        generation: opening.generation,
+        event_kind: AppRuntimeEventKind::IdentitySwitched.into(),
+        event_generation: 0,
+        has_identity: true,
+    });
+    assert_eq!(switched.generation, 2);
+
+    let stale = call_app_runtime(TransitionAppRuntimeRequest {
+        status: switched.status,
+        generation: switched.generation,
+        event_kind: AppRuntimeEventKind::EngineOpened.into(),
+        event_generation: 1,
+        has_identity: true,
+    });
+    assert!(!stale.changed);
+
+    let restoring = call_app_runtime(TransitionAppRuntimeRequest {
+        status: switched.status,
+        generation: switched.generation,
+        event_kind: AppRuntimeEventKind::EngineOpened.into(),
+        event_generation: 2,
+        has_identity: true,
+    });
+    assert_eq!(
+        restoring.status,
+        i32::from(AppRuntimeStatus::RestoringSession)
+    );
+    assert_eq!(
+        restoring.effect,
+        i32::from(AppRuntimeEffect::RestoreSession)
+    );
+
+    let bootstrapping = call_app_runtime(TransitionAppRuntimeRequest {
+        status: restoring.status,
+        generation: restoring.generation,
+        event_kind: AppRuntimeEventKind::SessionRestored.into(),
+        event_generation: 2,
+        has_identity: true,
+    });
+    assert_eq!(
+        bootstrapping.status,
+        i32::from(AppRuntimeStatus::Bootstrapping)
+    );
+    assert_eq!(
+        bootstrapping.effect,
+        i32::from(AppRuntimeEffect::BootstrapSystem)
+    );
+
+    let ready = call_app_runtime(TransitionAppRuntimeRequest {
+        status: bootstrapping.status,
+        generation: bootstrapping.generation,
+        event_kind: AppRuntimeEventKind::BootstrapCompleted.into(),
+        event_generation: 2,
+        has_identity: true,
+    });
+    assert_eq!(ready.status, i32::from(AppRuntimeStatus::Ready));
+
+    let locked = call_app_runtime(TransitionAppRuntimeRequest {
+        status: ready.status,
+        generation: ready.generation,
+        event_kind: AppRuntimeEventKind::Lock.into(),
+        event_generation: 0,
+        has_identity: false,
+    });
+    assert_eq!(locked.status, i32::from(AppRuntimeStatus::Locked));
+    assert_eq!(locked.generation, 3);
+    assert_eq!(locked.effect, i32::from(AppRuntimeEffect::CloseEngine));
+}
+
+#[test]
+fn app_runtime_rpc_handles_error_recovery_and_rejects_unspecified() {
+    let failed = call_app_runtime(TransitionAppRuntimeRequest {
+        status: AppRuntimeStatus::Bootstrapping.into(),
+        generation: 4,
+        event_kind: AppRuntimeEventKind::BootstrapFailed.into(),
+        event_generation: 4,
+        has_identity: true,
+    });
+    assert_eq!(failed.status, i32::from(AppRuntimeStatus::Error));
+    assert_eq!(failed.effect, i32::from(AppRuntimeEffect::CloseEngine));
+    assert!(failed.use_event_error);
+
+    let retried = call_app_runtime(TransitionAppRuntimeRequest {
+        status: failed.status,
+        generation: failed.generation,
+        event_kind: AppRuntimeEventKind::Retry.into(),
+        event_generation: 0,
+        has_identity: true,
+    });
+    assert_eq!(retried.status, i32::from(AppRuntimeStatus::OpeningEngine));
+    assert_eq!(retried.generation, 5);
+    assert_eq!(retried.effect, i32::from(AppRuntimeEffect::OpenEngine));
+
+    let bad_status = call_rpc_err(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime",
+        &TransitionAppRuntimeRequest {
+            status: AppRuntimeStatus::Unspecified.into(),
+            generation: 0,
+            event_kind: AppRuntimeEventKind::Lock.into(),
+            event_generation: 0,
+            has_identity: false,
+        },
+    );
+    assert_eq!(bad_status, i32::from(ErrorCode::InvalidArgument));
+
+    let bad_event = call_rpc_err(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime",
+        &TransitionAppRuntimeRequest {
+            status: AppRuntimeStatus::Locked.into(),
+            generation: 0,
+            event_kind: AppRuntimeEventKind::Unspecified.into(),
+            event_generation: 0,
+            has_identity: false,
+        },
+    );
+    assert_eq!(bad_event, i32::from(ErrorCode::InvalidArgument));
 }
