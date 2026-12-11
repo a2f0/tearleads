@@ -57,7 +57,7 @@ database check constraint enforces the all-or-none shape).
 | Artifact | Role | Write Semantics | Payload & Binding |
 | --- | --- | --- | --- |
 | [**Predecessor bridge**](../glossary/keys.md#container-kek-predecessor-bridge) | Ground-truth append-only log entry | Written once by the rotator (the only party guaranteed to hold both keys); never rewritten by later rotations | Immediately preceding KEK encrypted under the new KEK; AES-GCM AAD binds container id and both committed epoch ids; suite and version persisted per row |
-| [**Sealed keyring**](../glossary/keys.md#container-kek-keyring) | Derived, rebuildable `O(1)` snapshot read path | Re-sealed on every rotation with the complete ascending predecessor history (`i` is epoch `i + 1`) | Exact ciphertext length `8 + (n - 1) * 64 + 16` bytes for epoch `n`, enforced server-side before write and client-side after opening; every entry verified against its epoch id |
+| [**Sealed keyring**](../glossary/keys.md#container-kek-keyring) | Derived, rebuildable `O(1)` snapshot read path | Re-sealed on every rotation with the complete ascending predecessor history (entry ordinal `i` is key epoch `i + 1`) | Exact ciphertext length `8 + (n - 1) * 64 + 16` bytes for epoch `n`, enforced server-side before write and client-side after opening; every entry verified against its epoch id |
 
 ### Material-Committing Epoch IDs And Caches
 
@@ -73,9 +73,9 @@ format is accepted.
   the commitment independently.
 
 To bound repeated ML-KEM derivations without retaining secrets, clients keep
-two process-local caches indexed by a non-extractable, per-process HMAC token
-of the key bytes (uncorrelatable across runs; temporary copies and token
-buffers are zeroized):
+two process-local caches indexed by an HMAC token of the key bytes derived from
+a non-extractable HMAC key generated once per process (so tokens cannot be
+correlated across runs; temporary copies and token buffers are zeroized):
 
 | Cache | Bound | Indexed By | Retained Material |
 | --- | --- | --- | --- |
@@ -196,7 +196,7 @@ rather than a serial chain where each unwrap gates the next.
 | --- | --- | --- |
 | **Sealed keyring size** | `8 + (n - 1) * 64 + 16` bytes (~4 MB at cap) | Exact equality enforced; no depth cap and no truncation (`n - 1` entries required) |
 | **Rotation cost** | 1 decrypt + 1 seal + 64 B per retained epoch | Rotator verifies every prior entry before re-sealing so honest rotations never launder poisoned history |
-| **Cold v2 verification** | Linear; yields in batches of 16 | Each cache miss derives an ML-KEM public key; can take tens of seconds near the cap, and interleaved histories larger than 65,536 evict entries |
+| **Cold v2 verification** | Linear; yields in batches of 16 | Each cache miss derives an ML-KEM public key; can take tens of seconds near the cap, and interleaved histories that together exceed the 65,536-entry commitment cache evict entries |
 | **KEK-log snapshot cap** | At most 1 historical keyring per request | Bounds response size near the 4 MB ceiling |
 | **Write-time epoch cap** | [`MAX_CONTAINER_KEY_EPOCH`](../../packages/validators/src/util/containerKekKeyringWire.ts) (`65,536`) | Runaway-rotation backstop enforced only when accepting a rotation — never against existing data, so retained ciphertext stays readable (see [limits-hard.md](../limits-hard.md#container-keying)) |
 
@@ -234,10 +234,12 @@ historical epochs, but it is **cache poisoning, not data loss**:
   rebuilt entries; the poisoned artifact stays on record, attributed to the
   signed event that committed it.
 
-Because the bridge log has no repair story of its own, it is never rewritten.
-Every epoch's recipient wraps are retained forever (cross-epoch wraps are never
-deleted; this is a stated protocol invariant, not an implementation accident)
-and are served by the kek-log alongside the bridges to backstop a broken link.
+Because the bridge log has no repair story of its own, it is never rewritten. A
+bridge that fails to decrypt severs log-based recovery for the epochs below it,
+but every epoch's recipient wraps are retained forever (cross-epoch wraps are
+never deleted; this is a stated protocol invariant, not an implementation
+accident) and are served by the kek-log alongside the bridges to backstop a
+broken link.
 
 | Failure Scenario | Current-Epoch Reads | Historical Recovery Path | Documented Bound / Error |
 | --- | --- | --- | --- |
