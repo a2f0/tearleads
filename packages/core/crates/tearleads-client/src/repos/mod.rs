@@ -146,6 +146,7 @@ pub enum RepoError {
     },
 }
 
+#[inline(never)]
 pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
     storage: &mut S,
     sql: &str,
@@ -157,6 +158,7 @@ pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
     })?)
 }
 
+#[inline(never)]
 fn rollback_and_release_repo_savepoint<S: StoragePort + ?Sized>(
     storage: &mut S,
     savepoint_name: &str,
@@ -170,6 +172,60 @@ fn rollback_and_release_repo_savepoint<S: StoragePort + ?Sized>(
         bindings: Vec::new(),
     });
     rb.and(rel).map(|_| ())
+}
+
+#[inline(never)]
+fn begin_repo_savepoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    savepoint_name: &str,
+) -> Result<(), RepoError> {
+    if savepoint_name.is_empty()
+        || !savepoint_name
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+    {
+        return Err(RepoError::InvalidInput(format!(
+            "invalid SQLite savepoint name: {savepoint_name}"
+        )));
+    }
+    let _ = exec_sql(storage, &format!("SAVEPOINT {savepoint_name}"), Vec::new())?;
+    Ok(())
+}
+
+#[inline(never)]
+fn release_repo_savepoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    savepoint_name: &str,
+) -> Result<(), RepoError> {
+    if let Err(release_err) = exec_sql(
+        storage,
+        &format!("RELEASE SAVEPOINT {savepoint_name}"),
+        Vec::new(),
+    ) {
+        if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name) {
+            return Err(RepoError::SavepointRollbackFailed {
+                inner: release_err.to_string(),
+                rollback,
+            });
+        }
+        return Err(release_err);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn abort_repo_savepoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    savepoint_name: &str,
+    err: RepoError,
+) -> RepoError {
+    if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name) {
+        return RepoError::SavepointRollbackFailed {
+            inner: err.to_string(),
+            rollback,
+        };
+    }
+    err
 }
 
 /// Executes `operation` inside a named SQLite `SAVEPOINT`, releasing on success
@@ -191,43 +247,13 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, RepoError>,
 {
-    if savepoint_name.is_empty()
-        || !savepoint_name
-            .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
-    {
-        return Err(RepoError::InvalidInput(format!(
-            "invalid SQLite savepoint name: {savepoint_name}"
-        )));
-    }
-    let _ = exec_sql(storage, &format!("SAVEPOINT {savepoint_name}"), Vec::new())?;
+    begin_repo_savepoint(storage, savepoint_name)?;
     match operation(storage) {
         Ok(val) => {
-            if let Err(release_err) = exec_sql(
-                storage,
-                &format!("RELEASE SAVEPOINT {savepoint_name}"),
-                Vec::new(),
-            ) {
-                if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name)
-                {
-                    return Err(RepoError::SavepointRollbackFailed {
-                        inner: release_err.to_string(),
-                        rollback,
-                    });
-                }
-                return Err(release_err);
-            }
+            release_repo_savepoint(storage, savepoint_name)?;
             Ok(val)
         }
-        Err(err) => {
-            if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name) {
-                return Err(RepoError::SavepointRollbackFailed {
-                    inner: err.to_string(),
-                    rollback,
-                });
-            }
-            Err(err)
-        }
+        Err(err) => Err(abort_repo_savepoint(storage, savepoint_name, err)),
     }
 }
 
@@ -262,6 +288,7 @@ pub(crate) fn opt_i64_bind(value: Option<i64>) -> SqlValue {
     }
 }
 
+#[inline(never)]
 pub(crate) fn req_text(
     row: &SqlRow,
     table: &'static str,
@@ -277,6 +304,7 @@ pub(crate) fn req_text(
     }
 }
 
+#[inline(never)]
 pub(crate) fn opt_text(
     row: &SqlRow,
     table: &'static str,
@@ -293,6 +321,7 @@ pub(crate) fn opt_text(
     }
 }
 
+#[inline(never)]
 pub(crate) fn req_i64(
     row: &SqlRow,
     table: &'static str,
@@ -308,6 +337,7 @@ pub(crate) fn req_i64(
     }
 }
 
+#[inline(never)]
 pub(crate) fn opt_i64(
     row: &SqlRow,
     table: &'static str,
@@ -324,6 +354,7 @@ pub(crate) fn opt_i64(
     }
 }
 
+#[inline(never)]
 pub(crate) fn req_bool(
     row: &SqlRow,
     table: &'static str,

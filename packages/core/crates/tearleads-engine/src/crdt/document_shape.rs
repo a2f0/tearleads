@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer};
+use loro::{CommitOptions, LoroDoc, LoroMap, LoroValue, ValueOrContainer};
 pub use tearleads_client::projectors::{DEFAULT_DOCUMENT_KIND, RawFieldValue};
 
 use super::EngineCrdtError;
@@ -62,12 +62,33 @@ pub fn read_document_kind(doc: &LoroDoc) -> String {
         .unwrap_or_else(|| DEFAULT_DOCUMENT_KIND.to_owned())
 }
 
+fn commit_with_optional_timestamp(doc: &LoroDoc, commit_ts_secs: Option<i64>) {
+    match commit_ts_secs {
+        Some(ts) => doc.commit_with(CommitOptions::new().timestamp(ts)),
+        None => doc.commit(),
+    }
+}
+
 /// Initializes a structured document kind on `doc`. Plain `"note"` is implicit
 /// and creates zero Loro ops (matching `initializeStoredDocumentKind`).
 ///
 /// # Errors
 /// Returns [`EngineCrdtError::Loro`] if inserting metadata fails.
 pub fn initialize_document_kind(doc: &LoroDoc, kind: &str) -> Result<(), EngineCrdtError> {
+    initialize_document_kind_at(doc, kind, None)
+}
+
+/// Like [`initialize_document_kind`], with an optional explicit commit
+/// timestamp (Unix seconds) for deterministic replay without reading wall-clock
+/// time.
+///
+/// # Errors
+/// Returns [`EngineCrdtError::Loro`] if inserting metadata fails.
+pub fn initialize_document_kind_at(
+    doc: &LoroDoc,
+    kind: &str,
+    commit_ts_secs: Option<i64>,
+) -> Result<(), EngineCrdtError> {
     if kind.trim().is_empty() || kind == DEFAULT_DOCUMENT_KIND {
         return Ok(());
     }
@@ -91,7 +112,7 @@ pub fn initialize_document_kind(doc: &LoroDoc, kind: &str) -> Result<(), EngineC
         )?;
     }
     let _ = doc.get_map(DOCUMENT_FIELDS_MAP_KEY);
-    doc.commit();
+    commit_with_optional_timestamp(doc, commit_ts_secs);
     Ok(())
 }
 
@@ -135,6 +156,20 @@ pub fn write_structured_fields(
     doc: &LoroDoc,
     patch: &BTreeMap<String, Option<String>>,
 ) -> Result<(), EngineCrdtError> {
+    write_structured_fields_at(doc, patch, None)
+}
+
+/// Like [`write_structured_fields`], with an optional explicit commit
+/// timestamp (Unix seconds) for deterministic replay without reading wall-clock
+/// time.
+///
+/// # Errors
+/// Returns [`EngineCrdtError::Loro`] if any map write fails.
+pub fn write_structured_fields_at(
+    doc: &LoroDoc,
+    patch: &BTreeMap<String, Option<String>>,
+    commit_ts_secs: Option<i64>,
+) -> Result<(), EngineCrdtError> {
     let fields = doc.get_map(DOCUMENT_FIELDS_MAP_KEY);
     for (key, maybe_val) in patch {
         match maybe_val {
@@ -150,7 +185,7 @@ pub fn write_structured_fields(
             }
         }
     }
-    doc.commit();
+    commit_with_optional_timestamp(doc, commit_ts_secs);
     Ok(())
 }
 

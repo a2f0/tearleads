@@ -106,7 +106,11 @@ async function buildSymbolizedWasm(
     "wasm-opt",
     [
       "-Oz",
-      "--one-caller-inline-max-function-size=20",
+      "--converge",
+      "--one-caller-inline-max-function-size=10",
+      "--merge-similar-functions",
+      "--reorder-functions",
+      "--strip-producers",
       "--debuginfo",
       "--strip-dwarf",
       "--enable-bulk-memory",

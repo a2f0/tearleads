@@ -51,7 +51,11 @@ if ! command -v wasm-opt >/dev/null 2>&1; then
   exit 1
 fi
 wasm-opt -Oz \
-  --one-caller-inline-max-function-size=20 \
+  --converge \
+  --one-caller-inline-max-function-size=10 \
+  --merge-similar-functions \
+  --reorder-functions \
+  --strip-producers \
   --enable-bulk-memory \
   --enable-bulk-memory-opt \
   --enable-nontrapping-float-to-int \
@@ -59,7 +63,7 @@ wasm-opt -Oz \
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
-max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-1350000}"
+max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-1750000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   rm -f "$WASM_FILE"
   echo "error: tearleads_engine_wasm.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2

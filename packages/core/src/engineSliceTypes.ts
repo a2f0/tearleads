@@ -69,6 +69,8 @@ export interface EngineExplorerSliceState {
   readonly documents: ReadonlyArray<EngineWasmDocumentSummary>;
   readonly searchDocumentIds: ReadonlyArray<string>;
   readonly searchContainerIds: ReadonlyArray<string>;
+  readonly pendingDownloadCount?: number;
+  readonly recoveryFolderCount?: number;
 }
 
 export interface EngineDocumentSessionSliceParams {
@@ -113,6 +115,8 @@ export interface EngineSyncQueuesSliceState {
   readonly syncStatus: EngineWasmSyncStatus | null;
   readonly intents: ReadonlyArray<EngineLocalIntentSummary>;
   readonly notices: ReadonlyArray<EngineLocalSyncNoticeSummary>;
+  readonly pendingDownloadCount?: number;
+  readonly recoveryFolderCount?: number;
 }
 
 export interface EngineOrgManagerSliceParams {

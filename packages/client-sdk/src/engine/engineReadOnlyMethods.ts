@@ -1,8 +1,11 @@
 import type { EngineClientCommand } from "./engineClientTypes";
 
 /**
- * Engine methods that never mutate SQLite or in-memory ViewModel state and
- * therefore skip slice-revision diffing in direct and remote transports.
+ * Engine methods that never mutate SQLite ViewModel slices (including staging
+ * backup-stream commands that only touch temporary stream sessions and
+ * `takeRemoteWorkflowResult`, which pops an in-memory sensitive workflow
+ * payload without touching SQLite) and therefore skip `listSliceRevisions()`
+ * diffing in direct and remote transports.
  */
 export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   EngineClientCommand["method"]
@@ -19,6 +22,17 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "readBlob",
   "exportBackup",
   "inspectBackup",
+  "beginBackupExport",
+  "readBackupExportChunk",
+  "finishBackupExport",
+  "beginBackupRestore",
+  "appendBackupRestoreChunk",
+  "abortBackupSession",
+  "listRecoveryFolders",
+  "listPendingDownloads",
+  "inspectDocumentBlame",
+  "measureOrgDeviceDataUsage",
+  "getPolicyJournalStatus",
   "listDocumentContainerLinks",
   "listDocumentHistory",
   "listContacts",
@@ -31,4 +45,5 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "listSliceRevisions",
   "getSliceSnapshot",
   "syncStatus",
+  "takeRemoteWorkflowResult",
 ]);

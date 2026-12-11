@@ -99,7 +99,8 @@ pub fn inspect_backup_manifest<C: BulkCryptoPort + ?Sized>(
     archive: &[u8],
     password: Option<&str>,
 ) -> Result<(ParsedBackupFileHeader, BackupManifest), EngineBackupError> {
-    inspect_backup_manifest_from_source(crypto, &SliceBlobSource(archive), password)
+    let source = SliceBlobSource(archive);
+    inspect_backup_manifest_from_source(crypto, &source as &dyn BlobByteSource, password)
 }
 
 /// Pass-1 authenticates every chunk of a streamed `.tbu` v19 archive from
