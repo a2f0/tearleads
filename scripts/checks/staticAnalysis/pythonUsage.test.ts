@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
+import { checkRoot } from "../../lib/checkRoot";
 import {
   isPythonFile,
   pythonUsageExceptions,
@@ -14,25 +15,30 @@ const linter = resolve(import.meta.dir, "../lintPythonUsage.ts");
 
 function lintFixture(files: Record<string, string>, untracked = {}) {
   const repo = fixture();
-  for (const [path, content] of Object.entries(files))
-    repo.write(path, content);
-  repo.git("add", ".");
-  for (const [path, content] of Object.entries(untracked)) {
-    repo.write(path, String(content));
+  try {
+    for (const [path, content] of Object.entries(files)) {
+      repo.write(path, content);
+    }
+    repo.git("add", ".");
+    for (const [path, content] of Object.entries(untracked)) {
+      repo.write(path, String(content));
+    }
+    const result = Bun.spawnSync(
+      [process.execPath, linter, "--check-root", repo.cwd],
+      { cwd: repo.cwd, env: repo.env, stdout: "pipe", stderr: "pipe" },
+    );
+    return {
+      code: result.exitCode,
+      output: result.stdout.toString() + result.stderr.toString(),
+    };
+  } finally {
+    rmSync(repo.cwd, { recursive: true, force: true });
   }
-  const result = Bun.spawnSync(
-    [process.execPath, linter, "--check-root", repo.cwd],
-    { cwd: repo.cwd, env: repo.env, stdout: "pipe", stderr: "pipe" },
-  );
-  rmSync(repo.cwd, { recursive: true, force: true });
-  return {
-    code: result.exitCode,
-    output: result.stdout.toString() + result.stderr.toString(),
-  };
 }
 
 test("the repository carries no Python", () => {
-  expect(scanPythonUsage(repoRoot)).toEqual([]);
+  // checkRoot drops a hook's GIT_* variables so Git reads this checkout.
+  expect(scanPythonUsage(checkRoot(repoRoot))).toEqual([]);
 });
 
 test("every Python exception still names a tracked file", () => {
@@ -76,7 +82,7 @@ test("tracked Python files, commands, and setup fail the check", () => {
     ".github/workflows/ci.yml":
       "steps:\n  - uses: actions/setup-python@v5\n  - run: pip install requests\n",
     "docs/runbook.md":
-      "```python\nprint(1)\n```\n\nRun `/usr/bin/python3.12 x`.\n",
+      "```python\nprint(1)\n```\n\nRun `/usr/bin/python3.12.1 x`.\n",
     ".claude/skills/local/SKILL.md": "```python\nprint(1)\n```\n",
   });
 

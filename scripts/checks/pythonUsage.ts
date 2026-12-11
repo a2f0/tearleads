@@ -34,12 +34,13 @@ const pythonManifests = new Set([
 ]);
 
 /**
- * An interpreter name (`python`, `python3`, `python3.12`) or `pip install`
- * standing alone, so `setup.py` text, `python.org`, and identifiers such as
- * `ansible_python_interpreter` are left alone; plus the setup-python action.
+ * A lowercase interpreter name (`python`, `python3`, `python3.12.1`) or
+ * `pip install` standing alone, so `setup.py` text, `python.org`, and
+ * identifiers such as `ansible_python_interpreter` are left alone; plus the
+ * setup-python action. Prose that capitalizes the language passes.
  */
 const pythonCommandPattern =
-  "(^|[^A-Za-z0-9_.-])(python([23](\\.[0-9]+)?)?|pip3?[[:space:]]+install)([^A-Za-z0-9_.-]|$)|setup-python";
+  "(^|[^A-Za-z0-9_.-])(python([23](\\.[0-9]+)*)?|pip3?[[:space:]]+install)([^A-Za-z0-9_.-]|$)|setup-python";
 
 export interface PythonUsageViolation {
   readonly column?: number;
