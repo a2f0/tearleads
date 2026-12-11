@@ -48,8 +48,8 @@ Part of the [protocol specification](../protocol-specification.md)
   3. optional manifest citation lists (`previousManifestRef`,
      `previousContainerPathRefs`, `parentContainerPathRefs`,
      `destinationParentContainerPathRefs`, `containerManifestHistoryRefs`) of
-     `{containerId, manifestHash}` naming stored manifests — no list **MAY**
-     cite one manifest twice, and history **MUST** cite only the mutated
+     `{containerId, manifestHash}` naming stored manifests — a list **MUST
+     NOT** cite one manifest twice, and history **MUST** cite only the mutated
      container named by `previousManifestRef` (violations **MUST** reject with
      `400` before reading citations; history loads in one bulk read);
   4. `principalPolicyRefs`: `{principalType, principalId, version, stateHash}`
@@ -99,9 +99,11 @@ Part of the [protocol specification](../protocol-specification.md)
   keyring for each path epoch (`null` exactly at epoch 1), without returning
   superseded recipient envelopes or filtering historical epochs by requester
   membership era. `GET /containers/:containerId/kek-log` serves the append-only
-  rotation log (every epoch with its write-once bridge, retained cross-epoch
-  wraps, and at most one historical keyring per request) as the rebuild/repair
-  path for any current reader.
+  rotation log paged at `256` epochs per page (`CONTAINER_KEK_LOG_PAGE_LIMIT`;
+  see [limits-hard.md](../limits-hard.md#container-keying)) — returning each
+  epoch's write-once bridge, retained cross-epoch wraps, and at most one
+  historical keyring per request — as the rebuild/repair path for any current
+  reader.
 
 ## Writer Projections And Known Citations
 
@@ -120,9 +122,9 @@ Every access-manifest bundle travels at most once in a `bundles` map keyed by
 `documentContainerManifestHistory`, and `documentManifestContainerPaths` rows)
 cites that map by hash.
 
-| Reduced-State Category | Fields | Client Reconstruction Rule |
+| Reduced-State Category | Fields ([`servedManifestBundle.ts`](../../packages/validators/src/util/servedManifestBundle.ts)) | Client Reconstruction Rule |
 | --- | --- | --- |
-| **Omitted from served `state`** (exact set) | `version`, `objectId`, `organizationId`, `epoch`, `previousManifestHash`, `eventHash` (from hash-committed manifest), plus container `keyEpoch` and `containerKeyPublicKey` (from signed body) | Client **MUST** resolve every citation to its own bundle copy before any cache or verifier inspects the projection, refilling omitted fields solely from that bundle's signed manifest and body (a served copy **MUST NEVER** override signed fields). |
+| **Omitted from served `state`** (exact set; container & document bundles only — blob bundles keep full state) | From `manifest`: `version`, `organizationId`, `epoch`, `previousManifestHash`, `eventHash`, plus `containerId` (for containers) or `documentId` (for documents) copied from `manifest.objectId`. From `event.body` (container bundles only, when plain object): `containerKeyEpochId` and `containerKeyPublicKey`. | Client **MUST** resolve every citation to its own bundle copy before any cache or verifier inspects the projection, refilling omitted fields solely from that bundle's signed manifest and body (a served copy **MUST NOT** override signed fields). |
 | **Retained in served `state`** | Container parent pin, metadata document, `systemSlot`, direct grants, `referencedPrincipalHeads`, `referencedUserDeviceHeads`; document linked containers | Verifier **MUST** derive state from the recursively verified predecessor, require equality with completed state, recompute every cited `manifestHash`, resolve parent paths from signed bodies' parent pins rather than served state, and select cited ancestors by manifest `objectId`. |
 | **Response-shape failures** | Cited hash missing from `bundles`/`omittedBundles`, key mismatch (`key !== bundle.manifestHash`), or uncited bundle | **MUST** fail closed as a response-shape failure. *(Document purge proofs still carry full stored state so a purge may verify a hash-only snapshot.)* |
 
@@ -178,8 +180,8 @@ identically to an unhinted response.
   Clients **MAY** treat that exact status-and-code pair as permanent absence
   (installing a maximal anti-resurrection fence on delete, marking the listing
   lane unavailable, or purging dormant metadata during restoration sweeps). Any
-  bare, malformed, unknown, or wrong-status tag is **NOT** deletion authority
-  and **MUST** fail closed.
+  bare, malformed, unknown, or wrong-status tag is not deletion authority and
+  **MUST** fail closed.
 
 ## Acknowledgements And Conflict Codes
 
@@ -202,19 +204,25 @@ the next projection carries the bundle):
 
 ### Container Mutation Conflict Codes (`TLP-03-R13`)
 
-Clients **MUST** replan or adopt solely on exact status plus code (missing,
-malformed, or unknown tags are terminal; conflict bodies **MUST NOT** carry
-database statement text):
+Clients **MUST** replan or adopt solely on exact status plus code (from
+[`containerMutationError.ts`](../../packages/validators/src/response/containerMutationError.ts);
+compound creates also admit document-domain codes; missing, malformed, or
+unknown tags are terminal; conflict bodies **MUST NOT** carry database
+statement text):
 
 | Status & Code | Meaning | Normative Client Action |
 | --- | --- | --- |
 | `409 container_mutation_state_stale` | Stale parent, predecessor, or concurrent mutation | Refetch writer projection and replan |
 | `409 principal_policy_stale` | Cited `principalPolicyRefs` behind current head | Recover current readable heads via policy reads, refetch projection, and replan |
+| `409 container_ancestor_rekeys_required` | First direct grant sits below a chain pinned to a retired epoch | Re-key the stale ancestor chain first (`requiredContainerIds`), then retry |
+| `409 container_descendant_rekeys_required` | Rotation omitted owed carried descendant rekeys | Sign and carry the rekeys named in `requiredContainerIds` parent-first, then retry |
+| `409 container_descendant_rekeys_inaccessible` | Self-revoker lacks write access on owed carried levels | Terminal; another authorized member must complete the revoke |
+| `409 container_carried_rekey_limit_reached` | Share, move, or multi-link would exceed 256 carry nodes | Terminal structural refusal |
+| `409 container_path_too_deep` | Create or move exceeds `MAX_CONTAINER_PATH_LENGTH` (`100`) | Terminal for that path; abandon queued move or keep create intent until re-parented |
 | `409 container_manifest_already_exists` | Stable-id create retry hit committed container | Proves container committed; **MAY** adopt lost response |
 | `409 document_manifest_already_exists` | Compound create conflicted on document manifest | **MUST** treat as terminal unless client independently verifies both remote artifacts (conflict can roll back newly created container) |
 | `409` with `systemSlotTaken: true` (uncoded) | Organization already holds requested `systemSlot` | Terminal; **MUST NOT** retry create; fold local copy into listed container |
-| `409 container_carried_rekey_limit_reached` | Share, move, or multi-link would exceed 256 carry nodes | Terminal structural refusal |
-| `409 container_descendant_rekeys_inaccessible` | Self-revoker lacks write access on owed carried levels | Terminal; another authorized member must complete the revoke |
+| `404` / `409 container_unavailable` | Target container unavailable / absent | Terminal refusal on mutation |
 
 ## Document Link And Sync Protocol
 
