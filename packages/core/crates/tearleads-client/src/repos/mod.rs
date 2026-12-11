@@ -8,6 +8,8 @@
 
 /// Pending attachment upload and local blob projection repositories.
 pub mod attachments;
+/// Device-local thumbnail outcomes for local blobs.
+pub mod blob_thumbnails;
 /// Calendar index ledger and external-content FTS5 item repositories.
 pub mod calendar;
 mod checkpoint_decisions;

@@ -132,3 +132,23 @@ test("each identity's thumbnails live in their own namespace", () => {
   blobs.useEphemeralStore();
   expect(blobs.thumbnailStore).not.toBe(blobs.store);
 });
+
+test("a host-supplied store keeps the thumbnails beside the attachments", () => {
+  const store = createMemoryBlobStore();
+  const blobs = new Blobs(store);
+  expect(blobs.thumbnailStore).toBe(store);
+});
+
+test("after dispose no pass starts and listeners hear nothing", () => {
+  const thumbnails = new Thumbnails(renderer);
+  let notified = 0;
+  thumbnails.subscribe(() => {
+    notified += 1;
+  });
+  thumbnails.dispose();
+  thumbnails.databaseChanged("db-1");
+  thumbnails.setEnabled(false);
+  thumbnails.setEnabled(true);
+  expect(thumbnails.backfill).toEqual({ status: "waiting" });
+  expect(notified).toBe(0);
+});

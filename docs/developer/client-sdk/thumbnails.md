@@ -23,6 +23,14 @@ asks it to draw only the types `isBlobThumbnailSourceType` accepts, `image/*`
 and `application/pdf`, and only sources up to 64 MiB. A host without a
 renderer, such as the CLI, draws nothing.
 
+The SDK hands the renderer attachments other people shared, before anyone
+opens them, so treat every source as untrusted. Draw off the main thread where
+the platform allows, and turn active content off: for PDFs, no script
+evaluation.
+
+A host that passes its own `blobStore` keeps thumbnails in that store under
+their own keys, so they last as long as the attachments beside them.
+
 ## When thumbnails are drawn
 
 `tearleads.thumbnails`

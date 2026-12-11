@@ -20,6 +20,7 @@ const FTS5_SHADOW_SUFFIXES: &[&str] = &["_data", "_idx", "_content", "_docsize",
 /// Tables belonging strictly to this install (never exported, never dropped or
 /// overwritten on restore), matching `DEVICE_LOCAL_TABLE_NAMES`.
 pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
+    "blob_thumbnails",
     "local_sync_notices",
     "pending_personal_org_rotations",
     "user_device_chain_checkpoints",

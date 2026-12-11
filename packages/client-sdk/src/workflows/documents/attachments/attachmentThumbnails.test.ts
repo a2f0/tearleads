@@ -309,6 +309,14 @@ test("deleting a source's thumbnails removes the row and every size", async () =
         ),
       ).toBeNull();
     expect(changed).toEqual(["photo", "photo"]);
+
+    // Nothing was left to delete, so readers are not told again.
+    await deleteAttachmentThumbnails({
+      execSql,
+      storageKey: "photo",
+      thumbnails,
+    });
+    expect(changed).toEqual(["photo", "photo"]);
   });
 });
 

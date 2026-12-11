@@ -58,13 +58,16 @@ export async function recordBlobThumbnail(
   );
 }
 
+/** Deletes a source's row; reports whether it had one. */
 export async function deleteBlobThumbnailRow(
   execSql: ExecSql,
   storageKey: string,
-): Promise<void> {
-  await execSql("DELETE FROM blob_thumbnails WHERE storage_key = ?", [
-    storageKey,
-  ]);
+): Promise<boolean> {
+  const deleted = await execSql(
+    "DELETE FROM blob_thumbnails WHERE storage_key = ? RETURNING storage_key",
+    [storageKey],
+  );
+  return deleted.length > 0;
 }
 
 // Held attachments, committed or still uploading, whose type gets a thumbnail

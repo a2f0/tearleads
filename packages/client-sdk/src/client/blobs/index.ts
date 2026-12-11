@@ -30,9 +30,9 @@ export class Blobs {
     createIdentityStore: BlobStoreFactory = createBlobStore,
   ) {
     this.createIdentityStore = createIdentityStore;
-    this.stores = store
-      ? { store, thumbnailStore: this.ephemeral.thumbnailStore }
-      : this.ephemeral;
+    // A host-supplied store also keeps the thumbnails, under their own keys,
+    // so they last exactly as long as the attachments beside them.
+    this.stores = store ? { store, thumbnailStore: store } : this.ephemeral;
   }
 
   get store(): BlobStore {

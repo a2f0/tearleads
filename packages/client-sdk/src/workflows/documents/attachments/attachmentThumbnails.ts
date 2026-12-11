@@ -134,14 +134,15 @@ export async function deleteAttachmentThumbnails(input: {
   const { execSql, storageKey, thumbnails } = input;
   if (!thumbnails) return;
   await ensureBlobThumbnailTables(execSql);
-  await runSerializedSqlMutation(execSql, (lockedExecSql) =>
+  const hadRow = await runSerializedSqlMutation(execSql, (lockedExecSql) =>
     deleteBlobThumbnailRow(lockedExecSql, storageKey),
   );
+  // Files go even without a row: a crash can leave files whose row never landed.
   for (const size of BLOB_THUMBNAIL_SIZES)
     await thumbnails.store.deleteBytes(
       blobThumbnailStorageKey(storageKey, size),
     );
-  thumbnails.notifyChanged(storageKey);
+  if (hadRow) thumbnails.notifyChanged(storageKey);
 }
 
 export interface AttachmentThumbnail {

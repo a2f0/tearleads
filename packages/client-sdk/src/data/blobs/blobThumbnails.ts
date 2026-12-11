@@ -59,6 +59,10 @@ export interface RenderedBlobThumbnails {
  * Host port that draws thumbnails: an image scaled down, or a PDF's first
  * page. Resolves null when the source cannot be drawn (an unsupported or
  * damaged file); rejects only for a failure worth trying again later.
+ *
+ * Sources include attachments other people shared, drawn before anyone opens
+ * them, so a host draws them as untrusted input: off the main thread where it
+ * can, and with any active content off (for PDFs, no script evaluation).
  */
 export interface BlobThumbnailRenderer {
   render(

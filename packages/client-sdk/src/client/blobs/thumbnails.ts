@@ -37,6 +37,7 @@ export class Thumbnails {
   private setting: boolean;
   private state: ThumbnailBackfillState;
   private access: ThumbnailRuntimeAccess | null = null;
+  private disposed = false;
   private readonly controllers = new Map<number, AbortController>();
   private readonly backfillListeners = createListenerSet();
   private readonly changeListeners = createListenerSet<[string]>();
@@ -66,7 +67,8 @@ export class Thumbnails {
     const phase = this.state.phase;
     this.send({ enabled: this.drawing, type: "settingChanged" });
     // The setting changed even when the backfill phase did not.
-    if (this.state.phase === phase) this.backfillListeners.notify();
+    if (!this.disposed && this.state.phase === phase)
+      this.backfillListeners.notify();
   }
 
   /** Runs another backfill pass unless one is under way or the setting is off. */
@@ -122,8 +124,9 @@ export class Thumbnails {
     this.send({ databaseKey, type: "databaseChanged" });
   }
 
-  /** @internal Ends any pass; the client is going away. */
+  /** @internal Ends any pass and ignores later events; the client is going away. */
   dispose(): void {
+    this.disposed = true;
     for (const controller of this.controllers.values()) controller.abort();
     this.controllers.clear();
   }
@@ -133,6 +136,7 @@ export class Thumbnails {
   }
 
   private send(event: ThumbnailBackfillEvent): void {
+    if (this.disposed) return;
     const previous = this.state;
     const transition = transitionThumbnailBackfill(previous, event);
     this.state = transition.state;
