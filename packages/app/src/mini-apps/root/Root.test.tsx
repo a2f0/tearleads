@@ -61,6 +61,9 @@ test("the root console lists identities and opens their detail", async () => {
     expect(
       view.getByRole("button", { name: "Copy signing key fingerprint" }),
     ).toBeTruthy();
+    const chain = within(view.getByRole("group", { name: "Device chain" }));
+    expect(chain.getByText("5 states")).toBeTruthy();
+    expect(chain.getByText("2 active, 1 removed")).toBeTruthy();
     await waitFor(() => {
       expect(view.getByRole("table", { name: "Live sessions" })).toBeTruthy();
       expect(view.getByRole("table", { name: "Organizations" })).toBeTruthy();

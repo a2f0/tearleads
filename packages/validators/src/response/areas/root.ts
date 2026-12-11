@@ -7,6 +7,8 @@ export {
   RootIdentitiesResponseSchema,
   type RootIdentityDetailResponse,
   RootIdentityDetailResponseSchema,
+  type RootIdentityDeviceChainResponse,
+  RootIdentityDeviceChainResponseSchema,
   type RootIdentityOrganizationBillingResponse,
   RootIdentityOrganizationBillingResponseSchema,
   type RootIdentityOrganizationResponse,
