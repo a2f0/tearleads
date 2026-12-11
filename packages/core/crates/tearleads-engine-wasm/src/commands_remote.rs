@@ -27,8 +27,9 @@ use crate::remote_secrets::{
 };
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
-    RemoteWorkflowOpState, encode_diverged_result, encode_sync_error_payload, http_request_digest,
-    is_mutating_http_method, push_invalidation_effect, run_in_remote_savepoint,
+    RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
+    http_request_digest, is_mutating_http_method, push_invalidation_effect,
+    run_in_remote_savepoint,
 };
 use crate::session_state::WasmEngineState;
 use crate::sync_effects::{PendingHttpOp, StepHttpPort, TapePhase};
@@ -193,21 +194,20 @@ impl WasmSyncRuntime {
         match outcome {
             RemoteStepOutcome::Yield(request) => {
                 let workflow_id = self.driver.alloc_request_id();
-                let pending_request_digest = http_request_digest(&request);
-                let pending_request_mutating = is_mutating_http_method(request.method);
-                let op = RemoteWorkflowOpState::Tape {
+                let op = RemoteWorkflowOpState::Tape(Box::new(TapeWorkflowOpState {
                     workflow_id,
                     request_id: workflow_id,
+                    session_user_id: self.engine.session().map(|s| s.user_id.clone()),
                     claim_token_digest,
-                    pending_request_digest,
-                    pending_request_mutating,
+                    pending_request_digest: http_request_digest(&request),
+                    pending_request_mutating: is_mutating_http_method(request.method),
                     now_ms,
                     now_iso,
                     completed,
                     rng_tape,
                     initial_held_citations,
                     spec,
-                };
+                }));
                 Ok(self.emit_remote_http(op, request))
             }
             RemoteStepOutcome::Diverged {
@@ -284,93 +284,95 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
         match op {
-            RemoteWorkflowOpState::Tape {
-                workflow_id,
-                claim_token_digest,
-                pending_request_digest,
-                pending_request_mutating,
-                now_ms,
-                now_iso,
-                mut completed,
-                mut rng_tape,
-                initial_held_citations,
-                spec,
-                ..
-            } => {
-                let kind = spec.workflow_kind();
-                let operation = spec.operation_name();
-                completed.push(RecordedHttpStep {
-                    request_digest: pending_request_digest,
-                    mutating: pending_request_mutating,
-                    response,
-                });
-                if completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
-                    return Some(encode_step_limit_result(
-                        kind,
-                        operation,
-                        workflow_id,
-                        &completed,
-                    ));
-                }
-                let step_input = TapeStepInput {
-                    spec: &spec,
-                    now_ms,
-                    now_iso: &now_iso,
-                    initial_held: initial_held_citations.as_deref(),
-                };
-                match self.run_tape_step(host, &step_input, &mut completed, &mut rng_tape) {
-                    RemoteStepOutcome::Yield(next_request) => {
-                        let next_id = self.driver.alloc_request_id();
-                        let next_digest = http_request_digest(&next_request);
-                        let next_mutating = is_mutating_http_method(next_request.method);
-                        let next_op = RemoteWorkflowOpState::Tape {
-                            workflow_id,
-                            request_id: next_id,
-                            claim_token_digest,
-                            pending_request_digest: next_digest,
-                            pending_request_mutating: next_mutating,
-                            now_ms,
-                            now_iso,
-                            completed,
-                            rng_tape,
-                            initial_held_citations,
-                            spec,
-                        };
-                        self.schedule_remote_http(next_op, next_request, effects);
-                        None
-                    }
-                    RemoteStepOutcome::Diverged {
-                        message,
-                        server_may_have_committed,
-                    } => Some(encode_diverged_result(
-                        kind,
-                        operation,
-                        Some(workflow_id),
-                        &message,
-                        server_may_have_committed,
-                    )),
-                    RemoteStepOutcome::Finished {
-                        ok,
-                        payload,
-                        invalidate_slices,
-                    } => {
-                        push_invalidation_effect(effects, &invalidate_slices);
-                        Some(self.sensitive_workflow_results.finalize_result(
-                            || self.driver.alloc_request_id(),
-                            RemoteResultMeta {
-                                kind,
-                                operation,
-                                workflow_id: Some(workflow_id),
-                                claim_token_digest,
-                            },
-                            ok,
-                            payload,
-                        ))
-                    }
-                }
+            RemoteWorkflowOpState::Tape(st) => {
+                self.deliver_tape_workflow(host, *st, response, effects)
             }
             RemoteWorkflowOpState::OrgReadModel(st) => {
                 self.deliver_org_read_model_page(host, *st, response, effects)
+            }
+        }
+    }
+
+    fn deliver_tape_workflow<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        mut st: TapeWorkflowOpState,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let kind = st.spec.workflow_kind();
+        let operation = st.spec.operation_name();
+        st.completed.push(RecordedHttpStep {
+            request_digest: st.pending_request_digest,
+            mutating: st.pending_request_mutating,
+            response,
+        });
+        if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
+            let committed = st
+                .completed
+                .iter()
+                .any(RecordedHttpStep::server_may_have_committed);
+            return Some(encode_diverged_result(
+                kind,
+                operation,
+                Some(st.workflow_id),
+                "remote workflow aborted because active session user changed mid-flight",
+                committed,
+            ));
+        }
+        if st.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
+            return Some(encode_step_limit_result(
+                kind,
+                operation,
+                st.workflow_id,
+                &st.completed,
+            ));
+        }
+        let step_input = TapeStepInput {
+            spec: &st.spec,
+            now_ms: st.now_ms,
+            now_iso: &st.now_iso,
+            initial_held: st.initial_held_citations.as_deref(),
+        };
+        match self.run_tape_step(host, &step_input, &mut st.completed, &mut st.rng_tape) {
+            RemoteStepOutcome::Yield(next_request) => {
+                st.request_id = self.driver.alloc_request_id();
+                st.pending_request_digest = http_request_digest(&next_request);
+                st.pending_request_mutating = is_mutating_http_method(next_request.method);
+                self.schedule_remote_http(
+                    RemoteWorkflowOpState::Tape(Box::new(st)),
+                    next_request,
+                    effects,
+                );
+                None
+            }
+            RemoteStepOutcome::Diverged {
+                message,
+                server_may_have_committed,
+            } => Some(encode_diverged_result(
+                kind,
+                operation,
+                Some(st.workflow_id),
+                &message,
+                server_may_have_committed,
+            )),
+            RemoteStepOutcome::Finished {
+                ok,
+                payload,
+                invalidate_slices,
+            } => {
+                push_invalidation_effect(effects, &invalidate_slices);
+                Some(self.sensitive_workflow_results.finalize_result(
+                    || self.driver.alloc_request_id(),
+                    RemoteResultMeta {
+                        kind,
+                        operation,
+                        workflow_id: Some(st.workflow_id),
+                        claim_token_digest: st.claim_token_digest,
+                    },
+                    ok,
+                    payload,
+                ))
             }
         }
     }
@@ -443,7 +445,9 @@ impl WasmSyncRuntime {
             let completed_len = returned_completed.len();
             *completed = returned_completed;
             match phase {
-                TapePhase::Diverged => {
+                TapePhase::Captured(captured) => return RemoteStepOutcome::Yield(captured),
+                TapePhase::Replaying { cursor } if cursor >= completed_len => {}
+                TapePhase::Diverged | TapePhase::Replaying { .. } => {
                     return RemoteStepOutcome::Diverged {
                         message:
                             "remote workflow aborted because local state changed between HTTP steps"
@@ -451,18 +455,6 @@ impl WasmSyncRuntime {
                         server_may_have_committed: may_have_committed,
                     };
                 }
-                TapePhase::Replaying { cursor } if cursor < completed_len => {
-                    return RemoteStepOutcome::Diverged {
-                        message:
-                            "remote workflow aborted because local state changed between HTTP steps"
-                                .to_owned(),
-                        server_may_have_committed: may_have_committed,
-                    };
-                }
-                TapePhase::Captured(captured) => {
-                    return RemoteStepOutcome::Yield(captured);
-                }
-                TapePhase::Replaying { .. } => {}
             }
             match exec_res {
                 Ok((data, slices)) => RemoteStepOutcome::Finished {

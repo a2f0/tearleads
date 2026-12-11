@@ -56,9 +56,11 @@ impl WasmSyncRuntime {
             .capture_admin_get(host.now_ms(), &path_and_query)
             .map_err(|e| ("sync_error", e.to_string()))?;
         let workflow_id = self.driver.alloc_request_id();
+        let session_user_id = self.engine.session().map(|s| s.user_id.clone());
         let op = RemoteWorkflowOpState::OrgReadModel(Box::new(OrgReadModelSyncOpState {
             workflow_id,
             request_id: workflow_id,
+            session_user_id,
             organization_id,
             now_iso,
             path_and_query,
@@ -74,6 +76,15 @@ impl WasmSyncRuntime {
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
     ) -> Option<Value> {
+        if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
+            return Some(crate::remote_tape::encode_diverged_result(
+                "remoteOrgWorkflow",
+                "syncReadModel",
+                Some(st.workflow_id),
+                "org read-model sync aborted because active session user changed mid-flight",
+                false,
+            ));
+        }
         let clock = FixedClock(host.now_ms());
         let mut http = StepHttpPort::replay(response);
         let page_result = self

@@ -266,6 +266,14 @@ export type EngineRemoteOrgWorkflowInput = {
   | {
       readonly operation: "billing";
       readonly organizationId: string;
+      readonly action: "createStripeCheckout";
+      readonly claimToken: string;
+      readonly priceId: string;
+      readonly nowIso?: string;
+    }
+  | {
+      readonly operation: "billing";
+      readonly organizationId: string;
       readonly action:
         | "getStatus"
         | "getHistory"
@@ -274,7 +282,6 @@ export type EngineRemoteOrgWorkflowInput = {
         | "startTrial"
         | "claimNativeSubscription"
         | "getStripeOptions"
-        | "createStripeCheckout"
         | "createStripeCheckoutSession"
         | "cancelStripeSubscription"
         | "changeStripePlan";

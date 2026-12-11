@@ -376,6 +376,7 @@ pub(crate) fn cmd_append_backup_restore_chunk<H: EngineHostCallbacks>(
     let write_res = store.write_blob(&restore_chunk_key(session_id, next_idx), &bytes);
     drop(bytes);
     if let Err(err) = write_res {
+        let _ = host.delete_blob_direct(&restore_chunk_key(session_id, next_idx));
         state.backup_sessions.sync_staging_index(host);
         return Err(("blob_error", err.to_string()));
     }

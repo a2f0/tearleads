@@ -181,6 +181,13 @@ impl<'a, H: EngineHostCallbacks> HostRng<'a, H> {
         Self { host, tape: None }
     }
 
+    /// Creates a deterministic replay-capable RNG over `tape`.
+    ///
+    /// # Cryptographic invariant
+    /// Replayed entropy is safe only while every replayed step encrypts
+    /// byte-identical plaintext (enforced by canonical request-digest
+    /// verification in `StepHttpPort::Tape` and deterministic Loro commit
+    /// timestamps); any divergence aborts the step before re-emitting requests.
     pub(crate) fn with_tape(host: &'a H, tape: &'a mut Zeroizing<Vec<u8>>) -> Self {
         Self {
             host,

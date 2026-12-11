@@ -104,8 +104,29 @@ fn build_runtime_slice<H: EngineHostCallbacks>(
     }))
 }
 
+fn resolve_slice_badge_counts<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    org_filter: Option<&str>,
+) -> Result<(usize, usize), (&'static str, String)> {
+    let rev_key = (
+        state.slice_revision(SliceId::Explorer).0,
+        state.slice_revision(SliceId::SyncQueues).0,
+    );
+    if let Some(cached) = state.slice_badge_counts.get(rev_key, org_filter) {
+        return Ok(cached);
+    }
+    let pending = count_pending_downloads(host, org_filter)?;
+    let recovery = count_recovery_folders(host, org_filter)?;
+    state
+        .slice_badge_counts
+        .insert(rev_key, org_filter, (pending, recovery));
+    Ok((pending, recovery))
+}
+
 fn build_explorer_slice<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     slice_params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let containers_res = cmd_list_containers(host, slice_params)?;
@@ -126,8 +147,8 @@ fn build_explorer_slice<H: EngineHostCallbacks>(
             (json!([]), json!([]))
         };
     let org_filter = opt_str(slice_params, "organizationId")?;
-    let recovery_folder_count = count_recovery_folders(host, org_filter)?;
-    let pending_download_count = count_pending_downloads(host, org_filter)?;
+    let (pending_download_count, recovery_folder_count) =
+        resolve_slice_badge_counts(host, state, org_filter)?;
     Ok(json!({
         "containers": take_field(containers_res, "containers"),
         "documents": documents,
@@ -189,14 +210,14 @@ fn build_calendar_slice<H: EngineHostCallbacks>(
 
 fn build_sync_queues_slice<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     slice_params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let intents = cmd_list_local_intents(host, slice_params)?;
     let notices = cmd_list_local_sync_notices(host)?;
     let sync_status = state.sync.as_ref().map(|s| s.status_json(&[]));
-    let pending_download_count = count_pending_downloads(host, None)?;
-    let recovery_folder_count = count_recovery_folders(host, None)?;
+    let (pending_download_count, recovery_folder_count) =
+        resolve_slice_badge_counts(host, state, None)?;
     Ok(json!({
         "syncStatus": sync_status,
         "intents": take_field(intents, "intents"),
@@ -280,7 +301,7 @@ fn build_system_monitor_slice<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_get_slice_snapshot<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let slice_key = req_str(params, "slice")?;
@@ -302,7 +323,7 @@ pub(crate) fn cmd_get_slice_snapshot<H: EngineHostCallbacks>(
     };
     let state_value = match slice {
         SliceId::Runtime => build_runtime_slice(host, state)?,
-        SliceId::Explorer => build_explorer_slice(host, slice_params)?,
+        SliceId::Explorer => build_explorer_slice(host, state, slice_params)?,
         SliceId::DocumentSession => build_document_session_slice(host, slice_params)?,
         SliceId::DocumentHistory => build_document_history_slice(host, slice_params)?,
         SliceId::Calendar => build_calendar_slice(host, slice_params)?,

@@ -57,26 +57,19 @@ impl WasmSyncRuntime {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn held_bundle_count(&mut self) -> usize {
-        self.engine.held_citations_mut().bundles.len()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn insert_test_held_bundle(&mut self, hash: String, bundle: Value) {
-        self.engine
-            .held_citations_mut()
-            .bundles
-            .insert(hash, bundle);
-    }
-
     pub(crate) fn set_session(
         &mut self,
         session: SessionContext,
     ) -> Result<(), (&'static str, String)> {
+        let session_actor_changed = self.engine.session().map(|prev| prev.user_id.as_str())
+            != Some(session.user_id.as_str());
         self.engine
             .set_session(session)
             .map_err(|e| ("sync_error", e.to_string()))?;
+        if session_actor_changed {
+            // Wipe any unclaimed sensitive workflow results from a prior session/pre-login state.
+            self.sensitive_workflow_results.clear();
+        }
         let mut ignored = Vec::new();
         self.driver
             .transition(DriverEvent::SessionUpdated, &mut ignored);

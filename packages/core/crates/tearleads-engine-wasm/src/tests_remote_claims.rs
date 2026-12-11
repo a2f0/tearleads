@@ -1,0 +1,277 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::{Value, json};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+
+use crate::commands::dispatch_engine_command_with_state;
+use crate::remote_secrets::{RemoteResultMeta, SensitiveWorkflowStash};
+use crate::session_state::WasmEngineState;
+use crate::test_host::NativeCallbackHost;
+
+fn call_ok(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    method: &str,
+    params: &Value,
+) -> Value {
+    let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
+    let resp = dispatch_engine_command_with_state(host, state, &req);
+    let val: Value = serde_json::from_slice(&resp).unwrap();
+    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
+    val
+}
+
+fn setup_authed_sync() -> (NativeCallbackHost, WasmEngineState) {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncInit",
+        &json!({ "apiOrigin": "https://api.example", "userId": "alice", "deviceId": "dev-a" }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncSetSession",
+        &json!({
+            "userId": "alice",
+            "token": "tok-1",
+            "issuedAtMs": 1_775_044_800_000_u64,
+            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
+        }),
+    );
+    (host, state)
+}
+
+fn first_send_http_id(val: &Value) -> u64 {
+    let eff = val["result"]["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "sendHttp")
+        .expect("expected sendHttp effect");
+    if let Some(b64) = eff["bodyBase64"].as_str() {
+        let _ = decode_canonical_base64(b64).unwrap();
+    }
+    eff["requestId"].as_u64().unwrap()
+}
+
+fn deliver_json(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    request_id: u64,
+    status: u16,
+    body: &Value,
+) -> Value {
+    let bytes = serde_json::to_vec(body).unwrap();
+    call_ok(
+        host,
+        state,
+        "syncDeliverHttpResponse",
+        &json!({
+            "requestId": request_id,
+            "status": status,
+            "headers": [{ "name": "content-type", "value": "application/json" }],
+            "bodyBase64": encode_canonical_base64(&bytes),
+        }),
+    )
+}
+
+#[test]
+fn stripe_checkout_and_container_kek_redact_secrets_and_flag_logout() {
+    let (host, mut state) = setup_authed_sync();
+
+    let checkout_claim = "stripe-claim-token-0123456789abcdef";
+    let co_start = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "billing",
+            "action": "createStripeCheckout",
+            "organizationId": "org-b1",
+            "priceId": "price_pro",
+            "claimToken": checkout_claim,
+        }),
+    );
+    let co_id = first_send_http_id(&co_start);
+    let co_done = deliver_json(
+        &host,
+        &mut state,
+        co_id,
+        200,
+        &json!({ "subscriptionId": "sub_123", "clientSecret": "pi_secret_xyz" }),
+    );
+    let co_wf = &co_done["result"]["lastWorkflowResult"];
+    assert_eq!(co_wf["ok"], true);
+    assert_eq!(co_wf["sensitiveResultAvailable"], true);
+    assert_eq!(co_wf["data"]["subscriptionId"], "sub_123");
+    assert!(co_wf["data"].get("clientSecret").is_none());
+    let co_claimed = call_ok(
+        &host,
+        &mut state,
+        "takeRemoteWorkflowResult",
+        &json!({ "workflowId": co_id, "claimToken": checkout_claim }),
+    );
+    assert_eq!(co_claimed["result"]["found"], true);
+    assert_eq!(
+        co_claimed["result"]["data"]["clientSecret"],
+        "pi_secret_xyz"
+    );
+
+    let mut stash = SensitiveWorkflowStash::default();
+    let kek_digest = sha256_bytes(b"kek-claim-token-0123456789abcdef");
+    let broadcast = stash.finalize_result(
+        || 99,
+        RemoteResultMeta {
+            kind: "remoteContainerMutation",
+            operation: "create",
+            workflow_id: Some(42),
+            claim_token_digest: Some(kek_digest),
+        },
+        true,
+        json!({
+            "containerKeyEpochId": "ep-1",
+            "containerKekBase64": "SECRET_KEK",
+            "metadataDocumentDekBase64": "SECRET_DEK",
+        }),
+    );
+    assert_eq!(broadcast["sensitiveResultAvailable"], true);
+    assert!(broadcast["data"].get("containerKekBase64").is_none());
+    assert!(broadcast["data"].get("metadataDocumentDekBase64").is_none());
+    let claimed_kek = stash.take(42, &kek_digest).unwrap();
+    let parsed_kek: Value = serde_json::from_slice(&claimed_kek.payload_json).unwrap();
+    assert_eq!(parsed_kek["containerKekBase64"], "SECRET_KEK");
+    assert_eq!(parsed_kek["metadataDocumentDekBase64"], "SECRET_DEK");
+
+    let claim = "logout-claim-token-0123456789abcdef";
+    let start = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "twoFactorRegenerateRecoveryCodes",
+            "claimToken": claim,
+            "code": "123456",
+            "method": "totp",
+        }),
+    );
+    let wf_id = first_send_http_id(&start);
+    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
+    let wf = &logged_out["result"]["lastWorkflowResult"];
+    assert_eq!(wf["ok"], false);
+    assert_eq!(wf["requestId"], wf_id);
+    assert_eq!(wf["errorCode"], "logout_cancelled_outcome_unknown");
+    assert_eq!(wf["serverMayHaveCommitted"], true);
+}
+
+#[test]
+fn session_actor_transition_aborts_inflight_workflow_and_reinit_wipes_stashed_secrets() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncInit",
+        &json!({ "apiOrigin": "https://api.example", "userId": "alice", "deviceId": "dev-a" }),
+    );
+    // 1. Pre-login unauthenticated workflow starts with session_user_id == None.
+    let (signing_pub, signing_sec) = ml_dsa87_keygen(&[0x10_u8; 32]).unwrap();
+    let (recovery_pub, recovery_sec) = ml_kem1024_keygen(&[0x20_u8; 64]).unwrap();
+    let reg_start = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "register",
+            "acceptedLegalTermsVersion": "2026-01-01",
+            "rootKeys": {
+                "signingPublicKeyBase64": encode_canonical_base64(&signing_pub),
+                "signingSecretKeyBase64": encode_canonical_base64(&signing_sec),
+                "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_pub),
+                "recoverySecretKeyBase64": encode_canonical_base64(&recovery_sec),
+            },
+        }),
+    );
+    let reg_id = first_send_http_id(&reg_start);
+    // Installing Alice's session mid-flight changes actor None -> Some("alice").
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncSetSession",
+        &json!({
+            "userId": "alice",
+            "token": "tok-alice",
+            "issuedAtMs": 1_775_044_800_000_u64,
+            "loginWsTicket": { "ticket": "ws-alice", "issuedAtMs": 1_775_044_800_000_u64 }
+        }),
+    );
+    let aborted = deliver_json(&host, &mut state, reg_id, 200, &json!({}));
+    assert_eq!(aborted["result"]["lastWorkflowResult"]["ok"], false);
+    assert_eq!(
+        aborted["result"]["lastWorkflowResult"]["errorCode"],
+        "replay_diverged_outcome_unknown"
+    );
+    assert_eq!(
+        aborted["result"]["lastWorkflowResult"]["serverMayHaveCommitted"],
+        true
+    );
+
+    // 2. Alice stashes a Stripe clientSecret; cross-actor syncSetSession(bob) is rejected.
+    let claim_a = "alice-claim-token-0123456789abcdef";
+    let start_a = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "billing",
+            "action": "createStripeCheckout",
+            "organizationId": "org-b1",
+            "priceId": "price_pro",
+            "claimToken": claim_a,
+        }),
+    );
+    let wf_a = first_send_http_id(&start_a);
+    let _ = deliver_json(
+        &host,
+        &mut state,
+        wf_a,
+        200,
+        &json!({ "subscriptionId": "sub_a", "clientSecret": "pi_alice_secret" }),
+    );
+    let req = serde_json::to_vec(&json!({
+        "method": "syncSetSession",
+        "params": {
+            "userId": "bob",
+            "token": "tok-bob",
+            "issuedAtMs": 1_775_044_801_000_u64,
+            "loginWsTicket": { "ticket": "ws-bob", "issuedAtMs": 1_775_044_801_000_u64 }
+        }
+    }))
+    .unwrap();
+    let cross_actor: Value =
+        serde_json::from_slice(&dispatch_engine_command_with_state(&host, &mut state, &req))
+            .unwrap();
+    assert_eq!(cross_actor["ok"], false);
+    assert_eq!(cross_actor["code"], "sync_error");
+
+    // 3. Switching user via syncInit(bob) drops Alice's runtime and wipes stashed secrets.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncInit",
+        &json!({ "apiOrigin": "https://api.example", "userId": "bob", "deviceId": "dev-b" }),
+    );
+    let stale_claim = call_ok(
+        &host,
+        &mut state,
+        "takeRemoteWorkflowResult",
+        &json!({ "workflowId": wf_a, "claimToken": claim_a }),
+    );
+    assert_eq!(stale_claim["result"]["found"], false);
+}

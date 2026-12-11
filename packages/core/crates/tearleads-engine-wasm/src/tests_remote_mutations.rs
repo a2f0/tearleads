@@ -353,6 +353,28 @@ fn build_share_command_params(alice: &ActorFixture, bob: &ActorFixture, proj: &V
     })
 }
 
+fn held_bundle_count(state: &mut WasmEngineState) -> usize {
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .engine
+        .held_citations_mut()
+        .bundles
+        .len()
+}
+
+fn insert_held_bundle(state: &mut WasmEngineState, hash: &str) {
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .engine
+        .held_citations_mut()
+        .bundles
+        .insert(hash.to_owned(), json!({ "manifestHash": hash }));
+}
+
 #[test]
 fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citations() {
     let (host, mut state) = setup_authed_sync();
@@ -362,28 +384,21 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
         build_root_projection(&host, "org-1", "ctr-root", &alice);
     let params = build_share_command_params(&alice, &bob, &root_proj);
     let stale_hash = "f".repeat(64);
-    state
-        .sync
-        .as_mut()
-        .unwrap()
-        .insert_test_held_bundle(stale_hash.clone(), json!({ "manifestHash": stale_hash }));
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 1);
+    insert_held_bundle(&mut state, &stale_hash);
+    assert_eq!(held_bundle_count(&mut state), 1);
 
     // Step 1: initial POST /containers/ctr-root/share.
     let step1 = call_ok(&host, &mut state, "remoteContainerMutation", &params);
     let (req1_id, url1, body1) = first_send_http_with_body(&step1);
     assert!(url1.ends_with("/containers/ctr-root/share"));
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 1);
+    assert_eq!(held_bundle_count(&mut state), 1);
 
     // Concurrent background sync inserting a fresh citation between steps must NOT
     // trigger replay_diverged (step replay uses the frozen start-time snapshot)
     // and must be preserved when the completed workflow merges its citation delta.
     let concurrent_hash = "e".repeat(64);
-    state.sync.as_mut().unwrap().insert_test_held_bundle(
-        concurrent_hash.clone(),
-        json!({ "manifestHash": concurrent_hash }),
-    );
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 2);
+    insert_held_bundle(&mut state, &concurrent_hash);
+    assert_eq!(held_bundle_count(&mut state), 2);
 
     // Rotating bearer token via syncSetSession mid-workflow must NOT trigger replay_diverged
     // (http_request_digest ignores Authorization headers).
@@ -426,7 +441,7 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     let (retry_proj_req_id, retry_proj_url, _) = first_send_http_with_body(&retry_proj_step);
     assert!(retry_proj_url.ends_with("/containers/writer-projections/query"));
     // Eviction in held_scratch must NOT be committed while workflow is in flight!
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 2);
+    assert_eq!(held_bundle_count(&mut state), 2);
 
     // Deliver valid projection query response -> yields retry share step 3.
     let step3 = deliver_json(
@@ -438,7 +453,7 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     );
     let (req3_id, url3, body3) = first_send_http_with_body(&step3);
     assert!(url3.ends_with("/containers/ctr-root/share"));
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 2);
+    assert_eq!(held_bundle_count(&mut state), 2);
     // Retry share must draw fresh RNG entropy (distinct ciphertext) rather than reusing step 1's.
     assert_ne!(body1["wraps"], body3["wraps"]);
 
@@ -455,7 +470,7 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     assert_eq!(wf["ok"], true);
     assert_eq!(wf["data"]["ack"]["manifestEpoch"], 2);
     // stale_hash evicted while concurrent_hash inserted mid-flight is preserved!
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 1);
+    assert_eq!(held_bundle_count(&mut state), 1);
 
     // Bob unwraps the shared container KEK and recovers the exact root KEK.
     let bob_wrap = body3["wraps"]

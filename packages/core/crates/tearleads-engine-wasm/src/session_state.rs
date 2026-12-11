@@ -2,6 +2,8 @@
 //! encryption key (installed once on open and zeroized on close/dispose) and
 //! the persistent step-driven [`WasmSyncRuntime`].
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
@@ -51,6 +53,46 @@ impl std::fmt::Debug for InstalledBlobEncryption {
     }
 }
 
+const MAX_CACHED_BADGE_ORGS: usize = 16;
+
+/// Revision-keyed cache for `(pendingDownloadCount, recoveryFolderCount)` so
+/// hot `explorer` and `sync-queues` snapshots skip repeated `COUNT(*)` scans
+/// while their revisions remain unchanged.
+#[derive(Debug, Default)]
+pub(crate) struct SliceBadgeCountCache {
+    revision_key: Option<(u64, u64)>,
+    by_org: BTreeMap<Option<String>, (usize, usize)>,
+}
+
+impl SliceBadgeCountCache {
+    pub(crate) fn clear(&mut self) {
+        self.revision_key = None;
+        self.by_org.clear();
+    }
+
+    pub(crate) fn get(&self, rev_key: (u64, u64), org: Option<&str>) -> Option<(usize, usize)> {
+        if self.revision_key != Some(rev_key) {
+            return None;
+        }
+        self.by_org.get(&org.map(str::to_owned)).copied()
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        rev_key: (u64, u64),
+        org: Option<&str>,
+        counts: (usize, usize),
+    ) {
+        if self.revision_key != Some(rev_key) {
+            self.revision_key = Some(rev_key);
+            self.by_org.clear();
+        } else if self.by_org.len() >= MAX_CACHED_BADGE_ORGS {
+            self.by_org.clear();
+        }
+        self.by_org.insert(org.map(str::to_owned), counts);
+    }
+}
+
 /// Mutable per-WASM-instance state owned by `wasm_abi.rs` (single-threaded
 /// `RefCell` on `wasm32`) or by callers in native unit tests.
 #[derive(Debug, Default)]
@@ -60,6 +102,7 @@ pub struct WasmEngineState {
     pub(crate) editing_sessions: DocumentSessionManager,
     pub(crate) backup_sessions: BackupStreamSessionStore,
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
+    pub(crate) slice_badge_counts: SliceBadgeCountCache,
 }
 
 impl WasmEngineState {
@@ -82,6 +125,7 @@ impl WasmEngineState {
         self.sync = None;
         self.editing_sessions.clear();
         self.backup_sessions.clear_metadata_only();
+        self.slice_badge_counts.clear();
     }
 
     /// Returns the monotonic revision counter for `slice`.
@@ -104,6 +148,9 @@ impl WasmEngineState {
                 *slot = true;
                 if let Some(rev) = self.slice_revisions.get_mut(idx) {
                     *rev = rev.next();
+                }
+                if matches!(slice, SliceId::Explorer | SliceId::SyncQueues) {
+                    self.slice_badge_counts.clear();
                 }
             }
         }

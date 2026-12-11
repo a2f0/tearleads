@@ -156,61 +156,63 @@ impl fmt::Debug for RemoteTapeSpec {
 pub(crate) struct OrgReadModelSyncOpState {
     pub(crate) workflow_id: u64,
     pub(crate) request_id: u64,
+    pub(crate) session_user_id: Option<String>,
     pub(crate) organization_id: String,
     pub(crate) now_iso: String,
     pub(crate) path_and_query: String,
     pub(crate) reconciler: OrgReadModelReconciler,
 }
 
+/// In-flight tape-replayed remote workflow state.
+pub(crate) struct TapeWorkflowOpState {
+    pub(crate) workflow_id: u64,
+    pub(crate) request_id: u64,
+    pub(crate) session_user_id: Option<String>,
+    pub(crate) claim_token_digest: Option<[u8; 32]>,
+    pub(crate) pending_request_digest: [u8; 32],
+    pub(crate) pending_request_mutating: bool,
+    pub(crate) now_ms: u64,
+    pub(crate) now_iso: String,
+    pub(crate) completed: Vec<RecordedHttpStep>,
+    pub(crate) rng_tape: Zeroizing<Vec<u8>>,
+    pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
+    pub(crate) spec: RemoteTapeSpec,
+}
+
 /// In-flight state stored inside [`crate::sync_effects::PendingHttpOp::RemoteWorkflow`].
 pub(crate) enum RemoteWorkflowOpState {
-    Tape {
-        workflow_id: u64,
-        request_id: u64,
-        claim_token_digest: Option<[u8; 32]>,
-        pending_request_digest: [u8; 32],
-        pending_request_mutating: bool,
-        now_ms: u64,
-        now_iso: String,
-        completed: Vec<RecordedHttpStep>,
-        rng_tape: Zeroizing<Vec<u8>>,
-        initial_held_citations: Option<Box<HeldProjectionCitations>>,
-        spec: RemoteTapeSpec,
-    },
+    Tape(Box<TapeWorkflowOpState>),
     OrgReadModel(Box<OrgReadModelSyncOpState>),
 }
 
 impl RemoteWorkflowOpState {
     pub(crate) const fn workflow_id(&self) -> u64 {
         match self {
-            Self::Tape { workflow_id, .. } => *workflow_id,
+            Self::Tape(st) => st.workflow_id,
             Self::OrgReadModel(st) => st.workflow_id,
         }
     }
 
     pub(crate) const fn request_id(&self) -> u64 {
         match self {
-            Self::Tape { request_id, .. } => *request_id,
+            Self::Tape(st) => st.request_id,
             Self::OrgReadModel(st) => st.request_id,
         }
     }
 
     pub(crate) const fn workflow_kind(&self) -> &'static str {
         match self {
-            Self::Tape { spec, .. } => spec.workflow_kind(),
+            Self::Tape(st) => st.spec.workflow_kind(),
             Self::OrgReadModel(_) => "remoteOrgWorkflow",
         }
     }
 
     pub(crate) fn server_may_have_committed(&self) -> bool {
         match self {
-            Self::Tape {
-                pending_request_mutating,
-                completed,
-                ..
-            } => {
-                *pending_request_mutating
-                    || completed
+            Self::Tape(st) => {
+                st.pending_request_mutating
+                    || st
+                        .completed
                         .iter()
                         .any(RecordedHttpStep::server_may_have_committed)
             }
@@ -220,7 +222,7 @@ impl RemoteWorkflowOpState {
 
     pub(crate) const fn operation_name(&self) -> &'static str {
         match self {
-            Self::Tape { spec, .. } => spec.operation_name(),
+            Self::Tape(st) => st.spec.operation_name(),
             Self::OrgReadModel(_) => "syncReadModel",
         }
     }
@@ -229,16 +231,11 @@ impl RemoteWorkflowOpState {
 impl fmt::Debug for RemoteWorkflowOpState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Tape {
-                request_id,
-                completed,
-                spec,
-                ..
-            } => f
+            Self::Tape(st) => f
                 .debug_struct("RemoteWorkflowOpState::Tape")
-                .field("request_id", request_id)
-                .field("completed_steps", &completed.len())
-                .field("spec", spec)
+                .field("request_id", &st.request_id)
+                .field("completed_steps", &st.completed.len())
+                .field("spec", &st.spec)
                 .finish(),
             Self::OrgReadModel(st) => f
                 .debug_struct("RemoteWorkflowOpState::OrgReadModel")
@@ -250,8 +247,8 @@ impl fmt::Debug for RemoteWorkflowOpState {
 }
 
 /// Runs `f` inside a SQLite `SAVEPOINT`, rolling back all intermediate writes
-/// when `f` yields for another HTTP step and committing atomically when `f`
-/// reaches a terminal outcome.
+/// whenever `f` yields, diverges, or finishes with `ok: false`, and committing
+/// atomically only when `f` completes with `Finished { ok: true, .. }`.
 pub(crate) fn run_in_remote_savepoint<S, F>(storage: &mut S, f: F) -> RemoteStepOutcome
 where
     S: StoragePort + ?Sized,
@@ -269,7 +266,9 @@ where
     }
     let outcome = f(storage);
     match &outcome {
-        RemoteStepOutcome::Yield(_) | RemoteStepOutcome::Diverged { .. } => {
+        RemoteStepOutcome::Yield(_)
+        | RemoteStepOutcome::Diverged { .. }
+        | RemoteStepOutcome::Finished { ok: false, .. } => {
             let _ = storage.exec(&SqlQuery {
                 sql: format!("ROLLBACK TO SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
                 bindings: Vec::new(),
@@ -280,7 +279,7 @@ where
             });
             outcome
         }
-        RemoteStepOutcome::Finished { .. } => {
+        RemoteStepOutcome::Finished { ok: true, .. } => {
             if let Err(err) = storage.exec(&SqlQuery {
                 sql: format!("RELEASE SAVEPOINT {REMOTE_SAVEPOINT_NAME}"),
                 bindings: Vec::new(),
