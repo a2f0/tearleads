@@ -204,6 +204,22 @@ fn format_endpoint_label_normalizes_templates_and_redacts_signed_urls() {
         ),
         "GET /custom/:id/items/:id/status"
     );
+    assert_eq!(
+        format_endpoint_label(
+            HttpMethod::Get,
+            "https://api.tearleads.test/organizations/org-1/members",
+            origin
+        ),
+        "GET /organizations/:id/members"
+    );
+    assert_eq!(
+        format_endpoint_label(
+            HttpMethod::Get,
+            "https://api.tearleads.test/widgets/user-99/status",
+            origin
+        ),
+        "GET /widgets/:id/status"
+    );
 }
 
 #[test]

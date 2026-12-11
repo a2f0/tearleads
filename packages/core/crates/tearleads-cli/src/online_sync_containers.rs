@@ -54,7 +54,13 @@ where
     R: RngPort + ?Sized,
 {
     let rev = random_uuid_v4(rng)?;
-    let _root_outcome = crawl_container_parent_lane(storage, client, None, &rev, now_iso)?;
+    let root_outcome = crawl_container_parent_lane(storage, client, None, &rev, now_iso)?;
+    if let Some(failure) = root_outcome.lane_failure {
+        return Err(CliError::Runtime(format!(
+            "failed to discover root containers (HTTP {}): {}",
+            failure.status, failure.error
+        )));
+    }
 
     let mut queue = VecDeque::new();
     let mut queued = BTreeSet::new();
@@ -75,6 +81,12 @@ where
         }
         let outcome =
             crawl_container_parent_lane(storage, client, Some(&parent_id), &rev, now_iso)?;
+        if let Some(failure) = outcome.lane_failure {
+            return Err(CliError::Runtime(format!(
+                "failed to discover child containers of {parent_id} (HTTP {}): {}",
+                failure.status, failure.error
+            )));
+        }
         for child_id in outcome.hydrated_container_ids {
             if let Some(child) = get_container(storage, &child_id)?
                 && target_org_ids.contains(&child.organization_id)

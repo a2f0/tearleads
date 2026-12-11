@@ -404,6 +404,14 @@ fn normalize_api_path_template(path: &str) -> String {
         ["principals", _, _, "policy", "member-envelopes"] => {
             "/principals/:type/:id/policy/member-envelopes".to_owned()
         }
+        ["organizations", _, rest @ ..] => {
+            let mut parts = vec!["organizations", ":id"];
+            parts.extend(
+                rest.iter()
+                    .map(|s| if is_opaque_id_segment(s) { ":id" } else { *s }),
+            );
+            format!("/{}", parts.join("/"))
+        }
         ["containers", _, "kek-log"] => "/containers/:id/kek-log".to_owned(),
         ["documents", _, "sync"] => "/documents/:id/sync".to_owned(),
         ["documents", _, "dek-log"] => "/documents/:id/dek-log".to_owned(),
@@ -434,11 +442,11 @@ fn is_opaque_id_segment(seg: &str) -> bool {
             }
         });
     let is_hex = b.len() >= 16 && b.iter().all(u8::is_ascii_hexdigit);
-    let is_token = b.len() >= 16
+    let has_digit_id = !matches!(seg, "v1" | "v2")
         && b.iter().any(u8::is_ascii_digit)
         && b.iter()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'));
-    is_uuid || is_hex || is_token
+    is_uuid || is_hex || has_digit_id
 }
 
 fn format_server_timing(headers: &[HttpHeader]) -> String {

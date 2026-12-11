@@ -263,7 +263,9 @@ fn online_backup_no_blobs_and_org_filter_and_paused_org_refusal() -> Result<(), 
     );
     assert!(nb_io.stdout_str().contains("0 blobs"));
 
-    // 2. --org org-team backs up ONLY Team Space (not My Vault).
+    // 2. --org org-team (with ephemeral store here since data_dir is None) syncs
+    // and exports ONLY Team Space (not My Vault). On a persistent store, --org
+    // scopes the sync phase while the archive exports the local store (matching TS).
     let team_tbu = tmp.path().join("team-only.tbu");
     let team_s = team_tbu.to_string_lossy().into_owned();
     let mut team_io = MockIo::new();

@@ -39,7 +39,7 @@ Global flags (`--env production|staging|development`, `--identity <id>`,
 | `whoami` | Sign in with ML-DSA-87 challenge auth, print target, optional label, user ID, fingerprint, and default organization, then call `POST /auth/logout` |
 | `orgs` | Sign in, list organization memberships, and revoke the session |
 | `ls [--org <id>] [--offline]` | Sign in and refresh container folders and display names (or read the local encrypted store with `--offline`) |
-| `backup [output-file] [--offline] [--org <id>] [--no-blobs] [--no-password] [--force]` | Sign in, sync the account (skipping paused non-personal orgs and hydrating attachments unless `--no-blobs`), and stream a `.tbu` v19 archive (or export only the local store with `--offline`) |
+| `backup [output-file] [--offline] [--org <id>] [--no-blobs] [--no-password] [--force]` | Sign in, sync the account (skipping paused non-personal orgs and hydrating attachments unless `--no-blobs`), and stream a `.tbu` v19 archive (or export only the local store with `--offline`). With a persistent store, `--org <id>` scopes sync while the archive exports the local store; add `--ephemeral` to isolate the archive to `<id>` |
 | `restore <file.tbu> [--inspect] [--force]` | Inspect or restore a `.tbu` v19 archive into the local encrypted store |
 | `storage path\|status\|clear` | Show data directory path, inspect SQLite/blob sizes, or clear local data under `StoreLock` |
 | `fs ls [path]` | List entries in a VFS directory (default `/`) |

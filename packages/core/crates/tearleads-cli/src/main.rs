@@ -29,6 +29,8 @@ mod cli_backup_stream_tests;
 #[cfg(test)]
 mod cli_fs_tests;
 #[cfg(test)]
+mod cli_online_sync_failure_tests;
+#[cfg(test)]
 mod cli_online_sync_tests;
 #[cfg(test)]
 mod cli_tests;

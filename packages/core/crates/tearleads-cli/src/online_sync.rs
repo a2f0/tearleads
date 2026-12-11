@@ -3,6 +3,7 @@
 //! [`NativeAccountStore`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
@@ -13,7 +14,6 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::watermarks::get_document_lane_revalidation;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::derive_peer_id;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::containers::crawl_container_document_lane;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::projections::{
@@ -26,19 +26,30 @@ use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
-use crate::online_sync_attachments::{HydratePulledDocInput, hydrate_pulled_document_attachments};
+use crate::online_sync_attachments::{SyncSingleDocInput, sync_single_document_projection};
 use crate::online_sync_containers::{
     PullContainerMetadataInput, crawl_target_container_tree, pull_container_metadata_doc,
     verify_and_unwrap_container_path,
 };
-use crate::online_sync_docs::{PullVerifiedDocumentInput, verify_and_pull_document};
 use crate::online_sync_keys::SyncKeyContext;
 use crate::online_sync_orgs::{
-    fetch_organization_memberships, select_target_organizations, sync_principal_and_unwrap,
+    OrganizationMembership, fetch_organization_memberships, select_target_organizations,
+    sync_principal_and_unwrap,
 };
 use crate::trace::Tracer;
 
 const DOCUMENTS_APP_KIND: &str = "documents";
+
+// Matches `DEFAULT_BACKUP_SYNC_TIMEOUT_MS` (55 minutes) in
+// `packages/cli/src/syncAccountForBackup.ts`.
+const DEFAULT_SYNC_TIMEOUT: Duration = Duration::from_mins(55);
+
+fn check_sync_deadline(deadline: Instant, phase: &str) -> Result<(), CliError> {
+    if Instant::now() >= deadline {
+        return Err(CliError::Runtime(format!("Timed out {phase}.")));
+    }
+    Ok(())
+}
 
 /// Synchronization depth requested by the caller (`ls` vs `backup`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +111,7 @@ where
     R: RngPort + ?Sized,
 {
     let crypto = PureRustBulkCrypto;
+    let deadline = Instant::now() + DEFAULT_SYNC_TIMEOUT;
     let selected = tracer.span("read memberships", || {
         let memberships = fetch_organization_memberships(client)?;
         select_target_organizations(&memberships, params.requested_org_id)
@@ -111,57 +123,21 @@ where
         });
     }
 
-    let target_org_ids: BTreeSet<String> = selected
-        .selected
-        .iter()
-        .map(|m| m.organization_id.clone())
-        .collect();
     let mut peer_seed = [0_u8; 32];
     rng.fill_bytes(&mut peer_seed)
         .map_err(|e| CliError::Runtime(e.to_string()))?;
     let own_peer_id = derive_peer_id(&peer_seed);
 
-    let mut keys = tracer.span("sync device chain", || {
-        SyncKeyContext::bootstrap(
-            store.db_mut(),
-            client,
-            &crypto,
-            params.derived,
-            params.user_id,
-            params.now_iso,
-        )
-    })?;
-
-    tracer.span("sync principal policies", || {
-        for membership in &selected.selected {
-            sync_principal_and_unwrap(
-                &mut keys,
-                store.db_mut(),
-                client,
-                &membership.organization_id,
-                "organization",
-                &membership.organization_id,
-                params.now_iso,
-            )?;
-        }
-        Ok::<(), CliError>(())
-    })?;
-
-    let target_containers = tracer.span("sync container tree", || {
-        crawl_target_container_tree(store.db_mut(), client, rng, &target_org_ids, params.now_iso)
-    })?;
-
-    tracer.span("sync container metadata", || {
-        sync_container_projections_and_metadata(
-            &mut keys,
-            store.db_mut(),
-            client,
-            crypto,
-            &target_containers,
-            own_peer_id,
-            params.now_iso,
-        )
-    })?;
+    let (mut keys, target_containers) = sync_bootstrap_and_containers(
+        store,
+        client,
+        rng,
+        &selected.selected,
+        params,
+        own_peer_id,
+        deadline,
+        tracer,
+    )?;
 
     let OnlineSyncMode::FullBackup { include_blobs } = params.mode else {
         return Ok(OnlineSyncSummary {
@@ -173,10 +149,18 @@ where
         });
     };
 
+    check_sync_deadline(deadline, "discovering documents")?;
     let discovered_docs = tracer.span("discover documents", || {
-        discover_target_documents(store.db_mut(), client, &target_containers, params.now_iso)
+        discover_target_documents(
+            store.db_mut(),
+            client,
+            &target_containers,
+            params.now_iso,
+            deadline,
+        )
     })?;
 
+    check_sync_deadline(deadline, "syncing documents")?;
     let (doc_count, blob_count) = tracer.span("sync documents", || {
         sync_documents_and_attachments(
             &mut keys,
@@ -188,6 +172,7 @@ where
                 own_peer_id,
                 include_blobs,
                 now_iso: params.now_iso,
+                deadline,
             },
             tracer,
         )
@@ -202,6 +187,74 @@ where
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn sync_bootstrap_and_containers<H, K, R>(
+    store: &mut NativeAccountStore,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    memberships: &[OrganizationMembership],
+    params: &OnlineSyncParams<'_>,
+    own_peer_id: u64,
+    deadline: Instant,
+    tracer: &Tracer,
+) -> Result<(SyncKeyContext, Vec<ContainerRecord>), CliError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let crypto = PureRustBulkCrypto;
+    let target_org_ids: BTreeSet<String> = memberships
+        .iter()
+        .map(|m| m.organization_id.clone())
+        .collect();
+    check_sync_deadline(deadline, "syncing device chain")?;
+    let mut keys = tracer.span("sync device chain", || {
+        SyncKeyContext::bootstrap(
+            store.db_mut(),
+            client,
+            &crypto,
+            params.derived,
+            params.user_id,
+            params.now_iso,
+        )
+    })?;
+    tracer.span("sync principal policies", || {
+        for membership in memberships {
+            check_sync_deadline(deadline, "syncing principal policies")?;
+            sync_principal_and_unwrap(
+                &mut keys,
+                store.db_mut(),
+                client,
+                &membership.organization_id,
+                "organization",
+                &membership.organization_id,
+                params.now_iso,
+            )?;
+        }
+        Ok::<(), CliError>(())
+    })?;
+    check_sync_deadline(deadline, "syncing container tree")?;
+    let target_containers = tracer.span("sync container tree", || {
+        crawl_target_container_tree(store.db_mut(), client, rng, &target_org_ids, params.now_iso)
+    })?;
+    check_sync_deadline(deadline, "syncing container metadata")?;
+    tracer.span("sync container metadata", || {
+        sync_container_projections_and_metadata(
+            &mut keys,
+            store.db_mut(),
+            client,
+            crypto,
+            &target_containers,
+            own_peer_id,
+            params.now_iso,
+            deadline,
+        )
+    })?;
+    Ok((keys, target_containers))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn sync_container_projections_and_metadata<S, H, K>(
     keys: &mut SyncKeyContext,
     storage: &mut S,
@@ -210,6 +263,7 @@ fn sync_container_projections_and_metadata<S, H, K>(
     containers: &[ContainerRecord],
     own_peer_id: u64,
     now_iso: &str,
+    deadline: Instant,
 ) -> Result<(), CliError>
 where
     S: StoragePort + ?Sized,
@@ -222,15 +276,35 @@ where
     let ids: Vec<String> = containers.iter().map(|c| c.id.clone()).collect();
     let batch = query_container_writer_projections(client, &ids, true, &mut keys.held_citations)?;
     for item in batch.results {
-        let DecodedContainerProjectionItem::Projection {
-            container_id,
-            projection,
-            metadata_document,
-            ..
-        } = item
-        else {
-            continue;
+        check_sync_deadline(deadline, "syncing container metadata")?;
+        let (container_id, projection, metadata_document, metadata_document_failure) = match item {
+            DecodedContainerProjectionItem::Projection {
+                container_id,
+                projection,
+                metadata_document,
+                metadata_document_failure,
+            } => (
+                container_id,
+                projection,
+                metadata_document,
+                metadata_document_failure,
+            ),
+            DecodedContainerProjectionItem::Failure {
+                container_id,
+                failure,
+            } => {
+                return Err(CliError::Runtime(format!(
+                    "failed to load container projection for {container_id} (HTTP {}): {}",
+                    failure.status, failure.error
+                )));
+            }
         };
+        if let Some(failure) = metadata_document_failure {
+            return Err(CliError::Runtime(format!(
+                "failed to load container metadata projection for {container_id} (HTTP {}): {}",
+                failure.status, failure.error
+            )));
+        }
         let verified_path =
             verify_and_unwrap_container_path(keys, storage, client, &crypto, &projection, now_iso)?;
         if let Some(meta_doc) = metadata_document
@@ -270,6 +344,7 @@ fn discover_target_documents<S, H, K>(
     client: &mut SyncHttpClient<'_, H, K>,
     containers: &[ContainerRecord],
     now_iso: &str,
+    deadline: Instant,
 ) -> Result<BTreeMap<String, DiscoveredDocRef>, CliError>
 where
     S: StoragePort + ?Sized,
@@ -278,6 +353,7 @@ where
 {
     let mut docs: BTreeMap<String, DiscoveredDocRef> = BTreeMap::new();
     for ctr in containers {
+        check_sync_deadline(deadline, "discovering documents")?;
         let rev = get_document_lane_revalidation(storage, &ctr.id)?.map(|r| r.revision);
         let outcome = crawl_container_document_lane(
             storage,
@@ -287,6 +363,12 @@ where
             rev.as_deref(),
             now_iso,
         )?;
+        if let Some(failure) = outcome.lane_failure {
+            return Err(CliError::Runtime(format!(
+                "failed to discover documents in container {} (HTTP {}): {}",
+                ctr.id, failure.status, failure.error
+            )));
+        }
         for doc_id in outcome.discovered_document_ids {
             let local_id = find_document_by_server_id(storage, DOCUMENTS_APP_KIND, &doc_id)?
                 .map_or_else(|| doc_id.clone(), |d| d.local_id);
@@ -314,6 +396,7 @@ struct SyncDocumentsInput<'a> {
     own_peer_id: u64,
     include_blobs: bool,
     now_iso: &'a str,
+    deadline: Instant,
 }
 
 fn sync_documents_and_attachments<H, K>(
@@ -337,92 +420,45 @@ where
     let mut hydrated_blobs = 0_usize;
 
     for item in batch.results {
-        let DecodedDocumentProjectionItem::Projection {
-            document_id,
-            projection,
-        } = item
-        else {
-            continue;
+        check_sync_deadline(input.deadline, "syncing documents")?;
+        let (document_id, projection) = match item {
+            DecodedDocumentProjectionItem::Projection {
+                document_id,
+                projection,
+            } => (document_id, projection),
+            DecodedDocumentProjectionItem::Failure {
+                document_id,
+                failure,
+            } => {
+                return Err(CliError::Runtime(format!(
+                    "failed to load document projection for {document_id} (HTTP {}): {}",
+                    failure.status, failure.error
+                )));
+            }
         };
         let Some(doc_ref) = input.discovered.get(&document_id) else {
             continue;
         };
-        let auth_paths_raw = projection
-            .get("authorizingContainerPaths")
-            .and_then(Value::as_array)
-            .filter(|a| !a.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol(
-                    "document projection missing authorizingContainerPaths".to_owned(),
-                )
-            })?;
-        let mut verified_paths = Vec::with_capacity(auth_paths_raw.len());
-        for path_proj in auth_paths_raw {
-            verified_paths.push(verify_and_unwrap_container_path(
-                keys,
-                store.db_mut(),
-                client,
-                &crypto,
-                path_proj,
-                input.now_iso,
-            )?);
-        }
-        let doc_manifest = projection.get("documentManifest").ok_or_else(|| {
-            SyncError::Protocol("document projection missing documentManifest".to_owned())
-        })?;
-        let doc_kek_targets = projection.get("documentKekTargets").ok_or_else(|| {
-            SyncError::Protocol("document projection missing documentKekTargets".to_owned())
-        })?;
-        let content_key_bundle = projection.get("contentKeyBundle").ok_or_else(|| {
-            SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
-        })?;
-        let history: &[Value] = projection
-            .get("documentManifestHistory")
-            .and_then(Value::as_array)
-            .map_or(&[], Vec::as_slice);
-
-        let doc_auth = verify_and_pull_document(
+        synced_docs += 1;
+        hydrated_blobs += sync_single_document_projection(
             keys,
-            store.db_mut(),
+            store,
             client,
-            &crypto,
-            &PullVerifiedDocumentInput {
+            crypto,
+            &SyncSingleDocInput {
                 app_kind: DOCUMENTS_APP_KIND,
                 local_id: &doc_ref.local_key,
                 document_id: &document_id,
                 organization_id: &doc_ref.organization,
                 primary_container_id: &doc_ref.container,
                 own_peer_id: input.own_peer_id,
-                doc_manifest,
-                doc_manifest_history: history,
-                doc_kek_targets,
-                content_key_bundle,
-                verified_paths: &verified_paths,
-                materialize: true,
+                projection: &projection,
+                include_blobs: input.include_blobs,
                 now_iso: input.now_iso,
+                doc_index: synced_docs,
             },
+            tracer,
         )?;
-        synced_docs += 1;
-
-        if input.include_blobs {
-            hydrated_blobs += hydrate_pulled_document_attachments(
-                keys,
-                store,
-                client,
-                crypto,
-                &HydratePulledDocInput {
-                    app_kind: DOCUMENTS_APP_KIND,
-                    local_id: &doc_ref.local_key,
-                    document_id: &document_id,
-                    organization_id: &doc_ref.organization,
-                    own_peer_id: input.own_peer_id,
-                    doc_auth: &doc_auth,
-                    now_iso: input.now_iso,
-                    doc_index: synced_docs,
-                },
-                tracer,
-            )?;
-        }
     }
     Ok((synced_docs, hydrated_blobs))
 }

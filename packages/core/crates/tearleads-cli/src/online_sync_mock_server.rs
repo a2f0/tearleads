@@ -11,9 +11,11 @@ use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
 use crate::error::CliError;
-use crate::online_sync_mock_attachments::memberships_payload;
+use crate::online_sync_mock_attachments::{
+    empty_policy_evidence, handle_doc_lanes, memberships_payload,
+};
 use crate::online_sync_mock_crypto::{
-    BLOB_ATT_ID, BuiltContainer, CTR_ROOT, DOC_NOTE, NOW, ORG_PERSONAL, ORG_TEAM, USER_ID,
+    BLOB_ATT_ID, BuiltContainer, CTR_ROOT, DOC_NOTE, NOW, ORG_PERSONAL, USER_ID,
 };
 use crate::online_sync_mock_docs::{MockSyncDataset, build_dataset};
 
@@ -23,6 +25,8 @@ pub(crate) struct MockSyncCounters {
     pub(crate) attachment_requests: AtomicUsize,
     pub(crate) blob_download_requests: AtomicUsize,
     pub(crate) logout_calls: AtomicUsize,
+    pub(crate) fail_container_projection: AtomicBool,
+    pub(crate) fail_doc_projection: AtomicBool,
 }
 
 pub(crate) struct OnlineSyncMockServer {
@@ -186,15 +190,25 @@ fn route_request(
         ("POST", "/containers/parent-lanes/query") if authed => {
             (200, RespBody::Json(handle_parent_lanes(body, ds)))
         }
-        ("POST", "/containers/writer-projections/query") if authed => {
-            (200, RespBody::Json(handle_container_projections(body, ds)))
-        }
+        ("POST", "/containers/writer-projections/query") if authed => (
+            200,
+            RespBody::Json(handle_container_projections(
+                body,
+                ds,
+                counters.fail_container_projection.load(Ordering::Relaxed),
+            )),
+        ),
         ("POST", "/containers/documents/query") if authed => {
             (200, RespBody::Json(handle_doc_lanes(body, ds)))
         }
-        ("POST", "/documents/writer-projections/query") if authed => {
-            (200, RespBody::Json(handle_doc_projections(body, ds)))
-        }
+        ("POST", "/documents/writer-projections/query") if authed => (
+            200,
+            RespBody::Json(handle_doc_projections(
+                body,
+                ds,
+                counters.fail_doc_projection.load(Ordering::Relaxed),
+            )),
+        ),
         ("POST", p) if authed && p.starts_with("/documents/") && p.ends_with("/sync") => {
             let doc_id = p
                 .trim_start_matches("/documents/")
@@ -308,14 +322,7 @@ fn insert_served(bundles: &mut Map<String, Value>, bundle: &Value) {
     }
 }
 
-fn empty_policy_evidence() -> Value {
-    json!({
-        ORG_PERSONAL: { "policyStates": [], "organizationPayloads": [] },
-        ORG_TEAM: { "policyStates": [], "organizationPayloads": [] },
-    })
-}
-
-fn handle_container_projections(body: &Value, ds: &MockSyncDataset) -> Value {
+fn handle_container_projections(body: &Value, ds: &MockSyncDataset, fail: bool) -> Value {
     let ids = body
         .get("containerIds")
         .and_then(Value::as_array)
@@ -323,6 +330,13 @@ fn handle_container_projections(body: &Value, ds: &MockSyncDataset) -> Value {
     let mut bundles = Map::new();
     let mut results = Vec::new();
     for cid in ids.iter().filter_map(Value::as_str) {
+        if fail {
+            results.push(json!({
+                "containerId": cid,
+                "failure": { "status": 403, "code": "FORBIDDEN", "error": "container access denied" },
+            }));
+            continue;
+        }
         let chain = container_chain(ds, cid);
         let Some(leaf) = chain.last().copied() else {
             continue;
@@ -360,49 +374,7 @@ fn handle_container_projections(body: &Value, ds: &MockSyncDataset) -> Value {
     })
 }
 
-fn handle_doc_lanes(body: &Value, ds: &MockSyncDataset) -> Value {
-    let lanes = body
-        .get("lanes")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let results: Vec<Value> = lanes
-        .iter()
-        .map(|lane| {
-            let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
-            let cid = lane
-                .get("containerId")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let items: Vec<Value> = ds
-                .docs
-                .values()
-                .filter(|d| d.container_id == cid)
-                .map(|d| {
-                    json!({
-                        "id": d.id,
-                        "currentAccessEpoch": 1,
-                        "currentAccessStateHash": d.manifest_hash,
-                        "effectiveAccessLevel": "admin",
-                        "linkedContainerIds": [d.container_id],
-                        "updateCount": 1,
-                        "createdAt": NOW,
-                        "updatedAt": NOW,
-                    })
-                })
-                .collect();
-            json!({
-                "laneId": lane_id,
-                "page": {
-                    "items": items, "tombstones": [], "hasMore": false,
-                    "nextWatermark": Value::Null,
-                }
-            })
-        })
-        .collect();
-    json!({ "results": results })
-}
-
-fn handle_doc_projections(body: &Value, ds: &MockSyncDataset) -> Value {
+fn handle_doc_projections(body: &Value, ds: &MockSyncDataset, fail: bool) -> Value {
     let ids = body
         .get("documentIds")
         .and_then(Value::as_array)
@@ -410,6 +382,13 @@ fn handle_doc_projections(body: &Value, ds: &MockSyncDataset) -> Value {
     let mut bundles = Map::new();
     let mut results = Vec::new();
     for did in ids.iter().filter_map(Value::as_str) {
+        if fail {
+            results.push(json!({
+                "documentId": did,
+                "failure": { "status": 403, "code": "FORBIDDEN", "error": "document access denied" },
+            }));
+            continue;
+        }
         let Some(doc) = ds.docs.get(did) else {
             continue;
         };

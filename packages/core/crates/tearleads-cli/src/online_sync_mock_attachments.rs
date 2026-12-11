@@ -151,3 +151,55 @@ pub(crate) fn build_signed_attachment(
         encrypted_bytes,
     })
 }
+
+pub(crate) fn empty_policy_evidence() -> Value {
+    json!({
+        ORG_PERSONAL: { "policyStates": [], "organizationPayloads": [] },
+        ORG_TEAM: { "policyStates": [], "organizationPayloads": [] },
+    })
+}
+
+pub(crate) fn handle_doc_lanes(
+    body: &Value,
+    ds: &crate::online_sync_mock_docs::MockSyncDataset,
+) -> Value {
+    let lanes = body
+        .get("lanes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let results: Vec<Value> = lanes
+        .iter()
+        .map(|lane| {
+            let lane_id = lane.get("laneId").and_then(Value::as_str).unwrap_or("");
+            let cid = lane
+                .get("containerId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let items: Vec<Value> = ds
+                .docs
+                .values()
+                .filter(|d| d.container_id == cid)
+                .map(|d| {
+                    json!({
+                        "id": d.id,
+                        "currentAccessEpoch": 1,
+                        "currentAccessStateHash": d.manifest_hash,
+                        "effectiveAccessLevel": "admin",
+                        "linkedContainerIds": [d.container_id],
+                        "updateCount": 1,
+                        "createdAt": NOW,
+                        "updatedAt": NOW,
+                    })
+                })
+                .collect();
+            json!({
+                "laneId": lane_id,
+                "page": {
+                    "items": items, "tombstones": [], "hasMore": false,
+                    "nextWatermark": Value::Null,
+                }
+            })
+        })
+        .collect();
+    json!({ "results": results })
+}
