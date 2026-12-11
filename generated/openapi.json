@@ -12456,21 +12456,21 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
-            "description": "Compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring."
+            "description": "A close lower bound on the compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring."
           },
           "headStoredAt": {
             "type": "string",
             "description": "When the head state was stored."
           },
           "keyEpoch": {
-            "exclusiveMinimum": 0,
-            "maximum": 1.7976931348623157e+308,
+            "maximum": 9007199254740991,
+            "minimum": 1,
             "type": "integer",
             "description": "The head state's key epoch."
           },
           "length": {
-            "exclusiveMinimum": 0,
-            "maximum": 1.7976931348623157e+308,
+            "maximum": 9007199254740991,
+            "minimum": 1,
             "type": "integer",
             "description": "The number of stored states, which is the head's version."
           },

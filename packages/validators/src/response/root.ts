@@ -1,10 +1,10 @@
 import { z } from "zod";
 import {
   arraySchema,
+  boundedPositiveIntegerSchema,
   loosePlainObject,
   nonEmptyStringSchema,
   nonNegativeIntegerSchema,
-  positiveIntegerSchema,
   safeNonNegativeIntegerSchema,
   sha256HexStringSchema,
 } from "../schema";
@@ -78,9 +78,9 @@ export const RootIdentityDeviceChainResponseSchema = loosePlainObject({
   /** When the head state was stored. */
   headStoredAt: z.string(),
   /** The head state's key epoch. */
-  keyEpoch: positiveIntegerSchema,
+  keyEpoch: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
   /** The number of stored states. */
-  length: positiveIntegerSchema,
+  length: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
   /** Devices the chain held and later removed. */
   removedDeviceCount: safeNonNegativeIntegerSchema,
 });

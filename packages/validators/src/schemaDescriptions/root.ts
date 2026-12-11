@@ -55,7 +55,7 @@ describeSchema(
   {
     activeDeviceCount: "Devices the head state names.",
     byteLength:
-      "Compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring.",
+      "A close lower bound on the compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring.",
     headStoredAt: "When the head state was stored.",
     keyEpoch: "The head state's key epoch.",
     length: "The number of stored states, which is the head's version.",

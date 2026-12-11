@@ -5430,7 +5430,7 @@ export type components = {
         RootIdentityDeviceChainResponse: {
             /** @description Devices the head state names. */
             activeDeviceCount: number;
-            /** @description Compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring. */
+            /** @description A close lower bound on the compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring. */
             byteLength: number;
             /** @description When the head state was stored. */
             headStoredAt: string;
