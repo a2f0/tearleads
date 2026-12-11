@@ -2,6 +2,11 @@
 // as one step to the previous or next period. Trackpads report a swipe, and
 // its momentum after the fingers lift, as many small wheel deltas; a gesture
 // ends when no wheel event arrives for CALENDAR_SWIPE_GESTURE_GAP_MS.
+//
+// Where the view opts in, a vertical wheel steps too: a gesture whose first
+// movement is vertical, when nothing under the pointer can scroll that way,
+// steps at once. One mouse-wheel notch is one gesture, and a slow notch on
+// macOS reports only about 4 px, so a vertical step has no travel threshold.
 
 export const CALENDAR_SWIPE_THRESHOLD_PX = 50;
 export const CALENDAR_SWIPE_GESTURE_GAP_MS = 150;
@@ -10,6 +15,8 @@ const LINE_HEIGHT_PX = 16;
 const PAGE_SIZE_PX = 400;
 
 export type CalendarSwipeDirection = -1 | 1;
+
+export type CalendarSwipeAxis = "horizontal" | "vertical";
 
 export type CalendarSwipeState =
   | { readonly status: "idle" }
@@ -22,6 +29,7 @@ export type CalendarSwipeState =
     }
   | { readonly lastEventAt: number; readonly status: "vertical" }
   | {
+      readonly axis: CalendarSwipeAxis;
       readonly direction: CalendarSwipeDirection;
       readonly gestureStartedAt: number;
       readonly lastEventAt: number;
@@ -34,6 +42,11 @@ export interface CalendarSwipeDelta {
 }
 
 export interface CalendarSwipeWheelEvent extends CalendarSwipeDelta {
+  /**
+   * Whether this event's vertical movement may step: the view steps on
+   * vertical wheels and nothing under the pointer can scroll that way.
+   */
+  readonly stepsVertically: boolean;
   readonly timeStamp: number;
   readonly type: "wheel";
 }
@@ -67,6 +80,7 @@ function trackHorizontal(params: {
   if (Math.abs(sumX) >= CALENDAR_SWIPE_THRESHOLD_PX) {
     // Fingers moving left scroll right (positive deltaX): the next period.
     return {
+      axis: "horizontal",
       direction: sumX > 0 ? 1 : -1,
       gestureStartedAt,
       lastEventAt,
@@ -88,6 +102,16 @@ function startGesture(event: CalendarSwipeWheelEvent): CalendarSwipeState {
       sumX: deltaX,
       sumY: deltaY,
     });
+  }
+  if (event.stepsVertically) {
+    // Wheeling down (positive deltaY) moves to the next period.
+    return {
+      axis: "vertical",
+      direction: deltaY > 0 ? 1 : -1,
+      gestureStartedAt: timeStamp,
+      lastEventAt: timeStamp,
+      status: "navigated",
+    };
   }
   return { lastEventAt: timeStamp, status: "vertical" };
 }
@@ -116,6 +140,8 @@ export function transitionCalendarSwipe(
     case "vertical":
       // A swipe can follow a scroll with no pause (touching the trackpad
       // stops the scroll's momentum), so sideways motion starts a new one.
+      // A scroll stays one, though: reaching the end of the grid partway
+      // through does not step until a new gesture begins.
       return isHorizontal(event)
         ? startGesture(event)
         : { lastEventAt: event.timeStamp, status: "vertical" };
@@ -144,7 +170,9 @@ export function enteredCalendarSwipeStep(
  * Whether the view should cancel the wheel event's default action. A
  * horizontal swipe is the calendar's, so the browser must not also treat it
  * as a back/forward history swipe; a vertical one scrolls the grid as usual,
- * including a scroll begun right after a swipe stepped.
+ * including a scroll begun right after a swipe stepped. A gesture that
+ * stepped vertically is the calendar's to its end, so its momentum does not
+ * scroll the new period.
  */
 export function claimsCalendarSwipeWheel(
   state: CalendarSwipeState,
@@ -154,7 +182,10 @@ export function claimsCalendarSwipeWheel(
     case "horizontal":
       return true;
     case "navigated":
-      return Math.abs(delta.deltaY) <= Math.abs(delta.deltaX);
+      return (
+        state.axis === "vertical" ||
+        Math.abs(delta.deltaY) <= Math.abs(delta.deltaX)
+      );
     case "idle":
     case "vertical":
       return false;
