@@ -11,7 +11,11 @@ import {
 } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
-import { EngineProvider, useOptionalEngineHost } from "./EngineProvider";
+import {
+  type EngineHostContextValue,
+  EngineProvider,
+  useOptionalEngineHost,
+} from "./EngineProvider";
 import {
   type AppEngineRuntimeMode,
   type AppRuntimeLifecycleContextValue,
@@ -389,4 +393,94 @@ test("useAppRuntimeEngineBridge waits for ready bootstrap, fails hard without ke
     expect(activeFake.closed()).toBe(true);
   });
   failView.unmount();
+});
+
+test("useAppRuntimeEngineBridge handles delayed client commit and logs close() rejection", async () => {
+  const fakeClient = makeFakeEngineClient("delayed").client;
+  const loggedErrors: Array<string> = [];
+  let restoreRuns = 0;
+  const captured: { lifecycle: AppRuntimeLifecycleContextValue | null } = {
+    lifecycle: null,
+  };
+  const keyring = makeFakeLocalKeyringFactory(
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  ).factory;
+
+  function CustomHostProbe({
+    client,
+    isLocked,
+    open,
+  }: {
+    readonly client: EngineClient | null;
+    readonly isLocked: boolean;
+    readonly open: EngineHostContextValue["open"];
+  }) {
+    const engineHost: EngineHostContextValue = {
+      available: true,
+      client,
+      close: async () => {
+        throw new Error("close boom");
+      },
+      open,
+      state: client
+        ? { client, requestId: 1, status: "ready" }
+        : { requestId: 1, status: "opening" },
+    };
+    captured.lifecycle = useAppRuntimeEngineBridge({
+      bootstrapSystem: async () => undefined,
+      createLocalKeyring: keyring,
+      engineHost,
+      isLocked,
+      localIdentityNamespace: null,
+      logError: (message) => {
+        loggedErrors.push(
+          message instanceof Error ? message.message : String(message),
+        );
+      },
+      mode: "rust-engine",
+      persistence: "memory",
+      restoreSession: async () => {
+        restoreRuns += 1;
+      },
+      sessionRestoreSettled: false,
+      signingFingerprint: "fp-delayed",
+      systemBootstrapError: null,
+      systemBootstrapStatus: "idle",
+    });
+    return null;
+  }
+
+  let openCalls = 0;
+  const open: EngineHostContextValue["open"] = async () => {
+    openCalls += 1;
+    return fakeClient;
+  };
+
+  // Open succeeds before host commits `client` into context: stays in
+  // `restoring_session` without wedging until `client` arrives on next render.
+  const view = render(
+    <CustomHostProbe client={null} isLocked={false} open={open} />,
+  );
+  await waitFor(() =>
+    expect(captured.lifecycle?.state.status).toBe("restoring_session"),
+  );
+  expect(openCalls).toBe(1);
+  expect(restoreRuns).toBe(0);
+
+  view.rerender(
+    <CustomHostProbe client={fakeClient} isLocked={false} open={open} />,
+  );
+  await waitFor(() => expect(captured.lifecycle?.state.status).toBe("ready"));
+  expect(restoreRuns).toBe(1);
+
+  // Locking triggers close(); its rejection must be caught and logged.
+  view.rerender(
+    <CustomHostProbe client={fakeClient} isLocked={true} open={open} />,
+  );
+  await waitFor(() => {
+    expect(captured.lifecycle?.state.status).toBe("locked");
+    expect(loggedErrors).toContain("Failed to close Rust engine");
+  });
+
+  view.unmount();
 });

@@ -39,12 +39,12 @@ interface StaticHostCapabilities {
   readonly purchases: PurchasesCapability;
 }
 
-export interface AppCapabilitiesContextValue extends StaticHostCapabilities {
-  readonly syncMode: SyncModeContextValue;
-}
-
-const AppCapabilitiesContext =
-  createContext<AppCapabilitiesContextValue | null>(null);
+// Separate static host capabilities from mutable `syncMode` inside one
+// provider component so toggling `syncMode` never re-renders consumers of
+// `useFileSaver`, `useFileViewer`, `usePurchases`, or `useDirectCheckout`.
+const AppStaticCapabilitiesContext =
+  createContext<StaticHostCapabilities | null>(null);
+const AppSyncModeContext = createContext<SyncModeContextValue | null>(null);
 
 /** Constructs a host capability once per mount so native/lazy sessions are never rebuilt. */
 export function useOncePerMount<T>(create: () => T): T {
@@ -94,22 +94,21 @@ export function AppCapabilitiesProvider({ children }: PropsWithChildren) {
   }));
   const syncMode = useSyncModeState();
 
-  const value = useMemo<AppCapabilitiesContextValue>(
-    () => ({
-      ...staticCapabilities,
-      syncMode,
-    }),
-    [staticCapabilities, syncMode],
-  );
-
   return (
-    <AppCapabilitiesContext.Provider value={value}>
-      {children}
-    </AppCapabilitiesContext.Provider>
+    <AppStaticCapabilitiesContext.Provider value={staticCapabilities}>
+      <AppSyncModeContext.Provider value={syncMode}>
+        {children}
+      </AppSyncModeContext.Provider>
+    </AppStaticCapabilitiesContext.Provider>
   );
 }
 
-/** Returns unified runtime capabilities, or `null` outside `AppCapabilitiesProvider`. */
-export function useOptionalAppCapabilities(): AppCapabilitiesContextValue | null {
-  return useContext(AppCapabilitiesContext);
+/** Returns immutable per-mount host capabilities, or `null` outside `AppCapabilitiesProvider`. */
+export function useOptionalStaticAppCapabilities(): StaticHostCapabilities | null {
+  return useContext(AppStaticCapabilitiesContext);
+}
+
+/** Returns the shared sync-mode preference context, or `null` outside `AppCapabilitiesProvider`. */
+export function useOptionalAppSyncMode(): SyncModeContextValue | null {
+  return useContext(AppSyncModeContext);
 }

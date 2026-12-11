@@ -347,7 +347,7 @@ function usePersistCurrentSession(input: {
 export function IdentityProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
   const {
-    disabled: legacyDatabaseDisabled,
+    status: databaseStatus,
     purgeIdentityDatabase,
     clearWorker: clearDatabaseForIdentitySwitch,
     ensureIdentityReady: ensureIdentityDatabaseReady,
@@ -403,7 +403,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     onIdentitiesChanged: setIdentities,
     persistSessionBeforeIdentityTransition,
     setTransitionInFlight: setIdentityTransitionInFlight,
-    skipLegacyDatabaseBootstrap: legacyDatabaseDisabled === true,
+    skipLegacyDatabaseBootstrap: databaseStatus === "disabled",
     tearleads,
     transitionInFlightRef,
   });

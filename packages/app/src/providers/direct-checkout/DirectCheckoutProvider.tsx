@@ -5,7 +5,7 @@ import {
 import { createContext, type PropsWithChildren, useContext } from "react";
 import {
   useOncePerMount,
-  useOptionalAppCapabilities,
+  useOptionalStaticAppCapabilities,
 } from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 
@@ -34,7 +34,7 @@ export function DirectCheckoutProvider({ children }: PropsWithChildren) {
 
 export function useDirectCheckout(): DirectCheckoutCapability {
   const standalone = useContext(DirectCheckoutContext);
-  const capabilities = useOptionalAppCapabilities();
+  const capabilities = useOptionalStaticAppCapabilities();
   const context = standalone ?? capabilities?.directCheckout ?? null;
   if (!context) {
     throw new Error(

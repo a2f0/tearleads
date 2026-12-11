@@ -20,15 +20,21 @@ import { usePersistentStoragePolicy } from "./usePersistentStoragePolicy";
 
 const DatabaseContext = createContext<DatabaseContextValue | null>(null);
 
+const DISABLED_DATABASE_PURGE_ERROR =
+  "Cannot purge the local SQLite database while legacy DatabaseProvider is disabled (rust-engine mode).";
+
+async function rejectDisabledDatabasePurge(): Promise<never> {
+  throw new Error(DISABLED_DATABASE_PURGE_ERROR);
+}
+
 const DISABLED_DATABASE_CONTEXT: DatabaseContextValue = {
   clearWorker: () => {},
   client: null,
-  disabled: true,
   ensureIdentityReady: async () => undefined,
   id: null,
-  purgeIdentityDatabase: async () => undefined,
-  purgeWorker: async () => undefined,
-  status: "idle",
+  purgeIdentityDatabase: rejectDisabledDatabasePurge,
+  purgeWorker: rejectDisabledDatabasePurge,
+  status: "disabled",
   waitingForAnotherTab: false,
 };
 

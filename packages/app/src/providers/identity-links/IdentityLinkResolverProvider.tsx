@@ -72,9 +72,8 @@ export function useIdentityLinkResolver(): IdentityLinkResolver {
 
   const resolver = explicit ?? derived;
   if (!resolver) {
-    // Error string kept stable for existing unit tests asserting this message.
     throw new Error(
-      "useIdentityLinkResolver must be used within an IdentityLinkResolverProvider.",
+      "useIdentityLinkResolver must be used within an AppRuntimeProvider or IdentityLinkResolverContext.",
     );
   }
   return resolver;

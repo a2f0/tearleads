@@ -159,6 +159,7 @@ export function startOpeningEnginePhase(params: {
 }
 
 export function startCustomPhaseEffect(params: {
+  readonly client: EngineClient;
   readonly dispatch: (event: AppRuntimeEvent) => void;
   readonly generation: number;
   readonly isCurrent: () => boolean;
@@ -166,13 +167,13 @@ export function startCustomPhaseEffect(params: {
   readonly signal: AbortSignal;
   readonly status: "bootstrapping" | "restoring_session";
 }): boolean {
-  const { dispatch, generation, isCurrent, refs, signal, status } = params;
+  const { client, dispatch, generation, isCurrent, refs, signal, status } =
+    params;
   const step =
     status === "restoring_session"
       ? refs.restoreSession.current
       : refs.bootstrapSystem.current;
-  const client = refs.engineHost.current?.client ?? null;
-  if (!step || !client) {
+  if (!step) {
     return false;
   }
   runCustomStepForGeneration({

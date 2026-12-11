@@ -2,7 +2,7 @@ import { createContext, type PropsWithChildren, useContext } from "react";
 import type { FileViewer } from "../../host/FileViewer";
 import {
   useOncePerMount,
-  useOptionalAppCapabilities,
+  useOptionalStaticAppCapabilities,
 } from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 
@@ -29,7 +29,7 @@ export function FileViewerProvider({ children }: PropsWithChildren) {
 /** Returns the app runtime's shared optional native viewer. */
 export function useFileViewer(): FileViewer | null {
   const standalone = useContext(FileViewerContext);
-  const capabilities = useOptionalAppCapabilities();
+  const capabilities = useOptionalStaticAppCapabilities();
   if (standalone !== UNSET_FILE_VIEWER) {
     return standalone;
   }

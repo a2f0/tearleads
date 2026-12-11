@@ -1,6 +1,6 @@
 import type { LocalKeyPurpose, LocalKeyring } from "@tearleads/client-sdk";
 import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
-import { createSqliteCipherKeyResolver } from "../db/sqliteCipherKey";
+import { MISSING_LOCAL_KEYRING_SQLITE_ERROR } from "../db/sqliteCipherKey";
 import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
 import {
   LOCAL_BLOB_STORE_SCOPE_NAMESPACE,
@@ -75,9 +75,20 @@ async function resolveWithTimeout<T>(
   operation: Promise<T>,
   timeoutMs: number,
   onTimeout: () => void,
+  onLateResolve?: (value: T) => void,
 ): Promise<T> {
   let timedOut = false;
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  if (onLateResolve) {
+    void operation.then(
+      (value) => {
+        if (timedOut) {
+          onLateResolve(value);
+        }
+      },
+      () => undefined,
+    );
+  }
   try {
     return await Promise.race([
       operation,
@@ -141,10 +152,7 @@ export function createAppRuntimeEngineKeyResolver(
     resolve: ({ persistence, scopeKey }) => {
       if (!createLocalKeyring) {
         if (persistence === "opfs-sahpool") {
-          const failHard = createSqliteCipherKeyResolver(undefined);
-          return failHard().then(() => {
-            throw new Error("Local keyring is required for persistent SQLite.");
-          });
+          return Promise.reject(new Error(MISSING_LOCAL_KEYRING_SQLITE_ERROR));
         }
         const ephemeralDbKeyBytes = randomBytes32();
         try {
@@ -164,6 +172,9 @@ export function createAppRuntimeEngineKeyResolver(
           deriveKeysFromKeyring(activeKeyring, scopeKey),
           derivationTimeoutMs,
           () => closeKeyring(activeKeyring, true),
+          (lateKeys) => {
+            lateKeys.blobKey.fill(0);
+          },
         );
       });
       queue = operation.then(

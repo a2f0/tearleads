@@ -5,7 +5,7 @@ import {
 import { createContext, type PropsWithChildren, useContext } from "react";
 import {
   useOncePerMount,
-  useOptionalAppCapabilities,
+  useOptionalStaticAppCapabilities,
 } from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 
@@ -30,7 +30,7 @@ export function PurchasesProvider({ children }: PropsWithChildren) {
 
 export function useOptionalPurchases(): PurchasesCapability | null {
   const standalone = useContext(PurchasesContext);
-  const capabilities = useOptionalAppCapabilities();
+  const capabilities = useOptionalStaticAppCapabilities();
   return standalone ?? capabilities?.purchases ?? null;
 }
 

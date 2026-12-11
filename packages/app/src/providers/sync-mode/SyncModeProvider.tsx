@@ -1,7 +1,7 @@
 import { createContext, type PropsWithChildren, useContext } from "react";
 import {
   type SyncModeContextValue,
-  useOptionalAppCapabilities,
+  useOptionalAppSyncMode,
   useSyncModeState,
 } from "../host/AppCapabilitiesProvider";
 
@@ -23,8 +23,8 @@ export function SyncModeProvider({ children }: PropsWithChildren) {
 
 export function useSyncMode(): SyncModeContextValue {
   const standalone = useContext(SyncModeContext);
-  const capabilities = useOptionalAppCapabilities();
-  const context = standalone ?? capabilities?.syncMode ?? null;
+  const shared = useOptionalAppSyncMode();
+  const context = standalone ?? shared;
   if (!context) {
     throw new Error("useSyncMode must be used within a SyncModeProvider.");
   }

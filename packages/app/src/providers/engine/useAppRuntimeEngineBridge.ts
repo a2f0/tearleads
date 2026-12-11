@@ -1,3 +1,4 @@
+import type { EngineClient } from "@tearleads/client-sdk";
 import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
 import {
   type MutableRefObject,
@@ -167,54 +168,40 @@ function useSyncModeLockAndIdentity(params: {
   ]);
 }
 
-function usePhaseSideEffects(params: {
+interface PhaseEffectBaseParams {
   readonly dispatch: (event: AppRuntimeEvent) => void;
   readonly mode: AppEngineRuntimeMode;
   readonly mountedRef: MutableRefObject<boolean>;
   readonly refs: BridgeDynamicRefs;
   readonly state: AppRuntimeState;
   readonly stateRef: MutableRefObject<AppRuntimeState>;
-}): void {
+}
+
+// Kept separate from `engineClient` so opening a new identity (which flips
+// the previous client to `null` as `EngineProvider` enters `opening`) never
+// cancels or restarts the in-flight open for this generation.
+function useOpeningEngineEffect(params: PhaseEffectBaseParams): void {
   const { dispatch, mode, mountedRef, refs, state, stateRef } = params;
   useEffect(() => {
-    if (mode !== "rust-engine") {
+    if (mode !== "rust-engine" || state.status !== "opening_engine") {
       return undefined;
     }
     const generation = state.generation;
-    const abortController = new AbortController();
     let cancelled = false;
-    const isCurrent = () =>
-      !cancelled &&
-      mountedRef.current &&
-      stateRef.current.generation === generation;
-
-    let started = false;
-    if (state.status === "opening_engine") {
-      started = startOpeningEnginePhase({
-        dispatch,
-        generation,
-        isCurrent,
-        refs,
-      });
-    } else if (
-      state.status === "restoring_session" ||
-      state.status === "bootstrapping"
-    ) {
-      started = startCustomPhaseEffect({
-        dispatch,
-        generation,
-        isCurrent,
-        refs,
-        signal: abortController.signal,
-        status: state.status,
-      });
-    }
+    const started = startOpeningEnginePhase({
+      dispatch,
+      generation,
+      isCurrent: () =>
+        !cancelled &&
+        mountedRef.current &&
+        stateRef.current.generation === generation,
+      refs,
+    });
     if (!started) {
       return undefined;
     }
     return () => {
       cancelled = true;
-      abortController.abort();
     };
   }, [
     dispatch,
@@ -225,6 +212,66 @@ function usePhaseSideEffects(params: {
     state.status,
     stateRef,
   ]);
+}
+
+// Depends on `engineClient` so a custom restore/bootstrap step cannot wedge
+// if `EngineProvider` commits `client` on the render after `engine-opened`.
+function useCustomPostOpenPhaseEffect(
+  params: PhaseEffectBaseParams & {
+    readonly engineClient: EngineClient | null;
+  },
+): void {
+  const { dispatch, engineClient, mode, mountedRef, refs, state, stateRef } =
+    params;
+  useEffect(() => {
+    if (
+      mode !== "rust-engine" ||
+      !engineClient ||
+      (state.status !== "restoring_session" && state.status !== "bootstrapping")
+    ) {
+      return undefined;
+    }
+    const generation = state.generation;
+    const abortController = new AbortController();
+    let cancelled = false;
+    const started = startCustomPhaseEffect({
+      client: engineClient,
+      dispatch,
+      generation,
+      isCurrent: () =>
+        !cancelled &&
+        mountedRef.current &&
+        stateRef.current.generation === generation,
+      refs,
+      signal: abortController.signal,
+      status: state.status,
+    });
+    if (!started) {
+      return undefined;
+    }
+    return () => {
+      cancelled = true;
+      abortController.abort();
+    };
+  }, [
+    dispatch,
+    engineClient,
+    mode,
+    mountedRef,
+    refs,
+    state.generation,
+    state.status,
+    stateRef,
+  ]);
+}
+
+function usePhaseSideEffects(
+  params: PhaseEffectBaseParams & {
+    readonly engineClient: EngineClient | null;
+  },
+): void {
+  useOpeningEngineEffect(params);
+  useCustomPostOpenPhaseEffect(params);
 }
 
 function useDefaultPhaseSettlement(params: {
@@ -343,7 +390,9 @@ export function useAppRuntimeEngineBridge(
         setState(next.state);
       }
       if (next.effect === "close_engine") {
-        void refs.engineHost.current?.close();
+        void refs.engineHost.current?.close().catch((error: unknown) => {
+          refs.logError.current("Failed to close Rust engine", error);
+        });
       }
     },
     [refs],
@@ -359,7 +408,15 @@ export function useAppRuntimeEngineBridge(
     stateRef,
   });
 
-  usePhaseSideEffects({ dispatch, mode, mountedRef, refs, state, stateRef });
+  usePhaseSideEffects({
+    dispatch,
+    engineClient: input.engineHost?.client ?? null,
+    mode,
+    mountedRef,
+    refs,
+    state,
+    stateRef,
+  });
 
   useDefaultPhaseSettlement({
     bootstrapSystem: input.bootstrapSystem,

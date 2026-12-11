@@ -6,6 +6,7 @@ import {
   type PurchasesCapability,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
+import { memo } from "react";
 import { createAppHostConfig } from "../../host/AppHostConfig";
 import type { FileViewer } from "../../host/FileViewer";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
@@ -143,6 +144,81 @@ test("AppRuntimeProvider collapses all 6 capability hooks into AppCapabilitiesPr
     fileSaver: 1,
     fileViewer: 1,
     purchases: 1,
+  });
+
+  view.unmount();
+});
+
+test("toggling syncMode does not re-render static host capability consumers", () => {
+  const renders = {
+    directCheckout: 0,
+    fileSaver: 0,
+    fileViewer: 0,
+    purchases: 0,
+    syncMode: 0,
+  };
+  let setMode: ((mode: "local-only" | "sync") => void) | null = null;
+
+  const FileSaverConsumer = memo(function FileSaverConsumer() {
+    useFileSaver();
+    renders.fileSaver += 1;
+    return null;
+  });
+  const FileViewerConsumer = memo(function FileViewerConsumer() {
+    useFileViewer();
+    renders.fileViewer += 1;
+    return null;
+  });
+  const PurchasesConsumer = memo(function PurchasesConsumer() {
+    usePurchases();
+    renders.purchases += 1;
+    return null;
+  });
+  const DirectCheckoutConsumer = memo(function DirectCheckoutConsumer() {
+    useDirectCheckout();
+    renders.directCheckout += 1;
+    return null;
+  });
+  const SyncModeConsumer = memo(function SyncModeConsumer() {
+    const syncMode = useSyncMode();
+    setMode = syncMode.setMode;
+    renders.syncMode += 1;
+    return null;
+  });
+
+  const hostConfig = createAppHostConfig({
+    apiBaseUrl: "http://localhost:3001",
+    wsUrl: "ws://localhost:3001/events",
+  });
+
+  const view = render(
+    <AppRuntimeProvider autoProvisionEnabled={false} hostConfig={hostConfig}>
+      <FileSaverConsumer />
+      <FileViewerConsumer />
+      <PurchasesConsumer />
+      <DirectCheckoutConsumer />
+      <SyncModeConsumer />
+    </AppRuntimeProvider>,
+  );
+
+  expect(renders).toEqual({
+    directCheckout: 1,
+    fileSaver: 1,
+    fileViewer: 1,
+    purchases: 1,
+    syncMode: 1,
+  });
+
+  act(() => {
+    setMode?.("local-only");
+  });
+
+  expect(renders).toEqual({
+    directCheckout: 1,
+    fileSaver: 1,
+    fileViewer: 1,
+    purchases: 1,
+    syncMode: 2,
   });
 
   view.unmount();

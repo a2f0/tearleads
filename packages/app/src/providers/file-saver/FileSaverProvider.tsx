@@ -1,6 +1,6 @@
 import type { FileSaver } from "@tearleads/client-sdk";
 import { createBrowserFileSaver } from "../../utils/downloadFile";
-import { useOptionalAppCapabilities } from "../host/AppCapabilitiesProvider";
+import { useOptionalStaticAppCapabilities } from "../host/AppCapabilitiesProvider";
 
 // Default to the browser saver so any component (and its tests) can call
 // useFileSaver() without a provider mounted; AppCapabilitiesProvider overrides
@@ -14,5 +14,7 @@ const DEFAULT_BROWSER_FILE_SAVER: FileSaver = createBrowserFileSaver();
  * outside an app runtime.
  */
 export function useFileSaver(): FileSaver {
-  return useOptionalAppCapabilities()?.fileSaver ?? DEFAULT_BROWSER_FILE_SAVER;
+  return (
+    useOptionalStaticAppCapabilities()?.fileSaver ?? DEFAULT_BROWSER_FILE_SAVER
+  );
 }
