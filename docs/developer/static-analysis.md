@@ -350,6 +350,18 @@ parsing, the Rust schema parser, these checks, and parity between the legacy
 TypeScript Drizzle SQLite schema and
 [`generated/database/sqlite.json`](../../generated/database/sqlite.json).
 
+## Docs diagrams
+
+`bun run lint:diagrams`, in `check:fast`, fails when a
+[`docs/diagrams`](../diagrams/README.md) SVG's `<style>` block, root font stack,
+or ids differ from what `bun run generate:diagrams` writes, or when a diagram
+colors an element by attribute, uses a class outside the vocabulary, or lacks a
+title, canvas, or matching `viewBox`. The generator,
+[`syncDocsDiagrams.ts`](../../packages/website/scripts/syncDocsDiagrams.ts),
+resolves the class rules in the website's `docsDiagram.css` through
+`siteDocsDiagramTheme` and `tokens.css`, so a diagram shown as an image matches
+the site's light and dark themes. The website's `bun test` covers it.
+
 ## Shell scripts
 
 `bun run lint:scripts`, in `check:fast` and the push gate, reads a

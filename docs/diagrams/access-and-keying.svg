@@ -1,37 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="2312" viewBox="0 0 600 2312" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="2312" viewBox="0 0 600 2312" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Tearleads access lookup and keying</title>
   <defs>
-    <marker id="access-keying-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="access-and-keying-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
-    <marker id="access-keying-arrow-key" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="access-and-keying-key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/>
     </marker>
     <style>
-      .sub { font-size: 13.5px; fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
-      .lane { font-size: 15px; font-weight: 600; fill: #111827; }
-      .lanesub { font-size: 12px; fill: #6b7280; }
-      .box { fill: #ffffff; stroke: #4b5563; stroke-width: 1.25; }
-      .kbox { fill: #ffffff; stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
-      .name { font-size: 14px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 12px; fill: #4b5563; }
-      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .key { font-size: 12px; fill: #b45309; font-weight: 600; }
-      .keymono { font-size: 12px; fill: #92400e; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
-      .kedge { fill: none; stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
-      .elabel { font-size: 12px; fill: #374151; }
-      .klabel { font-size: 12px; fill: #92400e; }
-      .step { fill: #1d4ed8; }
-      .stepnum { font-size: 12px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
-      .foot { font-size: 13px; fill: #374151; }
-      .foothead { font-size: 13px; font-weight: 600; fill: #111827; }
       .canvas { fill: #ffffff; }
-      .band { fill: #f8fafc; }
-      .rule { stroke: #d1d5db; stroke-width: 1; }
-      .arrowhead { fill: #4b5563; }
-      .arrowhead-key { fill: #b45309; }
+      .band { fill: #f5f5f3; }
+      .rule { stroke: #d6d6d2; stroke-width: 1; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .kedge { fill: none; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .arrowhead { fill: #555555; }
+      .arrowhead-key { fill: #858581; }
+      .step { fill: #1c1c1c; }
+      .sub { fill: #555555; font-size: 13.5px; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .lane { fill: #1c1c1c; font-size: 15px; font-weight: 600; }
+      .lanesub { fill: #636363; font-size: 12px; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .keymono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #1c1c1c; }
+      .key { fill: #1c1c1c; font-size: 12px; font-weight: 600; }
+      .elabel { fill: #555555; font-size: 12px; }
+      .klabel { fill: #555555; font-size: 12px; font-style: italic; }
+      .stepnum { fill: #ffffff; font-size: 12px; font-weight: 700; text-anchor: middle; }
+      .foot { fill: #555555; font-size: 13px; }
+      .foothead { fill: #1c1c1c; font-size: 13px; font-weight: 600; }
+      @media (prefers-color-scheme: dark) {
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .rule { stroke: #363636; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .edge { stroke: #b0b0b0; }
+        .kedge { stroke: #7a7a7a; }
+        .arrowhead { fill: #b0b0b0; }
+        .arrowhead-key { fill: #7a7a7a; }
+        .step { fill: #e5e5e5; }
+        .sub { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .lane { fill: #e5e5e5; }
+        .lanesub { fill: #9e9e9e; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .keymono { fill: #e5e5e5; }
+        .key { fill: #e5e5e5; }
+        .elabel { fill: #b0b0b0; }
+        .klabel { fill: #b0b0b0; }
+        .stepnum { fill: #242424; }
+        .foot { fill: #b0b0b0; }
+        .foothead { fill: #e5e5e5; }
+      }
     </style>
   </defs>
 
@@ -86,7 +112,7 @@
   <text x="395" y="150" class="meta">user · devices</text>
 
   <!-- group membership: Engineering includes Bob -->
-  <path d="M113,112 V92 H445 V108" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M113,112 V92 H445 V108" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <text x="125" y="86" class="elabel">includes (signed group policy)</text>
   <circle cx="385" cy="92" r="10" class="step"/><text x="385" y="96" class="stepnum">6</text>
 
@@ -108,20 +134,20 @@
 
   <!-- parent path (child -> parent) -->
   <path d="M182,456 V416 H480 V456" class="edge"/>
-  <path d="M305,416 V368" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M305,416 V368" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <text x="315" y="409" class="elabel">parent (to root)</text>
   <circle cx="240" cy="416" r="10" class="step"/><text x="240" y="420" class="stepnum">4</text>
 
   <!-- grants (container -> principal) -->
-  <path d="M150,456 V168" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M150,456 V168" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <circle cx="150" cy="436" r="10" class="step"/><text x="150" y="440" class="stepnum">5</text>
   <text x="136" y="440" class="elabel" text-anchor="end">grant · read</text>
 
-  <path d="M305,298 V168" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M305,298 V168" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <circle cx="305" cy="208" r="10" class="step"/><text x="305" y="212" class="stepnum">5</text>
   <text x="321" y="212" class="elabel">grant · admin</text>
 
-  <path d="M445,456 V168" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M445,456 V168" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <circle cx="445" cy="436" r="10" class="step"/><text x="445" y="440" class="stepnum">5</text>
   <text x="429" y="440" class="elabel" text-anchor="end">grant · write</text>
 
@@ -132,8 +158,8 @@
   <text x="197" y="664" class="key">content key (DEK)</text>
 
   <!-- document links (doc -> containers) -->
-  <path d="M245,606 V588 H160 V526" class="edge" marker-end="url(#access-keying-arrow)"/>
-  <path d="M365,606 V588 H420 V526" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M245,606 V588 H160 V526" class="edge" marker-end="url(#access-and-keying-arrow)"/>
+  <path d="M365,606 V588 H420 V526" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <circle cx="225" cy="588" r="10" class="step"/><text x="225" y="592" class="stepnum">3</text>
   <circle cx="392" cy="588" r="10" class="step"/><text x="392" y="592" class="stepnum">3</text>
   <text x="168" y="583" class="elabel">linked</text>
@@ -159,7 +185,7 @@
   <text x="374" y="870" class="key">signed write header</text>
 
   <path d="M129,800 V784 H437 V800" class="edge"/>
-  <path d="M283,800 V686" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M283,800 V686" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <text x="293" y="772" class="elabel">update of</text>
 
   <!-- Blobs -->
@@ -175,11 +201,11 @@
   <text x="352" y="1008" class="mono">signed bind event</text>
   <text x="352" y="1026" class="meta">active = authority</text>
 
-  <path d="M226,991 H336" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M226,991 H336" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <circle cx="283" cy="991" r="10" class="step"/><text x="283" y="995" class="stepnum">1</text>
   <text x="283" y="975" class="elabel" text-anchor="middle">bound by</text>
 
-  <path d="M520,996 H550 V656 H429" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M520,996 H550 V656 H429" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <circle cx="550" cy="826" r="10" class="step"/><text x="550" y="830" class="stepnum">2</text>
   <text x="540" y="946" class="elabel" text-anchor="end">binds to</text>
 
@@ -193,7 +219,7 @@
   <text x="28" y="1146" class="meta">ML-KEM-1024 pair from user_device_states; epoch secret wrapped to</text>
   <text x="28" y="1162" class="meta">active devices &amp; root recovery key; grants cite referencedUserDeviceHeads</text>
 
-  <path d="M46,1174 V1202" class="kedge" marker-end="url(#access-keying-arrow-key)"/>
+  <path d="M46,1174 V1202" class="kedge" marker-end="url(#access-and-keying-key-arrow)"/>
   <text x="56" y="1194" class="klabel">opens member envelope (ML-KEM-1024)</text>
 
   <rect x="16" y="1206" width="504" height="50" rx="4" class="kbox"/>
@@ -213,9 +239,9 @@
   <text x="28" y="1410" class="keymono">KEK C3 → Bob (user key epoch), C1 containerKeyPublicKey</text>
   <text x="28" y="1426" class="keymono">epoch &gt;= 2: predecessorBridge + sealedKeyring</text>
 
-  <path d="M520,1141 H540 V1362 H524" class="kedge" marker-end="url(#access-keying-arrow-key)"/>
+  <path d="M520,1141 H540 V1362 H524" class="kedge" marker-end="url(#access-and-keying-key-arrow)"/>
   <text x="552" y="1252" class="klabel" text-anchor="middle" transform="rotate(90 552 1252)">direct grant</text>
-  <path d="M46,1256 V1284" class="kedge" marker-end="url(#access-keying-arrow-key)"/>
+  <path d="M46,1256 V1284" class="kedge" marker-end="url(#access-and-keying-key-arrow)"/>
   <text x="56" y="1276" class="klabel">opens KEK wrap (user or group recipient)</text>
 
   <!-- Documents -->
@@ -229,7 +255,7 @@
   <text x="28" y="1574" class="keymono">→ C2 pubkey, C3 pubkey · documentKeyTargetHash</text>
   <text x="28" y="1590" class="keymono">epoch &gt;= 2: predecessorBridge + sealedKeyring</text>
 
-  <path d="M46,1436 V1464" class="kedge" marker-end="url(#access-keying-arrow-key)"/>
+  <path d="M46,1436 V1464" class="kedge" marker-end="url(#access-and-keying-key-arrow)"/>
   <text x="56" y="1456" class="klabel">decapsulates content-key wrap (derived ML-KEM key)</text>
 
   <!-- Updates -->
@@ -239,7 +265,7 @@
   <text x="28" y="1674" class="meta">per-record HKDF AEAD under the epoch DEK; envelope names</text>
   <text x="28" y="1690" class="meta">contentKeyCommitment; signed header commits manifest &amp; target hash</text>
 
-  <path d="M46,1604 V1632" class="kedge" marker-end="url(#access-keying-arrow-key)"/>
+  <path d="M46,1604 V1632" class="kedge" marker-end="url(#access-and-keying-key-arrow)"/>
   <text x="56" y="1624" class="klabel">decrypts (after commitment check)</text>
 
   <!-- Blobs -->
@@ -251,7 +277,7 @@
   <text x="28" y="1804" class="meta">and rewrapping needs no restage</text>
   <text x="28" y="1824" class="keymono">→ C2 pubkey, C3 pubkey (via Doc D)</text>
 
-  <path d="M496,1436 V1730" class="kedge" marker-end="url(#access-keying-arrow-key)"/>
+  <path d="M496,1436 V1730" class="kedge" marker-end="url(#access-and-keying-key-arrow)"/>
   <text x="508" y="1583" class="klabel" text-anchor="middle" transform="rotate(90 508 1583)">opens blob key (not via the doc key)</text>
 
   <!-- ============ FOOTER ============ -->
@@ -275,9 +301,9 @@
   </g>
 
   <text x="16" y="2138" class="foothead">Legend</text>
-  <path d="M16,2160 H64" class="edge" marker-end="url(#access-keying-arrow)"/>
+  <path d="M16,2160 H64" class="edge" marker-end="url(#access-and-keying-arrow)"/>
   <text x="76" y="2164" class="foot">lookup edge (signed relationship)</text>
-  <path d="M16,2186 H64" class="kedge" marker-end="url(#access-keying-arrow-key)"/>
+  <path d="M16,2186 H64" class="kedge" marker-end="url(#access-and-keying-key-arrow)"/>
   <text x="76" y="2190" class="foot">key unwrap (holder of upper key opens lower)</text>
   <text x="16" y="2216" class="key">KEK C1</text>
   <text x="76" y="2216" class="foot">key material held or applied at that object</text>

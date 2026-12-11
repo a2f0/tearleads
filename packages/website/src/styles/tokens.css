@@ -9,6 +9,9 @@
  * match the app's, so the @tearleads/ui theme blocks stay inactive.
  * `html:root` (specificity 0,1,1) outranks the `:root` block in @tearleads/ui
  * regardless of bundle order.
+ *
+ * docs/diagrams SVGs copy the values their roles read (docsDiagram.ts); after
+ * changing one, run `bun run generate:diagrams`.
  */
 html:root {
   color-scheme: light;

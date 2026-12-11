@@ -8,6 +8,11 @@
  * name meta mono key keymono edge kedge elabel klabel step stepnum foot
  * foothead arrowhead arrowhead-key. docsDiagram.test.ts fails when a diagram
  * uses a class this file does not style.
+ *
+ * The vocabulary rules below are also the source of every diagram's own
+ * <style> block: `bun run generate:diagrams` resolves them through the site
+ * tokens, light and dark, and `bun run lint:diagrams` fails until it is rerun
+ * after a change here (docs/diagrams/README.md).
  */
 
 .docs-diagram {

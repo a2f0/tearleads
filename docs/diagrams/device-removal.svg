@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="480" viewBox="0 0 720 480" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="480" viewBox="0 0 720 480" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Removing a device from a user’s device chain</title>
   <desc>Removing a device, in three lanes: the remaining install, the API, and the removed install. The remaining install signs the next state of the chain dropping the device and opening a new key epoch, stores the new epoch secret, and rotates personal Admins/Members keys immediately. Separately, any online admin of a shared organization detects the stale member key epoch on sync and rotates affected shared groups. The API verifies and stores the state, ends the removed device’s sessions, and refuses its key for signing in and signing artifacts. On its next sign-in the removed install’s device key is refused; it fails closed without falling back to root sign-in, sets deviceSignInRemoved, keeps local SQLite intact, and requires explicit cold recovery or re-pairing.</desc>
   <defs>
@@ -6,22 +6,25 @@
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
     <style>
-      .canvas,.box { fill: #ffffff; }
-      .band { fill: #f8fafc; }
-      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
-      .edge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
-      .name { font-size: 14px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 12px; fill: #4b5563; }
-      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box { fill: #18181b; }
-        .band { fill: #242427; }
-        .box,.edge { stroke: #d4d4d8; }
-        .arrowhead,.meta { fill: #d4d4d8; }
-        .colhead,.name { fill: #fafafa; }
-        .mono { fill: #e4e4e7; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
       }
     </style>
   </defs>

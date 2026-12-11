@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="296" viewBox="0 0 720 296" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="296" viewBox="0 0 720 296" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>A user’s device chain across genesis, pairing, and revocation</title>
   <desc>Three signed states in a chain. Version 1 is genesis, signed by the root identity, with one device and key epoch 1. Version 2 is a pairing signed by that device, adding a second device under the same key epoch. Version 3 removes the second device and opens key epoch 2, with a keyring sealing epoch 1. Each state names the hash of the one before it.</desc>
   <defs>
@@ -7,15 +7,23 @@
     </marker>
     <style>
       .canvas { fill: #ffffff; }
-      .band { fill: #f8fafc; }
-      .box { fill: #ffffff; stroke: #4b5563; stroke-width: 1.25; }
-      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
-      .arrowhead { fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
-      .name { font-size: 14px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 12px; fill: #4b5563; }
-      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .elabel { font-size: 12px; fill: #374151; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      @media (prefers-color-scheme: dark) {
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+      }
     </style>
   </defs>
 

@@ -1,37 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="584" viewBox="0 0 720 584" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="584" viewBox="0 0 720 584" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Tearleads CI workflow dependency graph</title>
   <desc>CI starts with Detect required checks (changes), Build core WASM (core-wasm), and Protocol models (models). Build core WASM fans out prebuilt WASM via use-core-wasm into Lint, Build and test, 16 sharded Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native purchase bridge compiles. Detect required checks gates conditional core, Lean proofs, native, and Terraform lint jobs. Every applicable job feeds CI gate. Nightly Uncached tests invokes the same CI workflow with force: true.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <marker id="ci-workflow-graph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
-    <marker id="karrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <marker id="ci-workflow-graph-key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/>
     </marker>
     <style>
-      .canvas,.box,.kbox { fill: #ffffff; }
-      .band { fill: #f8fafc; }
-      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
-      .kbox,.kedge { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
-      .edge,.kedge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .arrowhead-key { fill: #b45309; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
-      .name { font-size: 13.5px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 11.5px; fill: #4b5563; }
-      .mono { font-size: 11.5px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .klabel { font-size: 11.5px; fill: #92400e; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .kedge { fill: none; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .arrowhead { fill: #555555; }
+      .arrowhead-key { fill: #858581; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box,.kbox { fill: #18181b; }
-        .band { fill: #242427; }
-        .box,.edge { stroke: #d4d4d8; }
-        .kbox,.kedge { stroke: #fbbf24; }
-        .arrowhead { fill: #d4d4d8; }
-        .arrowhead-key { fill: #fbbf24; }
-        .colhead,.name { fill: #fafafa; }
-        .meta { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .klabel { fill: #fbbf24; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .edge { stroke: #b0b0b0; }
+        .kedge { stroke: #7a7a7a; }
+        .arrowhead { fill: #b0b0b0; }
+        .arrowhead-key { fill: #7a7a7a; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -60,44 +62,44 @@
   <rect y="144" width="720" height="194" class="band"/>
 
   <!-- Fan-out bar from core-wasm -->
-  <path d="M360 110 V136 H76 V154" class="edge" marker-end="url(#arrow)"/>
-  <path d="M360 136 H260 V154" class="edge" marker-end="url(#arrow)"/>
-  <path d="M360 136 H444 V154" class="edge" marker-end="url(#arrow)"/>
-  <path d="M360 136 H618 V154" class="edge" marker-end="url(#arrow)"/>
-  <text x="370" y="128" class="meta">use-core-wasm (TEARLEADS_CORE_USE_PREBUILT_WASM=1)</text>
+  <path d="M320 110 V136 H103 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
+  <path d="M320 136 H287 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
+  <path d="M320 136 H464 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
+  <path d="M320 136 H629 V154" class="edge" marker-end="url(#ci-workflow-graph-arrow)"/>
+  <text x="330" y="128" class="meta">use-core-wasm (TEARLEADS_CORE_USE_PREBUILT_WASM=1)</text>
 
   <!-- Stage 2: Always-on core-wasm consumers -->
 
-  <rect x="16" y="156" width="160" height="78" rx="4" class="box"/>
+  <rect x="16" y="156" width="174" height="78" rx="4" class="box"/>
   <text x="26" y="176" class="name">Lint *</text>
   <text x="26" y="194" class="meta">check:fast (TLC deferred),</text>
   <text x="26" y="210" class="meta">branch check, projections,</text>
   <text x="26" y="226" class="meta">app-capacitor release tests</text>
 
-  <rect x="188" y="156" width="164" height="78" rx="4" class="box"/>
-  <text x="198" y="176" class="name">Build and test *</text>
-  <text x="198" y="194" class="meta">build:packages, tsc --build,</text>
-  <text x="198" y="210" class="meta">other pkg tests, website,</text>
-  <text x="198" y="226" class="meta">and app-web build</text>
+  <rect x="200" y="156" width="174" height="78" rx="4" class="box"/>
+  <text x="210" y="176" class="name">Build and test *</text>
+  <text x="210" y="194" class="meta">build:packages, tsc --build,</text>
+  <text x="210" y="210" class="meta">other pkg tests, website,</text>
+  <text x="210" y="226" class="meta">and app-web build</text>
 
-  <rect x="364" y="156" width="164" height="78" rx="4" class="box"/>
-  <text x="374" y="176" class="name">Test (16 jobs)</text>
-  <text x="374" y="194" class="meta">api 1-3, app 1-3, sdk 1-2,</text>
-  <text x="374" y="210" class="meta">bob-and-alice 1-2,</text>
-  <text x="374" y="226" class="meta">chaos-monkey, cli 1-5</text>
+  <rect x="384" y="156" width="160" height="78" rx="4" class="box"/>
+  <text x="394" y="176" class="name">Test (16 jobs)</text>
+  <text x="394" y="194" class="meta">api 1-3, app 1-3, sdk 1-2,</text>
+  <text x="394" y="210" class="meta">bob-and-alice 1-2,</text>
+  <text x="394" y="226" class="meta">chaos-monkey, cli 1-5</text>
 
-  <rect x="540" y="156" width="164" height="78" rx="4" class="box"/>
-  <text x="550" y="176" class="name">Web E2E (1/4–4/4)</text>
-  <text x="550" y="194" class="meta">Playwright Chromium +</text>
-  <text x="550" y="210" class="meta">Firefox/WebKit themed</text>
-  <text x="550" y="226" class="meta">browser suites</text>
+  <rect x="554" y="156" width="150" height="78" rx="4" class="box"/>
+  <text x="564" y="176" class="name">Web E2E (1/4–4/4)</text>
+  <text x="564" y="194" class="meta">Playwright Chromium +</text>
+  <text x="564" y="210" class="meta">Firefox/WebKit themed</text>
+  <text x="564" y="226" class="meta">browser suites</text>
 
-  <rect x="16" y="248" width="336" height="74" rx="4" class="box"/>
+  <rect x="16" y="248" width="336" height="70" rx="4" class="box"/>
   <text x="26" y="268" class="name">Postgres concurrency *</text>
   <text x="26" y="286" class="meta">postgres:18.6 service container + workerd API tests</text>
   <text x="26" y="304" class="mono">test:postgres-concurrency (*.pg.test.ts)</text>
 
-  <rect x="364" y="248" width="340" height="74" rx="4" class="box"/>
+  <rect x="364" y="248" width="340" height="70" rx="4" class="box"/>
   <text x="374" y="268" class="name">Windows CEF persistence *</text>
   <text x="374" y="286" class="meta">electrobun-windows.yml (windows runner)</text>
   <text x="374" y="304" class="meta">Electrobun CEF native storage &amp; persistence probe</text>
@@ -107,35 +109,35 @@
   <!-- Stage 3: Conditional platform jobs -->
   <text x="16" y="362" class="colhead">Conditional path-filtered jobs (gated by changes)</text>
 
-  <rect x="16" y="372" width="164" height="76" rx="4" class="kbox"/>
+  <rect x="16" y="372" width="184" height="76" rx="4" class="kbox"/>
   <text x="26" y="392" class="name">Rust and WASM core</text>
   <text x="26" y="410" class="mono">core.yml</text>
   <text x="26" y="426" class="meta">fmt, clippy, cargo test,</text>
   <text x="26" y="440" class="meta">fuzz, WASM size, cargo-deny</text>
 
-  <rect x="190" y="372" width="164" height="76" rx="4" class="kbox"/>
-  <text x="200" y="392" class="name">Lean proofs</text>
-  <text x="200" y="410" class="mono">proofs</text>
-  <text x="200" y="426" class="meta">lake build --wfail,</text>
-  <text x="200" y="440" class="meta">leanchecker-paranoid</text>
+  <rect x="210" y="372" width="145" height="76" rx="4" class="kbox"/>
+  <text x="220" y="392" class="name">Lean proofs</text>
+  <text x="220" y="410" class="mono">proofs</text>
+  <text x="220" y="426" class="meta">lake build --wfail,</text>
+  <text x="220" y="440" class="meta">leanchecker-paranoid</text>
 
-  <rect x="364" y="372" width="164" height="76" rx="4" class="kbox"/>
-  <text x="374" y="392" class="name">native</text>
-  <text x="374" y="410" class="mono">native-purchase-bridges</text>
-  <text x="374" y="426" class="meta">iOS &amp; Android compiles</text>
-  <text x="374" y="440" class="meta">(also consumes core-wasm)</text>
+  <rect x="365" y="372" width="184" height="76" rx="4" class="kbox"/>
+  <text x="375" y="392" class="name">native</text>
+  <text x="375" y="410" class="mono">native-purchase-bridges</text>
+  <text x="375" y="426" class="meta">iOS &amp; Android compiles</text>
+  <text x="375" y="440" class="meta">(also consumes core-wasm)</text>
 
-  <rect x="538" y="372" width="166" height="76" rx="4" class="kbox"/>
-  <text x="548" y="392" class="name">Terraform lint</text>
-  <text x="548" y="410" class="mono">terraform</text>
-  <text x="548" y="426" class="meta">terraform fmt/validate</text>
-  <text x="548" y="440" class="meta">&amp; tflint across stacks</text>
+  <rect x="559" y="372" width="145" height="76" rx="4" class="kbox"/>
+  <text x="569" y="392" class="name">Terraform lint</text>
+  <text x="569" y="410" class="mono">terraform</text>
+  <text x="569" y="426" class="meta">terraform fmt/validate</text>
+  <text x="569" y="440" class="meta">&amp; tflint across stacks</text>
 
   <!-- Converge to CI gate -->
-  <path d="M98 448 V474 H360 V488" class="kedge" marker-end="url(#karrow)"/>
-  <path d="M272 448 V474" class="kedge"/>
-  <path d="M446 448 V474" class="kedge"/>
-  <path d="M621 448 V474 H360" class="kedge"/>
+  <path d="M108 448 V474 H360 V488" class="kedge" marker-end="url(#ci-workflow-graph-key-arrow)"/>
+  <path d="M282 448 V474" class="kedge"/>
+  <path d="M457 448 V474" class="kedge"/>
+  <path d="M631 448 V474 H360" class="kedge"/>
 
   <rect x="16" y="490" width="688" height="58" rx="4" class="box"/>
   <text x="28" y="511" class="name">CI gate * — agent-tool ci gate (if: always(), scripts/checks/ciGate.json)</text>

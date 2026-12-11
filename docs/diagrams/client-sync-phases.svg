@@ -1,25 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="670" viewBox="0 0 600 670" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="670" viewBox="0 0 600 670" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Client sync phases for one domain scope</title>
   <desc>In @tearleads/client-sdk, lane admission delegates to Rust select_coordinator_lane. The structural container-contents lane runs reconcileRestoredAccess then replays container creates, container moves, container metadata, and document placement from local_intents. A phase barrier holds document work until structural work drains. Then up to four document-phase lanes — any mix of documents:* stores and reconciliation:documents — run concurrently, rotate by last run while favoring remote revalidation and new content, and share one pool of four byte-transfer permits. By contrast, Rust tearleads-engine SyncEngine uses three pump-driven phases: Structural (including container document crawls), Document, and Blob.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="client-sync-phases-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
-      .canvas,.box { fill: #fff; }
-      .band { fill: #f8fafc; }
-      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
-      .edge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
-      .name { font-size: 15px; font-weight: 600; }
-      .lane { font-size: 12.5px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .colhead,.name,.lane { fill: #111827; }
-      .meta { fill: #4b5563; font-size: 12.5px; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box { fill: #18181b; }
-        .band { fill: #242427; }
-        .colhead,.name,.lane { fill: #fafafa; }
-        .meta,.arrowhead { fill: #d4d4d8; }
-        .box,.edge { stroke: #d4d4d8; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -29,7 +30,7 @@
   <rect y="36" width="600" height="196" class="band"/>
   <text x="16" y="60" class="colhead">PHASE 1 · STRUCTURAL</text>
   <rect x="16" y="72" width="376" height="144" rx="4" class="box"/>
-  <text x="28" y="93" class="lane">container-contents</text>
+  <text x="28" y="93" class="name">container-contents</text>
   <text x="28" y="112" class="meta">0</text>
   <text x="44" y="112" class="meta">Reconcile restored access (reconcileRestoredAccess)</text>
   <text x="28" y="130" class="meta">1</text>
@@ -42,15 +43,15 @@
   <text x="44" y="184" class="meta">Root recovery, document placement replay,</text>
   <text x="44" y="202" class="meta">and document store priming</text>
   <rect x="412" y="72" width="172" height="144" rx="4" class="box"/>
-  <text x="424" y="93" class="lane">local_intents</text>
+  <text x="424" y="93" class="name">local_intents</text>
   <text x="424" y="112" class="meta">Durable outbox with a</text>
   <text x="424" y="130" class="meta">lane for each kind:</text>
   <text x="424" y="148" class="meta">container.create,</text>
   <text x="424" y="166" class="meta">container.move, and</text>
   <text x="424" y="184" class="meta">document.placement</text>
-  <path d="M412 144 H394" class="edge" marker-end="url(#arrow)"/>
+  <path d="M412 144 H394" class="edge" marker-end="url(#client-sync-phases-arrow)"/>
 
-  <path d="M204 216 V304" class="edge" marker-end="url(#arrow)"/>
+  <path d="M204 216 V304" class="edge" marker-end="url(#client-sync-phases-arrow)"/>
   <text x="218" y="252" class="meta">Phase barrier (select_coordinator_lane): queued</text>
   <text x="218" y="270" class="meta">structural work and structural follow-ups drain</text>
   <text x="218" y="288" class="meta">before any queued document-phase pass starts</text>
@@ -58,25 +59,25 @@
   <rect y="308" width="600" height="212" class="band"/>
   <text x="16" y="324" class="colhead">PHASE 2 · UP TO FOUR DOCUMENT-PHASE LANES AT ONCE</text>
   <rect x="16" y="336" width="136" height="70" rx="4" class="box"/>
-  <text x="26" y="357" class="lane">documents:a</text>
+  <text x="26" y="357" class="name">documents:a</text>
   <text x="26" y="376" class="meta">Loro updates,</text>
   <text x="26" y="394" class="meta">blob stage, bind</text>
   <rect x="160" y="336" width="136" height="70" rx="4" class="box"/>
-  <text x="170" y="357" class="lane">documents:b</text>
+  <text x="170" y="357" class="name">documents:b</text>
   <text x="170" y="376" class="meta">Loro updates,</text>
   <text x="170" y="394" class="meta">blob stage, bind</text>
   <rect x="304" y="336" width="136" height="70" rx="4" class="box"/>
-  <text x="314" y="357" class="lane">documents:c</text>
+  <text x="314" y="357" class="name">documents:c</text>
   <text x="314" y="376" class="meta">Loro updates,</text>
   <text x="314" y="394" class="meta">blob stage, bind</text>
   <rect x="448" y="336" width="136" height="70" rx="4" class="box"/>
-  <text x="458" y="357" class="lane">documents:d</text>
+  <text x="458" y="357" class="name">documents:d</text>
   <text x="458" y="376" class="meta">Loro updates,</text>
   <text x="458" y="394" class="meta">blob stage, bind</text>
-  <path d="M84 406 V436" class="edge" marker-end="url(#arrow)"/>
-  <path d="M228 406 V436" class="edge" marker-end="url(#arrow)"/>
-  <path d="M372 406 V436" class="edge" marker-end="url(#arrow)"/>
-  <path d="M516 406 V436" class="edge" marker-end="url(#arrow)"/>
+  <path d="M84 406 V436" class="edge" marker-end="url(#client-sync-phases-arrow)"/>
+  <path d="M228 406 V436" class="edge" marker-end="url(#client-sync-phases-arrow)"/>
+  <path d="M372 406 V436" class="edge" marker-end="url(#client-sync-phases-arrow)"/>
+  <path d="M516 406 V436" class="edge" marker-end="url(#client-sync-phases-arrow)"/>
   <rect x="16" y="438" width="568" height="70" rx="4" class="box"/>
   <text x="28" y="459" class="name">Byte I/O pool: four FIFO permits per API client</text>
   <text x="28" y="478" class="meta">Shared by multipart uploads and sync hydration downloads; the</text>

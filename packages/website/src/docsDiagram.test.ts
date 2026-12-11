@@ -63,8 +63,8 @@ describe("inlineDocsDiagram", () => {
     expect(markup).toContain(
       "<title>Tearleads access lookup and keying</title>",
     );
-    expect(markup).toContain('marker-end="url(#access-keying-arrow)"');
-    expect(markup).toContain('id="access-keying-arrow"');
+    expect(markup).toContain('marker-end="url(#access-and-keying-arrow)"');
+    expect(markup).toContain('id="access-and-keying-arrow"');
   });
 
   test("strips the standalone style and size from the infrastructure diagram", async () => {

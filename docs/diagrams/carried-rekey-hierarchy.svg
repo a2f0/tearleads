@@ -1,34 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="534" viewBox="0 0 600 534" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="534" viewBox="0 0 600 534" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Carried descendant rekeys across inaccessible intermediates</title>
   <desc>When Root rotates on a revoke, move, or rekey, every proper ancestor of a directly granted container (Mid above Leaf) and every container holding a multi-linked document plus its proper ancestors must be rekeyed atomically in the same transaction (up to MAX_ROTATION_CONTAINER_REKEYS = 256, enforced structurally on share, move, and multi-link). This prevents stranding a Leaf-only writer who has no access to Mid. Unshared single-link branches still rekey lazily on their next write.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
-    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <marker id="carried-rekey-hierarchy-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="carried-rekey-hierarchy-key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
     <style>
-      .canvas,.box,.kbox { fill: #fff; }
-      .band { fill: #f8fafc; }
-      .box,.edge { stroke: #4b5563; }
-      .kbox,.kedge { stroke: #b45309; stroke-dasharray: 5 3; }
-      .box,.kbox,.edge,.kedge { stroke-width: 1.25; }
-      .edge,.kedge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .arrowhead-key { fill: #b45309; }
-      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
-      .name { font-size: 14px; font-weight: 600; }
-      .colhead,.name { fill: #111827; }
-      .meta { fill: #4b5563; font-size: 12px; }
-      .mono { fill: #374151; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .klabel { fill: #92400e; font-size: 12px; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .kedge { fill: none; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .arrowhead { fill: #555555; }
+      .arrowhead-key { fill: #858581; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .klabel { fill: #555555; font-size: 12px; font-style: italic; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box,.kbox { fill: #18181b; }
-        .band { fill: #242427; }
-        .colhead,.name { fill: #fafafa; }
-        .meta,.arrowhead { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .klabel { fill: #fbbf24; }
-        .box,.edge { stroke: #d4d4d8; }
-        .kbox,.kedge { stroke: #fbbf24; }
-        .arrowhead-key { fill: #fbbf24; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .kedge { stroke: #7a7a7a; }
+        .arrowhead { fill: #b0b0b0; }
+        .arrowhead-key { fill: #7a7a7a; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .klabel { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -42,8 +43,8 @@
   <text x="28" y="74" class="mono">Carries owed containerRekeys[] atomically; refuses incomplete batches</text>
   <text x="28" y="91" class="meta">Self-revoker losing access fails with container_descendant_rekeys_inaccessible.</text>
 
-  <path d="M164 100 V156" class="kedge" marker-end="url(#key-arrow)"/>
-  <path d="M448 100 V156" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M164 100 V156" class="kedge" marker-end="url(#carried-rekey-hierarchy-key-arrow)"/>
+  <path d="M448 100 V156" class="kedge" marker-end="url(#carried-rekey-hierarchy-key-arrow)"/>
   <text x="176" y="136" class="klabel">carried atomically</text>
   <text x="458" y="136" class="klabel">carried (+ ancestors)</text>
 
@@ -63,7 +64,7 @@
   <text x="320" y="230" class="meta">so cross-boundary writers can wrap</text>
   <text x="320" y="244" class="meta">to its current public wrapping key.</text>
 
-  <path d="M154 250 V284" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M154 250 V284" class="kedge" marker-end="url(#carried-rekey-hierarchy-key-arrow)"/>
   <text x="166" y="271" class="klabel">Mid pubkey is now current</text>
 
   <rect x="16" y="286" width="276" height="84" rx="4" class="box"/>

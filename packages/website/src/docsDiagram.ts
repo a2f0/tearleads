@@ -8,7 +8,9 @@
  *
  * Diagrams must color every element through a class (see the class list in
  * docsDiagram.css), never a fill, stroke, or style attribute: otherwise the
- * theme could not reach it in dark mode.
+ * theme could not reach it in dark mode. The standalone <style> block is
+ * written from siteDocsDiagramTheme and the site tokens by
+ * scripts/syncDocsDiagrams.ts, so both forms match.
  */
 
 /** Color and type roles used by the docs diagram class vocabulary. */
