@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { MiniAppRouteSegmentsProvider } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import { TELEMETRY_CONSENT_STORAGE_KEY } from "../../host/telemetryConsent";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { SettingsApp } from "./SettingsApp";
@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function renderSettings() {
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     wsUrl: "ws://localhost:3001/events",
   });

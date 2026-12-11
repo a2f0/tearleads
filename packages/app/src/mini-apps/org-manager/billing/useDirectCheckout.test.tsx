@@ -9,7 +9,7 @@ import {
   restoreDirectCheckoutSpies,
   stubTearleads,
 } from "../../../../test/helpers/directCheckoutTestKit";
-import { createAppHostConfig } from "../../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../../providers/logging/LogProvider";
@@ -293,7 +293,7 @@ test("switching organizations tears down an in-flight checkout", async () => {
   stubTearleads();
   const unmount = mock(() => undefined);
   const { capability } = capabilityWith({ unmount });
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     createDirectCheckout: () => capability,
     wsUrl: "ws://localhost",
@@ -334,7 +334,7 @@ test("disabling the checkout mid-flow tears the element down", async () => {
   stubTearleads();
   const unmount = mock(() => undefined);
   const { capability } = capabilityWith({ unmount });
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     createDirectCheckout: () => capability,
     wsUrl: "ws://localhost",

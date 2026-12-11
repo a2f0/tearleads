@@ -5,10 +5,8 @@ import {
   type LocalKeyring,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import {
-  type CreateEngineClientOptions,
-  createAppHostConfig,
-} from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
 import {
@@ -155,7 +153,7 @@ test("useAppRuntimeEngineBridge drives open, switch, lock, retry, and reuses one
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: (options) => {
       const deferred = createDeferred<EngineClient>();
@@ -309,7 +307,7 @@ test("useAppRuntimeEngineBridge waits for ready bootstrap, fails hard without ke
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createBlobStore: () => createMemoryBlobStore(),
     createEngineClient: async (options) => {

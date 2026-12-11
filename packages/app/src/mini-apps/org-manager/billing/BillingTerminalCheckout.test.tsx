@@ -2,7 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
-import { createAppHostConfig } from "../../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
@@ -68,7 +68,7 @@ function stubTerminalBilling(status: "deleting" | "purged") {
 function wrapperFor(lane: "native" | "stripe") {
   return function Wrapper({ children }: PropsWithChildren) {
     const purchasesAvailable = lane === "native";
-    const hostConfig = createAppHostConfig({
+    const hostConfig = createHostConfigForTest({
       apiBaseUrl: "http://localhost",
       createDirectCheckout: () =>
         ({

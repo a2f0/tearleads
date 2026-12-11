@@ -5,7 +5,6 @@ import { type PropsWithChildren, useEffect } from "react";
 import {
   APP_HOST_PROFILES,
   type AppHostConfig,
-  createAppHostConfig,
 } from "../../src/host/AppHostConfig";
 import { AppRuntimeProvider } from "../../src/providers/AppRuntimeProvider";
 import { DeveloperModeProvider } from "../../src/providers/developer-mode/DeveloperModeProvider";
@@ -13,6 +12,7 @@ import { useTearleads } from "../../src/providers/sdk/TearleadsProvider";
 import { withManualIdentity } from "./manualIdentityProfile";
 import { MockWorker } from "./mockWorker";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
+import { createHostConfigForTest } from "./testBuildInfo";
 
 // Shared by the identity-manager suites, which drive the manual identity flow
 // (Generate Key Pair / Register) and so disable the boot-time autopilot.
@@ -23,7 +23,7 @@ import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyrin
 export function createIdentityManagerHostConfig(
   options: { readonly browserManagedKeyring?: boolean } = {},
 ): AppHostConfig {
-  const base = createAppHostConfig({
+  const base = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createSQLiteRuntime: () =>
       createSQLiteRuntime({

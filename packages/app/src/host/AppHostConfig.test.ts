@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHostConfigForTest } from "../../test/helpers/testBuildInfo";
 import {
   APP_HOST_PROFILES,
-  createAppHostConfig,
   resolveAppHostProfile,
   resolveAppHostRuntimeConfig,
   resolveEventsWebSocketUrl,
@@ -176,7 +176,7 @@ test("withOverrides clones from a spread-composed copy, not the original", () =>
   // Callers compose configs by spreading (`{ ...config, extra }`); the carried
   // withOverrides must then clone from the copy's own fields so the spread
   // additions survive a later clone (e.g. Layout re-deriving the config).
-  const base = createAppHostConfig({
+  const base = createHostConfigForTest({
     apiBaseUrl: "https://api.example.test",
     wsUrl: "wss://events.example.test",
   });
@@ -192,7 +192,7 @@ test("withOverrides clones from a spread-composed copy, not the original", () =>
 });
 
 test("withOverrides resets a field via an explicit undefined override", () => {
-  const base = createAppHostConfig({
+  const base = createHostConfigForTest({
     apiBaseUrl: "https://api.example.test",
     localIdentityNamespace: "original",
     wsUrl: "wss://events.example.test",

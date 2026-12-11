@@ -2,10 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import type { NetworkStatusSource, Tearleads } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
-import {
-  type AppHostConfig,
-  createAppHostConfig,
-} from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
+import type { AppHostConfig } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";
 import { LogProvider, useLogEntries } from "../logging/LogProvider";
@@ -75,7 +73,7 @@ test("logs the network source diagnostic snapshot when the source provides one",
   let messages: ReadonlyArray<string> = [];
   const view = render(
     <Harness
-      hostConfig={createAppHostConfig({
+      hostConfig={createHostConfigForTest({
         apiBaseUrl: "http://api.example.test",
         createNetworkStatus: () => source,
         wsUrl: "ws://events.example.test/diagnose",
@@ -105,7 +103,7 @@ test("logs no diagnostic when the source omits diagnose (browser default)", asyn
   let messages: ReadonlyArray<string> = [];
   const view = render(
     <Harness
-      hostConfig={createAppHostConfig({
+      hostConfig={createHostConfigForTest({
         apiBaseUrl: "http://api.example.test",
         createNetworkStatus: () => source,
         wsUrl: "ws://events.example.test/no-diagnose",

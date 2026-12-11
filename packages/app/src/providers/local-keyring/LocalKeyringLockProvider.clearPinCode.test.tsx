@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import type { AppDiagnostics } from "../../host/AppDiagnostics";
-import { createAppHostConfig } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   LocalKeyringLockProvider,
@@ -139,7 +139,7 @@ async function mountWithPinEnabled(
   const lockRef: { current: LocalKeyringLock | null } = { current: null };
   render(
     <AppHostConfigProvider
-      value={createAppHostConfig({
+      value={createHostConfigForTest({
         apiBaseUrl: "http://api.example.test",
         diagnostics,
         wsUrl: "ws://events.example.test",

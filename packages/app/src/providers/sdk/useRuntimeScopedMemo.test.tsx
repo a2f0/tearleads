@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";
 import { LogProvider } from "../logging/LogProvider";
@@ -11,7 +11,7 @@ import { useRuntimeScopedMemo } from "./useRuntimeScopedMemo";
 
 afterEach(cleanup);
 
-const HOST_CONFIG = createAppHostConfig({
+const HOST_CONFIG = createHostConfigForTest({
   apiBaseUrl: "http://api.example.test",
   wsUrl: "ws://events.example.test/runtime-scoped-memo",
 });

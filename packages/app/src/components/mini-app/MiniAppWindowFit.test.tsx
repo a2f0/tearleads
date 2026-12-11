@@ -15,7 +15,7 @@ import {
   within,
 } from "@testing-library/react";
 import { type ComponentType, type PropsWithChildren, useMemo } from "react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import { SettingsApp } from "../../mini-apps/settings/SettingsApp";
 import type { MiniAppId } from "../../mini-apps/types";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
@@ -174,7 +174,7 @@ test("Settings fits measured fractional content without automatic resizing", () 
     }
   };
   try {
-    const hostConfig = createAppHostConfig({
+    const hostConfig = createHostConfigForTest({
       apiBaseUrl: "http://localhost:3001",
       wsUrl: "ws://localhost:3001/events",
     });

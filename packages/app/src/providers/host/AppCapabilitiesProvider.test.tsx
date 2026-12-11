@@ -7,7 +7,7 @@ import {
 } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
 import { memo } from "react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import type { FileViewer } from "../../host/FileViewer";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useDirectCheckout } from "../direct-checkout/DirectCheckoutProvider";
@@ -87,7 +87,7 @@ test("AppRuntimeProvider collapses all 6 capability hooks into AppCapabilitiesPr
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createDirectCheckout: () => {
       counts.directCheckout += 1;
@@ -186,7 +186,7 @@ test("toggling syncMode does not re-render static host capability consumers", ()
     return null;
   });
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     wsUrl: "ws://localhost:3001/events",
   });

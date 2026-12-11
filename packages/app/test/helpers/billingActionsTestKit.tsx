@@ -9,10 +9,7 @@ import type { OrganizationNativePurchaseEligibilityResponse } from "@tearleads/v
 import { renderHook } from "@testing-library/react";
 import { type PropsWithChildren, useLayoutEffect } from "react";
 import type { AppDiagnostics } from "../../src/host/AppDiagnostics";
-import {
-  type CreatePurchasesFn,
-  createAppHostConfig,
-} from "../../src/host/AppHostConfig";
+import type { CreatePurchasesFn } from "../../src/host/AppHostConfig";
 import {
   type BillingActions,
   useBillingActions,
@@ -24,6 +21,7 @@ import {
   useLogEntries,
 } from "../../src/providers/logging/LogProvider";
 import { PurchasesProvider } from "../../src/providers/purchases/PurchasesProvider";
+import { createHostConfigForTest } from "./testBuildInfo";
 
 /** Suspends post-purchase polling by default so tests can drive settlement. */
 const NO_POLL: readonly number[] = [60_000];
@@ -98,7 +96,7 @@ function wrapper(
   createPurchasesFn: CreatePurchasesFn,
   diagnostics: AppDiagnostics | undefined,
 ) {
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     createPurchases: createPurchasesFn,
     wsUrl: "ws://localhost",

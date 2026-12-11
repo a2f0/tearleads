@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
 import {
-  createAppHostConfig,
   type Scanner,
   ScannerPhotoCleanupError,
 } from "../../../host/AppHostConfig";
@@ -20,7 +20,7 @@ function renderControl(props: ControlProps = {}, scanner?: Scanner) {
 function controlTree(props: ControlProps, scanner?: Scanner) {
   return (
     <AppHostConfigProvider
-      value={createAppHostConfig({
+      value={createHostConfigForTest({
         apiBaseUrl: "http://api.example.test",
         createScanner: scanner ? () => scanner : undefined,
         wsUrl: "ws://api.example.test/events",

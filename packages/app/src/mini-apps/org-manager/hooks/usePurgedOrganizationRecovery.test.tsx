@@ -12,8 +12,8 @@ import {
 } from "@testing-library/react";
 import { type PropsWithChildren, useState } from "react";
 import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
+import { createHostConfigForTest } from "../../../../test/helpers/testBuildInfo";
 import type { AppDiagnostics } from "../../../host/AppDiagnostics";
-import { createAppHostConfig } from "../../../host/AppHostConfig";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
@@ -76,7 +76,7 @@ function wrapperWithPurchases(
   diagnostics?: AppDiagnostics,
 ) {
   return function Wrapper({ children }: PropsWithChildren) {
-    const hostConfig = createAppHostConfig({
+    const hostConfig = createHostConfigForTest({
       apiBaseUrl: "http://localhost",
       createDirectCheckout: () => ({ isAvailable: false }) as never,
       createPurchases: () =>

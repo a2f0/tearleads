@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { useState } from "react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import { accountBootstrapCopy } from "../../identity/accountBootstrapPhase";
 import { ACCOUNT_NAMING_IDLE } from "../../identity/accountNamingMachine";
 import {
@@ -22,7 +22,7 @@ afterEach(() => {
   globalThis.localStorage.clear();
 });
 
-const hostConfig = createAppHostConfig({
+const hostConfig = createHostConfigForTest({
   apiBaseUrl: "http://localhost:3001",
   wsUrl: "ws://localhost:3001/events",
 });

@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import type { AppDiagnostics } from "../../host/AppDiagnostics";
-import { createAppHostConfig } from "../../host/AppHostConfig";
 import { useApiVersion } from "../api/useApiVersion";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";
@@ -34,7 +34,7 @@ test("the API build the SDK hears reaches error reports and the UI", async () =>
   let tearleads: Tearleads | null = null;
   const view = render(
     <AppHostConfigProvider
-      value={createAppHostConfig({
+      value={createHostConfigForTest({
         apiBaseUrl: "http://api.example.test",
         diagnostics,
         wsUrl: "ws://events.example.test/api-version",

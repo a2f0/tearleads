@@ -6,12 +6,12 @@ import type {
 import { cleanup, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import type { AppDiagnostics } from "../../src/host/AppDiagnostics";
-import { createAppHostConfig } from "../../src/host/AppHostConfig";
 import { useDirectCheckoutFlow } from "../../src/mini-apps/org-manager/billing/useDirectCheckout";
 import { DirectCheckoutProvider } from "../../src/providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../src/providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../src/providers/logging/LogProvider";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
+import { createHostConfigForTest } from "./testBuildInfo";
 
 // spyOn patches the shared module namespace; bun runs every test file in one
 // process, so an unrestored spy would hand OTHER suites a stub Tearleads
@@ -141,7 +141,7 @@ export function renderFlow(
   organizationId = "org-1",
   diagnostics?: AppDiagnostics,
 ) {
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     createDirectCheckout: () => capability,
     wsUrl: "ws://localhost",

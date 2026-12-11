@@ -11,7 +11,7 @@ import {
 } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
 import { useEffect } from "react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";
 import { LogProvider } from "../logging/LogProvider";
@@ -98,7 +98,7 @@ test("wraps hostConfig.createBackingBlobStore with local-keyring encryption", as
 
   const view = render(
     <AppHostConfigProvider
-      value={createAppHostConfig({
+      value={createHostConfigForTest({
         apiBaseUrl: "http://localhost:3001",
         createBackingBlobStore: (namespace) => {
           seenNamespaces.push(namespace);

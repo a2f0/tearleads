@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testBuildInfo";
 import { accountBootstrapCopy } from "../../identity/accountBootstrapPhase";
 import { ACCOUNT_NAMING_IDLE } from "../../identity/accountNamingMachine";
 import {
@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 test("onboarding offers the telemetry opt-in, off, beside creating or restoring", () => {
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     wsUrl: "ws://localhost:3001/events",
   });

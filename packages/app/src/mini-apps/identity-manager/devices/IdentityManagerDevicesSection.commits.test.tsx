@@ -238,3 +238,44 @@ test("a rename that finishes after the section unmounts changes nothing", async 
   // A rename still current would read the list again.
   expect(reads.count).toBe(readsBefore);
 });
+
+test("a commit that throws shows why and leaves the row editable", async () => {
+  const { view } = renderSection(
+    () => [laptop],
+    (sdk) => {
+      spyOn(sdk.devices, "remove").mockRejectedValue(new Error("Network down"));
+      // Something thrown that is not an Error reads as the generic failure.
+      spyOn(sdk.devices, "rename").mockRejectedValue("offline");
+    },
+  );
+  await waitFor(() => {
+    expect(view.getByText("Old laptop")).toBeTruthy();
+  });
+
+  fireEvent.click(view.getByRole("button", { name: "Remove" }));
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Remove Device" }));
+  });
+  await waitFor(() => {
+    expect(view.getByRole("alert").textContent).toContain("Network down");
+  });
+  expect(view.queryByRole("button", { name: "Remove Device" })).toBeNull();
+
+  fireEvent.click(view.getByRole("button", { name: "Rename" }));
+  fireEvent.change(view.getByLabelText("Device name"), {
+    target: { value: "Work laptop" },
+  });
+  await act(async () => {
+    fireEvent.click(saveButton(view));
+  });
+  await waitFor(() => {
+    expect(view.getByRole("alert").textContent).toContain(
+      "Could not rename device.",
+    );
+  });
+  // Back to idle: the row can be renamed again.
+  expect(
+    (view.getByRole("button", { name: "Rename" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+});
