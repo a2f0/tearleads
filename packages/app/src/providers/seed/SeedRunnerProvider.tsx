@@ -11,9 +11,8 @@ import {
   useReducer,
   useRef,
 } from "react";
-import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
+import { useAccountBootstrapPhase } from "../../identity/useAccountBootstrapProgress";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
-import { useCryptoSession } from "../crypto/CryptoSessionProvider";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLog } from "../logging/LogProvider";
@@ -150,9 +149,8 @@ function useAbortSeedOnIdentityChange(
 }
 
 function useSeedPreconditions(state: SeedRunnerState) {
-  const autoProvisioning = useAutoProvisioningStatus();
+  const accountBootstrapPhase = useAccountBootstrapPhase();
   const hostConfig = useAppHostConfig();
-  const { pendingInitialSignIn } = useCryptoSession();
   const database = useDatabase();
   const sdk = useTearleads();
   const runtime = useTearleadsRuntime();
@@ -181,14 +179,9 @@ function useSeedPreconditions(state: SeedRunnerState) {
   // Registration commits the personal organization before `/auth/verify` lands.
   // Hold local-only seeding until automatic registration/sign-in settles so the
   // session-boundary rotation on sign-in does not retire the seed writer scope.
-  const autoSignInPending =
-    !runtime.auth.isAuthenticated &&
-    pendingInitialSignIn &&
-    hostConfig.profile.features.autoRegisterIdentity &&
-    autoProvisioning.enabled &&
-    autoProvisioning.registration.status !== "failed";
   const signingIn =
-    autoProvisioning.registration.status === "running" || autoSignInPending;
+    accountBootstrapPhase === "signing-in" ||
+    accountBootstrapPhase === "creating-account";
   const syncRefusalsLocalBlockedReason = resolveLocalOnlySeedBlockReason({
     dbReady,
     hasIdentity: Boolean(runtime.crypto.signingFingerprint),

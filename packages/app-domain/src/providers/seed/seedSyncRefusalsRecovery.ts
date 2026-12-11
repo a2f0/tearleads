@@ -1,6 +1,6 @@
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
-import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
+import type { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { deriveSeedLocalId, deriveSeedUuid } from "./seedAccount";
 import { type SeedSession, throwIfSeedAborted } from "./seedSession";
 import { SYNC_REFUSALS_NAMESPACE } from "./seedSyncRefusalsRemote";
@@ -344,10 +344,8 @@ export async function seedRecoveryFixtures(
   input: SeedSyncRefusalsLocalInput,
   detachedOrganizationId: string,
   timestamp: string,
+  scope: ReturnType<typeof captureContinuityScope>,
   assertActive: () => void = () => throwIfSeedAborted(session.signal),
-  scope: ReturnType<typeof captureContinuityScope> = captureContinuityScope(
-    session.sdk,
-  ),
 ) {
   const { organizationId, rootId, signingPrivateKey, targetFolderId } = input;
 

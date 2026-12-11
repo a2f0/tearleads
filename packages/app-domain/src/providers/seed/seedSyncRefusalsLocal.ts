@@ -434,8 +434,8 @@ export async function seedSyncRefusalsLocalState(
     input,
     detachedOrganizationId,
     timestamp,
-    assertActive,
     scope,
+    assertActive,
   );
   assertActive();
   const docRefusals = await seedDocumentSyncRefusals(session, execSql, {

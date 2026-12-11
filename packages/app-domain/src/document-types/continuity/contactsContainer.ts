@@ -6,42 +6,11 @@ import {
   findUserSystemContainer,
 } from "../../stores/systemContainers";
 
+import { sleepWithAbort, throwIfAborted } from "../../utils/abortable";
 import { captureContinuityScope } from "./continuityScope";
 
 const STORE_READY_TIMEOUT_MS = 5_000;
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) {
-    throw new DOMException(
-      "Container contents wait was aborted.",
-      "AbortError",
-    );
-  }
-}
-
-async function sleepOrAbort(
-  ms: number,
-  signal: AbortSignal | undefined,
-): Promise<void> {
-  throwIfAborted(signal);
-  if (!signal) {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-    return;
-  }
-  await new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(
-        new DOMException("Container contents wait was aborted.", "AbortError"),
-      );
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
+const CONTAINER_WAIT_ABORT_MESSAGE = "Container contents wait was aborted.";
 
 // Poll a container-contents store to readiness. openTree() hydrates from local
 // SQLite asynchronously; ensureSystemContainer must run against a ready tree.
@@ -54,14 +23,14 @@ async function waitForStoreReady(
 ): Promise<void> {
   const deadline = Date.now() + STORE_READY_TIMEOUT_MS;
   while (Date.now() <= deadline) {
-    throwIfAborted(signal);
+    throwIfAborted(signal, CONTAINER_WAIT_ABORT_MESSAGE);
     scope.assertCurrent();
     if (store.getSnapshot().ready) {
       return;
     }
-    await sleepOrAbort(10, signal);
+    await sleepWithAbort(10, signal, CONTAINER_WAIT_ABORT_MESSAGE);
   }
-  throwIfAborted(signal);
+  throwIfAborted(signal, CONTAINER_WAIT_ABORT_MESSAGE);
   scope.assertCurrent();
   throw new Error("Container contents store did not become ready.");
 }
@@ -104,13 +73,13 @@ export async function openReadyContainerTree(
   scope: ReturnType<typeof captureContinuityScope>,
   signal?: AbortSignal | undefined,
 ) {
-  throwIfAborted(signal);
+  throwIfAborted(signal, CONTAINER_WAIT_ABORT_MESSAGE);
   scope.assertCurrent();
   const tree = sdk.containerContents.openTree();
   tree.updateRuntime(scope.runtime);
   await tree.refreshLocalContainers();
   await waitForStoreReady(tree, scope, signal);
-  throwIfAborted(signal);
+  throwIfAborted(signal, CONTAINER_WAIT_ABORT_MESSAGE);
   scope.assertCurrent();
   return tree;
 }

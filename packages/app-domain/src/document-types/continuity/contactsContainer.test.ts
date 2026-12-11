@@ -3,8 +3,12 @@ import type { Tearleads } from "@tearleads/client-sdk";
 import { openReadyContainerTree } from "./contactsContainer";
 
 function createFakeSdk(liveHydrationStatus: () => "retired" | "ready") {
+  let snapshotCalls = 0;
   const tree = {
-    getSnapshot: () => ({ nodes: [], ready: false }),
+    getSnapshot: () => {
+      snapshotCalls += 1;
+      return { nodes: [], ready: false };
+    },
     refreshLocalContainers: async () => undefined,
     updateRuntime: () => undefined,
   };
@@ -21,12 +25,14 @@ function createFakeSdk(liveHydrationStatus: () => "retired" | "ready") {
       workflowRuntime: () => runtime,
     },
   } as unknown as Tearleads;
-  return { runtime, sdk };
+  return { getSnapshotCalls: () => snapshotCalls, runtime, sdk };
 }
 
 test("openReadyContainerTree rejects promptly when the captured scope retires while waiting for readiness", async () => {
   let retired = false;
-  const { runtime, sdk } = createFakeSdk(() => (retired ? "retired" : "ready"));
+  const { getSnapshotCalls, runtime, sdk } = createFakeSdk(() =>
+    retired ? "retired" : "ready",
+  );
   const scope = {
     assertCurrent() {
       if (retired) {
@@ -48,10 +54,13 @@ test("openReadyContainerTree rejects promptly when the captured scope retires wh
     "The Continuity writer scope changed.",
   );
   expect(Date.now() - startedAt).toBeLessThan(1_000);
+  const callsAfterReject = getSnapshotCalls();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(getSnapshotCalls()).toBe(callsAfterReject);
 });
 
 test("openReadyContainerTree rejects immediately when the abort signal fires while waiting for readiness", async () => {
-  const { runtime, sdk } = createFakeSdk(() => "ready");
+  const { getSnapshotCalls, runtime, sdk } = createFakeSdk(() => "ready");
   const scope = {
     assertCurrent() {},
     runtime: runtime as unknown as ReturnType<
@@ -74,4 +83,7 @@ test("openReadyContainerTree rejects immediately when the abort signal fires whi
   expect(caught).toBeInstanceOf(DOMException);
   expect((caught as DOMException).name).toBe("AbortError");
   expect(Date.now() - startedAt).toBeLessThan(1_000);
+  const callsAfterReject = getSnapshotCalls();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(getSnapshotCalls()).toBe(callsAfterReject);
 });
