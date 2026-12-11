@@ -46,13 +46,34 @@ export interface AppCapabilitiesContextValue extends StaticHostCapabilities {
 const AppCapabilitiesContext =
   createContext<AppCapabilitiesContextValue | null>(null);
 
+/** Constructs a host capability once per mount so native/lazy sessions are never rebuilt. */
+export function useOncePerMount<T>(create: () => T): T {
+  const initializedRef = useRef(false);
+  const valueRef = useRef<T | undefined>(undefined);
+  if (!initializedRef.current) {
+    valueRef.current = create();
+    initializedRef.current = true;
+  }
+  return valueRef.current as T;
+}
+
+/** Shared persisted sync-mode state used by `AppCapabilitiesProvider` and standalone `SyncModeProvider`. */
+export function useSyncModeState(): SyncModeContextValue {
+  const [mode, setModeState] = useState<SyncMode>(loadSyncMode);
+  const setMode = useCallback((next: SyncMode) => {
+    setModeState(next);
+    saveSyncMode(next);
+  }, []);
+  return useMemo<SyncModeContextValue>(
+    () => ({ mode, setMode, syncEnabled: mode === "sync" }),
+    [mode, setMode],
+  );
+}
+
 /**
  * Unified outer provider for static host capabilities (`FileSaver`,
  * `FileViewer`, `PurchasesCapability`, `DirectCheckoutCapability`) and the
  * persisted `SyncMode` preference.
- *
- * Host capabilities are constructed once per mount via a ref so native or
- * lazily-configured sessions are never rebuilt on re-render.
  */
 export function AppCapabilitiesProvider({ children }: PropsWithChildren) {
   const {
@@ -61,32 +82,18 @@ export function AppCapabilitiesProvider({ children }: PropsWithChildren) {
     createFileViewer,
     createPurchases,
   } = useAppHostConfig();
-  const staticCapabilitiesRef = useRef<StaticHostCapabilities | null>(null);
-  if (!staticCapabilitiesRef.current) {
-    staticCapabilitiesRef.current = {
-      directCheckout: createDirectCheckout
-        ? createDirectCheckout()
-        : createUnavailableDirectCheckout(),
-      fileSaver: createFileSaver ? createFileSaver() : createBrowserFileSaver(),
-      fileViewer: createFileViewer?.() ?? null,
-      purchases: createPurchases
-        ? createPurchases()
-        : createUnavailablePurchases(),
-    };
-  }
+  const staticCapabilities = useOncePerMount<StaticHostCapabilities>(() => ({
+    directCheckout: createDirectCheckout
+      ? createDirectCheckout()
+      : createUnavailableDirectCheckout(),
+    fileSaver: createFileSaver ? createFileSaver() : createBrowserFileSaver(),
+    fileViewer: createFileViewer?.() ?? null,
+    purchases: createPurchases
+      ? createPurchases()
+      : createUnavailablePurchases(),
+  }));
+  const syncMode = useSyncModeState();
 
-  const [mode, setModeState] = useState<SyncMode>(loadSyncMode);
-  const setMode = useCallback((next: SyncMode) => {
-    setModeState(next);
-    saveSyncMode(next);
-  }, []);
-
-  const syncMode = useMemo<SyncModeContextValue>(
-    () => ({ mode, setMode, syncEnabled: mode === "sync" }),
-    [mode, setMode],
-  );
-
-  const staticCapabilities = staticCapabilitiesRef.current;
   const value = useMemo<AppCapabilitiesContextValue>(
     () => ({
       ...staticCapabilities,

@@ -1,20 +1,9 @@
-import {
-  createContext,
-  type PropsWithChildren,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-} from "react";
+import { createContext, type PropsWithChildren, useContext } from "react";
 import {
   type SyncModeContextValue,
   useOptionalAppCapabilities,
+  useSyncModeState,
 } from "../host/AppCapabilitiesProvider";
-import {
-  loadSyncMode,
-  type SyncMode,
-  saveSyncMode,
-} from "./syncModePreference";
 
 const SyncModeContext = createContext<SyncModeContextValue | null>(null);
 
@@ -24,18 +13,7 @@ const SyncModeContext = createContext<SyncModeContextValue | null>(null);
  * `AppCapabilitiesProvider`).
  */
 export function SyncModeProvider({ children }: PropsWithChildren) {
-  const [mode, setModeState] = useState<SyncMode>(loadSyncMode);
-
-  const setMode = useCallback((next: SyncMode) => {
-    setModeState(next);
-    saveSyncMode(next);
-  }, []);
-
-  const value = useMemo<SyncModeContextValue>(
-    () => ({ mode, setMode, syncEnabled: mode === "sync" }),
-    [mode, setMode],
-  );
-
+  const value = useSyncModeState();
   return (
     <SyncModeContext.Provider value={value}>
       {children}

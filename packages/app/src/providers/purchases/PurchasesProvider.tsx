@@ -2,13 +2,11 @@ import {
   createUnavailablePurchases,
   type PurchasesCapability,
 } from "@tearleads/client-sdk";
+import { createContext, type PropsWithChildren, useContext } from "react";
 import {
-  createContext,
-  type PropsWithChildren,
-  useContext,
-  useRef,
-} from "react";
-import { useOptionalAppCapabilities } from "../host/AppCapabilitiesProvider";
+  useOncePerMount,
+  useOptionalAppCapabilities,
+} from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 
 const PurchasesContext = createContext<PurchasesCapability | null>(null);
@@ -20,14 +18,11 @@ const PurchasesContext = createContext<PurchasesCapability | null>(null);
  */
 export function PurchasesProvider({ children }: PropsWithChildren) {
   const { createPurchases } = useAppHostConfig();
-  const purchasesRef = useRef<PurchasesCapability | null>(null);
-  if (!purchasesRef.current) {
-    purchasesRef.current = createPurchases
-      ? createPurchases()
-      : createUnavailablePurchases();
-  }
+  const purchases = useOncePerMount<PurchasesCapability>(() =>
+    createPurchases ? createPurchases() : createUnavailablePurchases(),
+  );
   return (
-    <PurchasesContext.Provider value={purchasesRef.current}>
+    <PurchasesContext.Provider value={purchases}>
       {children}
     </PurchasesContext.Provider>
   );

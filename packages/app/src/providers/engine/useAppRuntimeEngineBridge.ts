@@ -1,4 +1,3 @@
-import type { EngineClient } from "@tearleads/client-sdk";
 import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
 import {
   type MutableRefObject,
@@ -17,6 +16,10 @@ import {
   startCustomPhaseEffect,
   startOpeningEnginePhase,
 } from "./appRuntimeEngineEffects";
+import {
+  type AppRuntimeEngineKeyResolver,
+  createAppRuntimeEngineKeyResolver,
+} from "./appRuntimeEngineKeys";
 import {
   type AppRuntimeEvent,
   type AppRuntimeState,
@@ -51,13 +54,14 @@ export interface UseAppRuntimeEngineBridgeInput {
 
 function useBridgeDynamicRefs(
   input: UseAppRuntimeEngineBridgeInput,
+  keyResolver: AppRuntimeEngineKeyResolver,
 ): BridgeDynamicRefs {
   const bootstrapSystem = useRef(input.bootstrapSystem);
   bootstrapSystem.current = input.bootstrapSystem;
-  const createLocalKeyring = useRef(input.createLocalKeyring);
-  createLocalKeyring.current = input.createLocalKeyring;
   const engineHost = useRef(input.engineHost);
   engineHost.current = input.engineHost;
+  const keyResolverRef = useRef(keyResolver);
+  keyResolverRef.current = keyResolver;
   const localIdentityNamespace = useRef(input.localIdentityNamespace);
   localIdentityNamespace.current = input.localIdentityNamespace;
   const logError = useRef(input.logError);
@@ -71,8 +75,8 @@ function useBridgeDynamicRefs(
   return useMemo(
     () => ({
       bootstrapSystem,
-      createLocalKeyring,
       engineHost,
+      keyResolver: keyResolverRef,
       localIdentityNamespace,
       logError,
       persistence,
@@ -102,24 +106,18 @@ function nextIdentityEvent(
 function useSyncModeLockAndIdentity(params: {
   readonly activeFingerprintRef: MutableRefObject<string | null>;
   readonly dispatch: (event: AppRuntimeEvent) => void;
-  readonly engineHostRef: MutableRefObject<EngineHostContextValue | null>;
   readonly isLocked: boolean;
   readonly mode: AppEngineRuntimeMode;
-  readonly mountedRef: MutableRefObject<boolean>;
   readonly previousModeRef: MutableRefObject<AppEngineRuntimeMode>;
-  readonly setState: (state: AppRuntimeState) => void;
   readonly signingFingerprint: string | null;
   readonly stateRef: MutableRefObject<AppRuntimeState>;
 }): void {
   const {
     activeFingerprintRef,
     dispatch,
-    engineHostRef,
     isLocked,
     mode,
-    mountedRef,
     previousModeRef,
-    setState,
     signingFingerprint,
     stateRef,
   } = params;
@@ -130,14 +128,10 @@ function useSyncModeLockAndIdentity(params: {
 
     if (mode !== "rust-engine") {
       activeFingerprintRef.current = null;
-      if (previousMode !== "rust-engine") {
-        return;
-      }
-      void engineHostRef.current?.close();
-      const resetState = initialAppRuntimeState(isLocked);
-      stateRef.current = resetState;
-      if (mountedRef.current) {
-        setState(resetState);
+      if (previousMode === "rust-engine") {
+        // Leave rust-engine mode through the single state machine writer so
+        // generations stay strictly monotonic and any open engine closes.
+        dispatch(isLocked ? { type: "lock" } : { type: "identity-cleared" });
       }
       return;
     }
@@ -165,12 +159,9 @@ function useSyncModeLockAndIdentity(params: {
   }, [
     activeFingerprintRef,
     dispatch,
-    engineHostRef,
     isLocked,
     mode,
-    mountedRef,
     previousModeRef,
-    setState,
     signingFingerprint,
     stateRef,
   ]);
@@ -239,7 +230,6 @@ function usePhaseSideEffects(params: {
 function useDefaultPhaseSettlement(params: {
   readonly bootstrapSystem: AsyncRuntimeStep | undefined;
   readonly dispatch: (event: AppRuntimeEvent) => void;
-  readonly engineClient: EngineClient | null;
   readonly mode: AppEngineRuntimeMode;
   readonly restoreSession: AsyncRuntimeStep | undefined;
   readonly sessionRestoreSettled: boolean;
@@ -250,7 +240,6 @@ function useDefaultPhaseSettlement(params: {
   const {
     bootstrapSystem,
     dispatch,
-    engineClient,
     mode,
     restoreSession,
     sessionRestoreSettled,
@@ -294,13 +283,12 @@ function useDefaultPhaseSettlement(params: {
       });
       return;
     }
-    if (engineClient !== null) {
+    if (systemBootstrapStatus === "ready") {
       dispatch({ generation: state.generation, type: "bootstrap-completed" });
     }
   }, [
     bootstrapSystem,
     dispatch,
-    engineClient,
     mode,
     state.generation,
     state.status,
@@ -320,7 +308,7 @@ function useDefaultPhaseSettlement(params: {
 export function useAppRuntimeEngineBridge(
   input: UseAppRuntimeEngineBridgeInput,
 ): AppRuntimeLifecycleContextValue {
-  const { mode } = input;
+  const { createLocalKeyring, mode } = input;
   const [state, setState] = useState<AppRuntimeState>(() =>
     initialAppRuntimeState(input.isLocked),
   );
@@ -328,7 +316,17 @@ export function useAppRuntimeEngineBridge(
   const mountedRef = useRef(true);
   const activeFingerprintRef = useRef<string | null>(null);
   const previousModeRef = useRef<AppEngineRuntimeMode>(mode);
-  const refs = useBridgeDynamicRefs(input);
+  const keyResolver = useMemo(
+    () => createAppRuntimeEngineKeyResolver(createLocalKeyring),
+    [createLocalKeyring],
+  );
+  const refs = useBridgeDynamicRefs(input, keyResolver);
+
+  useEffect(() => {
+    return () => {
+      keyResolver.dispose();
+    };
+  }, [keyResolver]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -354,12 +352,9 @@ export function useAppRuntimeEngineBridge(
   useSyncModeLockAndIdentity({
     activeFingerprintRef,
     dispatch,
-    engineHostRef: refs.engineHost,
     isLocked: input.isLocked,
     mode,
-    mountedRef,
     previousModeRef,
-    setState,
     signingFingerprint: input.signingFingerprint,
     stateRef,
   });
@@ -369,7 +364,6 @@ export function useAppRuntimeEngineBridge(
   useDefaultPhaseSettlement({
     bootstrapSystem: input.bootstrapSystem,
     dispatch,
-    engineClient: input.engineHost?.client ?? null,
     mode,
     restoreSession: input.restoreSession,
     sessionRestoreSettled: input.sessionRestoreSettled,

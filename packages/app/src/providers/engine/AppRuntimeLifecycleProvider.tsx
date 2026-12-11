@@ -1,6 +1,16 @@
-import { createContext, type PropsWithChildren, useContext } from "react";
+import type { EngineClient } from "@tearleads/client-sdk";
+import {
+  requestPersistentStorage,
+  resolveStoragePersistencePolicy,
+} from "@tearleads/client-sdk/sqlite";
+import {
+  createContext,
+  type PropsWithChildren,
+  useContext,
+  useEffect,
+  useMemo,
+} from "react";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
-import { usePersistentStoragePolicy } from "../db/usePersistentStoragePolicy";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
@@ -17,6 +27,21 @@ export type { AppEngineRuntimeMode, AppRuntimeLifecycleContextValue };
 
 const AppRuntimeLifecycleContext =
   createContext<AppRuntimeLifecycleContextValue | null>(null);
+
+async function bootstrapRustEngineSchema(
+  client: EngineClient,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) {
+    return;
+  }
+  const result = await client.dispatch({ method: "migrateSchema" });
+  if (result.kind !== "migrated") {
+    throw new Error(
+      `Unexpected Rust engine migrateSchema response kind: ${result.kind}`,
+    );
+  }
+}
 
 interface AppRuntimeLifecycleProviderProps extends PropsWithChildren {
   readonly engineRuntimeMode?: AppEngineRuntimeMode | undefined;
@@ -38,12 +63,35 @@ export function AppRuntimeLifecycleProvider({
   const { signingFingerprint } = useIdentity();
   const { sessionRestoreSettled } = useCryptoSession();
   const systemBootstrap = useSystemBootstrap();
-  const persistencePolicy = usePersistentStoragePolicy(
-    hostConfig.storagePersistence,
-    log,
+  const persistencePolicy = useMemo(
+    () => resolveStoragePersistencePolicy(hostConfig.storagePersistence),
+    [hostConfig.storagePersistence],
   );
 
+  // Only request persistent storage here in rust-engine mode (when legacy
+  // DatabaseProvider is disabled) so legacy mounts never duplicate the request
+  // or its log entry.
+  useEffect(() => {
+    if (engineRuntimeMode !== "rust-engine") {
+      return undefined;
+    }
+    let cancelled = false;
+    void requestPersistentStorage(persistencePolicy).then((result) => {
+      if (cancelled || result === "not-requested") {
+        return;
+      }
+      log(`Persistent storage request: ${result}`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [engineRuntimeMode, log, persistencePolicy]);
+
   const value = useAppRuntimeEngineBridge({
+    bootstrapSystem:
+      engineRuntimeMode === "rust-engine"
+        ? bootstrapRustEngineSchema
+        : undefined,
     createLocalKeyring: localKeyringLock.createLocalKeyring,
     engineHost,
     isLocked: localKeyringLock.isLocked,

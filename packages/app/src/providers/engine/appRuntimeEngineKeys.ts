@@ -1,12 +1,25 @@
-import type { LocalKeyPurpose } from "@tearleads/client-sdk";
+import type { LocalKeyPurpose, LocalKeyring } from "@tearleads/client-sdk";
 import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
 import { createSqliteCipherKeyResolver } from "../db/sqliteCipherKey";
 import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
-import { LOCAL_BLOB_STORE_SCOPE_NAMESPACE } from "../local-keyring/localKeyringScopes";
+import {
+  LOCAL_BLOB_STORE_SCOPE_NAMESPACE,
+  LOCAL_SQLITE_SCOPE_NAMESPACE,
+} from "../local-keyring/localKeyringScopes";
+
+const KEY_DERIVATION_TIMEOUT_MS = 15_000;
 
 export interface ResolvedEngineOpenKeys {
   readonly blobKey: Uint8Array;
   readonly key: string;
+}
+
+export interface AppRuntimeEngineKeyResolver {
+  readonly dispose: () => void;
+  readonly resolve: (input: {
+    readonly persistence: DatabasePersistenceMode;
+    readonly scopeKey: string;
+  }) => Promise<ResolvedEngineOpenKeys>;
 }
 
 function randomBytes32(): Uint8Array {
@@ -27,55 +40,137 @@ function blobKeyPurpose(scopeKey: string): LocalKeyPurpose {
   return `blob-store:${scopeKey}`;
 }
 
-async function deriveKeyringBlobKey(
-  createLocalKeyring: LocalKeyringFactory,
+async function deriveKeysFromKeyring(
+  keyring: LocalKeyring,
   scopeKey: string,
-): Promise<Uint8Array> {
-  const keyring = createLocalKeyring();
-  const session = await keyring.getOrCreateSession({
+): Promise<ResolvedEngineOpenKeys> {
+  const sqliteSession = await keyring.getOrCreateSession({
+    namespace: LOCAL_SQLITE_SCOPE_NAMESPACE,
+  });
+  if (!sqliteSession) {
+    throw new Error("Failed to obtain a local keyring session for SQLite.");
+  }
+  let key: string;
+  try {
+    key = sqliteSession.sqliteKey;
+  } finally {
+    sqliteSession.dispose();
+  }
+
+  const blobSession = await keyring.getOrCreateSession({
     namespace: LOCAL_BLOB_STORE_SCOPE_NAMESPACE,
   });
-  if (!session) {
+  if (!blobSession) {
     throw new Error("Failed to obtain a local keyring session for blobs.");
   }
   try {
-    return await session.deriveKey(blobKeyPurpose(scopeKey));
+    const blobKey = await blobSession.deriveKey(blobKeyPurpose(scopeKey));
+    return { blobKey, key };
   } finally {
-    session.dispose();
+    blobSession.dispose();
+  }
+}
+
+async function resolveWithTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => void,
+): Promise<T> {
+  let timedOut = false;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_resolve, reject) => {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          reject(
+            new Error(
+              `Rust engine key derivation timed out after ${timeoutMs}ms.`,
+            ),
+          );
+        }, timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    if (timedOut) {
+      onTimeout();
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
 /**
- * Resolves the database cipher key and 32-byte blob encryption key for opening
- * the host Rust engine. Persistent opens (`opfs-sahpool`) always require the
- * local keyring and fail hard if unavailable; ephemeral in-memory opens without
- * a keyring generate fresh random per-open keys.
+ * Builds a single long-lived key resolver for opening the host Rust engine.
+ * Reuses one cached keyring across SQLite and blob key derivation (retiring it
+ * on timeout or `dispose`), fails hard on persistent (`opfs-sahpool`) opens
+ * without a keyring, and mints fresh ephemeral random keys for keyringless
+ * in-memory opens.
  */
-export async function resolveAppRuntimeEngineKeys(input: {
-  readonly createLocalKeyring: LocalKeyringFactory | undefined;
-  readonly persistence: DatabasePersistenceMode;
-  readonly scopeKey: string;
-}): Promise<ResolvedEngineOpenKeys> {
-  const { createLocalKeyring, persistence, scopeKey } = input;
-  if (createLocalKeyring) {
-    const resolveCipherKey = createSqliteCipherKeyResolver(createLocalKeyring);
-    const key = await resolveCipherKey();
-    const blobKey = await deriveKeyringBlobKey(createLocalKeyring, scopeKey);
-    return { blobKey, key };
-  }
+export function createAppRuntimeEngineKeyResolver(
+  createLocalKeyring: LocalKeyringFactory | undefined,
+  derivationTimeoutMs = KEY_DERIVATION_TIMEOUT_MS,
+): AppRuntimeEngineKeyResolver {
+  let cachedKeyring: LocalKeyring | null = null;
+  let queue: Promise<void> = Promise.resolve();
 
-  if (persistence === "opfs-sahpool") {
-    const failHard = createSqliteCipherKeyResolver(undefined);
-    await failHard();
-  }
+  const closeKeyring = (target: LocalKeyring | null, invalidate: boolean) => {
+    if (!target) {
+      return;
+    }
+    try {
+      target.close?.();
+    } catch {
+      // Best-effort cleanup during timeout retirement or unmount.
+    } finally {
+      if (cachedKeyring === target) {
+        cachedKeyring = null;
+        if (invalidate) {
+          createLocalKeyring?.invalidateCachedKeyring?.();
+        }
+      }
+    }
+  };
 
-  const ephemeralDbKeyBytes = randomBytes32();
-  try {
-    return {
-      blobKey: randomBytes32(),
-      key: bytesToHex(ephemeralDbKeyBytes),
-    };
-  } finally {
-    ephemeralDbKeyBytes.fill(0);
-  }
+  return {
+    dispose: () => {
+      closeKeyring(cachedKeyring, false);
+    },
+    resolve: ({ persistence, scopeKey }) => {
+      if (!createLocalKeyring) {
+        if (persistence === "opfs-sahpool") {
+          const failHard = createSqliteCipherKeyResolver(undefined);
+          return failHard().then(() => {
+            throw new Error("Local keyring is required for persistent SQLite.");
+          });
+        }
+        const ephemeralDbKeyBytes = randomBytes32();
+        try {
+          return Promise.resolve({
+            blobKey: randomBytes32(),
+            key: bytesToHex(ephemeralDbKeyBytes),
+          });
+        } finally {
+          ephemeralDbKeyBytes.fill(0);
+        }
+      }
+
+      const operation = queue.then(async () => {
+        const activeKeyring = cachedKeyring ?? createLocalKeyring();
+        cachedKeyring = activeKeyring;
+        return resolveWithTimeout(
+          deriveKeysFromKeyring(activeKeyring, scopeKey),
+          derivationTimeoutMs,
+          () => closeKeyring(activeKeyring, true),
+        );
+      });
+      queue = operation.then(
+        () => undefined,
+        () => undefined,
+      );
+      return operation;
+    },
+  };
 }

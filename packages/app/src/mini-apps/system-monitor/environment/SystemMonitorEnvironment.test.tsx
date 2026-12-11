@@ -328,6 +328,12 @@ test("useSystemEnvironment integrates AppRuntimeMachine lifecycle with live runt
   const transport: EngineTransport = {
     async close() {},
     async execute(command) {
+      if (command.method === "migrateSchema") {
+        return {
+          kind: "migrated",
+          result: { schemaVersion: 25, tableCount: 74 },
+        };
+      }
       if (command.method !== "getSliceSnapshot") {
         return { kind: "closed" };
       }

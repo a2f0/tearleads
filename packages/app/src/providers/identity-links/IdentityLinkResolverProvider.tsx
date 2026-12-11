@@ -1,11 +1,10 @@
 import { createContext, useContext, useMemo } from "react";
-import { useOptionalAppCapabilities } from "../host/AppCapabilitiesProvider";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import {
   useOptionalTearleads,
   useOptionalTearleadsRuntime,
 } from "../sdk/TearleadsProvider";
-import { identityLinkAppUrl } from "./identityLinkAppUrl";
+import { createIdentityLinkForUser } from "./useIdentityLinks";
 
 /**
  * Resolves another user's identity link for display surfaces. A new value is
@@ -23,7 +22,6 @@ export const IdentityLinkResolverContext =
 
 export function useIdentityLinkResolver(): IdentityLinkResolver {
   const explicit = useContext(IdentityLinkResolverContext);
-  const hasCapabilities = useOptionalAppCapabilities() !== null;
   const hostConfig = useOptionalAppHostConfig();
   const sdk = useOptionalTearleads();
   const runtime = useOptionalTearleadsRuntime();
@@ -37,7 +35,6 @@ export function useIdentityLinkResolver(): IdentityLinkResolver {
   const derived = useMemo<IdentityLinkResolver | null>(() => {
     if (
       explicit !== null ||
-      !hasCapabilities ||
       sdk === null ||
       !hasRuntime ||
       apiBaseUrl === null ||
@@ -46,15 +43,13 @@ export function useIdentityLinkResolver(): IdentityLinkResolver {
       return null;
     }
     return {
-      createLinkFor: async (userId: string) =>
-        sdk.userIdentities.createLinkFor(
+      createLinkFor: (userId: string) =>
+        createIdentityLinkForUser({
+          apiBaseUrl,
+          identityLinkWebUrl,
+          sdk,
           userId,
-          identityLinkAppUrl({
-            apiBaseUrl,
-            configuredUrl: identityLinkWebUrl,
-            currentHref: window.location.href,
-          }),
-        ),
+        }),
       isCurrent: () => {
         const current = sdk.runtime.input();
         return (
@@ -69,7 +64,6 @@ export function useIdentityLinkResolver(): IdentityLinkResolver {
     authUserId,
     domainScope,
     explicit,
-    hasCapabilities,
     hasRuntime,
     identityLinkWebUrl,
     sdk,
@@ -78,6 +72,7 @@ export function useIdentityLinkResolver(): IdentityLinkResolver {
 
   const resolver = explicit ?? derived;
   if (!resolver) {
+    // Error string kept stable for existing unit tests asserting this message.
     throw new Error(
       "useIdentityLinkResolver must be used within an IdentityLinkResolverProvider.",
     );

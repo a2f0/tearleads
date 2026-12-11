@@ -52,6 +52,9 @@ async function installGeneratedIdentity(
     seedPhrase,
     signingKeyPair,
   });
+  // Opt-in `rust-engine` mode disables legacy `DatabaseProvider`, so legacy
+  // SQLite root container bootstrapping cannot run yet; root container creation
+  // will route through the Rust engine once Section 2 workflow parity lands.
   if (!input.skipLegacyDatabaseBootstrap) {
     // Another tab's transaction can hold the statements off; they did not run,
     // so they run again rather than fail an automatic generation that is not

@@ -69,6 +69,13 @@ function ManagedDatabaseProvider({ children }: PropsWithChildren) {
   );
 }
 
+/**
+ * Owns the legacy SQLite worker database runtime.
+ *
+ * `disabled` is fixed for the lifetime of an `AppRuntimeProvider` mount (when
+ * `engineRuntimeMode === "rust-engine"`): toggling it after mount intentionally
+ * remounts the subtree so legacy and Rust engine handles are never mixed.
+ */
 export function DatabaseProvider({
   children,
   disabled = false,

@@ -2,13 +2,11 @@ import {
   createUnavailableDirectCheckout,
   type DirectCheckoutCapability,
 } from "@tearleads/client-sdk";
+import { createContext, type PropsWithChildren, useContext } from "react";
 import {
-  createContext,
-  type PropsWithChildren,
-  useContext,
-  useRef,
-} from "react";
-import { useOptionalAppCapabilities } from "../host/AppCapabilitiesProvider";
+  useOncePerMount,
+  useOptionalAppCapabilities,
+} from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 
 const DirectCheckoutContext = createContext<DirectCheckoutCapability | null>(
@@ -22,14 +20,13 @@ const DirectCheckoutContext = createContext<DirectCheckoutCapability | null>(
  */
 export function DirectCheckoutProvider({ children }: PropsWithChildren) {
   const { createDirectCheckout } = useAppHostConfig();
-  const checkoutRef = useRef<DirectCheckoutCapability | null>(null);
-  if (!checkoutRef.current) {
-    checkoutRef.current = createDirectCheckout
+  const checkout = useOncePerMount<DirectCheckoutCapability>(() =>
+    createDirectCheckout
       ? createDirectCheckout()
-      : createUnavailableDirectCheckout();
-  }
+      : createUnavailableDirectCheckout(),
+  );
   return (
-    <DirectCheckoutContext.Provider value={checkoutRef.current}>
+    <DirectCheckoutContext.Provider value={checkout}>
       {children}
     </DirectCheckoutContext.Provider>
   );

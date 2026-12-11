@@ -3,8 +3,7 @@ import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
 import type { MutableRefObject } from "react";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
-import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
-import { resolveAppRuntimeEngineKeys } from "./appRuntimeEngineKeys";
+import type { AppRuntimeEngineKeyResolver } from "./appRuntimeEngineKeys";
 import type { AppRuntimeEvent } from "./appRuntimeMachine";
 import type { EngineHostContextValue } from "./EngineProvider";
 
@@ -15,10 +14,8 @@ export type AsyncRuntimeStep = (
 
 export interface BridgeDynamicRefs {
   readonly bootstrapSystem: MutableRefObject<AsyncRuntimeStep | undefined>;
-  readonly createLocalKeyring: MutableRefObject<
-    LocalKeyringFactory | undefined
-  >;
   readonly engineHost: MutableRefObject<EngineHostContextValue | null>;
+  readonly keyResolver: MutableRefObject<AppRuntimeEngineKeyResolver>;
   readonly localIdentityNamespace: MutableRefObject<string | null>;
   readonly logError: MutableRefObject<
     (message: string | Error, cause?: unknown) => void
@@ -52,8 +49,7 @@ async function openEngineForGeneration(params: {
   const activePersistence = refs.persistence.current;
   let blobKey: Uint8Array | null = null;
   try {
-    const keys = await resolveAppRuntimeEngineKeys({
-      createLocalKeyring: refs.createLocalKeyring.current,
+    const keys = await refs.keyResolver.current.resolve({
       persistence: activePersistence,
       scopeKey,
     });
