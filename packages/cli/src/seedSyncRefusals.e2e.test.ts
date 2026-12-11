@@ -221,6 +221,7 @@ function assertAllRefusalFixturesPresent(
     "two_factor_required",
     "request_too_large",
     "rekey_attempts_exhausted",
+    "peer_ownership_terminal",
     "incoming_update_quarantined",
     "move_access_denied",
     "move_partially_applied",
@@ -328,7 +329,7 @@ async function runSeedCli(
   );
 }
 
-test("seed-sync-refusals seeds live remote fixtures and exports a .tbu archive whose 15 local fixtures stay inert during online sync", async () => {
+test("seed-sync-refusals seeds live remote fixtures and exports a .tbu archive whose 16 local fixtures stay inert during online sync", async () => {
   const account = await registerCliTestAccount(apiBaseUrl);
   const outDir = createTempDir();
   const dataDir = createTempDir();
@@ -347,7 +348,7 @@ test("seed-sync-refusals seeds live remote fixtures and exports a .tbu archive w
     "Seeded remote refusal fixtures:",
   );
   expect(cli.output.stdout.join("\n")).toContain(
-    "Seeded 15 local refusal/recovery fixtures",
+    "Seeded 16 local refusal/recovery fixtures",
   );
   expect(cli.output.stdout.join("\n")).toContain("local_sync_notices");
 
@@ -441,7 +442,7 @@ test("seed-sync-refusals reruns idempotently with --force, supports --skip-remot
   expect(afterRerun.readOnlySharedFolderCount).toBe(1);
   expect(afterRerun.readOnlySharedDocCount).toBe(1);
 
-  // --skip-remote exports all 15 local fixtures without re-seeding remote state.
+  // --skip-remote exports all 16 local fixtures without re-seeding remote state.
   const localOnlyPath = join(outDir, "local-only.tbu");
   expect(await runSeedCli(cli, localOnlyPath, ["--skip-remote"])).toBe(0);
   expect(cli.output.stdout.join("\n")).toContain(

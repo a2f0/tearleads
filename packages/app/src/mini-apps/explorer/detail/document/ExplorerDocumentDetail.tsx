@@ -16,6 +16,7 @@ import {
   MiniAppPanel,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
+import { DocumentSecurityIncidentBanner } from "../../../../components/security-incidents/ObjectSecurityIncidentBanner";
 import { getDocumentTypeDefinition } from "../../../../document-types/registry";
 import {
   type DocumentFindInitialQueryContextValue,
@@ -453,6 +454,7 @@ export function ExplorerDocumentDetail(params: ExplorerDocumentDetailProps) {
           {params.refreshError}
         </MiniAppStatus>
       ) : null}
+      <DocumentSecurityIncidentBanner document={params.selectedDocument} />
       <DocumentAttentionBannerView
         banner={banner}
         controls={params.bannerControls}

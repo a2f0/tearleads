@@ -89,7 +89,7 @@ test("load ignores stale requests and does not interrupt in-flight mutations", (
     "loading",
   );
 
-  // Stale rename-finished is ignored; matching one settles cleanly.
+  // A stale finish is ignored; the matching one settles cleanly.
   expect(
     transitionDevicesState(state, {
       error: "stale",

@@ -4,7 +4,6 @@ import { render } from "@testing-library/react";
 import { useEffect } from "react";
 import type { AppDiagnostics } from "../../src/host/AppDiagnostics";
 import type { CreateSQLiteRuntimeFn } from "../../src/host/AppHostConfig";
-import { createAppHostConfig } from "../../src/host/AppHostConfig";
 import {
   DatabaseProvider,
   useDatabase,
@@ -22,6 +21,7 @@ import {
 import { SyncModeProvider } from "../../src/providers/sync-mode/SyncModeProvider";
 import { createDeferred } from "./databaseRuntimeFactories";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
+import { createHostConfigForTest } from "./testHostConfig";
 
 type DatabaseControls = ReturnType<typeof useDatabase>;
 
@@ -89,7 +89,7 @@ export function renderDatabaseProvider(props: {
   Reflect.set(globalThis, "WebSocket", SilentWebSocket);
   const view = render(
     <AppHostConfigProvider
-      value={createAppHostConfig({
+      value={createHostConfigForTest({
         apiBaseUrl: "http://localhost:3001",
         createLocalKeyring,
         createSQLiteRuntime: props.createSQLiteRuntime,

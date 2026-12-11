@@ -1,5 +1,5 @@
 //! Sync-refusals fixture specifications and public entrypoints
-//! (`seedSyncRefusals*.ts` parity): constructs the exact 15 deterministic local
+//! (`seedSyncRefusals*.ts` parity): constructs the exact 16 deterministic local
 //! SQLite refusal/recovery fixtures (+1 optional device-local
 //! `local_sync_notices` row) and the live remote refusal fixtures (Sync Refusals
 //! folder + Guide, Trashed Refusal Note & Folder, and derived read-only
@@ -35,7 +35,7 @@ pub struct DocumentRefusalSpec {
     pub message: &'static str,
 }
 
-/// All 4 outbound document refusal fixtures matching `seedSyncRefusalsSpecs.ts`.
+/// All 5 outbound document refusal fixtures matching `seedSyncRefusalsSpecs.ts`.
 pub const OUTBOUND_DOCUMENT_REFUSALS: &[DocumentRefusalSpec] = &[
     DocumentRefusalSpec {
         key: "write-access-denied",
@@ -64,6 +64,13 @@ pub const OUTBOUND_DOCUMENT_REFUSALS: &[DocumentRefusalSpec] = &[
         title: "Refusal: Rekey Attempts Exhausted",
         body: "Queued edit paused after repeated update-ID rekey attempts failed following lost acknowledgements.",
         message: "Repeated update ID rekey attempts were exhausted after lost acknowledgements.",
+    },
+    DocumentRefusalSpec {
+        key: "original-writer-offline",
+        code: "peer_ownership_terminal",
+        title: "Refusal: Original Writer Offline",
+        body: "Queued edit builds on another writer's change that a server restore lost. It syncs once that writer edits the document again, which sends the lost change.",
+        message: "Document peer is owned by another user (409 document_sync_peer_owned).",
     },
 ];
 
@@ -267,9 +274,10 @@ pub struct SeedSyncRefusalsLocalResult {
     pub detached_pending_folder_move_id: String,
     /// Detached retained folder ID (`dormant_container_metadata`).
     pub detached_retained_folder_id: String,
-    /// All 11 seeded document `local_id`s.
+    /// The `local_id`s of 11 of the 12 seeded documents; the offline original
+    /// writer's refused edit is not listed.
     pub document_local_ids: RefusalDocumentLocalIds,
-    /// Total fixtures seeded (`15`, or `16` when `include_local_sync_notice` is true).
+    /// Total fixtures seeded (`16`, or `17` when `include_local_sync_notice` is true).
     pub fixture_count: usize,
     /// Seeded `local_sync_notices` ID when `include_local_sync_notice` is true.
     pub notice_id: Option<String>,
