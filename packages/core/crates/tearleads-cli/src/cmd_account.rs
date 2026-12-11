@@ -190,6 +190,10 @@ pub(crate) fn run_ls<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                     },
                     tracer,
                 )?;
+                tracer.event(&format!(
+                    "synced {} org(s), {} container(s)",
+                    summary.organization_count, summary.container_count
+                ));
                 let containers = list_all_containers(store.db_mut())?;
                 Ok((containers, summary.skipped_paused_organization_ids))
             },

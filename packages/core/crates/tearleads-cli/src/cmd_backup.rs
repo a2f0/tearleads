@@ -179,6 +179,13 @@ fn open_backup_source_store<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             return Err(err);
         }
     };
+    tracer.event(&format!(
+        "synced {} org(s), {} container(s), {} document(s), {} hydrated blob(s)",
+        summary.organization_count,
+        summary.container_count,
+        summary.document_count,
+        summary.hydrated_blob_count
+    ));
     Ok((store, summary.skipped_paused_organization_ids))
 }
 
