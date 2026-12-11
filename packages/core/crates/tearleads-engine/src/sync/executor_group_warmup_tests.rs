@@ -287,13 +287,42 @@ fn collect_projection_group_refs_reads_served_state_and_manifest_org() {
     assert_eq!(targets[0].head.version, 2);
 }
 
+fn make_policy_mock_http(
+    proj_resp: HttpResponse,
+    group_id: &str,
+    policy_resp: Value,
+) -> (
+    DynamicMockHttp<impl FnMut(&tearleads_client::ports::HttpRequest) -> HttpResponse>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let expected_suffix = format!("/principals/group/{group_id}/policy");
+    let fetches = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fetches_ref = std::sync::Arc::clone(&fetches);
+    let http = DynamicMockHttp::new(move |req| {
+        if req.url.ends_with("/containers/writer-projections/query") {
+            proj_resp.clone()
+        } else {
+            assert!(
+                req.url.ends_with(&expected_suffix),
+                "unexpected request URL: {}",
+                req.url
+            );
+            fetches_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ok_json_response(&policy_resp)
+        }
+    });
+    (http, fetches)
+}
+
 #[test]
 fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
     let mut test_rng = TestRng(17);
-    let org_id = "org-real";
-    let container_id = "ctr-group-1";
-    let group_id = "grp-real";
-    let now_iso = "2026-04-07T12:00:00.000Z";
+    let (org_id, container_id, group_id, now_iso) = (
+        "org-real",
+        "ctr-group-1",
+        "grp-real",
+        "2026-04-07T12:00:00.000Z",
+    );
     let alice = UserActor::new(&mut test_rng, org_id, "alice", "root");
     let grp = build_signed_group_policy_bundle(group_id, &alice, now_iso);
     let valid_proj = build_group_granted_container_projection(
@@ -303,12 +332,10 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
         org_id,
         now_iso,
     );
-    // Notice `container.grant` places the group head on `state.referencedPrincipalHeads`
-    // (NOT `event.body.referencedPrincipalHeads`), exercising Major 1 end-to-end.
     assert!(valid_proj["path"][0]["event"]["body"]["referencedPrincipalHeads"].is_null());
 
-    // 1. Forged projection claiming `evil-org` + tampered signature MUST fail
-    // verification and MUST NOT pin `grp-real` to `evil-org` in SQLite!
+    // 1. Forged projection claiming `evil-org` MUST fail signature verification
+    // AFTER staging `grp-real` and MUST NOT pin `grp-real` to `evil-org` in SQLite!
     let mut forged_proj = valid_proj.clone();
     forged_proj["organizationId"] = json!("evil-org");
     forged_proj["path"][0]["manifest"]["organizationId"] = json!("evil-org");
@@ -320,15 +347,11 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
     let mut exec =
         DefaultSyncLaneExecutor::new(alice.author.clone(), alice.caller_keys(), "note", 77);
     let clock = FixedClock(1_765_000_000_000);
-    let forged_resp = encode_container_query_response(&[&forged_proj]);
-    let policy_resp = grp.policy_bundle.clone();
-    let mut forged_http = DynamicMockHttp::new(move |req| {
-        if req.url.ends_with("/containers/writer-projections/query") {
-            forged_resp.clone()
-        } else {
-            ok_json_response(&policy_resp)
-        }
-    });
+    let (mut forged_http, policy_fetches) = make_policy_mock_http(
+        encode_container_query_response(&[&forged_proj]),
+        group_id,
+        grp.policy_bundle.clone(),
+    );
     let mut client = authed_mock_client(&mut forged_http, &clock);
     let mut held = HeldProjectionCitations::default();
     let err = fetch_and_verify_container_projection(
@@ -340,9 +363,13 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
         now_iso,
     )
     .unwrap_err();
+    assert_eq!(policy_fetches.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(
-        !err.to_string().is_empty(),
-        "forged group-granted projection must be rejected"
+        matches!(err, super::SyncError::Keying(_))
+            && err
+                .to_string()
+                .contains("access event signature verification failed"),
+        "expected access event signature verification failure, got: {err:?}"
     );
     assert!(
         get_principal_policy_checkpoint(&mut storage, "group", group_id)
@@ -350,22 +377,14 @@ fn group_granted_projection_warms_after_verify_and_forged_never_pins_policy() {
             .is_none(),
         "forged projection MUST NOT pin group policy owner in SQLite"
     );
-    assert!(
-        !exec.group_policies().contains_key(group_id),
-        "forged projection MUST NOT pollute executor group_policies cache"
-    );
+    assert!(!exec.group_policies().contains_key(group_id));
 
-    // 2. Now serve the valid group-granted projection: must warm `grp-real`,
-    // verify the container projection, unwrap the group KEM key, and commit pin.
-    let valid_resp = encode_container_query_response(&[&valid_proj]);
-    let policy_resp2 = grp.policy_bundle;
-    let mut valid_http = DynamicMockHttp::new(move |req| {
-        if req.url.ends_with("/containers/writer-projections/query") {
-            valid_resp.clone()
-        } else {
-            ok_json_response(&policy_resp2)
-        }
-    });
+    // 2. Serve valid group-granted projection: warms, verifies, unwraps KEM, commits pin.
+    let (mut valid_http, _) = make_policy_mock_http(
+        encode_container_query_response(&[&valid_proj]),
+        group_id,
+        grp.policy_bundle,
+    );
     let mut client2 = authed_mock_client(&mut valid_http, &clock);
     let verified = fetch_and_verify_container_projection(
         &mut exec,

@@ -438,3 +438,50 @@ fn historical_authorization_builder_verifies_and_rejects_tampered_target_hash() 
         "unexpected error: {tampered}"
     );
 }
+
+#[test]
+fn parse_document_sync_response_handles_authorization_targets_field() {
+    let base_update = json!({
+        "id": "u-1",
+        "documentId": "doc-1",
+        "accessEpoch": 1,
+        "authorFingerprint": "a".repeat(64),
+        "createdAt": "2026-04-07T00:00:00.000Z",
+        "dependencyVersionVector": "",
+        "partialStartVersionVector": "",
+        "partialEndVersionVector": "",
+        "plaintextHash": "b".repeat(64),
+        "encryptedData": "{}",
+        "writeHeader": { "version": 1 },
+        "authorizationTargets": [{
+            "containerId": "ctr-1",
+            "containerManifestHash": "c".repeat(64),
+            "containerKeyEpochId": "ep-1",
+            "containerKeyEpoch": 1
+        }]
+    });
+    let resp = json!({
+        "documentId": "doc-1",
+        "acceptedOutgoingUpdateIds": [],
+        "commitLsn": "0/0",
+        "commitLsnMode": "untracked",
+        "contentKeyBundles": [],
+        "pullPage": {
+            "hasMore": false,
+            "nextCursor": null,
+            "throughUpdateCount": 1,
+            "throughUpdateId": "u-1"
+        },
+        "updates": [base_update]
+    });
+    let parsed =
+        super::document_sync_wire::parse_document_sync_response(&resp, "doc-1", 1).unwrap();
+    assert_eq!(parsed.updates.len(), 1);
+    let targets = parsed.updates[0].authorization_targets.as_ref().unwrap();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0]["containerId"], "ctr-1");
+
+    let mut bad = resp;
+    bad["updates"][0]["authorizationTargets"] = json!("invalid");
+    assert!(super::document_sync_wire::parse_document_sync_response(&bad, "doc-1", 1).is_err());
+}

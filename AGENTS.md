@@ -44,6 +44,9 @@ Run the smallest command that matches the handoff risk:
   the SDK, then run workspace tests. Also prepares Electrobun except for API/SDK.
   Use `@tearleads/api`, `app`, or `@tearleads/client-sdk`.
   Focused tests do not replace static or TypeScript gates.
+- `bun run test:rust-live-api`: boot `@tearleads/api/test-runtime` + PGlite +
+  real WebSocket `RealtimeGateway` and run the Rust `live_api_parity` suite
+  against it.
 - `bun run lint:biome:promises`: builds the SDK's public declarations, then
   checks production promises in API, SDK, app, app-domain, crypto, and
   diagnostics. In `lint:biome` and `check:fast`; its separate

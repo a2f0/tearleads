@@ -17,6 +17,7 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
+use tearleads_core::canonical::compare_canonical_strings;
 use zeroize::Zeroizing;
 
 use crate::crdt::{encode_base64, encode_version_vector, export_updates_since};
@@ -263,7 +264,9 @@ fn build_document_create_plan<R: RngPort + ?Sized>(
         "linkedContainerIds": [container_id],
     }))?;
     let mut sorted_deps = target.dep_hashes.clone();
-    sorted_deps.sort();
+    // Canonical UTF-16 code-unit order matching `compareCanonicalStrings` in
+    // `packages/crypto/src/primitives/canonicalOrdering.ts`.
+    sorted_deps.sort_by(|a, b| compare_canonical_strings(a, b));
     sorted_deps.dedup();
     let signed_bundle = sign_document_content_key_bundle(
         rng,

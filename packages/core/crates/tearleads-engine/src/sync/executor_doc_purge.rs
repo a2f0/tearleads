@@ -243,7 +243,8 @@ where
         document_id,
         now_iso,
     )?;
-    let (org_id, cid, doc_mh, auth_hashes, path_refs) = extract_purge_plan_inputs(&doc_projection)?;
+    let (org_id, cid, doc_mh, auth_hashes, path_refs, matched_path_entry) =
+        extract_purge_plan_inputs(&doc_projection)?;
     let ctr_mh = auth_hashes
         .last()
         .ok_or_else(|| SyncError::Protocol("empty authorizing path for purge".to_owned()))?;
@@ -276,7 +277,7 @@ where
         "event": signed.event,
     });
     let proof = submit_document_purge(client, document_id, &req_body)?;
-    let verified_path = extract_verified_container_path_json(&doc_projection)?;
+    let verified_path = extract_verified_container_path_json(matched_path_entry)?;
     let policies = build_optional_policies(exec.group_policies());
     verify_and_commit_document_purge_proof(
         storage,
@@ -295,7 +296,7 @@ where
 #[allow(clippy::type_complexity)]
 fn extract_purge_plan_inputs(
     doc_projection: &Value,
-) -> Result<(String, String, String, Vec<String>, Vec<Value>), SyncError> {
+) -> Result<(String, String, String, Vec<String>, Vec<Value>, &Value), SyncError> {
     let org_id = extract_doc_org_id(doc_projection)?;
     let doc_manifest = doc_projection
         .get("documentManifest")
@@ -314,7 +315,7 @@ fn extract_purge_plan_inputs(
         .and_then(Value::as_str)
         .ok_or_else(|| SyncError::Protocol("invalid linked container id".to_owned()))?
         .to_owned();
-    let auth_path_arr = doc_projection
+    let matched_entry = doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
         .and_then(|arr| {
@@ -328,7 +329,11 @@ fn extract_purge_plan_inputs(
                     == Some(cid.as_str())
             })
         })
-        .and_then(|p| p.get("path"))
+        .ok_or_else(|| {
+            SyncError::Protocol("document purge authorizing path unavailable".to_owned())
+        })?;
+    let auth_path_arr = matched_entry
+        .get("path")
         .and_then(Value::as_array)
         .ok_or_else(|| {
             SyncError::Protocol("document purge authorizing path unavailable".to_owned())
@@ -346,7 +351,7 @@ fn extract_purge_plan_inputs(
         auth_hashes.push(mh.to_owned());
         path_refs.push(json!({ "containerId": node_cid, "manifestHash": mh }));
     }
-    Ok((org_id, cid, doc_mh, auth_hashes, path_refs))
+    Ok((org_id, cid, doc_mh, auth_hashes, path_refs, matched_entry))
 }
 
 /// Fetches `GET /documents/{document_id}/purge`, verifies against trusted signers,
