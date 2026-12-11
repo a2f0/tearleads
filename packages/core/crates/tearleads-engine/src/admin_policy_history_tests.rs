@@ -27,14 +27,14 @@ use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
-const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
-const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
+pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const GROUP_ID: &str = "22222222-2222-4222-8222-222222222222";
 const MEMBER_GRP: &str = "33333333-3333-4333-8333-333333333333";
-const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const BOB: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-const SIGNED_AT: &str = "2026-04-01T12:00:00.000Z";
+pub(crate) const ALICE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+pub(crate) const BOB: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+pub(crate) const SIGNED_AT: &str = "2026-04-01T12:00:00.000Z";
 
-fn admin_client<'a>(
+pub(crate) fn admin_client<'a>(
     http: &'a mut ScriptedHttp,
     clock: &'a FixedClock,
 ) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
@@ -50,7 +50,7 @@ fn admin_client<'a>(
     client
 }
 
-fn wire_state(out: &crate::admin::policy_types::SignedPrincipalPolicyOutput) -> Value {
+pub(crate) fn wire_state(out: &crate::admin::policy_types::SignedPrincipalPolicyOutput) -> Value {
     let mut st = out.request_json["state"].clone();
     st.as_object_mut().unwrap().insert(
         "stateHash".to_owned(),
@@ -59,7 +59,7 @@ fn wire_state(out: &crate::admin::policy_types::SignedPrincipalPolicyOutput) -> 
     st
 }
 
-fn chain_entry(out: &crate::admin::policy_types::SignedPrincipalPolicyOutput) -> Value {
+pub(crate) fn chain_entry(out: &crate::admin::policy_types::SignedPrincipalPolicyOutput) -> Value {
     json!({
         "state": wire_state(out),
         "projection": out.request_json["projection"],
@@ -67,7 +67,7 @@ fn chain_entry(out: &crate::admin::policy_types::SignedPrincipalPolicyOutput) ->
     })
 }
 
-fn build_three_version_group_chain(
+pub(crate) fn build_three_version_group_chain(
     rng: &mut TestRng,
     alice: &TestIdentityKeys,
     bob: &TestIdentityKeys,

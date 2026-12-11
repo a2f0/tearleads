@@ -15,6 +15,7 @@ use tearleads_core::keying::principal::{
 };
 use tearleads_core::keying::{Obligations, read_artifact};
 use tearleads_core::pqc::ml_dsa87_sign;
+use zeroize::Zeroizing;
 
 use super::org_create::CreateOrganizationResponse;
 use super::wire::{req_non_empty_str, req_obj};
@@ -131,9 +132,9 @@ pub fn sign_organization_replacement_authorization<R: RngPort + ?Sized>(
         "replacementAuthorization",
         organization_replacement_frame,
     )??;
-    let mut hedge = [0_u8; 32];
-    rng.fill_bytes(&mut hedge)?;
-    let sig = ml_dsa87_sign(&frame, signing_secret_key, &hedge, &[], false)?;
+    let mut hedge = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *hedge)?;
+    let sig = ml_dsa87_sign(&frame, signing_secret_key, &*hedge, &[], false)?;
     let mut signed = unsigned.clone();
     signed.signature = encode_canonical_base64(&sig);
     verify_replacement_signature(&signed.to_json(), signing_public_key)?;

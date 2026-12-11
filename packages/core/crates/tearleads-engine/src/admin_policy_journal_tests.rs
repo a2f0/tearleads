@@ -16,6 +16,7 @@ use crate::admin::policy_mutations_ops::{
     build_initial_organization_policy,
 };
 use crate::admin_policy_tests::TestIdentityKeys;
+use crate::sync::SyncError;
 use crate::sync::http::SessionContext;
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -317,4 +318,87 @@ fn durable_policy_journal_recovery_conflict_abandon_and_discard_unreadable() {
         read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap(),
         JournalReadResult::Empty
     );
+}
+
+#[test]
+fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
+    let dir = TempTestDir::new("admin-pj-edge");
+    let mut db = open_chacha_db(&dir, "pj-edge.db", 73);
+    let clock = FixedClock(1_765_000_000_000);
+    let mut rng = TestRng(0x73);
+    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+    let (scope, _, _, del_mut, _) = build_journal_fixture(&mut rng, &alice);
+
+    // 1. 401 two_factor_required is a certified initial refusal and deletes the journal row.
+    let mut http_2fa = ScriptedHttp::new(vec![json_resp(
+        401,
+        &json!({ "code": "two_factor_required", "error": "2fa required" }),
+    )]);
+    let mut client_2fa = admin_client(&mut http_2fa, &clock);
+    let outcome = submit_journaled_principal_mutation(
+        &mut db,
+        &mut client_2fa,
+        &mut rng,
+        &scope,
+        &del_mut,
+        &alice.dsa_pk,
+        &alice.dsa_sk,
+        None,
+    )
+    .unwrap();
+    assert!(matches!(
+        outcome,
+        JournalSubmitOutcome::InitialRefusal {
+            error: SyncError::TwoFactorRequired { .. }
+        }
+    ));
+    drop(client_2fa);
+    assert_eq!(http_2fa.seen.len(), 1);
+    assert_eq!(
+        read_journaled_principal_mutation(&mut db, &scope, &alice.dsa_pk).unwrap(),
+        JournalReadResult::Empty
+    );
+
+    // 2. 202 without a wait hook returns PreparationExhausted with Retry-After capped at 60_000 ms.
+    let mut prep_202 = json_resp(
+        202,
+        &json!({ "code": "principal_history_preparation_pending", "committed": false, "progressToken": "pt-1" }),
+    );
+    prep_202.headers.push(tearleads_client::ports::HttpHeader {
+        name: "Retry-After".to_owned(),
+        value: "999999".to_owned(),
+    });
+    let mut http_no_hook = ScriptedHttp::new(vec![prep_202.clone()]);
+    let mut client_no_hook = admin_client(&mut http_no_hook, &clock);
+    let no_hook_err = client_no_hook.get_json("/test", true).unwrap_err();
+    assert!(matches!(
+        no_hook_err,
+        SyncError::PreparationExhausted {
+            attempts: 1,
+            retry_after_ms: Some(60_000),
+            ..
+        }
+    ));
+
+    // 3. 202 followed by ambiguous 503 (without rollback proof) -> AmbiguousPreparationOutcome.
+    let mut http_amb = ScriptedHttp::new(vec![
+        prep_202.clone(),
+        json_resp(503, &json!({ "error": "upstream interrupted" })),
+    ]);
+    let mut client_amb = admin_client(&mut http_amb, &clock);
+    client_amb.set_preparation_wait_hook(|_| {});
+    assert!(matches!(
+        client_amb.get_json("/test", true),
+        Err(SyncError::AmbiguousPreparationOutcome(_))
+    ));
+
+    // 4. Exhausting max_preparation_attempts with wait hook -> PreparationExhausted { attempts: 2 }.
+    let mut http_ex = ScriptedHttp::new(vec![prep_202.clone(), prep_202]);
+    let mut client_ex = admin_client(&mut http_ex, &clock);
+    client_ex.set_max_preparation_attempts(2);
+    client_ex.set_preparation_wait_hook(|_| {});
+    assert!(matches!(
+        client_ex.get_json("/test", true),
+        Err(SyncError::PreparationExhausted { attempts: 2, .. })
+    ));
 }

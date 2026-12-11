@@ -14,6 +14,9 @@ use tearleads_client::repos::org_read_model::{
 };
 
 use super::http::AdminHttpClient;
+use super::org_read_model_machine::{
+    ReconcileEvent, ReconcileState, ReconcileStep, RecoveryBudget, transition_reconcile,
+};
 pub use super::org_read_model_parse::parse_org_read_model_page;
 use super::wire::push_query_param;
 use crate::sync::{SyncError, validate_path_segment};
@@ -28,7 +31,6 @@ pub const ORGANIZATION_READ_MODEL_CURSOR_INVALID_CODE: &str =
     "organization_read_model_cursor_invalid";
 
 const MAX_READ_MODEL_PAGES: usize = 100;
-const MAX_STALE_RETRIES: usize = 1;
 
 /// Materialized local read-model snapshot for one organization.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +104,7 @@ pub struct ParsedOrgReadModelPage {
 ///   requester-scoped local projections.
 /// - On `400` with `code = "organization_read_model_cursor_invalid"`, retries
 ///   once with an unconditional snapshot request.
-/// - On membership binding failure (`RepoError::CorruptRow` / `InvalidInput`),
+/// - On membership binding corruption (`RepoError::CorruptRow`),
 ///   purges the corrupted shared projection once and restarts from a snapshot.
 /// - Caps pagination at `MAX_READ_MODEL_PAGES` (100) and refuses non-advancing
 ///   `hasMore` cursors.
@@ -134,16 +136,18 @@ where
     } else {
         load_applied_org_read_model_cursor(storage, organization_id, requester_user_id)?
     };
-    let mut expected_local_cursor = if started_denied {
+    let expected_local_cursor = if started_denied {
         load_org_read_model_state(storage, organization_id)?.map(|s| s.cursor)
     } else {
         initial_cursor.clone()
     };
-    let mut request_cursor = initial_cursor;
-    let mut retried_invalid_cursor = false;
-    let mut retried_binding_failure = false;
-    let mut stale_retries = 0_usize;
-    let mut pages_applied = 0_usize;
+    let mut state = ReconcileState {
+        request_cursor: initial_cursor,
+        expected_local_cursor,
+        recovery: RecoveryBudget::Full,
+        stale_retries: 0,
+        pages_applied: 0,
+    };
 
     for _ in 0..MAX_READ_MODEL_PAGES {
         let resp = match fetch_read_model_page(
@@ -151,25 +155,31 @@ where
             client,
             organization_id,
             requester_user_id,
-            request_cursor.as_deref(),
+            state.request_cursor.as_deref(),
             now_iso,
         ) {
             Ok(Some(v)) => v,
             Ok(None) => return Ok(OrgReadModelReconcileOutcome::AccessDenied),
-            Err(err)
-                if is_invalid_cursor_error(&err)
-                    && request_cursor.is_some()
-                    && !retried_invalid_cursor =>
-            {
-                request_cursor = None;
-                retried_invalid_cursor = true;
-                continue;
+            Err(err) if is_invalid_cursor_error(&err) => {
+                match transition_reconcile(state, ReconcileEvent::InvalidCursor(err))? {
+                    ReconcileStep::Continue(next) => {
+                        state = next;
+                        continue;
+                    }
+                    ReconcileStep::PurgeAndContinue(_) | ReconcileStep::Complete { .. } => {
+                        return Err(SyncError::Protocol(
+                            "unexpected reconcile transition on invalid cursor".to_owned(),
+                        ));
+                    }
+                }
             }
             Err(err) => return Err(err),
         };
 
         let page = parse_org_read_model_page(&resp, organization_id)?;
-        if page.has_more && Some(page.next_cursor.as_str()) == expected_local_cursor.as_deref() {
+        if page.has_more
+            && Some(page.next_cursor.as_str()) == state.expected_local_cursor.as_deref()
+        {
             return Err(SyncError::Protocol(
                 "organization read-model page did not advance its cursor".to_owned(),
             ));
@@ -179,46 +189,38 @@ where
             storage,
             &page,
             requester_user_id,
-            expected_local_cursor.clone(),
+            state.expected_local_cursor.clone(),
             now_iso,
         )?;
-        match apply_org_read_model_response(storage, &apply_input) {
-            Ok(ApplyOrgReadModelOutcome::Stale) => {
-                if stale_retries >= MAX_STALE_RETRIES {
-                    return Err(SyncError::Protocol(
-                        "organization read-model cursor moved concurrently past retry budget"
-                            .to_owned(),
-                    ));
-                }
-                stale_retries += 1;
-                let refreshed =
-                    load_org_read_model_state(storage, organization_id)?.map(|s| s.cursor);
-                expected_local_cursor.clone_from(&refreshed);
-                request_cursor = refreshed;
-            }
+        let event = match apply_org_read_model_response(storage, &apply_input) {
+            Ok(ApplyOrgReadModelOutcome::Stale) => ReconcileEvent::Stale {
+                refreshed_cursor: load_org_read_model_state(storage, organization_id)?
+                    .map(|s| s.cursor),
+            },
             Ok(ApplyOrgReadModelOutcome::Applied | ApplyOrgReadModelOutcome::AlreadyApplied) => {
-                pages_applied += 1;
-                let refreshed =
-                    load_org_read_model_state(storage, organization_id)?.map(|s| s.cursor);
-                expected_local_cursor = refreshed.or_else(|| Some(page.next_cursor.clone()));
-                if !page.has_more {
-                    let snapshot = load_org_read_model_snapshot(storage, organization_id)?;
-                    return Ok(OrgReadModelReconcileOutcome::Reconciled {
-                        pages_applied,
-                        snapshot: Box::new(snapshot),
-                    });
+                ReconcileEvent::Applied {
+                    refreshed_cursor: load_org_read_model_state(storage, organization_id)?
+                        .map(|s| s.cursor),
+                    next_cursor: page.next_cursor,
+                    has_more: page.has_more,
                 }
-                request_cursor = Some(page.next_cursor);
             }
-            Err(RepoError::CorruptRow { .. } | RepoError::InvalidInput(_))
-                if !retried_binding_failure =>
-            {
-                retried_binding_failure = true;
-                purge_org_read_model_projection(storage, organization_id)?;
-                expected_local_cursor = None;
-                request_cursor = None;
-            }
+            Err(err @ RepoError::CorruptRow { .. }) => ReconcileEvent::BindingCorruption(err),
             Err(err) => return Err(SyncError::Repo(err)),
+        };
+        match transition_reconcile(state, event)? {
+            ReconcileStep::Continue(next) => state = next,
+            ReconcileStep::PurgeAndContinue(next) => {
+                purge_org_read_model_projection(storage, organization_id)?;
+                state = next;
+            }
+            ReconcileStep::Complete { pages_applied } => {
+                let snapshot = load_org_read_model_snapshot(storage, organization_id)?;
+                return Ok(OrgReadModelReconcileOutcome::Reconciled {
+                    pages_applied,
+                    snapshot: Box::new(snapshot),
+                });
+            }
         }
     }
 

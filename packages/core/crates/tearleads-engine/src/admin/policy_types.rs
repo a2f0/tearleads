@@ -178,13 +178,21 @@ impl PrincipalHeadRef {
                 "principal head version and keyEpoch must be >= 1".to_owned(),
             ));
         }
+        let state_hash = req_non_empty_str(obj, "stateHash", ctx)?;
+        let key_fingerprint = req_non_empty_str(obj, "keyFingerprint", ctx)?;
+        if !crate::sync::is_sha256_hex(&state_hash) || !crate::sync::is_sha256_hex(&key_fingerprint)
+        {
+            return Err(SyncError::Protocol(
+                "principal head stateHash and keyFingerprint must be 64-hex".to_owned(),
+            ));
+        }
         Ok(Self {
             principal_type,
             principal_id: req_non_empty_str(obj, "principalId", ctx)?,
             version,
             key_epoch,
-            state_hash: req_non_empty_str(obj, "stateHash", ctx)?,
-            key_fingerprint: req_non_empty_str(obj, "keyFingerprint", ctx)?,
+            state_hash,
+            key_fingerprint,
         })
     }
 }

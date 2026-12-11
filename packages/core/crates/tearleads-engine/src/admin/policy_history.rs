@@ -3,6 +3,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::checkpoints::pin_principal_policy_owner;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
 pub use super::policy_history_proof::load_verified_principal_history_entry;
@@ -137,9 +138,7 @@ where
         }
         let body = client.get_json(&path, true)?;
         let slice = parse_policy_page(&body, after_version, None)?;
-        if active_pin.is_none() {
-            active_pin = Some(extract_state_hash(&slice.current_state)?);
-        }
+        assert_or_pin_page_state_hash(&mut active_pin, &slice.current_state)?;
         walk_and_verify_page(
             &mut walk,
             req.principal_type,
@@ -216,6 +215,7 @@ where
     let cp_json = checkpoint_to_json(&checkpoint.pin);
     let mut walk = HistoryWalkState::new();
     let mut after_version: u64 = 0;
+    let mut active_pin = known_hash.clone();
 
     for _ in 0..MAX_HISTORY_PAGES {
         let mut path = "/principals/history".to_owned();
@@ -226,6 +226,7 @@ where
         }
         let body = client.get_json(&path, true)?;
         let slice = parse_policy_page(&body, after_version, req.known_current_state)?;
+        assert_or_pin_page_state_hash(&mut active_pin, &slice.current_state)?;
         walk_and_verify_page(
             &mut walk,
             req.principal_type,
@@ -263,4 +264,26 @@ where
     Err(SyncError::Protocol(
         "projection policy history exceeded maximum page cap".to_owned(),
     ))
+}
+
+fn assert_or_pin_page_state_hash(
+    active_pin: &mut Option<String>,
+    current_state: &Value,
+) -> Result<(), SyncError> {
+    let page_hash = extract_state_hash(current_state)?;
+    match active_pin.as_deref() {
+        Some(expected) if expected != page_hash => {
+            Err(SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::HashMismatch,
+                format!(
+                    "principal history currentState.stateHash mismatch: expected {expected}, got {page_hash}"
+                ),
+            )))
+        }
+        Some(_) => Ok(()),
+        None => {
+            *active_pin = Some(page_hash);
+            Ok(())
+        }
+    }
 }

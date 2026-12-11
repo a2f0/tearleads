@@ -20,6 +20,8 @@ use super::policy_history::principal_history_scope_id;
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
+const MAX_SAFE_TREE_SIZE: u64 = (1_u64 << 53) - 1;
+
 /// Loads one entry from `principal_history_entries` and verifies its Merkle
 /// inclusion proof from `principal_history_nodes` against the stored prefix's
 /// root hash (or explicit `expected_root_hash` / `expected_tree_size`) via
@@ -72,6 +74,11 @@ pub fn load_verified_principal_history_entry<S: StoragePort + ?Sized>(
             "auditPath": audit_hex,
         }
     });
+    if tree_size > MAX_SAFE_TREE_SIZE {
+        return Err(SyncError::Protocol(format!(
+            "principal history tree_size {tree_size} exceeds safe integer bound"
+        )));
+    }
     let item_art = artifact_from_json(&item)?;
     #[allow(clippy::cast_precision_loss)]
     let tree_size_f64 = tree_size as f64;
@@ -98,22 +105,29 @@ fn resolve_root_and_size<S: StoragePort + ?Sized>(
     expected_root_hash: Option<&str>,
     expected_tree_size: Option<u64>,
 ) -> Result<(String, u64), SyncError> {
-    if let (Some(r), Some(s)) = (expected_root_hash, expected_tree_size) {
-        return Ok((r.to_owned(), s));
+    match (expected_root_hash, expected_tree_size) {
+        (Some(r), Some(s)) => Ok((r.to_owned(), s)),
+        (Some(_), None) | (None, Some(_)) => Err(SyncError::Protocol(
+            "expected_root_hash and expected_tree_size must both be provided or both omitted"
+                .to_owned(),
+        )),
+        (None, None) => {
+            let prefix = get_principal_history_prefix(storage, scope_id)?.ok_or_else(|| {
+                SyncError::Protocol(format!(
+                    "no persisted principal history prefix for {scope_id}"
+                ))
+            })?;
+            let root = prefix.root_hash.ok_or_else(|| {
+                SyncError::Protocol(format!(
+                    "persisted prefix for {scope_id} has no Merkle root"
+                ))
+            })?;
+            let size = u64::try_from(prefix.version).map_err(|_| {
+                SyncError::Protocol("persisted prefix version is negative".to_owned())
+            })?;
+            Ok((root, size))
+        }
     }
-    let prefix = get_principal_history_prefix(storage, scope_id)?.ok_or_else(|| {
-        SyncError::Protocol(format!(
-            "no persisted principal history prefix for {scope_id}"
-        ))
-    })?;
-    let root = prefix.root_hash.ok_or_else(|| {
-        SyncError::Protocol(format!(
-            "persisted prefix for {scope_id} has no Merkle root"
-        ))
-    })?;
-    let size = u64::try_from(prefix.version)
-        .map_err(|_| SyncError::Protocol("persisted prefix version is negative".to_owned()))?;
-    Ok((root, size))
 }
 
 fn resolve_merkle_proof_from_storage<S: StoragePort + ?Sized>(

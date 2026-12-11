@@ -7,6 +7,8 @@ use serde_json::json;
 use tearleads_client::ports::{ClockPort, HttpPort};
 
 use super::http::AdminHttpClient;
+#[cfg(test)]
+pub(crate) use super::org_billing_parse::parse_iso_ms as parse_iso_ms_for_test;
 use super::org_billing_parse::{
     parse_iso_ms, parse_native_eligibility, parse_organization_billing,
     parse_organization_billing_history, parse_stripe_options,

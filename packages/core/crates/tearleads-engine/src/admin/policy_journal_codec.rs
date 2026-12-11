@@ -9,6 +9,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::pqc::{ml_dsa87_sign, ml_dsa87_verify};
+use zeroize::Zeroizing;
 
 use super::policy_journal::{AuthoredPrincipalMutation, PrincipalMutationJournalScope};
 use super::policy_mutations::{
@@ -73,9 +74,9 @@ pub fn seal_principal_mutation<R: RngPort + ?Sized>(
         ));
     }
     let bytes = signed_journal_bytes(scope, &serialized_request)?;
-    let mut hedge = [0_u8; 32];
-    rng.fill_bytes(&mut hedge)?;
-    let sig = ml_dsa87_sign(&bytes, signing_secret_key, &hedge, &[], false)?;
+    let mut hedge = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *hedge)?;
+    let sig = ml_dsa87_sign(&bytes, signing_secret_key, &*hedge, &[], false)?;
     if !ml_dsa87_verify(&sig, &bytes, signing_public_key, &[]) {
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::SignerMismatch,

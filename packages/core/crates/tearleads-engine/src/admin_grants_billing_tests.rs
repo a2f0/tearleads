@@ -395,3 +395,48 @@ fn assert_stripe_mutations_and_views(
     let v_local = resolve_organization_billing_view(&local, now_ms);
     assert!(v_local.is_local() && !v_local.can_sync && !v_local.needs_attention());
 }
+
+#[test]
+fn billing_parse_iso_ms_and_revoke_pin_validation() {
+    use crate::admin::org_billing::parse_iso_ms_for_test as parse_iso_ms;
+
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.5Z"), Some(500));
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.05Z"), Some(50));
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00.123456Z"), Some(123));
+    assert_eq!(parse_iso_ms("1970-01-01T02:30:00+02:30"), Some(0));
+    assert_eq!(parse_iso_ms("1969-12-31T19:00:00-05:00"), Some(0));
+    assert!(parse_iso_ms("2024-02-29T00:00:00Z").is_some());
+    assert!(parse_iso_ms("2000-02-29T00:00:00Z").is_some());
+    // Impossible calendar dates must be rejected.
+    assert!(parse_iso_ms("2026-02-29T00:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-02-31T00:00:00Z").is_none());
+    assert!(parse_iso_ms("1900-02-29T00:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-04-31T00:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-04-00T00:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-04-01T24:00:00Z").is_none());
+    assert!(parse_iso_ms("2026-04-01T12:00:00.").is_none());
+    assert!(parse_iso_ms("2026-04-01T12:00:00+25:00").is_none());
+
+    // Malformed retirement pin fails locally before issuing any HTTP request.
+    let dir = TempTestDir::new("admin-rev-pin");
+    let mut db = open_chacha_db(&dir, "rev-pin.db", 52);
+    let clock = FixedClock(1_765_000_000_000);
+    let mut http = ScriptedHttp::new(vec![]);
+    let mut client = admin_client(&mut http, &clock);
+    let err = revoke_container_grant(
+        &mut db,
+        &mut client,
+        "ctr-1",
+        &json!({}),
+        Some(PrincipalGrantRetirementPin {
+            organization_id: ORG_ID,
+            principal_id: MEMBERS_GRP,
+            policy_state_hash: "not-hex",
+        }),
+    )
+    .unwrap_err();
+    assert!(matches!(err, SyncError::Protocol(_)));
+    drop(client);
+    assert_eq!(http.seen.len(), 0);
+}

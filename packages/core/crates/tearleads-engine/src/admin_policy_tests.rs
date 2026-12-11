@@ -374,4 +374,10 @@ fn assert_org_directory_and_receipt(
         ),
         Err(SyncError::Protocol(_))
     ));
+    let mut bad_hex = org2.head.to_json();
+    bad_hex["stateHash"] = json!("not-64-hex");
+    assert!(matches!(
+        crate::admin::policy_types::PrincipalHeadRef::from_json(&bad_hex),
+        Err(SyncError::Protocol(_))
+    ));
 }

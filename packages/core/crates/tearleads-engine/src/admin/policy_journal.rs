@@ -392,6 +392,7 @@ fn is_known_initial_refusal(err: &SyncError) -> bool {
     match err {
         SyncError::PaymentRequired { .. }
         | SyncError::AccountSuspended(_)
+        | SyncError::TwoFactorRequired { .. }
         | SyncError::HttpStatus {
             status: 400 | 401 | 402 | 403 | 409,
             ..

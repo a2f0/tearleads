@@ -204,7 +204,7 @@ pub(super) fn parse_stripe_options(value: &Value) -> Result<Vec<StripeSyncOption
 
 /// Parses an RFC-3339 UTC (`YYYY-MM-DDTHH:MM:SS[.fff]Z` or `±HH:MM`) timestamp
 /// into Unix epoch milliseconds.
-pub(super) fn parse_iso_ms(raw: &str) -> Option<i64> {
+pub(crate) fn parse_iso_ms(raw: &str) -> Option<i64> {
     let bytes = raw.as_bytes();
     if bytes.len() < 20 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
         return None;
@@ -222,7 +222,13 @@ pub(super) fn parse_iso_ms(raw: &str) -> Option<i64> {
     let hour: i64 = raw.get(11..13)?.parse().ok()?;
     let min: i64 = raw.get(14..16)?.parse().ok()?;
     let sec: i64 = raw.get(17..19)?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 59 {
+    if !(1..=12).contains(&month)
+        || day == 0
+        || day > days_in_month(year, month)
+        || hour > 23
+        || min > 59
+        || sec > 59
+    {
         return None;
     }
     let mut rest = raw.get(19..)?;
@@ -263,6 +269,20 @@ pub(super) fn parse_iso_ms(raw: &str) -> Option<i64> {
     let days = days_from_civil(year, month, day);
     let secs = days * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
     Some(secs * 1000 + millis)
+}
+
+const fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+const fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
 }
 
 const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {

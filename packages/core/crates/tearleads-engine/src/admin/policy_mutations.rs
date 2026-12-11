@@ -230,9 +230,9 @@ pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
         let st = PrincipalState::normalize(val)?;
         Ok((st.frame(), hex_lower(&st.hash())))
     })??;
-    let mut hedge = [0_u8; 32];
-    rng.fill_bytes(&mut hedge)?;
-    let sig = ml_dsa87_sign(&frame, signer.signing_secret_key, &hedge, &[], false)?;
+    let mut hedge = Zeroizing::new([0_u8; 32]);
+    rng.fill_bytes(&mut *hedge)?;
+    let sig = ml_dsa87_sign(&frame, signer.signing_secret_key, &*hedge, &[], false)?;
     if !ml_dsa87_verify(&sig, &frame, signer.signing_public_key, &[]) {
         return Err(SyncError::Crypto(
             "principal policy signing keypair mismatch".to_owned(),

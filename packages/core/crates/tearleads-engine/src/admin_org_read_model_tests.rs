@@ -24,13 +24,13 @@ use crate::test_support::{
     FixedClock, TempTestDir, open_chacha_db, seed_container, seed_document_stub,
 };
 
-const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
-const USER_ID: &str = "22222222-2222-4222-8222-222222222222";
-const GROUP_ADMINS: &str = "33333333-3333-4333-8333-333333333333";
+pub(crate) const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const USER_ID: &str = "22222222-2222-4222-8222-222222222222";
+pub(crate) const GROUP_ADMINS: &str = "33333333-3333-4333-8333-333333333333";
 const GROUP_MEMBERS: &str = "44444444-4444-4444-8444-444444444444";
-const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
+pub(crate) const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
-fn admin_client<'a>(
+pub(crate) fn admin_client<'a>(
     http: &'a mut ScriptedHttp,
     clock: &'a FixedClock,
 ) -> AdminHttpClient<'a, ScriptedHttp, FixedClock> {
@@ -108,7 +108,7 @@ fn snapshot_grants_lane() -> Value {
     })
 }
 
-fn read_model_snapshot_page(cursor: &str, profile_doc: Option<&str>) -> Value {
+pub(crate) fn read_model_snapshot_page(cursor: &str, profile_doc: Option<&str>) -> Value {
     json!({
         "version": 6,
         "organizationId": ORG_ID,

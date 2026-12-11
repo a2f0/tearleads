@@ -40,14 +40,16 @@ pub use super::root_types::{
 use super::wire::{is_uuid_v4, push_query_param, req_obj};
 use crate::sync::SyncError;
 
-/// Fail-closed root-privilege context required for every `/root/*` call.
+/// Caller-supplied client-side root-privilege guard for `/root/*` calls.
 ///
 /// Any attempt to invoke a root operation when `is_root == false` is refused
 /// locally with `SyncError::HttpStatus { status: 403, code: Some("root_access_required"), .. }`
-/// before any HTTP request is issued.
+/// before issuing an HTTP request. Because `is_root` is supplied by the caller
+/// (from the authenticated session state), this guard is advisory on the client;
+/// the API server remains the authoritative access-control gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RootAdminContext {
-    /// Whether the currently authenticated identity holds verified root privileges.
+    /// Whether the caller's authenticated session reports root privileges.
     pub is_root: bool,
 }
 

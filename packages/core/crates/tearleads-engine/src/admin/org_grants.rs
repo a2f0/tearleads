@@ -152,8 +152,15 @@ where
 /// when `retirement_pin` is supplied, durably pins the retired principal grant
 /// in `principal_grant_retirements` via [`record_principal_grant_retirement`].
 ///
+/// Pin fields are validated before issuing the HTTP revoke so malformed pin
+/// inputs fail before mutating server state. If the local pin write fails after
+/// the server already returned 2xx, the caller receives the storage error while
+/// the server-side revoke remains committed (re-reconciling policy history or
+/// retrying the retirement pin restores local state).
+///
 /// # Errors
-/// Returns [`SyncError`] on invalid container ID, HTTP error, or storage failure.
+/// Returns [`SyncError`] on invalid container ID or retirement pin, HTTP error,
+/// or post-commit storage failure.
 pub fn revoke_container_grant<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
@@ -167,6 +174,15 @@ where
     K: ClockPort + ?Sized,
 {
     validate_path_segment(container_id, "containerId")?;
+    if let Some(pin) = retirement_pin {
+        validate_path_segment(pin.organization_id, "organizationId")?;
+        validate_path_segment(pin.principal_id, "principalId")?;
+        if !crate::sync::is_sha256_hex(pin.policy_state_hash) {
+            return Err(SyncError::Protocol(
+                "retirement pin policy_state_hash must be 64-hex".to_owned(),
+            ));
+        }
+    }
     let path = format!("/containers/{container_id}/revoke");
     let resp = client.post_json(&path, Some(request_body), true)?;
     if let Some(pin) = retirement_pin {

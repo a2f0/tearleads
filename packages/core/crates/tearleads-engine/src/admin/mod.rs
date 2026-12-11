@@ -23,6 +23,7 @@ pub mod org_grants;
 pub mod org_leave;
 /// Organization read-model v6 reconciler, committed-delta application, and snapshot reads.
 pub mod org_read_model;
+mod org_read_model_machine;
 mod org_read_model_parse;
 /// Purged personal-organization replacement authorization signing, verification, and pinning.
 pub mod org_replacement;

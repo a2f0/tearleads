@@ -12,6 +12,33 @@ use crate::sync::http::{
     find_header,
 };
 
+const MAX_RETRY_AFTER_MS: u64 = 60_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrepAttemptState {
+    Initial,
+    AfterPreparation { attempt: u32 },
+}
+
+impl PrepAttemptState {
+    const fn attempt(self) -> u32 {
+        match self {
+            Self::Initial => 1,
+            Self::AfterPreparation { attempt } => attempt,
+        }
+    }
+
+    const fn saw_preparation(self) -> bool {
+        matches!(self, Self::AfterPreparation { .. })
+    }
+
+    const fn next_after_preparation(self) -> Self {
+        Self::AfterPreparation {
+            attempt: self.attempt().saturating_add(1),
+        }
+    }
+}
+
 /// Target-neutral HTTP transport client for admin workflows over [`HttpPort`]
 /// and [`ClockPort`]. Supports `GET`, `POST`, `PUT`, and `DELETE` (both with
 /// and without JSON bodies, including `DELETE /organizations/{id}/groups/{gid}`
@@ -43,6 +70,12 @@ impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> std::fmt::Debug for AdminHttpC
 
 impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> {
     /// Constructs a client bound to canonical `api_origin`.
+    ///
+    /// Automatic retries for `202 principal_history_preparation_pending`
+    /// responses require registering a delay callback via
+    /// [`Self::set_preparation_wait_hook`]; without one, the first `202`
+    /// returns [`SyncError::PreparationExhausted`] with the server-hinted
+    /// `retry_after_ms` so callers (including WASM hosts) control yielding.
     ///
     /// # Errors
     /// Returns [`SyncError::Protocol`] when `api_origin` is not a valid HTTP(S) URL.
@@ -112,6 +145,10 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
     }
 
     /// Registers a delay callback invoked before each `202` preparation retry.
+    ///
+    /// Without a wait hook registered, `202 principal_history_preparation_pending`
+    /// responses are not retried automatically and instead return
+    /// [`SyncError::PreparationExhausted`] on the first attempt.
     pub fn set_preparation_wait_hook(&mut self, hook: impl FnMut(u64) + 'static) {
         self.preparation_wait = Some(Box::new(hook));
     }
@@ -187,8 +224,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
             None => Vec::new(),
         };
         let url = self.build_url(path_and_query);
-        let mut saw_preparation = false;
-        let mut attempt: u32 = 1;
+        let mut prep_state = PrepAttemptState::Initial;
 
         loop {
             let mut headers = Vec::with_capacity(3);
@@ -219,7 +255,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
                 let committed = parsed.get("committed").and_then(Value::as_bool);
                 if code == Some("principal_history_preparation_pending") && committed == Some(false)
                 {
-                    saw_preparation = true;
+                    let attempt = prep_state.attempt();
                     let progress_token = parsed
                         .get("progressToken")
                         .and_then(Value::as_str)
@@ -240,7 +276,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
                         });
                     };
                     wait_hook(delay_ms);
-                    attempt += 1;
+                    prep_state = prep_state.next_after_preparation();
                     continue;
                 }
                 return Err(SyncError::Protocol(
@@ -257,7 +293,10 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
             }
 
             let err = classify_http_error(&resp);
-            if saw_preparation && resp.status == 503 && !err.proves_preparation_rollback() {
+            if prep_state.saw_preparation()
+                && resp.status == 503
+                && !err.proves_preparation_rollback()
+            {
                 return Err(SyncError::AmbiguousPreparationOutcome(Box::new(err)));
             }
             return Err(err);
@@ -295,7 +334,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> AdminHttpClient<'a, H, K> 
 fn parse_retry_after_ms(headers: &[HttpHeader]) -> Option<u64> {
     find_header(headers, "retry-after")
         .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .map(|secs| secs.saturating_mul(1_000))
+        .map(|secs| secs.saturating_mul(1_000).min(MAX_RETRY_AFTER_MS))
 }
 
 fn parse_json_body(body: &[u8]) -> Result<Value, SyncError> {

@@ -11,6 +11,7 @@ use tearleads_client::repos::principal_history::{
     PrincipalHistoryStage, save_principal_history_prefix, save_principal_history_stage,
     write_principal_history_entries, write_principal_history_nodes,
 };
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::keying::principal::history::{
     HistoryIndex, HistoryPageFailure, HistoryPageInput, verify_history_page,
 };
@@ -211,28 +212,24 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
     let version_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::Protocol("principal head version exceeds i64".to_owned()))?;
 
-    persist_history_index(storage, walk, &scope_id, organization_id)?;
-
+    let (entry_rows, node_rows) = build_history_index_rows(walk, &scope_id, organization_id)?;
     let head_json = serde_json::to_string(&head.to_json())
         .map_err(|e| SyncError::Protocol(format!("serialize head failed: {e}")))?;
     let current_json = serde_json::to_string(current_state)
         .map_err(|e| SyncError::Protocol(format!("serialize currentState failed: {e}")))?;
     let progress = format!("v{}:{root_hex}", head.version);
-    if let Some(stage_id) = stage_id_opt {
-        let stage = PrincipalHistoryStage {
-            id: stage_id.to_owned(),
-            organization_id: organization_id.to_owned(),
-            scope_id: scope_id.clone(),
-            identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
-            current_json: current_json.clone(),
-            after_version: version_i64,
-            complete: true,
-            touched_at: now_epoch_ms,
-            progress: progress.clone(),
-            root_hash: Some(root_hex.clone()),
-        };
-        save_principal_history_stage(storage, &stage, None)?;
-    }
+    let stage = stage_id_opt.map(|stage_id| PrincipalHistoryStage {
+        id: stage_id.to_owned(),
+        organization_id: organization_id.to_owned(),
+        scope_id: scope_id.clone(),
+        identity_bundle_format: DEFAULT_IDENTITY_BUNDLE_FORMAT,
+        current_json: current_json.clone(),
+        after_version: version_i64,
+        complete: true,
+        touched_at: now_epoch_ms,
+        progress: progress.clone(),
+        root_hash: Some(root_hex.clone()),
+    });
     let prefix = PrincipalHistoryPrefix {
         scope_id: scope_id.clone(),
         organization_id: organization_id.to_owned(),
@@ -243,16 +240,25 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         progress,
         root_hash: Some(root_hex.clone()),
     };
-    let _saved = save_principal_history_prefix(storage, &prefix, false)?;
-    let _cp = advance_principal_policy_checkpoint(
-        storage,
-        principal_type,
-        principal_id,
-        organization_id,
-        version_i64,
-        &head.state_hash,
-        now_iso,
-    )?;
+
+    run_in_savepoint(storage, "finalize_verified_history", |tx| {
+        write_principal_history_entries(tx, &entry_rows)?;
+        write_principal_history_nodes(tx, &scope_id, organization_id, &node_rows, &[])?;
+        if let Some(stage_row) = &stage {
+            save_principal_history_stage(tx, stage_row, None)?;
+        }
+        let _saved = save_principal_history_prefix(tx, &prefix, false)?;
+        let _cp = advance_principal_policy_checkpoint(
+            tx,
+            principal_type,
+            principal_id,
+            organization_id,
+            version_i64,
+            &head.state_hash,
+            now_iso,
+        )?;
+        Ok(())
+    })?;
 
     Ok(VerifiedPrincipalHistorySummary {
         scope_id,
@@ -358,12 +364,11 @@ pub(super) fn extract_state_hash(state: &Value) -> Result<String, SyncError> {
     Ok(hash)
 }
 
-fn persist_history_index<S: StoragePort + ?Sized>(
-    storage: &mut S,
+fn build_history_index_rows(
     walk: &HistoryWalkState,
     scope_id: &str,
     organization_id: &str,
-) -> Result<(), SyncError> {
+) -> Result<(Vec<PrincipalHistoryEntry>, Vec<PrincipalHistoryProofNode>), SyncError> {
     let entry_rows: Vec<PrincipalHistoryEntry> = walk
         .leaf_entries
         .iter()
@@ -389,9 +394,7 @@ fn persist_history_index<S: StoragePort + ?Sized>(
             right_hash: hex_lower(&n.right),
         })
         .collect();
-    write_principal_history_entries(storage, &entry_rows)?;
-    write_principal_history_nodes(storage, scope_id, organization_id, &node_rows, &[])?;
-    Ok(())
+    Ok((entry_rows, node_rows))
 }
 
 fn assert_no_checkpoint_rollback(
