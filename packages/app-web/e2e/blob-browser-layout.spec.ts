@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { createFirstIdentity } from "./createFirstIdentity";
+import { twoPagePdf } from "./pdfFixtures";
 
 async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
@@ -14,7 +15,10 @@ async function switchView(page: Page, name: string) {
   await page.getByRole("button", { name, exact: true }).click();
 }
 
-async function attachThumbnailToNewNote(page: Page) {
+async function attachToNewNote(
+  page: Page,
+  file: { buffer: Buffer; mimeType: string; name: string },
+) {
   await page.goto("/app/notes");
   await createFirstIdentity(page);
   // The empty-list action appears once the notes directory finishes loading.
@@ -22,16 +26,20 @@ async function attachThumbnailToNewNote(page: Page) {
   await expect(
     page.getByRole("textbox", { name: "Notes editor" }),
   ).toBeEditable();
-  await page.locator(".note-document-file-input").setInputFiles({
+  await page.locator(".note-document-file-input").setInputFiles(file);
+  await expect(
+    page.getByRole("button", { name: `Open ${file.name}` }),
+  ).toBeVisible();
+}
+
+async function attachThumbnailToNewNote(page: Page) {
+  await attachToNewNote(page, {
     name: "thumbnail.svg",
     mimeType: "image/svg+xml",
     buffer: Buffer.from(
       '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="90" height="60"/></svg>',
     ),
   });
-  await expect(
-    page.getByRole("button", { name: "Open thumbnail.svg" }),
-  ).toBeVisible();
 }
 
 // Large rows: the thumbnail grows, and its row is exactly one pitch tall, so
@@ -128,4 +136,53 @@ test("the blob list switches between small rows, large rows, and a grid without 
       .poll(async () => (await image.boundingBox())?.width)
       .toBe(small.width);
   }
+});
+
+// The PDF viewer lays its pages out absolutely, so it shows nothing unless its
+// host gives it a definite height. Measure the drawn boxes: the frame must hand
+// the viewer a fixed-height box with no padding or scrollbar of its own, and
+// the page area must fill what the viewer's toolbar leaves.
+test("a PDF blob previews inline at a fixed height in its detail", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await attachToNewNote(page, {
+    name: "reference.pdf",
+    mimeType: "application/pdf",
+    buffer: twoPagePdf(),
+  });
+  await page.goto("/app/explorer/blobs");
+  await page
+    .getByRole("table", { name: "Blob Browser" })
+    .locator("tbody tr")
+    .filter({ hasText: "reference.pdf" })
+    .getByRole("button")
+    .first()
+    .click();
+
+  const preview = page.locator(".explorer-blob-preview-pdf");
+  await expect(preview.locator(".pdfViewer .page")).toHaveCount(2);
+  await expect(preview.locator(".pdfViewer canvas").first()).toBeVisible();
+  await expect(preview.locator(".textLayer").first()).toContainText("Page One");
+  await expect(preview.getByText("1 / 2")).toBeVisible();
+
+  const frame = page.locator(".explorer-blob-preview-frame");
+  const geometry = await frame.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    padding: getComputedStyle(element).paddingTop,
+    rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+    scrollHeight: element.scrollHeight,
+  }));
+  expect(geometry.padding).toBe("0px");
+  expect(geometry.scrollHeight).toBeLessThanOrEqual(geometry.clientHeight);
+
+  const frameBox = await boxOf(frame);
+  const widget = await boxOf(preview.locator(".file-document-pdf-widget"));
+  const toolbar = await boxOf(preview.locator(".file-document-pdf-toolbar"));
+  const pages = await boxOf(preview.locator(".file-document-pdf-pages"));
+  // min(32rem, 70vh): the 844px-tall viewport leaves the 32rem cap in charge.
+  expect(widget.height).toBeCloseTo(32 * geometry.rem, 0);
+  expect(frameBox.width - widget.width).toBeLessThanOrEqual(2);
+  expect(pages.width).toBeCloseTo(widget.width, 0);
+  expect(pages.height).toBeCloseTo(widget.height - toolbar.height, 0);
 });

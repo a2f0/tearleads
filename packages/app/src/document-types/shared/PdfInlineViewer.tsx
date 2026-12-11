@@ -1,4 +1,5 @@
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
+import "./PdfInlineViewer.css";
 import { type KeyboardEvent, useRef } from "react";
 import { MagnifyingGlassIcon } from "../../components/icons/themedIcons";
 import {

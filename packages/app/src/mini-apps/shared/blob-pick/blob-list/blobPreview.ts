@@ -1,6 +1,7 @@
 import {
   isAutomaticBlobPreviewAllowed,
   isImageDocumentAttachmentBlob,
+  isPdfMimeType,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,9 +10,10 @@ import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 const BLOB_TEXT_PREVIEW_LIMIT = 64 * 1024;
 
 // The detail screen's read of a blob's bytes: a text preview for text-ish MIME
-// types, an object URL for anything the browser can render inline, and the
-// list's thumbnails. Kept apart from the list state, which only ever reads
-// metadata.
+// types, the bytes themselves for a PDF (the inline PDF viewer renders from
+// bytes, not a URL), an object URL for anything the browser can render inline,
+// and the list's thumbnails. Kept apart from the list state, which only ever
+// reads metadata.
 export type BlobPreviewState =
   | { status: "idle"; text: null; truncated: false; url: null }
   | { status: "loading"; text: null; truncated: false; url: null }
@@ -20,6 +22,7 @@ export type BlobPreviewState =
   | {
       status: "ready";
       byteLength: number;
+      pdfBytes: Uint8Array<ArrayBuffer> | null;
       text: string | null;
       truncated: boolean;
       url: string | null;
@@ -65,6 +68,7 @@ function readyWithoutPreview(
   if (
     current.status === "ready" &&
     current.url === null &&
+    current.pdfBytes === null &&
     current.text === null &&
     !current.truncated &&
     current.byteLength === byteLength
@@ -74,6 +78,7 @@ function readyWithoutPreview(
 
   return {
     byteLength,
+    pdfBytes: null,
     status: "ready",
     text: null,
     truncated: false,
@@ -111,6 +116,7 @@ async function readBlobPreview(input: {
       objectUrl,
       state: {
         byteLength: bytes.byteLength,
+        pdfBytes: isPdfMimeType(input.mimeType) ? bytes : null,
         status: "ready",
         text: textPreview?.text ?? null,
         truncated: textPreview?.truncated ?? false,
