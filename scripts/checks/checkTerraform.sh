@@ -54,7 +54,10 @@ run_terraform_tests() {
     return 1
   fi
 
-  if [[ -f "$module_dir/.terraform.lock.hcl" ]]; then
+  # Only root stacks commit provider locks; an ignored module lock would make
+  # local runs pin providers differently from CI.
+  if [[ "$module_dir" == "$TERRAFORM_DIR/stacks/"* &&
+        -f "$module_dir/.terraform.lock.hcl" ]]; then
     cp "$module_dir/.terraform.lock.hcl" "$terraform_test_dir/" || {
       rm -rf -- "$terraform_test_root"
       echo "Error: could not stage the Terraform provider lock file" >&2
