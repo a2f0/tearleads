@@ -88,16 +88,30 @@ impl OrganizationLeaveRequest {
                 "leave request signerKeyFingerprint must be 64-hex".to_owned(),
             ));
         }
+        let version = req_u64(mh, "version", ctx)?;
+        let key_epoch = req_u64(mh, "keyEpoch", ctx)?;
+        if version < 1 || key_epoch < 1 {
+            return Err(SyncError::Protocol(
+                "leave request membersHead version and keyEpoch must be >= 1".to_owned(),
+            ));
+        }
+        let mh_state_hash = req_non_empty_str(mh, "stateHash", ctx)?;
+        let mh_key_fp = req_non_empty_str(mh, "keyFingerprint", ctx)?;
+        if !is_sha256_hex(&mh_state_hash) || !is_sha256_hex(&mh_key_fp) {
+            return Err(SyncError::Protocol(
+                "leave request membersHead stateHash and keyFingerprint must be 64-hex".to_owned(),
+            ));
+        }
         Ok(Self {
             organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
             user_id: req_non_empty_str(obj, "userId", ctx)?,
             requested_at: req_non_empty_str(obj, "requestedAt", ctx)?,
             members_head: OrganizationLeaveMembersHead {
                 principal_id: req_non_empty_str(mh, "principalId", ctx)?,
-                version: req_u64(mh, "version", ctx)?,
-                key_epoch: req_u64(mh, "keyEpoch", ctx)?,
-                state_hash: req_non_empty_str(mh, "stateHash", ctx)?,
-                key_fingerprint: req_non_empty_str(mh, "keyFingerprint", ctx)?,
+                version,
+                key_epoch,
+                state_hash: mh_state_hash,
+                key_fingerprint: mh_key_fp,
             },
             signer_device_id: req_non_empty_str(obj, "signerDeviceId", ctx)?,
             signer_key_fingerprint: fp,

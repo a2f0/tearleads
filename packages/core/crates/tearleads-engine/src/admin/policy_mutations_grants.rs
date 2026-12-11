@@ -5,7 +5,8 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::policy_mutations::{
-    SignPrincipalPolicyInput, sign_principal_policy_request, wrap_principal_secret_for_members,
+    SignPrincipalPolicyInput, assert_targets_match_projection, sign_principal_policy_request,
+    wrap_principal_secret_for_members,
 };
 use super::policy_mutations_ops::{
     GroupPolicyUpdateContext, build_rotated_group_policy, generate_principal_kem, resolve_ext_auth,
@@ -28,8 +29,6 @@ pub struct OrgDirectorySuccessorInput<'a> {
     pub admin_projection: &'a [PrincipalProjectionEntry],
     /// Admins' user encryption targets.
     pub admin_targets: &'a [MemberEncryptionTarget],
-    /// Optional signer ML-KEM secret key.
-    pub signer_encryption_secret_key: Option<&'a [u8]>,
     /// Canonical ISO-8601 timestamp.
     pub signed_at: &'a str,
 }
@@ -138,6 +137,7 @@ pub fn build_organization_directory_successor_policy<R: RngPort + ?Sized>(
             "organization policy must mirror a non-empty Admins projection".to_owned(),
         ));
     }
+    assert_targets_match_projection(input.admin_projection, input.admin_targets)?;
     let payload_ct = encode_organization_authority_descriptor(input.next_descriptor)?;
     let cur = input.current;
     let same_admins = cur.projection.len() == input.admin_projection.len()

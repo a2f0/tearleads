@@ -211,6 +211,14 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
     let head = parse_head_from_state(ctx.current_state)?;
     assert_no_checkpoint_rollback(&head, ctx.existing_pin)?;
+    let tree_size = u64::try_from(walk.leaf_entries.len())
+        .map_err(|_| SyncError::Protocol("principal history leaf count exceeds u64".to_owned()))?;
+    if tree_size != head.version {
+        return Err(SyncError::Protocol(format!(
+            "verified principal history leaf count {tree_size} != head version {}",
+            head.version
+        )));
+    }
     let root_digest = walk.index.root().ok_or_else(|| {
         SyncError::Protocol("verified principal history index has no root".to_owned())
     })?;
@@ -271,7 +279,7 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         scope_id,
         head,
         index_root_hash: root_hex,
-        tree_size: u64::try_from(walk.leaf_entries.len()).unwrap_or(0),
+        tree_size,
         pages_fetched: walk.pages_fetched,
     })
 }

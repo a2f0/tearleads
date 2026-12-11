@@ -218,6 +218,12 @@ fn assert_memberships_and_leave_requests(
         verify_organization_leave_request(&leave, "wrong-org", USER_ID, MEMBERS_GRP, &user.dsa_pk)
             .is_err()
     );
+    let mut bad_leave_json = leave.to_json();
+    bad_leave_json["membersHead"]["stateHash"] = json!("not-64-hex");
+    assert!(matches!(
+        crate::admin::org_leave::OrganizationLeaveRequest::from_json(&bad_leave_json),
+        Err(SyncError::Protocol(_))
+    ));
 
     let filed = file_organization_leave_request(client, &leave).unwrap();
     assert_eq!(filed.leave_requested_at.as_deref(), Some(NOW_ISO));

@@ -42,6 +42,11 @@ pub fn load_verified_principal_history_entry<S: StoragePort + ?Sized>(
     let scope_id = principal_history_scope_id(&reference.principal_type, &reference.principal_id);
     let (root_hash, tree_size) =
         resolve_root_and_size(storage, &scope_id, expected_root_hash, expected_tree_size)?;
+    if tree_size > MAX_SAFE_TREE_SIZE {
+        return Err(SyncError::Protocol(format!(
+            "principal history tree_size {tree_size} exceeds safe integer bound"
+        )));
+    }
     let root_digest = digest_from_hex(&root_hash).ok_or_else(|| {
         SyncError::Protocol("principal history root_hash is not 64-hex".to_owned())
     })?;
@@ -74,11 +79,6 @@ pub fn load_verified_principal_history_entry<S: StoragePort + ?Sized>(
             "auditPath": audit_hex,
         }
     });
-    if tree_size > MAX_SAFE_TREE_SIZE {
-        return Err(SyncError::Protocol(format!(
-            "principal history tree_size {tree_size} exceeds safe integer bound"
-        )));
-    }
     let item_art = artifact_from_json(&item)?;
     let hi = u32::try_from(tree_size >> 32).map_err(|_| {
         SyncError::Protocol("principal history tree_size high bits overflow u32".to_owned())

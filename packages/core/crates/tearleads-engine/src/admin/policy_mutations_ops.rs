@@ -8,8 +8,8 @@ use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
 use super::policy_mutations::{
-    SignPrincipalPolicyInput, sign_principal_policy_request, unwrap_principal_secret_with_key,
-    wrap_principal_secret_for_members,
+    SignPrincipalPolicyInput, assert_targets_match_projection, sign_principal_policy_request,
+    unwrap_principal_secret_with_key, wrap_principal_secret_for_members,
 };
 use super::policy_mutations_grants::has_stale_member_envelope_epoch;
 pub use super::policy_mutations_grants::{
@@ -122,6 +122,7 @@ pub fn build_initial_group_policy<R: RngPort + ?Sized>(
     signer: &PrincipalSigner<'_>,
     input: &InitialGroupPolicyInput<'_>,
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
+    assert_targets_match_projection(input.initial_projection, input.initial_member_targets)?;
     let (pk, sk) = generate_principal_kem(rng)?;
     let envelopes = wrap_principal_secret_for_members(rng, &sk, input.initial_member_targets)?;
     let pk_b64 = encode_canonical_base64(&pk);
@@ -158,6 +159,10 @@ pub fn build_initial_organization_policy<R: RngPort + ?Sized>(
     signer: &PrincipalSigner<'_>,
     input: &InitialOrgPolicyInput<'_>,
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
+    assert_targets_match_projection(
+        std::slice::from_ref(input.founder_projection),
+        std::slice::from_ref(input.founder_target),
+    )?;
     let descriptor = OrganizationAuthorityDescriptor {
         organization_id: input.organization_id.to_owned(),
         admin_group_id: input.admin_group_id.to_owned(),
@@ -203,7 +208,13 @@ pub fn build_add_group_member_policy<R: RngPort + ?Sized>(
     signer: &PrincipalSigner<'_>,
     input: &AddGroupMemberInput<'_>,
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
+    if input.target_encryption.user_id != input.target_member.user_id {
+        return Err(SyncError::Protocol(
+            "target_encryption.user_id must match target_member.user_id".to_owned(),
+        ));
+    }
     let cur = input.context.current;
+    assert_targets_match_projection(&cur.projection, input.current_member_targets)?;
     if cur
         .projection
         .iter()
@@ -340,6 +351,7 @@ pub(super) fn build_rotated_group_policy<R: RngPort + ?Sized>(
     next_grants: &[PrincipalGrantEntry],
     member_targets: &[MemberEncryptionTarget],
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
+    assert_targets_match_projection(next_projection, member_targets)?;
     let cur = context.current;
     let ext_auth = resolve_ext_auth(cur, signer.user_id, context.external_authority)?;
     let (pk, sk) = generate_principal_kem(rng)?;

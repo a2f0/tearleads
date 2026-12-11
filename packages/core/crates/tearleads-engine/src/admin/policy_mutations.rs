@@ -72,8 +72,8 @@ pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
                 "invalid member encryption target epoch or device state hash".to_owned(),
             ));
         }
-        let mut seed = [0_u8; 32];
-        rng.fill_bytes(&mut seed)?;
+        let mut seed = Zeroizing::new([0_u8; 32]);
+        rng.fill_bytes(&mut *seed)?;
         seeds.push(seed);
     }
     let recipients: Vec<DekRecipient<'_>> = ordered
@@ -81,7 +81,7 @@ pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
         .zip(&seeds)
         .map(|(t, s)| DekRecipient {
             public_key: &t.public_key,
-            encapsulation_seed: s,
+            encapsulation_seed: &**s,
         })
         .collect();
     let wrapped = wrap_dek(principal_secret_key, &recipients)
@@ -189,13 +189,15 @@ pub struct SignPrincipalPolicyInput<'a> {
 /// returns the wire `PutPrincipalPolicyRequest` JSON plus its verified head.
 ///
 /// # Errors
-/// Returns [`SyncError`] if inputs fail canonicalization, root computation, or signing.
+/// Returns [`SyncError`] if inputs fail canonicalization, projection/envelope
+/// 1:1 membership checks, root computation, or signing.
 pub fn sign_principal_policy_request<R: RngPort + ?Sized>(
     rng: &mut R,
     signer: &PrincipalSigner<'_>,
     input: &SignPrincipalPolicyInput<'_>,
     principal_secret_key: Option<Zeroizing<Vec<u8>>>,
 ) -> Result<SignedPrincipalPolicyOutput, SyncError> {
+    assert_envelopes_match_projection(input.projection, input.member_envelopes)?;
     let (proj_json, grants_json, envs_json, roots) = compute_policy_collection_roots(
         input.projection,
         input.grants,
@@ -399,4 +401,59 @@ pub fn assert_principal_policy_mutation_receipt(
         head,
         container_mutations,
     })
+}
+
+fn collect_unique_user_ids<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+    label: &str,
+) -> Result<BTreeSet<&'a str>, SyncError> {
+    let mut set = BTreeSet::new();
+    for id in ids {
+        if !set.insert(id) {
+            return Err(SyncError::Protocol(format!(
+                "duplicate userId '{id}' in {label}"
+            )));
+        }
+    }
+    Ok(set)
+}
+
+pub(super) fn assert_targets_match_projection(
+    projection: &[PrincipalProjectionEntry],
+    targets: &[MemberEncryptionTarget],
+) -> Result<(), SyncError> {
+    let proj_ids = collect_unique_user_ids(
+        projection.iter().map(|m| m.user_id.as_str()),
+        "principal projection",
+    )?;
+    let target_ids = collect_unique_user_ids(
+        targets.iter().map(|t| t.user_id.as_str()),
+        "member encryption targets",
+    )?;
+    if proj_ids != target_ids {
+        return Err(SyncError::Protocol(
+            "member encryption targets must match principal projection users 1:1".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn assert_envelopes_match_projection(
+    projection: &[PrincipalProjectionEntry],
+    envelopes: &[PrincipalMemberEnvelope],
+) -> Result<(), SyncError> {
+    let proj_ids = collect_unique_user_ids(
+        projection.iter().map(|m| m.user_id.as_str()),
+        "principal projection",
+    )?;
+    let env_ids = collect_unique_user_ids(
+        envelopes.iter().map(|e| e.user_id.as_str()),
+        "member key envelopes",
+    )?;
+    if proj_ids != env_ids {
+        return Err(SyncError::Protocol(
+            "member key envelopes must match principal projection users 1:1".to_owned(),
+        ));
+    }
+    Ok(())
 }

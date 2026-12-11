@@ -347,7 +347,6 @@ fn assert_org_directory_and_receipt(
             },
             admin_projection: &[alice_admin],
             admin_targets: &[alice.target(1)],
-            signer_encryption_secret_key: None,
             signed_at: SIGNED_AT,
         },
     )
@@ -378,6 +377,108 @@ fn assert_org_directory_and_receipt(
     bad_hex["stateHash"] = json!("not-64-hex");
     assert!(matches!(
         crate::admin::policy_types::PrincipalHeadRef::from_json(&bad_hex),
+        Err(SyncError::Protocol(_))
+    ));
+}
+
+#[test]
+fn policy_mutations_fail_closed_when_targets_mismatch_projection() {
+    let mut rng = TestRng(0xA9);
+    let alice = TestIdentityKeys::generate(&mut rng, ALICE);
+    let bob = TestIdentityKeys::generate(&mut rng, BOB);
+    let alice_admin = alice.projection("admin");
+    let bob_member = bob.projection("member");
+
+    let g1 = build_initial_group_policy(
+        &mut rng,
+        &alice.signer(),
+        &InitialGroupPolicyInput {
+            group_id: ADMIN_GRP,
+            payload_ciphertext: "ct-1",
+            initial_projection: &[alice_admin.clone(), bob_member.clone()],
+            initial_member_targets: &[alice.target(1), bob.target(1)],
+            initial_grants: &[],
+            external_authority: None,
+            signed_at: SIGNED_AT,
+        },
+    )
+    .unwrap();
+    let s1 = snapshot_from_output(&g1, vec![alice_admin.clone(), bob_member.clone()], vec![]);
+    let ctx = GroupPolicyUpdateContext {
+        current: &s1,
+        external_authority: None,
+        signed_at: SIGNED_AT,
+        container_mutations: None,
+    };
+
+    // 1. Remove Bob with stale targets still including Bob -> refused.
+    assert!(matches!(
+        build_remove_group_member_policy(
+            &mut rng,
+            &alice.signer(),
+            &RemoveGroupMemberInput {
+                context: ctx.clone(),
+                removed_user_id: BOB,
+                remaining_member_targets: &[alice.target(1), bob.target(1)],
+            },
+        ),
+        Err(SyncError::Protocol(_))
+    ));
+    // 2. Remove Bob while omitting Alice from targets -> refused.
+    assert!(matches!(
+        build_remove_group_member_policy(
+            &mut rng,
+            &alice.signer(),
+            &RemoveGroupMemberInput {
+                context: ctx.clone(),
+                removed_user_id: BOB,
+                remaining_member_targets: &[],
+            },
+        ),
+        Err(SyncError::Protocol(_))
+    ));
+    // 3. Revoke container grant while omitting Bob from targets -> refused.
+    assert!(matches!(
+        build_revoke_group_container_grant_policy(
+            &mut rng,
+            &alice.signer(),
+            &ctx,
+            "ctr-1",
+            &[alice.target(1)],
+        ),
+        Err(SyncError::Protocol(_))
+    ));
+    // 4. Add Bob with mismatched target_encryption.user_id -> refused.
+    let g_only_alice = build_initial_group_policy(
+        &mut rng,
+        &alice.signer(),
+        &InitialGroupPolicyInput {
+            group_id: ADMIN_GRP,
+            payload_ciphertext: "ct-1",
+            initial_projection: std::slice::from_ref(&alice_admin),
+            initial_member_targets: &[alice.target(1)],
+            initial_grants: &[],
+            external_authority: None,
+            signed_at: SIGNED_AT,
+        },
+    )
+    .unwrap();
+    let s_only_alice = snapshot_from_output(&g_only_alice, vec![alice_admin], vec![]);
+    assert!(matches!(
+        build_add_group_member_policy(
+            &mut rng,
+            &alice.signer(),
+            &AddGroupMemberInput {
+                context: GroupPolicyUpdateContext {
+                    current: &s_only_alice,
+                    ..ctx
+                },
+                target_member: &bob_member,
+                target_encryption: &alice.target(1),
+                current_member_targets: &[alice.target(1)],
+                signer_encryption_secret_key: Some(&alice.kem_sk),
+            },
+        ),
         Err(SyncError::Protocol(_))
     ));
 }

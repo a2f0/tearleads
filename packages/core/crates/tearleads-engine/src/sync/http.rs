@@ -19,6 +19,26 @@ pub const API_VERSION_HEADER: &str = "x-tearleads-api-version";
 
 /// Default maximum attempts when the server returns `202 principal_history_preparation_pending`.
 pub const DEFAULT_MAX_PREPARATION_ATTEMPTS: u32 = 8;
+const MAX_PREPARATION_RETRY_AFTER_MS: u64 = 60_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrepAttemptState {
+    Initial,
+    AfterPreparation { attempt: u32 },
+}
+
+impl PrepAttemptState {
+    const fn attempt(self) -> u32 {
+        match self {
+            Self::Initial => 1,
+            Self::AfterPreparation { attempt } => attempt,
+        }
+    }
+
+    const fn saw_preparation(self) -> bool {
+        matches!(self, Self::AfterPreparation { .. })
+    }
+}
 
 /// Single-use WebSocket ticket returned by `POST /auth/verify`, paired with
 /// its issuance timestamp so a ticket can never exist without an age check.
@@ -338,7 +358,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         });
     }
 
-    fn send_json_with_prep_retry(
+    pub(crate) fn send_json_with_prep_retry(
         &mut self,
         method: HttpMethod,
         path_and_query: &str,
@@ -352,8 +372,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             None => Vec::new(),
         };
         let url = self.build_url(path_and_query);
-        let mut saw_preparation = false;
-        let mut attempt: u32 = 1;
+        let mut prep_state = PrepAttemptState::Initial;
 
         loop {
             let mut headers = Vec::with_capacity(3);
@@ -384,15 +403,18 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                 let committed = parsed.get("committed").and_then(Value::as_bool);
                 if code == Some("principal_history_preparation_pending") && committed == Some(false)
                 {
-                    saw_preparation = true;
+                    let attempt = prep_state.attempt();
                     let progress_token = parsed
                         .get("progressToken")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    let delay_ms = parse_retry_after_ms(&resp.headers).unwrap_or_else(|| {
-                        let shift = (attempt - 1).min(5);
-                        250_u64.saturating_mul(1_u64 << shift).min(5_000)
-                    });
+                    let delay_ms = parse_retry_after_ms(&resp.headers).map_or_else(
+                        || {
+                            let shift = (attempt - 1).min(5);
+                            250_u64.saturating_mul(1_u64 << shift).min(5_000)
+                        },
+                        |ms| ms.min(MAX_PREPARATION_RETRY_AFTER_MS),
+                    );
                     let Some(wait_hook) = self
                         .preparation_wait
                         .as_mut()
@@ -405,7 +427,9 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                         });
                     };
                     wait_hook(delay_ms);
-                    attempt += 1;
+                    prep_state = PrepAttemptState::AfterPreparation {
+                        attempt: attempt.saturating_add(1),
+                    };
                     continue;
                 }
                 return Err(SyncError::Protocol(
@@ -422,7 +446,10 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             }
 
             let err = classify_http_error(&resp);
-            if saw_preparation && resp.status == 503 && !err.proves_preparation_rollback() {
+            if prep_state.saw_preparation()
+                && resp.status == 503
+                && !err.proves_preparation_rollback()
+            {
                 return Err(SyncError::AmbiguousPreparationOutcome(Box::new(err)));
             }
             return Err(err);

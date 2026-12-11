@@ -424,6 +424,8 @@ fn dispatch_mutation_http<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             client.post_json(&path, Some(request), true)
         }
         AuthoredPrincipalMutation::GroupDelete { group_id, request } => {
+            // `DELETE /organizations/{id}/groups/{groupId}` has no `readModelCursor`
+            // query parameter in the OpenAPI contract (`deleteOrganizationGroupOperation`).
             validate_path_segment(group_id, "groupId")?;
             let path = format!("/organizations/{organization_id}/groups/{group_id}");
             client.delete_json(&path, Some(request), true)
