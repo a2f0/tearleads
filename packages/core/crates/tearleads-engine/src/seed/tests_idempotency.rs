@@ -26,8 +26,8 @@ use super::refusals::{
     seed_read_only_collaborator_refusal_share, seed_sync_refusals_owner_remote,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
-use super::tests_online_resume::handle_document_sync_ack;
-use super::tests_refusals::{refusal_doc_ack, seed_owner_trash_container};
+use super::tests_online_resume::{doc_create_ack, handle_document_sync_ack};
+use super::tests_refusals::seed_owner_trash_container;
 
 struct RefusalServerState {
     projections: BTreeMap<String, Value>,
@@ -265,7 +265,7 @@ fn handle_idempotent_refusal_http(
             201,
             &json!({
                 "container": ctr_ack,
-                "metadataDocument": refusal_doc_ack(&body["metadataDocument"]),
+                "metadataDocument": doc_create_ack(&body["metadataDocument"]),
             }),
         );
     }
@@ -310,7 +310,7 @@ fn handle_idempotent_refusal_http(
     if req.url.ends_with("/documents") {
         st.calls.push("create-document".to_owned());
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        return status_resp(201, &refusal_doc_ack(&body));
+        return status_resp(201, &doc_create_ack(&body));
     }
     panic!("unexpected scripted URL: {}", req.url);
 }

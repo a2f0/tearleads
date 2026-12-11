@@ -23,7 +23,9 @@ use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
 
 use super::SeedError;
-use super::container_metadata::{create_or_fetch_named_container, unique_child_folder_name};
+use super::container_metadata::{
+    create_or_fetch_named_container, ensure_container_metadata_committed, unique_child_folder_name,
+};
 use super::deterministic::{
     SYNC_REFUSALS_NAMESPACE, TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME,
     derive_organization_trash_system_slot, derive_seed_local_id, derive_stable_document_id,
@@ -127,19 +129,34 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if get_container(storage, folder_id)?.is_some() {
-        return fetch_verified_container_projection(
-            sync_client,
-            folder_id,
-            held_citations,
-            mutation_ctx,
-        );
-    }
     let display_name = if let Some(parent_id) = projection_leaf_container_id(parent_projection) {
         unique_child_folder_name(storage, parent_id, desired_name)?
     } else {
         desired_name.to_owned()
     };
+    if let Some(existing) = get_container(storage, folder_id)? {
+        let proj = fetch_verified_container_projection(
+            sync_client,
+            folder_id,
+            held_citations,
+            mutation_ctx,
+        )?;
+        let target_name = existing.display_name.as_deref().unwrap_or(&display_name);
+        ensure_container_metadata_committed(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            folder_id,
+            &proj,
+            target_name,
+            None,
+            mutation_ctx,
+            known_keks,
+        )?;
+        return Ok(proj);
+    }
     let (proj, _) = create_or_fetch_named_container(
         storage,
         sync_client,
@@ -287,9 +304,9 @@ where
             )?;
             Ok(document_id)
         }
-        Err(SyncError::HttpStatus {
-            status: 409 | 410, ..
-        }) => Ok(document_id),
+        // Surface 409 (already exists remotely without a synced local row)
+        // consistently with `seed_one_document_online`; treat 410 (purged) as skipped.
+        Err(SyncError::HttpStatus { status: 410, .. }) => Ok(document_id),
         Err(err) => Err(SeedError::Sync(err)),
     }
 }

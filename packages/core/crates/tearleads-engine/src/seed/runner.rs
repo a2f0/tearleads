@@ -66,7 +66,7 @@ impl std::fmt::Debug for SeedContinuityLocalInput<'_> {
 }
 
 /// Summary returned by [`seed_continuity_local`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SeedContinuityLocalReport {
     /// Verified `datasetSha256` from the Continuity manifest.
     pub dataset_sha256: String,
@@ -134,15 +134,7 @@ where
     let mut report = SeedContinuityLocalReport {
         dataset_sha256: assets.dataset_sha256.clone(),
         contacts_container_id: contacts_container_id.clone(),
-        documents_created: 0,
-        documents_skipped_existing: 0,
-        documents_skipped_purged: 0,
-        folders_created: 0,
-        folders_existing: 0,
-        folders_left: 0,
-        attachments_written: 0,
-        note_additions_applied: 0,
-        file_additions_applied: 0,
+        ..SeedContinuityLocalReport::default()
     };
 
     for doc_spec in continuity_documents(&assets.spec)? {

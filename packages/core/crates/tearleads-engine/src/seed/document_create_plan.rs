@@ -24,6 +24,7 @@ use crate::sync::projections_wire::{
 };
 
 use super::SeedError;
+use super::container_metadata::extract_container_path_refs;
 use super::document_builder::BuiltSeedDocument;
 
 /// Complete signed `POST /documents` plan ready for
@@ -107,24 +108,7 @@ fn extract_container_path_leaf(
             )
         })?;
 
-    let mut path_refs = Vec::with_capacity(path.len());
-    let mut dep_hashes = Vec::with_capacity(path.len());
-    for entry in path {
-        let mh = req_json_str(entry, "manifestHash")?.to_owned();
-        let cid = entry
-            .get("state")
-            .and_then(|s| s.get("containerId"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SeedError::InvalidSpec("container path bundle missing state.containerId".to_owned())
-            })?
-            .to_owned();
-        path_refs.push(json!({ "containerId": cid, "manifestHash": mh }));
-        dep_hashes.push(mh);
-    }
-    dep_hashes.sort();
-    dep_hashes.dedup();
+    let (path_refs, dep_hashes) = extract_container_path_refs(container_projection)?;
     Ok(ExtractedContainerLeaf {
         organization_id,
         container_id,

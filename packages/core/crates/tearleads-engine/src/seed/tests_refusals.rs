@@ -13,11 +13,7 @@ use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_cano
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
-use crate::sync::mutations::derive_document_link_set_manifest_from_state;
-use crate::sync::projections_wire::{
-    HeldProjectionCitations, compute_access_manifest_bundle_digest,
-    to_served_access_manifest_bundle,
-};
+use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
     make_root_plan, signer_keys_for, status_resp,
@@ -35,7 +31,7 @@ use super::refusals::{
     seed_sync_refusals_owner_remote,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
-use super::tests_online_resume::handle_document_sync_ack;
+use super::tests_online_resume::{doc_create_ack, handle_document_sync_ack};
 
 fn count_rows(db: &mut impl StoragePort, sql: &str) -> i64 {
     let res = db
@@ -399,7 +395,7 @@ fn handle_refusal_remote_http(
             201,
             &json!({
                 "container": ctr_ack,
-                "metadataDocument": refusal_doc_ack(&body["metadataDocument"]),
+                "metadataDocument": doc_create_ack(&body["metadataDocument"]),
             }),
         );
     }
@@ -416,56 +412,7 @@ fn handle_refusal_remote_http(
     }
     if req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        return status_resp(201, &refusal_doc_ack(&body));
+        return status_resp(201, &doc_create_ack(&body));
     }
     panic!("unexpected scripted URL in refusals test: {}", req.url);
-}
-
-pub(super) fn refusal_doc_ack(req: &Value) -> Value {
-    let ev = &req["event"];
-    let body = &req["body"];
-    let ev_hash = hex_lower(&keying_domain_hash(
-        KeyingHashDomain::AccessEvent,
-        &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
-    ));
-    let derived = derive_document_link_set_manifest_from_state(&json!({
-        "version": 1,
-        "documentId": ev["objectId"],
-        "organizationId": ev["organizationId"],
-        "epoch": 1,
-        "previousManifestHash": Value::Null,
-        "eventHash": ev_hash,
-        "linkedContainerIds": [body["containerId"]],
-    }))
-    .unwrap();
-    let full = json!({
-        "event": { "body": body, "event": ev, "eventHash": ev_hash },
-        "manifest": derived.manifest,
-        "manifestHash": derived.manifest_hash,
-        "state": derived.state,
-    });
-    let digest =
-        compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(&full).unwrap())
-            .unwrap();
-    let mut ack = json!({
-        "id": ev["objectId"],
-        "bundleDigest": digest,
-        "contentKeyEpoch": 1,
-        "eventHash": ev_hash,
-        "manifestHash": derived.manifest_hash,
-        "targetHash": req["contentKeyBundle"]["targetHash"],
-        "createdAt": "2026-04-01T00:00:00.000Z",
-    });
-    if let Some(updates) = req
-        .get("initialSync")
-        .and_then(|s| s.get("outgoingUpdates"))
-        .and_then(Value::as_array)
-    {
-        let ids: Vec<Value> = updates.iter().map(|u| u["id"].clone()).collect();
-        ack["initialSync"] = json!({
-            "acceptedOutgoingUpdateIds": ids,
-            "commitLsn": "0/16B3748",
-        });
-    }
-    ack
 }

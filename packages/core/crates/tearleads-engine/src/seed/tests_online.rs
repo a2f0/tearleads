@@ -36,9 +36,8 @@ use super::runner::{
 };
 use super::spec::MemoryAssetSource;
 use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
-use super::tests_metadata_guards::pack_online_source;
 use super::tests_online_resume::{
-    doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
+    doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack, pack_online_source,
 };
 
 fn build_multi_member_multi_grant_source() -> MemoryAssetSource {

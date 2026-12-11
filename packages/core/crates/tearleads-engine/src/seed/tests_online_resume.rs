@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse};
 use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
 
-use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::SyncError;
 use crate::sync::hex_lower;
@@ -26,26 +25,54 @@ use crate::test_support::{
 };
 
 use super::SeedError;
-use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext};
+use super::deterministic::seed_digest_bytes;
 use super::runner::{SeedContinuityOnlineInput, seed_continuity_online};
+use super::spec::MemoryAssetSource;
 use super::tests_idempotency::child_projection_from_create;
-use super::tests_metadata_guards::build_mini_online_source;
+use super::tests_metadata_guards::NoRoster;
 
-struct UnusedRegistrar;
-
-impl MemberRegistrar for UnusedRegistrar {
-    fn register_member(&mut self, _recovery_key: &str) -> Result<RegisteredSeedMember, SeedError> {
-        unreachable!("roster not enabled in online resume tests")
-    }
+pub(super) fn build_mini_online_source() -> MemoryAssetSource {
+    let seed_json = json!({
+        "schemaVersion": 8,
+        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        "contacts": [
+            { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } }
+        ],
+        "notes": [{ "text": "Welcome Note" }],
+        "files": [{
+            "kind": "pdf",
+            "fields": { "title": "Receipt" },
+            "attachments": [{ "file": "receipt.pdf", "mimeType": "application/pdf" }]
+        }],
+        "groups": [{ "name": "Family", "members": ["rosa"] }],
+        "folders": [{
+            "name": "SharedDocs",
+            "grants": [{ "group": "Family", "access": "write" }],
+            "notes": [{ "text": "Shared folder note" }]
+        }]
+    })
+    .to_string();
+    pack_online_source(seed_json)
 }
 
-type UnusedAdminClient<'a> =
-    AdminHttpClient<'a, DynamicMockHttp<fn(&HttpRequest) -> HttpResponse>, FixedClock>;
-type NoRoster<'a> = Option<(
-    &'a mut UnusedAdminClient<'a>,
-    &'a mut UnusedRegistrar,
-    &'a mut RosterProvisioningContext<'a>,
-)>;
+pub(super) fn pack_online_source(seed_json: String) -> MemoryAssetSource {
+    let pdf = b"%PDF-1.7-SEED-RECEIPT".to_vec();
+    let expectations = r#"{"schemaVersion":1}"#.to_owned();
+    let manifest = json!({
+        "files": [
+            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_bytes(seed_json.as_bytes()) },
+            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": seed_digest_bytes(expectations.as_bytes()) },
+            { "path": "tearleads/receipt.pdf", "bytes": pdf.len(), "sha256": seed_digest_bytes(&pdf) }
+        ]
+    })
+    .to_string();
+    let mut src = MemoryAssetSource::new();
+    src.insert("manifest.json", manifest.into_bytes());
+    src.insert("tearleads/seed.json", seed_json.into_bytes());
+    src.insert("tearleads/expectations.json", expectations.into_bytes());
+    src.insert("tearleads/receipt.pdf", pdf);
+    src
+}
 
 struct StatefulOnlineMock {
     projections: BTreeMap<String, Value>,

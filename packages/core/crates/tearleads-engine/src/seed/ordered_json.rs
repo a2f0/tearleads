@@ -408,36 +408,59 @@ fn format_js_float(f: f64, out: &mut String) {
         out.push_str("null");
     } else if f == 0.0 {
         out.push('0');
-    } else if f.fract() == 0.0 && f.abs() < 1e21 {
-        use std::fmt::Write;
-        let _ = write!(out, "{f:.0}");
     } else if let Ok(s) = serde_json::to_string(&f) {
         if let Some((mantissa, exp)) = s.split_once('e') {
-            if let Ok(e) = exp.parse::<i32>()
-                && (-6..=-1).contains(&e)
-            {
-                let (sign, mag) = mantissa
-                    .strip_prefix('-')
-                    .map_or(("", mantissa), |rest| ("-", rest));
-                let digits: String = mag.chars().filter(|&c| c != '.').collect();
-                let leading_zeros = usize::try_from(-e - 1).unwrap_or(0);
-                out.push_str(sign);
-                out.push_str("0.");
-                for _ in 0..leading_zeros {
-                    out.push('0');
-                }
-                out.push_str(&digits);
-            } else if !exp.starts_with(['+', '-']) {
-                out.push_str(mantissa);
-                out.push_str("e+");
-                out.push_str(exp);
-            } else {
-                out.push_str(&s);
-            }
+            format_js_scientific(mantissa, exp, &s, out);
         } else {
-            out.push_str(&s);
+            out.push_str(s.strip_suffix(".0").unwrap_or(&s));
         }
     } else {
         out.push_str("null");
+    }
+}
+
+fn format_js_scientific(mantissa: &str, exp: &str, raw: &str, out: &mut String) {
+    let Ok(e) = exp.parse::<i32>() else {
+        out.push_str(raw);
+        return;
+    };
+    let (sign, mag) = mantissa
+        .strip_prefix('-')
+        .map_or(("", mantissa), |rest| ("-", rest));
+    if (-6..=-1).contains(&e) {
+        let digits: String = mag.chars().filter(|&c| c != '.').collect();
+        let leading_zeros = usize::try_from(-e - 1).unwrap_or(0);
+        out.push_str(sign);
+        out.push_str("0.");
+        for _ in 0..leading_zeros {
+            out.push('0');
+        }
+        out.push_str(&digits);
+    } else if (0..=20).contains(&e) {
+        let digits: String = mag.chars().filter(|&c| c != '.').collect();
+        let int_digits = usize::try_from(e + 1).unwrap_or(0);
+        out.push_str(sign);
+        if int_digits >= digits.len() {
+            out.push_str(&digits);
+            for _ in 0..(int_digits - digits.len()) {
+                out.push('0');
+            }
+        } else if let (Some(head), Some(tail)) =
+            (digits.get(..int_digits), digits.get(int_digits..))
+        {
+            out.push_str(head);
+            out.push('.');
+            out.push_str(tail);
+        }
+    } else {
+        let clean_mantissa = mantissa.strip_suffix(".0").unwrap_or(mantissa);
+        out.push_str(clean_mantissa);
+        if exp.starts_with(['+', '-']) {
+            out.push('e');
+            out.push_str(exp);
+        } else {
+            out.push_str("e+");
+            out.push_str(exp);
+        }
     }
 }

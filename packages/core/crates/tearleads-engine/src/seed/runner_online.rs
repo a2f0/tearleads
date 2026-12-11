@@ -18,7 +18,9 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::calendar_resolve::format_utc_iso_date;
-use super::container_metadata::{create_or_fetch_named_container, unique_child_folder_name};
+use super::container_metadata::{
+    create_or_fetch_named_container, ensure_container_metadata_committed, unique_child_folder_name,
+};
 use super::deterministic::{
     CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_folder_id, seed_system_container_id,
 };
@@ -70,7 +72,7 @@ impl std::fmt::Debug for SeedContinuityOnlineInput<'_> {
 }
 
 /// Summary returned by [`seed_continuity_online`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SeedContinuityOnlineReport {
     /// Verified `datasetSha256`.
     pub dataset_sha256: String,
@@ -169,15 +171,8 @@ where
     let mut report = SeedContinuityOnlineReport {
         dataset_sha256: assets.dataset_sha256.clone(),
         contacts_container_id: contacts_container_id.clone(),
-        documents_created: 0,
-        documents_skipped_existing: 0,
-        documents_skipped_purged: 0,
-        attachments_uploaded: 0,
-        folders_created: 0,
-        folders_existing: 0,
-        folders_left: 0,
-        grants_created: 0,
         roster: roster_report,
+        ..SeedContinuityOnlineReport::default()
     };
 
     for doc_spec in continuity_documents(&assets.spec)? {
@@ -245,8 +240,10 @@ where
         input.epoch1_user_encryption_secret_key,
     )?;
     if let Some(existing_id) = existing {
-        if !input.container_projections.contains_key(&existing_id) {
-            let proj = fetch_verified_container_projection(
+        let proj = if let Some(cached) = input.container_projections.get(&existing_id).cloned() {
+            cached
+        } else {
+            let fetched = fetch_verified_container_projection(
                 sync_client,
                 &existing_id,
                 held_citations,
@@ -254,8 +251,22 @@ where
             )?;
             input
                 .container_projections
-                .insert(existing_id.clone(), proj);
-        }
+                .insert(existing_id.clone(), fetched.clone());
+            fetched
+        };
+        ensure_container_metadata_committed(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            &existing_id,
+            &proj,
+            CONTACTS_CONTAINER_NAME,
+            Some(CONTACTS_CONTAINER_ICON),
+            &input.mutation_ctx,
+            &mut input.known_keks,
+        )?;
         return Ok(existing_id);
     }
     let contacts_id =
@@ -427,6 +438,24 @@ where
                 .insert(folder_id.clone(), fetched.clone());
             fetched
         };
+        let display_name = if let Some(name) = existing.display_name.as_deref() {
+            name.to_owned()
+        } else {
+            unique_child_folder_name(storage, parent_id, &folder.name)?
+        };
+        ensure_container_metadata_committed(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            &folder_id,
+            &proj,
+            &display_name,
+            None,
+            &input.mutation_ctx,
+            &mut input.known_keks,
+        )?;
         return Ok(Some((folder_id, proj)));
     }
     let parent_proj = input

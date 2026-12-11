@@ -6,11 +6,18 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::containers::{get_container, list_child_containers};
+use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
+use crate::sync::mutations::derive_document_link_set_manifest_from_state;
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync::{SyncError, hex_lower};
+use crate::sync_container_query_helpers::{
+    encode_container_query_response, encode_document_query_response,
+};
 use crate::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
     make_root_plan, signer_keys_for, status_resp,
@@ -19,8 +26,10 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed
 
 use super::SeedError;
 use super::calendar_resolve::seed_tracker_row;
-use super::deterministic::{CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_digest_bytes};
-use super::ordered_json::OrderedFields;
+use super::deterministic::{
+    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, seed_system_container_id,
+};
+use super::ordered_json::{OrderedFields, OrderedJson};
 use super::roster::{
     GroupMetadataKey, MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext,
     decrypt_group_metadata, encrypt_group_metadata,
@@ -32,53 +41,11 @@ use super::runner::{
 use super::spec::MemoryAssetSource;
 use super::tests_idempotency::child_projection_from_create;
 use super::tests_online_resume::{
-    doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
+    build_mini_online_source, doc_create_ack, handle_attachment_upload_http,
+    handle_document_sync_ack,
 };
 
-pub(super) fn build_mini_online_source() -> MemoryAssetSource {
-    let seed_json = json!({
-        "schemaVersion": 8,
-        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-        "contacts": [
-            { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } }
-        ],
-        "notes": [{ "text": "Welcome Note" }],
-        "files": [{
-            "kind": "pdf",
-            "fields": { "title": "Receipt" },
-            "attachments": [{ "file": "receipt.pdf", "mimeType": "application/pdf" }]
-        }],
-        "groups": [{ "name": "Family", "members": ["rosa"] }],
-        "folders": [{
-            "name": "SharedDocs",
-            "grants": [{ "group": "Family", "access": "write" }],
-            "notes": [{ "text": "Shared folder note" }]
-        }]
-    })
-    .to_string();
-    pack_online_source(seed_json)
-}
-
-pub(super) fn pack_online_source(seed_json: String) -> MemoryAssetSource {
-    let pdf = b"%PDF-1.7-SEED-RECEIPT".to_vec();
-    let expectations = r#"{"schemaVersion":1}"#.to_owned();
-    let manifest = json!({
-        "files": [
-            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_bytes(seed_json.as_bytes()) },
-            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": seed_digest_bytes(expectations.as_bytes()) },
-            { "path": "tearleads/receipt.pdf", "bytes": pdf.len(), "sha256": seed_digest_bytes(&pdf) }
-        ]
-    })
-    .to_string();
-    let mut src = MemoryAssetSource::new();
-    src.insert("manifest.json", manifest.into_bytes());
-    src.insert("tearleads/seed.json", seed_json.into_bytes());
-    src.insert("tearleads/expectations.json", expectations.into_bytes());
-    src.insert("tearleads/receipt.pdf", pdf);
-    src
-}
-
-struct UnusedRegistrar;
+pub(super) struct UnusedRegistrar;
 
 impl MemberRegistrar for UnusedRegistrar {
     fn register_member(&mut self, _recovery_key: &str) -> Result<RegisteredSeedMember, SeedError> {
@@ -86,9 +53,9 @@ impl MemberRegistrar for UnusedRegistrar {
     }
 }
 
-type UnusedAdminClient<'a> =
+pub(super) type UnusedAdminClient<'a> =
     AdminHttpClient<'a, DynamicMockHttp<fn(&HttpRequest) -> HttpResponse>, FixedClock>;
-type NoRoster<'a> = Option<(
+pub(super) type NoRoster<'a> = Option<(
     &'a mut UnusedAdminClient<'a>,
     &'a mut UnusedRegistrar,
     &'a mut RosterProvisioningContext<'a>,
@@ -148,16 +115,75 @@ fn group_metadata_decrypts_ts_golden_vector_and_rejects_bad_scopes_or_names() {
     }
 }
 
-fn handle_meta_guard_http(
-    req: &HttpRequest,
-    projections: &RefCell<BTreeMap<String, Value>>,
-    synced_meta_docs: &RefCell<Vec<String>>,
-) -> HttpResponse {
+struct MetaGuardServer {
+    projections: BTreeMap<String, Value>,
+    doc_projections: BTreeMap<String, Value>,
+    fail_first_meta_sync: bool,
+    synced_meta_docs: Vec<String>,
+    doc_proj_queries: usize,
+}
+
+fn build_meta_doc_projection(meta_req: &Value, child_proj: &Value) -> (String, Value) {
+    let ev = &meta_req["event"];
+    let body = &meta_req["body"];
+    let doc_id = ev["objectId"].as_str().unwrap().to_owned();
+    let ev_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&serde_json::to_string(ev).unwrap()).unwrap(),
+    ));
+    let derived = derive_document_link_set_manifest_from_state(&json!({
+        "version": 1,
+        "documentId": doc_id,
+        "organizationId": ev["organizationId"],
+        "epoch": 1,
+        "previousManifestHash": Value::Null,
+        "eventHash": ev_hash,
+        "linkedContainerIds": [body["containerId"]],
+    }))
+    .unwrap();
+    let doc_manifest = json!({
+        "event": { "body": body, "event": ev, "eventHash": ev_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    let leaf = child_proj["path"].as_array().unwrap().last().unwrap();
+    let targets = json!([{
+        "containerId": child_proj["containerId"],
+        "containerManifestHash": leaf["manifestHash"],
+        "containerKeyEpochId": leaf["state"]["containerKeyEpochId"],
+        "containerKeyEpoch": 1,
+    }]);
+    let target_hash = compute_document_content_key_target_hash(&targets).unwrap();
+    let mut bundle = meta_req["contentKeyBundle"].clone();
+    bundle["documentId"] = json!(doc_id);
+    let proj = json!({
+        "documentId": doc_id,
+        "documentManifest": doc_manifest,
+        "authorizingContainerPaths": [child_proj],
+        "linkedContainerPublicPaths": [],
+        "contentKeyBundle": bundle,
+        "documentKekTargets": {
+            "linkSetManifestHash": derived.manifest_hash,
+            "documentKeyTargetHash": target_hash,
+            "targets": targets,
+        },
+    });
+    (doc_id, proj)
+}
+
+fn handle_meta_guard_http(req: &HttpRequest, srv: &RefCell<MetaGuardServer>) -> HttpResponse {
+    let mut st = srv.borrow_mut();
     if req.url.ends_with("/containers/writer-projections/query") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let cid = body["containerIds"][0].as_str().unwrap();
-        let projs = projections.borrow();
-        return encode_container_query_response(&[projs.get(cid).unwrap()]);
+        return encode_container_query_response(&[st.projections.get(cid).unwrap()]);
+    }
+    if req.url.ends_with("/documents/writer-projections/query") {
+        st.doc_proj_queries += 1;
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let did = body["documentIds"][0].as_str().unwrap();
+        return encode_document_query_response(st.doc_projections.get(did).unwrap());
     }
     if req.url.ends_with("/containers/with-metadata-document") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -172,9 +198,12 @@ fn handle_meta_guard_http(
             ctr_req["body"]["systemSlot"] = json!(slot);
         }
         let cid = ctr_ack["containerId"].as_str().unwrap().to_owned();
-        let parent_proj = projections.borrow().get(&parent_id).unwrap().clone();
+        let parent_proj = st.projections.get(&parent_id).unwrap().clone();
         let child_proj = child_projection_from_create(&parent_proj, &ctr_req, &ctr_ack);
-        projections.borrow_mut().insert(cid, child_proj);
+        let (meta_id, meta_proj) =
+            build_meta_doc_projection(&body["metadataDocument"], &child_proj);
+        st.projections.insert(cid, child_proj);
+        st.doc_projections.insert(meta_id, meta_proj);
         return status_resp(
             201,
             &json!({
@@ -184,6 +213,15 @@ fn handle_meta_guard_http(
         );
     }
     if req.url.ends_with("/sync") && req.url.contains("/documents/") {
+        if st.fail_first_meta_sync {
+            st.fail_first_meta_sync = false;
+            return status_resp(
+                503,
+                &json!({ "code": "temporary", "error": "transient metadata sync failure" }),
+            );
+        }
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        assert_eq!(body["outgoingUpdates"].as_array().unwrap().len(), 1);
         let doc_id = req
             .url
             .split("/documents/")
@@ -191,7 +229,7 @@ fn handle_meta_guard_http(
             .unwrap()
             .strip_suffix("/sync")
             .unwrap();
-        synced_meta_docs.borrow_mut().push(doc_id.to_owned());
+        st.synced_meta_docs.push(doc_id.to_owned());
         return handle_document_sync_ack(req);
     }
     if req.url.ends_with("/documents") {
@@ -201,8 +239,26 @@ fn handle_meta_guard_http(
     handle_attachment_upload_http(req)
 }
 
+fn assert_committed_contacts_and_shared_folder(
+    db: &mut impl tearleads_client::ports::StoragePort,
+    contacts_container_id: &str,
+) {
+    let contacts = get_container(db, contacts_container_id).unwrap().unwrap();
+    assert_eq!(
+        contacts.display_name.as_deref(),
+        Some(CONTACTS_CONTAINER_NAME)
+    );
+    assert_eq!(contacts.icon.as_deref(), Some(CONTACTS_CONTAINER_ICON));
+    assert!(
+        list_child_containers(db, "ctr-root")
+            .unwrap()
+            .iter()
+            .any(|c| c.display_name.as_deref() == Some("SharedDocs"))
+    );
+}
+
 #[test]
-fn online_seeding_commits_folder_and_contacts_metadata_and_rejects_local_db_mixing() {
+fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixing() {
     let dir = TempTestDir::new("seed-online-meta-guards");
     let mut db = open_chacha_db(&dir, "meta.db", 107);
     let mut blobs = MemoryBlobStore::new();
@@ -213,62 +269,86 @@ fn online_seeding_commits_folder_and_contacts_metadata_and_rejects_local_db_mixi
     let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
     seed_container(&mut db, "ctr-root", "org-1", None, true);
 
-    let mut initial_projs = BTreeMap::new();
-    initial_projs.insert("ctr-root".to_owned(), root.writer_projection.clone());
-    let projections = RefCell::new(initial_projs);
-    let synced_meta_docs: RefCell<Vec<String>> = RefCell::new(Vec::new());
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
-        handle_meta_guard_http(req, &projections, &synced_meta_docs)
+    let srv = RefCell::new(MetaGuardServer {
+        projections: BTreeMap::from([("ctr-root".to_owned(), root.writer_projection.clone())]),
+        doc_projections: BTreeMap::new(),
+        fail_first_meta_sync: true,
+        synced_meta_docs: Vec::new(),
+        doc_proj_queries: 0,
     });
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_meta_guard_http(req, &srv));
     let mut sync_client = authed_mock_client(&mut http, &clock);
     let mut source = build_mini_online_source();
     let mut held = HeldProjectionCitations::default();
     let caller_keys = alice.caller_keys();
-    let mut user_targets = BTreeMap::new();
-    user_targets.insert("user-alice".to_owned(), alice.target.clone());
+    let user_targets = BTreeMap::from([("user-alice".to_owned(), alice.target.clone())]);
     let empty_groups = BTreeMap::new();
     let signers = signer_keys_for(&[&alice]);
+    let mut run_pass = |db: &mut dyn tearleads_client::ports::StoragePort,
+                        blobs: &mut MemoryBlobStore| {
+        seed_continuity_online(
+            db,
+            blobs,
+            &mut sync_client,
+            &crypto,
+            &mut rng,
+            &clock,
+            &mut source,
+            &mut held,
+            SeedContinuityOnlineInput {
+                organization_id: "org-1",
+                root_id: "ctr-root",
+                root_projection: root.writer_projection.clone(),
+                signing_private_key: &[41_u8; 32],
+                epoch1_user_encryption_secret_key: None,
+                reference_date: Some("2026-04-01"),
+                mutation_ctx: make_ctx(
+                    &alice,
+                    &caller_keys,
+                    &user_targets,
+                    &empty_groups,
+                    &signers,
+                ),
+                container_projections: BTreeMap::new(),
+                known_keks: BTreeMap::new(),
+                existing_grants: Vec::new(),
+            },
+            NoRoster::None,
+        )
+    };
 
-    let report = seed_continuity_online(
-        &mut db,
-        &mut blobs,
-        &mut sync_client,
-        &crypto,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        SeedContinuityOnlineInput {
-            organization_id: "org-1",
-            root_id: "ctr-root",
-            root_projection: root.writer_projection.clone(),
-            signing_private_key: &[41_u8; 32],
-            epoch1_user_encryption_secret_key: None,
-            reference_date: Some("2026-04-01"),
-            mutation_ctx: make_ctx(&alice, &caller_keys, &user_targets, &empty_groups, &signers),
-            container_projections: BTreeMap::new(),
-            known_keks: BTreeMap::new(),
-            existing_grants: Vec::new(),
-        },
-        NoRoster::None,
-    )
-    .unwrap();
-
-    assert_eq!(synced_meta_docs.borrow().len(), 2);
-    let contacts = get_container(&mut db, &report.contacts_container_id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        contacts.display_name.as_deref(),
-        Some(CONTACTS_CONTAINER_NAME)
-    );
-    assert_eq!(contacts.icon.as_deref(), Some(CONTACTS_CONTAINER_ICON));
+    // Run 1 creates Contacts container, queues its metadata update, then fails /sync with 503.
+    let err1 = run_pass(&mut db, &mut blobs).unwrap_err();
+    assert!(matches!(
+        err1,
+        SeedError::Sync(SyncError::HttpStatus { status: 503, .. })
+    ));
+    let contacts_id = seed_system_container_id(&[41_u8; 32], "ctr-root", "contacts").unwrap();
     assert!(
-        list_child_containers(&mut db, "ctr-root")
+        get_container(&mut db, &contacts_id)
             .unwrap()
-            .iter()
-            .any(|c| c.display_name.as_deref() == Some("SharedDocs"))
+            .unwrap()
+            .display_name
+            .is_none()
     );
+    assert_eq!(
+        list_queued_history_updates(&mut db, "container-metadata", &contacts_id)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Run 2 retries Contacts metadata push via verified DocumentWriterProjection and finishes.
+    let report = run_pass(&mut db, &mut blobs).unwrap();
+    assert_eq!(srv.borrow().doc_proj_queries, 1);
+    assert_eq!(srv.borrow().synced_meta_docs.len(), 2);
+    assert_committed_contacts_and_shared_folder(&mut db, &report.contacts_container_id);
+
+    // Run 3 makes zero metadata projection queries or /sync calls once names are committed.
+    let _ = run_pass(&mut db, &mut blobs).unwrap();
+    assert_eq!(srv.borrow().doc_proj_queries, 1);
+    assert_eq!(srv.borrow().synced_meta_docs.len(), 2);
+    drop(run_pass);
     assert_local_online_db_mixing_rejected(
         &dir,
         &mut sync_client,
@@ -345,11 +425,22 @@ fn assert_local_online_db_mixing_rejected<H: tearleads_client::ports::HttpPort>(
 }
 
 #[test]
-fn tracker_row_trims_wall_clock_whitespace() {
-    let mut row = OrderedFields::new();
-    row.insert("measuredAt".to_owned(), "  2026-04-01T08:30:00Z".to_owned());
-    let normalized = seed_tracker_row(&row).unwrap();
-    assert_eq!(normalized.get("measuredAt"), Some("2026-04-01T08:30:00"));
+fn tracker_row_trims_whitespace_and_ordered_json_matches_js_large_floats() {
+    for raw in ["  2026-04-01T08:30:00Z  ", " 2026-04-01T08:30:00+02:00 "] {
+        let mut row = OrderedFields::new();
+        row.insert("measuredAt".to_owned(), raw.to_owned());
+        let normalized = seed_tracker_row(&row).unwrap();
+        assert_eq!(normalized.get("measuredAt"), Some("2026-04-01T08:30:00"));
+    }
+    assert_eq!(
+        OrderedJson::Float(1.1e20).to_json_string(),
+        "110000000000000000000"
+    );
+    assert_eq!(OrderedJson::Float(1e21).to_json_string(), "1e+21");
+    assert_eq!(
+        OrderedJson::Float(9_007_199_254_740_992.0).to_json_string(),
+        "9007199254740992"
+    );
 }
 
 #[test]

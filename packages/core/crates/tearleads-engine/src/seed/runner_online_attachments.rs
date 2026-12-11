@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_attachment_blob_projections, upsert_pending_attachment,
@@ -16,9 +16,12 @@ use crate::sync::attachments::{
     BlobContentKeyTargetRef, VerifiedDocumentBindVersion, upload_and_bind_document_attachment,
 };
 use crate::sync::http::SyncHttpClient;
+use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
+use super::container_metadata::extract_container_path_refs;
 use super::documents::{PreparedAttachment, SeedDocument, prepare_continuity_attachments};
+use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::runner_online::SeedContinuityOnlineInput;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 
@@ -152,8 +155,8 @@ where
             upload: None,
         };
         upsert_pending_attachment(storage, &pending)?;
-        let access_clone = access_material.clone();
         let vv = version_vector.to_owned();
+        let mut refresh_held = HeldProjectionCitations::default();
         let _ = upload_and_bind_document_attachment(
             storage,
             sync_client,
@@ -174,7 +177,26 @@ where
                 carried_document_sync: None,
                 now_iso: timestamp_iso,
             },
-            |_client| Ok(access_clone.clone()),
+            |client| {
+                let fresh_proj = fetch_verified_container_projection(
+                    client,
+                    container_id,
+                    &mut refresh_held,
+                    &input.mutation_ctx,
+                )
+                .map_err(|err| match err {
+                    SeedError::Sync(s) => s,
+                    other => crate::sync::SyncError::Protocol(other.to_string()),
+                })?;
+                build_attachment_access_material(
+                    input.organization_id,
+                    document_id,
+                    document_manifest_hash,
+                    container_id,
+                    &fresh_proj,
+                )
+                .map_err(|err| crate::sync::SyncError::Protocol(err.to_string()))
+            },
             |_client, _refresh| {
                 Ok(Some(VerifiedDocumentBindVersion {
                     document_version_vector: vv.clone(),
@@ -235,24 +257,7 @@ fn build_attachment_access_material(
             )
         })?;
 
-    let mut path_refs = Vec::with_capacity(path.len());
-    let mut path_hashes = Vec::with_capacity(path.len());
-    for entry in path {
-        let mh = entry
-            .get("manifestHash")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SeedError::InvalidSpec("path bundle missing manifestHash".to_owned()))?;
-        let cid = entry
-            .get("state")
-            .and_then(|s| s.get("containerId"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SeedError::InvalidSpec("path bundle missing state.containerId".to_owned())
-            })?;
-        path_refs.push(json!({ "containerId": cid, "manifestHash": mh }));
-        path_hashes.push(mh.to_owned());
-    }
+    let (path_refs, path_hashes) = extract_container_path_refs(container_projection)?;
     let mut pks = BTreeMap::new();
     pks.insert(key_epoch_id.to_owned(), key_pk);
     Ok(AttachmentAccessMaterial {

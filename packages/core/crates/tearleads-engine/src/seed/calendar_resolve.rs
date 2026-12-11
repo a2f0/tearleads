@@ -297,8 +297,7 @@ pub fn resolve_seed_calendar_document(
 /// out-of-range offset (e.g. `+25:00`).
 pub fn seed_tracker_row(row: &OrderedFields) -> Result<OrderedFields, SeedError> {
     let source = row.get("measuredAt").unwrap_or("");
-    let (raw_wall_clock, offset_ok) = strip_iso_tz_offset(source);
-    let wall_clock = raw_wall_clock.trim();
+    let (wall_clock, offset_ok) = strip_iso_tz_offset(source.trim());
     if !offset_ok || !is_valid_tracker_wall_clock(wall_clock) {
         return Err(SeedError::InvalidSpec(format!(
             "Invalid seed tracker measurement time: {source}"
