@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
 
 function createElf64X64SharedObjectFixture(
   size: number,
@@ -53,18 +54,18 @@ export async function checkLinuxFixture(
         ),
       );
     }
-    for (const name of [
-      "index.html",
-      "engine-worker.js",
-      "worker.js",
-      "sqlite3.wasm",
-      "tearleads_engine_wasm.wasm",
-    ]) {
-      if (failure === name) continue;
-      await write(
-        `${view}/${name}`,
-        name.endsWith(".wasm") ? new Uint8Array(1_000_001) : "fixture",
-      );
+    if (failure !== "index.html") {
+      await write(`${view}/index.html`, "fixture");
+    }
+    for (const retiredAsset of RETIRED_WEBVIEW_FALLBACK_ASSETS) {
+      if (failure === retiredAsset) {
+        await write(
+          `${view}/${retiredAsset}`,
+          retiredAsset.endsWith(".wasm")
+            ? new Uint8Array(1_000_001)
+            : "fixture",
+        );
+      }
     }
     const api =
       tier === "staging"

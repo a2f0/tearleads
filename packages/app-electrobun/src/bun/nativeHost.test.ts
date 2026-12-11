@@ -69,11 +69,8 @@ const BASE_OPTIONS = {
 };
 
 describe("createElectrobunNativeHost boot policy", () => {
-  test("enables native storage and builds origin-gated preload when required library loads", async () => {
-    const host = createElectrobunNativeHost(
-      { ...BASE_OPTIONS, requireNativeStorage: true },
-      createDeps(),
-    );
+  test("enables native storage and builds origin-gated preload when native library loads", async () => {
+    const host = createElectrobunNativeHost(BASE_OPTIONS, createDeps());
     expect(host.bridgeConfig.nativeStorage).toBe(true);
     expect(host.bridgeConfig.nativeKeystore).toBe(true);
     expect(host.preloadScript).toContain(host.bridgeConfig.token);
@@ -81,17 +78,17 @@ describe("createElectrobunNativeHost boot policy", () => {
     await host.close();
   });
 
-  test("fails closed when native storage is required and the library is missing or broken", () => {
+  test("always fails closed when the native library is missing or broken", () => {
     expect(() =>
       createElectrobunNativeHost(
-        { ...BASE_OPTIONS, requireNativeStorage: true },
+        BASE_OPTIONS,
         createDeps({ isNativeLibraryAvailable: () => false }),
       ),
     ).toThrow("not found");
 
     expect(() =>
       createElectrobunNativeHost(
-        { ...BASE_OPTIONS, requireNativeStorage: true },
+        BASE_OPTIONS,
         createDeps({
           openNativeMemoryDatabase: () => {
             throw new Error("dlopen failed");
@@ -99,42 +96,6 @@ describe("createElectrobunNativeHost boot policy", () => {
         }),
       ),
     ).toThrow("dlopen failed");
-  });
-
-  test("fails closed when native store data already exists on disk even if fallback was requested", () => {
-    for (const dirName of ["native-sqlite", "native-engine"]) {
-      const existing = new Set([join(BASE_OPTIONS.userDataDir, dirName)]);
-      expect(() =>
-        createElectrobunNativeHost(
-          { ...BASE_OPTIONS, requireNativeStorage: false },
-          createDeps({
-            existingPaths: existing,
-            isNativeLibraryAvailable: () => false,
-          }),
-        ),
-      ).toThrow("not found");
-    }
-  });
-
-  test("falls back cleanly when optional and library is absent or fails to load", async () => {
-    const absentHost = createElectrobunNativeHost(
-      { ...BASE_OPTIONS, requireNativeStorage: false },
-      createDeps({ isNativeLibraryAvailable: () => false }),
-    );
-    expect(absentHost.bridgeConfig.nativeStorage).toBe(false);
-    await absentHost.close();
-
-    const brokenHost = createElectrobunNativeHost(
-      { ...BASE_OPTIONS, requireNativeStorage: false },
-      createDeps({
-        openNativeMemoryDatabase: () => {
-          throw new Error("incompatible arch");
-        },
-      }),
-    );
-    expect(brokenHost.bridgeConfig.nativeStorage).toBe(false);
-    expect(brokenHost.bridgeConfig.nativeKeystore).toBe(false);
-    await brokenHost.close();
   });
 
   test("pins Linux keystore mode across boots and re-probes only after storage wipe", async () => {
@@ -149,7 +110,7 @@ describe("createElectrobunNativeHost boot policy", () => {
     try {
       // Boot 1: headless Linux without Secret Service pins browser-indexeddb.
       const headlessHost = createElectrobunNativeHost(
-        { ...BASE_OPTIONS, requireNativeStorage: true, userDataDir: tempDir },
+        { ...BASE_OPTIONS, userDataDir: tempDir },
         createDeps({ keychainBackend: unavailableKeychain, platform: "linux" }),
       );
       expect(headlessHost.bridgeConfig.nativeStorage).toBe(true);
@@ -160,7 +121,7 @@ describe("createElectrobunNativeHost boot policy", () => {
       // browser-indexeddb mode is honored so existing IndexedDB keys remain
       // readable instead of silently switching stores.
       const laterAvailableHost = createElectrobunNativeHost(
-        { ...BASE_OPTIONS, requireNativeStorage: true, userDataDir: tempDir },
+        { ...BASE_OPTIONS, userDataDir: tempDir },
         createDeps({
           keychainBackend: createMemoryKeychain(),
           platform: "linux",
@@ -187,7 +148,7 @@ describe("createElectrobunNativeHost boot policy", () => {
       await laterAvailableHost.close();
 
       const freshAfterWipe = createElectrobunNativeHost(
-        { ...BASE_OPTIONS, requireNativeStorage: true, userDataDir: tempDir },
+        { ...BASE_OPTIONS, userDataDir: tempDir },
         createDeps({
           keychainBackend: createMemoryKeychain(),
           platform: "linux",
@@ -210,7 +171,6 @@ describe("createElectrobunNativeHost boot policy", () => {
       const existingMarkerHost = createElectrobunNativeHost(
         {
           ...BASE_OPTIONS,
-          requireNativeStorage: true,
           userDataDir: existingDir,
         },
         createDeps({
@@ -236,7 +196,7 @@ describe("createElectrobunNativeHost boot policy", () => {
         set: () => {},
       };
       const lockedHost = createElectrobunNativeHost(
-        { ...BASE_OPTIONS, requireNativeStorage: true, userDataDir: lockedDir },
+        { ...BASE_OPTIONS, userDataDir: lockedDir },
         createDeps({ keychainBackend: lockedKeychain, platform: "linux" }),
       );
       expect(lockedHost.bridgeConfig.nativeKeystore).toBe(true);
@@ -266,7 +226,6 @@ describe("createElectrobunNativeHost boot policy", () => {
       const brokenHost = createElectrobunNativeHost(
         {
           ...BASE_OPTIONS,
-          requireNativeStorage: true,
           userDataDir: brokenDaemonDir,
         },
         createDeps({ keychainBackend: brokenKeychain, platform: "linux" }),
@@ -286,7 +245,6 @@ describe("createElectrobunNativeHost boot policy", () => {
       {
         ...BASE_OPTIONS,
         packageDir: "/repo/packages/app-electrobun",
-        requireNativeStorage: true,
       },
       createDeps({
         existingPaths: new Set([expectedWorkspaceLib]),
@@ -307,7 +265,6 @@ describe("createElectrobunNativeHost boot policy", () => {
     const host = createElectrobunNativeHost(
       {
         ...BASE_OPTIONS,
-        requireNativeStorage: true,
         userDataDir: tempUserData,
       },
       createDeps(),

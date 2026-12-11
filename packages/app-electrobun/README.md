@@ -48,12 +48,12 @@ and explicitly disable CEF bundling. These settings apply to both development
 and release builds in [`electrobun.config.ts`](electrobun.config.ts).
 
 The packaging step emits the renderer HTML and assets together with Bun,
-PDF.js worker/assets, Loro's WASM, the SQLite worker (`worker.js`,
-`sqlite3.wasm`), the co-located Rust engine worker (`engine-worker.js`,
-`tearleads_engine_wasm.wasm`), and the required platform native Rust shared
-library (`packages/core/pkg/native/*`). Both packaged and development apps use
-`http://127.0.0.1:3002` so localStorage and IndexedDB retain the same origin
-after a restart.
+PDF.js worker/assets, Loro's WASM, and the required platform native Rust shared
+library (`packages/core/pkg/native/*`). Retired WebView OPFS worker/WASM
+fallback assets (`worker.js`, `engine-worker.js`, `sqlite3.wasm`,
+`sqlite3-licenses.md`, `tearleads_engine_wasm.wasm`) are neither bundled nor
+served. Both packaged and development apps use `http://127.0.0.1:3002` so
+localStorage and IndexedDB retain the same origin after a restart.
 
 ### Native Rust storage and engine (greenfield cutover)
 
@@ -67,10 +67,13 @@ atomic ciphertext files under `Utils.paths.userData/native-blobs`, and native
 engine databases/blobs under `Utils.paths.userData/native-engine`),
 authenticated by a per-launch token delivered exclusively through Electrobun's
 native `BrowserWindow` preload. The renderer wires
-`AppHostConfig.createEngineClient` to
-[`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
-and fails closed if the preload bridge config is missing instead of falling
-back to `/worker.js` OPFS.
+[`createElectrobunHostConfig`](src/renderer/electrobunHostConfig.ts) directly
+to [`createElectrobunNativeSQLiteRuntime`](src/renderer/electrobunNativeSqliteRuntime.ts),
+[`createElectrobunNativeBlobStore`](src/renderer/electrobunNativeBlobStore.ts),
+and [`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
+with `releaseDatabaseOnPageHide: false` and without `reuseDatabaseWorker: true`,
+failing closed if the preload bridge config is missing instead of falling back
+to WebView workers.
 
 This is an intentional greenfield cutover with no legacy OPFS migration. Local
 `dev`, macOS releases, Linux Docker releases (`linuxRelease.Dockerfile`), and
@@ -127,9 +130,8 @@ the owner's
 interactive Terminal when macOS requires keychain authorization.
 
 The `postBuild` hook packages the final renderer, PDF.js worker/assets, Loro
-WASM, SQLite worker (`worker.js`, `sqlite3.wasm`), Rust engine worker fallback
-(`engine-worker.js`, `tearleads_engine_wasm.wasm`), and `pkg/native/*` before
-Electrobun signs or archives the app. For a release tier the
+WASM, and `pkg/native/*` (excluding retired WebView worker/WASM fallback
+assets) before Electrobun signs or archives the app. For a release tier the
 hook also stages source maps outside the app, under a Sentry dist naming the
 tier and the target Hutch built, and removes every map before signing; the
 build wrapper uploads them afterwards. Release icons come from
@@ -166,9 +168,11 @@ for platform packaging and native runner requirements.
 
 Run `bun run --cwd packages/app-electrobun test:release-packaging` on an
 Apple silicon Mac after preparing the devkit to exercise the real native
-packaging pipeline in a temporary project. It verifies the final renderer and
-SQLite assets in the update archive, and confirms a failed packaging hook stops
-before signing or artifact creation. It publishes through fixture Terraform
+packaging pipeline in a temporary project. It verifies the final renderer,
+native Rust library, and PDF assets in the update archive, confirms retired
+WebView worker/WASM fallback assets are absent, and confirms a failed packaging
+hook stops before signing or artifact creation. It publishes through fixture
+Terraform
 outputs and a fake S3 command, and uses Electrobun's actual updater to validate
 the manifest, resolve and read
 the published archive, and check its build hash. This probe uses no signing
@@ -264,8 +268,9 @@ download link.
 The public `/downloads/linux` page explains desktop dependencies and installation.
 
 The build checks the installer contents, the updater's archive hash,
-`libtearleads_native.so` (ELF64 x86_64 header and `dlopen` ABI version), and the
-renderer/database assets. Upload also installs the archive and verifies CEF
+`libtearleads_native.so` (ELF64 x86_64 header and `dlopen` ABI version), the
+renderer assets, and the absence of retired WebView worker/WASM fallback
+assets. Upload also installs the archive and verifies CEF
 persistence before touching R2. To install the archive and reopen the installed
 CEF app twice in an isolated container, run:
 
@@ -301,20 +306,19 @@ or listener prevents the test from owning 50000, it reports that condition and
 runs the persistence checks without those forced-conflict assertions.
 The application origin remains `http://127.0.0.1:3002` across both launches.
 It verifies bundled CEF selection and reuses the Linux storage probe to confirm
-that a populated encrypted identity database reopens after a process restart
-and a navigation to `/app/contacts`. CEF stores the outgoing page in the
-back/forward cache with its SQLite worker frozen, and that worker can keep the
-database's OPFS access handles; the next page's SQLite runtime evicts it
-([#2859](https://github.com/a2f0/tearleads/issues/2859)), so the database must
-still reopen. The probe fails unless the outgoing page reports `pagehide` with
-`persisted`, since otherwise it would not exercise that eviction.
+that a populated encrypted native SQLite database reopens after a process
+restart and a full-document navigation to `/app/contacts`, and that retired
+WebView fallback routes (`/worker.js`, `/engine-worker.js`, `/sqlite3.wasm`,
+`/sqlite3-licenses.md`, `/tearleads_engine_wasm.wasm`) return HTTP 404. Because
+desktop SQLite runs in-process over the Bun native bridge rather than in a
+WebView OPFS worker, CEF back/forward-cache navigations do not hold exclusive
+OPFS handles and do not rely on OPFS worker eviction.
 The local test requires Bun and Git Bash and isolates storage in a temporary
 `LOCALAPPDATA` directory.
 
-On Linux, the system WebKitGTK renderer can omit worker OPFS APIs required by
-the encrypted SQLite SyncAccessHandle Pool; CEF provides a consistent
-persistent-storage backend across Linux installations. The other WebView storage
-constraints are in
+On Linux, bundling CEF keeps desktop rendering, IndexedDB, and DevTools
+behavior consistent across distributions. The WebView storage constraints for
+browser and legacy mobile targets are in
 [soft limits](../../docs/limits-soft.md#client-sqlite-and-opfs).
 
 On a Linux desktop, exercise that native boundary and a real process restart:

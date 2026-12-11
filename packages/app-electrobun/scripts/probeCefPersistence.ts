@@ -3,6 +3,7 @@ import {
   openSystemMonitorExpression,
   submitFirstIdentityExpression,
 } from "./cefMonitorExpression";
+import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
 
 const devtoolsUrl = "http://127.0.0.1:9222/json";
 const startupTimeoutMs = 45_000;
@@ -18,6 +19,7 @@ interface StorageSnapshot {
   readonly databaseName: string | null;
   readonly hostTransportPort?: number;
   readonly nativeStorage: boolean;
+  readonly pathname: string;
   readonly registry: string | null;
   readonly rootChildren: number;
   readonly timeOrigin: number;
@@ -45,6 +47,7 @@ const storageSnapshotExpression = [
   // https://github.com/blackboardsh/electrobun/blob/v2.0.4/package/src/core/main.zig#L1632
   "    hostTransportPort: window.__electrobunHostSocketPort,",
   `    nativeStorage: Reflect.get(window, ${JSON.stringify(ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY)})?.nativeStorage === true,`,
+  "    pathname: location.pathname,",
   "    registry: registryKey ? localStorage.getItem(registryKey) : null,",
   "    rootChildren: document.getElementById('root')?.children.length ?? 0,",
   "    timeOrigin: performance.timeOrigin,",
@@ -120,6 +123,7 @@ async function readPageTarget(): Promise<DevToolsTarget | undefined> {
 async function readReadySnapshot(
   reopen: boolean,
   previousTimeOrigin?: number,
+  expectedPathname?: string,
 ): Promise<StorageSnapshot> {
   const deadline = Date.now() + startupTimeoutMs;
   let openMonitor = reopen;
@@ -169,7 +173,9 @@ async function readReadySnapshot(
         lastSnapshot.databaseName &&
         lastSnapshot.registry &&
         lastSnapshot.rootChildren > 0 &&
-        lastSnapshot.timeOrigin !== previousTimeOrigin
+        lastSnapshot.timeOrigin !== previousTimeOrigin &&
+        (expectedPathname === undefined ||
+          lastSnapshot.pathname === expectedPathname)
       ) {
         return lastSnapshot;
       }
@@ -228,30 +234,30 @@ function toPersistentState(snapshot: StorageSnapshot): PersistentState {
   };
 }
 
-// Navigates to a nested route the way an in-app link does. CEF stores the
-// outgoing page in the back/forward cache, frozen with its SQLite worker, and
-// that worker can still hold the database's OPFS access handles; the next
-// page's runtime evicts it (#2859), so the database must still reopen. The
-// probe requires that the outgoing page was cached, since otherwise it would not
-// exercise that eviction. A frozen worker that kept its handles was rare (about
-// 3% of runs before the eviction), so one run cannot show the eviction is needed;
-// the regression shows up as this probe failing to reopen the database.
-const pageHidePersistedKey = "tearleads.probe.pagehide-persisted";
-const nestedRouteNavigationExpression = `addEventListener('pagehide', (event) => sessionStorage.setItem(${JSON.stringify(pageHidePersistedKey)}, String(event.persisted)));
-setTimeout(() => location.assign('/app/contacts'), 100);
+// Navigates to a nested route via a full-document navigation so the probe
+// verifies that the native Rust SQLite bridge reopens the same encrypted
+// database cleanly across process restart and nested-route navigation (without
+// depending on retired OPFS worker bfcache eviction).
+const nestedRoutePath = "/app/contacts";
+const nestedRouteNavigationExpression = `setTimeout(() => location.assign(${JSON.stringify(nestedRoutePath)}), 100);
 undefined`;
 
-async function assertOutgoingPageCached(): Promise<void> {
+async function assertRetiredFallbackAssetsAbsent(): Promise<void> {
   const page = await readPageTarget();
-  if (!page?.webSocketDebuggerUrl) throw new Error("No navigated CEF page.");
-  const persisted = await evaluate<string | null>(
+  if (!page?.webSocketDebuggerUrl) {
+    throw new Error("No CEF page target available to verify retired assets.");
+  }
+  const statuses = await evaluate<Record<string, number>>(
     page.webSocketDebuggerUrl,
-    `sessionStorage.getItem(${JSON.stringify(pageHidePersistedKey)})`,
+    `Promise.all(${JSON.stringify(RETIRED_WEBVIEW_FALLBACK_ASSETS)}.map(async (asset) => [asset, (await fetch("/" + asset)).status])).then(Object.fromEntries)`,
   );
-  if (persisted !== "true") {
-    throw new Error(
-      `The navigated page's predecessor reported pagehide persisted=${String(persisted)}; the probe must leave it in the back/forward cache to exercise its eviction.`,
-    );
+  for (const asset of RETIRED_WEBVIEW_FALLBACK_ASSETS) {
+    const status = statuses[asset];
+    if (status !== 404) {
+      throw new Error(
+        `Retired WebView fallback asset /${asset} returned HTTP ${String(status)}; expected 404.`,
+      );
+    }
   }
 }
 
@@ -262,8 +268,10 @@ async function main(): Promise<void> {
   }
 
   let previousTimeOrigin: number | undefined;
+  let expectedPathname: string | undefined;
   if (mode === "reopen") {
     previousTimeOrigin = (await readReadySnapshot(true)).timeOrigin;
+    expectedPathname = nestedRoutePath;
     const page = await readPageTarget();
     if (!page?.webSocketDebuggerUrl) {
       throw new Error("No CEF page to navigate.");
@@ -274,11 +282,13 @@ async function main(): Promise<void> {
     );
   }
   const current = toPersistentState(
-    await readReadySnapshot(mode === "reopen", previousTimeOrigin),
+    await readReadySnapshot(
+      mode === "reopen",
+      previousTimeOrigin,
+      expectedPathname,
+    ),
   );
-  if (mode === "reopen") {
-    await assertOutgoingPageCached();
-  }
+  await assertRetiredFallbackAssetsAbsent();
   if (mode === "first") {
     console.log(JSON.stringify(current));
     return;
@@ -296,7 +306,7 @@ async function main(): Promise<void> {
     throw new Error("Electrobun reopened a different identity database.");
   }
   console.log(
-    `Electrobun reopened ${current.databaseName} from native Rust SQLite after restart and a nested-route navigation that cached the outgoing page.`,
+    `Electrobun reopened ${current.databaseName} from native Rust SQLite after restart and a nested-route navigation to ${nestedRoutePath}.`,
   );
 }
 

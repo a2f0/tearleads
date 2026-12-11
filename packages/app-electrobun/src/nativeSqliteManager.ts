@@ -12,6 +12,9 @@ import {
 } from "@tearleads/core/native";
 
 const DATABASE_NOT_INITIALIZED_MESSAGE = "Database has not been initialized.";
+const CONNECTION_SUPERSEDED_MESSAGE =
+  "Native SQLite connection was superseded by another page.";
+const MAX_EVICTED_CONNECTIONS = 64;
 const MAX_MEMORY_CONNECTIONS = 16;
 const SQLITE_KEY_BYTES = 32;
 const HEX_KEY_PATTERN = /^[0-9a-fA-F]{64}$/u;
@@ -53,7 +56,11 @@ export type NativeSqliteRpcResponse =
         Record<string, NativeSqlRowValue> | NativeSqlRowValue[]
       >;
     }
-  | { readonly message: string; readonly ok: false };
+  | {
+      readonly connectionLost?: boolean | undefined;
+      readonly message: string;
+      readonly ok: false;
+    };
 
 interface ActiveConnection {
   readonly db: NativeSqliteDatabase;
@@ -210,6 +217,7 @@ async function unlinkIfPresent(filePath: string): Promise<void> {
 export class NativeSqliteManager {
   private readonly backend: NativeSqliteBackend;
   private readonly connections = new Map<string, ActiveConnection>();
+  private readonly evictedConnectionIds = new Set<string>();
   private readonly hasSiblingOpenPersistent: (() => boolean) | undefined;
   private readonly lastPersistentFileByConnection = new Map<string, string>();
   private readonly onWipeBlobs: (() => Promise<void>) | undefined;
@@ -239,6 +247,7 @@ export class NativeSqliteManager {
     for (const connectionId of [...this.connections.keys()]) {
       this.closeConnection(connectionId);
     }
+    this.evictedConnectionIds.clear();
     this.lastPersistentFileByConnection.clear();
   }
 
@@ -292,7 +301,19 @@ export class NativeSqliteManager {
     }
   }
 
+  private recordEvictedConnection(connectionId: string): void {
+    this.evictedConnectionIds.delete(connectionId);
+    if (this.evictedConnectionIds.size >= MAX_EVICTED_CONNECTIONS) {
+      const oldest = this.evictedConnectionIds.values().next().value;
+      if (oldest !== undefined) {
+        this.evictedConnectionIds.delete(oldest);
+      }
+    }
+    this.evictedConnectionIds.add(connectionId);
+  }
+
   private closeConnection(connectionId: string): ActiveConnection | null {
+    this.evictedConnectionIds.delete(connectionId);
     const active = this.connections.get(connectionId);
     if (!active) {
       return null;
@@ -302,10 +323,13 @@ export class NativeSqliteManager {
     return active;
   }
 
-  private closeConnectionsForFile(filePath: string): void {
+  private closeConnectionsForFile(filePath: string, markEvicted = false): void {
     for (const [connectionId, active] of [...this.connections.entries()]) {
       if (active.filePath === filePath) {
         this.closeConnection(connectionId);
+        if (markEvicted) {
+          this.recordEvictedConnection(connectionId);
+        }
       }
     }
   }
@@ -359,8 +383,9 @@ export class NativeSqliteManager {
     );
     // A renderer reload or bfcache navigation keeps this main process alive;
     // release any stale handle for the same file before reopening so the native
-    // path guard never trips `already open in this process`.
-    this.closeConnectionsForFile(filePath);
+    // path guard never trips `already open in this process`, and mark the
+    // superseded connection so a later bfcache restore can reopen cleanly.
+    this.closeConnectionsForFile(filePath, true);
 
     const keyBytes = deriveNativeSqliteKey(params.key);
     try {
@@ -379,6 +404,13 @@ export class NativeSqliteManager {
   ): NativeSqliteRpcResponse {
     const active = this.connections.get(connectionId);
     if (!active) {
+      if (this.evictedConnectionIds.has(connectionId)) {
+        return {
+          connectionLost: true,
+          message: CONNECTION_SUPERSEDED_MESSAGE,
+          ok: false,
+        };
+      }
       return {
         message: DATABASE_NOT_INITIALIZED_MESSAGE,
         ok: false,

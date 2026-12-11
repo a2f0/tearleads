@@ -53,22 +53,6 @@ async function buildRenderer(mainViewDir: string, sourceMapDir?: string) {
 async function packageMainView(mainViewDir: string, sourceMapDir?: string) {
   await buildRenderer(mainViewDir, sourceMapDir);
 
-  // The SDK's SQLite and Rust engine worker files, at the root where the
-  // renderer fallback looks.
-  for (const asset of [
-    "engine-worker.js",
-    "worker.js",
-    "sqlite3.wasm",
-    "sqlite3-licenses.md",
-    "tearleads_engine_wasm.wasm",
-  ]) {
-    await copyFile(
-      fileURLToPath(
-        import.meta.resolve(`@tearleads/client-sdk/sqlite/${asset}`),
-      ),
-      join(mainViewDir, asset),
-    );
-  }
   const pdfViewDir = join(mainViewDir, "pdfjs", pdfjsVersion);
   await mkdir(pdfViewDir, { recursive: true });
   await copyFile(

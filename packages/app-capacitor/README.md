@@ -36,10 +36,15 @@ encrypted disk blobs, and native Rust engine handles (`engineRpc` /
   [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts) pin
   `localStorage["tearleads:capacitor:storage-backend"]` to `"native"` on fresh
   installs only when `nativeSqlite && nativeBlobs` are available (preserving
-  `"webview"` on existing WebView installs). When `nativeEngine` is available,
-  [`src/index.tsx`](src/index.tsx) also wires `AppHostConfig.createEngineClient`
+  `"webview"` on existing WebView installs).
+  [`capacitorStorageHostOptions.ts`](src/native/capacitorStorageHostOptions.ts)
+  wires [`src/index.tsx`](src/index.tsx) from that boot result: native installs
+  run in-process on `libtearleads_native` with `reuseDatabaseWorker: false` and
+  `releaseDatabaseOnPageHide: false` (plus `AppHostConfig.createEngineClient`
   through
-  [`capacitorNativeEngineClient.ts`](src/native/capacitorNativeEngineClient.ts).
+  [`capacitorNativeEngineClient.ts`](src/native/capacitorNativeEngineClient.ts)
+  when `nativeEngine` is available), while legacy `"webview"`-pinned installs
+  retain `reuseDatabaseWorker: true` and `releaseDatabaseOnPageHide: true`.
   Fastlane store release lanes (`ios build_release` / `ios upload_release` and
   `android build_release` / `android upload_release`, plus
   `android build_release_apk`) invoke `build:mobile:{ios,android}`, bundle

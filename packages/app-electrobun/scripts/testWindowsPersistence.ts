@@ -93,7 +93,8 @@ async function runRound(
   const logPath = join(smokeRoot, `${mode}.log`);
   const logFd = openSync(logPath, "w");
   // Launch the completed bundle. `electrobun dev` rebuilds it and bypasses
-  // packageElectrobunAssets.ts, which supplies the packaged SQLite assets.
+  // packageElectrobunAssets.ts, which stages the native Rust library and
+  // renderer assets.
   const app = Bun.spawn([launcherPath], {
     cwd: dirname(launcherPath),
     env: {

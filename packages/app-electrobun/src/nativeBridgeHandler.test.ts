@@ -4,6 +4,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDatabaseConnectionLostError } from "@tearleads/client-sdk/sqlite";
 import type { NativeSqliteDatabase } from "@tearleads/core/native";
 import { NativeBlobManager } from "./nativeBlobManager";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
@@ -286,22 +287,74 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
     ).toEqual({ type: "none" });
   });
 
-  test("fails closed when native storage is required and preload config is missing or disabled", () => {
-    expect(() => resolveElectrobunNativeStorageConfig(null, true)).toThrow(
+  test("notifies subscribeWorkerError with DatabaseConnectionLostError when another page supersedes the connection", async () => {
+    const bridgeClient = createElectrobunNativeBridgeClient(
+      token,
+      async (path, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set("host", "127.0.0.1:3002");
+        headers.set("origin", "http://127.0.0.1:3002");
+        const res = await handler(
+          new Request(`http://127.0.0.1:3002${path}`, { ...init, headers }),
+        );
+        if (!res) throw new Error(`Unhandled ${path}`);
+        return res;
+      },
+    );
+    const key = randomBytes(32).toString("base64");
+    const pageA = createElectrobunNativeSQLiteRuntime(bridgeClient);
+    const pageB = createElectrobunNativeSQLiteRuntime(bridgeClient);
+    const observedErrors: Error[] = [];
+    const unsubscribe = pageA.subscribeWorkerError?.((error) => {
+      observedErrors.push(error);
+    });
+    try {
+      await pageA.client.init({
+        cipher: "chacha20",
+        dbName: "bfcache-db",
+        key,
+        persistence: "opfs-sahpool",
+      });
+      await pageB.client.init({
+        cipher: "chacha20",
+        dbName: "bfcache-db",
+        key,
+        persistence: "opfs-sahpool",
+      });
+
+      let caught: unknown;
+      try {
+        await pageA.client.exec({ sql: "SELECT 1" });
+      } catch (error) {
+        caught = error;
+      }
+      expect(isDatabaseConnectionLostError(caught)).toBe(true);
+      expect(observedErrors).toHaveLength(1);
+      expect(isDatabaseConnectionLostError(observedErrors[0])).toBe(true);
+    } finally {
+      unsubscribe?.();
+      pageA.destroy();
+      pageB.destroy();
+    }
+  });
+
+  test("fails closed when preload bridge config is missing or disabled", () => {
+    expect(() => resolveElectrobunNativeStorageConfig(null)).toThrow(
       "was not injected by the host preload",
     );
     expect(() =>
-      resolveElectrobunNativeStorageConfig(
-        { nativeKeystore: false, nativeStorage: false, token },
-        true,
-      ),
+      resolveElectrobunNativeStorageConfig({
+        nativeKeystore: false,
+        nativeStorage: false,
+        token,
+      }),
     ).toThrow("was not injected by the host preload");
-    expect(resolveElectrobunNativeStorageConfig(null, false)).toBeNull();
     expect(
-      resolveElectrobunNativeStorageConfig(
-        { nativeKeystore: true, nativeStorage: true, token },
-        true,
-      ),
+      resolveElectrobunNativeStorageConfig({
+        nativeKeystore: true,
+        nativeStorage: true,
+        token,
+      }),
     ).toEqual({ nativeKeystore: true, nativeStorage: true, token });
   });
 

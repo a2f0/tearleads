@@ -27,9 +27,10 @@ export function useReleaseRuntimeOnPageHide(
   runtimeReleaseRef?: RefObject<{
     readonly runtime: SQLiteRuntime | null;
   } | null>,
+  enabled = true,
 ) {
   useEffect(() => {
-    if (typeof window === "undefined") {
+    if (!enabled || typeof window === "undefined") {
       return;
     }
 
@@ -57,5 +58,5 @@ export function useReleaseRuntimeOnPageHide(
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("pageshow", handlePageShow);
     };
-  }, [runtimeRef, runtimeReleaseRef]);
+  }, [enabled, runtimeRef, runtimeReleaseRef]);
 }

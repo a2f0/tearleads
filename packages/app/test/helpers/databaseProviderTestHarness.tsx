@@ -62,6 +62,7 @@ export function renderDatabaseProvider(props: {
   readonly createLocalKeyring?: () => LocalKeyring;
   readonly createSQLiteRuntime: CreateSQLiteRuntimeFn;
   readonly diagnostics?: AppDiagnostics;
+  readonly releaseDatabaseOnPageHide?: boolean;
   readonly reuseDatabaseWorker?: boolean;
   readonly storagePersistence?: StoragePersistencePolicy;
 }) {
@@ -92,6 +93,7 @@ export function renderDatabaseProvider(props: {
         apiBaseUrl: "http://localhost:3001",
         createLocalKeyring,
         createSQLiteRuntime: props.createSQLiteRuntime,
+        releaseDatabaseOnPageHide: props.releaseDatabaseOnPageHide,
         reuseDatabaseWorker: props.reuseDatabaseWorker,
         storagePersistence: props.storagePersistence,
         wsUrl: "ws://localhost:3002",

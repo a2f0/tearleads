@@ -145,13 +145,9 @@ function resolveNativeKeystoreEnabled(input: {
   readonly hasExistingKeystoreMarker: boolean;
   readonly keychain: NativeKeychainBackend;
   readonly modeFilePath: string;
-  readonly nativeStorage: boolean;
   readonly platform: NodeJS.Platform;
   readonly service: string;
 }): boolean {
-  if (!input.nativeStorage) {
-    return false;
-  }
   // macOS Security.framework and Windows Credential Manager are always present
   // in user sessions; only Linux desktop environments may run headlessly
   // without a D-Bus Secret Service daemon (e.g. minimal containers).
@@ -173,7 +169,6 @@ function resolveNativeKeystoreEnabled(input: {
 }
 
 function createNativeStorageManagers(
-  nativeStorage: boolean,
   nativeKeystore: boolean,
   paths: {
     readonly blobsDir: string;
@@ -188,19 +183,11 @@ function createNativeStorageManagers(
     readonly service: string;
   },
 ): {
-  readonly blobManager: NativeBlobManager | null;
-  readonly engineManager: NativeEngineManager | null;
+  readonly blobManager: NativeBlobManager;
+  readonly engineManager: NativeEngineManager;
   readonly keystoreManager: NativeKeystoreManager | null;
-  readonly sqliteManager: NativeSqliteManager | null;
+  readonly sqliteManager: NativeSqliteManager;
 } {
-  if (!nativeStorage) {
-    return {
-      blobManager: null,
-      engineManager: null,
-      keystoreManager: null,
-      sqliteManager: null,
-    };
-  }
   const keystoreManager = nativeKeystore
     ? new NativeKeystoreManager({
         aead: keystoreOptions.aead,
@@ -237,39 +224,11 @@ function createNativeStorageManagers(
   return { blobManager, engineManager, keystoreManager, sqliteManager };
 }
 
-function resolveNativeStorageEnabled(input: {
-  readonly deps: CoreNativeHostDeps;
-  readonly hasExistingNativeStore: boolean;
-  readonly requireNativeStorage: boolean;
-}): boolean {
-  const mustUseNativeStorage =
-    input.requireNativeStorage || input.hasExistingNativeStore;
-  if (mustUseNativeStorage) {
-    verifyNativeSqliteLoads(input.deps);
-    return true;
-  }
-  if (!input.deps.isNativeLibraryAvailable()) {
-    return false;
-  }
-  try {
-    verifyNativeSqliteLoads(input.deps);
-    return true;
-  } catch (error) {
-    console.warn(
-      "electrobun: optional native Rust library failed probe; falling back to SQLite worker",
-      error,
-    );
-    return false;
-  }
-}
-
 /**
- * Greenfield desktop storage host: boots Electrobun directly onto native Rust
- * `SQLite3MultipleCiphers`, atomic disk blobs, and OS Keychain / Credential
- * Manager wrapping keys under `Utils.paths.userData` (no legacy OPFS
- * migration). When `requireNativeStorage` is true or native store directories
- * already exist on disk, any native load failure aborts startup instead of
- * silently opening a separate OPFS copy.
+ * Greenfield desktop storage host: boots Electrobun unconditionally onto native
+ * Rust `SQLite3MultipleCiphers`, atomic disk blobs, and OS Keychain /
+ * Credential Manager wrapping keys under `Utils.paths.userData`. Any native
+ * library load failure aborts startup instead of falling back to WebView OPFS.
  */
 function resolveCoreDeps(
   overrides: ElectrobunNativeHostDeps,
@@ -299,17 +258,10 @@ function resolveNativeHostPaths(
   const keystoreStateFile = join(userDataDir, ELECTROBUN_KEYSTORE_STATE_FILE);
   const keystoreModeFile = join(userDataDir, ELECTROBUN_KEYSTORE_MODE_FILE);
   const hasExistingKeystoreMarker = checkExists(keystoreStateFile);
-  const hasExistingNativeStore =
-    checkExists(engineDir) ||
-    checkExists(sqliteDir) ||
-    checkExists(blobsDir) ||
-    hasExistingKeystoreMarker ||
-    checkExists(keystoreModeFile);
   return {
     blobsDir,
     engineDir,
     hasExistingKeystoreMarker,
-    hasExistingNativeStore,
     keystoreModeFile,
     keystoreStateFile,
     sqliteDir,
@@ -322,7 +274,6 @@ export function createElectrobunNativeHost(
     readonly allowedOrigin: string;
     readonly keychainService?: string | undefined;
     readonly packageDir: string | undefined;
-    readonly requireNativeStorage: boolean;
     readonly userDataDir: string;
   },
   overrides: ElectrobunNativeHostDeps = {},
@@ -334,28 +285,23 @@ export function createElectrobunNativeHost(
     options.keychainService ?? DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE;
 
   configureNativeLibraryPath(options.packageDir, coreDeps);
+  verifyNativeSqliteLoads(coreDeps);
 
   const paths = resolveNativeHostPaths(
     options.userDataDir,
     coreDeps.existsSync,
   );
-  const nativeStorage = resolveNativeStorageEnabled({
-    deps: coreDeps,
-    hasExistingNativeStore: paths.hasExistingNativeStore,
-    requireNativeStorage: options.requireNativeStorage,
-  });
   const nativeKeystore = resolveNativeKeystoreEnabled({
     hasExistingKeystoreMarker: paths.hasExistingKeystoreMarker,
     keychain,
     modeFilePath: paths.keystoreModeFile,
-    nativeStorage,
     platform,
     service: keychainService,
   });
 
   const token = createNativeBridgeToken();
   const { blobManager, engineManager, keystoreManager, sqliteManager } =
-    createNativeStorageManagers(nativeStorage, nativeKeystore, paths, {
+    createNativeStorageManagers(nativeKeystore, paths, {
       aead: overrides.keychainAead,
       keychain,
       service: keychainService,
@@ -363,7 +309,7 @@ export function createElectrobunNativeHost(
 
   const bridgeConfig: ElectrobunNativeBridgeConfig = {
     nativeKeystore,
-    nativeStorage,
+    nativeStorage: true,
     token,
   };
   const preloadScript = createNativeBridgePreloadScript(
@@ -386,13 +332,13 @@ export function createElectrobunNativeHost(
   return {
     bridgeConfig,
     async close() {
-      engineManager?.closeAll();
-      sqliteManager?.closeAll();
-      await blobManager?.closeAll();
+      engineManager.closeAll();
+      sqliteManager.closeAll();
+      await blobManager.closeAll();
     },
     closeSync() {
-      engineManager?.closeAll();
-      sqliteManager?.closeAll();
+      engineManager.closeAll();
+      sqliteManager.closeAll();
     },
     handleRequest,
     preloadScript,

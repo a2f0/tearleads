@@ -1,6 +1,5 @@
 import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { PERSISTENT_STORAGE_POLICY } from "@tearleads/client-sdk/sqlite";
 import { renderApp } from "app/client";
 import {
   createAppBuildInfo,
@@ -11,7 +10,6 @@ import { createTelemetryConsent } from "app/host/telemetryConsent";
 import { createRoot } from "react-dom/client";
 import { createCapacitorPurchases } from "./billing/capacitorPurchases";
 import { openCapacitorSubscriptionManagement } from "./billing/capacitorSubscriptionManagement";
-import { createCapacitorSQLiteRuntime } from "./database/capacitorSQLiteRuntime";
 import { subscribeCapacitorConnectionRefresh } from "./device/capacitorConnectionRefresh";
 import { subscribeCapacitorKeyboardVisibility } from "./device/capacitorKeyboardVisibility";
 import { createCapacitorNetworkStatus } from "./device/capacitorNetworkStatus";
@@ -23,11 +21,8 @@ import { deleteStagedNativeFiles } from "./files/capacitorCacheFile";
 import { createCapacitorFileSaver } from "./files/capacitorFileSaver";
 import { createCapacitorFileViewer } from "./files/capacitorFileViewer";
 import { clearNativeAppCache } from "./files/clearNativeAppCache";
-import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
-import { createCapacitorNativeEngineClient } from "./native/capacitorNativeEngineClient";
-import { resolveCapacitorKeyringHostOptions } from "./native/capacitorNativeKeystore";
-import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
 import { renderStorageBootError } from "./native/capacitorStorageBoot";
+import { resolveCapacitorStorageHostOptions } from "./native/capacitorStorageHostOptions";
 import { resolveCapacitorBootStorage } from "./native/storageBootRecoveryState";
 import {
   clearPinnedCapacitorStorageBackend,
@@ -106,28 +101,13 @@ if (!storageBoot.ok) {
     clearNativeCache: Capacitor.isNativePlatform()
       ? clearCapacitorNativeCache
       : undefined,
-    // Native disk blobs and native Rust `SQLite3MultipleCiphers` activate
-    // atomically together once the mobile binary links `libtearleads_native`
-    // (avoiding a half-moved state where blobs move to disk while SQLite remains
-    // in WebView OPFS). `TearleadsProvider` wraps every native disk blob in
-    // local-keyring AES-256-GCM while keeping PIN locking intact.
-    createBackingBlobStore: useNativeStorage
-      ? (namespace) =>
-          createCapacitorNativeBlobStore(TearleadsEngine, namespace)
-      : undefined,
-    createEngineClient: useNativeEngine
-      ? (options) => createCapacitorNativeEngineClient(TearleadsEngine, options)
-      : undefined,
-    // Native mobile storage with TearleadsEngine keystore support uses iOS
-    // Keychain / Android Keystore (keeping PIN locking enabled and migrating
-    // pre-existing raw-bytes manifests). Legacy `"webview"`-pinned installs
-    // retain raw-bytes compatibility until reset; browser dev shells use
-    // standard non-extractable CryptoKey IndexedDB.
-    ...resolveCapacitorKeyringHostOptions({
+    ...resolveCapacitorStorageHostOptions({
       isNativePlatform: Capacitor.isNativePlatform(),
       platform: Capacitor.getPlatform(),
       plugin: TearleadsEngine,
+      useNativeEngine,
       useNativeKeystore,
+      useNativeStorage,
     }),
     // Neither native WebView implements window.print(), so a print action would
     // silently do nothing; the share sheet a download opens offers Print.
@@ -150,11 +130,6 @@ if (!storageBoot.ok) {
     createScanner: Capacitor.isNativePlatform()
       ? createCapacitorScanner
       : undefined,
-    // Use the native Rust `SQLite3MultipleCiphers` plugin when linked into the
-    // mobile binary; otherwise run the dedicated WebView SQLite worker.
-    createSQLiteRuntime: useNativeStorage
-      ? () => createCapacitorNativeSQLiteRuntime(TearleadsEngine)
-      : createCapacitorSQLiteRuntime,
     navigationMode: Capacitor.isNativePlatform() ? "routed" : undefined,
     openSubscriptionManagement:
       Capacitor.getPlatform() === "ios"
@@ -164,15 +139,6 @@ if (!storageBoot.ok) {
     readNativeBuildNumber: Capacitor.isNativePlatform()
       ? readNativeBuildNumber
       : undefined,
-    // Reuse one dedicated SQLite worker across identity switches instead of
-    // tearing it down and constructing a new one (which fails on a WebView and
-    // wedged provisioning of a second local identity).
-    reuseDatabaseWorker: true,
-    // Force OPFS persistence: iOS WKWebView does not expose
-    // navigator.storage.getDirectory on the main thread, so the auto-detect path
-    // would fall back to ephemeral memory storage. Android's Chromium WebView
-    // already resolves to this, so it is a no-op there.
-    storagePersistence: PERSISTENT_STORAGE_POLICY,
     subscribeConnectionRefresh: Capacitor.isNativePlatform()
       ? subscribeCapacitorConnectionRefresh
       : undefined,

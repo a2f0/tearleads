@@ -269,14 +269,24 @@ export interface AppHostConfigOptions {
   readonly profile?: AppHostProfile | undefined;
   readonly readNativeBuildNumber?: ReadNativeBuildNumberFn | undefined;
   /**
+   * Release the active SQLite runtime synchronously on `pagehide` and reload on
+   * a `pageshow` back/forward-cache restore. Browser and legacy WebView OPFS
+   * workers require this so an outgoing or cached page's worker does not keep
+   * exclusive OPFS `SyncAccessHandle` locks; native in-process SQLite hosts
+   * (`app-electrobun`, native `app-capacitor`) have no OPFS worker handles and
+   * set this to `false`. Defaults to `true`.
+   */
+  readonly releaseDatabaseOnPageHide?: boolean | undefined;
+  /**
    * Reuse one long-lived SQLite worker across identity (database) switches by
    * closing the current database and re-initializing the same worker onto the
    * next one, instead of tearing the worker down and constructing a new one.
-   * Only native WebView shells (Capacitor) set this, and only alongside a
-   * dedicated worker: constructing a *second* worker fails on a WebView (a
-   * cross-tab owner re-election never answers `init`; a fresh dedicated module
-   * Worker errors on construction), which wedged provisioning of a second local
-   * identity. The multi-tab web shell keeps the default cross-tab teardown.
+   * Only legacy WebView-pinned Capacitor installs (and the Capacitor browser
+   * dev shell) set this alongside a dedicated worker: constructing a *second*
+   * worker fails on a WebView (a cross-tab owner re-election never answers
+   * `init`; a fresh dedicated module Worker errors on construction), which
+   * wedged provisioning of a second local identity. Native desktop/mobile
+   * hosts and the multi-tab web shell keep this off.
    */
   readonly reuseDatabaseWorker?: boolean | undefined;
   /**

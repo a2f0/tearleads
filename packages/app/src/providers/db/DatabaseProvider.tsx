@@ -41,6 +41,7 @@ const DISABLED_DATABASE_CONTEXT: DatabaseContextValue = {
 function ManagedDatabaseProvider({ children }: PropsWithChildren) {
   const {
     createSQLiteRuntime = createDefaultSQLiteRuntime,
+    releaseDatabaseOnPageHide = true,
     reuseDatabaseWorker = false,
     storagePersistence,
   } = useAppHostConfig();
@@ -66,6 +67,7 @@ function ManagedDatabaseProvider({ children }: PropsWithChildren) {
     logError,
     tearleads,
     reuseDatabaseWorker,
+    releaseDatabaseOnPageHide,
   );
 
   return (

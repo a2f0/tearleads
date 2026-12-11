@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { findPackagedMainViewDir } from "./findPackagedMainViewDir";
+import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
 import { assertStagedSourceMaps } from "./sentrySourceMaps";
 import { verifyMacosDmg } from "./verifyMacosDmg";
 import { verifyPublishedRelease } from "./verifyPublishedRelease";
@@ -41,10 +42,6 @@ const originalConfig = JSON.stringify(
 const originalHook = JSON.stringify(join(import.meta.dirname, "postBuild.ts"));
 const packagedAssets = [
   "index.html",
-  "engine-worker.js",
-  "worker.js",
-  "sqlite3.wasm",
-  "tearleads_engine_wasm.wasm",
   `pdfjs/${pdfjsVersion}/pdf.worker.js`,
   `pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`,
   `pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,
@@ -124,10 +121,6 @@ async function verifySourceMapStaging(archive: string, unpacked: string) {
   );
   assert.equal(main.includes("TEARLEADS_ELECTROBUN_MAIN_SENTRY"), false);
   assert.equal(main.includes("TEARLEADS_ELECTROBUN_APP_NAME"), false);
-  assert.equal(
-    main.includes("typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED"),
-    false,
-  );
   assert.ok(
     main.includes("preload:"),
     "Main process must pass the native bridge preload script to BrowserWindow",
@@ -250,13 +243,16 @@ execFileSync("bun", [${JSON.stringify(join(root, "capturePackagedAssets.ts"))}],
       `${file} must enter the archive after packaging`,
     );
   }
-  const wasm = new Uint8Array(
-    await Bun.file(join(archivedView, "sqlite3.wasm")).arrayBuffer(),
-  );
-  assert.deepEqual(Array.from(wasm.slice(0, 4)), [0, 97, 115, 109]);
+  for (const retiredAsset of RETIRED_WEBVIEW_FALLBACK_ASSETS) {
+    assert.equal(
+      existsSync(join(archivedView, retiredAsset)),
+      false,
+      `Retired WebView fallback asset must not enter the archive: ${retiredAsset}`,
+    );
+  }
   assert.match(await Bun.file(join(archivedView, "index.html")).text(), /\.js/);
   console.log(
-    "Native update archive contains the renderer, workers, WASM, and PDF assets.",
+    "Native update archive contains the renderer, native Rust library, and PDF assets (without retired WebView worker/WASM fallbacks).",
   );
 
   await verifyPublishedRelease(

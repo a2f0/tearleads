@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { access, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
 import { verifyNativeLibraryLoad } from "./verifyNativeLibraryLoad";
 
 type Updater = {
@@ -117,12 +118,13 @@ export async function verifyLinuxArtifacts(
     );
     const view = join(resources, "app/views/mainview");
     await access(join(view, "index.html"));
-    await access(join(view, "engine-worker.js"));
-    await access(join(view, "worker.js"));
-    assert.ok(Bun.file(join(view, "sqlite3.wasm")).size > 1_000_000);
-    assert.ok(
-      Bun.file(join(view, "tearleads_engine_wasm.wasm")).size > 1_000_000,
-    );
+    for (const retiredAsset of RETIRED_WEBVIEW_FALLBACK_ASSETS) {
+      assert.equal(
+        await Bun.file(join(view, retiredAsset)).exists(),
+        false,
+        `Retired WebView fallback asset must not ship: ${retiredAsset}`,
+      );
+    }
     const chunks = (await readdir(view)).filter((name) => name.endsWith(".js"));
     const scripts = (
       await Promise.all(chunks.map((name) => Bun.file(join(view, name)).text()))
@@ -135,7 +137,7 @@ export async function verifyLinuxArtifacts(
       ),
     );
     console.log(
-      `Verified Linux ${tier} installer, updater hash, native Rust library, renderer, and SQLite assets.`,
+      `Verified Linux ${tier} installer, updater hash, native Rust library, and renderer assets.`,
     );
   } finally {
     await rm(temporary, { recursive: true, force: true });
