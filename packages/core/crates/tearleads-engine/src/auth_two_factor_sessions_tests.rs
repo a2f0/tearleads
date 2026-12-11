@@ -398,3 +398,79 @@ fn pairing_cancel_transitions_to_terminal_cancelled_and_requires_cancelled_bool(
         .is_err()
     );
 }
+
+#[test]
+fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
+    use tearleads_client::repos::device_enrollments::{
+        DeviceEnrollmentStatus, get_pending_personal_org_rotation, get_user_device_enrollment,
+    };
+
+    use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
+    use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
+    use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
+    use crate::blobs::PureRustBulkCrypto;
+    use crate::test_support::{TempTestDir, open_chacha_db};
+
+    let dir = TempTestDir::new("auth-self-remove");
+    let (mut db, mut rng, clock) = (
+        open_chacha_db(&dir, "self.db", 0x74),
+        TestRng(74),
+        FixedClock(1_765_000_000_000),
+    );
+    let origin = "https://api.tearleads.test";
+    let uid = "99999999-9999-4999-8999-999999999999";
+    let root = gen_root_keys(&mut rng);
+    let mut http = StatefulDeviceChainHttp::new();
+    let mut client = SyncHttpClient::new(origin, &mut http, &clock).unwrap();
+    client.set_session(make_session(uid)).unwrap();
+
+    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = enroll_user_device(
+        &mut db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        uid,
+        &root,
+        Some("SelfMac"),
+        None,
+        "2026-06-01T00:00:00.000Z",
+    )
+    .unwrap() else {
+        panic!("expected Enrolled");
+    };
+    let sign_sk = decode_canonical_base64(&enrollment.signing_private_key).unwrap();
+    let kem_sk = decode_canonical_base64(&enrollment.encapsulation_secret_key).unwrap();
+    let outcome = remove_user_device(
+        &mut db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        uid,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+        DeviceMutationActor::Device {
+            device_id: &enrollment.device_id,
+            signing_secret_key: &sign_sk,
+            encapsulation_secret_key: &kem_sk,
+        },
+        &enrollment.device_id,
+        "2026-06-01T00:01:00.000Z",
+    )
+    .unwrap();
+    assert!(outcome.removed_current_device);
+    assert_eq!(
+        outcome.key_epoch_secrets,
+        [] as [zeroize::Zeroizing<[u8; 32]>; 0]
+    );
+    assert_eq!(
+        get_pending_personal_org_rotation(&mut db, origin, uid).unwrap(),
+        None
+    );
+    let stored = get_user_device_enrollment(&mut db, origin, uid)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.status, DeviceEnrollmentStatus::Removed);
+    assert_eq!(stored.signing_private_key, "");
+    assert_eq!(stored.encapsulation_secret_key, "");
+    assert_eq!(stored.key_epoch_secrets, "[]");
+}

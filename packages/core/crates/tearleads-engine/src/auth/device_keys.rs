@@ -29,7 +29,7 @@ const PAIRING_DESCRIPTOR_HKDF_SALT: &[u8] = b"tearleads.device-pairing.descripto
 const PAIRING_DESCRIPTOR_HKDF_INFO: &[u8] = b"tearleads.device-pairing.descriptor.aes-256-gcm.v1";
 
 /// Freshly generated install device keys (UUID + ML-DSA-87 + ML-KEM-1024).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct GeneratedDeviceKeys {
     /// Random RFC 4122 `UUIDv4` identifying this device.
     pub device_id: String,

@@ -5,12 +5,6 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, get_user_device_enrollment, save_user_device_enrollment,
-};
-use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
-};
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use tearleads_core::keying::limits::{
     MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION, MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
@@ -20,13 +14,13 @@ use zeroize::Zeroizing;
 
 use super::device_enrollment::{
     MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial, VerifiedDeviceChainSnapshot,
-    commit_device_state_bundle, decode_enrollment_keys, encode_key_epoch_secrets,
-    fetch_optional_verified_device_chain, is_device_state_conflict,
+    commit_device_state_bundle, fetch_optional_verified_device_chain, is_device_state_conflict,
 };
 use super::device_keys::{
     AuthorDeviceStateInput, DeviceStateSigner, UserDeviceDescriptor, author_user_device_state,
     open_user_device_descriptor, open_user_device_label,
 };
+pub(crate) use super::device_management_ops::persist_chain_head_and_enrollment;
 pub use super::device_management_ops::{remove_user_device, rotate_user_device_key_epoch};
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
@@ -443,50 +437,4 @@ where
         }
         Err(err) => Err(err),
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn persist_chain_head_and_enrollment<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    user_id: &str,
-    root_signing_fp: &str,
-    root_recovery_fp: &str,
-    version: u32,
-    state_hash: &str,
-    key_epoch_secrets: &[[u8; 32]],
-    removed_device_id: Option<&str>,
-    now_iso: &str,
-) -> Result<bool, SyncError> {
-    let _ = advance_user_device_chain_checkpoint(
-        storage,
-        &UserDeviceChainCheckpoint {
-            identity_trust_domain: api_origin.to_owned(),
-            user_id: user_id.to_owned(),
-            root_signing_key_fingerprint: root_signing_fp.to_owned(),
-            root_recovery_key_fingerprint: root_recovery_fp.to_owned(),
-            version: i64::from(version),
-            state_hash: state_hash.to_owned(),
-            updated_at: now_iso.to_owned(),
-        },
-    )?;
-    let Some(mut existing) = get_user_device_enrollment(storage, api_origin, user_id)? else {
-        return Ok(false);
-    };
-    if existing.status != DeviceEnrollmentStatus::Enrolled {
-        return Ok(false);
-    }
-    if removed_device_id == Some(existing.device_id.as_str()) {
-        existing.status = DeviceEnrollmentStatus::Removed;
-        now_iso.clone_into(&mut existing.updated_at);
-        let _ = save_user_device_enrollment(storage, &existing, false)?;
-        return Ok(true);
-    }
-    let _ = decode_enrollment_keys(&existing)?;
-    existing.key_epoch_secrets = encode_key_epoch_secrets(key_epoch_secrets)?;
-    existing.chain_version = i64::from(version);
-    state_hash.clone_into(&mut existing.chain_state_hash);
-    now_iso.clone_into(&mut existing.updated_at);
-    let _ = save_user_device_enrollment(storage, &existing, false)?;
-    Ok(false)
 }

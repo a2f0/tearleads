@@ -3,17 +3,24 @@
 use std::collections::BTreeMap;
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::device_enrollments::mark_pending_personal_org_rotation;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment, mark_pending_personal_org_rotation,
+    save_user_device_enrollment,
+};
+use tearleads_client::repos::identity_pins::{
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
+};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroizing;
 
 use super::device_enrollment::{
-    MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, commit_device_state_bundle, is_device_state_conflict,
+    MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, commit_device_state_bundle, decode_enrollment_keys,
+    encode_key_epoch_secrets, is_device_state_conflict,
 };
 use super::device_keys::{AuthorDeviceStateInput, author_user_device_state};
 use super::device_management::{
     DeviceMutationActor, RemoveUserDeviceOutcome, RotateUserDeviceKeyEpochOutcome,
-    enforce_actor_headroom, persist_chain_head_and_enrollment, recover_secrets_for_mutation,
-    require_chain,
+    enforce_actor_headroom, recover_secrets_for_mutation, require_chain,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -117,7 +124,12 @@ where
                     key_epoch: authored.key_epoch,
                     state_hash: authored.state_hash,
                     removed_current_device: scrubbed,
-                    key_epoch_secrets: secrets,
+                    // A removed device must not retain the new epoch secret that shuts it out.
+                    key_epoch_secrets: if device_removing_itself || scrubbed {
+                        Vec::new()
+                    } else {
+                        secrets
+                    },
                 });
             }
             Err(err)
@@ -232,4 +244,61 @@ where
     Err(SyncError::Protocol(
         "rotate user key epoch exceeded maximum conflict retry attempts".to_owned(),
     ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn persist_chain_head_and_enrollment<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    root_signing_fp: &str,
+    root_recovery_fp: &str,
+    version: u32,
+    state_hash: &str,
+    key_epoch_secrets: &[[u8; 32]],
+    removed_device_id: Option<&str>,
+    now_iso: &str,
+) -> Result<bool, SyncError> {
+    let encoded_secrets = encode_key_epoch_secrets(key_epoch_secrets)?;
+    let checkpoint = UserDeviceChainCheckpoint {
+        identity_trust_domain: api_origin.to_owned(),
+        user_id: user_id.to_owned(),
+        root_signing_key_fingerprint: root_signing_fp.to_owned(),
+        root_recovery_key_fingerprint: root_recovery_fp.to_owned(),
+        version: i64::from(version),
+        state_hash: state_hash.to_owned(),
+        updated_at: now_iso.to_owned(),
+    };
+    let mut inner_err: Option<SyncError> = None;
+    let res = run_in_savepoint(storage, "persist_device_chain_head", |tx| {
+        let _ = advance_user_device_chain_checkpoint(tx, &checkpoint)?;
+        let Some(mut existing) = get_user_device_enrollment(tx, api_origin, user_id)? else {
+            return Ok(false);
+        };
+        if existing.status != DeviceEnrollmentStatus::Enrolled {
+            return Ok(false);
+        }
+        if removed_device_id == Some(existing.device_id.as_str()) {
+            existing.status = DeviceEnrollmentStatus::Removed;
+            now_iso.clone_into(&mut existing.updated_at);
+            let _ = save_user_device_enrollment(tx, &existing, false)?;
+            return Ok(true);
+        }
+        if let Err(err) = decode_enrollment_keys(&existing) {
+            inner_err = Some(err);
+            return Err(RepoError::Conflict(
+                "stored device enrollment keys invalid".to_owned(),
+            ));
+        }
+        existing.key_epoch_secrets.clone_from(&encoded_secrets);
+        existing.chain_version = i64::from(version);
+        state_hash.clone_into(&mut existing.chain_state_hash);
+        now_iso.clone_into(&mut existing.updated_at);
+        let _ = save_user_device_enrollment(tx, &existing, false)?;
+        Ok(false)
+    });
+    if let Some(err) = inner_err {
+        return Err(err);
+    }
+    Ok(res?)
 }

@@ -29,7 +29,7 @@ pub const MAX_DEVICE_STATE_CONFLICT_ATTEMPTS: usize = 3;
 pub const USER_DEVICE_STATE_CONFLICT_CODE: &str = "user_device_state_conflict";
 
 /// Root identity key material held in memory (secret keys zeroized on drop).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct RootKeyMaterial {
     /// Root ML-DSA-87 signing public key (`2,592` bytes).
     pub signing_public_key: Vec<u8>,

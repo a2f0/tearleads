@@ -11,6 +11,7 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_client::repos::identity_pins::{
     UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
 };
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
@@ -310,21 +311,15 @@ pub(super) fn finalize_committed_enrollment<S: StoragePort + ?Sized>(
     allow_recovery_replacement: bool,
     now_iso: &str,
 ) -> Result<DeviceEnrollmentOutcome, SyncError> {
-    let _ = advance_user_device_chain_checkpoint(
-        storage,
-        &UserDeviceChainCheckpoint {
-            identity_trust_domain: api_origin.to_owned(),
-            user_id: user_id.to_owned(),
-            root_signing_key_fingerprint: authored.head_state.root_signing_key_fingerprint.clone(),
-            root_recovery_key_fingerprint: authored
-                .head_state
-                .root_recovery_key_fingerprint
-                .clone(),
-            version: i64::from(authored.version),
-            state_hash: authored.state_hash.clone(),
-            updated_at: now_iso.to_owned(),
-        },
-    )?;
+    let checkpoint = UserDeviceChainCheckpoint {
+        identity_trust_domain: api_origin.to_owned(),
+        user_id: user_id.to_owned(),
+        root_signing_key_fingerprint: authored.head_state.root_signing_key_fingerprint.clone(),
+        root_recovery_key_fingerprint: authored.head_state.root_recovery_key_fingerprint.clone(),
+        version: i64::from(authored.version),
+        state_hash: authored.state_hash.clone(),
+        updated_at: now_iso.to_owned(),
+    };
     let enrollment = build_enrollment_row(
         api_origin,
         user_id,
@@ -335,7 +330,10 @@ pub(super) fn finalize_committed_enrollment<S: StoragePort + ?Sized>(
         &authored.state_hash,
         now_iso,
     )?;
-    let saved = save_user_device_enrollment(storage, &enrollment, allow_recovery_replacement)?;
+    let saved = run_in_savepoint(storage, "finalize_device_enrollment", |tx| {
+        let _ = advance_user_device_chain_checkpoint(tx, &checkpoint)?;
+        save_user_device_enrollment(tx, &enrollment, allow_recovery_replacement)
+    })?;
     Ok(DeviceEnrollmentOutcome::Enrolled {
         enrollment: saved,
         chain_version: authored.version,

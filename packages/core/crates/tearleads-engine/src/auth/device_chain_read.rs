@@ -426,6 +426,13 @@ fn fetch_all_chain_links<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         };
         let resp = client.get_json(&path, true)?;
         let head = resp.get("head").and_then(Value::as_object);
+        if let Some(head_uid) = head.and_then(|h| h.get("userId")).and_then(Value::as_str)
+            && head_uid != user_id
+        {
+            return Err(SyncError::Protocol(format!(
+                "device-states server head userId {head_uid} disagreed with requested {user_id}"
+            )));
+        }
         server_head_ver = head.and_then(|h| h.get("version")).and_then(Value::as_u64);
         server_head_hash = head
             .and_then(|h| h.get("stateHash"))
