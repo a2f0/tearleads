@@ -1,0 +1,469 @@
+//! Focused unit tests for [`super::executor::DefaultSyncLaneExecutor`]
+//! signer registration, terminal purge guards, and root-lane parent rules.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::VecDeque;
+
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
+use tearleads_client::repos::checkpoints::{
+    DocumentPurgeCheckpoint, record_document_purge_checkpoint,
+};
+use tearleads_client::repos::containers::{TombstoneReason, get_container};
+use tearleads_client::repos::watermarks::ContainerSyncLane;
+use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::canonical::device_signer_name;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
+use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_sqlite::NativeSqliteConnection;
+use zeroize::Zeroizing;
+
+use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::test_support::{FixedClock, TestRng};
+
+use super::containers_apply::apply_parent_lane_page;
+use super::containers_types::{
+    ContainerSummaryWire, ContainerTombstoneWire, ParentLaneCrawlOutcome,
+};
+use super::coordinator::SyncLaneExecutor;
+use super::document_sync_types::WriterKeyIdentity;
+use super::executor::DefaultSyncLaneExecutor;
+use super::hex_lower;
+use super::http::SyncHttpClient;
+use super::mutations::author::ContainerMutationAuthor;
+use super::mutations::wraps::CallerUnwrapKeys;
+use super::projections_citations::HeldProjectionCitations;
+
+struct UnusedHttp(VecDeque<HttpResponse>);
+impl HttpPort for UnusedHttp {
+    fn send(&mut self, _req: &HttpRequest) -> Result<HttpResponse, PortError> {
+        self.0
+            .pop_front()
+            .ok_or_else(|| PortError::Io("unexpected HTTP request".to_owned()))
+    }
+}
+
+fn make_author(seed_byte: u8) -> ContainerMutationAuthor {
+    let (pk, sk) = ml_dsa87_keygen(&[seed_byte; 32]).unwrap();
+    ContainerMutationAuthor {
+        organization_id: "org-1".to_owned(),
+        signer_user_id: "user-1".to_owned(),
+        signer_device_id: "dev-1".to_owned(),
+        signer_public_key: pk,
+        signer_secret_key: Zeroizing::new(sk),
+    }
+}
+
+#[test]
+fn register_trusted_signer_rejects_mismatched_fingerprint_and_accepts_chain() {
+    let author = make_author(1);
+    let mut exec = DefaultSyncLaneExecutor::new(author, CallerUnwrapKeys::default(), "note", 42);
+
+    let (root_pk, _root_sk) = ml_dsa87_keygen(&[2; 32]).unwrap();
+    let (dev_pk, _dev_sk) = ml_dsa87_keygen(&[3; 32]).unwrap();
+    let (revoked_pk, _revoked_sk) = ml_dsa87_keygen(&[4; 32]).unwrap();
+    let root_fp = hex_lower(&sha256_bytes(&root_pk));
+    let dev_fp = hex_lower(&sha256_bytes(&dev_pk));
+    let revoked_fp = hex_lower(&sha256_bytes(&revoked_pk));
+
+    let bad = exec.register_trusted_signer_key(
+        WriterKeyIdentity::new("u2", "d2", &"0".repeat(64)),
+        dev_pk.clone(),
+    );
+    assert!(bad.is_err());
+
+    let device_uuid = "11111111-2222-3333-4444-555555555555";
+    let revoked_uuid = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+    let head_hash = "c".repeat(64);
+    let chain = UserDeviceChain {
+        user_id: "u2".to_owned(),
+        root_signing_key_fingerprint: root_fp.clone(),
+        root_recovery_key_fingerprint: "a".repeat(64),
+        head_version: 2.0,
+        head_key_epoch: 1.0,
+        head_user_encryption_key_fingerprint: "b".repeat(64),
+        head_state_hash: Some(head_hash.clone()),
+        devices: vec![
+            ChainDevice {
+                device_id: device_uuid.to_owned(),
+                signing_key_fingerprint: dev_fp.clone(),
+                encapsulation_key_fingerprint: "d".repeat(64),
+                added_at: "2026-04-07T00:00:00.000Z".to_owned(),
+                active: true,
+                signing_public_key: HeldSigningKey::Bytes(dev_pk),
+            },
+            ChainDevice {
+                device_id: revoked_uuid.to_owned(),
+                signing_key_fingerprint: revoked_fp.clone(),
+                encapsulation_key_fingerprint: "e".repeat(64),
+                added_at: "2026-04-07T00:00:00.000Z".to_owned(),
+                active: false,
+                signing_public_key: HeldSigningKey::Bytes(revoked_pk),
+            },
+        ],
+        key_epoch_fingerprints: vec!["b".repeat(64)],
+    };
+    exec.register_trusted_user_chain(&root_pk, chain).unwrap();
+    for root_name in [format!("signing-key:{root_fp}"), "root".to_owned()] {
+        assert!(
+            exec.signer_public_keys()
+                .contains_key(&WriterKeyIdentity::new("u2", &root_name, &root_fp))
+        );
+    }
+    let canonical_dev = device_signer_name(device_uuid, &head_hash).unwrap();
+    assert!(
+        exec.signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new("u2", &canonical_dev, &dev_fp))
+    );
+    assert!(
+        exec.signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new("u2", device_uuid, &dev_fp))
+    );
+    let canonical_revoked = device_signer_name(revoked_uuid, &head_hash).unwrap();
+    assert!(
+        !exec
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new(
+                "u2",
+                &canonical_revoked,
+                &revoked_fp
+            )),
+        "removed/inactive device must never be registered under current head signer name"
+    );
+    assert!(
+        !exec
+            .signer_public_keys()
+            .contains_key(&WriterKeyIdentity::new("u2", revoked_uuid, &revoked_fp)),
+        "removed/inactive device must never be registered as an active trusted signer"
+    );
+}
+
+#[test]
+fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
+    let mut storage = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+    let _ = record_document_purge_checkpoint(
+        &mut storage,
+        &DocumentPurgeCheckpoint {
+            document_id: "doc-purged".to_owned(),
+            organization_id: "org-1".to_owned(),
+            document_manifest_hash: "1".repeat(64),
+            purge_event_hash: "2".repeat(64),
+            updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+        },
+    )
+    .unwrap();
+
+    let mut exec =
+        DefaultSyncLaneExecutor::new(make_author(5), CallerUnwrapKeys::default(), "note", 77);
+    let mut http = UnusedHttp(VecDeque::new());
+    let clock = FixedClock(1_000);
+    let mut client = SyncHttpClient::new("https://api.example.test", &mut http, &clock).unwrap();
+    let crypto = PureRustBulkCrypto;
+    let mut rng = TestRng(9);
+    let mut blobs = MemoryBlobStore::new();
+    let mut held = HeldProjectionCitations::default();
+
+    let doc_err = <DefaultSyncLaneExecutor as SyncLaneExecutor<
+        NativeSqliteConnection,
+        UnusedHttp,
+        MemoryBlobStore,
+        PureRustBulkCrypto,
+        FixedClock,
+        TestRng,
+    >>::sync_document(
+        &mut exec,
+        &mut storage,
+        &mut client,
+        &crypto,
+        &mut rng,
+        &mut held,
+        "note",
+        "local-1",
+        "doc-purged",
+        "2026-04-07T00:00:00.000Z",
+    )
+    .unwrap_err();
+    assert!(doc_err.to_string().contains("terminally purged"));
+
+    let att_err = exec
+        .sync_attachments(
+            &mut storage,
+            &mut client,
+            &mut blobs,
+            &crypto,
+            &mut rng,
+            &mut held,
+            "local-1",
+            "doc-purged",
+            "2026-04-07T00:00:00.000Z",
+        )
+        .unwrap_err();
+    assert!(att_err.to_string().contains("terminally purged"));
+    assert_eq!(exec.stats().document_syncs_run, 0);
+    assert_eq!(exec.stats().attachment_syncs_run, 0);
+}
+
+fn make_summary(id: &str, parent_id: Option<&str>, access: &str) -> ContainerSummaryWire {
+    ContainerSummaryWire {
+        id: id.to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: parent_id.map(str::to_owned),
+        effective_access_level: access.to_owned(),
+        metadata_document_id: format!("meta-{id}"),
+        system_slot: None,
+        restoration_id: None,
+        created_at: "2026-04-07T00:00:00.000Z".to_owned(),
+        updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
+    }
+}
+
+fn make_tomb(
+    id: &str,
+    parent: Option<&str>,
+    reason: TombstoneReason,
+    ts: &str,
+) -> ContainerTombstoneWire {
+    ContainerTombstoneWire {
+        container_id: id.to_owned(),
+        parent_id: parent.map(str::to_owned),
+        reason,
+        updated_at: ts.to_owned(),
+    }
+}
+
+fn apply_lane_ok(
+    db: &mut NativeSqliteConnection,
+    parent: Option<&str>,
+    items: &[ContainerSummaryWire],
+    tombs: &[ContainerTombstoneWire],
+    rev: &str,
+    ts: &str,
+) {
+    let lane = ContainerSyncLane::Parent(parent.map(str::to_owned));
+    assert!(
+        apply_parent_lane_page(
+            db,
+            &lane,
+            parent,
+            items,
+            tombs,
+            None,
+            rev,
+            ts,
+            &mut ParentLaneCrawlOutcome::default()
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn root_lane_accepts_cross_page_child_and_fences_all_descendants_on_parent_tombstone() {
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
+    let p1 = [
+        make_summary("local-root", None, "admin"),
+        make_summary("moved-root", None, "admin"),
+        make_summary("shared-sub", Some("inaccessible-alice-root"), "write"),
+    ];
+    apply_lane_ok(&mut db, None, &p1, &[], "rev-1", "2026-04-07T00:00:00.000Z");
+    // Hydrate an ordinary child AND move `moved-root` (sticky `root_lane_member = true`) under `local-root`.
+    apply_lane_ok(
+        &mut db,
+        Some("local-root"),
+        &[
+            make_summary("ordinary-child", Some("local-root"), "admin"),
+            make_summary("moved-root", Some("local-root"), "admin"),
+        ],
+        &[],
+        "rev-1b",
+        "2026-04-07T00:00:30.000Z",
+    );
+    assert!(
+        get_container(&mut db, "moved-root")
+            .unwrap()
+            .unwrap()
+            .root_lane_member
+    );
+
+    // Page N: promoted shared child arrives BEFORE `local-root`'s tombstone on page N+1.
+    apply_lane_ok(
+        &mut db,
+        None,
+        &[make_summary("promoted-child", Some("local-root"), "write")],
+        &[],
+        "rev-2",
+        "2026-04-07T00:01:00.000Z",
+    );
+    assert!(
+        get_container(&mut db, "promoted-child")
+            .unwrap()
+            .unwrap()
+            .root_lane_member
+    );
+
+    // Page N+1: parent tombstone fences EVERY cached descendant — including sticky
+    // `root_lane_member = true` children — preserving `ContainerTombstoneRecovery.tla`.
+    let tombs = [
+        make_tomb(
+            "local-root",
+            None,
+            TombstoneReason::AccessRevoked,
+            "2026-04-07T00:02:00.000Z",
+        ),
+        make_tomb(
+            "shared-sub",
+            Some("inaccessible-alice-root"),
+            TombstoneReason::AccessRevoked,
+            "2026-04-07T00:02:00.000Z",
+        ),
+    ];
+    apply_lane_ok(
+        &mut db,
+        None,
+        &[],
+        &tombs,
+        "rev-3",
+        "2026-04-07T00:02:00.000Z",
+    );
+    for id in [
+        "local-root",
+        "ordinary-child",
+        "moved-root",
+        "promoted-child",
+        "shared-sub",
+    ] {
+        assert!(
+            get_container(&mut db, id).unwrap().is_none(),
+            "{id} must be quarantined"
+        );
+    }
+
+    // Replaying `promoted-child` WITHOUT a fresh `restorationId` stays fenced;
+    // listing WITH a fresh `restorationId` clears its fence cleanly.
+    apply_lane_ok(
+        &mut db,
+        None,
+        &[make_summary("promoted-child", Some("local-root"), "write")],
+        &[],
+        "rev-4",
+        "2026-04-07T00:03:00.000Z",
+    );
+    assert!(get_container(&mut db, "promoted-child").unwrap().is_none());
+    let mut restored = make_summary("promoted-child", Some("local-root"), "write");
+    restored.restoration_id = Some("restore-promoted-1".to_owned());
+    apply_lane_ok(
+        &mut db,
+        None,
+        &[restored],
+        &[],
+        "rev-5",
+        "2026-04-07T00:04:00.000Z",
+    );
+    assert!(
+        get_container(&mut db, "promoted-child")
+            .unwrap()
+            .unwrap()
+            .root_lane_member
+    );
+}
+
+#[test]
+fn root_lane_refuses_same_page_live_parent_with_child_item_or_tombstone() {
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
+    let root_lane = ContainerSyncLane::Parent(None);
+
+    let item_err = apply_parent_lane_page(
+        &mut db,
+        &root_lane,
+        None,
+        &[
+            make_summary("page-parent", None, "admin"),
+            make_summary("child", Some("page-parent"), "write"),
+        ],
+        &[],
+        None,
+        "rev-1",
+        "2026-04-07T00:03:00.000Z",
+        &mut ParentLaneCrawlOutcome::default(),
+    )
+    .unwrap_err();
+    assert!(
+        item_err
+            .to_string()
+            .contains("cites same-page live parentId page-parent")
+    );
+
+    let tomb_err = apply_parent_lane_page(
+        &mut db,
+        &root_lane,
+        None,
+        &[make_summary("page-parent", None, "admin")],
+        &[make_tomb(
+            "child",
+            Some("page-parent"),
+            TombstoneReason::Deleted,
+            "2026-04-07T00:04:00.000Z",
+        )],
+        None,
+        "rev-2",
+        "2026-04-07T00:04:00.000Z",
+        &mut ParentLaneCrawlOutcome::default(),
+    )
+    .unwrap_err();
+    assert!(
+        tomb_err
+            .to_string()
+            .contains("cites same-page live parentId page-parent")
+    );
+
+    // Same-page tombstoned parent + promoted shared child is accepted.
+    apply_lane_ok(
+        &mut db,
+        None,
+        &[make_summary(
+            "promoted-shared-child",
+            Some("revoked-parent"),
+            "write",
+        )],
+        &[make_tomb(
+            "revoked-parent",
+            None,
+            TombstoneReason::AccessRevoked,
+            "2026-04-07T00:05:00.000Z",
+        )],
+        "rev-3",
+        "2026-04-07T00:05:00.000Z",
+    );
+    assert!(
+        get_container(&mut db, "promoted-shared-child")
+            .unwrap()
+            .unwrap()
+            .root_lane_member
+    );
+
+    // Non-root parent lanes still strictly reject mismatched parentId.
+    let child_lane_err = apply_parent_lane_page(
+        &mut db,
+        &ContainerSyncLane::Parent(Some("other-parent".to_owned())),
+        Some("other-parent"),
+        &[make_summary(
+            "shared-sub",
+            Some("inaccessible-alice-root"),
+            "write",
+        )],
+        &[],
+        None,
+        "rev-4",
+        "2026-04-07T00:06:00.000Z",
+        &mut ParentLaneCrawlOutcome::default(),
+    )
+    .unwrap_err();
+    assert!(
+        child_lane_err
+            .to_string()
+            .contains("disagrees with requested parent lane")
+    );
+}

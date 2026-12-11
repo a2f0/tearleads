@@ -207,7 +207,7 @@ impl GroupPrincipalPolicyRef {
 /// Builds a `tearleads-core` `PrincipalPolicyDirectory` JSON payload with
 /// `membershipAt: "referenced"` so past container and document manifests verify
 /// against the exact group membership at the version each manifest cites.
-pub(super) fn build_referenced_principal_policies_json(
+pub(crate) fn build_referenced_principal_policies_json(
     group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
 ) -> Value {
     let policies: Vec<Value> = group_policies

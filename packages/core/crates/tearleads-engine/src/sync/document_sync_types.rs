@@ -158,6 +158,9 @@ pub struct DocumentSyncUpdateWire {
     pub encrypted_data: String,
     /// Signed `WriteHeader` JSON object.
     pub write_header: Value,
+    /// Optional server-provided `authorizationTargets` array (present when the
+    /// update's signed `targetHash` differs from the planned bundle's targets).
+    pub authorization_targets: Option<Vec<Value>>,
 }
 
 /// Pagination upper bound of a `DocumentSyncResponse`.

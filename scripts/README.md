@@ -24,7 +24,7 @@ below. Invoke them by path from the checkout or its parent workspace, for exampl
 | [`postgres/`](postgres/) | Development database setup, migration, and reset commands. |
 | [`protocol/`](protocol/) | Formal protocol checks, trace generation and projection, negative controls, and their tests. |
 | [`release/`](release/) | Native and desktop release builds/uploads, npm publishing, and their helpers and tests. |
-| [`testing/`](testing/) | Test runners, screenshots, device-test launchers, and verification evidence. |
+| [`testing/`](testing/) | Test runners, screenshots, device-test launchers, live-API Rust parity runner (`bun run test:rust-live-api` via [`testing/runRustLiveApiParity.ts`](testing/runRustLiveApiParity.ts)), and verification evidence. |
 
 From a matrix workspace, prefix a checkout shortcut with its path, such as
 `./checkouts/tearleads/scripts/deploy/deployProductionWebsite.sh`.

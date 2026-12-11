@@ -56,6 +56,32 @@ pub mod document_sync_wire;
 pub mod document_write;
 /// Structured sync error taxonomy.
 pub mod error;
+/// Production [`coordinator::SyncLaneExecutor`] (`DefaultSyncLaneExecutor`) over real ports.
+pub mod executor;
+mod executor_attach;
+mod executor_attach_detach;
+mod executor_authz;
+#[cfg(test)]
+mod executor_chain_tests;
+mod executor_chains;
+mod executor_doc;
+mod executor_doc_ops;
+mod executor_doc_pull;
+mod executor_doc_purge;
+#[cfg(test)]
+mod executor_group_warmup_tests;
+mod executor_keys;
+#[cfg(test)]
+mod executor_policy_detach_tests;
+mod executor_principal_signers;
+mod executor_principals;
+#[cfg(test)]
+mod executor_recovery_tests;
+#[cfg(test)]
+mod executor_tests;
+mod executor_trust;
+mod executor_types;
+mod executor_workflows;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.

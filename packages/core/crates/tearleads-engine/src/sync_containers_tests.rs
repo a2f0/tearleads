@@ -412,7 +412,7 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
     });
     let wrong_parent_resp = json!({
         "results": [{
-            "laneId": "root",
+            "laneId": "parent:parent-a", // Root-lane parent checks live in `executor_tests.rs`.
             "page": {
                 "items": [make_container_summary("ctr-sneaky", "org-1", Some("other-parent"), None)],
                 "tombstones": [],
@@ -460,7 +460,13 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        crawl_container_parent_lane(&mut db, &mut client, None, "r2", "2026-04-01T00:00:00Z"),
+        crawl_container_parent_lane(
+            &mut db,
+            &mut client,
+            Some("parent-a"),
+            "r2",
+            "2026-04-01T00:00:00Z"
+        ),
         Err(SyncError::Protocol(_))
     ));
 

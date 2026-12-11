@@ -1,0 +1,272 @@
+/**
+ * Boots the real `@tearleads/api` Hono + PGlite + WebSocket `RealtimeGateway`
+ * server on an ephemeral loopback port, provisions fresh test identities
+ * (Alice with 2 enrolled devices and Bob in Alice's organization), runs the
+ * `tearleads-host` live-API parity Rust integration suite, and tears down
+ * the server and temporary credentials cleanly on exit.
+ */
+
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const STARTUP_TIMEOUT_MS = 30_000;
+const SHUTDOWN_GRACE_MS = 3_000;
+const REPO_ROOT = resolve(import.meta.dir, "..", "..");
+
+async function runCheckedCommand(
+  cmd: string[],
+  label: string,
+  cwd: string = REPO_ROOT,
+): Promise<void> {
+  const proc = Bun.spawn(cmd, {
+    cwd,
+    stdin: "ignore",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  const code = await proc.exited;
+  if (code !== 0) {
+    throw new Error(`${label} failed (exit ${code})`);
+  }
+}
+
+async function prepareWorkspaceDependencies(): Promise<void> {
+  const coreWasm = join(
+    REPO_ROOT,
+    "packages",
+    "core",
+    "pkg",
+    "tearleads_wasm_bg.wasm",
+  );
+  const engineWasm = join(
+    REPO_ROOT,
+    "packages",
+    "core",
+    "pkg",
+    "engine",
+    "tearleads_engine_wasm.wasm",
+  );
+  if (!existsSync(coreWasm) || !existsSync(engineWasm)) {
+    await runCheckedCommand(
+      ["bun", "run", "--cwd", "packages/core", "build"],
+      "build @tearleads/core",
+    );
+  }
+  // Always ensure sqlite3mc wasm (SHA-256 cached) and rebuild @tearleads/client-sdk
+  // fresh so packages/api never silently runs against stale SDK dist output.
+  await runCheckedCommand(
+    ["bun", "run", "--cwd", "packages/sqlite-instance", "build"],
+    "build @tearleads/sqlite-instance",
+  );
+  await runCheckedCommand(
+    ["bun", "run", "--cwd", "packages/client-sdk", "build"],
+    "build @tearleads/client-sdk",
+  );
+}
+
+async function waitForReadyOrigin(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number,
+): Promise<string> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const remaining = Math.max(1, deadline - Date.now());
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<{
+      done: true;
+      value: undefined;
+      timedOut: true;
+    }>((res) => {
+      timer = setTimeout(
+        () => res({ done: true, value: undefined, timedOut: true }),
+        remaining,
+      );
+    });
+    const readPromise = reader.read();
+    // Prevent an unhandled rejection if the timeout wins and `finally` cancels the reader.
+    readPromise.catch(() => undefined);
+    const next = await Promise.race([readPromise, timeoutPromise]).finally(
+      () => {
+        if (timer !== undefined) clearTimeout(timer);
+      },
+    );
+    if ("timedOut" in next) {
+      throw new Error(
+        `Live API parity server did not report READY within ${timeoutMs}ms`,
+      );
+    }
+    if (next.done) {
+      throw new Error(
+        `Live API parity server exited before reporting READY (stdout: ${buffer.trim()})`,
+      );
+    }
+    buffer += decoder.decode(next.value, { stream: true });
+    let newlineIdx = buffer.indexOf("\n");
+    while (newlineIdx !== -1) {
+      const trimmed = buffer.slice(0, newlineIdx).trim();
+      buffer = buffer.slice(newlineIdx + 1);
+      if (trimmed.startsWith("READY ")) {
+        const origin = trimmed.slice("READY ".length).trim();
+        if (origin.startsWith("http://127.0.0.1:")) {
+          return origin;
+        }
+      }
+      newlineIdx = buffer.indexOf("\n");
+    }
+  }
+  throw new Error(
+    "Timed out waiting for READY handshake from live API parity server",
+  );
+}
+
+async function drainReaderInBackground(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<void> {
+  try {
+    while (true) {
+      const { done } = await reader.read();
+      if (done) break;
+    }
+  } catch {
+    // Ignore pipe close errors during server shutdown.
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function stopServerProcess(
+  proc: Bun.Subprocess<"ignore", "pipe", "inherit">,
+): Promise<void> {
+  if (proc.exitCode !== null) return;
+  proc.kill("SIGTERM");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const exited = await Promise.race([
+    proc.exited.then(() => true),
+    new Promise<boolean>((res) => {
+      timer = setTimeout(() => res(false), SHUTDOWN_GRACE_MS);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+  if (!exited && proc.exitCode === null) {
+    proc.kill("SIGKILL");
+    await proc.exited;
+  }
+}
+
+function spawnCargoLiveApiTests(
+  apiOrigin: string,
+  provisionFile: string,
+  extraArgs: string[],
+): Bun.Subprocess<"ignore", "inherit", "inherit"> {
+  return Bun.spawn(
+    [
+      "cargo",
+      "test",
+      "--manifest-path",
+      "packages/core/Cargo.toml",
+      "-p",
+      "tearleads-host",
+      "--test",
+      "live_api_parity",
+      "--",
+      "--ignored",
+      "--nocapture",
+      "--test-threads=1",
+      ...extraArgs,
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        TEARLEADS_LIVE_API_ORIGIN: apiOrigin,
+        TEARLEADS_LIVE_API_PROVISION_FILE: provisionFile,
+      },
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+    },
+  );
+}
+
+async function main(): Promise<void> {
+  await prepareWorkspaceDependencies();
+  const tempRoot = mkdtempSync(join(tmpdir(), "tearleads-rust-live-api-"));
+  const provisionFile = join(tempRoot, "provision.json");
+  const serverScript = join(
+    REPO_ROOT,
+    "packages",
+    "api",
+    "test",
+    "helpers",
+    "rustLiveApiParityServer.ts",
+  );
+  const serverProc = Bun.spawn(
+    ["bun", serverScript, "--provision-file", provisionFile],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        API_DATABASE: "memory",
+        BLOB_OBJECT_STORE: "memory",
+      },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "inherit",
+    },
+  );
+
+  let cargoProc: Bun.Subprocess<"ignore", "inherit", "inherit"> | undefined;
+  const forwardSignal = (signal: NodeJS.Signals) => {
+    if (cargoProc && cargoProc.exitCode === null) {
+      cargoProc.kill(signal);
+    }
+    if (serverProc.exitCode === null) {
+      serverProc.kill("SIGTERM");
+    }
+  };
+  process.on("SIGINT", forwardSignal);
+  process.on("SIGTERM", forwardSignal);
+
+  const stdoutReader = serverProc.stdout.getReader();
+  let drainPromise: Promise<void> | undefined;
+  try {
+    const apiOrigin = await waitForReadyOrigin(
+      stdoutReader,
+      STARTUP_TIMEOUT_MS,
+    );
+    // Keep draining stdout so the server never stalls on a full OS pipe buffer.
+    drainPromise = drainReaderInBackground(stdoutReader);
+
+    cargoProc = spawnCargoLiveApiTests(
+      apiOrigin,
+      provisionFile,
+      process.argv.slice(2),
+    );
+    const exitCode = await cargoProc.exited;
+    if (exitCode !== 0) {
+      process.exitCode = exitCode;
+    } else if (cargoProc.signalCode !== null) {
+      process.exitCode = 1;
+    } else {
+      process.exitCode = 0;
+    }
+  } finally {
+    process.off("SIGINT", forwardSignal);
+    process.off("SIGTERM", forwardSignal);
+    await stopServerProcess(serverProc);
+    if (drainPromise) {
+      await drainPromise;
+    } else {
+      await stdoutReader.cancel().catch(() => undefined);
+      stdoutReader.releaseLock();
+    }
+    rmSync(tempRoot, { force: true, recursive: true });
+  }
+}
+
+await main();

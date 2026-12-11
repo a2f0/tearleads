@@ -15,7 +15,7 @@ jobs:
   core:
     name: Rust and WASM core
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -46,3 +46,9 @@ jobs:
 
       - name: Test Rust, build WASM, and run TypeScript bindings tests
         run: bun run --cwd packages/core test:all
+
+      # @tearleads/core WASM/native was built in the step above; test:rust-live-api
+      # builds @tearleads/sqlite-instance + @tearleads/client-sdk fresh before
+      # booting the real @tearleads/api Hono + PGlite + WebSocket server.
+      - name: Run Rust live-API parity suite
+        run: bun run test:rust-live-api

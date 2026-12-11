@@ -241,7 +241,8 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
     let clock = FixedClock(1_765_000_000_000);
     let bad_parent_tomb = json!({
         "results": [{
-            "laneId": "root",
+            // Root-lane shared-subfolder & same-page parent guards live in `executor_tests.rs`.
+            "laneId": "parent:parent-a",
             "page": {
                 "items": [],
                 "tombstones": [{
@@ -286,7 +287,13 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
     ]);
     let mut client = authed_client(&mut http, &clock);
     assert!(matches!(
-        crawl_container_parent_lane(&mut db, &mut client, None, "r1", "2026-04-01T00:00:00Z"),
+        crawl_container_parent_lane(
+            &mut db,
+            &mut client,
+            Some("parent-a"),
+            "r1",
+            "2026-04-01T00:00:00Z"
+        ),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(

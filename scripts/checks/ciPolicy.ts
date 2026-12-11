@@ -67,11 +67,17 @@ export function ciScopes(
         ),
   );
   return {
-    // The core's tests replay the Lean vector fixture.
+    // The core's tests replay the Lean vector fixture and run the Rust
+    // live-API parity suite against @tearleads/api + @tearleads/client-sdk.
     core:
       common ||
-      paths.some((path) =>
-        /^(packages\/core\/|formal\/lean\/vectors\/)/.test(path),
+      paths.some(
+        (path) =>
+          /^(packages\/(core|api|api-shared|api-client|client-sdk|sqlite-instance|sqlite-worker|crypto|validators|encoding|diagnostics|loro|test-utils)\/|formal\/lean\/vectors\/)/.test(
+            path,
+          ) ||
+          path === "scripts/testing/runRustLiveApiParity.ts" ||
+          path === "scripts/lib/installDependencies.sh",
       ),
     native:
       common ||

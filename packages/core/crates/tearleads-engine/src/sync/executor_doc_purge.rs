@@ -1,0 +1,406 @@
+//! Document purge submission/verification and frontier/metadata helpers for
+//! [`super::executor::DefaultSyncLaneExecutor`].
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::documents::{
+    DocumentSyncFailure, get_document, replace_document_container_links, set_document_sync_failure,
+    upsert_document,
+};
+
+use crate::crdt::encode_version_vector;
+
+use super::SyncError;
+use super::document_pull::read_sendable_processed_cursor;
+use super::document_stale_heal_seal::extract_doc_org_id;
+use super::document_stale_heal_support::{req_field, verified_link_set_manifest_hash};
+use super::document_sync_types::WriterKeyIdentity;
+use super::document_sync_wire::{DocumentPeerFrontier, DocumentPullFrontier};
+use super::document_write::random_uuid_v4;
+use super::executor::DefaultSyncLaneExecutor;
+use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
+use super::executor_doc_pull::{apply_peer_refusal_recovery, pull_and_apply_all_pages};
+use super::executor_trust::fetch_and_verify_document_projection;
+use super::http::SyncHttpClient;
+use super::mutations::author::{AccessEventSignInput, sign_access_event};
+use super::peer_rebase::PeerRefusalKind;
+use super::projections_citations::HeldProjectionCitations;
+use super::purge::{
+    CommittedDocumentPurge, fetch_document_purge_proof, submit_document_purge,
+    verify_and_commit_document_purge_proof,
+};
+use super::tail_settlement::reconstruct_document_from_storage;
+
+/// Persists a non-terminal [`DocumentSyncFailure`] diagnostic on `(app_kind, local_id)`.
+pub(super) fn record_sync_failure<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    code: &str,
+    message: &str,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let _ = set_document_sync_failure(
+        storage,
+        app_kind,
+        local_id,
+        &DocumentSyncFailure::Failed {
+            code: Some(code.to_owned()),
+            message: message.to_owned(),
+            attempted_at: now_iso.to_owned(),
+        },
+        now_iso,
+    )?;
+    Ok(())
+}
+
+/// Attempts bounded `409` peer-refusal recovery (`Rebase` or `Relay`); if
+/// declined or retry budget is exhausted, pulls remote pages, records a
+/// non-terminal `peer_refusal` sync failure, and returns an error.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn recover_or_fail_peer_refusal<S, H, C, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &mut Value,
+    kind: PeerRefusalKind,
+    peer_frontiers: &[DocumentPeerFrontier],
+    rebase_retries: &mut u32,
+    max_rebase_retries: u32,
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    if *rebase_retries < max_rebase_retries
+        && apply_peer_refusal_recovery(
+            storage,
+            rng,
+            exec.peer_id(),
+            &exec.author().signer_user_id,
+            app_kind,
+            local_id,
+            kind,
+            peer_frontiers,
+            now_iso,
+        )?
+    {
+        *rebase_retries = rebase_retries.saturating_add(1);
+        exec.stats_mut().incr_peer_rebase();
+        return Ok(());
+    }
+    pull_and_apply_all_pages(
+        exec,
+        storage,
+        client,
+        crypto,
+        held_citations,
+        app_kind,
+        local_id,
+        document_id,
+        doc_projection,
+        now_iso,
+    )?;
+    let msg = format!(
+        "document {document_id} peer refusal ({kind:?}) unresolved; queued edits remain unsent"
+    );
+    record_sync_failure(storage, app_kind, local_id, "peer_refusal", &msg, now_iso)?;
+    Err(SyncError::Protocol(msg))
+}
+
+/// Builds the current [`DocumentPullFrontier`] and optional sendable cursor.
+pub(super) fn build_current_frontier<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    peer_id: u64,
+) -> Result<(DocumentPullFrontier, Option<String>), SyncError> {
+    let recon = reconstruct_document_from_storage(storage, app_kind, local_id, peer_id)?;
+    let local_vv = if recon.doc.oplog_vv().is_empty() {
+        None
+    } else {
+        Some(encode_version_vector(&recon.doc))
+    };
+    let sent_cursor = match local_vv.as_deref() {
+        Some(vv) => read_sendable_processed_cursor(storage, app_kind, local_id, document_id, vv)?,
+        None => None,
+    };
+    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
+        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
+    })?;
+    let expected_ls = verified_link_set_manifest_hash(doc_projection, kek_targets)?.to_owned();
+    let expected_th =
+        req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?.to_owned();
+    let content_key_epoch = read_bundle_epoch(doc_projection)?;
+    let min_lsn = get_document(storage, app_kind, local_id)?.and_then(|d| d.last_commit_lsn);
+    Ok((
+        DocumentPullFrontier {
+            document_id: document_id.to_owned(),
+            content_key_epoch,
+            expected_link_set_manifest_hash: expected_ls,
+            expected_target_hash: expected_th,
+            local_version_vector: local_vv,
+            max_page_updates: None,
+            min_lsn,
+            processed_through_update_id: sent_cursor.clone(),
+            pull_cursor: None,
+        },
+        sent_cursor,
+    ))
+}
+
+/// Reads the positive `contentKeyEpoch` from a verified `DocumentWriterProjection`.
+pub(super) fn read_bundle_epoch(doc_projection: &Value) -> Result<u32, SyncError> {
+    let ep_u64 = doc_projection
+        .get("contentKeyBundle")
+        .and_then(|b| b.get("contentKeyEpoch"))
+        .and_then(Value::as_u64)
+        .filter(|&e| e >= 1)
+        .ok_or_else(|| {
+            SyncError::Protocol(
+                "doc projection contentKeyBundle missing contentKeyEpoch".to_owned(),
+            )
+        })?;
+    u32::try_from(ep_u64).map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))
+}
+
+/// Persists updated verified `access_epoch`, `access_state_hash`, and container links.
+pub(super) fn sync_document_access_metadata<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let epoch = i64::from(read_bundle_epoch(doc_projection)?);
+    let doc_mh = doc_projection
+        .get("documentManifest")
+        .and_then(|m| m.get("manifestHash"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let linked: Vec<String> = doc_projection
+        .get("documentManifest")
+        .and_then(|m| m.get("state"))
+        .and_then(|s| s.get("linkedContainerIds"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(mut row) = get_document(storage, app_kind, local_id)? {
+        row.access_epoch = epoch;
+        row.access_state_hash = doc_mh;
+        now_iso.clone_into(&mut row.updated_at);
+        let _ = upsert_document(storage, &row)?;
+    }
+    if !linked.is_empty() {
+        let linked_refs: Vec<&str> = linked.iter().map(String::as_str).collect();
+        replace_document_container_links(storage, document_id, &linked_refs, now_iso)?;
+    }
+    Ok(())
+}
+
+/// Signs and submits `POST /documents/{id}/purge`, then verifies and commits the
+/// returned terminal purge proof locally.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn submit_and_commit_document_purge<S, H, K, R>(
+    exec: &mut DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    app_kind: &str,
+    document_id: &str,
+    now_iso: &str,
+) -> Result<CommittedDocumentPurge, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let doc_projection = fetch_and_verify_document_projection(
+        exec,
+        storage,
+        client,
+        held_citations,
+        document_id,
+        now_iso,
+    )?;
+    let (org_id, cid, doc_mh, auth_hashes, path_refs, matched_path_entry) =
+        extract_purge_plan_inputs(&doc_projection)?;
+    let ctr_mh = auth_hashes
+        .last()
+        .ok_or_else(|| SyncError::Protocol("empty authorizing path for purge".to_owned()))?;
+    let body = json!({
+        "authorizingContainerManifestHashes": auth_hashes,
+        "containerId": cid,
+        "containerManifestHash": ctr_mh,
+        "documentManifestHash": doc_mh,
+        "eventType": "document.purge",
+    });
+    let event_id = random_uuid_v4(rng)?;
+    let signed = sign_access_event(
+        rng,
+        &AccessEventSignInput {
+            object_kind: "document",
+            object_id: document_id,
+            organization_id: &org_id,
+            event_type: "document.purge",
+            previous_manifest_hash: Some(&doc_mh),
+            dependency_manifest_hashes: &auth_hashes,
+            body: &body,
+            event_id: &event_id,
+            signed_at: now_iso,
+        },
+        exec.author(),
+    )?;
+    let req_body = json!({
+        "authorizingContainerPathRefs": path_refs,
+        "body": body,
+        "event": signed.event,
+    });
+    let proof = submit_document_purge(client, document_id, &req_body)?;
+    let verified_path = extract_verified_container_path_json(matched_path_entry)?;
+    let policies = build_optional_policies(exec.group_policies());
+    verify_and_commit_document_purge_proof(
+        storage,
+        &proof,
+        document_id,
+        &org_id,
+        &exec.author().signer_public_key,
+        &verified_path,
+        policies.as_ref(),
+        None,
+        app_kind,
+        now_iso,
+    )
+}
+
+#[allow(clippy::type_complexity)]
+fn extract_purge_plan_inputs(
+    doc_projection: &Value,
+) -> Result<(String, String, String, Vec<String>, Vec<Value>, &Value), SyncError> {
+    let org_id = extract_doc_org_id(doc_projection)?;
+    let doc_manifest = doc_projection
+        .get("documentManifest")
+        .ok_or_else(|| SyncError::Protocol("doc projection missing documentManifest".to_owned()))?;
+    let doc_mh = req_field(doc_manifest, "manifestHash", "documentManifest")?.to_owned();
+    let linked = doc_manifest
+        .get("state")
+        .and_then(|s| s.get("linkedContainerIds"))
+        .and_then(Value::as_array)
+        .filter(|a| a.len() == 1)
+        .ok_or_else(|| {
+            SyncError::Protocol("document purge requires exactly one linked container".to_owned())
+        })?;
+    let cid = linked
+        .first()
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::Protocol("invalid linked container id".to_owned()))?
+        .to_owned();
+    let matched_entry = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter().find(|p| {
+                p.get("path")
+                    .and_then(Value::as_array)
+                    .and_then(|nodes| nodes.last())
+                    .and_then(|leaf| leaf.get("state"))
+                    .and_then(|s| s.get("containerId"))
+                    .and_then(Value::as_str)
+                    == Some(cid.as_str())
+            })
+        })
+        .ok_or_else(|| {
+            SyncError::Protocol("document purge authorizing path unavailable".to_owned())
+        })?;
+    let auth_path_arr = matched_entry
+        .get("path")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::Protocol("document purge authorizing path unavailable".to_owned())
+        })?;
+    let mut auth_hashes = Vec::with_capacity(auth_path_arr.len());
+    let mut path_refs = Vec::with_capacity(auth_path_arr.len());
+    for node in auth_path_arr {
+        let mh = req_field(node, "manifestHash", "purge auth path bundle")?;
+        let node_cid = req_field(
+            node.get("state")
+                .ok_or_else(|| SyncError::Protocol("node missing state".to_owned()))?,
+            "containerId",
+            "purge auth path state",
+        )?;
+        auth_hashes.push(mh.to_owned());
+        path_refs.push(json!({ "containerId": node_cid, "manifestHash": mh }));
+    }
+    Ok((org_id, cid, doc_mh, auth_hashes, path_refs, matched_entry))
+}
+
+/// Fetches `GET /documents/{document_id}/purge`, verifies against trusted signers,
+/// and commits the terminal purge checkpoint locally.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fetch_and_verify_purge_proof_impl<S, H, K>(
+    exec: &DefaultSyncLaneExecutor,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    app_kind: &str,
+    document_id: &str,
+    organization_id: &str,
+    verified_container_projection: &Value,
+    checkpoint_manifest_hash: Option<&str>,
+    now_iso: &str,
+) -> Result<CommittedDocumentPurge, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let proof = fetch_document_purge_proof(client, document_id, checkpoint_manifest_hash)?;
+    let raw_event = proof
+        .get("purgeEvent")
+        .and_then(|p| p.get("event"))
+        .ok_or_else(|| SyncError::Protocol("purge proof missing purgeEvent.event".to_owned()))?;
+    let uid = req_field(raw_event, "signerUserId", "purge event")?;
+    let did = req_field(raw_event, "signerDeviceId", "purge event")?;
+    let fp = req_field(raw_event, "signerKeyFingerprint", "purge event")?;
+    let signer_pk = exec
+        .signer_public_keys()
+        .get(&WriterKeyIdentity::new(uid, did, fp))
+        .ok_or_else(|| {
+            SyncError::Crypto(format!(
+                "missing trusted signer public key for purge signer {uid}/{did}/{fp}"
+            ))
+        })?;
+    let verified_path = extract_verified_container_path_json(verified_container_projection)?;
+    let policies = build_optional_policies(exec.group_policies());
+    verify_and_commit_document_purge_proof(
+        storage,
+        &proof,
+        document_id,
+        organization_id,
+        signer_pk,
+        &verified_path,
+        policies.as_ref(),
+        None,
+        app_kind,
+        now_iso,
+    )
+}
