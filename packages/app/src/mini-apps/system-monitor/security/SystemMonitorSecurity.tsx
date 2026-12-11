@@ -3,7 +3,6 @@ import { ShieldCheckIcon } from "../../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppNoticeBanner,
-  type MiniAppNoticeBannerTone,
   MiniAppStatePanel,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
@@ -16,10 +15,11 @@ import {
   getSecurityIncidentGuidance,
   getSecurityIncidentObjectKindLabel,
   getSecurityIncidentRecoveryGuidance,
+  getSecurityIncidentRecoveryTone,
   listSecurityIncidentRecoveries,
   type SecurityIncidentRecovery,
 } from "../../../components/security-incidents/securityIncidentGuidance";
-import { useSecurityIncidents } from "../../../stores/security-incidents/useSecurityIncidents";
+import { useSecurityIncidents } from "../../../stores/security-incidents/SecurityIncidentsProvider";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 
@@ -30,14 +30,6 @@ const columns = [
   { header: "Last seen", id: "lastSeen" },
   { header: "Count", id: "count" },
 ];
-
-const RECOVERY_TONES: Readonly<
-  Record<SecurityIncidentRecovery, MiniAppNoticeBannerTone>
-> = {
-  report: "warning",
-  restore: "error",
-  update: "info",
-};
 
 function RestoreRecoveryActions() {
   const { openMiniApp } = useMiniAppBusActions();
@@ -69,7 +61,7 @@ function RecoveryBanner({
       actions={recovery === "restore" ? <RestoreRecoveryActions /> : undefined}
       description={guidance.description}
       title={guidance.title}
-      tone={RECOVERY_TONES[recovery]}
+      tone={getSecurityIncidentRecoveryTone(recovery)}
     />
   );
 }

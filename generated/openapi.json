@@ -12414,6 +12414,17 @@
       "RootIdentityDetailResponse": {
         "type": "object",
         "properties": {
+          "deviceChain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RootIdentityDeviceChainResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The identity's device chain size, or null when it stores no chain state."
+          },
           "identity": {
             "$ref": "#/components/schemas/RootIdentitySummaryResponse"
           },
@@ -12425,11 +12436,61 @@
           }
         },
         "required": [
+          "deviceChain",
           "identity",
           "sessions"
         ],
         "additionalProperties": {},
-        "description": "One identity with its live sessions."
+        "description": "One identity with its live sessions and device chain size."
+      },
+      "RootIdentityDeviceChainResponse": {
+        "type": "object",
+        "properties": {
+          "activeDeviceCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Devices the head state names."
+          },
+          "byteLength": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "A close lower bound on the compact JSON bytes of every stored state plus the head's key envelopes and sealed keyring."
+          },
+          "headStoredAt": {
+            "type": "string",
+            "description": "When the head state was stored."
+          },
+          "keyEpoch": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer",
+            "description": "The head state's key epoch."
+          },
+          "length": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer",
+            "description": "The number of stored states, which is the head's version."
+          },
+          "removedDeviceCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Devices the chain held and later removed."
+          }
+        },
+        "required": [
+          "activeDeviceCount",
+          "byteLength",
+          "headStoredAt",
+          "keyEpoch",
+          "length",
+          "removedDeviceCount"
+        ],
+        "additionalProperties": {},
+        "description": "The size of an identity's signed device chain."
       },
       "RootIdentityOrganizationBillingResponse": {
         "type": "object",
