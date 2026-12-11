@@ -210,7 +210,12 @@ export function useHighEntropyHints(): HighEntropyHints {
     let cancelled = false;
     void readHighEntropyHints().then((resolved) => {
       if (!cancelled) {
-        setHints(resolved);
+        // Without the API this resolves to no hints: keep the first render's.
+        setHints((current) =>
+          current.platformVersion === resolved.platformVersion
+            ? current
+            : resolved,
+        );
       }
     });
 
