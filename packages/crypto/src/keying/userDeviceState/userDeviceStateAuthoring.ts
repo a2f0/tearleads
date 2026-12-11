@@ -137,9 +137,10 @@ async function carrySealedField<T>(
     readonly sealed: string | null;
     readonly head: UnsignedUserDeviceState;
     readonly secrets: readonly Uint8Array[];
+    readonly currentSecret: Uint8Array;
   },
 ): Promise<string | null> {
-  const { deviceId, head, sealed, secrets } = input;
+  const { currentSecret, deviceId, head, sealed, secrets } = input;
   if (sealed === null || head.keyEpoch === secrets.length) return sealed;
   const value = await codec
     .open({
@@ -152,7 +153,7 @@ async function carrySealedField<T>(
   return value === null
     ? null
     : codec.seal({
-        secret: requireSecret(secrets, secrets.length),
+        secret: currentSecret,
         userId: head.userId,
         deviceId,
         value,
@@ -196,8 +197,8 @@ function assertUpdatesKept(
 }
 
 /**
- * A kept device's sealed field: sealed afresh when `updates` names the
- * device (null clears it), otherwise carried from the head.
+ * A kept device's sealed field: sealed afresh under `currentSecret` when
+ * `updates` names the device (null clears it), otherwise carried from the head.
  */
 async function keptSealedField<T>(
   codec: SealedFieldCodec<T>,
@@ -207,29 +208,32 @@ async function keptSealedField<T>(
     readonly sealed: string | null;
     readonly head: UnsignedUserDeviceState | undefined;
     readonly secrets: readonly Uint8Array[];
+    readonly currentSecret: Uint8Array;
     readonly userId: string;
   },
 ): Promise<string | null> {
-  const { deviceId, head, sealed, secrets, userId } = input;
+  const { currentSecret, deviceId, head, sealed, secrets, userId } = input;
   if (updates && Object.hasOwn(updates, deviceId)) {
     const value = updates[deviceId] ?? null;
     return value === null
       ? null
-      : codec.seal({
-          secret: requireSecret(secrets, secrets.length || 1),
-          userId,
-          deviceId,
-          value,
-        });
+      : codec.seal({ secret: currentSecret, userId, deviceId, value });
   }
   return head
-    ? carrySealedField(codec, { deviceId, sealed, head, secrets })
+    ? carrySealedField(codec, {
+        deviceId,
+        sealed,
+        head,
+        secrets,
+        currentSecret,
+      })
     : null;
 }
 
 async function keptDeviceEntries(
   input: AuthorUserDeviceStateInput,
   kept: readonly UserDeviceChainDevice[],
+  currentSecret: Uint8Array,
 ): Promise<UserDeviceEntry[]> {
   const head = input.progress?.head;
   const keptIds = new Set(kept.map((device) => device.deviceId));
@@ -244,6 +248,7 @@ async function keptDeviceEntries(
         deviceId: device.deviceId,
         head: entry ? head : undefined,
         secrets: input.keyEpochSecrets,
+        currentSecret,
         userId: input.identity.userId,
       };
       return {
@@ -410,7 +415,7 @@ export async function authorUserDeviceState(
         userEncryptionPublicKey,
       ),
       devices: [
-        ...(await keptDeviceEntries(input, kept)),
+        ...(await keptDeviceEntries(input, kept, currentSecret)),
         ...(await addedDeviceEntries(input, currentSecret)),
       ],
       keyEnvelopesHash: await computeUserKeyEnvelopesHash(keyEnvelopes),

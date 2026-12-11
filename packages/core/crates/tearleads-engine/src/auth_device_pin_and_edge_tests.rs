@@ -100,6 +100,7 @@ fn author_genesis(
             add_devices: &[add],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,
+            update_device_descriptors: &BTreeMap::new(),
             key_epoch_secrets: &[*secret],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root.signing_secret_key,
@@ -295,6 +296,7 @@ fn build_multi_link_chain(
                 add_devices: &[],
                 remove_device_ids: &[],
                 update_device_labels: &updates,
+                update_device_descriptors: &BTreeMap::new(),
                 key_epoch_secrets: &[secret],
                 signer: DeviceStateSigner::Device {
                     device_id: &dev.device_id,

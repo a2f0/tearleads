@@ -340,9 +340,12 @@ export const subsystems: readonly Subsystem[] = [
     name: "System Monitor",
     package: "app",
     responsibility:
-      "The system-monitor mini-app: runtime/sync/storage telemetry surfaces.",
-    seam: "mini-apps/system-monitor",
-    paths: [`${app}/mini-apps/system-monitor/`],
+      "The system-monitor mini-app: runtime/sync/storage telemetry surfaces, and the local security-incident ledger store.",
+    seam: "mini-apps/system-monitor; stores/security-incidents",
+    paths: [
+      `${app}/mini-apps/system-monitor/`,
+      `${app}/stores/security-incidents/`,
+    ],
   },
   {
     name: "Shared with Me",

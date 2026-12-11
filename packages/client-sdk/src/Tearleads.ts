@@ -110,7 +110,7 @@ export class Tearleads {
   > = () => Promise.reject(new Error("Session is not initialized"));
   private readonly userEncryptionKeyHydrator: UserEncryptionKeyHydrator;
   private readonly documentProjectors: DocumentProjectorRegistry;
-  private readonly disposeSecurityIncidents: () => void;
+  private readonly retireSecurityIncidentScope: () => void;
   private readonly disposeDeviceSupport: () => void;
   private retirePrincipalHistoryProtection = () => {};
   // Tracks the storage/identity pair that owns domain-scoped runtime state.
@@ -156,7 +156,7 @@ export class Tearleads {
     });
     const security = this.createSecurityIncidents(identityTrustDomain, options);
     this.securityIncidents = security.incidents;
-    this.disposeSecurityIncidents = security.dispose;
+    this.retireSecurityIncidentScope = security.retireScope;
     const deviceSupport = this.createDeviceSupport(
       identityTrustDomain,
       security.report,
@@ -492,7 +492,7 @@ export class Tearleads {
     this.deviceKeys.dispose();
     const coordinator = getOrCreateDomainSyncCoordinator(this.domainScope);
     this.disposeDeviceSupport();
-    this.disposeSecurityIncidents();
+    this.retireSecurityIncidentScope();
     this.retirePrincipalHistoryProtection();
     this.deviceFirst.dispose();
     coordinator.dispose();

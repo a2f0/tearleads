@@ -67,6 +67,7 @@
     "./passcode": "./src/document-types/passcode/index.ts",
     "./providers/seed/seedAccount": "./src/providers/seed/seedAccount.ts",
     "./providers/seed/seedAccountHost": "./src/providers/seed/seedAccountHost.ts",
+    "./providers/seed/seedDisasterRecovery": "./src/providers/seed/seedDisasterRecovery.ts",
     "./providers/seed/seedDocument": "./src/providers/seed/seedDocument.ts",
     "./providers/seed/seedFolderGrants": "./src/providers/seed/seedFolderGrants.ts",
     "./providers/seed/seedFolderTarget": "./src/providers/seed/seedFolderTarget.ts",

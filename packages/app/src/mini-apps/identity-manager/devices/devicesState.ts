@@ -35,11 +35,19 @@ export type DevicesMutationState =
       readonly request: symbol;
     };
 
+/** A mutation whose commit is in flight: it cannot be cancelled or reloaded over. */
+export type BusyDevicesMutation = Extract<
+  DevicesMutationState,
+  { readonly status: "renaming" | "saving-descriptor" | "removing" }
+>;
+
 export type DevicesListState =
   | {
       readonly status: "loading";
       readonly devices: readonly UserDeviceSummary[];
       readonly request: symbol;
+      /** What to say once the list arrives, such as why a commit found nothing. */
+      readonly error: string | null;
     }
   | {
       readonly status: "ready";
@@ -50,7 +58,11 @@ export type DevicesListState =
 
 export type DevicesEvent =
   | { readonly type: "scope-reset" }
-  | { readonly type: "load"; readonly request: symbol }
+  | {
+      readonly type: "load";
+      readonly request: symbol;
+      readonly error: string | null;
+    }
   | {
       readonly type: "loaded";
       readonly request: symbol;
@@ -70,11 +82,6 @@ export type DevicesEvent =
   | { readonly type: "cancel-mutation" }
   | { readonly type: "submit-rename"; readonly request: symbol }
   | {
-      readonly type: "rename-finished";
-      readonly request: symbol;
-      readonly error: string | null;
-    }
-  | {
       readonly type: "start-describe";
       readonly deviceId: string;
       readonly initialDraft: DeviceDescriptorDraft;
@@ -85,17 +92,12 @@ export type DevicesEvent =
     }
   | { readonly type: "submit-describe"; readonly request: symbol }
   | {
-      readonly type: "describe-finished";
-      readonly request: symbol;
-      readonly error: string | null;
-    }
-  | {
       readonly type: "request-remove";
       readonly device: UserDeviceSummary;
     }
   | { readonly type: "confirm-remove"; readonly request: symbol }
   | {
-      readonly type: "remove-finished";
+      readonly type: "mutation-finished";
       readonly request: symbol;
       readonly error: string | null;
     };
@@ -105,6 +107,7 @@ const INITIAL_LOAD_REQUEST = Symbol("initial-devices-load");
 export function createInitialDevicesState(): DevicesListState {
   return {
     devices: [],
+    error: null,
     request: INITIAL_LOAD_REQUEST,
     status: "loading",
   };
@@ -117,7 +120,7 @@ function transitionLoadingState(
   if (event.type === "loaded" && state.request === event.request) {
     return {
       devices: event.devices,
-      error: null,
+      error: state.error,
       mutation: { status: "idle" },
       status: "ready",
     };
@@ -164,13 +167,6 @@ function transitionRenameMutation(
       },
     };
   }
-  if (
-    event.type === "rename-finished" &&
-    mutation.status === "renaming" &&
-    mutation.request === event.request
-  ) {
-    return { ...state, error: event.error, mutation: { status: "idle" } };
-  }
   return state;
 }
 
@@ -210,13 +206,6 @@ function transitionDescribeMutation(
         status: "saving-descriptor",
       },
     };
-  }
-  if (
-    event.type === "describe-finished" &&
-    mutation.status === "saving-descriptor" &&
-    mutation.request === event.request
-  ) {
-    return { ...state, error: event.error, mutation: { status: "idle" } };
   }
   return state;
 }
@@ -263,7 +252,9 @@ export function deviceRowEdit(
 }
 
 /** Whether a commit is in flight, so the mutation cannot be cancelled or reloaded over. */
-export function isDevicesMutationBusy(mutation: DevicesMutationState): boolean {
+export function isDevicesMutationBusy(
+  mutation: DevicesMutationState,
+): mutation is BusyDevicesMutation {
   return (
     mutation.status === "renaming" ||
     mutation.status === "saving-descriptor" ||
@@ -297,10 +288,25 @@ function transitionRemoveMutation(
       },
     };
   }
+  return state;
+}
+
+/**
+ * Ends the mutation: a cancel, which a commit in flight ignores, or the finish
+ * of the commit that mutation started, and of no other.
+ */
+function transitionMutationEnd(
+  state: Extract<DevicesListState, { readonly status: "ready" }>,
+  event: DevicesEvent,
+): DevicesListState {
+  const busy = isDevicesMutationBusy(state.mutation);
+  if (event.type === "cancel-mutation" && !busy) {
+    return { ...state, error: null, mutation: { status: "idle" } };
+  }
   if (
-    event.type === "remove-finished" &&
-    mutation.status === "removing" &&
-    mutation.request === event.request
+    event.type === "mutation-finished" &&
+    busy &&
+    state.mutation.request === event.request
   ) {
     return { ...state, error: event.error, mutation: { status: "idle" } };
   }
@@ -320,17 +326,14 @@ export function transitionDevicesState(
     }
     return {
       devices: state.devices,
+      error: event.error,
       request: event.request,
       status: "loading",
     };
   }
   if (state.status === "loading") return transitionLoadingState(state, event);
-  if (event.type === "cancel-mutation") {
-    return isDevicesMutationBusy(state.mutation)
-      ? state
-      : { ...state, error: null, mutation: { status: "idle" } };
-  }
   for (const transition of [
+    transitionMutationEnd,
     transitionRenameMutation,
     transitionDescribeMutation,
     transitionRemoveMutation,

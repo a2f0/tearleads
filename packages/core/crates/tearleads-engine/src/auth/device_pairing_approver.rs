@@ -397,6 +397,7 @@ where
                 add_devices: &[add_spec],
                 remove_device_ids: &[],
                 update_device_labels: &empty_labels,
+                update_device_descriptors: &BTreeMap::new(),
                 key_epoch_secrets: &raw,
                 signer: actor.as_signer(),
                 signed_at: now_iso,

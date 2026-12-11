@@ -1,0 +1,308 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use tearleads_client::ports::StoragePort;
+use tearleads_core::keying::base64::decode_canonical_base64;
+
+use crate::auth::device_enrollment::{
+    DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
+};
+use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
+use crate::auth::device_management::{
+    DeviceFieldUpdate, DeviceMutationActor, UserDeviceSummary, list_user_devices,
+    rotate_user_device_key_epoch, update_user_device_field,
+};
+use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
+use crate::sync::http::{SessionContext, SyncHttpClient};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+
+const ORIGIN: &str = "https://api.tearleads.test";
+const USER_ID: &str = "22222222-2222-4222-8222-222222222222";
+const NOW: &str = "2026-06-01T00:05:00.000Z";
+
+struct Install {
+    device_id: String,
+    signing_secret_key: Vec<u8>,
+    encapsulation_secret_key: Vec<u8>,
+}
+
+impl Install {
+    fn actor(&self) -> DeviceMutationActor<'_> {
+        DeviceMutationActor::Device {
+            device_id: &self.device_id,
+            signing_secret_key: &self.signing_secret_key,
+            encapsulation_secret_key: &self.encapsulation_secret_key,
+        }
+    }
+}
+
+fn client<'a>(
+    http: &'a mut StatefulDeviceChainHttp,
+    clock: &'a FixedClock,
+) -> SyncHttpClient<'a, StatefulDeviceChainHttp, FixedClock> {
+    let mut client = SyncHttpClient::new(ORIGIN, http, clock).unwrap();
+    client
+        .set_session(SessionContext {
+            user_id: USER_ID.to_owned(),
+            token: "tok-field-update".to_owned(),
+            issued_at_ms: 1_765_000_000_000,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    client
+}
+
+fn enroll(
+    db: &mut impl StoragePort,
+    http: &mut StatefulDeviceChainHttp,
+    rng: &mut TestRng,
+    root: &RootKeyMaterial,
+) -> Install {
+    let clock = FixedClock(1_765_000_000_000);
+    let descriptor = UserDeviceDescriptor {
+        platform: UserDevicePlatform::Web,
+        os: Some("macOS".to_owned()),
+    };
+    let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = enroll_user_device(
+        db,
+        &mut client(http, &clock),
+        &PureRustBulkCrypto,
+        rng,
+        USER_ID,
+        root,
+        Some("Tablet"),
+        Some(&descriptor),
+        "2026-06-01T00:00:00.000Z",
+    )
+    .unwrap() else {
+        panic!("expected Enrolled");
+    };
+    Install {
+        device_id: enrollment.device_id,
+        signing_secret_key: decode_canonical_base64(&enrollment.signing_private_key).unwrap(),
+        encapsulation_secret_key: decode_canonical_base64(&enrollment.encapsulation_secret_key)
+            .unwrap(),
+    }
+}
+
+fn listed(
+    db: &mut impl StoragePort,
+    http: &mut StatefulDeviceChainHttp,
+    root: &RootKeyMaterial,
+    install: &Install,
+) -> UserDeviceSummary {
+    let clock = FixedClock(1_765_000_000_000);
+    let mut devices = list_user_devices(
+        db,
+        &mut client(http, &clock),
+        &PureRustBulkCrypto,
+        USER_ID,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+        &install.encapsulation_secret_key,
+        Some(&install.device_id),
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(devices.len(), 1);
+    devices.pop().unwrap()
+}
+
+fn update(
+    db: &mut impl StoragePort,
+    http: &mut StatefulDeviceChainHttp,
+    rng: &mut TestRng,
+    root: &RootKeyMaterial,
+    install: &Install,
+    target: &str,
+    field: DeviceFieldUpdate,
+) -> Result<(u32, DeviceFieldUpdate), SyncError> {
+    let clock = FixedClock(1_765_000_000_000);
+    update_user_device_field(
+        db,
+        &mut client(http, &clock),
+        &PureRustBulkCrypto,
+        rng,
+        USER_ID,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+        install.actor(),
+        target,
+        field,
+        NOW,
+    )
+    .map(|outcome| (outcome.version, outcome.update))
+}
+
+#[test]
+fn a_descriptor_update_seals_under_the_current_epoch_and_keeps_the_label() {
+    let dir = TempTestDir::new("auth-dev-field-update");
+    let mut db = open_chacha_db(&dir, "dev.db", 0x41);
+    let mut rng = TestRng(9);
+    let root = gen_root_keys(&mut rng);
+    let mut http = StatefulDeviceChainHttp::new();
+    let install = enroll(&mut db, &mut http, &mut rng, &root);
+
+    // Rotate first, so the update must seal under epoch 2 for the list to open it.
+    let clock = FixedClock(1_765_000_000_000);
+    let rotated = rotate_user_device_key_epoch(
+        &mut db,
+        &mut client(&mut http, &clock),
+        &PureRustBulkCrypto,
+        &mut rng,
+        USER_ID,
+        &root.signing_public_key,
+        &root.recovery_public_key,
+        install.actor(),
+        NOW,
+    )
+    .unwrap();
+    assert_eq!((rotated.version, rotated.key_epoch), (2, 2));
+
+    // Safari on an iPad registered as a Mac; the user corrects it.
+    let corrected = UserDeviceDescriptor {
+        platform: UserDevicePlatform::Ios,
+        os: Some("iPadOS 19".to_owned()),
+    };
+    let (version, committed) = update(
+        &mut db,
+        &mut http,
+        &mut rng,
+        &root,
+        &install,
+        &install.device_id,
+        DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
+            platform: UserDevicePlatform::Ios,
+            os: Some("  iPadOS 19 ".to_owned()),
+        })),
+    )
+    .unwrap();
+    assert_eq!(
+        (version, committed),
+        (3, DeviceFieldUpdate::Descriptor(Some(corrected.clone())))
+    );
+    let summary = listed(&mut db, &mut http, &root, &install);
+    assert_eq!(summary.descriptor, Some(corrected));
+    assert_eq!(summary.label.as_deref(), Some("Tablet"));
+
+    // An empty operating system reads as unknown; None clears the descriptor.
+    let platform_only = DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
+        platform: UserDevicePlatform::Cli,
+        os: Some("   ".to_owned()),
+    }));
+    let (_, committed) = update(
+        &mut db,
+        &mut http,
+        &mut rng,
+        &root,
+        &install,
+        &install.device_id,
+        platform_only,
+    )
+    .unwrap();
+    assert_eq!(
+        committed,
+        DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
+            platform: UserDevicePlatform::Cli,
+            os: None,
+        }))
+    );
+    let cleared = DeviceFieldUpdate::Descriptor(None);
+    let (version, _) = update(
+        &mut db,
+        &mut http,
+        &mut rng,
+        &root,
+        &install,
+        &install.device_id,
+        cleared,
+    )
+    .unwrap();
+    assert_eq!(version, 5);
+    let summary = listed(&mut db, &mut http, &root, &install);
+    assert_eq!(summary.descriptor, None);
+    assert_eq!(summary.label.as_deref(), Some("Tablet"));
+}
+
+#[test]
+fn a_descriptor_update_refuses_before_committing() {
+    let dir = TempTestDir::new("auth-dev-field-refuse");
+    let mut db = open_chacha_db(&dir, "dev.db", 0x42);
+    let mut rng = TestRng(11);
+    let root = gen_root_keys(&mut rng);
+    let mut http = StatefulDeviceChainHttp::new();
+    let install = enroll(&mut db, &mut http, &mut rng, &root);
+    let puts = http.put_count;
+
+    let unsealable = DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
+        platform: UserDevicePlatform::Desktop,
+        os: Some("mac\u{202e}OS".to_owned()),
+    }));
+    assert!(matches!(
+        update(
+            &mut db,
+            &mut http,
+            &mut rng,
+            &root,
+            &install,
+            &install.device_id,
+            unsealable
+        ),
+        Err(SyncError::Protocol(_))
+    ));
+    let stranger = DeviceFieldUpdate::Descriptor(None);
+    let err = update(
+        &mut db,
+        &mut http,
+        &mut rng,
+        &root,
+        &install,
+        "33333333-3333-4333-8333-333333333333",
+        stranger,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("device descriptor update may target only a kept active device"),
+        "{err}"
+    );
+    assert_eq!(http.put_count, puts);
+}
+
+#[test]
+fn a_field_update_trims_as_the_sdk_does_and_refuses_what_cannot_seal() {
+    let label = |text: &str| DeviceFieldUpdate::Label(Some(text.to_owned())).normalized();
+    let os = |text: &str| {
+        DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
+            platform: UserDevicePlatform::Desktop,
+            os: Some(text.to_owned()),
+        }))
+        .normalized()
+    };
+    let os_of = |update: DeviceFieldUpdate| match update {
+        DeviceFieldUpdate::Descriptor(Some(descriptor)) => descriptor.os,
+        other => panic!("expected a descriptor, got {other:?}"),
+    };
+
+    assert_eq!(
+        label("  Work Phone\n").unwrap(),
+        DeviceFieldUpdate::Label(Some("Work Phone".to_owned()))
+    );
+    assert_eq!(label(" \t ").unwrap(), DeviceFieldUpdate::Label(None));
+    assert!(label(&"x".repeat(128)).is_ok());
+    assert!(matches!(
+        label(&"x".repeat(129)),
+        Err(SyncError::Protocol(_))
+    ));
+
+    // JavaScript's trim strips U+FEFF and keeps U+0085; so does this one.
+    assert_eq!(
+        os_of(os("\u{feff}iPadOS\u{3000}").unwrap()),
+        Some("iPadOS".to_owned())
+    );
+    assert_eq!(os_of(os("\u{feff} ").unwrap()), None);
+    assert!(matches!(os("\u{85}macOS"), Err(SyncError::Protocol(_))));
+    assert!(matches!(os("mac\u{202e}OS"), Err(SyncError::Protocol(_))));
+    assert!(matches!(os(&"x".repeat(65)), Err(SyncError::Protocol(_))));
+}
