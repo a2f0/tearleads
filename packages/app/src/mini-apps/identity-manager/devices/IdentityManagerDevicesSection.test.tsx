@@ -295,6 +295,11 @@ test("edits a device's platform, refusing one it cannot seal, and clears it", as
       "Operating system (optional)",
     ) as HTMLInputElement;
     expect([platform.value, os.value]).toEqual(["web", "macOS"]);
+    // Saving what is already sealed would only add a chain version.
+    expect(
+      (view.getByRole("button", { name: "Save" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     fireEvent.change(platform, { target: { value: "ios" } });
     fireEvent.change(os, { target: { value: "iPad\u200bOS" } });
     const save = view.getByRole("button", { name: "Save" });

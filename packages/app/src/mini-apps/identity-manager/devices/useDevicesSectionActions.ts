@@ -71,25 +71,24 @@ export function useDeviceDescriptorSaveEffect(
       { deviceId, draft, request }: SavingDescriptor,
       isCurrent: () => boolean,
     ) => {
-      const finish = (error: string | null) => {
-        if (isCurrent() && tearleads.domainScope === scope) {
-          dispatch({ error, request, type: "describe-finished" });
-          return true;
-        }
-        return false;
-      };
+      const current = () => isCurrent() && tearleads.domainScope === scope;
+      const finish = (error: string | null) =>
+        dispatch({ error, request, type: "describe-finished" });
       try {
         const outcome = await tearleads.devices.updateDescriptor(
           deviceId,
           descriptorFromDraft(draft),
         );
+        if (!current()) return;
         if (outcome.status !== "updated") {
           finish(describeOutcomeError(outcome));
           return;
         }
         log("Device platform updated");
-        if (finish(null)) await refreshDevices();
+        finish(null);
+        await refreshDevices();
       } catch (error: unknown) {
+        if (!current()) return;
         logError("Failed to update device platform", error);
         finish(errorMessageOr(error, "Could not update device."));
       }

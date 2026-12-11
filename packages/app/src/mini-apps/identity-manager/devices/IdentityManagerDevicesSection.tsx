@@ -1,4 +1,7 @@
-import type { UserDeviceSummary } from "@tearleads/client-sdk";
+import type {
+  UserDeviceDescriptor,
+  UserDeviceSummary,
+} from "@tearleads/client-sdk";
 import {
   type Dispatch,
   type FormEvent,
@@ -12,6 +15,7 @@ import {
 import { DeviceDescriptorFields } from "../../../components/identity/device-descriptor/DeviceDescriptorFields";
 import {
   type DeviceDescriptorDraft,
+  descriptorFromDraft,
   deviceDescriptorDraftProblem,
   draftFromDescriptor,
   formatDeviceDescriptor,
@@ -159,13 +163,23 @@ function DeviceRenameForm({
   );
 }
 
+function sameDescriptor(
+  a: UserDeviceDescriptor | null,
+  b: UserDeviceDescriptor | null,
+): boolean {
+  return a?.platform === b?.platform && a?.os === b?.os;
+}
+
 function DeviceDescriptorForm({
+  current,
   draft,
   onCancel,
   onDraftChange,
   onSubmit,
   saving,
 }: {
+  /** What the device's descriptor is now; saving it unchanged would only add a chain version. */
+  readonly current: UserDeviceDescriptor | null;
   readonly draft: DeviceDescriptorDraft;
   readonly onCancel: () => void;
   readonly onDraftChange: (draft: DeviceDescriptorDraft) => void;
@@ -173,12 +187,14 @@ function DeviceDescriptorForm({
   readonly saving: boolean;
 }) {
   const problem = deviceDescriptorDraftProblem(draft);
+  const canSave =
+    problem === null && !sameDescriptor(descriptorFromDraft(draft), current);
   return (
     <form
       className="identity-manager-device-descriptor-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (problem === null && !saving) onSubmit();
+        if (canSave && !saving) onSubmit();
       }}
     >
       <DeviceDescriptorFields
@@ -189,11 +205,7 @@ function DeviceDescriptorForm({
         problem={problem}
       />
       <MiniAppActions>
-        <MiniAppButton
-          disabled={problem !== null}
-          loading={saving}
-          type="submit"
-        >
+        <MiniAppButton disabled={!canSave} loading={saving} type="submit">
           {saving ? "Saving..." : "Save"}
         </MiniAppButton>
         <MiniAppButton disabled={saving} onClick={onCancel} type="button">
@@ -323,6 +335,7 @@ function DeviceListItem({
       )}
       {edit?.field === "descriptor" && (
         <DeviceDescriptorForm
+          current={device.descriptor}
           draft={edit.draft}
           onCancel={cancel}
           onDraftChange={(next) =>
