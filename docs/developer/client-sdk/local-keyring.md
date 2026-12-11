@@ -62,7 +62,7 @@ mode (`os-keychain` vs headless `browser-indexeddb`) across boots until a
 device reset. Legacy `"webview"`-pinned Capacitor installs (and WKWebView-only
 shells lacking a native keystore bridge) retain
 [`createWebViewLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts)
-/ `localKeyringKeyMaterialStorage: "raw-bytes"` so WebKit never throws
+and `localKeyringKeyMaterialStorage: "raw-bytes"` so WebKit never throws
 `DataCloneError` on non-extractable `CryptoKey` writes. Raw-byte storage is
 weaker at rest and does not interchange with `CryptoKey` or native OS keystore
 records. [Soft limits](../../limits-soft.md#keyring-and-indexeddb) lists
