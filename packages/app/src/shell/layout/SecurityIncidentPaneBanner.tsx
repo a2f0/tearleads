@@ -14,7 +14,7 @@ import { useSecurityIncidentAlert } from "../../stores/security-incidents/Securi
 import "./SecurityIncidentPaneBanner.css";
 
 /** The alert for incidents detected since the last dismissal. */
-export function SecurityIncidentPaneBannerView({
+function SecurityIncidentPaneBannerView({
   hidden = false,
   incidents,
   onDismiss,

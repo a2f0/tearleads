@@ -4,6 +4,10 @@ import { act, renderHook } from "@testing-library/react";
 import { useOptionalPurchases } from "../../providers/purchases/PurchasesProvider";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {
+  loadSecurityIncidentAcknowledgement,
+  saveSecurityIncidentAcknowledgement,
+} from "../../stores/security-incidents/securityIncidentAcknowledgement";
+import {
   runConfirmedLogout,
   useLogoutConfirmationDialogState,
 } from "./useLogoutConfirmation";
@@ -11,6 +15,12 @@ import {
 afterEach(() => {
   globalThis.localStorage.clear();
 });
+
+const DISMISSED_INCIDENT = {
+  detectedAt: "2026-12-01T10:00:00.000Z",
+  id: "rollback",
+  occurrenceCount: 1,
+};
 
 test("a delayed logout cannot clear or wipe a newly selected identity", async () => {
   let currentSigningFingerprint: string | null = "identity-a";
@@ -110,10 +120,13 @@ test("useOptionalPurchases returns null outside PurchasesProvider", () => {
   }
 });
 
-test("runConfirmedLogout clears local favorites only when keepLocalData is false for the active identity", async () => {
+test("runConfirmedLogout clears local favorites and incident dismissals only when keepLocalData is false for the active identity", async () => {
   const savedFavorites = JSON.stringify([
     { id: "work-folder", kind: "container" },
   ]);
+  for (const scopeId of ["identity-a", "identity-b"]) {
+    saveSecurityIncidentAcknowledgement(scopeId, [DISMISSED_INCIDENT]);
+  }
   globalThis.localStorage.setItem(
     getFavoritesStorageKey("identity-a"),
     savedFavorites,
@@ -141,6 +154,7 @@ test("runConfirmedLogout clears local favorites only when keepLocalData is false
   expect(
     globalThis.localStorage.getItem(getFavoritesStorageKey("identity-a")),
   ).toBe(savedFavorites);
+  expect(loadSecurityIncidentAcknowledgement("identity-a").size).toBe(1);
 
   // Wiping local data clears only the logged-out identity's favorites.
   await runConfirmedLogout({
@@ -163,4 +177,6 @@ test("runConfirmedLogout clears local favorites only when keepLocalData is false
   expect(
     globalThis.localStorage.getItem(getFavoritesStorageKey("identity-b")),
   ).toBe(savedFavorites);
+  expect(loadSecurityIncidentAcknowledgement("identity-a").size).toBe(0);
+  expect(loadSecurityIncidentAcknowledgement("identity-b").size).toBe(1);
 });

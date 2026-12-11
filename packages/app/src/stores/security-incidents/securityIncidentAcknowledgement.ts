@@ -8,17 +8,42 @@ import {
 const ACKNOWLEDGEMENT_KEY_PREFIX =
   "tearleads.security-incidents.acknowledged:v1";
 
+type AcknowledgedIncident = Pick<
+  SecurityIncident,
+  "detectedAt" | "id" | "occurrenceCount"
+>;
+
+/** How far the user had seen one incident when they dismissed it. */
+interface DismissedIncident {
+  readonly count: number;
+  /** The ledger row's first detection, which a rebuilt row does not share. */
+  readonly detectedAt: string;
+}
+
 /**
- * What an identity's last dismissal covered: each incident's id and the
- * occurrence count it had then. It does not rely on detection times, which
+ * What an identity's last dismissal covered: each incident's occurrence count
+ * and first detection then, by id. It does not compare detection times, which
  * come from the device clock and from writes that may land late.
  */
-export type SecurityIncidentAcknowledgement = ReadonlyMap<string, number>;
+export type SecurityIncidentAcknowledgement = ReadonlyMap<
+  string,
+  DismissedIncident
+>;
 
 const NONE: SecurityIncidentAcknowledgement = new Map();
 
 function getAcknowledgementKey(scopeId: string): string {
   return `${ACKNOWLEDGEMENT_KEY_PREFIX}:${scopeId}`;
+}
+
+function parseDismissedIncident(value: unknown): DismissedIncident | null {
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [count, detectedAt] = value;
+  return Number.isSafeInteger(count) &&
+    count > 0 &&
+    typeof detectedAt === "string"
+    ? { count, detectedAt }
+    : null;
 }
 
 function parseAcknowledgement(
@@ -29,9 +54,10 @@ function parseAcknowledgement(
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return NONE;
   }
-  const seen = new Map<string, number>();
-  for (const [id, count] of Object.entries(parsed)) {
-    if (Number.isSafeInteger(count) && count > 0) seen.set(id, count);
+  const seen = new Map<string, DismissedIncident>();
+  for (const [id, value] of Object.entries(parsed)) {
+    const dismissed = parseDismissedIncident(value);
+    if (dismissed) seen.set(id, dismissed);
   }
   return seen;
 }
@@ -46,18 +72,21 @@ export function loadSecurityIncidentAcknowledgement(
   );
 }
 
-/** Records the incidents as seen, at their current occurrence counts. */
+/** Records the incidents as seen, as far as the ledger now has them. */
 export function saveSecurityIncidentAcknowledgement(
   scopeId: string,
-  incidents: ReadonlyArray<Pick<SecurityIncident, "id" | "occurrenceCount">>,
+  incidents: ReadonlyArray<AcknowledgedIncident>,
 ): SecurityIncidentAcknowledgement {
   const seen = new Map(
-    incidents.map((incident) => [incident.id, incident.occurrenceCount]),
+    incidents.map((incident) => [
+      incident.id,
+      { count: incident.occurrenceCount, detectedAt: incident.detectedAt },
+    ]),
   );
-  saveStoredPreference(
-    getAcknowledgementKey(scopeId),
-    JSON.stringify(Object.fromEntries(seen)),
+  const stored = Object.fromEntries(
+    [...seen].map(([id, { count, detectedAt }]) => [id, [count, detectedAt]]),
   );
+  saveStoredPreference(getAcknowledgementKey(scopeId), JSON.stringify(stored));
   return seen;
 }
 
@@ -67,13 +96,19 @@ export function clearSecurityIncidentAcknowledgement(scopeId: string): void {
 }
 
 /**
- * The incidents the dismissal did not cover, in ledger order: new ones, and
- * ones that occurred again since, whenever their writes landed.
+ * The incidents the dismissal did not cover, in ledger order: new ones, ones
+ * that occurred again since, whenever their writes landed, and ones the ledger
+ * recorded afresh after losing their row, which restart their count.
  */
 export function listUnacknowledgedSecurityIncidents<
-  T extends Pick<SecurityIncident, "id" | "occurrenceCount">,
+  T extends AcknowledgedIncident,
 >(incidents: ReadonlyArray<T>, seen: SecurityIncidentAcknowledgement): T[] {
-  return incidents.filter(
-    (incident) => (seen.get(incident.id) ?? 0) < incident.occurrenceCount,
-  );
+  return incidents.filter((incident) => {
+    const dismissed = seen.get(incident.id);
+    return (
+      dismissed === undefined ||
+      dismissed.detectedAt !== incident.detectedAt ||
+      dismissed.count < incident.occurrenceCount
+    );
+  });
 }

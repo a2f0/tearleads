@@ -11,6 +11,10 @@ import { installIdentityDataTestStorage } from "../../../test/helpers/identityDa
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {
+  loadSecurityIncidentAcknowledgement,
+  saveSecurityIncidentAcknowledgement,
+} from "../../stores/security-incidents/securityIncidentAcknowledgement";
+import {
   clearPersistedCryptoSessionForIdentity,
   localCryptoSessionStorageKey,
 } from "../crypto/localCryptoSessionPersistence";
@@ -81,6 +85,13 @@ async function createFixture() {
       getFavoritesStorageKey(fp),
       JSON.stringify([{ id: "container-1", kind: "container" }]),
     );
+    saveSecurityIncidentAcknowledgement(fp, [
+      {
+        detectedAt: "2026-12-01T10:00:00.000Z",
+        id: "rollback",
+        occurrenceCount: 1,
+      },
+    ]);
   }
   return {
     identityA,
@@ -165,6 +176,12 @@ test("destroy awaits the data wipe, removes only its identity, and stays keyless
         getFavoritesStorageKey(identityB.signingFingerprint),
       ),
     ).toBe(JSON.stringify([{ id: "container-1", kind: "container" }]));
+    expect(
+      loadSecurityIncidentAcknowledgement(identityA.signingFingerprint).size,
+    ).toBe(0);
+    expect(
+      loadSecurityIncidentAcknowledgement(identityB.signingFingerprint).size,
+    ).toBe(1);
     expect((await repository.load()).activeSigningFingerprint).toBe(
       identityB.signingFingerprint,
     );

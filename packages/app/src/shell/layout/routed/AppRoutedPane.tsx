@@ -36,8 +36,8 @@ interface AppRoutedPaneProps {
  * The windowing package's routed shell with the app's chrome: the Tearleads
  * logo as its menu button, the system tray's apps in the taskbar's tray, the
  * pinned System Monitor above the active app, and the security-incident alert
- * and test-system warning above the taskbar. The launcher offers only the mini-apps the session may
- * see.
+ * and test-system warning above the taskbar. The launcher offers only the
+ * mini-apps the session may see.
  */
 export function AppRoutedPane({
   className,
