@@ -156,3 +156,32 @@ test("enters settling on identity change and stays busy until the aborted run fi
     }),
   ).toEqual(INITIAL_SEED_RUNNER_STATE);
 });
+
+test("round-trips every seed kind through the core machine", () => {
+  for (const kind of [
+    "continuity",
+    "disaster-recovery",
+    "sync-refusals",
+  ] as const) {
+    const running = transitionSeedRunner(INITIAL_SEED_RUNNER_STATE, {
+      kind,
+      runId: 1,
+      step: "Seeding",
+      type: "start",
+    });
+    expect(running).toEqual({
+      kind,
+      runId: 1,
+      status: "running",
+      step: "Seeding",
+    });
+    expect(
+      transitionSeedRunner(running, {
+        details: [],
+        runId: 1,
+        summary: "Seeded.",
+        type: "complete",
+      }),
+    ).toEqual({ details: [], kind, status: "completed", summary: "Seeded." });
+  }
+});
