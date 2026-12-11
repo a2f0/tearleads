@@ -42,10 +42,7 @@ import {
   isDevicesMutationBusy,
   transitionDevicesState,
 } from "./devicesState";
-import {
-  useDeviceDescriptorSaveEffect,
-  useDevicesSectionActions,
-} from "./useDevicesSectionActions";
+import { useDevicesSectionActions } from "./useDevicesSectionActions";
 import "./IdentityManagerDevices.css";
 
 function shortDeviceId(deviceId: string): string {
@@ -131,20 +128,30 @@ function RemoveDeviceConfirmationDialog({
 }
 
 function DeviceRenameForm({
+  current,
   draft,
   onCancel,
   onDraftChange,
   onSubmit,
   renaming,
 }: {
+  /** The device's label now; saving it unchanged would only add a chain version. */
+  readonly current: string | null;
   readonly draft: string;
   readonly onCancel: () => void;
   readonly onDraftChange: (draft: string) => void;
-  readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  readonly onSubmit: () => void;
   readonly renaming: boolean;
 }) {
+  const canSave = (draft.trim() || null) !== current;
   return (
-    <form className="identity-manager-device-rename-form" onSubmit={onSubmit}>
+    <form
+      className="identity-manager-device-rename-form"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (canSave && !renaming) onSubmit();
+      }}
+    >
       <MiniAppInput
         aria-label="Device name"
         disabled={renaming}
@@ -153,7 +160,7 @@ function DeviceRenameForm({
         placeholder="Enter device name"
         value={draft}
       />
-      <MiniAppButton loading={renaming} type="submit">
+      <MiniAppButton disabled={!canSave} loading={renaming} type="submit">
         {renaming ? "Saving..." : "Save"}
       </MiniAppButton>
       <MiniAppButton disabled={renaming} onClick={onCancel} type="button">
@@ -278,17 +285,11 @@ function DeviceListItem({
   disabled,
   dispatch,
   mutation,
-  onRenameSubmit,
 }: {
   readonly device: UserDeviceSummary;
   readonly disabled: boolean;
   readonly dispatch: Dispatch<DevicesEvent>;
   readonly mutation: DevicesMutationState | null;
-  readonly onRenameSubmit: (
-    event: FormEvent<HTMLFormElement>,
-    deviceId: string,
-    draft: string,
-  ) => void;
 }) {
   const edit = deviceRowEdit(mutation, device.deviceId);
   const cancel = () => dispatch({ type: "cancel-mutation" });
@@ -322,13 +323,17 @@ function DeviceListItem({
       </div>
       {edit?.field === "label" && (
         <DeviceRenameForm
+          current={device.label}
           draft={edit.draft}
           onCancel={cancel}
           onDraftChange={(next) =>
             dispatch({ draft: next, type: "change-draft" })
           }
-          onSubmit={(event) =>
-            onRenameSubmit(event, device.deviceId, edit.draft)
+          onSubmit={() =>
+            dispatch({
+              request: Symbol("rename-device"),
+              type: "submit-rename",
+            })
           }
           renaming={edit.saving}
         />
@@ -361,8 +366,11 @@ export function IdentityManagerDevicesSection() {
     createInitialDevicesState,
   );
   const [pairDialogOpen, setPairDialogOpen] = useState(false);
-  const { refreshDevices, removeDevice, renameDevice, scope } =
-    useDevicesSectionActions(dispatch);
+  const mutation = state.status === "ready" ? state.mutation : null;
+  const { refreshDevices, scope } = useDevicesSectionActions(
+    mutation,
+    dispatch,
+  );
 
   useEffect(() => {
     void scope;
@@ -370,8 +378,6 @@ export function IdentityManagerDevicesSection() {
     void refreshDevices();
   }, [refreshDevices, scope]);
 
-  const mutation = state.status === "ready" ? state.mutation : null;
-  useDeviceDescriptorSaveEffect(mutation, dispatch, refreshDevices);
   const mutating = mutation !== null && isDevicesMutationBusy(mutation);
   const rowDisabled = state.status !== "ready" || mutation?.status !== "idle";
 
@@ -396,7 +402,7 @@ export function IdentityManagerDevicesSection() {
           </MiniAppButton>
         </MiniAppActions>
       </MiniAppSectionHeading>
-      {state.status === "ready" && state.error && (
+      {state.error && (
         <MiniAppStatus role="alert" tone="error">
           {state.error}
         </MiniAppStatus>
@@ -414,10 +420,6 @@ export function IdentityManagerDevicesSection() {
               dispatch={dispatch}
               key={device.deviceId}
               mutation={mutation}
-              onRenameSubmit={(event, deviceId, draft) => {
-                event.preventDefault();
-                void renameDevice(deviceId, draft);
-              }}
             />
           ))}
         </ul>
@@ -429,7 +431,12 @@ export function IdentityManagerDevicesSection() {
             busy={mutation.status === "removing"}
             device={mutation.device}
             onCancel={() => dispatch({ type: "cancel-mutation" })}
-            onConfirm={() => void removeDevice(mutation.device)}
+            onConfirm={() =>
+              dispatch({
+                request: Symbol("remove-device"),
+                type: "confirm-remove",
+              })
+            }
           />
         )}
       <ApproveDevicePairingDialog
