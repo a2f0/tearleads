@@ -130,6 +130,9 @@ test("identity manager restores a recovery key from a typed passphrase", async (
     await waitFor(() => {
       expect(tearleads.identity.seedPhrase).toBe(seedPhrase);
     });
+    // The key lands before the restore signs in, and leaving the Recovery tab
+    // abandons a restore still under way: wait for it to finish first.
+    expect(await view.findByText("Recovery key restored.")).toBeTruthy();
     // A restored key is a new key: it stays hidden until acknowledged.
     fireEvent.click(view.getByRole("tab", { name: "Backup" }));
     expect(
