@@ -220,8 +220,9 @@ replace a slot, binds and detaches carry `documentVersionVector` (and optional
   update commits or is voided, ordinary checks govern). Any device with write
   access that durably recorded seeing the slot and now reads it removed
   detaches the binding (persisting observed slots in local SQLite across
-  restarts, dropping them on record delete/rebind; retrying after refusal only
-  at a newer version still lacking the slot).
+  restarts, dropping them on record delete/rebind). After a refusal, the client
+  requests one pull and retries only at a newer version still lacking the slot;
+  that wait is held in memory, so a restart sends the refused detach once more.
 - **`TLP-05-R11` (Plaintext `contentSha256` & guarded hydration):** Every
   encrypted Loro attachment entry **MUST** carry `slotId` and required
   lowercase SHA-256 `contentSha256` of intended plaintext. Resumable uploads
@@ -267,7 +268,11 @@ Blob reads use:
   envelopes, resolving each envelope's container manifest and KEK identity
   through signed history while verifying blob write authority and binding
   history separately. The API retains prior envelope sets by target hash and
-  **MUST NOT** delete issued historical wraps when updating the latest set.
+  **MUST NOT** delete issued historical wraps when updating the latest set. For
+  installing destination wraps atomically during document link/unlink
+  (`blobRewraps` and `409 document_link_attachments_changed` fresh-list retry),
+  see `TLP-04-R06`
+  ([document-sync.md](./document-sync.md#atomic-link-set-blob-rewraps)).
 - **`TLP-05-R14` (Hydration failure isolation):** Attachment hydration **MUST**
   isolate individual download and verification failures so one invalid or
   unavailable binding cannot suppress unrelated attachments. Typed verification

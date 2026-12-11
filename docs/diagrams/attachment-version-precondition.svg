@@ -60,7 +60,7 @@
   <text x="28" y="320" class="meta">from documentVersionVector, refuses with 409 attachment_document_changed.</text>
   <text x="28" y="336" class="meta">Then refuses 400 if documentVersionVector extends a peer owned by another user.</text>
   <text x="28" y="354" class="klabel">On 409: client keeps stage &amp; wraps, pulls document, re-checks slot, retries/abandons.</text>
-  <text x="28" y="374" class="meta">Detach runs the same check plus rejects if bind_document_version holds uncommitted ops.</text>
+  <text x="28" y="374" class="meta">Detach runs the 409 op check plus rejects uncommitted bind_document_version ops.</text>
 
   <path d="M52 388 V424" class="kedge" marker-end="url(#key-arrow)"/>
   <text x="64" y="410" class="klabel">Both preconditions satisfied -&gt; atomic commit</text>
