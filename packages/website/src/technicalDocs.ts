@@ -240,7 +240,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   {
     slug: "glossary/access",
     source: "docs/glossary/access.md",
-    title: "Glossary: access and authorization",
+    title: "Access and authorization",
     summary:
       "Terms for containers, grants, access manifests, and how access is derived.",
     parent: "glossary",
@@ -248,7 +248,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   {
     slug: "glossary/keys",
     source: "docs/glossary/keys.md",
-    title: "Glossary: keys and rotation",
+    title: "Keys and rotation",
     summary:
       "Terms for content keys, container KEKs, key targets, and key rotation.",
     parent: "glossary",
@@ -256,14 +256,14 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   {
     slug: "glossary/content",
     source: "docs/glossary/content.md",
-    title: "Glossary: documents and attachments",
+    title: "Documents and attachments",
     summary: "Terms for documents, Loro updates, blobs, and attachment slots.",
     parent: "glossary",
   },
   {
     slug: "glossary/principals",
     source: "docs/glossary/principals.md",
-    title: "Glossary: identity and organizations",
+    title: "Identity and organizations",
     summary:
       "Terms for users, identity links and pins, organizations, and principals.",
     parent: "glossary",
@@ -271,7 +271,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   {
     slug: "glossary/sync",
     source: "docs/glossary/sync.md",
-    title: "Glossary: sync and server state",
+    title: "Sync and server state",
     summary:
       "Terms for checkpoints, heads, projections, and client sync scheduling.",
     parent: "glossary",

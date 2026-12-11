@@ -1,6 +1,4 @@
-# Glossary: Sync And Server State
-
-Part of the [glossary](../glossary.md).
+# Sync And Server State
 
 ## Checkpoint
 
