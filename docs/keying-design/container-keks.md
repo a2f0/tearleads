@@ -124,7 +124,7 @@ to.
 | **Additive share** (`container.grant`) | Admin | Advances | Unchanged; adds wraps for existing KEK | None | Descendant document/blob content-key bundles untouched |
 | **Subtractive revoke** (`container.revoke`) | Admin | Advances | New KEK epoch | Write-once bridge + re-sealed keyring | Dependent descendants must rekey before future writes; old content bytes stay encrypted as-is unless re-encrypted |
 | **Container move** (`container.move`) | Admin | Advances | Fresh successor KEK material and new epoch id (parent binding changed) | Write-once bridge + re-sealed keyring | Same descendant currency rule; old content bytes unchanged |
-| **Key maintenance** (`container.rekey`) | Writer (or Admin) | Advances only KEK epoch for already-verified manifest | New KEK epoch wrapped to exact current targets | Write-once bridge + re-sealed keyring | Materializes post-change descendant KEKs without changing access control |
+| **Key maintenance** (`container.rekey`) | Writer (or Admin) | Advances (KEK epoch only; access unchanged) | New KEK epoch wrapped to exact current targets | Write-once bridge + re-sealed keyring | Materializes post-change descendant KEKs without changing access control |
 
 ### Lazy Descendant Rekey And Write Enforcement
 
@@ -244,9 +244,9 @@ broken link.
 | Failure Scenario | Current-Epoch Reads | Historical Recovery Path | Documented Bound / Error |
 | --- | --- | --- | --- |
 | **Poisoned sealed keyring** | Unaffected (current KEK verified independently) | Walk write-once bridges on `GET /containers/:id/kek-log`, then repair via `container.rekey` | Poisoned artifact remains on record attributed to its signed event |
-| **Poisoned bridge (direct user wrap at epoch `i`)** | Unaffected | Member recovers `K_i` from their retained epoch-`i` direct user envelope (untouchable by later writers) plus identity keys, then re-anchors a repair rekey | Severance damage is bounded to epochs below the broken link |
+| **Poisoned bridge (direct user wrap at epoch `i`)** | Unaffected | Member recovers `K_i` from their retained epoch-`i` direct user envelope (untouchable by later writers) plus identity keys, then re-anchors a repair rekey | Recovers epochs `<= i` despite the severed bridge; log-only damage stays bounded below the broken link |
 | **Poisoned bridge (group / org wrap at epoch `i`)** | Unaffected | Resolves only if the principal secret key for epoch `i` is locally held or in current principal-policy bundles | After principal rotation a pristine client cannot unwrap older envelopes, and deleted groups erase theirs; fails closed with [`HistoricalWrapUnavailableError`](../../packages/client-sdk/src/data/documents/shared/containerKek/keyringRebuild.ts) (`principal-key-unreachable`; see [protocol-specification.md](../protocol-specification/container-access.md#container-access-and-kek-protocol)) |
-| **Sole-ever member destroys own history** | Unaffected | None | Wholly unrecoverable |
+| **Sole-ever member destroys own history** | Current KEK only (if still held) | None | Wholly unrecoverable for destroyed historical epochs |
 
 [`formal/tla/container-keying/KeyringReachability.tla`](../../formal/tla/container-keying/KeyringReachability.tla)
 model checks this composition: the log alone recovers everything while bridges

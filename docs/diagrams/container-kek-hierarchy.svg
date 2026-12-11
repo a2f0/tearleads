@@ -56,7 +56,7 @@
   <rect x="16" y="164" width="568" height="72" rx="4" class="kbox"/>
   <text x="28" y="184" class="name">Parent container KEK (epoch e_p)</text>
   <text x="28" y="202" class="mono">id: tearleads.container-kek.v2.sha256:&lt;hash&gt;</text>
-  <text x="28" y="222" class="meta">Additive share adds 1 wrap here; ancestor KEK is the subtree blast-radius boundary.</text>
+  <text x="28" y="222" class="meta">Additive share adds 1 wrap here; blast-radius boundary for subtree.</text>
 
   <path d="M52 236 V280" class="kedge" marker-end="url(#key-arrow)"/>
   <text x="64" y="256" class="klabel">ML-KEM-1024 wrap to parent derived pubkey</text>
