@@ -164,16 +164,32 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
 
     match outcome {
         Ok(result) => {
-            reconcile_editing_sessions(host, method, params, state);
             let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
-            let dirty = dirty_slices_for_command(method, params, &result, sync_changed);
-            if !dirty.is_empty() {
-                state.bump_slices(&dirty);
-            }
+            finalize_command_slices(host, method, params, &result, sync_changed, state);
             serde_json::to_vec(&json!({ "ok": true, "result": result }))
                 .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
         }
         Err((code, message)) => err_json(code, &message),
+    }
+}
+
+fn finalize_command_slices<H: EngineHostCallbacks>(
+    host: &H,
+    method: &str,
+    params: &Value,
+    result: &Value,
+    sync_changed: bool,
+    state: &mut WasmEngineState,
+) {
+    let sessions_invalidated = reconcile_editing_sessions(host, method, params, state);
+    let mut dirty = dirty_slices_for_command(method, params, result, sync_changed);
+    if sessions_invalidated
+        && !dirty.contains(&tearleads_viewmodels::slice::SliceId::DocumentSession)
+    {
+        dirty.push(tearleads_viewmodels::slice::SliceId::DocumentSession);
+    }
+    if !dirty.is_empty() {
+        state.bump_slices(&dirty);
     }
 }
 
@@ -203,27 +219,31 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
     method: &str,
     params: &Value,
     state: &mut WasmEngineState,
-) {
+) -> bool {
     match method {
-        "saveDocument" | "deleteDocument" => {
-            if let Some(local_id) = params.get("localId").and_then(Value::as_str) {
-                let _ = state.editing_sessions.close_session(local_id);
-            }
-        }
+        "saveDocument" | "deleteDocument" => params
+            .get("localId")
+            .and_then(Value::as_str)
+            .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
         "restoreBackup" => {
+            let had_open = !state.editing_sessions.is_empty();
             state.editing_sessions.clear();
+            had_open
         }
-        "syncStep"
+        "setDocumentContainerLinks"
+        | "syncStep"
         | "syncDeliverHttpResponse"
         | "syncOnWsFrame"
         | "syncPullDocumentPage"
         | "syncFetchPurgeProof"
             if !state.editing_sessions.is_empty() =>
         {
+            let before_count = state.editing_sessions.len();
             let mut storage = HostStoragePort::new(host);
-            let _ = state.editing_sessions.sync_refresh_all(&mut storage);
+            let failures = state.editing_sessions.sync_refresh_all(&mut storage);
+            !failures.is_empty() || state.editing_sessions.len() != before_count
         }
-        _ => {}
+        _ => false,
     }
 }
 

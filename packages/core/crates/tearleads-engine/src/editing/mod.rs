@@ -35,6 +35,7 @@ mod session_manager;
 pub mod session_ops;
 mod session_ops_validate;
 mod session_persist;
+mod session_refresh;
 /// Explicit lifecycle state machine for open interactive document sessions.
 pub mod session_state;
 /// Session options, edit operations, snapshot shapes, and icon/access helpers.

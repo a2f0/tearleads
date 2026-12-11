@@ -15,8 +15,9 @@ use crate::materializer::ProjectionSliceChanges;
 use crate::projectors::project_loro_document_with_rows;
 
 use super::error::EditingError;
-use super::session_persist::{
-    DeltaPersistInput, LoadedSessionParts, persist_session_delta, refresh_session_from_storage,
+use super::session_persist::LoadedSessionParts;
+use super::session_refresh::{
+    DeltaPersistInput, persist_session_delta, refresh_session_from_storage,
 };
 use super::session_state::{
     DocumentSessionLifecycle, DocumentSessionStateEvent, transition_session_lifecycle,
@@ -228,6 +229,8 @@ impl DocumentSession {
             return Ok(false);
         };
         self.record = refreshed.record;
+        self.container_id = refreshed.container_id;
+        self.organization_id = refreshed.organization_id;
         self.pending_base_version = refreshed.pending_base_version;
         self.last_durable_version = refreshed.last_durable_version;
         self.lifecycle = transition_session_lifecycle(
@@ -273,6 +276,8 @@ impl DocumentSession {
         let cleared_unsaved = result.updated_record.is_some();
         if let Some(updated_record) = result.updated_record {
             self.record = updated_record;
+            self.container_id = result.container_id;
+            self.organization_id = result.organization_id;
             self.last_durable_version.clone_from(&result.current_vv);
             if !effective_defer {
                 self.pending_base_version = result.current_vv;

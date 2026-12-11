@@ -95,21 +95,31 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     let mut rng = HostRng::new(host);
 
     if let Some(action) = opt_str(params, "action")? {
+        let pre_state = state.editing_sessions.get(local_id).map(|session| {
+            let snap = session.snapshot(None, ProjectionSliceChanges::default());
+            (
+                snap.unsaved_local_edits,
+                snap.pending_base_version,
+                snap.version_vector,
+            )
+        });
         let (snap, persisted) = match action {
-            "flush" => (
-                state
+            "flush" => {
+                let snap = state
                     .editing_sessions
                     .flush_session(&mut storage, &mut rng, local_id, &now_iso)
-                    .map_err(|err| map_editing_error(&err))?,
-                true,
-            ),
-            "settleDeferredInitialUpdate" => (
-                state
+                    .map_err(|err| map_editing_error(&err))?;
+                let persisted = did_session_persist(pre_state.as_ref(), &snap);
+                (snap, persisted)
+            }
+            "settleDeferredInitialUpdate" => {
+                let snap = state
                     .editing_sessions
                     .settle_deferred_initial_update(&mut storage, &mut rng, local_id, &now_iso)
-                    .map_err(|err| map_editing_error(&err))?,
-                true,
-            ),
+                    .map_err(|err| map_editing_error(&err))?;
+                let persisted = did_session_persist(pre_state.as_ref(), &snap);
+                (snap, persisted)
+            }
             "markRelinkedElsewhere" => {
                 if !state.editing_sessions.mark_relinked_elsewhere(local_id) {
                     return Err((
@@ -174,6 +184,21 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
         obj.insert("persisted".to_owned(), Value::Bool(persisted));
     }
     Ok(encoded)
+}
+
+fn did_session_persist(
+    pre: Option<&(bool, String, String)>,
+    snap: &tearleads_engine::editing::DocumentSessionSnapshot,
+) -> bool {
+    if snap.queued_update_id.is_some() {
+        return true;
+    }
+    let Some((had_unsaved, prev_pending_base, prev_vv)) = pre else {
+        return false;
+    };
+    (*had_unsaved && !snap.unsaved_local_edits)
+        || snap.pending_base_version != *prev_pending_base
+        || snap.version_vector != *prev_vv
 }
 
 pub(crate) fn cmd_close_document_session(

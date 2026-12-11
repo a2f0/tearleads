@@ -48,6 +48,8 @@ mod editing_projection_edge_tests;
 #[cfg(test)]
 mod editing_session_guards_tests;
 #[cfg(test)]
+mod editing_session_sync_tests;
+#[cfg(test)]
 mod editing_sessions_tests;
 #[cfg(test)]
 mod keyring_tests;

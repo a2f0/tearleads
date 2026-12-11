@@ -292,6 +292,14 @@ export interface EngineIndexBackfillBatchResult {
   readonly done: boolean;
 }
 
+/**
+ * Stateful interactive CRDT document session, history/blame, and bounded
+ * backfill methods on the Rust engine host.
+ *
+ * Lifecycle note: calling `saveDocument` or `deleteDocument` closes any clean
+ * open session for that `localId` (while `saveDocument` refuses with
+ * `unsaved_session_edits` when unflushed `stageOnly` edits exist).
+ */
 export interface EngineSessionMethods {
   openDocumentSession(
     params: EngineOpenDocumentSessionInput,
