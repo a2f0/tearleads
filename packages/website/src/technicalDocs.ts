@@ -28,16 +28,16 @@ export const technicalDocs: readonly TechnicalDoc[] = [
   {
     slug: "re-keying",
     source: "docs/re-keying.md",
-    title: "How re-keying works",
+    title: "Re-keying",
     summary:
       "Follow folder and document keys through sharing, revocation, and moves.",
   },
   {
     slug: "attribution-and-loro-updates",
     source: "docs/attribution-and-loro-updates.md",
-    title: "Attribution and Loro updates",
+    title: "Attribution and updates",
     summary:
-      "Follow encrypted Loro updates, version-vector spans, and signed headers to edit attribution and blame.",
+      "Follow encrypted updates, version-vector spans, and signed headers to edit attribution and blame.",
   },
   {
     slug: "security-guarantees",
@@ -74,7 +74,7 @@ export const technicalDocs: readonly TechnicalDoc[] = [
   {
     slug: "protocol-models",
     source: "formal/README.md",
-    title: "Formal verification (TLA+, Lean 4, Kani & Bolero)",
+    title: "Formal verification",
     summary:
       "Bounded TLA+ models, unbounded Lean 4 proofs, Kani Rust harnesses, and property/fuzz suites that complement, not replace, tests.",
   },
