@@ -17,7 +17,7 @@ use std::fmt;
 
 use tearleads_client::ports::RngPort;
 use tearleads_host::clock_rng::NativeRng;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Maximum `.kdbx` file size accepted (`64 MiB`, matching `KEEPASS_MAX_FILE_BYTES`).
 pub(crate) const KEEPASS_MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -124,6 +124,12 @@ pub(crate) struct KeepassCustomField {
     pub(crate) protected: bool,
 }
 
+impl Drop for KeepassCustomField {
+    fn drop(&mut self) {
+        self.value.zeroize();
+    }
+}
+
 impl fmt::Debug for KeepassCustomField {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("KeepassCustomField")
@@ -179,6 +185,13 @@ pub(crate) struct KeepassEntry {
     pub(crate) attachments: Vec<KeepassAttachment>,
     /// Number of historical entry revisions (counted and reported as left out).
     pub(crate) history_count: usize,
+}
+
+impl Drop for KeepassEntry {
+    fn drop(&mut self) {
+        self.password.zeroize();
+        self.notes.zeroize();
+    }
 }
 
 impl fmt::Debug for KeepassEntry {
@@ -243,6 +256,13 @@ pub(crate) struct KeepassOutputEntry {
     pub(crate) created_at: Option<String>,
     /// Custom fields beyond the five standard ones.
     pub(crate) custom_fields: Vec<KeepassCustomField>,
+}
+
+impl Drop for KeepassOutputEntry {
+    fn drop(&mut self) {
+        self.password.zeroize();
+        self.notes.zeroize();
+    }
 }
 
 impl fmt::Debug for KeepassOutputEntry {

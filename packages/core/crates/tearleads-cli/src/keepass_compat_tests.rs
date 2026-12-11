@@ -294,11 +294,15 @@ fn salsa20_matches_estream_set1_vector0_and_binary_protected_values_preserve_str
          b22c97559e2723c7cbbd3fe4fc8d9a0744652a83e72a9c461876af4d7ef1a117"
     );
 
-    // Inline protected non-UTF-8 <Binary><Value Protected="True"> must advance the
+    // Both <Meta><Binaries><Binary ID="0" Protected="True"> AND inline
+    // <Binary><Value Protected="True"> holding non-UTF-8 bytes must advance the
     // inner stream without failing UTF-8 decoding, keeping later <String> values intact.
     let stream_key = [0x99_u8; 32];
     let mut enc =
         InnerStreamCipher::new(2, &stream_key).map_err(|e| CliError::Runtime(e.to_string()))?;
+    let mut meta_bin = vec![0x80_u8, 0xFF, 0x00, 0xC1, 0xC2, 0xFE, 0x99];
+    enc.apply_keystream(&mut meta_bin);
+    let enc_meta_bin_b64 = encode_canonical_base64(&meta_bin);
     let mut raw_bin = vec![0xFF_u8, 0xFE, 0x00, 0x80, 0xC0];
     enc.apply_keystream(&mut raw_bin);
     let enc_bin_b64 = encode_canonical_base64(&raw_bin);
@@ -307,9 +311,12 @@ fn salsa20_matches_estream_set1_vector0_and_binary_protected_values_preserve_str
     let enc_pw_b64 = encode_canonical_base64(&raw_pw);
 
     let xml = format!(
-        "<KeePassFile><Meta><DatabaseName>BinTest</DatabaseName></Meta><Root><Group>\
+        "<KeePassFile><Meta><DatabaseName>BinTest</DatabaseName>\
+         <Binaries><Binary ID=\"0\" Protected=\"True\">{enc_meta_bin_b64}</Binary></Binaries>\
+         </Meta><Root><Group>\
          <UUID>AQEBAQEBAQEBAQEBAQEBAQ==</UUID><Name>Root</Name><Entry>\
          <UUID>AgICAgICAgICAgICAgICAg==</UUID>\
+         <Binary><Key>meta.bin</Key><Value Ref=\"0\"/></Binary>\
          <Binary><Key>raw.bin</Key><Value Protected=\"True\">{enc_bin_b64}</Value></Binary>\
          <String><Key>Title</Key><Value>WithBin</Value></String>\
          <String><Key>Password</Key><Value Protected=\"True\">{enc_pw_b64}</Value></String>\
@@ -333,10 +340,16 @@ fn salsa20_matches_estream_set1_vector0_and_binary_protected_values_preserve_str
     assert_eq!(entry.password, "after-binary-pw");
     assert_eq!(
         entry.attachments,
-        vec![KeepassAttachment {
-            name: "raw.bin".to_owned(),
-            byte_length: 5,
-        }]
+        vec![
+            KeepassAttachment {
+                name: "meta.bin".to_owned(),
+                byte_length: 7,
+            },
+            KeepassAttachment {
+                name: "raw.bin".to_owned(),
+                byte_length: 5,
+            },
+        ]
     );
 
     // Redacted Debug formatting never exposes secret contents.

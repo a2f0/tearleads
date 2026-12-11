@@ -2,7 +2,7 @@
 //! protection decryption and recycle-bin filtering.
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{self, Read};
 
 use flate2::read::GzDecoder;
 use subtle::ConstantTimeEq;
@@ -73,7 +73,12 @@ pub(crate) fn parse_kdbx_xml(
         None
     };
 
-    let binary_lengths = collect_binary_lengths(meta, &decrypted.inner_binary_lengths);
+    let mut attachment_budget = u64::try_from(MAX_KDBX_STREAM_BYTES).unwrap_or(u64::MAX);
+    let binary_lengths = collect_binary_lengths(
+        meta,
+        &decrypted.inner_binary_lengths,
+        &mut attachment_budget,
+    );
     let root_group_el = doc
         .child("Root")
         .and_then(|r| r.child("Group"))
@@ -90,6 +95,7 @@ pub(crate) fn parse_kdbx_xml(
         recycle_bin_uuid.as_deref(),
         &binary_lengths,
         decrypted.major_version,
+        &mut attachment_budget,
         &mut skipped,
     );
     Ok(KeepassDatabase {
@@ -104,10 +110,9 @@ fn decrypt_protected_elements_in_order(
     parent_name: Option<&str>,
     stream: &mut InnerStreamCipher,
 ) -> Result<(), KeepassError> {
-    if el.name == "Value"
-        && el
-            .attr("Protected")
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    if el
+        .attr("Protected")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
         && !el.text.is_empty()
     {
         let compact: String = el.text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -118,8 +123,9 @@ fn decrypt_protected_elements_in_order(
             )
         })?);
         stream.apply_keystream(&mut bytes);
-        if parent_name == Some("Binary") {
-            // Inline protected <Binary><Value> in older KDBX 3 files can hold
+        if el.name == "Binary" || parent_name == Some("Binary") {
+            // Protected <Meta><Binaries><Binary Protected="True"> and inline
+            // <Binary><Value Protected="True"> in KDBX 3.1 files can hold
             // arbitrary non-UTF-8 attachment bytes; advance the stream and keep
             // the decrypted bytes base64-encoded for byte-length measurement.
             el.text = encode_canonical_base64(&bytes);
@@ -142,6 +148,7 @@ fn decrypt_protected_elements_in_order(
 fn collect_binary_lengths(
     meta: Option<&XmlElement>,
     inner_bins: &[usize],
+    attachment_budget: &mut u64,
 ) -> BTreeMap<String, usize> {
     let mut lengths = BTreeMap::new();
     for (idx, &len) in inner_bins.iter().enumerate() {
@@ -158,7 +165,7 @@ fn collect_binary_lengths(
                 .attr("Compressed")
                 .is_some_and(|v| v.eq_ignore_ascii_case("true"));
             let byte_len = if compressed {
-                uncompressed_len_bounded(&raw)
+                uncompressed_len_bounded(&raw, attachment_budget)
             } else {
                 raw.len()
             };
@@ -168,12 +175,14 @@ fn collect_binary_lengths(
     lengths
 }
 
-fn uncompressed_len_bounded(raw: &[u8]) -> usize {
-    let dec = GzDecoder::new(raw);
-    let mut buf = Vec::new();
-    let cap = u64::try_from(MAX_KDBX_STREAM_BYTES).unwrap_or(u64::MAX);
-    let _ = dec.take(cap).read_to_end(&mut buf);
-    buf.len()
+fn uncompressed_len_bounded(raw: &[u8], remaining_budget: &mut u64) -> usize {
+    if *remaining_budget == 0 {
+        return 0;
+    }
+    let mut limited = GzDecoder::new(raw).take(*remaining_budget);
+    let counted = io::copy(&mut limited, &mut io::sink()).unwrap_or(0);
+    *remaining_budget = remaining_budget.saturating_sub(counted);
+    usize::try_from(counted).unwrap_or(usize::MAX)
 }
 
 fn count_recycled_group(group: &XmlElement, skipped: &mut KeepassSkipped) {
@@ -191,6 +200,7 @@ fn read_group_el(
     recycle_bin_uuid: Option<&str>,
     binary_lengths: &BTreeMap<String, usize>,
     major_version: u16,
+    attachment_budget: &mut u64,
     skipped: &mut KeepassSkipped,
 ) -> KeepassGroup {
     let id = group.child_text("UUID").unwrap_or("").trim().to_owned();
@@ -207,12 +217,13 @@ fn read_group_el(
             recycle_bin_uuid,
             binary_lengths,
             major_version,
+            attachment_budget,
             skipped,
         ));
     }
     let entries = group
         .children_named("Entry")
-        .map(|entry| read_entry_el(entry, binary_lengths, major_version))
+        .map(|entry| read_entry_el(entry, binary_lengths, major_version, attachment_budget))
         .collect();
     KeepassGroup {
         id,
@@ -226,6 +237,7 @@ fn read_entry_el(
     entry: &XmlElement,
     binary_lengths: &BTreeMap<String, usize>,
     major_version: u16,
+    attachment_budget: &mut u64,
 ) -> KeepassEntry {
     let id = entry.child_text("UUID").unwrap_or("").trim().to_owned();
     let mut title = String::new();
@@ -298,7 +310,7 @@ fn read_entry_el(
                     .attr("Compressed")
                     .is_some_and(|c| c.eq_ignore_ascii_case("true"))
                 {
-                    uncompressed_len_bounded(&raw)
+                    uncompressed_len_bounded(&raw, attachment_budget)
                 } else {
                     raw.len()
                 }

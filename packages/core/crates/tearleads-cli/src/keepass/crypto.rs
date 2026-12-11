@@ -19,14 +19,14 @@ use crate::keepass::{KeepassError, KeepassErrorKind};
 type Aes256CbcEnc = cbc::Encryptor<Aes256>;
 type Aes256CbcDec = cbc::Decryptor<Aes256>;
 
-/// Safety cap on AES-KDF rounds (`50_000_000`) to prevent `DoS` from malicious files.
-const MAX_AES_KDF_ROUNDS: u64 = 50_000_000;
-/// Safety cap on Argon2 memory (`512 MiB`).
-const MAX_ARGON2_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
-/// Safety cap on Argon2 iterations (`100`).
-const MAX_ARGON2_ITERATIONS: u64 = 100;
-/// Safety cap on combined Argon2 work (`memory_bytes * iterations <= 16 GiB`).
-const MAX_ARGON2_WORK_BYTES_ITERS: u64 = 16 * 1024 * 1024 * 1024;
+/// Safety cap on AES-KDF rounds (`100_000_000`) to prevent `DoS` from malicious files.
+const MAX_AES_KDF_ROUNDS: u64 = 100_000_000;
+/// Safety cap on Argon2 memory (`1 GiB`, covering `KeePassXC`'s 1 GiB slider option).
+const MAX_ARGON2_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+/// Safety cap on Argon2 iterations (`1_000`).
+const MAX_ARGON2_ITERATIONS: u64 = 1_000;
+/// Safety cap on combined Argon2 work (`memory_bytes * iterations <= 32 GiB`).
+const MAX_ARGON2_WORK_BYTES_ITERS: u64 = 32 * 1024 * 1024 * 1024;
 /// Safety cap on Argon2 parallelism (`64`).
 const MAX_ARGON2_PARALLELISM: u32 = 64;
 
