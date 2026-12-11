@@ -72,10 +72,11 @@ format is accepted.
 - **KEK holders** derive that same public key from recovered material and check
   the commitment independently.
 
-To bound repeated ML-KEM derivations without retaining secrets, clients keep
-two process-local caches indexed by an HMAC token of the key bytes derived from
-a non-extractable HMAC key generated once per process (so tokens cannot be
-correlated across runs; temporary copies and token buffers are zeroized):
+To bound repeated ML-KEM derivations without retaining secrets, the shared
+crypto package keeps two process-local caches indexed by an HMAC token of the
+key bytes derived from a non-extractable HMAC key generated once per process
+(so tokens cannot be correlated across runs; temporary copies and token buffers
+are zeroized):
 
 | Cache | Bound | Indexed By | Retained Material |
 | --- | --- | --- | --- |
@@ -122,9 +123,9 @@ to.
 | Transition | Required Role | Manifest | Container KEK Epoch | Rotation Artifacts | Descendant & Content Impact |
 | --- | --- | --- | --- | --- | --- |
 | **Additive share** (`container.grant`) | Admin | Advances | Unchanged; adds wraps for existing KEK | None | Descendant document/blob content-key bundles untouched |
-| **Subtractive revoke** (`container.revoke`) | Admin | Advances | New KEK epoch | Write-once bridge + re-sealed keyring | Carries owed descendant rekeys (above direct grants and multi-linked documents, see [content-keys.md](./content-keys.md)); remaining descendants rekey lazily before future writes; old content bytes stay encrypted as-is unless re-encrypted |
+| **Subtractive revoke** (`container.revoke`) | Admin | Advances | New KEK epoch | Write-once bridge + re-sealed keyring | Carries owed descendant rekeys (proper ancestors of directly granted containers and multi-linked document containers plus those multi-linked containers; see [content-keys.md](./content-keys.md)); remaining descendants rekey lazily before future writes; old content bytes stay encrypted as-is unless re-encrypted |
 | **Container move** (`container.move`) | Admin | Advances | Fresh successor KEK material and new epoch id (parent binding changed) | Write-once bridge + re-sealed keyring | Same carried-rekey and lazy descendant currency rule; old content bytes unchanged |
-| **Key maintenance** (`container.rekey`) | Writer (or Admin) | Advances signed manifest head (updates KEK epoch only; grants and parentage unchanged) | New KEK epoch wrapped to exact current targets | Write-once bridge + re-sealed keyring | Materializes post-change descendant KEKs without changing access control |
+| **Key maintenance** (`container.rekey`) | Writer (or Admin) | Advances signed manifest head (updates KEK epoch only; grants and parentage unchanged) | New KEK epoch wrapped to exact current targets | Write-once bridge + re-sealed keyring | Materializes post-change descendant KEKs without changing access control; carries owed descendant rekeys when rotating an ancestor |
 
 ### Lazy Descendant Rekey And Write Enforcement
 
