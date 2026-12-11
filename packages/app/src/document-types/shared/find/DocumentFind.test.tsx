@@ -92,8 +92,14 @@ test("a header slot keeps Find's box in the header: typing opens Find and Escape
     view.container.querySelector(".structured-document"),
   );
 
-  // Clicking the box reopens Find on the last query.
+  // Clicking the box reopens Find on the last query, and so does Enter.
   fireEvent.click(input);
+  expect(input.value).toBe("acme");
+  expect(header.getByText("1 of 3")).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.value).toBe("");
+  act(() => input.focus());
+  fireEvent.keyDown(input, { key: "Enter" });
   expect(input.value).toBe("acme");
   expect(header.getByText("1 of 3")).toBeTruthy();
 });

@@ -182,6 +182,25 @@ function DocumentFindBarActions(params: {
   );
 }
 
+// Enter in the closed header box opens Find on the last query, as a click does.
+function handleClosedHeaderKeyDown(
+  event: KeyboardEvent<HTMLInputElement>,
+  header: DocumentFindHeaderPlacement,
+): void {
+  if (
+    event.key !== "Enter" ||
+    event.nativeEvent.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
+  event.preventDefault();
+  header.onOpen();
+}
+
 function DocumentFindQueryInput(params: {
   readonly header: DocumentFindHeaderPlacement | undefined;
   readonly inputRef: RefObject<HTMLInputElement | null>;
@@ -207,11 +226,13 @@ function DocumentFindQueryInput(params: {
         params.onQueryChange(event.target.value);
       }}
       onClick={closedHeader ? () => closedHeader.onOpen() : undefined}
-      onKeyDown={
-        closedHeader
-          ? undefined
-          : (event) => handleFindInputKeyDown(event, params)
-      }
+      onKeyDown={(event) => {
+        if (closedHeader) {
+          handleClosedHeaderKeyDown(event, closedHeader);
+          return;
+        }
+        handleFindInputKeyDown(event, params);
+      }}
       placeholder={DOCUMENT_FIND_LABELS.inputPlaceholder}
       ref={params.inputRef}
       spellCheck={false}

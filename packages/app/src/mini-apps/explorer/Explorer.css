@@ -244,9 +244,10 @@
 }
 
 /*
- * A document's Find controls keep the title a readable stretch of their row: a
- * header too narrow for both, as in a narrow window once Find opens, gives the
- * controls a row of their own under the title rather than clipping them.
+ * Whenever a document's header holds a Find box, the title keeps a readable
+ * stretch of the row beside the box and menu. A header too narrow for both
+ * (a narrow window, more often once Find opens and adds its steppers) gives
+ * the controls a row of their own under the title rather than clipping them.
  */
 .explorer-document-header:has(.document-find-bar) {
   flex-wrap: wrap;
