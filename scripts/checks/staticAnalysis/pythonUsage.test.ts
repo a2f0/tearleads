@@ -19,6 +19,8 @@ function lintFixture(
 ) {
   const repo = fixture();
   try {
+    // Forced color must not reach the parsed git grep output.
+    repo.git("config", "color.ui", "always");
     for (const [path, content] of Object.entries(files)) {
       repo.write(path, content);
     }
@@ -97,6 +99,8 @@ test("tracked Python files, commands, and setup fail the check", () => {
       "```python\nprint(1)\n```\n\nRun `/usr/bin/python3.12.1 x`.\nThen run python3.\n",
     "tools/setup.sh":
       "apt-get install -y python3-pip\npipx install ruff\nuv run tool.py\n",
+    "docs/fences.md":
+      "```py\nx = 1\n```\n\n```pycon\n>>> 1\n```\n\nRun pipenv shell or uv sync.\n",
     ".claude/skills/local/SKILL.md": "```python\nprint(1)\n```\n",
   });
 
@@ -116,6 +120,9 @@ test("tracked Python files, commands, and setup fail the check", () => {
     "tools/setup.sh:1:",
     "tools/setup.sh:2:",
     "tools/setup.sh:3:",
+    "docs/fences.md:1:",
+    "docs/fences.md:5:",
+    "docs/fences.md:9:",
     ".claude/skills/local/SKILL.md:1:",
   ]) {
     expect(result.output).toContain(location);

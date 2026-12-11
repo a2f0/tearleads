@@ -51,19 +51,26 @@ const requirementsFile = /(^|\/)requirements([\w.-]*\.txt|\/[^/]+\.txt)$/;
  * `python3-pip`, and pip, pipx, uv, or poetry installs. Each must stand alone,
  * so `setup.py` text, `python.org`, the `lint:python-usage` name, and
  * identifiers such as `ansible_python_interpreter` are left alone; a trailing
- * period counts only at the end of a sentence. Prose that capitalizes the
- * language passes. The setup-python action is matched anywhere.
+ * period counts only at the end of a sentence. A word right after `-` or `.`
+ * is skipped too, which keeps `setup-python` and `.python-version` from
+ * matching twice. Prose that capitalizes the language passes. Python code
+ * fences and the setup-python action are matched on their own.
  */
 const commandWords = [
   "python([23](\\.[0-9]+)*)?",
   "python[23]?-(dev|full|is-python3|pip|venv)",
   "pip3?[[:space:]]+install",
+  "pipenv",
   "pipx",
   "uvx",
-  "uv[[:space:]]+(pip|run|tool|venv)",
+  "uv[[:space:]]+(add|pip|python|run|sync|tool|venv)",
   "poetry[[:space:]]+(add|install|run)",
 ];
-const pythonCommandPattern = `(^|[^A-Za-z0-9_.-])(${commandWords.join("|")})([^A-Za-z0-9_.-]|\\.([^A-Za-z0-9]|$)|$)|setup-python`;
+const pythonCommandPattern = [
+  `(^|[^A-Za-z0-9_.-])(${commandWords.join("|")})([^A-Za-z0-9_.-]|\\.([^A-Za-z0-9]|$)|$)`,
+  "```[[:space:]]*(ipython|py|pycon|python3?)([^A-Za-z0-9_-]|$)",
+  "setup-python",
+].join("|");
 
 export interface PythonUsageViolation {
   readonly column?: number;
@@ -123,6 +130,7 @@ function pythonFiles(root: string): PythonUsageViolation[] {
 function pythonCommands(root: string): PythonUsageViolation[] {
   const found = git(root, [
     "grep",
+    "--no-color",
     "-n",
     "-I",
     "-z",

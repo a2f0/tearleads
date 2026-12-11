@@ -292,10 +292,11 @@ tracked Python sources and notebooks, on Python project manifests such as
 `pyproject.toml`, `requirements.txt`, `Pipfile`, and `.python-version`, and on
 tracked text that runs Python or installs it or its packages: an interpreter
 command or shebang, a Python code fence, an operating-system package of the
-interpreter or its tools, a package install or run through pip, uv, or poetry,
-or the GitHub Action that sets up Python. Prose that capitalizes the
-language's name passes; the lowercase spelling counts as a command. The
-patterns, and the few files allowed to contain them with the reason for each,
+interpreter or its tools, a package install or run through pip, uv, poetry, or
+a similar tool, or the GitHub Action that sets up Python. Prose that
+capitalizes the language's name passes; the lowercase spelling counts as a
+command. The patterns, and the few files allowed to contain them with the
+reason for each,
 live in [`scripts/checks/pythonUsage.ts`](../../scripts/checks/pythonUsage.ts).
 Managed skill copies listed in
 [`.agent-tool-skills.json`](../../.agent-tool-skills.json) are skipped: change
