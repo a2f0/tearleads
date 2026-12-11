@@ -56,12 +56,18 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
             // `UNION` (rather than `UNION ALL`) deduplicates visited
             // `(id, fenced_by)` pairs in SQLite so traversal always terminates
             // even on cyclic `parent_id` graphs from a hostile or buggy server.
+            // Stop cascading at `root_lane_member = 1` children: a directly
+            // shared subfolder promoted onto the root lane has its own root-lane
+            // discovery lifecycle and must survive an ancestor's access_revoked
+            // tombstone (unless explicitly listed in `removals` itself).
             let subtree_res = exec_sql(
                 tx,
                 r#"WITH RECURSIVE subtree(id, fenced_by) AS (
                      SELECT ?1, NULL
                      UNION
-                     SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
+                     SELECT c.id, s.id FROM "containers" c
+                     JOIN subtree s ON c.parent_id = s.id
+                     WHERE c.root_lane_member = 0
                    )
                    SELECT id, fenced_by FROM subtree"#,
                 vec![SqlValue::Text(root_id.to_owned())],

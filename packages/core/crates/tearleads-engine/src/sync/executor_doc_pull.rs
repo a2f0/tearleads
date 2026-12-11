@@ -7,13 +7,11 @@ use std::collections::BTreeSet;
 
 use loro::LoroDoc;
 use serde_json::Value;
-use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort,
-};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::{get_document, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
-    list_queued_history_updates, save_history_checkpoint_cas,
+    delete_history_updates_by_id, list_queued_history_updates, save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
@@ -407,7 +405,7 @@ pub(super) fn commit_peer_recovery_cas<S: StoragePort + ?Sized>(
         if !ok {
             return Ok(false);
         }
-        delete_history_rows_by_id(tx, input.app_kind, input.local_id, input.consumed_row_ids)?;
+        delete_history_updates_by_id(tx, input.app_kind, input.local_id, input.consumed_row_ids)?;
         append_outbox_row(
             tx,
             input.app_kind,
@@ -447,27 +445,6 @@ fn sample_fresh_peer_salt<R: RngPort + ?Sized>(
     Err(SyncError::Protocol(
         "failed to sample unused Loro peer salt".to_owned(),
     ))
-}
-
-fn delete_history_rows_by_id<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    row_ids: &[String],
-) -> Result<(), RepoError> {
-    for row_id in row_ids {
-        let _ = tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_history_updates"
-               WHERE app_kind = ?1 AND local_id = ?2 AND id = ?3"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(row_id.clone()),
-            ],
-        })?;
-    }
-    Ok(())
 }
 
 fn append_outbox_row<S: StoragePort + ?Sized>(

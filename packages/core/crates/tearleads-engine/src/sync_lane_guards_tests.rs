@@ -241,6 +241,7 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
     let clock = FixedClock(1_765_000_000_000);
     let bad_parent_tomb = json!({
         "results": [{
+            // Root-lane shared-subfolder & same-page parent guards live in `executor_tests.rs`.
             "laneId": "parent:parent-a",
             "page": {
                 "items": [],

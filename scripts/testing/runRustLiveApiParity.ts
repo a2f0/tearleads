@@ -86,7 +86,10 @@ async function waitForReadyOrigin(
         remaining,
       );
     });
-    const next = await Promise.race([reader.read(), timeoutPromise]).finally(
+    const readPromise = reader.read();
+    // Prevent an unhandled rejection if the timeout wins and `finally` cancels the reader.
+    readPromise.catch(() => undefined);
+    const next = await Promise.race([readPromise, timeoutPromise]).finally(
       () => {
         if (timer !== undefined) clearTimeout(timer);
       },
@@ -258,6 +261,7 @@ async function main(): Promise<void> {
     if (drainPromise) {
       await drainPromise;
     } else {
+      await stdoutReader.cancel().catch(() => undefined);
       stdoutReader.releaseLock();
     }
     rmSync(tempRoot, { force: true, recursive: true });

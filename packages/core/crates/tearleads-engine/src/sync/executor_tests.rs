@@ -309,117 +309,147 @@ fn root_lane_accepts_shared_subfolder_while_child_lane_rejects_mismatched_parent
     );
 }
 
+fn apply_lane_page_for_test(
+    storage: &mut NativeSqliteConnection,
+    parent_id: Option<&str>,
+    items: &[ContainerSummaryWire],
+    tombstones: &[ContainerTombstoneWire],
+    rev: &str,
+    ts: &str,
+) -> Result<bool, super::SyncError> {
+    let lane = ContainerSyncLane::Parent(parent_id.map(str::to_owned));
+    apply_parent_lane_page(
+        storage,
+        &lane,
+        parent_id,
+        items,
+        tombstones,
+        None,
+        rev,
+        ts,
+        &mut ParentLaneCrawlOutcome::default(),
+    )
+}
+
 #[test]
-fn root_lane_refuses_items_and_tombstones_citing_locally_held_parent() {
+fn root_lane_accepts_promoted_shared_child_across_pages_before_parent_tombstone() {
     let mut storage = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
-    let items = [
+    let page1_items = [
         make_summary("local-root", None, "admin"),
         make_summary("shared-sub", Some("inaccessible-alice-root"), "write"),
     ];
     assert!(
-        apply_parent_lane_page(
+        apply_lane_page_for_test(
             &mut storage,
-            &ContainerSyncLane::Parent(None),
             None,
-            &items,
+            &page1_items,
             &[],
-            None,
             "rev-1",
-            "2026-04-07T00:00:00.000Z",
-            &mut ParentLaneCrawlOutcome::default(),
+            "2026-04-07T00:00:00.000Z"
         )
         .unwrap()
     );
-    let shared_tomb = ContainerTombstoneWire {
-        container_id: "shared-sub".to_owned(),
-        parent_id: Some("inaccessible-alice-root".to_owned()),
-        reason: TombstoneReason::AccessRevoked,
-        updated_at: "2026-04-07T00:01:00.000Z".to_owned(),
-    };
+    // Hydrate an inherited-only child under `local-root` so page N+1 proves
+    // ordinary descendants cascade while promoted `root_lane_member = true` survives.
     assert!(
-        apply_parent_lane_page(
+        apply_lane_page_for_test(
             &mut storage,
-            &ContainerSyncLane::Parent(None),
-            None,
+            Some("local-root"),
+            &[make_summary("ordinary-child", Some("local-root"), "admin")],
             &[],
-            &[shared_tomb],
+            "rev-1b",
+            "2026-04-07T00:00:30.000Z",
+        )
+        .unwrap()
+    );
+
+    // Page N: promoted shared child arrives BEFORE `local-root`'s tombstone on page N+1.
+    assert!(
+        apply_lane_page_for_test(
+            &mut storage,
             None,
+            &[make_summary("promoted-child", Some("local-root"), "write")],
+            &[],
             "rev-2",
             "2026-04-07T00:01:00.000Z",
-            &mut ParentLaneCrawlOutcome::default(),
         )
         .unwrap()
     );
-    assert!(get_container(&mut storage, "shared-sub").unwrap().is_none());
-
-    let smuggled_item = make_summary("child-of-local-root", Some("local-root"), "admin");
-    let item_err = apply_parent_lane_page(
-        &mut storage,
-        &ContainerSyncLane::Parent(None),
-        None,
-        &[smuggled_item],
-        &[],
-        None,
-        "rev-3",
-        "2026-04-07T00:02:00.000Z",
-        &mut ParentLaneCrawlOutcome::default(),
-    )
-    .unwrap_err();
     assert!(
-        item_err
-            .to_string()
-            .contains("cites accessible parentId local-root")
+        get_container(&mut storage, "promoted-child")
+            .unwrap()
+            .unwrap()
+            .root_lane_member
     );
 
-    let smuggled_tomb = ContainerTombstoneWire {
-        container_id: "child-of-local-root".to_owned(),
-        parent_id: Some("local-root".to_owned()),
-        reason: TombstoneReason::Deleted,
-        updated_at: "2026-04-07T00:03:00.000Z".to_owned(),
-    };
-    let tomb_err = apply_parent_lane_page(
-        &mut storage,
-        &ContainerSyncLane::Parent(None),
-        None,
-        &[],
-        &[smuggled_tomb],
-        None,
-        "rev-4",
-        "2026-04-07T00:03:00.000Z",
-        &mut ParentLaneCrawlOutcome::default(),
-    )
-    .unwrap_err();
+    // Page N+1: parent tombstone removes `local-root` + `ordinary-child` and
+    // `shared-sub` tombstone removes `shared-sub`, while `promoted-child` survives.
+    let page_n1_tombs = [
+        ContainerTombstoneWire {
+            container_id: "local-root".to_owned(),
+            parent_id: None,
+            reason: TombstoneReason::AccessRevoked,
+            updated_at: "2026-04-07T00:02:00.000Z".to_owned(),
+        },
+        ContainerTombstoneWire {
+            container_id: "shared-sub".to_owned(),
+            parent_id: Some("inaccessible-alice-root".to_owned()),
+            reason: TombstoneReason::AccessRevoked,
+            updated_at: "2026-04-07T00:02:00.000Z".to_owned(),
+        },
+    ];
     assert!(
-        tomb_err
-            .to_string()
-            .contains("cites accessible parentId local-root")
+        apply_lane_page_for_test(
+            &mut storage,
+            None,
+            &[],
+            &page_n1_tombs,
+            "rev-3",
+            "2026-04-07T00:02:00.000Z"
+        )
+        .unwrap()
+    );
+    assert!(get_container(&mut storage, "local-root").unwrap().is_none());
+    assert!(
+        get_container(&mut storage, "ordinary-child")
+            .unwrap()
+            .is_none()
+    );
+    assert!(get_container(&mut storage, "shared-sub").unwrap().is_none());
+    assert!(
+        get_container(&mut storage, "promoted-child")
+            .unwrap()
+            .unwrap()
+            .root_lane_member
     );
 }
 
 #[test]
-fn root_lane_enforces_same_page_parent_live_vs_tombstoned_child() {
+fn root_lane_refuses_same_page_live_parent_with_child_item_or_tombstone() {
     let mut storage = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut storage, 1_765_000_000_000).unwrap();
+
+    let same_page_item_err = apply_lane_page_for_test(
+        &mut storage,
+        None,
+        &[
+            make_summary("page-parent", None, "admin"),
+            make_summary("child-of-page-parent", Some("page-parent"), "write"),
+        ],
+        &[],
+        "rev-1",
+        "2026-04-07T00:03:00.000Z",
+    )
+    .unwrap_err();
     assert!(
-        apply_parent_lane_page(
-            &mut storage,
-            &ContainerSyncLane::Parent(None),
-            None,
-            &[make_summary("local-root", None, "admin")],
-            &[],
-            None,
-            "rev-1",
-            "2026-04-07T00:00:00.000Z",
-            &mut ParentLaneCrawlOutcome::default(),
-        )
-        .unwrap()
+        same_page_item_err
+            .to_string()
+            .contains("cites same-page live parentId page-parent")
     );
 
-    // Same-page live parent + child tombstone MUST be refused.
-    let same_page_tomb_err = apply_parent_lane_page(
+    let same_page_tomb_err = apply_lane_page_for_test(
         &mut storage,
-        &ContainerSyncLane::Parent(None),
         None,
         &[make_summary("page-parent", None, "admin")],
         &[ContainerTombstoneWire {
@@ -428,44 +458,37 @@ fn root_lane_enforces_same_page_parent_live_vs_tombstoned_child() {
             reason: TombstoneReason::Deleted,
             updated_at: "2026-04-07T00:04:00.000Z".to_owned(),
         }],
-        None,
-        "rev-5",
+        "rev-2",
         "2026-04-07T00:04:00.000Z",
-        &mut ParentLaneCrawlOutcome::default(),
     )
     .unwrap_err();
     assert!(
         same_page_tomb_err
             .to_string()
-            .contains("cites accessible parentId page-parent")
+            .contains("cites same-page live parentId page-parent")
     );
 
-    // Deliberately accepted: when `local-root` itself is tombstoned on the SAME
-    // root-lane page, its directly-shared child becomes rootDiscoveryVisible.
+    // Same-page tombstoned parent + promoted shared child is accepted.
     assert!(
-        apply_parent_lane_page(
+        apply_lane_page_for_test(
             &mut storage,
-            &ContainerSyncLane::Parent(None),
             None,
             &[make_summary(
                 "promoted-shared-child",
-                Some("local-root"),
+                Some("revoked-parent"),
                 "write"
             )],
             &[ContainerTombstoneWire {
-                container_id: "local-root".to_owned(),
+                container_id: "revoked-parent".to_owned(),
                 parent_id: None,
                 reason: TombstoneReason::AccessRevoked,
                 updated_at: "2026-04-07T00:05:00.000Z".to_owned(),
             }],
-            None,
-            "rev-6",
+            "rev-3",
             "2026-04-07T00:05:00.000Z",
-            &mut ParentLaneCrawlOutcome::default(),
         )
         .unwrap()
     );
-    assert!(get_container(&mut storage, "local-root").unwrap().is_none());
     assert!(
         get_container(&mut storage, "promoted-shared-child")
             .unwrap()

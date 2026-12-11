@@ -412,7 +412,7 @@ fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_d
     });
     let wrong_parent_resp = json!({
         "results": [{
-            "laneId": "parent:parent-a",
+            "laneId": "parent:parent-a", // Root-lane parent checks live in `executor_tests.rs`.
             "page": {
                 "items": [make_container_summary("ctr-sneaky", "org-1", Some("other-parent"), None)],
                 "tombstones": [],

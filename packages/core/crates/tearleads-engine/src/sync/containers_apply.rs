@@ -45,7 +45,7 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
 ) -> Result<bool, SyncError> {
     let is_root_lane = expected_parent_id.is_none();
     if is_root_lane {
-        validate_root_lane_parents(storage, items, tombstones)?;
+        validate_root_lane_parents(items, tombstones)?;
     } else {
         for item in items {
             if item.parent_id.as_deref() != expected_parent_id {
@@ -132,33 +132,32 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     Ok(applied)
 }
 
-/// Allows inaccessible-parent shared subfolders (matching TS SDK
-/// `rootLaneMembershipSweep.ts`) while refusing locally known or same-page parents.
-fn validate_root_lane_parents<S: StoragePort + ?Sized>(
-    storage: &mut S,
+/// Allows inaccessible-parent shared subfolders — including cross-page parent
+/// revocations where a promoted shared child arrives before its revoked
+/// parent's tombstone (matching TS SDK `rootLaneMembershipSweep.ts`) — while
+/// refusing a contradictory root-lane page that lists both a live parent and
+/// its child item or tombstone on the same page.
+fn validate_root_lane_parents(
     items: &[ContainerSummaryWire],
     tombstones: &[ContainerTombstoneWire],
 ) -> Result<(), SyncError> {
     let live_ids: BTreeSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
-    let tomb_ids: BTreeSet<&str> = tombstones.iter().map(|t| t.container_id.as_str()).collect();
     for item in items {
         if let Some(pid) = item.parent_id.as_deref()
-            && (live_ids.contains(pid)
-                || (!tomb_ids.contains(pid) && get_container(storage, pid)?.is_some()))
+            && live_ids.contains(pid)
         {
             return Err(SyncError::Protocol(format!(
-                "root-lane container {} cites accessible parentId {pid}",
+                "root-lane container {} cites same-page live parentId {pid}",
                 item.id
             )));
         }
     }
     for tomb in tombstones {
         if let Some(pid) = tomb.parent_id.as_deref()
-            && (live_ids.contains(pid)
-                || (!tomb_ids.contains(pid) && get_container(storage, pid)?.is_some()))
+            && live_ids.contains(pid)
         {
             return Err(SyncError::Protocol(format!(
-                "root-lane container tombstone {} cites accessible parentId {pid}",
+                "root-lane container tombstone {} cites same-page live parentId {pid}",
                 tomb.container_id
             )));
         }

@@ -7,12 +7,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::keying::container::grants::{ContainerPath, container_path_access};
+use tearleads_core::keying::enums::ContainerAccessLevel;
+use tearleads_core::keying::principal::policy::PrincipalPolicyDirectory;
+use tearleads_core::keying::read_artifacts;
 
-use super::SyncError;
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
 use super::document_stale_heal_support::req_field;
 use super::document_sync_types::{DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence};
 use super::mutations::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
+use super::{SyncError, artifact_from_json, artifact_undefined};
 
 /// Builds `DocumentWriteAuthorizationEvidence` for the current verified
 /// `doc_projection` head (used for attachment hydration & current-head updates).
@@ -245,6 +249,58 @@ pub(super) fn extract_verified_container_path_json(projection: &Value) -> Result
         entries.push(container_path_entry_from_bundle(bundle)?);
     }
     Ok(Value::Array(entries))
+}
+
+/// Resolves the caller's verified effective access level along `ctr_proj` via
+/// `tearleads-core`'s canonical `container_path_access` resolver (identical to
+/// `@tearleads/crypto` / TS SDK), checking both direct user grants and
+/// referenced group principal policies and requiring at least `write`.
+pub(super) fn resolve_verified_container_write_access_level(
+    ctr_proj: &Value,
+    user_id: &str,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> Result<&'static str, SyncError> {
+    let path_ev = extract_verified_container_path_json(ctr_proj)?;
+    let path_art = artifact_from_json(&path_ev)?;
+    let user_art = artifact_from_json(&Value::String(user_id.to_owned()))?;
+    let pol_art = build_optional_policies(group_policies)
+        .as_ref()
+        .map(artifact_from_json)
+        .transpose()?;
+    let pol_absent = artifact_undefined();
+    let level = read_artifacts(
+        [
+            (Some(&path_art), "path"),
+            (Some(&user_art), "user_id"),
+            (
+                Some(pol_art.as_ref().unwrap_or(&pol_absent)),
+                "principal_policies",
+            ),
+        ],
+        |[path_val, user_val, pol_val]| {
+            let path = ContainerPath::read(path_val)?;
+            let policies = PrincipalPolicyDirectory::read(pol_val)?;
+            let access = container_path_access(
+                path.entries(),
+                user_val,
+                Some("container"),
+                Some(ContainerAccessLevel::Write),
+                policies.as_ref(),
+            )?;
+            Ok(access
+                .level
+                .and_then(|v| v.as_string()?.well_formed().map(str::to_owned)))
+        },
+    )
+    .map_err(|e| SyncError::Crypto(format!("container path access evaluation failed: {e}")))?
+    .map_err(|e| SyncError::Crypto(format!("container path write access refused: {e}")))?;
+    match level.as_deref() {
+        Some("admin") => Ok("admin"),
+        Some("write") => Ok("write"),
+        other => Err(SyncError::Crypto(format!(
+            "verified container path resolved unexpected write access level: {other:?}"
+        ))),
+    }
 }
 
 fn build_optional_policies(

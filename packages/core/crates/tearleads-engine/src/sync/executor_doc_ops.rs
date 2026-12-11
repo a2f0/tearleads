@@ -1,8 +1,6 @@
 //! Document creation (`POST /documents`) for
 //! [`super::executor::DefaultSyncLaneExecutor`].
 
-use std::collections::BTreeMap;
-
 use loro::LoroDoc;
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
@@ -35,11 +33,12 @@ use super::document_write::{
     DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use super::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
+use super::executor_authz::resolve_verified_container_write_access_level;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::mutations::author::{
-    AccessEventSignInput, ContainerMutationAuthor, GroupPrincipalPolicyRef,
-    derive_document_link_set_manifest_from_state, sign_access_event,
+    AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
+    sign_access_event,
 };
 use super::projections_citations::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
@@ -97,6 +96,11 @@ where
         container_id,
         now_iso,
     )?;
+    let effective_access = resolve_verified_container_write_access_level(
+        &ctr_proj,
+        &exec.author().signer_user_id,
+        exec.group_policies(),
+    )?;
     let target = extract_target_container(&ctr_proj)?;
     let plan = build_document_create_plan(rng, exec.author(), container_id, &target, now_iso)?;
     let ack = create_document_on_server(
@@ -117,11 +121,6 @@ where
     let served_str = serde_json::to_string(&plan.served_bundle)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc served bundle: {e}")))?;
     held_citations.insert_served_bundle(plan.served_bundle);
-    let effective_access = derive_effective_access_from_verified_path(
-        &ctr_proj,
-        &exec.author().signer_user_id,
-        exec.group_policies(),
-    );
     persist_created_document(
         storage,
         rng,
@@ -136,7 +135,13 @@ where
         effective_access,
         initial_doc,
         now_iso,
-    )?;
+    )
+    .map_err(|err| {
+        SyncError::Protocol(format!(
+            "server created document {} in container {} (manifest {}) but local persistence failed: {err}",
+            plan.document_id, container_id, plan.manifest_hash
+        ))
+    })?;
     Ok(CreatedDocumentResult {
         ack,
         local_id: local_id.to_owned(),
@@ -342,49 +347,6 @@ fn assemble_create_plan_request(
         served_bundle,
         request,
     })
-}
-
-fn derive_effective_access_from_verified_path(
-    ctr_proj: &Value,
-    user_id: &str,
-    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
-) -> &'static str {
-    let mut rank: u8 = 0;
-    if let Some(path) = ctr_proj.get("path").and_then(Value::as_array) {
-        for bundle in path {
-            let Some(grants) = bundle
-                .get("state")
-                .and_then(|s| s.get("directGrants"))
-                .and_then(Value::as_array)
-            else {
-                continue;
-            };
-            for grant in grants {
-                let stype = grant.get("subjectType").and_then(Value::as_str);
-                let sid = grant.get("subjectId").and_then(Value::as_str);
-                let matches = match (stype, sid) {
-                    (Some("user"), Some(uid)) => uid == user_id,
-                    (Some("group"), Some(gid)) => group_policies
-                        .get(gid)
-                        .is_some_and(|p| p.member_user_ids.iter().any(|m| m == user_id)),
-                    _ => false,
-                };
-                if !matches {
-                    continue;
-                }
-                match grant.get("accessLevel").and_then(Value::as_str) {
-                    Some("admin") => rank = rank.max(2),
-                    Some("write") => rank = rank.max(1),
-                    _ => {}
-                }
-            }
-        }
-    }
-    match rank {
-        2 => "admin",
-        1 => "write",
-        _ => "read",
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

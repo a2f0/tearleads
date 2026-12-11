@@ -198,6 +198,9 @@ pub(super) fn resolve_policy_signers_for_bundle(
 
         let pk = match parse_artifact_signer(device_id) {
             ArtifactSigner::Root => {
+                // Root-signed states carry `signerDeviceId = "root"` with no
+                // device-chain state hash, so they do not advance
+                // `high_water_by_user` (matching TS `principalSignerKey.ts`).
                 resolve_root_policy_signer(uid, device_id, fp, signer_public_keys, histories)?
             }
             ArtifactSigner::Device {

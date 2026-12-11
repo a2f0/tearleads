@@ -394,3 +394,39 @@ pub fn compact_document_history_cas<S: StoragePort + ?Sized>(
         Ok(true)
     })
 }
+
+/// Deletes specific `document_history_updates` rows by primary key scoped to
+/// `(app_kind, local_id)` (used when peer-refusal recovery folds consumed
+/// local/outbox rows into a CAS-protected checkpoint and replaces them with a
+/// fresh relay/rebased outbox row).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
+pub fn delete_history_updates_by_id<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    row_ids: &[String],
+) -> Result<(), RepoError> {
+    if row_ids.is_empty() {
+        return Ok(());
+    }
+    let batch: Vec<Vec<SqlValue>> = row_ids
+        .iter()
+        .map(|row_id| {
+            vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+                SqlValue::Text(row_id.clone()),
+            ]
+        })
+        .collect();
+    run_in_savepoint(storage, "delete_history_updates", |tx| {
+        let _ = tx.exec_many(
+            r#"DELETE FROM "document_history_updates"
+               WHERE app_kind = ?1 AND local_id = ?2 AND id = ?3"#,
+            &batch,
+        )?;
+        Ok(())
+    })
+}
