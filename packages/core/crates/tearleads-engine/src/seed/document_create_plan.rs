@@ -198,7 +198,9 @@ where
     if serialized_len <= MAX_DOCUMENT_SYNC_REQUEST_BYTES {
         Ok(Some((update_id, initial_sync)))
     } else {
-        Ok(None)
+        Err(SeedError::InvalidSpec(format!(
+            "seeded document {document_id} initialSync payload ({serialized_len} bytes) exceeds MAX_DOCUMENT_SYNC_REQUEST_BYTES ({MAX_DOCUMENT_SYNC_REQUEST_BYTES})"
+        )))
     }
 }
 

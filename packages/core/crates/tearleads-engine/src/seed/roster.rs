@@ -379,8 +379,7 @@ where
             .directory_users
             .iter()
             .find(|u| u.user_id == member.user_id)
-            .and_then(|u| u.profile_document_id.as_deref())
-            .is_some();
+            .is_some_and(|u| u.profile_document_id.as_deref() == Some(profile_doc_id.as_str()));
         if !already_bound {
             let _ = update_organization_roster_profile(
                 client,

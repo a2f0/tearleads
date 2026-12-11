@@ -7,7 +7,7 @@ use tearleads_client::repos::documents::{
     upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::encode_base64;
@@ -221,10 +221,9 @@ where
             report.documents_skipped_purged += 1;
             Ok(())
         }
-        Err(SyncError::HttpStatus { status: 409, .. }) => {
-            report.documents_skipped_existing += 1;
-            Ok(())
-        }
+        // Surface 409 (already exists remotely without a synced local row) instead of
+        // silently counting it as skipped, so callers sync & verify founding content
+        // before attempting attachment uploads.
         Err(err) => Err(SeedError::Sync(err)),
     }
 }
@@ -264,7 +263,7 @@ fn persist_online_seeded_document<S: StoragePort + ?Sized>(
                 updated_at: timestamp_iso.to_owned(),
             },
         )?;
-        let _ = save_history_checkpoint_cas(
+        let saved = save_history_checkpoint_cas(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
@@ -276,6 +275,11 @@ fn persist_online_seeded_document<S: StoragePort + ?Sized>(
             },
             None,
         )?;
+        if !saved {
+            return Err(RepoError::Conflict(format!(
+                "history checkpoint CAS conflict persisting online seeded document {local_id}"
+            )));
+        }
         replace_document_container_links(tx, document_id, &[container_id], timestamp_iso)?;
         let _ = materialize_document_projections(
             tx,

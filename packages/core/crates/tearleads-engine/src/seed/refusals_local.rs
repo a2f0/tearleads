@@ -71,6 +71,16 @@ where
             &ts,
         )?)
     } else {
+        let stale_nid = derive_seed_uuid(
+            key,
+            SYNC_REFUSALS_NAMESPACE,
+            "notice/container-move-reverted",
+        )?;
+        exec_raw(
+            storage,
+            r#"DELETE FROM "local_sync_notices" WHERE id = ?1"#,
+            vec![SqlValue::Text(stale_nid)],
+        )?;
         None
     };
 

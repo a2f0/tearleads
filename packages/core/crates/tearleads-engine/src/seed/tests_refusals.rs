@@ -140,26 +140,41 @@ fn local_sync_refusals_seeds_all_15_and_16_fixtures_idempotently() {
         DocumentSyncFailure::RemotelyPurged { .. }
     ));
 
-    // Re-run with `include_local_sync_notice: true` -> 16 fixtures, deterministic IDs unchanged.
+    assert_local_notice_toggle_idempotent(&mut db, &clock, &base_input, &res);
+}
+
+fn assert_local_notice_toggle_idempotent(
+    db: &mut impl StoragePort,
+    clock: &FixedClock,
+    base_input: &SeedSyncRefusalsLocalInput<'_>,
+    first: &super::refusals::SeedSyncRefusalsLocalResult,
+) {
     let with_notice = seed_sync_refusals_local(
-        &mut db,
-        &clock,
+        db,
+        clock,
         &SeedSyncRefusalsLocalInput {
             include_local_sync_notice: true,
-            ..base_input
+            ..*base_input
         },
     )
     .unwrap();
     assert_eq!(with_notice.fixture_count, 16);
     assert!(with_notice.notice_id.is_some());
-    assert_eq!(with_notice.document_local_ids, res.document_local_ids);
+    assert_eq!(with_notice.document_local_ids, first.document_local_ids);
     assert_eq!(
         with_notice.blocked_container_create_ids,
-        res.blocked_container_create_ids
+        first.blocked_container_create_ids
     );
     assert_eq!(
-        count_rows(&mut db, r#"SELECT COUNT(*) FROM "local_sync_notices""#),
+        count_rows(db, r#"SELECT COUNT(*) FROM "local_sync_notices""#),
         1
+    );
+    let stripped = seed_sync_refusals_local(db, clock, base_input).unwrap();
+    assert_eq!(stripped.fixture_count, 15);
+    assert!(stripped.notice_id.is_none());
+    assert_eq!(
+        count_rows(db, r#"SELECT COUNT(*) FROM "local_sync_notices""#),
+        0
     );
     assert!(default_sync_refusals_guide_text().contains("Sync Refusals Guide"));
 }

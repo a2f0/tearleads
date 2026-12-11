@@ -80,10 +80,8 @@ where
             ctx.organization_id, snapshot.head.principal_id
         );
         let _ = client.post_json(&path, Some(&signed.request_json), true)?;
-        let pk_b64 = extract_encapsulation_public_key(&signed.request_json);
-        if !pk_b64.is_empty() {
-            snapshot.encapsulation_public_key = pk_b64;
-        }
+        let pk_b64 = extract_encapsulation_public_key(&signed.request_json)?;
+        snapshot.encapsulation_public_key = pk_b64;
         snapshot.head = signed.head;
         snapshot.projection.push(target_proj);
         report.custom_group_additions += 1;
@@ -177,7 +175,7 @@ where
     });
     let _ = client.post_json(&create_path, Some(&body), true)?;
     ctx.organization_policy.head = signed_org.head;
-    let pk_b64 = extract_encapsulation_public_key(&signed_group.request_json);
+    let pk_b64 = extract_encapsulation_public_key(&signed_group.request_json)?;
     let created = CurrentPrincipalPolicySnapshot {
         head: signed_group.head,
         encapsulation_public_key: pk_b64,
@@ -192,13 +190,18 @@ where
     Ok(snapshot_to_policy_ref(&created))
 }
 
-fn extract_encapsulation_public_key(request_json: &Value) -> String {
+fn extract_encapsulation_public_key(request_json: &Value) -> Result<String, SeedError> {
     request_json
         .get("state")
         .and_then(|s| s.get("encapsulationPublicKey"))
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            SeedError::Sync(crate::sync::SyncError::Protocol(
+                "signed group policy missing non-empty state.encapsulationPublicKey".to_owned(),
+            ))
+        })
 }
 
 fn extract_member_envelopes(request_json: &Value) -> Vec<PrincipalMemberEnvelope> {

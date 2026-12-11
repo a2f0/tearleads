@@ -30,7 +30,11 @@ struct RefusalServerState {
     calls: Vec<String>,
 }
 
-fn child_projection_from_create(parent_proj: &Value, ctr_req: &Value, ack: &Value) -> Value {
+pub(super) fn child_projection_from_create(
+    parent_proj: &Value,
+    ctr_req: &Value,
+    ack: &Value,
+) -> Value {
     let ev = &ctr_req["event"];
     let body = &ctr_req["body"];
     let cid = ack["containerId"].as_str().unwrap();
@@ -45,7 +49,7 @@ fn child_projection_from_create(parent_proj: &Value, ctr_req: &Value, ack: &Valu
         "parentContainerId": body["parentContainerId"],
         "parentManifestHash": body["parentManifestHash"],
         "metadataDocumentId": body["metadataDocumentId"],
-        "systemSlot": Value::Null,
+        "systemSlot": ctr_req["body"].get("systemSlot").cloned().unwrap_or(Value::Null),
         "containerKeyEpochId": body["containerKeyEpochId"],
         "containerKeyPublicKey": body["containerKeyPublicKey"],
         "directGrants": body["directGrants"],

@@ -6,29 +6,29 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{get_container, list_child_containers};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
 use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
+use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef, create_container};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::calendar_resolve::format_utc_iso_date;
-use super::deterministic::{
-    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2, seed_folder_id,
-    seed_system_container_id,
-};
+use super::deterministic::{seed_folder_id, seed_system_container_id};
 use super::documents::{
     ContinuityFolder, continuity_documents, continuity_folders, continuity_groups,
 };
+use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::{
     MemberRegistrar, RosterProvisioningContext, RosterSeedReport, grant_folder_groups,
     provision_roster_groups,
 };
+use super::runner::resolve_contacts_slots_and_existing;
 use super::runner_online_docs::seed_one_document_online;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_assets};
 
@@ -229,29 +229,29 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let v1_slot = derive_contacts_system_slot_v1(input.signing_private_key)?;
-    let v2_slot = match input.epoch1_user_encryption_secret_key {
-        Some(k) => Some(derive_contacts_system_slot_v2(k)?),
-        None => None,
-    };
-    let children = list_child_containers(storage, input.root_id)?;
-    if let Some(existing) = children
-        .iter()
-        .find(|c| c.system_slot.as_deref() == Some(v1_slot.as_str()))
-        .or_else(|| {
-            v2_slot.as_deref().and_then(|s2| {
-                children
-                    .iter()
-                    .find(|c| c.system_slot.as_deref() == Some(s2))
-            })
-        })
-    {
-        return Ok(existing.id.clone());
+    let (existing, active_slot) = resolve_contacts_slots_and_existing(
+        storage,
+        input.root_id,
+        input.signing_private_key,
+        input.epoch1_user_encryption_secret_key,
+    )?;
+    if let Some(existing_id) = existing {
+        if !input.container_projections.contains_key(&existing_id) {
+            let proj = fetch_verified_container_projection(
+                sync_client,
+                &existing_id,
+                held_citations,
+                &input.mutation_ctx,
+            )?;
+            input
+                .container_projections
+                .insert(existing_id.clone(), proj);
+        }
+        return Ok(existing_id);
     }
-    let active_slot = v2_slot.unwrap_or(v1_slot);
     let contacts_id =
         seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
-    let created = create_container(
+    let proj = match create_container(
         storage,
         sync_client,
         crypto,
@@ -264,10 +264,19 @@ where
         &[],
         &input.mutation_ctx,
         &mut input.known_keks,
-    )?;
+    ) {
+        Ok(created) => created.writer_projection,
+        Err(SyncError::HttpStatus { status: 409, .. }) => fetch_verified_container_projection(
+            sync_client,
+            &contacts_id,
+            held_citations,
+            &input.mutation_ctx,
+        )?,
+        Err(err) => return Err(SeedError::Sync(err)),
+    };
     input
         .container_projections
-        .insert(contacts_id.clone(), created.writer_projection);
+        .insert(contacts_id.clone(), proj);
     Ok(contacts_id)
 }
 
@@ -397,15 +406,20 @@ where
             return Ok(None);
         }
         report.folders_existing += 1;
-        let proj = input
-            .container_projections
-            .get(&folder_id)
-            .cloned()
-            .ok_or_else(|| {
-                SeedError::InvalidSpec(format!(
-                    "missing container projection for existing folder {folder_id}"
-                ))
-            })?;
+        let proj = if let Some(cached) = input.container_projections.get(&folder_id).cloned() {
+            cached
+        } else {
+            let fetched = fetch_verified_container_projection(
+                sync_client,
+                &folder_id,
+                held_citations,
+                &input.mutation_ctx,
+            )?;
+            input
+                .container_projections
+                .insert(folder_id.clone(), fetched.clone());
+            fetched
+        };
         return Ok(Some((folder_id, proj)));
     }
     let parent_proj = input
@@ -417,7 +431,7 @@ where
                 "missing parent container projection for {parent_id}"
             ))
         })?;
-    let created = create_container(
+    let proj = match create_container(
         storage,
         sync_client,
         crypto,
@@ -430,10 +444,24 @@ where
         &[],
         &input.mutation_ctx,
         &mut input.known_keks,
-    )?;
+    ) {
+        Ok(created) => {
+            report.folders_created += 1;
+            created.writer_projection
+        }
+        Err(SyncError::HttpStatus { status: 409, .. }) => {
+            report.folders_existing += 1;
+            fetch_verified_container_projection(
+                sync_client,
+                &folder_id,
+                held_citations,
+                &input.mutation_ctx,
+            )?
+        }
+        Err(err) => return Err(SeedError::Sync(err)),
+    };
     input
         .container_projections
-        .insert(folder_id.clone(), created.writer_projection.clone());
-    report.folders_created += 1;
-    Ok(Some((folder_id, created.writer_projection)))
+        .insert(folder_id.clone(), proj.clone());
+    Ok(Some((folder_id, proj)))
 }

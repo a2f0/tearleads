@@ -17,7 +17,7 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, get_history_checkpoint, save_history_checkpoint_cas,
 };
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{
@@ -351,7 +351,7 @@ fn persist_seeded_document_local<S: StoragePort + ?Sized>(
         )?;
         let existing_rev =
             get_history_checkpoint(tx, "documents", params.local_id)?.map(|c| c.revision);
-        let _ = save_history_checkpoint_cas(
+        let saved = save_history_checkpoint_cas(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
@@ -363,6 +363,12 @@ fn persist_seeded_document_local<S: StoragePort + ?Sized>(
             },
             existing_rev.as_deref(),
         )?;
+        if !saved {
+            return Err(RepoError::Conflict(format!(
+                "history checkpoint CAS conflict seeding local document {}",
+                params.local_id
+            )));
+        }
         if let Some(doc_id) = params.document_id {
             replace_document_container_links(
                 tx,

@@ -190,22 +190,22 @@ where
     Ok(report)
 }
 
-fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
+/// Resolves the active Contacts system slot (preferring v2 when available) and
+/// returns `(existing_container_id, active_slot)` by scanning children of `root_id`
+/// for legacy v1 first, then v2 (`allUserSystemContainerSlots` parity).
+pub(super) fn resolve_contacts_slots_and_existing<S: StoragePort + ?Sized>(
     storage: &mut S,
-    organization_id: &str,
     root_id: &str,
     signing_private_key: &[u8],
     epoch1_user_encryption_secret_key: Option<&[u8]>,
-    timestamp_iso: &str,
-) -> Result<String, SeedError> {
+) -> Result<(Option<String>, String), SeedError> {
     let v1_slot = derive_contacts_system_slot_v1(signing_private_key)?;
     let v2_slot = match epoch1_user_encryption_secret_key {
         Some(k) => Some(derive_contacts_system_slot_v2(k)?),
         None => None,
     };
     let children = list_child_containers(storage, root_id)?;
-    // Prefer legacy v1 slot before v2 slot if already present (matches `allUserSystemContainerSlots`).
-    if let Some(existing) = children
+    let existing = children
         .iter()
         .find(|c| c.system_slot.as_deref() == Some(v1_slot.as_str()))
         .or_else(|| {
@@ -215,10 +215,28 @@ fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
                     .find(|c| c.system_slot.as_deref() == Some(s2))
             })
         })
-    {
-        return Ok(existing.id.clone());
-    }
+        .map(|c| c.id.clone());
     let active_slot = v2_slot.unwrap_or(v1_slot);
+    Ok((existing, active_slot))
+}
+
+fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: &str,
+    root_id: &str,
+    signing_private_key: &[u8],
+    epoch1_user_encryption_secret_key: Option<&[u8]>,
+    timestamp_iso: &str,
+) -> Result<String, SeedError> {
+    let (existing, active_slot) = resolve_contacts_slots_and_existing(
+        storage,
+        root_id,
+        signing_private_key,
+        epoch1_user_encryption_secret_key,
+    )?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
     let container_id = seed_system_container_id(signing_private_key, root_id, "contacts")?;
     upsert_container(
         storage,

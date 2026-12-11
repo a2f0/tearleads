@@ -178,7 +178,10 @@ pub(super) fn has_direct_user_read_grant(projection: &Value, user_id: &str) -> b
             grants.iter().any(|g| {
                 g.get("subjectType").and_then(Value::as_str) == Some("user")
                     && g.get("subjectId").and_then(Value::as_str) == Some(user_id)
-                    && g.get("accessLevel").and_then(Value::as_str) == Some("read")
+                    && matches!(
+                        g.get("accessLevel").and_then(Value::as_str),
+                        Some("read" | "write" | "admin")
+                    )
             })
         })
 }

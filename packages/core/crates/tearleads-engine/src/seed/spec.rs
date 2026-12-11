@@ -446,16 +446,18 @@ pub fn verify_and_read_asset<A: SeedAssetSource + ?Sized>(
         .iter()
         .filter(|entry| entry.path == target_path)
         .collect();
-    let bytes = source.read_path(&target_path)?;
     let Some(entry) = matching.first() else {
         return Err(SeedError::Asset(format!(
             "Continuity manifest mismatch: {name}"
         )));
     };
-    if matching.len() != 1
-        || entry.bytes != (bytes.len() as u64)
-        || entry.sha256 != seed_digest_bytes(&bytes)
-    {
+    if matching.len() != 1 {
+        return Err(SeedError::Asset(format!(
+            "Continuity manifest mismatch: {name}"
+        )));
+    }
+    let bytes = source.read_path(&target_path)?;
+    if entry.bytes != (bytes.len() as u64) || entry.sha256 != seed_digest_bytes(&bytes) {
         return Err(SeedError::Asset(format!(
             "Continuity manifest mismatch: {name}"
         )));
