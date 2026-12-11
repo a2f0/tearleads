@@ -37,6 +37,7 @@ origin matches the shipped repository — linked worktrees added for it
 succeeds, unless the user asked to keep the branch or checkout.
 
 Before removing any ephemeral checkout, verify all of these gates:
+
 - This session created it for this task, its origin matches the shipped
   repository, and it is not a standing or numbered checkout (`<repo>`,
   `<repo>2`, `<repo>3`, ...), a clone of another repository, or
