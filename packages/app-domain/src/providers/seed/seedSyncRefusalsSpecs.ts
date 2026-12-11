@@ -100,11 +100,11 @@ export const OUTBOUND_DOCUMENT_REFUSALS: readonly DocumentRefusalSpec[] = [
     title: "Refusal: Rekey Attempts Exhausted",
   },
   {
-    body: "Queued edit builds on another writer's change that a server restore lost. It stays refused until that writer edits the document again and this edit is retried.",
+    body: "Queued edit builds on another writer's change that a server restore lost. It syncs once that writer edits the document again, which sends the lost change.",
     code: "peer_ownership_terminal",
     key: "original-writer-offline",
     message:
-      "This edit depends on another writer's changes the server has not committed (409).",
+      "Document peer is owned by another user (409 document_sync_peer_owned).",
     title: "Refusal: Original Writer Offline",
   },
 ];

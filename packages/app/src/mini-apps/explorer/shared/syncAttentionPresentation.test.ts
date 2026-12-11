@@ -81,7 +81,8 @@ describe("resolveDocumentAttentionBanner", () => {
       }),
     );
 
-    // The refusal is terminal: nothing resends it until the user retries.
+    // The edit lands on its own once the other writer edits again; Retry and
+    // Save a copy stay available meanwhile.
     expect(banner).toMatchObject({
       description: EXPLORER_LABELS.writeQueueRefusalPeerOwnershipTerminal,
       title: "Sync problem",
@@ -91,7 +92,7 @@ describe("resolveDocumentAttentionBanner", () => {
       expect.arrayContaining(["retry-sync", "save-copy"]),
     );
     expect(banner?.description).toContain(
-      "Retry after that writer edits the document again",
+      "It syncs once that writer edits the document again",
     );
   });
 

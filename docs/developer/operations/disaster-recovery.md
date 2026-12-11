@@ -49,10 +49,10 @@ strand a device in without recording an incident:
 - "Refusal: Incoming Update Quarantined" shows the quarantine a peer enters
   after it pulled a content-key rotation the restore dropped. Its voided
   updates are generic fixtures, not that rotation.
-- "Refusal: Original Writer Offline" is an edit built on a lost edit. It
-  carries `peer_ownership_terminal` and stays refused until the original
-  writer edits the document again, which sends the lost edit, and the edit is
-  retried.
+- "Refusal: Original Writer Offline" is an edit built on a lost edit. The
+  server refuses it with `document_sync_peer_owned`, which Explorer shows as
+  `peer_ownership_terminal`, until the original writer edits the document
+  again and so sends the lost edit. The next sync then delivers it.
 
 Lost blob bytes have no fixture yet, because the API does not yet code that
 refusal.

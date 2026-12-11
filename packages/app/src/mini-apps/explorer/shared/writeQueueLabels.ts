@@ -114,7 +114,7 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
   // The advice targets the case users meet: a restore lost another writer's
   // edit, which only that writer's next edit sends again.
   writeQueueRefusalPeerOwnershipTerminal:
-    "The server refused this edit because it builds on another writer's changes. Retry after that writer edits the document again, or save a copy.",
+    "The server refused this edit because it builds on another writer's changes. It syncs once that writer edits the document again; you can also retry or save a copy.",
   writeQueueRefusalRekeyAttemptsExhausted:
     "Sync could not complete key rotation.",
   writeQueueRefusalRemoteNotFoundUncoded:

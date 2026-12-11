@@ -69,8 +69,8 @@ pub const OUTBOUND_DOCUMENT_REFUSALS: &[DocumentRefusalSpec] = &[
         key: "original-writer-offline",
         code: "peer_ownership_terminal",
         title: "Refusal: Original Writer Offline",
-        body: "Queued edit builds on another writer's change that a server restore lost. It stays refused until that writer edits the document again and this edit is retried.",
-        message: "This edit depends on another writer's changes the server has not committed (409).",
+        body: "Queued edit builds on another writer's change that a server restore lost. It syncs once that writer edits the document again, which sends the lost change.",
+        message: "Document peer is owned by another user (409 document_sync_peer_owned).",
     },
 ];
 
@@ -274,7 +274,8 @@ pub struct SeedSyncRefusalsLocalResult {
     pub detached_pending_folder_move_id: String,
     /// Detached retained folder ID (`dormant_container_metadata`).
     pub detached_retained_folder_id: String,
-    /// All 11 seeded document `local_id`s.
+    /// The `local_id`s of 11 of the 12 seeded documents; the offline original
+    /// writer's refused edit is not listed.
     pub document_local_ids: RefusalDocumentLocalIds,
     /// Total fixtures seeded (`16`, or `17` when `include_local_sync_notice` is true).
     pub fixture_count: usize,
