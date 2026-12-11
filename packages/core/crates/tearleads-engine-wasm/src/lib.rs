@@ -34,6 +34,7 @@ mod commands_slices;
 mod commands_sync;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
+mod remote_secrets;
 mod remote_tape;
 /// Per-instance session state (installed blob key + persistent sync runtime).
 pub mod session_state;

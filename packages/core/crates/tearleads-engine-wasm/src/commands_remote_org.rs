@@ -3,6 +3,8 @@
 //! response encoders.
 
 use serde_json::{Value, json};
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_billing::{
     OrganizationBilling, OrganizationBillingStatus, OrganizationBillingSubscriptionSource,
@@ -13,7 +15,9 @@ use tearleads_engine::admin::org_billing::{
     get_organization_billing_history, get_organization_billing_management_url,
     get_stripe_checkout_options, resolve_organization_billing_view, start_organization_trial,
 };
-use tearleads_engine::admin::org_read_model::{OrgReadModelReconcileOutcome, OrgReadModelSnapshot};
+use tearleads_engine::admin::org_read_model::{
+    OrgReadModelReconcileOutcome, OrgReadModelReconciler, OrgReadModelSnapshot, OrgReadModelStep,
+};
 use tearleads_engine::admin::org_usage::{
     OrgDataUsageSyncOutcome, OrganizationDataUsage, list_organization_pending_blob_deletions,
     sync_organization_data_usage,
@@ -28,10 +32,102 @@ pub(crate) use crate::commands_remote_org_local::{
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::remote_tape::{
-    OrgReadModelSyncOpState, encode_remote_workflow_result, encode_sync_error_payload,
+    OrgReadModelSyncOpState, RemoteWorkflowOpState, encode_remote_workflow_result,
+    encode_sync_error_payload, push_invalidation_effect,
 };
 use crate::sync_effects::StepHttpPort;
-use tearleads_engine::admin::org_read_model::OrgReadModelStep;
+use crate::sync_runtime::WasmSyncRuntime;
+
+impl WasmSyncRuntime {
+    pub(crate) fn start_org_read_model_sync<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        organization_id: String,
+        requester_user_id: &str,
+        now_iso: String,
+    ) -> Result<Value, (&'static str, String)> {
+        self.ensure_remote_slot(true)?;
+        let mut storage = HostStoragePort::new(host);
+        let reconciler =
+            OrgReadModelReconciler::start(&mut storage, &organization_id, requester_user_id)
+                .map_err(|e| ("org_error", e.to_string()))?;
+        let path_and_query = reconciler.next_request_path();
+        let request = self
+            .capture_admin_get(host.now_ms(), &path_and_query)
+            .map_err(|e| ("sync_error", e.to_string()))?;
+        let workflow_id = self.driver.alloc_request_id();
+        let op = RemoteWorkflowOpState::OrgReadModel(Box::new(OrgReadModelSyncOpState {
+            workflow_id,
+            request_id: workflow_id,
+            organization_id,
+            now_iso,
+            path_and_query,
+            reconciler,
+        }));
+        Ok(self.emit_remote_http(op, request))
+    }
+
+    pub(crate) fn deliver_org_read_model_page<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        mut st: OrgReadModelSyncOpState,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let clock = FixedClock(host.now_ms());
+        let mut http = StepHttpPort::replay(response);
+        let page_result = self
+            .build_step_sync_client(&mut http, &clock)
+            .and_then(|sc| {
+                AdminHttpClient::from_sync_client(sc).get_json(&st.path_and_query, true)
+            });
+        match apply_org_read_model_page(host, &mut st, page_result) {
+            OrgReadModelPageOutcome::FetchNext(path_and_query) => {
+                match self.capture_admin_get(host.now_ms(), &path_and_query) {
+                    Ok(next_request) => {
+                        st.request_id = self.driver.alloc_request_id();
+                        st.path_and_query = path_and_query;
+                        self.schedule_remote_http(
+                            RemoteWorkflowOpState::OrgReadModel(Box::new(st)),
+                            next_request,
+                            effects,
+                        );
+                        None
+                    }
+                    Err(err) => Some(encode_remote_workflow_result(
+                        "remoteOrgWorkflow",
+                        "syncReadModel",
+                        Some(st.workflow_id),
+                        false,
+                        encode_sync_error_payload(&err),
+                    )),
+                }
+            }
+            OrgReadModelPageOutcome::Finished { result, invalidate } => {
+                push_invalidation_effect(effects, invalidate);
+                Some(result)
+            }
+        }
+    }
+
+    fn capture_admin_get(
+        &self,
+        now_ms: u64,
+        path_and_query: &str,
+    ) -> Result<HttpRequest, SyncError> {
+        let clock = FixedClock(now_ms);
+        let mut http = StepHttpPort::capture();
+        let sync_client = self.build_step_sync_client(&mut http, &clock)?;
+        let mut admin = AdminHttpClient::from_sync_client(sync_client);
+        let res = admin.get_json(path_and_query, true);
+        drop(admin);
+        http.take_captured().ok_or_else(|| {
+            res.err().unwrap_or_else(|| {
+                SyncError::Protocol("failed to capture admin GET HTTP request".to_owned())
+            })
+        })
+    }
+}
 
 /// Step outcome for one `syncReadModel` HTTP page delivery.
 pub(crate) enum OrgReadModelPageOutcome {
@@ -60,7 +156,7 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
             result: encode_remote_workflow_result(
                 "remoteOrgWorkflow",
                 "syncReadModel",
-                Some(st.request_id),
+                Some(st.workflow_id),
                 true,
                 encode_org_read_model_outcome(&outcome),
             ),
@@ -70,7 +166,7 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
             result: encode_remote_workflow_result(
                 "remoteOrgWorkflow",
                 "syncReadModel",
-                Some(st.request_id),
+                Some(st.workflow_id),
                 false,
                 encode_sync_error_payload(&err),
             ),

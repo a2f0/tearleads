@@ -22,6 +22,7 @@ export const WORKFLOW_ENGINE_METHODS = new Set<string>([
   "remoteAuthWorkflow",
   "remoteOrgWorkflow",
   "remoteRootAdmin",
+  "takeRemoteWorkflowResult",
 ]);
 
 function prop(obj: Record<string, unknown>, key: string): unknown {
@@ -51,11 +52,12 @@ function isOptNonNegInt(value: unknown): boolean {
   );
 }
 
+function isPosInt(value: unknown): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
 function isOptPosInt(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (typeof value === "number" && Number.isInteger(value) && value > 0)
-  );
+  return value === undefined || isPosInt(value);
 }
 
 function isValidJournalScope(value: unknown): boolean {
@@ -161,7 +163,12 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       );
     },
   ],
-  ["readBackupExportChunk", (obj) => isNonEmptyString(prop(obj, "sessionId"))],
+  [
+    "readBackupExportChunk",
+    (obj) =>
+      isNonEmptyString(prop(obj, "sessionId")) &&
+      isOptNonNegInt(prop(obj, "chunkIndex")),
+  ],
   ["finishBackupExport", (obj) => isNonEmptyString(prop(obj, "sessionId"))],
   [
     "beginBackupRestore",
@@ -173,7 +180,7 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
         isOptStr(prop(opts, "password")) &&
         isOptBool(prop(opts, "allowUnencrypted")) &&
         isOptStr(prop(opts, "trustDomain")) &&
-        isOptNonNegInt(prop(opts, "totalBytes"))
+        isOptPosInt(prop(opts, "totalBytes"))
       );
     },
   ],
@@ -316,6 +323,7 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       );
     },
   ],
+  ["takeRemoteWorkflowResult", (obj) => isPosInt(prop(obj, "workflowId"))],
 ]);
 
 export function hasValidWorkflowMethodPayload(

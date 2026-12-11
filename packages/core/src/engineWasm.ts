@@ -216,6 +216,7 @@ export type {
   EnginePolicyJournalStatusResult,
   EngineProjectionContainerNode,
   EngineRecoveryFolderSummary,
+  EngineRemoteWorkflowClaimResult,
   EngineSetContainerPrimaryDocumentInput,
   EngineSetContainerPrimaryDocumentResult,
   EngineWorkflowMethods,

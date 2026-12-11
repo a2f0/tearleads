@@ -17,9 +17,9 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::backup_stream_store::{
     BackupStreamSession, ExportBackupSession, MAX_STREAM_CHUNK_BASE64_LEN, MAX_STREAM_CHUNK_BYTES,
-    MAX_STREAM_TOTAL_CHUNKS, RestoreBackupSession, StagedExportSink, StagedRestoreByteSource,
-    StagedRestoreChunk, cleanup_session_chunks, export_chunk_key, parse_chunk_size,
-    parse_optional_chunk_index, restore_chunk_key,
+    MAX_STREAM_TOTAL_BYTES, MAX_STREAM_TOTAL_CHUNKS, RestoreBackupSession, StagedExportSink,
+    StagedRestoreByteSource, StagedRestoreChunk, cleanup_session_chunks, export_chunk_key,
+    parse_chunk_size, parse_optional_chunk_index, restore_chunk_key,
 };
 use crate::commands::{opt_str, req_str};
 use crate::commands_backup::{parse_optional_bool, parse_optional_kdf_iterations};
@@ -114,6 +114,7 @@ pub(crate) fn cmd_begin_backup_export<H: EngineHostCallbacks>(
             blob_encryption,
         }),
     );
+    state.backup_sessions.sync_staging_index(host);
 
     Ok(json!({
         "sessionId": session_id,
@@ -217,6 +218,7 @@ pub(crate) fn cmd_finish_backup_export<H: EngineHostCallbacks>(
     let session_id = req_str(params, "sessionId")?;
     let session = state.backup_sessions.take_export(session_id)?;
     cleanup_session_chunks(host, session_id, &session);
+    state.backup_sessions.sync_staging_index(host);
     let BackupStreamSession::Export(exp) = session else {
         return Err((
             "backup_session_not_found",
@@ -242,12 +244,21 @@ pub(crate) fn cmd_begin_backup_restore<H: EngineHostCallbacks>(
     let trust_domain = opt_str(params, "trustDomain")?.map(str::to_owned);
     let expected_total_bytes = match params.get("totalBytes") {
         None | Some(Value::Null) => None,
-        Some(raw) => Some(raw.as_u64().filter(|&n| n > 0).ok_or_else(|| {
-            (
-                "invalid_params",
-                "'totalBytes' must be a positive integer".to_owned(),
-            )
-        })?),
+        Some(raw) => {
+            let n = raw.as_u64().filter(|&n| n > 0).ok_or_else(|| {
+                (
+                    "invalid_params",
+                    "'totalBytes' must be a positive integer".to_owned(),
+                )
+            })?;
+            if n > MAX_STREAM_TOTAL_BYTES {
+                return Err((
+                    "invalid_params",
+                    format!("totalBytes ({n}) exceeds {MAX_STREAM_TOTAL_BYTES}-byte restore cap"),
+                ));
+            }
+            Some(n)
+        }
     };
     let blob_encryption = state.resolve_blob_encryption(params)?;
     let session_id = state.backup_sessions.alloc_session_id(host)?;
@@ -263,6 +274,7 @@ pub(crate) fn cmd_begin_backup_restore<H: EngineHostCallbacks>(
             blob_encryption,
         }),
     );
+    state.backup_sessions.sync_staging_index(host);
     Ok(json!({ "sessionId": session_id }))
 }
 
@@ -325,6 +337,15 @@ pub(crate) fn cmd_append_backup_restore_chunk<H: EngineHostCallbacks>(
             bytes.zeroize();
             ("invalid_params", "backup restore size overflow".to_owned())
         })?;
+    if next_total > MAX_STREAM_TOTAL_BYTES {
+        bytes.zeroize();
+        return Err((
+            "invalid_params",
+            format!(
+                "received bytes ({next_total}) exceed {MAX_STREAM_TOTAL_BYTES}-byte restore cap"
+            ),
+        ));
+    }
     if let Some(expected) = sess.expected_total_bytes
         && next_total > expected
     {
@@ -347,6 +368,7 @@ pub(crate) fn cmd_append_backup_restore_chunk<H: EngineHostCallbacks>(
         byte_length: chunk_len,
     });
     sess.total_bytes_received = next_total;
+    state.backup_sessions.sync_staging_index(host);
 
     Ok(json!({
         "sessionId": session_id,
@@ -436,6 +458,7 @@ pub(crate) fn cmd_finish_backup_restore<H: EngineHostCallbacks>(
     })();
 
     cleanup_session_chunks(host, session_id, &session);
+    state.backup_sessions.sync_staging_index(host);
     outcome
 }
 
@@ -447,6 +470,7 @@ pub(crate) fn cmd_abort_backup_session<H: EngineHostCallbacks>(
     let session_id = req_str(params, "sessionId")?;
     let aborted = if let Some(session) = state.backup_sessions.sessions.remove(session_id) {
         cleanup_session_chunks(host, session_id, &session);
+        state.backup_sessions.sync_staging_index(host);
         true
     } else {
         false

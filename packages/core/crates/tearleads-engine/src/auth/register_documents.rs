@@ -21,9 +21,7 @@ use zeroize::Zeroizing;
 use super::register_containers::{BuiltContainerPlan, sign_access_event};
 use super::register_policies::RegistrationAuthorContext;
 use super::{canonical_domain_bytes, canonical_obj, canonical_u64};
-use crate::crdt::document_shape::{
-    DEFAULT_DOCUMENT_KIND, DOCUMENT_FIELDS_MAP_KEY, DOCUMENT_METADATA_MAP_KEY,
-};
+use crate::crdt::document_shape::{initialize_document_kind_at, write_structured_fields_at};
 use crate::crdt::{
     create_document, encode_version_vector, export_all_updates, get_import_blob_metadata,
 };
@@ -85,24 +83,8 @@ pub(super) fn build_structured_profile_loro_update<R: RngPort + ?Sized>(
 ) -> Result<(Vec<u8>, String), SyncError> {
     let peer_seed = random_uuid_v4(rng)?;
     let doc = create_document(peer_seed.as_bytes())?;
-    if !kind.trim().is_empty() && kind != DEFAULT_DOCUMENT_KIND {
-        let metadata = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
-        metadata.insert("kind", kind).map_err(|err| {
-            SyncError::Protocol(format!("loro profile kind insert failed: {err}"))
-        })?;
-        metadata.insert("schemaVersion", 1_i64).map_err(|err| {
-            SyncError::Protocol(format!("loro profile schema insert failed: {err}"))
-        })?;
-    }
-    let field_map = doc.get_map(DOCUMENT_FIELDS_MAP_KEY);
-    for (key, maybe_val) in fields {
-        if let Some(val) = maybe_val {
-            field_map.insert(key, val.as_str()).map_err(|err| {
-                SyncError::Protocol(format!("loro profile field insert failed: {err}"))
-            })?;
-        }
-    }
-    doc.commit_with(CommitOptions::new().timestamp(commit_ts_secs));
+    initialize_document_kind_at(&doc, kind, Some(commit_ts_secs))?;
+    write_structured_fields_at(&doc, fields, Some(commit_ts_secs))?;
     let update = export_all_updates(&doc)?;
     let vv = encode_version_vector(&doc);
     Ok((update, vv))

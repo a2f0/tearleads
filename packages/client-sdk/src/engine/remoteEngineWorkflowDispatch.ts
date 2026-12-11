@@ -35,7 +35,10 @@ async function dispatchAsyncBackupStreamCommand(
     case "readBackupExportChunk":
       return {
         kind: "backupExportChunk",
-        result: await engine.readBackupExportChunk(command.sessionId),
+        result: await engine.readBackupExportChunk(
+          command.sessionId,
+          command.chunkIndex,
+        ),
       };
     case "finishBackupExport":
       return {
@@ -158,6 +161,11 @@ async function dispatchAsyncProjectionAndRemoteCommand(
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
+    case "takeRemoteWorkflowResult":
+      return {
+        kind: "remoteWorkflowResult",
+        result: await engine.takeRemoteWorkflowResult(command.workflowId),
+      };
   }
 }
 

@@ -339,17 +339,17 @@ fn streaming_encrypted_backup_round_trip_restores_data_bumps_all_slices_and_clea
     );
 }
 
+fn has_staged_stream_chunks(host: &NativeCallbackHost) -> bool {
+    host.blobs
+        .borrow()
+        .keys()
+        .any(|k| k.starts_with("tearleads-backup-stream:"))
+}
+
 #[test]
 fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes() {
     let blob_key_b64 = encode_canonical_base64(&[0x77_u8; 32]);
     let (host, mut state) = seed_host_with_blob(&blob_key_b64);
-
-    let has_staged_stream_chunks = |h: &NativeCallbackHost| {
-        h.blobs
-            .borrow()
-            .keys()
-            .any(|k| k.starts_with("tearleads-backup-stream:"))
-    };
 
     // Start an unencrypted export, verify staged chunks exist, then abort and verify cleanup.
     let exp = call_ok(
@@ -428,5 +428,52 @@ fn abort_and_clear_session_remove_staged_backup_chunks_and_validate_total_bytes(
     assert!(
         !has_staged_stream_chunks(&host),
         "clearSession must delete staged backup chunks"
+    );
+}
+
+#[test]
+fn migrate_schema_sweeps_orphaned_backup_stream_chunks_and_enforces_size_cap() {
+    let blob_key_b64 = encode_canonical_base64(&[0x78_u8; 32]);
+    let (host, mut state) = seed_host_with_blob(&blob_key_b64);
+
+    // Declared totalBytes exceeding 4 GiB cap is rejected.
+    let over_cap = call_state(
+        &host,
+        &mut state,
+        "beginBackupRestore",
+        &json!({ "allowUnencrypted": true, "totalBytes": 5_000_000_000_u64 }),
+    );
+    assert_eq!(over_cap["ok"], false);
+    assert_eq!(over_cap["code"], "invalid_params");
+
+    // Stage export and restore chunks, then drop WasmEngineState (simulating worker crash).
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "beginBackupExport",
+        &json!({ "allowUnencrypted": true, "includeBlobs": false, "chunkSizeBytes": 1024 }),
+    );
+    let rest = call_ok(
+        &host,
+        &mut state,
+        "beginBackupRestore",
+        &json!({ "allowUnencrypted": true }),
+    );
+    let rest_id = rest["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "appendBackupRestoreChunk",
+        &json!({ "sessionId": rest_id, "dataBase64": encode_canonical_base64(b"orphan-chunk") }),
+    );
+    assert!(has_staged_stream_chunks(&host));
+    drop(state);
+
+    // Fresh engine state opening against the same persistent host sweeps orphans on migrateSchema.
+    let mut fresh = WasmEngineState::new();
+    let _ = call_ok(&host, &mut fresh, "migrateSchema", &json!({}));
+    assert!(
+        !has_staged_stream_chunks(&host),
+        "migrateSchema must sweep orphaned staged backup chunks after a crash"
     );
 }

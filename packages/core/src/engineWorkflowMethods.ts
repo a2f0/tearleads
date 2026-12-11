@@ -14,6 +14,7 @@ import {
   decodeReadBackupExportChunk,
   decodeRecoveryFolders,
   decodeSetContainerPrimaryDocument,
+  decodeTakeRemoteWorkflowResult,
 } from "./engineWorkflowDecoders";
 import type { EngineWorkflowMethods } from "./engineWorkflowTypes";
 
@@ -91,9 +92,12 @@ function createBackupStreamMethods(
         callJson("finishBackupRestore", { sessionId }),
       );
     },
-    readBackupExportChunk(sessionId) {
+    readBackupExportChunk(sessionId, chunkIndex) {
       return decodeReadBackupExportChunk(
-        callJson("readBackupExportChunk", { sessionId }),
+        callJson("readBackupExportChunk", {
+          sessionId,
+          ...(chunkIndex !== undefined ? { chunkIndex } : {}),
+        }),
       );
     },
   };
@@ -161,6 +165,11 @@ export function createEngineWorkflowMethods(
         }),
       );
     },
+    takeRemoteWorkflowResult(workflowId) {
+      return decodeTakeRemoteWorkflowResult(
+        callJson("takeRemoteWorkflowResult", { workflowId }),
+      );
+    },
   };
 }
 
@@ -203,9 +212,12 @@ function createAsyncBackupStreamMethods(
         await callJson("finishBackupRestore", { sessionId }),
       );
     },
-    async readBackupExportChunk(sessionId) {
+    async readBackupExportChunk(sessionId, chunkIndex) {
       return decodeReadBackupExportChunk(
-        await callJson("readBackupExportChunk", { sessionId }),
+        await callJson("readBackupExportChunk", {
+          sessionId,
+          ...(chunkIndex !== undefined ? { chunkIndex } : {}),
+        }),
       );
     },
   };
@@ -276,6 +288,11 @@ export function createAsyncWorkflowMethods(
           ...params,
           runtimePeerSeed: params.runtimePeerSeed ?? runtimePeerSeed,
         }),
+      );
+    },
+    async takeRemoteWorkflowResult(workflowId) {
+      return decodeTakeRemoteWorkflowResult(
+        await callJson("takeRemoteWorkflowResult", { workflowId }),
       );
     },
   };

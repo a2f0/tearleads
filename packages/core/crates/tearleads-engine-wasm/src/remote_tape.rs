@@ -12,6 +12,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::commands_remote_auth::AuthWorkflowSpec;
@@ -127,6 +128,7 @@ impl fmt::Debug for RemoteTapeSpec {
 /// Per-page state for step-driven `syncOrgReadModel` (zero SQLite replay).
 #[derive(Debug)]
 pub(crate) struct OrgReadModelSyncOpState {
+    pub(crate) workflow_id: u64,
     pub(crate) request_id: u64,
     pub(crate) organization_id: String,
     pub(crate) now_iso: String,
@@ -137,18 +139,27 @@ pub(crate) struct OrgReadModelSyncOpState {
 /// In-flight state stored inside [`crate::sync_effects::PendingHttpOp::RemoteWorkflow`].
 pub(crate) enum RemoteWorkflowOpState {
     Tape {
+        workflow_id: u64,
         request_id: u64,
         pending_request_digest: [u8; 32],
         now_ms: u64,
         now_iso: String,
         completed: Vec<RecordedHttpStep>,
         rng_tape: Zeroizing<Vec<u8>>,
+        initial_held_citations: Option<Box<HeldProjectionCitations>>,
         spec: RemoteTapeSpec,
     },
     OrgReadModel(Box<OrgReadModelSyncOpState>),
 }
 
 impl RemoteWorkflowOpState {
+    pub(crate) const fn workflow_id(&self) -> u64 {
+        match self {
+            Self::Tape { workflow_id, .. } => *workflow_id,
+            Self::OrgReadModel(st) => st.workflow_id,
+        }
+    }
+
     pub(crate) const fn request_id(&self) -> u64 {
         match self {
             Self::Tape { request_id, .. } => *request_id,
@@ -296,6 +307,21 @@ pub(crate) fn encode_remote_workflow_result(
     ok: bool,
     payload: Value,
 ) -> Value {
+    encode_remote_workflow_result_flagged(kind, operation, request_id, ok, payload, false)
+}
+
+/// Formats a finished remote workflow envelope for `lastWorkflowResult`,
+/// optionally marking `sensitiveResultAvailable: true` when secret fields were
+/// stripped from broadcast status and stashed for one-shot caller claim.
+#[inline(never)]
+pub(crate) fn encode_remote_workflow_result_flagged(
+    kind: &'static str,
+    operation: &'static str,
+    request_id: Option<u64>,
+    ok: bool,
+    payload: Value,
+    sensitive_result_available: bool,
+) -> Value {
     let mut map = serde_json::Map::new();
     map.insert("kind".to_owned(), Value::String(kind.to_owned()));
     map.insert("operation".to_owned(), Value::String(operation.to_owned()));
@@ -303,6 +329,9 @@ pub(crate) fn encode_remote_workflow_result(
         map.insert("requestId".to_owned(), Value::from(id));
     }
     map.insert("ok".to_owned(), Value::Bool(ok));
+    if sensitive_result_available {
+        map.insert("sensitiveResultAvailable".to_owned(), Value::Bool(true));
+    }
     if ok {
         map.insert("data".to_owned(), payload);
     } else if let Value::Object(err_fields) = payload {

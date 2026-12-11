@@ -29,6 +29,7 @@ import type {
   EnginePolicyJournalStatusResult,
   EngineProjectionContainerNode,
   EngineRecoveryFolderSummary,
+  EngineRemoteWorkflowClaimResult,
   EngineSetContainerPrimaryDocumentResult,
 } from "./engineWorkflowTypes";
 
@@ -337,12 +338,15 @@ export function decodeRemoteWorkflowResult(
       ? null
       : reqNumber(rec, "requestId", kind);
   if (ok) {
+    const rawSensitive = prop(rec, "sensitiveResultAvailable");
+    const sensitiveResultAvailable = rawSensitive === true ? true : undefined;
     return {
       data: asRecord(prop(rec, "data"), `${kind}.data`),
       kind,
       ok: true,
       operation,
       requestId,
+      ...(sensitiveResultAvailable ? { sensitiveResultAvailable } : {}),
     };
   }
   const rawStatus = prop(rec, "status");
@@ -359,5 +363,27 @@ export function decodeRemoteWorkflowResult(
     operation,
     requestId,
     ...(status !== null ? { status } : {}),
+  };
+}
+
+export function decodeTakeRemoteWorkflowResult(
+  res: Record<string, unknown>,
+): EngineRemoteWorkflowClaimResult {
+  const ctx = "takeRemoteWorkflowResult";
+  const found = reqBoolean(res, "found", ctx);
+  const workflowId = reqNumber(res, "workflowId", ctx);
+  if (!found) {
+    return { found: false, workflowId };
+  }
+  const kind = reqString(res, "kind", ctx);
+  if (!isRemoteWorkflowKind(kind)) {
+    throw new Error(`Invalid takeRemoteWorkflowResult kind: ${kind}`);
+  }
+  return {
+    data: asRecord(prop(res, "data"), `${ctx}.data`),
+    found: true,
+    kind,
+    operation: reqString(res, "operation", ctx),
+    workflowId,
   };
 }

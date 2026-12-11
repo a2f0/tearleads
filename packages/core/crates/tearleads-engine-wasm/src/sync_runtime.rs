@@ -21,6 +21,7 @@ use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
+use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::sync_effects::{
     EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
 };
@@ -42,6 +43,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) driver: WasmSyncDriverState,
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
+    pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
 }
 
 impl WasmSyncRuntime {
@@ -51,6 +53,7 @@ impl WasmSyncRuntime {
             driver: WasmSyncDriverState::new(),
             pending_document_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
+            sensitive_workflow_results: SensitiveWorkflowStash::default(),
         }
     }
 
@@ -271,6 +274,7 @@ impl WasmSyncRuntime {
                 });
             }
         }
+        self.sensitive_workflow_results.clear();
         self.engine.enter_logged_out();
         self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
     }

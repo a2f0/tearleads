@@ -48,6 +48,11 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
         chunks.push(chunk.bytes);
         totalRead += chunk.byteLength;
         expect(chunk.bytesRead).toBe(totalRead);
+        if (chunk.chunkIndex === 0) {
+          const retry0 = src.readBackupExportChunk(started.sessionId, 0);
+          expect(retry0.bytes).toEqual(chunk.bytes);
+          expect(retry0.bytesRead).toBe(totalRead);
+        }
         if (chunk.done) {
           break;
         }
@@ -367,6 +372,46 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
         kind: "remoteOrgWorkflow",
         ok: true,
         operation: "billing",
+      });
+
+      // Sensitive workflow outputs (recoveryCodes) are stripped from broadcast
+      // lastWorkflowResult and claimed once via takeRemoteWorkflowResult(workflowId).
+      const regenStart = engine.remoteAuthWorkflow({
+        code: "123456",
+        method: "totp",
+        operation: "twoFactorRegenerateRecoveryCodes",
+      });
+      const regenEff = regenStart.effects.find((e) => e.type === "sendHttp");
+      expect(regenEff?.type).toBe("sendHttp");
+      if (regenEff?.type !== "sendHttp") {
+        throw new Error("Expected sendHttp effect for recovery codes");
+      }
+      const regenDone = engine.syncDeliverHttpResponse(regenEff.requestId, {
+        body: new TextEncoder().encode(
+          JSON.stringify({ recoveryCodes: ["REC-1111", "REC-2222"] }),
+        ),
+        headers: [{ name: "content-type", value: "application/json" }],
+        status: 200,
+      });
+      expect(regenDone.lastWorkflowResult).toMatchObject({
+        data: {},
+        kind: "remoteAuthWorkflow",
+        ok: true,
+        operation: "twoFactorRegenerateRecoveryCodes",
+        requestId: regenEff.requestId,
+        sensitiveResultAvailable: true,
+      });
+      const claimed = engine.takeRemoteWorkflowResult(regenEff.requestId);
+      expect(claimed).toEqual({
+        data: { recoveryCodes: ["REC-1111", "REC-2222"] },
+        found: true,
+        kind: "remoteAuthWorkflow",
+        operation: "twoFactorRegenerateRecoveryCodes",
+        workflowId: regenEff.requestId,
+      });
+      expect(engine.takeRemoteWorkflowResult(regenEff.requestId)).toEqual({
+        found: false,
+        workflowId: regenEff.requestId,
       });
     } finally {
       engine.close();

@@ -209,11 +209,33 @@ export interface EngineDiscardUnreadablePolicyJournalInput {
   readonly acknowledgeUnknownOutcome: boolean;
 }
 
+export type EngineWasmRemoteWorkflowKind =
+  | "remoteContainerMutation"
+  | "remoteAuthWorkflow"
+  | "remoteOrgWorkflow"
+  | "remoteRootAdmin";
+
+export type EngineRemoteWorkflowClaimResult =
+  | {
+      readonly found: false;
+      readonly workflowId: number;
+    }
+  | {
+      readonly found: true;
+      readonly workflowId: number;
+      readonly kind: EngineWasmRemoteWorkflowKind;
+      readonly operation: string;
+      readonly data: Readonly<Record<string, unknown>>;
+    };
+
 export interface EngineWorkflowMethods {
   beginBackupExport(
     options: EngineBackupStreamBeginExportOptions,
   ): EngineBackupStreamBeginExportResult;
-  readBackupExportChunk(sessionId: string): EngineBackupStreamReadChunkResult;
+  readBackupExportChunk(
+    sessionId: string,
+    chunkIndex?: number,
+  ): EngineBackupStreamReadChunkResult;
   finishBackupExport(sessionId: string): EngineBackupStreamFinishExportResult;
   beginBackupRestore(
     options?: EngineBackupStreamBeginRestoreOptions,
@@ -254,4 +276,10 @@ export interface EngineWorkflowMethods {
   discardUnreadablePolicyJournal(
     params: EngineDiscardUnreadablePolicyJournalInput,
   ): { readonly discarded: boolean };
+  /**
+   * Claims and zeroizes the unredacted sensitive result for a completed remote
+   * workflow (`sensitiveResultAvailable: true`) directly without broadcasting
+   * secrets on `syncStatus`.
+   */
+  takeRemoteWorkflowResult(workflowId: number): EngineRemoteWorkflowClaimResult;
 }

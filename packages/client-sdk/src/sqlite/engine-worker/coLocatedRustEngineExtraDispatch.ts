@@ -232,6 +232,7 @@ export function dispatchExtraEngineCommand(
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":
     case "remoteRootAdmin":
+    case "takeRemoteWorkflowResult":
       return dispatchWorkflowEngineCommand(engine, request, syncRunner);
     default:
       return dispatchOrgSliceExtra(engine, request);

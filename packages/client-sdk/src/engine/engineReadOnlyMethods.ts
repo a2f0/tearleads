@@ -42,4 +42,5 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "listSliceRevisions",
   "getSliceSnapshot",
   "syncStatus",
+  "takeRemoteWorkflowResult",
 ]);

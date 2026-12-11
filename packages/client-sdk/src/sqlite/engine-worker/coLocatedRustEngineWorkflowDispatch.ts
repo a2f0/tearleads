@@ -45,7 +45,10 @@ function dispatchBackupStreamCommand(
     case "readBackupExportChunk":
       return {
         kind: "backupExportChunk",
-        result: engine.readBackupExportChunk(request.sessionId),
+        result: engine.readBackupExportChunk(
+          request.sessionId,
+          request.chunkIndex,
+        ),
       };
     case "finishBackupExport":
       return {
@@ -165,6 +168,11 @@ function dispatchProjectionAndRemoteCommand(
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };
     }
+    case "takeRemoteWorkflowResult":
+      return {
+        kind: "remoteWorkflowResult",
+        result: engine.takeRemoteWorkflowResult(request.workflowId),
+      };
   }
 }
 

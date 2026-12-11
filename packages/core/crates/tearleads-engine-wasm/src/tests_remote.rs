@@ -228,8 +228,7 @@ fn remote_auth_register_works_unauthenticated_and_surfaces_legal_terms() {
 }
 
 #[test]
-fn remote_auth_sessions_and_two_factor_multi_step_work() {
-    let (signing_pub, signing_sec) = ml_dsa87_keygen(&[0x10_u8; 32]).unwrap();
+fn remote_auth_sessions_work() {
     let (host, mut state) = setup_sync(true);
     let list_start = call_ok(
         &host,
@@ -273,7 +272,12 @@ fn remote_auth_sessions_and_two_factor_multi_step_work() {
         list_done["result"]["lastWorkflowResult"]["data"]["sessions"][0]["id"],
         session_hex
     );
+}
 
+#[test]
+fn remote_auth_two_factor_redacts_secrets_and_claims_once() {
+    let (signing_pub, signing_sec) = ml_dsa87_keygen(&[0x10_u8; 32]).unwrap();
+    let (host, mut state) = setup_sync(true);
     let setup_start = call_ok(
         &host,
         &mut state,
@@ -309,11 +313,41 @@ fn remote_auth_sessions_and_two_factor_multi_step_work() {
             "setupChallenge": setup_challenge_hex
         }),
     );
-    assert_eq!(setup_done["result"]["lastWorkflowResult"]["ok"], true);
+    let wf = &setup_done["result"]["lastWorkflowResult"];
+    assert_eq!(wf["ok"], true);
     assert_eq!(
-        setup_done["result"]["lastWorkflowResult"]["data"]["setupChallenge"],
-        setup_challenge_hex
+        wf["requestId"], ch_id,
+        "multi-step workflow must report stable initial workflow id"
     );
+    assert_eq!(wf["sensitiveResultAvailable"], true);
+    assert_eq!(wf["data"]["setupChallenge"], setup_challenge_hex);
+    assert!(
+        wf["data"].get("secret").is_none() && wf["data"].get("otpauthUri").is_none(),
+        "broadcast lastWorkflowResult must redact secret and otpauthUri"
+    );
+
+    // Caller claims unredacted TOTP secret once via takeRemoteWorkflowResult.
+    let claimed = call_ok(
+        &host,
+        &mut state,
+        "takeRemoteWorkflowResult",
+        &json!({ "workflowId": ch_id }),
+    );
+    assert_eq!(claimed["result"]["found"], true);
+    assert_eq!(claimed["result"]["workflowId"], ch_id);
+    assert_eq!(claimed["result"]["data"]["secret"], "JBSWY3DPEHPK3PXP");
+    assert_eq!(
+        claimed["result"]["data"]["otpauthUri"],
+        "otpauth://totp/Tearleads?secret=JBSWY3DPEHPK3PXP"
+    );
+    // Second claim returns found: false (one-shot zeroized).
+    let second = call_ok(
+        &host,
+        &mut state,
+        "takeRemoteWorkflowResult",
+        &json!({ "workflowId": ch_id }),
+    );
+    assert_eq!(second["result"]["found"], false);
 }
 
 #[test]

@@ -62,6 +62,7 @@ use crate::commands_sync::{
     cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::remote_secrets::cmd_take_remote_workflow_result;
 use crate::session_state::WasmEngineState;
 
 /// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`].
@@ -115,7 +116,9 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         })),
         "installBlobKey" => cmd_install_blob_key(state, params),
         "clearSession" => Ok(cmd_clear_session(host, state)),
-        "migrateSchema" => cmd_migrate_schema(host),
+        "migrateSchema" => {
+            cmd_migrate_schema(host).inspect(|_| state.backup_sessions.sweep_orphaned_chunks(host))
+        }
         "upsertContainer" => cmd_upsert_container(host, params),
         "getContainer" => cmd_get_container(host, params),
         "listContainers" => cmd_list_containers(host, params),
@@ -205,6 +208,7 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
         "remoteRootAdmin" => cmd_remote_root_admin(host, state, params),
+        "takeRemoteWorkflowResult" => cmd_take_remote_workflow_result(state, params),
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
         "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),

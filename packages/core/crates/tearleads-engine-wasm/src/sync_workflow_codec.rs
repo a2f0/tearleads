@@ -43,7 +43,7 @@ pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Valu
         PendingHttpOp::RemoteWorkflow(r) => Some(json!({
             "kind": r.workflow_kind(),
             "operation": r.operation_name(),
-            "requestId": r.request_id(),
+            "requestId": r.workflow_id(),
             "ok": false,
             "error": "sync logged out while request was in flight",
         })),

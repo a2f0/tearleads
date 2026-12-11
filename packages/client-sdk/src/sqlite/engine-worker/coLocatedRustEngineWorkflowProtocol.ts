@@ -21,6 +21,7 @@ import type {
   EngineRemoteContainerMutationInput,
   EngineRemoteOrgWorkflowInput,
   EngineRemoteRootAdminInput,
+  EngineRemoteWorkflowClaimResult,
   EngineSetContainerPrimaryDocumentInput,
   EngineSetContainerPrimaryDocumentResult,
   EngineWasmBackupRestoreResult,
@@ -36,6 +37,7 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly id: number;
       readonly method: "readBackupExportChunk";
       readonly sessionId: string;
+      readonly chunkIndex?: number;
     }
   | {
       readonly id: number;
@@ -131,6 +133,11 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly id: number;
       readonly method: "remoteRootAdmin";
       readonly input: EngineRemoteRootAdminInput;
+    }
+  | {
+      readonly id: number;
+      readonly method: "takeRemoteWorkflowResult";
+      readonly workflowId: number;
     };
 
 type OmitWorkflowRequestId<T> = T extends { readonly id: number }
@@ -204,4 +211,8 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "policyJournalDiscarded";
       readonly discarded: boolean;
+    }
+  | {
+      readonly kind: "remoteWorkflowResult";
+      readonly result: EngineRemoteWorkflowClaimResult;
     };

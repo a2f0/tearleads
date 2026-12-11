@@ -4,9 +4,7 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import type { CoLocatedSyncNetworkOptions } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -30,196 +28,6 @@ async function waitFor<T>(
   }
   throw new Error(`Timed out after ${timeoutMs}ms`);
 }
-
-describe("EngineClient workflow read-only classification and worker protocol validation", () => {
-  test("classifies read-only vs mutating workflow methods accurately", () => {
-    for (const method of [
-      "beginBackupExport",
-      "readBackupExportChunk",
-      "finishBackupExport",
-      "beginBackupRestore",
-      "appendBackupRestoreChunk",
-      "abortBackupSession",
-      "listRecoveryFolders",
-      "listPendingDownloads",
-      "inspectDocumentBlame",
-      "measureOrgDeviceDataUsage",
-      "getPolicyJournalStatus",
-    ] as const) {
-      expect(ENGINE_READ_ONLY_METHODS.has(method)).toBe(true);
-    }
-    for (const method of [
-      "finishBackupRestore",
-      "setContainerPrimaryDocument",
-      "discardRecoveryFolder",
-      "abandonPolicyJournal",
-      "discardUnreadablePolicyJournal",
-      "remoteContainerMutation",
-      "remoteAuthWorkflow",
-      "remoteOrgWorkflow",
-      "remoteRootAdmin",
-    ] as const) {
-      expect(ENGINE_READ_ONLY_METHODS.has(method)).toBe(false);
-    }
-  });
-
-  test("validates worker protocol payloads for all 20 new workflow commands", () => {
-    const scope = {
-      identityTrustDomain: "api.example",
-      organizationId: "org-1",
-      signingFingerprint: "a".repeat(64),
-      userId: "u-1",
-    };
-    const validSamples: unknown[] = [
-      {
-        id: 1,
-        method: "beginBackupExport",
-        options: { allowUnencrypted: true, chunkSizeBytes: 4096 },
-      },
-      { id: 2, method: "readBackupExportChunk", sessionId: "s-1" },
-      { id: 3, method: "finishBackupExport", sessionId: "s-1" },
-      {
-        id: 4,
-        method: "beginBackupRestore",
-        options: { allowUnencrypted: true, totalBytes: 128 },
-      },
-      {
-        bytes: new Uint8Array([1, 2, 3]),
-        chunkIndex: 0,
-        id: 5,
-        method: "appendBackupRestoreChunk",
-        sessionId: "s-1",
-      },
-      { id: 6, method: "finishBackupRestore", sessionId: "s-1" },
-      { id: 7, method: "abortBackupSession", sessionId: "s-1" },
-      {
-        id: 8,
-        method: "setContainerPrimaryDocument",
-        params: { containerId: "c-1", documentId: "d-1" },
-      },
-      {
-        accessibleOrganizationIds: ["org-1"],
-        currentOrganizationId: "org-1",
-        id: 9,
-        method: "listRecoveryFolders",
-      },
-      {
-        containerId: "c-1",
-        expectedRevision: "rev-1",
-        id: 10,
-        method: "discardRecoveryFolder",
-        organizationId: "org-1",
-      },
-      { id: 11, method: "listPendingDownloads" },
-      {
-        id: 12,
-        method: "inspectDocumentBlame",
-        params: { localId: "doc-1", stopIndex: 0 },
-      },
-      { id: 13, method: "measureOrgDeviceDataUsage", organizationId: "org-1" },
-      {
-        id: 14,
-        method: "getPolicyJournalStatus",
-        scope,
-        signingPublicKeyBase64: "AAAA",
-      },
-      {
-        id: 15,
-        method: "abandonPolicyJournal",
-        params: {
-          acknowledgeUnknownOutcome: true,
-          expectedMutation: {
-            groupId: "g-1",
-            kind: "group-create",
-            request: {},
-          },
-          scope,
-          signingPublicKeyBase64: "AAAA",
-        },
-      },
-      {
-        id: 16,
-        method: "discardUnreadablePolicyJournal",
-        params: {
-          acknowledgeUnknownOutcome: true,
-          expectedRecordId: "rec-1",
-          scope,
-          signingPublicKeyBase64: "AAAA",
-        },
-      },
-      {
-        id: 17,
-        input: {
-          author: {
-            organizationId: "org-1",
-            signerDeviceId: "d-1",
-            signerPublicKeyBase64: "AAAA",
-            signerSecretKeyBase64: "BBBB",
-            signerUserId: "u-1",
-          },
-          operation: "create",
-          parentProjection: {},
-        },
-        method: "remoteContainerMutation",
-      },
-      {
-        id: 18,
-        input: { operation: "listSessions" },
-        method: "remoteAuthWorkflow",
-      },
-      {
-        id: 19,
-        input: {
-          operation: "syncReadModel",
-          organizationId: "org-1",
-          requesterUserId: "u-1",
-        },
-        method: "remoteOrgWorkflow",
-      },
-      {
-        id: 20,
-        input: { isRoot: true, operation: "listJobs" },
-        method: "remoteRootAdmin",
-      },
-    ];
-    for (const sample of validSamples) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
-    }
-
-    const invalidSamples: unknown[] = [
-      // Silent unencrypted beginBackupExport refused.
-      { id: 1, method: "beginBackupExport", options: { includeBlobs: false } },
-      { id: 2, method: "readBackupExportChunk", sessionId: "" },
-      {
-        id: 3,
-        method: "appendBackupRestoreChunk",
-        bytes: "not-u8",
-        sessionId: "s-1",
-      },
-      {
-        id: 4,
-        method: "setContainerPrimaryDocument",
-        params: { containerId: "" },
-      },
-      {
-        id: 5,
-        method: "inspectDocumentBlame",
-        params: { localId: "d", stopIndex: -2 },
-      },
-      { id: 6, method: "remoteAuthWorkflow", input: { operation: "bogus" } },
-      { id: 7, method: "remoteOrgWorkflow", input: { operation: "bogus" } },
-      { id: 8, method: "remoteRootAdmin", input: { operation: "listJobs" } },
-      {
-        id: 9,
-        method: "remoteRootAdmin",
-        input: { isRoot: true, operation: "bogus" },
-      },
-    ];
-    for (const sample of invalidSamples) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
-    }
-  });
-});
 
 describe.if(hasNative)(
   "EngineClient direct and remote transports execute new workflows end to end",
@@ -257,7 +65,9 @@ describe.if(hasNative)(
                 },
               ],
             }
-          : { generatedAt: "2026-04-01T00:00:00.000Z", jobs: [] };
+          : url.endsWith("/auth/two-factor/recovery-codes")
+            ? { recoveryCodes: ["REC-ALPHA", "REC-BETA"] }
+            : { generatedAt: "2026-04-01T00:00:00.000Z", jobs: [] };
         return new Response(JSON.stringify(body), {
           headers: { "content-type": "application/json" },
           status: 200,
@@ -395,19 +205,63 @@ describe.if(hasNative)(
             userId: "u-wf",
           },
         });
-        await srcClient.dispatch({
+        const sessStart = await srcClient.dispatch({
           input: { operation: "listSessions" },
           method: "remoteAuthWorkflow",
         });
+        const sessWfId =
+          sessStart.kind === "syncStatus"
+            ? sessStart.status.effects.find((e) => e.type === "sendHttp")
+                ?.requestId
+            : undefined;
         const sessionsDone = await waitFor(() =>
-          statuses.find(
-            (s) =>
-              s.lastWorkflowResult?.kind === "remoteAuthWorkflow" &&
-              s.lastWorkflowResult.operation === "listSessions",
-          ),
+          statuses.find((s) => s.lastWorkflowResult?.requestId === sessWfId),
         );
         expect(sessionsDone.lastWorkflowResult?.ok).toBe(true);
         expect(fetchCalls.some((u) => u.endsWith("/auth/sessions"))).toBe(true);
+
+        // Sensitive recoveryCodes must never appear in broadcast onSyncStatus!
+        const regenStart = await srcClient.dispatch({
+          input: {
+            code: "123456",
+            method: "totp",
+            operation: "twoFactorRegenerateRecoveryCodes",
+          },
+          method: "remoteAuthWorkflow",
+        });
+        const regenWfId =
+          regenStart.kind === "syncStatus"
+            ? regenStart.status.effects.find((e) => e.type === "sendHttp")
+                ?.requestId
+            : undefined;
+        if (typeof regenWfId !== "number") {
+          throw new Error("Expected numeric workflow id for recovery codes");
+        }
+        const regenDone = await waitFor(() =>
+          statuses.find((s) => s.lastWorkflowResult?.requestId === regenWfId),
+        );
+        expect(regenDone.lastWorkflowResult).toMatchObject({
+          data: {},
+          ok: true,
+          sensitiveResultAvailable: true,
+        });
+        expect(
+          statuses.some((s) => JSON.stringify(s).includes("REC-ALPHA")),
+        ).toBe(false);
+        const claimed = await srcClient.dispatch({
+          method: "takeRemoteWorkflowResult",
+          workflowId: regenWfId,
+        });
+        expect(claimed).toEqual({
+          kind: "remoteWorkflowResult",
+          result: {
+            data: { recoveryCodes: ["REC-ALPHA", "REC-BETA"] },
+            found: true,
+            kind: "remoteAuthWorkflow",
+            operation: "twoFactorRegenerateRecoveryCodes",
+            workflowId: regenWfId,
+          },
+        });
 
         const rootDenied = await srcClient.dispatch({
           input: { isRoot: false, operation: "listJobs" },

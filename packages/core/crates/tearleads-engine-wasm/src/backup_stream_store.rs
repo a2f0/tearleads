@@ -21,6 +21,9 @@ pub(crate) const MIN_STREAM_CHUNK_BYTES: usize = 1024;
 pub(crate) const MAX_STREAM_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_STREAM_CHUNK_BASE64_LEN: usize = MAX_STREAM_CHUNK_BYTES.div_ceil(3) * 4;
 pub(crate) const MAX_STREAM_TOTAL_CHUNKS: usize = 65_536;
+/// Hard cap on total bytes staged by a single streaming backup restore session (4 GiB).
+pub(crate) const MAX_STREAM_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const BACKUP_STREAM_INDEX_KEY: &str = "tearleads-backup-stream:index";
 
 pub(crate) fn export_chunk_key(session_id: &str, chunk_index: usize) -> String {
     format!("tearleads-backup-stream:export:{session_id}:{chunk_index}")
@@ -137,6 +140,74 @@ impl BackupStreamSessionStore {
         for (session_id, session) in drained {
             cleanup_session_chunks(host, &session_id, &session);
         }
+        self.sync_staging_index(host);
+    }
+
+    /// Persists the list of active staged sessions to `tearleads-backup-stream:index`
+    /// (or removes the index blob when empty) so a later engine start can sweep
+    /// chunks abandoned by an abrupt worker crash or process termination.
+    pub(crate) fn sync_staging_index<H: EngineHostCallbacks>(&self, host: &H) {
+        if self.sessions.is_empty() {
+            let _ = host.delete_blob_direct(BACKUP_STREAM_INDEX_KEY);
+            return;
+        }
+        let entries: Vec<Value> = self
+            .sessions
+            .iter()
+            .map(|(id, session)| match session {
+                BackupStreamSession::Export(exp) => serde_json::json!({
+                    "id": id,
+                    "kind": "export",
+                    "chunks": exp.chunk_count,
+                }),
+                BackupStreamSession::Restore(res) => serde_json::json!({
+                    "id": id,
+                    "kind": "restore",
+                    "chunks": res.chunks.len(),
+                }),
+            })
+            .collect();
+        if let Ok(bytes) = serde_json::to_vec(&serde_json::json!({ "sessions": entries })) {
+            let _ = host.write_blob_direct(BACKUP_STREAM_INDEX_KEY, &bytes);
+        }
+    }
+
+    /// Deletes staged backup chunks recorded in `tearleads-backup-stream:index`
+    /// that do not belong to any active in-memory session (e.g. after a crash).
+    pub(crate) fn sweep_orphaned_chunks<H: EngineHostCallbacks>(&self, host: &H) {
+        let Ok(Some(raw)) = host.read_blob_direct(BACKUP_STREAM_INDEX_KEY) else {
+            return;
+        };
+        let Ok(parsed) = serde_json::from_slice::<Value>(&raw) else {
+            let _ = host.delete_blob_direct(BACKUP_STREAM_INDEX_KEY);
+            return;
+        };
+        if let Some(entries) = parsed.get("sessions").and_then(Value::as_array) {
+            for entry in entries {
+                let Some(id) = entry.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                if self.sessions.contains_key(id) {
+                    continue;
+                }
+                let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("");
+                let chunks = entry
+                    .get("chunks")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(0)
+                    .min(MAX_STREAM_TOTAL_CHUNKS);
+                for idx in 0..chunks {
+                    let key = match kind {
+                        "export" => export_chunk_key(id, idx),
+                        "restore" => restore_chunk_key(id, idx),
+                        _ => continue,
+                    };
+                    let _ = host.delete_blob_direct(&key);
+                }
+            }
+        }
+        self.sync_staging_index(host);
     }
 
     pub(crate) fn alloc_session_id<H: EngineHostCallbacks>(

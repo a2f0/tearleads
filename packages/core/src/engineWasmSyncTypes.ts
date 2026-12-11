@@ -4,6 +4,9 @@ import type {
   EngineRemoteOrgWorkflowInput,
   EngineRemoteRootAdminInput,
 } from "./engineRemoteWorkflowTypes";
+import type { EngineWasmRemoteWorkflowKind } from "./engineWorkflowTypes";
+
+export type { EngineWasmRemoteWorkflowKind } from "./engineWorkflowTypes";
 
 export interface EngineWasmSyncConfig {
   readonly apiOrigin: string;
@@ -136,12 +139,6 @@ export type EngineWasmContainerProjectionItem =
       readonly failure: EngineWasmProjectionFailure;
     };
 
-export type EngineWasmRemoteWorkflowKind =
-  | "remoteContainerMutation"
-  | "remoteAuthWorkflow"
-  | "remoteOrgWorkflow"
-  | "remoteRootAdmin";
-
 export type EngineWasmSyncWorkflowResult =
   | {
       readonly kind: "documentPullPage";
@@ -201,6 +198,13 @@ export type EngineWasmSyncWorkflowResult =
       readonly requestId: number | null;
       readonly ok: true;
       readonly data: Readonly<Record<string, unknown>>;
+      /**
+       * `true` when secret fields (`secret`, `otpauthUri`, `recoveryCodes`,
+       * `deviceToken`, `containerKekBase64`, `metadataDocumentDekBase64`, etc.)
+       * were stripped from broadcast status and stashed for one-shot retrieval
+       * via `takeRemoteWorkflowResult(requestId)`.
+       */
+      readonly sensitiveResultAvailable?: boolean;
     }
   | {
       readonly kind: EngineWasmRemoteWorkflowKind;

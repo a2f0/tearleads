@@ -375,6 +375,16 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     assert!(url1.ends_with("/containers/ctr-root/share"));
     assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 1);
 
+    // Concurrent background sync inserting a fresh citation between steps must NOT
+    // trigger replay_diverged (step replay uses the frozen start-time snapshot)
+    // and must be preserved when the completed workflow merges its citation delta.
+    let concurrent_hash = "e".repeat(64);
+    state.sync.as_mut().unwrap().insert_test_held_bundle(
+        concurrent_hash.clone(),
+        json!({ "manifestHash": concurrent_hash }),
+    );
+    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 2);
+
     // Deliver 409 container_ancestor_rekeys_required -> triggers projection query step 2a.
     let proj_step = deliver_json(
         &host,
@@ -402,7 +412,7 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     let (retry_proj_req_id, retry_proj_url, _) = first_send_http_with_body(&retry_proj_step);
     assert!(retry_proj_url.ends_with("/containers/writer-projections/query"));
     // Eviction in held_scratch must NOT be committed while workflow is in flight!
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 1);
+    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 2);
 
     // Deliver valid projection query response -> yields retry share step 3.
     let step3 = deliver_json(
@@ -414,7 +424,7 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     );
     let (req3_id, url3, body3) = first_send_http_with_body(&step3);
     assert!(url3.ends_with("/containers/ctr-root/share"));
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 1);
+    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 2);
     // Retry share must draw fresh RNG entropy (distinct ciphertext) rather than reusing step 1's.
     assert_ne!(body1["wraps"], body3["wraps"]);
 
@@ -424,9 +434,14 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     let wf = &done["result"]["lastWorkflowResult"];
     assert_eq!(wf["kind"], "remoteContainerMutation");
     assert_eq!(wf["operation"], "share");
+    assert_eq!(
+        wf["requestId"], req1_id,
+        "multi-step mutation must report initial workflow id"
+    );
     assert_eq!(wf["ok"], true);
     assert_eq!(wf["data"]["ack"]["manifestEpoch"], 2);
-    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 0);
+    // stale_hash evicted while concurrent_hash inserted mid-flight is preserved!
+    assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 1);
 
     // Bob unwraps the shared container KEK and recovers the exact root KEK.
     let bob_wrap = body3["wraps"]

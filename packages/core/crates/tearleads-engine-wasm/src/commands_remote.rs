@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::admin::org_read_model::OrgReadModelReconciler;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
 
 use crate::commands::{opt_str, req_str};
@@ -16,17 +16,15 @@ use crate::commands_remote_auth::{execute_auth_workflow, parse_auth_workflow_spe
 use crate::commands_remote_containers::{
     execute_container_mutation, parse_container_mutation_spec,
 };
-use crate::commands_remote_org::{
-    OrgReadModelPageOutcome, apply_org_read_model_page, execute_org_workflow,
-    parse_org_workflow_spec,
-};
+use crate::commands_remote_org::{execute_org_workflow, parse_org_workflow_spec};
 use crate::commands_remote_root::{execute_root_admin, parse_root_admin_spec};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
+use crate::remote_secrets::apply_held_citations_delta;
 use crate::remote_tape::{
-    MAX_REMOTE_WORKFLOW_STEPS, OrgReadModelSyncOpState, RecordedHttpStep, RemoteStepOutcome,
-    RemoteTapeSpec, RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
+    MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
+    RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
     encode_sync_error_payload, http_request_digest, push_invalidation_effect,
     run_in_remote_savepoint,
 };
@@ -116,8 +114,18 @@ pub(crate) fn cmd_remote_root_admin<H: EngineHostCallbacks>(
     start_tape_cmd(host, state, params, spec, true)
 }
 
+struct TapeStepInput<'a> {
+    spec: &'a RemoteTapeSpec,
+    now_ms: u64,
+    now_iso: &'a str,
+    initial_held: Option<&'a HeldProjectionCitations>,
+}
+
 impl WasmSyncRuntime {
-    fn ensure_remote_slot(&self, requires_session: bool) -> Result<(), (&'static str, String)> {
+    pub(crate) fn ensure_remote_slot(
+        &self,
+        requires_session: bool,
+    ) -> Result<(), (&'static str, String)> {
         self.engine
             .ensure_active()
             .map_err(|e| ("sync_error", e.to_string()))?;
@@ -137,7 +145,7 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    fn build_step_sync_client<'a>(
+    pub(crate) fn build_step_sync_client<'a>(
         &self,
         http: &'a mut StepHttpPort,
         clock: &'a FixedClock,
@@ -162,19 +170,28 @@ impl WasmSyncRuntime {
         let operation = spec.operation_name();
         let mut rng_tape = Zeroizing::new(Vec::new());
         let mut completed = Vec::new();
-        let outcome =
-            self.run_tape_step(host, &spec, now_ms, &now_iso, &mut completed, &mut rng_tape);
+        let initial_held_citations = matches!(&spec, RemoteTapeSpec::ContainerMutation(_))
+            .then(|| Box::new(self.engine.held_citations_mut().clone()));
+        let step_input = TapeStepInput {
+            spec: &spec,
+            now_ms,
+            now_iso: &now_iso,
+            initial_held: initial_held_citations.as_deref(),
+        };
+        let outcome = self.run_tape_step(host, &step_input, &mut completed, &mut rng_tape);
         match outcome {
             RemoteStepOutcome::Yield(request) => {
-                let request_id = self.driver.alloc_request_id();
+                let workflow_id = self.driver.alloc_request_id();
                 let pending_request_digest = http_request_digest(&request);
                 let op = RemoteWorkflowOpState::Tape {
-                    request_id,
+                    workflow_id,
+                    request_id: workflow_id,
                     pending_request_digest,
                     now_ms,
                     now_iso,
                     completed,
                     rng_tape,
+                    initial_held_citations,
                     spec,
                 };
                 Ok(self.emit_remote_http(op, request))
@@ -190,40 +207,20 @@ impl WasmSyncRuntime {
             } => {
                 let mut effects = Vec::new();
                 push_invalidation_effect(&mut effects, &invalidate_slices);
-                let wf = encode_remote_workflow_result(kind, operation, None, ok, payload);
+                let wf = self.sensitive_workflow_results.finalize_result(
+                    || self.driver.alloc_request_id(),
+                    kind,
+                    operation,
+                    None,
+                    ok,
+                    payload,
+                );
                 Ok(self.status_json_with_workflow(&effects, Some(&wf)))
             }
         }
     }
 
-    pub(crate) fn start_org_read_model_sync<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        organization_id: String,
-        requester_user_id: &str,
-        now_iso: String,
-    ) -> Result<Value, (&'static str, String)> {
-        self.ensure_remote_slot(true)?;
-        let mut storage = HostStoragePort::new(host);
-        let reconciler =
-            OrgReadModelReconciler::start(&mut storage, &organization_id, requester_user_id)
-                .map_err(|e| ("org_error", e.to_string()))?;
-        let path_and_query = reconciler.next_request_path();
-        let request = self
-            .capture_admin_get(host.now_ms(), &path_and_query)
-            .map_err(|e| ("sync_error", e.to_string()))?;
-        let request_id = self.driver.alloc_request_id();
-        let op = RemoteWorkflowOpState::OrgReadModel(Box::new(OrgReadModelSyncOpState {
-            request_id,
-            organization_id,
-            now_iso,
-            path_and_query,
-            reconciler,
-        }));
-        Ok(self.emit_remote_http(op, request))
-    }
-
-    fn schedule_remote_http(
+    pub(crate) fn schedule_remote_http(
         &mut self,
         op: RemoteWorkflowOpState,
         request: HttpRequest,
@@ -240,28 +237,14 @@ impl WasmSyncRuntime {
         });
     }
 
-    fn emit_remote_http(&mut self, op: RemoteWorkflowOpState, request: HttpRequest) -> Value {
+    pub(crate) fn emit_remote_http(
+        &mut self,
+        op: RemoteWorkflowOpState,
+        request: HttpRequest,
+    ) -> Value {
         let mut effects = Vec::new();
         self.schedule_remote_http(op, request, &mut effects);
         self.status_json(&effects)
-    }
-
-    fn capture_admin_get(
-        &self,
-        now_ms: u64,
-        path_and_query: &str,
-    ) -> Result<HttpRequest, SyncError> {
-        let clock = FixedClock(now_ms);
-        let mut http = StepHttpPort::capture();
-        let sync_client = self.build_step_sync_client(&mut http, &clock)?;
-        let mut admin = AdminHttpClient::from_sync_client(sync_client);
-        let res = admin.get_json(path_and_query, true);
-        drop(admin);
-        http.take_captured().ok_or_else(|| {
-            res.err().unwrap_or_else(|| {
-                SyncError::Protocol("failed to capture admin GET HTTP request".to_owned())
-            })
-        })
     }
 
     /// Resumes an in-flight remote workflow with one delivered HTTP response/error.
@@ -276,13 +259,15 @@ impl WasmSyncRuntime {
     ) -> Option<Value> {
         match op {
             RemoteWorkflowOpState::Tape {
-                request_id,
+                workflow_id,
                 pending_request_digest,
                 now_ms,
                 now_iso,
                 mut completed,
                 mut rng_tape,
+                initial_held_citations,
                 spec,
+                ..
             } => {
                 let kind = spec.workflow_kind();
                 let operation = spec.operation_name();
@@ -297,29 +282,30 @@ impl WasmSyncRuntime {
                     return Some(encode_remote_workflow_result(
                         kind,
                         operation,
-                        Some(request_id),
+                        Some(workflow_id),
                         false,
                         json!({ "error": msg }),
                     ));
                 }
-                match self.run_tape_step(
-                    host,
-                    &spec,
+                let step_input = TapeStepInput {
+                    spec: &spec,
                     now_ms,
-                    &now_iso,
-                    &mut completed,
-                    &mut rng_tape,
-                ) {
+                    now_iso: &now_iso,
+                    initial_held: initial_held_citations.as_deref(),
+                };
+                match self.run_tape_step(host, &step_input, &mut completed, &mut rng_tape) {
                     RemoteStepOutcome::Yield(next_request) => {
                         let next_id = self.driver.alloc_request_id();
                         let next_digest = http_request_digest(&next_request);
                         let next_op = RemoteWorkflowOpState::Tape {
+                            workflow_id,
                             request_id: next_id,
                             pending_request_digest: next_digest,
                             now_ms,
                             now_iso,
                             completed,
                             rng_tape,
+                            initial_held_citations,
                             spec,
                         };
                         self.schedule_remote_http(next_op, next_request, effects);
@@ -328,7 +314,7 @@ impl WasmSyncRuntime {
                     RemoteStepOutcome::Diverged(msg) => Some(encode_diverged_result(
                         kind,
                         operation,
-                        Some(request_id),
+                        Some(workflow_id),
                         &msg,
                     )),
                     RemoteStepOutcome::Finished {
@@ -337,10 +323,11 @@ impl WasmSyncRuntime {
                         invalidate_slices,
                     } => {
                         push_invalidation_effect(effects, &invalidate_slices);
-                        Some(encode_remote_workflow_result(
+                        Some(self.sensitive_workflow_results.finalize_result(
+                            || self.driver.alloc_request_id(),
                             kind,
                             operation,
-                            Some(request_id),
+                            Some(workflow_id),
                             ok,
                             payload,
                         ))
@@ -353,63 +340,18 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn deliver_org_read_model_page<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        mut st: OrgReadModelSyncOpState,
-        response: Result<HttpResponse, PortError>,
-        effects: &mut Vec<HostEffect>,
-    ) -> Option<Value> {
-        let clock = FixedClock(host.now_ms());
-        let mut http = StepHttpPort::replay(response);
-        let page_result = self
-            .build_step_sync_client(&mut http, &clock)
-            .and_then(|sc| {
-                AdminHttpClient::from_sync_client(sc).get_json(&st.path_and_query, true)
-            });
-        match apply_org_read_model_page(host, &mut st, page_result) {
-            OrgReadModelPageOutcome::FetchNext(path_and_query) => {
-                match self.capture_admin_get(host.now_ms(), &path_and_query) {
-                    Ok(next_request) => {
-                        st.request_id = self.driver.alloc_request_id();
-                        st.path_and_query = path_and_query;
-                        self.schedule_remote_http(
-                            RemoteWorkflowOpState::OrgReadModel(Box::new(st)),
-                            next_request,
-                            effects,
-                        );
-                        None
-                    }
-                    Err(err) => Some(encode_remote_workflow_result(
-                        "remoteOrgWorkflow",
-                        "syncReadModel",
-                        Some(st.request_id),
-                        false,
-                        encode_sync_error_payload(&err),
-                    )),
-                }
-            }
-            OrgReadModelPageOutcome::Finished { result, invalidate } => {
-                push_invalidation_effect(effects, invalidate);
-                Some(result)
-            }
-        }
-    }
-
     fn run_tape_step<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        spec: &RemoteTapeSpec,
-        now_ms: u64,
-        now_iso: &str,
+        input: &TapeStepInput<'_>,
         completed: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
     ) -> RemoteStepOutcome {
         let mut storage = HostStoragePort::new(host);
-        let clock = FixedClock(now_ms);
+        let clock = FixedClock(input.now_ms);
         let api_origin = self.engine.config().api_origin.clone();
         let session_snapshot = self.engine.session().cloned();
-        let mut held_scratch = self.engine.held_citations_mut().clone();
+        let mut held_scratch = input.initial_held.cloned().unwrap_or_default();
         let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|step| {
             step.response
                 .as_ref()
@@ -425,17 +367,17 @@ impl WasmSyncRuntime {
                 if let Some(ref s) = session_snapshot {
                     sync_client.set_session(s.clone())?;
                 }
-                match spec {
+                match input.spec {
                     RemoteTapeSpec::ContainerMutation(s) => execute_container_mutation(
                         tx,
                         &mut sync_client,
                         &mut rng,
                         &mut held_scratch,
                         s,
-                        now_iso,
+                        input.now_iso,
                     ),
                     RemoteTapeSpec::AuthWorkflow(s) => {
-                        execute_auth_workflow(tx, &mut sync_client, &mut rng, s, now_iso)
+                        execute_auth_workflow(tx, &mut sync_client, &mut rng, s, input.now_iso)
                     }
                     RemoteTapeSpec::OrgWorkflow(s) => {
                         let mut admin = AdminHttpClient::from_sync_client(sync_client);
@@ -443,8 +385,8 @@ impl WasmSyncRuntime {
                             tx,
                             &mut admin,
                             s,
-                            now_ms,
-                            now_iso,
+                            input.now_ms,
+                            input.now_iso,
                             last_ok_body.as_deref().map(Vec::as_slice),
                         )
                     }
@@ -488,9 +430,9 @@ impl WasmSyncRuntime {
         });
 
         if matches!(step_result, RemoteStepOutcome::Finished { ok: true, .. })
-            && matches!(spec, RemoteTapeSpec::ContainerMutation(_))
+            && let Some(initial) = input.initial_held
         {
-            *self.engine.held_citations_mut() = held_scratch;
+            apply_held_citations_delta(self.engine.held_citations_mut(), initial, held_scratch);
         }
         step_result
     }

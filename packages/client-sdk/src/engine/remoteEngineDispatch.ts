@@ -406,6 +406,7 @@ function dispatchExtraCommand(
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":
     case "remoteRootAdmin":
+    case "takeRemoteWorkflowResult":
       return dispatchAsyncWorkflowCommand(
         engine,
         command,
