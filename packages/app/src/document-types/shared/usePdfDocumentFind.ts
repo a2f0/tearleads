@@ -12,6 +12,7 @@ import { useDocumentFindInitialQuery } from "./find/DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./find/DocumentFindScope";
 import {
   type DocumentFindEvent,
+  type DocumentFindOpenOptions,
   type DocumentFindState,
   INITIAL_DOCUMENT_FIND_STATE,
   transitionDocumentFind,
@@ -33,7 +34,10 @@ export interface PdfDocumentFindModel {
   readonly matchCase: boolean;
   readonly matchCount: number;
   readonly next: () => void;
-  readonly open: (initialQuery?: string) => void;
+  readonly open: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
   readonly pending: boolean;
   readonly previous: () => void;
   readonly query: string;
@@ -129,7 +133,7 @@ function usePdfFindActions(params: {
   });
 
   const open = useCallback(
-    (initialQuery?: string) => {
+    (initialQuery?: string, options?: DocumentFindOpenOptions) => {
       const current = stateRef.current;
       const nextQuery =
         initialQuery && initialQuery.length > 0
@@ -138,7 +142,12 @@ function usePdfFindActions(params: {
             ? current.query
             : current.lastQuery;
       const shouldSearch = nextQuery.length > 0 && eventBusRef.current !== null;
-      dispatch({ initialQuery, pending: shouldSearch, type: "opened" });
+      dispatch({
+        focus: options?.focus,
+        initialQuery,
+        pending: shouldSearch,
+        type: "opened",
+      });
       if (shouldSearch && eventBusRef.current) {
         dispatchPdfFindCommand(eventBusRef.current, {
           matchCase: current.matchCase,
@@ -175,7 +184,10 @@ function usePdfFindActions(params: {
 function useApplyInitialPdfFindQuery(params: {
   readonly eventBusRef: RefObject<PdfFindEventBus | null>;
   readonly findEnabled: boolean;
-  readonly open: (initialQuery?: string) => void;
+  readonly open: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
 }): void {
   const { eventBusRef, findEnabled, open } = params;
   const initialFind = useDocumentFindInitialQuery();

@@ -14,6 +14,7 @@ import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
   type DocumentFindEvent,
+  type DocumentFindOpenOptions,
   type DocumentFindState,
   INITIAL_DOCUMENT_FIND_STATE,
   transitionDocumentFind,
@@ -39,7 +40,10 @@ export interface DomDocumentFindModel {
   readonly matchCase: boolean;
   readonly matchCount: number;
   readonly next: () => void;
-  readonly open: (initialQuery?: string) => void;
+  readonly open: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
   readonly previous: () => void;
   readonly query: string;
   readonly setQuery: (query: string) => void;
@@ -70,8 +74,8 @@ function useDomFindActions(params: {
   const { dispatch, onCloseRestoreFocus, stateRef } = params;
 
   const open = useCallback(
-    (initialQuery?: string) => {
-      dispatch({ initialQuery, type: "opened" });
+    (initialQuery?: string, options?: DocumentFindOpenOptions) => {
+      dispatch({ focus: options?.focus, initialQuery, type: "opened" });
     },
     [dispatch],
   );

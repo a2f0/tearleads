@@ -228,9 +228,9 @@
 }
 
 /*
- * A folder or document header keeps its name, search box, and menu on one row:
- * the trailing group stays unwrapped and centres on the header, and the name
- * truncates before the box narrows.
+ * A folder or document header keeps its name, search box, and menu on one row
+ * while they fit: the trailing group stays unwrapped and centres on the header,
+ * and the name truncates before the box narrows.
  */
 .mini-app-header .explorer-detail-header-actions {
   flex: 0 1 auto;
@@ -244,14 +244,24 @@
 }
 
 /*
- * A phone has no room beside the title for the Find box, let alone an open
- * Find's count and steppers, so a document header with a Find box always gives
- * its controls a row of their own, the box filling what the menu leaves.
+ * A document's Find controls keep the title a readable stretch of their row: a
+ * header too narrow for both, as in a narrow window once Find opens, gives the
+ * controls a row of their own under the title rather than clipping them.
  */
-.routed-pane--mobile .explorer-document-header:has(.document-find-bar) {
+.explorer-document-header:has(.document-find-bar) {
   flex-wrap: wrap;
 }
 
+.explorer-document-header:has(.document-find-bar) > .mini-app-header-copy {
+  flex: 1 1 8rem;
+}
+
+.explorer-document-header:has(.document-find-bar)
+  > .explorer-detail-header-actions {
+  margin-inline-start: auto;
+}
+
+/* A phone always gives them that row, the box filling what the menu leaves. */
 .routed-pane--mobile
   .explorer-document-header:has(.document-find-bar)
   > .explorer-detail-header-actions {

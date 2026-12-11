@@ -12,6 +12,7 @@ import {
   formatDocumentFindMatchCount,
 } from "./documentFindLabels";
 import "./DocumentFindBar.css";
+import type { DocumentFindOpenOptions } from "./documentFindMachine";
 
 export type DocumentFindCloseReason =
   | "bar-close"
@@ -25,7 +26,10 @@ export type DocumentFindCloseReason =
  */
 export interface DocumentFindHeaderPlacement {
   readonly isOpen: boolean;
-  readonly onOpen: (initialQuery?: string) => void;
+  readonly onOpen: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
 }
 
 export interface DocumentFindBarProps {
@@ -181,14 +185,13 @@ function DocumentFindBarActions(params: {
 function DocumentFindQueryInput(params: {
   readonly header: DocumentFindHeaderPlacement | undefined;
   readonly inputRef: RefObject<HTMLInputElement | null>;
-  readonly keepCaretRef: RefObject<boolean>;
   readonly onClose: (reason?: DocumentFindCloseReason) => void;
   readonly onNext: () => void;
   readonly onPrevious: () => void;
   readonly onQueryChange: (query: string) => void;
   readonly query: string;
 }) {
-  const { header, keepCaretRef } = params;
+  const { header } = params;
   // Only a closed header box: tabbing past it leaves Find closed.
   const closedHeader = header !== undefined && !header.isOpen ? header : null;
   const input = (
@@ -197,21 +200,13 @@ function DocumentFindQueryInput(params: {
       className="document-find-input"
       onChange={(event) => {
         if (closedHeader) {
-          // Typing opens Find on the text; keep the caret after it.
-          keepCaretRef.current = true;
-          closedHeader.onOpen(event.target.value);
+          // Typing opens Find on the text, the caret staying where it is.
+          closedHeader.onOpen(event.target.value, { focus: false });
           return;
         }
         params.onQueryChange(event.target.value);
       }}
-      onClick={
-        closedHeader
-          ? () => {
-              keepCaretRef.current = false;
-              closedHeader.onOpen();
-            }
-          : undefined
-      }
+      onClick={closedHeader ? () => closedHeader.onOpen() : undefined}
       onKeyDown={
         closedHeader
           ? undefined
@@ -240,11 +235,9 @@ function DocumentFindQueryInput(params: {
   );
 }
 
-// Focus and select the query whenever Find is opened or re-requested, except
-// when typing into the header box opened it: the caret stays after the text.
+// Focus and select the query whenever Find is opened or re-requested.
 function useDocumentFindInputFocus(
   inputRef: RefObject<HTMLInputElement | null>,
-  keepCaretRef: RefObject<boolean>,
   focusRevision: number,
 ): void {
   useEffect(() => {
@@ -256,12 +249,8 @@ function useDocumentFindInputFocus(
       return;
     }
     input.focus();
-    if (keepCaretRef.current) {
-      keepCaretRef.current = false;
-      return;
-    }
     input.select();
-  }, [focusRevision, inputRef, keepCaretRef]);
+  }, [focusRevision, inputRef]);
 }
 
 /**
@@ -290,8 +279,7 @@ export function DocumentFindBar(props: DocumentFindBarProps) {
     truncated = false,
   } = props;
   const inputRef = useRef<HTMLInputElement>(null);
-  const keepCaretRef = useRef(false);
-  useDocumentFindInputFocus(inputRef, keepCaretRef, focusRevision);
+  useDocumentFindInputFocus(inputRef, focusRevision);
   const isOpen = header?.isOpen ?? true;
 
   const countLabel = formatDocumentFindMatchCount({
@@ -319,7 +307,6 @@ export function DocumentFindBar(props: DocumentFindBarProps) {
       <DocumentFindQueryInput
         header={header}
         inputRef={inputRef}
-        keepCaretRef={keepCaretRef}
         onClose={onClose}
         onNext={onNext}
         onPrevious={onPrevious}

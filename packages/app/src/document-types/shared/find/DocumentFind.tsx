@@ -4,6 +4,7 @@ import {
   type DocumentFindCloseReason,
 } from "./DocumentFindBar";
 import { useDocumentFindHeaderSlot } from "./DocumentFindScope";
+import type { DocumentFindOpenOptions } from "./documentFindMachine";
 
 /** The part of a document's Find controller its bar draws and drives. */
 export interface DocumentFindBarModel {
@@ -16,7 +17,10 @@ export interface DocumentFindBarModel {
   readonly matchCase: boolean;
   readonly matchCount: number;
   readonly next: () => void;
-  readonly open: (initialQuery?: string) => void;
+  readonly open: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
   readonly pending?: boolean | undefined;
   readonly previous: () => void;
   readonly query: string;
