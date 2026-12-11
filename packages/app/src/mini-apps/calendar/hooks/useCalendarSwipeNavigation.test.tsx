@@ -155,8 +155,8 @@ test("with vertical, wheeling past the grid's end shows the new period from the 
 
 // The scroller's content height follows its rendered period, as a month
 // whose last row overflows further than another's does.
-function GrowingSurface() {
-  const [rows, setRows] = useState(3);
+function GrowingSurface(props: { readonly initialRows: number }) {
+  const [rows, setRows] = useState(props.initialRows);
   const ref = useCalendarSwipeNavigation<HTMLDivElement>({
     onNext: () => setRows((count) => count - 1),
     onPrev: () => setRows((count) => count + 1),
@@ -175,19 +175,23 @@ function GrowingSurface() {
   );
 }
 
-test("with vertical, stepping back lands at the bottom of the period it rendered", () => {
-  const view = render(<GrowingSurface />);
-  const scroller = view.getByTestId("scroller");
-  Object.defineProperty(scroller, "scrollHeight", {
-    get: () => Number(scroller.getAttribute("data-rows")) * 100,
-  });
-  Object.defineProperty(scroller, "clientHeight", { value: 100 });
-  act(() => {
-    wheel(view.getByRole("button", { name: "inner" }), {
-      deltaY: -40,
-      timeStamp: 0,
+// From a period that fills its box exactly, as well as from one that
+// overflows less than the period it steps back into.
+for (const initialRows of [1, 3]) {
+  test(`with vertical, stepping back from ${initialRows} rows lands at the bottom of the period it rendered`, () => {
+    const view = render(<GrowingSurface initialRows={initialRows} />);
+    const scroller = view.getByTestId("scroller");
+    Object.defineProperty(scroller, "scrollHeight", {
+      get: () => Number(scroller.getAttribute("data-rows")) * 100,
     });
+    Object.defineProperty(scroller, "clientHeight", { value: 100 });
+    act(() => {
+      wheel(view.getByRole("button", { name: "inner" }), {
+        deltaY: -40,
+        timeStamp: 0,
+      });
+    });
+    expect(scroller.getAttribute("data-rows")).toBe(String(initialRows + 1));
+    expect(scroller.scrollTop).toBe(initialRows * 100);
   });
-  expect(scroller.getAttribute("data-rows")).toBe("4");
-  expect(scroller.scrollTop).toBe(300);
-});
+}

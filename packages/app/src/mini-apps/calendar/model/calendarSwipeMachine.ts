@@ -44,7 +44,8 @@ export interface CalendarSwipeDelta {
 export interface CalendarSwipeWheelEvent extends CalendarSwipeDelta {
   /**
    * Whether this event's vertical movement may step: the view steps on
-   * vertical wheels and nothing under the pointer can scroll that way.
+   * vertical wheels and nothing under the pointer can scroll that way. Read
+   * only when the event begins a gesture.
    */
   readonly stepsVertically: boolean;
   readonly timeStamp: number;
@@ -116,17 +117,28 @@ function startGesture(event: CalendarSwipeWheelEvent): CalendarSwipeState {
   return { lastEventAt: timeStamp, status: "vertical" };
 }
 
+/** Whether a wheel event at `timeStamp` begins a new gesture. */
+export function beginsCalendarSwipeGesture(
+  state: CalendarSwipeState,
+  timeStamp: number,
+): boolean {
+  return (
+    state.status === "idle" ||
+    timeStamp - state.lastEventAt > CALENDAR_SWIPE_GESTURE_GAP_MS
+  );
+}
+
 export function transitionCalendarSwipe(
   state: CalendarSwipeState,
   event: CalendarSwipeWheelEvent,
 ): CalendarSwipeState {
-  if (
-    state.status === "idle" ||
-    event.timeStamp - state.lastEventAt > CALENDAR_SWIPE_GESTURE_GAP_MS
-  ) {
+  if (beginsCalendarSwipeGesture(state, event.timeStamp)) {
     return startGesture(event);
   }
   switch (state.status) {
+    case "idle":
+      // Always begins a gesture above; listed so the switch stays closed.
+      return startGesture(event);
     case "horizontal":
       return trackHorizontal({
         gestureStartedAt: state.gestureStartedAt,

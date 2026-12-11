@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useEffectEvent, useRef } from "react";
 import { flushSync } from "react-dom";
 import {
+  beginsCalendarSwipeGesture,
   type CalendarSwipeDelta,
   type CalendarSwipeDirection,
   type CalendarSwipeState,
@@ -22,8 +23,9 @@ function isForeignWheel(event: WheelEvent): boolean {
 }
 
 /**
- * The elements from `target` up to `surface` that the wheel scrolls
- * vertically: their content overflows and their overflow-y lets it scroll.
+ * The elements from `target` up to `surface` whose overflow-y lets the wheel
+ * scroll them, including any whose content fits for now: the period a step
+ * renders into one may overflow it.
  */
 function listVerticalScrollers(
   target: EventTarget | null,
@@ -32,10 +34,8 @@ function listVerticalScrollers(
   const scrollers: Element[] = [];
   let node = target instanceof Element ? target : null;
   while (node && surface.contains(node)) {
-    if (node.scrollHeight > node.clientHeight) {
-      const { overflowY } = getComputedStyle(node);
-      if (overflowY === "auto" || overflowY === "scroll") scrollers.push(node);
-    }
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll") scrollers.push(node);
     node = node.parentElement;
   }
   return scrollers;
@@ -50,24 +50,41 @@ function canScroll(
   return element.scrollTop < element.scrollHeight - element.clientHeight - 1;
 }
 
+interface CalendarVerticalStep {
+  readonly scrollers: ReadonlyArray<Element>;
+  readonly stepsVertically: boolean;
+}
+
+const NO_VERTICAL_STEP: CalendarVerticalStep = {
+  scrollers: [],
+  stepsVertically: false,
+};
+
 /**
  * Whether a vertical wheel may step the period here, and the scrollers under
  * the pointer that are already at their end in its direction. Only a mostly
- * vertical movement can step, so no other wheel reads the layout.
+ * vertical wheel that begins a gesture can step, so no other wheel reads the
+ * layout, and a stream of trackpad events reads it once.
  */
 function readVerticalStep(params: {
   readonly delta: CalendarSwipeDelta;
+  readonly event: WheelEvent;
+  readonly state: CalendarSwipeState;
   readonly surface: HTMLElement;
-  readonly target: EventTarget | null;
   readonly vertical: boolean;
-}): { readonly scrollers: Element[]; readonly stepsVertically: boolean } {
-  const { delta, surface, target, vertical } = params;
+}): CalendarVerticalStep {
+  const { delta, event, state, surface, vertical } = params;
   const { deltaX, deltaY } = delta;
-  if (!vertical || deltaY === 0 || Math.abs(deltaX) > Math.abs(deltaY)) {
-    return { scrollers: [], stepsVertically: false };
+  if (
+    !vertical ||
+    deltaY === 0 ||
+    Math.abs(deltaX) > Math.abs(deltaY) ||
+    !beginsCalendarSwipeGesture(state, event.timeStamp)
+  ) {
+    return NO_VERTICAL_STEP;
   }
   const direction = deltaY > 0 ? 1 : -1;
-  const scrollers = listVerticalScrollers(target, surface);
+  const scrollers = listVerticalScrollers(event.target, surface);
   return {
     scrollers,
     stepsVertically: !scrollers.some((scroller) =>
@@ -125,8 +142,9 @@ export function useCalendarSwipeNavigation<T extends HTMLElement>(params: {
       };
       const { scrollers, stepsVertically } = readVerticalStep({
         delta,
+        event,
+        state,
         surface: element,
-        target: event.target,
         vertical,
       });
       const next = transitionCalendarSwipe(state, {

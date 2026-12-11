@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  beginsCalendarSwipeGesture,
   CALENDAR_SWIPE_GESTURE_GAP_MS,
   CALENDAR_SWIPE_THRESHOLD_PX,
   type CalendarSwipeState,
@@ -190,6 +191,19 @@ describe("calendar swipe machine", () => {
   test("a vertical step leaves a horizontal swipe's threshold alone", () => {
     const { steps } = run([[CALENDAR_SWIPE_THRESHOLD_PX - 1, 0, 0, true]]);
     expect(steps).toEqual([]);
+  });
+
+  test("only a wheel after a quiet gap begins a gesture", () => {
+    const { state } = run([[0, 20, 100]]);
+    expect(beginsCalendarSwipeGesture(INITIAL_CALENDAR_SWIPE_STATE, 0)).toBe(
+      true,
+    );
+    expect(
+      beginsCalendarSwipeGesture(state, 100 + CALENDAR_SWIPE_GESTURE_GAP_MS),
+    ).toBe(false);
+    expect(
+      beginsCalendarSwipeGesture(state, 101 + CALENDAR_SWIPE_GESTURE_GAP_MS),
+    ).toBe(true);
   });
 
   test("wheel events without movement leave the machine idle", () => {
