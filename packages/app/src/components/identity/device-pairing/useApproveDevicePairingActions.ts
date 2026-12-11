@@ -49,7 +49,6 @@ function approveOutcomeError(
 
 export function useApproveDevicePairingActions(
   dispatch: Dispatch<ApproveDevicePairingEvent>,
-  label: string,
   onApproved: ((deviceId: string) => void) | undefined,
 ) {
   const tearleads = useTearleads();
@@ -91,6 +90,7 @@ export function useApproveDevicePairingActions(
     async (
       candidate: DevicePairingCandidate,
       descriptor: DeviceDescriptorDraft,
+      label: string,
     ) => {
       const request = Symbol("approve-pairing");
       dispatch({ request, type: "approve" });
@@ -123,7 +123,7 @@ export function useApproveDevicePairingActions(
         });
       }
     },
-    [dispatch, label, onApproved, tearleads],
+    [dispatch, onApproved, tearleads],
   );
 
   return { runApprove, runInspect };

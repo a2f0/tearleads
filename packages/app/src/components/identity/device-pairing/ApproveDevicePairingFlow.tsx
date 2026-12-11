@@ -306,7 +306,6 @@ export function ApproveDevicePairingFlow({
     INITIAL_APPROVE_DEVICE_PAIRING_STATE,
   );
   const [rawCode, setRawCode] = useState("");
-  const [label, setLabel] = useState("");
 
   const busy = state.status === "fetching" || state.status === "approving";
   useEffect(() => {
@@ -316,14 +315,12 @@ export function ApproveDevicePairingFlow({
 
   const { runApprove, runInspect } = useApproveDevicePairingActions(
     dispatch,
-    label,
     onApproved,
   );
 
   const resetToEnter = () => {
     dispatch({ type: "reset" });
     setRawCode("");
-    setLabel("");
   };
 
   if (state.status === "entering" || state.status === "fetching") {
@@ -351,16 +348,15 @@ export function ApproveDevicePairingFlow({
         descriptorDraft={state.descriptor}
         embedded={embedded}
         error={state.status === "confirming" ? state.error : null}
-        label={label}
-        onApprove={() => void runApprove(state.candidate, state.descriptor)}
-        onBack={() => {
-          dispatch({ type: "reset" });
-          setLabel("");
-        }}
+        label={state.label}
+        onApprove={() =>
+          void runApprove(state.candidate, state.descriptor, state.label)
+        }
+        onBack={() => dispatch({ type: "reset" })}
         onDescriptorChange={(descriptor) =>
           dispatch({ descriptor, type: "edit-descriptor" })
         }
-        onLabelChange={setLabel}
+        onLabelChange={(label) => dispatch({ label, type: "edit-label" })}
         titleId={titleId}
       />
     );

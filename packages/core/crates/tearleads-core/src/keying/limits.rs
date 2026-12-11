@@ -97,7 +97,7 @@ pub const SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES: usize = 16;
 /// The longest device label before sealing, in UTF-8 bytes.
 pub const MAX_USER_DEVICE_LABEL_BYTES: usize = 128;
 /// What sealing adds to a device label or descriptor: nonce and AEAD tag.
-pub const SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES: usize = 28;
+pub const SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES: usize = 28;
 /// The longest device descriptor before sealing, in UTF-8 bytes.
 pub const MAX_USER_DEVICE_DESCRIPTOR_BYTES: usize = 128;
 /// The longest operating system name of a device descriptor, in UTF-8 bytes.
