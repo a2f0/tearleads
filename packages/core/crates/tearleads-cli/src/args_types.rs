@@ -148,6 +148,38 @@ pub(crate) enum Command {
     Storage(StorageAction),
     /// Interact with the mountable Virtual Filesystem projection.
     Fs(FsCommand),
+    /// Restore a matrix-secrets directory into a new folder under the personal root.
+    RestoreMatrixSecrets {
+        /// Local matrix-secrets directory path to read.
+        directory: PathBuf,
+        /// Optional override name for the created top-level folder (`--name`).
+        name: Option<String>,
+    },
+    /// Export a folder tree back into a new or empty matrix-secrets directory.
+    ExportMatrixSecrets {
+        /// Destination directory path (must be absent or empty).
+        directory: PathBuf,
+        /// Optional folder name or ID to export (`--name`).
+        name: Option<String>,
+    },
+    /// Decrypt a `KeePass` `.kdbx` database and restore it into a new folder.
+    RestoreKeepass {
+        /// Local `.kdbx` file path to decrypt and upload.
+        file: PathBuf,
+        /// Optional override name for the created top-level folder (`--name`).
+        name: Option<String>,
+        /// Optional `KeePass` key file path (`--key-file`).
+        key_file: Option<PathBuf>,
+    },
+    /// Export a folder's passcodes into a new KDBX 4 `.kdbx` database file.
+    ExportKeepass {
+        /// Destination `.kdbx` file path (must not exist).
+        file: PathBuf,
+        /// Optional folder name or ID to export (`--name`).
+        name: Option<String>,
+        /// Optional `KeePass` key file path to combine into the database key (`--key-file`).
+        key_file: Option<PathBuf>,
+    },
 }
 
 /// Fully parsed command invocation.

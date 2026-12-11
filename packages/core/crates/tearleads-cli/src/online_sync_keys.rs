@@ -158,6 +158,10 @@ impl SyncKeyContext {
             WriterKeyIdentity::new(user_id, "root", root_fp),
             root_pk.to_vec(),
         );
+        let _ = self.writer_public_keys.insert(
+            WriterKeyIdentity::new(user_id, &format!("signing-key:{root_fp}"), root_fp),
+            root_pk.to_vec(),
+        );
         for dev in devices {
             let HeldSigningKey::Bytes(ref pk) = dev.signing_public_key else {
                 continue;

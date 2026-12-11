@@ -2,15 +2,20 @@
 
 mod args;
 mod args_types;
+mod args_validate;
 mod cmd_account;
 mod cmd_backup;
 mod cmd_backup_io;
 mod cmd_fs;
 mod cmd_identity;
+mod cmd_keepass_export;
+mod cmd_keepass_restore;
+mod cmd_matrix_secrets;
 mod cmd_storage;
 mod error;
 mod io_ctx;
 mod io_format;
+mod keepass;
 mod online_sync;
 mod online_sync_attachments;
 mod online_sync_containers;
@@ -18,6 +23,11 @@ mod online_sync_docs;
 mod online_sync_keys;
 mod online_sync_orgs;
 mod runner;
+mod secrets;
+mod sync_transfer;
+mod sync_transfer_doc_create;
+mod sync_transfer_doc_read;
+mod sync_transfer_folders;
 mod trace;
 mod trace_http;
 
@@ -36,6 +46,18 @@ mod cli_online_sync_tests;
 #[cfg(test)]
 mod cli_tests;
 #[cfg(test)]
+mod cli_transfer_mock_server;
+#[cfg(test)]
+mod cli_transfer_mock_state;
+#[cfg(test)]
+mod cli_transfer_mock_write;
+#[cfg(test)]
+mod cli_transfer_tests;
+#[cfg(test)]
+mod keepass_map_tests;
+#[cfg(test)]
+mod keepass_tests;
+#[cfg(test)]
 mod online_sync_mock_attachments;
 #[cfg(test)]
 mod online_sync_mock_crypto;
@@ -43,6 +65,8 @@ mod online_sync_mock_crypto;
 mod online_sync_mock_docs;
 #[cfg(test)]
 mod online_sync_mock_server;
+#[cfg(test)]
+mod secrets_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

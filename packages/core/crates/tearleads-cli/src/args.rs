@@ -5,27 +5,30 @@ use std::path::PathBuf;
 use tearleads_host::targets::{TargetName, validate_api_origin};
 
 pub(crate) use crate::args_types::{Command, FsCommand, GlobalOptions, ParsedCli, StorageAction};
+use crate::args_validate::{validate_flag_scoping, validate_global_combinations};
 use crate::error::CliError;
 
-const FLAG_ALL: u16 = 1 << 0;
-const FLAG_NO_BLOBS: u16 = 1 << 1;
-const FLAG_NO_PASSWORD: u16 = 1 << 2;
-const FLAG_FORCE: u16 = 1 << 3;
-const FLAG_INSPECT: u16 = 1 << 4;
+pub(crate) const FLAG_ALL: u16 = 1 << 0;
+pub(crate) const FLAG_NO_BLOBS: u16 = 1 << 1;
+pub(crate) const FLAG_NO_PASSWORD: u16 = 1 << 2;
+pub(crate) const FLAG_FORCE: u16 = 1 << 3;
+pub(crate) const FLAG_INSPECT: u16 = 1 << 4;
 const FLAG_HELP: u16 = 1 << 5;
 const FLAG_VERSION: u16 = 1 << 6;
-const FLAG_ENV_SET: u16 = 1 << 7;
-const FLAG_OFFLINE: u16 = 1 << 8;
+pub(crate) const FLAG_ENV_SET: u16 = 1 << 7;
+pub(crate) const FLAG_OFFLINE: u16 = 1 << 8;
 
-struct FlagValues {
-    global: GlobalOptions,
-    label: Option<String>,
-    bits: u16,
-    positionals: Vec<String>,
+pub(crate) struct FlagValues {
+    pub(crate) global: GlobalOptions,
+    pub(crate) label: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) key_file: Option<PathBuf>,
+    pub(crate) bits: u16,
+    pub(crate) positionals: Vec<String>,
 }
 
 impl FlagValues {
-    const fn has(&self, flag: u16) -> bool {
+    pub(crate) const fn has(&self, flag: u16) -> bool {
         (self.bits & flag) != 0
     }
 
@@ -33,6 +36,8 @@ impl FlagValues {
         let non_meta_bits = self.bits & !(FLAG_HELP | FLAG_VERSION);
         non_meta_bits != 0
             || self.label.is_some()
+            || self.name.is_some()
+            || self.key_file.is_some()
             || self.global.identity.is_some()
             || self.global.api_url.is_some()
             || self.global.key_stdin
@@ -95,6 +100,8 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
     let mut out = FlagValues {
         global: GlobalOptions::default(),
         label: None,
+        name: None,
+        key_file: None,
         bits: 0,
         positionals: Vec::new(),
     };
@@ -148,6 +155,21 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
                 out.global.org = Some(trimmed.to_owned());
             }
             "--label" => out.label = Some(take_value(args, &mut idx, "--label")?),
+            "--name" => {
+                let val = take_value(args, &mut idx, "--name")?;
+                let trimmed = val.trim();
+                if trimmed.is_empty() {
+                    return Err(CliError::Usage("--name cannot be empty".to_owned()));
+                }
+                out.name = Some(trimmed.to_owned());
+            }
+            "--key-file" => {
+                let val = take_value(args, &mut idx, "--key-file")?;
+                if val.is_empty() {
+                    return Err(CliError::Usage("--key-file cannot be empty".to_owned()));
+                }
+                out.key_file = Some(PathBuf::from(val));
+            }
             other if other.starts_with('-') && other != "-" => {
                 return Err(CliError::Usage(format!("unknown flag '{other}'")));
             }
@@ -168,26 +190,6 @@ fn take_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, Cl
     }
     *idx += 1;
     Ok(val.clone())
-}
-
-fn validate_global_combinations(p: &FlagValues) -> Result<(), CliError> {
-    if p.global.api_url.is_some() && p.has(FLAG_ENV_SET) {
-        return Err(CliError::Usage(
-            "--api-url cannot be combined with --env".to_owned(),
-        ));
-    }
-    if p.global.api_url.is_some() && !p.global.key_stdin {
-        return Err(CliError::Usage(
-            "--api-url requires --key-stdin so saved target keys are never sent to another origin"
-                .to_owned(),
-        ));
-    }
-    if p.global.key_stdin && p.global.identity.is_some() {
-        return Err(CliError::Usage(
-            "--key-stdin cannot be combined with --identity".to_owned(),
-        ));
-    }
-    Ok(())
 }
 
 fn build_command(p: &FlagValues) -> Result<Command, CliError> {
@@ -264,11 +266,51 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
                 force: p.has(FLAG_FORCE),
             })
         }
+        "restore-matrix-secrets"
+        | "export-matrix-secrets"
+        | "restore-keepass"
+        | "export-keepass" => build_transfer_command(cmd, rest, p),
         "storage" => build_storage_command(rest),
         "fs" => build_fs_command(rest),
         other => Err(CliError::Usage(format!(
             "unknown command '{other}' (run `tearleads --help` for usage)"
         ))),
+    }
+}
+
+fn build_transfer_command(cmd: &str, rest: &[String], p: &FlagValues) -> Result<Command, CliError> {
+    match cmd {
+        "restore-matrix-secrets" => {
+            let dir = expect_non_empty_path("restore-matrix-secrets", rest, "<dir>")?;
+            Ok(Command::RestoreMatrixSecrets {
+                directory: PathBuf::from(dir),
+                name: p.name.clone(),
+            })
+        }
+        "export-matrix-secrets" => {
+            let dir = expect_non_empty_path("export-matrix-secrets", rest, "<dir>")?;
+            Ok(Command::ExportMatrixSecrets {
+                directory: PathBuf::from(dir),
+                name: p.name.clone(),
+            })
+        }
+        "restore-keepass" => {
+            let file = expect_non_empty_path("restore-keepass", rest, "<file.kdbx>")?;
+            Ok(Command::RestoreKeepass {
+                file: PathBuf::from(file),
+                name: p.name.clone(),
+                key_file: p.key_file.clone(),
+            })
+        }
+        "export-keepass" => {
+            let file = expect_non_empty_path("export-keepass", rest, "<file.kdbx>")?;
+            Ok(Command::ExportKeepass {
+                file: PathBuf::from(file),
+                name: p.name.clone(),
+                key_file: p.key_file.clone(),
+            })
+        }
+        _ => Err(CliError::Usage(format!("unknown command '{cmd}'"))),
     }
 }
 
@@ -342,125 +384,6 @@ fn build_fs_command(rest: &[String]) -> Result<Command, CliError> {
     }
 }
 
-fn validate_offline_flag(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    if !p.has(FLAG_OFFLINE) {
-        return Ok(());
-    }
-    if !matches!(command, Command::Backup { .. } | Command::Ls { .. }) {
-        return Err(CliError::Usage(
-            "--offline is only supported on `backup` and `ls`".to_owned(),
-        ));
-    }
-    if p.global.ephemeral {
-        return Err(CliError::Usage(
-            "--offline cannot be combined with --ephemeral".to_owned(),
-        ));
-    }
-    if p.global.key_stdin {
-        return Err(CliError::Usage(
-            "--offline cannot be combined with --key-stdin".to_owned(),
-        ));
-    }
-    if p.global.api_url.is_some() {
-        return Err(CliError::Usage(
-            "--offline cannot be combined with --api-url".to_owned(),
-        ));
-    }
-    if p.global.org.is_some() && matches!(command, Command::Backup { .. }) {
-        return Err(CliError::Usage(
-            "--offline cannot be combined with --org on `backup`".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_flag_scoping(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    validate_offline_flag(p, command)?;
-    if p.global.ephemeral
-        && !matches!(
-            command,
-            Command::Whoami | Command::Orgs | Command::Ls { .. } | Command::Backup { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--ephemeral is only supported on whoami, orgs, ls, and backup".to_owned(),
-        ));
-    }
-    if p.global.key_stdin
-        && !matches!(
-            command,
-            Command::Whoami | Command::Orgs | Command::Ls { .. } | Command::Backup { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup)"
-                .to_owned(),
-        ));
-    }
-    if p.global.org.is_some() && !matches!(command, Command::Ls { .. } | Command::Backup { .. }) {
-        return Err(CliError::Usage(
-            "--org is only supported on `ls` and `backup`".to_owned(),
-        ));
-    }
-    if p.label.is_some() && !matches!(command, Command::Login { .. }) {
-        return Err(CliError::Usage(
-            "--label is only supported on `login`".to_owned(),
-        ));
-    }
-    if p.has(FLAG_ALL) && !matches!(command, Command::Logout { .. }) {
-        return Err(CliError::Usage(
-            "--all is only supported on `logout`".to_owned(),
-        ));
-    }
-    if (p.has(FLAG_NO_BLOBS) || p.has(FLAG_NO_PASSWORD))
-        && !matches!(command, Command::Backup { .. })
-    {
-        return Err(CliError::Usage(
-            "--no-blobs and --no-password are only supported on `backup`".to_owned(),
-        ));
-    }
-    if p.has(FLAG_INSPECT) && !matches!(command, Command::Restore { .. }) {
-        return Err(CliError::Usage(
-            "--inspect is only supported on `restore`".to_owned(),
-        ));
-    }
-    if p.has(FLAG_FORCE) {
-        match command {
-            Command::Backup { .. } | Command::Restore { inspect: false, .. } => {}
-            Command::Restore { inspect: true, .. } => {
-                return Err(CliError::Usage(
-                    "--force cannot be combined with `restore --inspect`".to_owned(),
-                ));
-            }
-            _ => {
-                return Err(CliError::Usage(
-                    "--force is only supported on `backup` and `restore`".to_owned(),
-                ));
-            }
-        }
-    }
-    if p.global.identity.is_some() {
-        match command {
-            Command::Whoami
-            | Command::Orgs
-            | Command::Ls { .. }
-            | Command::Backup { .. }
-            | Command::Restore { inspect: false, .. }
-            | Command::Fs(_)
-            | Command::Logout {
-                selector: None,
-                all: false,
-            } => {}
-            _ => {
-                return Err(CliError::Usage(
-                    "--identity is not supported with this command or flag combination".to_owned(),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn expect_max_args(name: &str, args: &[String], max: usize) -> Result<(), CliError> {
     if args.len() > max {
         return Err(CliError::Usage(format!(
@@ -478,4 +401,18 @@ fn expect_one_arg(name: &str, args: &[String], placeholder: &str) -> Result<Stri
             "{name} accepts only one argument ({placeholder})"
         ))),
     }
+}
+
+fn expect_non_empty_path(
+    name: &str,
+    args: &[String],
+    placeholder: &str,
+) -> Result<String, CliError> {
+    let path = expect_one_arg(name, args, placeholder)?;
+    if path.is_empty() {
+        return Err(CliError::Usage(format!(
+            "{name} requires {placeholder}; got an empty path"
+        )));
+    }
+    Ok(path)
 }
