@@ -16,16 +16,18 @@ const OBJECT_NOUNS: Readonly<Record<BannerObjectKind, string>> = {
   document: "item",
 };
 
-/** The ledger's incidents about one folder or document, newest first. */
+/** The ledger's incidents naming a folder or document by any of its ids. */
 export function selectObjectSecurityIncidents(
   ledger: SecurityIncidentsState,
   objectKind: BannerObjectKind,
-  objectId: string,
+  objectIds: ReadonlyArray<string>,
 ): ReadonlyArray<SecurityIncident> {
   if (ledger.status !== "ready") return [];
   return ledger.incidents.filter(
     (incident) =>
-      incident.objectKind === objectKind && incident.objectId === objectId,
+      incident.objectKind === objectKind &&
+      incident.objectId !== null &&
+      objectIds.includes(incident.objectId),
   );
 }
 
@@ -64,19 +66,19 @@ export function ObjectSecurityIncidentBannerView({
 
 /**
  * Shown on a folder or document the local ledger names, so a user who opens
- * an affected item learns why it may not sync. `objectId` is the server id the
- * SDK records, or the local id of an item the server never assigned one.
+ * an affected item learns why it may not sync. `objectIds` holds every id the
+ * SDK may have recorded the item under.
  */
-export function ObjectSecurityIncidentBanner({
-  objectId,
+function ObjectSecurityIncidentBanner({
+  objectIds,
   objectKind,
 }: {
-  readonly objectId: string;
+  readonly objectIds: ReadonlyArray<string>;
   readonly objectKind: BannerObjectKind;
 }) {
   const ledger = useOptionalSecurityIncidents();
   const incidents = ledger
-    ? selectObjectSecurityIncidents(ledger, objectKind, objectId)
+    ? selectObjectSecurityIncidents(ledger, objectKind, objectIds)
     : [];
   return incidents.length > 0 ? (
     <OpenableObjectSecurityIncidentBanner
@@ -106,7 +108,10 @@ function OpenableObjectSecurityIncidentBanner({
   );
 }
 
-/** A document's banner: the SDK names it by server id, else by local id. */
+/**
+ * A document's banner. The SDK names a document by its server id, or by its
+ * local id before the server assigned one, so incidents under either count.
+ */
 export function DocumentSecurityIncidentBanner({
   document,
 }: {
@@ -117,8 +122,26 @@ export function DocumentSecurityIncidentBanner({
 }) {
   return (
     <ObjectSecurityIncidentBanner
-      objectId={document.documentId ?? document.id}
+      objectIds={
+        document.documentId === null
+          ? [document.id]
+          : [document.documentId, document.id]
+      }
       objectKind="document"
+    />
+  );
+}
+
+/** A folder's banner; the SDK names a folder by its container id. */
+export function FolderSecurityIncidentBanner({
+  folderId,
+}: {
+  readonly folderId: string;
+}) {
+  return (
+    <ObjectSecurityIncidentBanner
+      objectIds={[folderId]}
+      objectKind="container"
     />
   );
 }

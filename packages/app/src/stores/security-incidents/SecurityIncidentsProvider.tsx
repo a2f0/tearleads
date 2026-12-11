@@ -9,9 +9,9 @@ import {
 } from "react";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import {
-  getLatestSecurityIncidentDetection,
   listUnacknowledgedSecurityIncidents,
   loadSecurityIncidentAcknowledgement,
+  type SecurityIncidentAcknowledgement,
   saveSecurityIncidentAcknowledgement,
 } from "./securityIncidentAcknowledgement";
 import type { SecurityIncidentsState } from "./securityIncidentsState";
@@ -19,7 +19,7 @@ import { useSecurityIncidentsLedger } from "./useSecurityIncidentsLedger";
 
 interface SecurityIncidentsContextValue {
   readonly acknowledge: () => void;
-  readonly acknowledgedThrough: number | null;
+  readonly acknowledged: SecurityIncidentAcknowledgement;
   readonly ledger: SecurityIncidentsState;
 }
 
@@ -28,21 +28,21 @@ const SecurityIncidentsContext =
 
 interface Acknowledgement {
   readonly scopeId: string | null;
-  readonly through: number | null;
+  readonly seen: SecurityIncidentAcknowledgement;
 }
 
 function readAcknowledgement(scopeId: string | null): Acknowledgement {
   return {
     scopeId,
-    through: scopeId ? loadSecurityIncidentAcknowledgement(scopeId) : null,
+    seen: scopeId ? loadSecurityIncidentAcknowledgement(scopeId) : new Map(),
   };
 }
 
 /**
  * Reads the active identity's security-incident ledger once for the whole
  * runtime, so the System Monitor, the pane alert, and the banners on affected
- * items share one read and one subscription. It also keeps when that identity
- * last dismissed the pane alert.
+ * items share one read and one subscription. It also keeps which incidents that
+ * identity last dismissed from the pane alert.
  */
 export function SecurityIncidentsProvider({ children }: PropsWithChildren) {
   const ledger = useSecurityIncidentsLedger();
@@ -59,15 +59,13 @@ export function SecurityIncidentsProvider({ children }: PropsWithChildren) {
 
   const acknowledge = useCallback(() => {
     if (!scopeId || ledger.status !== "ready") return;
-    const latest = getLatestSecurityIncidentDetection(ledger.incidents);
-    if (latest === null) return;
-    saveSecurityIncidentAcknowledgement(scopeId, latest);
-    setAcknowledgement({ scopeId, through: latest });
+    const seen = saveSecurityIncidentAcknowledgement(scopeId, ledger.incidents);
+    setAcknowledgement({ scopeId, seen });
   }, [ledger, scopeId]);
 
   const value = useMemo(
-    () => ({ acknowledge, acknowledgedThrough: current.through, ledger }),
-    [acknowledge, current.through, ledger],
+    () => ({ acknowledge, acknowledged: current.seen, ledger }),
+    [acknowledge, current.seen, ledger],
   );
   return (
     <SecurityIncidentsContext.Provider value={value}>
@@ -108,17 +106,13 @@ export interface SecurityIncidentAlert {
 
 /** The incidents the pane alert raises until the user dismisses them. */
 export function useSecurityIncidentAlert(): SecurityIncidentAlert {
-  const { acknowledge, acknowledgedThrough, ledger } =
-    useSecurityIncidentsContext();
+  const { acknowledge, acknowledged, ledger } = useSecurityIncidentsContext();
   const incidents = useMemo(
     () =>
       ledger.status === "ready"
-        ? listUnacknowledgedSecurityIncidents(
-            ledger.incidents,
-            acknowledgedThrough,
-          )
+        ? listUnacknowledgedSecurityIncidents(ledger.incidents, acknowledged)
         : [],
-    [acknowledgedThrough, ledger],
+    [acknowledged, ledger],
   );
   return { acknowledge, incidents };
 }

@@ -48,18 +48,21 @@ test("an item's banner reads only the incidents that name that item", () => {
     requestId: 1,
     status: "ready",
   } as const;
-  expect(selectObjectSecurityIncidents(ledger, "document", "note-1")).toEqual([
-    tampered,
-    rolledBack,
-  ]);
-  expect(selectObjectSecurityIncidents(ledger, "document", "note-2")).toEqual(
+  expect(selectObjectSecurityIncidents(ledger, "document", ["note-1"])).toEqual(
+    [tampered, rolledBack],
+  );
+  // A document recorded under its local id before the server assigned one.
+  expect(
+    selectObjectSecurityIncidents(ledger, "document", ["server-id", "note-1"]),
+  ).toEqual([tampered, rolledBack]);
+  expect(selectObjectSecurityIncidents(ledger, "document", ["note-2"])).toEqual(
     [],
   );
   expect(
     selectObjectSecurityIncidents(
       { requestId: 1, status: "loading" },
       "document",
-      "note-1",
+      ["note-1"],
     ),
   ).toEqual([]);
 });

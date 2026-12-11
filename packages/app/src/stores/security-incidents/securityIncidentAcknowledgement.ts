@@ -8,34 +8,57 @@ import {
 const ACKNOWLEDGEMENT_KEY_PREFIX =
   "tearleads.security-incidents.acknowledged:v1";
 
-/** Storage key for when one identity last dismissed its incident alert. */
+/**
+ * What an identity's last dismissal covered: each incident's id and the
+ * occurrence count it had then. It does not rely on detection times, which
+ * come from the device clock and from writes that may land late.
+ */
+export type SecurityIncidentAcknowledgement = ReadonlyMap<string, number>;
+
+const NONE: SecurityIncidentAcknowledgement = new Map();
+
 function getAcknowledgementKey(scopeId: string): string {
   return `${ACKNOWLEDGEMENT_KEY_PREFIX}:${scopeId}`;
 }
 
-function parseDetectionTime(value: string | null): number | null {
-  if (value === null) return null;
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? null : time;
+function parseAcknowledgement(
+  stored: string | null,
+): SecurityIncidentAcknowledgement {
+  if (stored === null) return NONE;
+  const parsed: unknown = JSON.parse(stored);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return NONE;
+  }
+  const seen = new Map<string, number>();
+  for (const [id, count] of Object.entries(parsed)) {
+    if (Number.isSafeInteger(count) && count > 0) seen.set(id, count);
+  }
+  return seen;
 }
 
-/** The latest detection time the identity dismissed, or null if none. */
+/** The identity's last dismissal, or none. */
 export function loadSecurityIncidentAcknowledgement(
   scopeId: string,
-): number | null {
-  return loadStoredPreference(getAcknowledgementKey(scopeId), (stored) =>
-    parseDetectionTime(stored),
+): SecurityIncidentAcknowledgement {
+  return loadStoredPreference(
+    getAcknowledgementKey(scopeId),
+    parseAcknowledgement,
   );
 }
 
+/** Records the incidents as seen, at their current occurrence counts. */
 export function saveSecurityIncidentAcknowledgement(
   scopeId: string,
-  acknowledgedThrough: number,
-): void {
+  incidents: ReadonlyArray<Pick<SecurityIncident, "id" | "occurrenceCount">>,
+): SecurityIncidentAcknowledgement {
+  const seen = new Map(
+    incidents.map((incident) => [incident.id, incident.occurrenceCount]),
+  );
   saveStoredPreference(
     getAcknowledgementKey(scopeId),
-    new Date(acknowledgedThrough).toISOString(),
+    JSON.stringify(Object.fromEntries(seen)),
   );
+  return seen;
 }
 
 /** Forgets the identity's dismissal along with the rest of its local data. */
@@ -43,29 +66,14 @@ export function clearSecurityIncidentAcknowledgement(scopeId: string): void {
   clearStoredPreference(getAcknowledgementKey(scopeId));
 }
 
-/** The latest detection among the incidents, or null when there are none. */
-export function getLatestSecurityIncidentDetection(
-  incidents: ReadonlyArray<Pick<SecurityIncident, "lastDetectedAt">>,
-): number | null {
-  let latest: number | null = null;
-  for (const incident of incidents) {
-    const time = parseDetectionTime(incident.lastDetectedAt);
-    if (time !== null && (latest === null || time > latest)) latest = time;
-  }
-  return latest;
-}
-
 /**
- * The incidents detected after the dismissal, in ledger order. A repeat of a
- * dismissed incident counts as a new detection, since it moves that incident's
- * `lastDetectedAt` forward.
+ * The incidents the dismissal did not cover, in ledger order: new ones, and
+ * ones that occurred again since, whenever their writes landed.
  */
 export function listUnacknowledgedSecurityIncidents<
-  T extends Pick<SecurityIncident, "lastDetectedAt">,
->(incidents: ReadonlyArray<T>, acknowledgedThrough: number | null): T[] {
-  return incidents.filter((incident) => {
-    if (acknowledgedThrough === null) return true;
-    const time = parseDetectionTime(incident.lastDetectedAt);
-    return time === null || time > acknowledgedThrough;
-  });
+  T extends Pick<SecurityIncident, "id" | "occurrenceCount">,
+>(incidents: ReadonlyArray<T>, seen: SecurityIncidentAcknowledgement): T[] {
+  return incidents.filter(
+    (incident) => (seen.get(incident.id) ?? 0) < incident.occurrenceCount,
+  );
 }

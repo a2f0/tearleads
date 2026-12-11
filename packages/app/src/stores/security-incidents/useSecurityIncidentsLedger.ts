@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -8,6 +8,12 @@ import {
   type SecurityIncidentsState,
   transitionSecurityIncidents,
 } from "./securityIncidentsState";
+
+/** What a scope reads as until its own ledger read has started. */
+const SCOPE_PENDING_STATE: SecurityIncidentsState = {
+  requestId: 0,
+  status: "loading",
+};
 
 /**
  * The security incidents this device recorded in its local ledger, newest
@@ -23,6 +29,9 @@ export function useSecurityIncidentsLedger(): SecurityIncidentsState {
     INITIAL_SECURITY_INCIDENTS_STATE,
   );
   const nextRequestIdRef = useRef(0);
+  // The scope the reducer's state was read for. Until the effect below starts
+  // reading a new scope, the previous identity's ledger is not shown for it.
+  const [readScope, setReadScope] = useState<unknown>(undefined);
 
   useEffect(() => {
     let active = true;
@@ -40,6 +49,7 @@ export function useSecurityIncidentsLedger(): SecurityIncidentsState {
       );
     };
     const unsubscribe = ledger.subscribe(() => read("read-requested"));
+    setReadScope(() => scopeKey);
     read("scope-changed");
     return () => {
       active = false;
@@ -47,5 +57,5 @@ export function useSecurityIncidentsLedger(): SecurityIncidentsState {
     };
   }, [scopeKey, tearleads]);
 
-  return state;
+  return readScope === scopeKey ? state : SCOPE_PENDING_STATE;
 }
