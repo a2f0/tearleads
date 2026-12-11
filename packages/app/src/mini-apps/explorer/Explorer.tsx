@@ -41,11 +41,11 @@ import type { ExplorerAttributionProfileHydrationRequester } from "./hooks/explo
 import { useExplorerDocumentDownload } from "./hooks/useExplorerDocumentDownload";
 import { useExplorerModel } from "./hooks/useExplorerModel";
 import { useExplorerOrganizationPresentation } from "./hooks/useExplorerOrganizationPresentation";
-import { useExplorerRefreshMenuItems } from "./hooks/useExplorerRefreshMenuItems";
 import { usePeerShareAdmission } from "./hooks/usePeerShareAdmission";
 import { EXPLORER_LABELS } from "./labels";
 import { ExplorerModalLayer } from "./modal/view";
 import { ExplorerPurgeProgressModal } from "./purge-progress/ExplorerPurgeProgressModal";
+import { useExplorerRefreshMenuItems } from "./toolbar/useExplorerRefreshMenuItems";
 import { useExplorerSearchBridge } from "./toolbar/useExplorerSearchBridge";
 import { useExplorerToolbarUpload } from "./toolbar/useExplorerToolbarUpload";
 import type { MiniAppWindowPosition } from "./types";

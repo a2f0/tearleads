@@ -22,11 +22,14 @@ The app subscribes rather than orchestrating network:
   runs Refresh through `reconciler.catchUpNow()`, the catch-up a reconnect
   runs, and open-time catch-up through
   `reconciler.reconcileRootContainersNow()`, each with a signal. Rebuild Sync
-  State, in the File menu while the Sync Lanes view is open, runs
-  `reconciler.reconcileNow()`: every lane listed from no watermark and every
-  registered document revalidated, a repair rather than a routine action. The
-  Refresh button's context menu (or a long press) offers Cancel Refresh while
-  one runs; cancelling withdraws Explorer from the shared refresh. Explorer
+  State, a toolbar action while the Sync Lanes view is open (so both the
+  windowed and the routed shell offer it), runs `reconciler.reconcileNow()`:
+  the folder tree re-listed from no watermark, every known lane listed and
+  every registered document revalidated, a repair rather than a routine
+  action. The Refresh button's context menu (or a long press) offers Cancel
+  Refresh while one runs; cancelling withdraws Explorer from the shared
+  refresh. While a run is active Explorer's Refresh outranks the Sync Lanes
+  panel's own, so the run's progress and Cancel show there too. Explorer
   keeps its run per reconciler, not per window
   ([`explorerRefreshRuns.ts`](../../../../packages/app/src/mini-apps/explorer/model/explorerRefreshRuns.ts)):
   every open Explorer window shows it and can cancel it, closing a window

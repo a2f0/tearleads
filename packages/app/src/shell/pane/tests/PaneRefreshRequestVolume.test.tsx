@@ -82,13 +82,23 @@ async function toggleExplorerFileMenu(pane: HTMLElement) {
   });
 }
 
-async function hasExplorerFileMenuItem(pane: HTMLElement, name: string) {
-  await toggleExplorerFileMenu(pane);
-  const item = within(getExplorerWindowRoot(pane)).queryByRole("menuitem", {
-    name,
+/** Explorer's toolbar Rebuild, which the windowed and routed shells draw. */
+function queryRebuildAction(pane: HTMLElement) {
+  return within(getExplorerWindowRoot(pane)).queryByRole("button", {
+    name: REBUILD_ACTION,
   });
-  await toggleExplorerFileMenu(pane);
-  return item !== null;
+}
+
+async function clickRebuildAction(pane: HTMLElement) {
+  const action = await within(getExplorerWindowRoot(pane)).findByRole(
+    "button",
+    { name: REBUILD_ACTION },
+  );
+  invariant(action instanceof HTMLButtonElement, "Expected Rebuild.");
+  await waitFor(() => expect(action.disabled).toBe(false));
+  await interact(() => {
+    fireEvent.click(action);
+  });
 }
 
 async function clickExplorerFileMenuItem(pane: HTMLElement, name: string) {
@@ -141,9 +151,7 @@ test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalida
   await waitForLifecycleConnection(sdk, 1);
   await waitForLifecycleQuiet();
   // Rebuild is a repair offered only with the sync diagnostics.
-  expect(await hasExplorerFileMenuItem(fixture.pane, REBUILD_ACTION)).toBe(
-    false,
-  );
+  expect(queryRebuildAction(fixture.pane)).toBe(null);
 
   await measureRefresh(fixture.pane, sdk, {
     label: "first explorer refresh after local creates",
@@ -203,7 +211,7 @@ test("Refresh on a settled pane costs one tree crawl; Rebuild lists and revalida
       },
       mutations: [],
       operation: async () => {
-        await clickExplorerFileMenuItem(fixture.pane, REBUILD_ACTION);
+        await clickRebuildAction(fixture.pane);
         await sweep.wait();
         await waitForLifecycleQuiet();
       },
