@@ -15,7 +15,7 @@
     "destroy:assets": "wrangler delete"
   },
   "devDependencies": {
-    "@a2f0/agent-tool": "0.1.95",
+    "@a2f0/agent-tool": "0.1.96",
     "@types/bun": "catalog:",
     "wrangler": "4.123.0"
   }

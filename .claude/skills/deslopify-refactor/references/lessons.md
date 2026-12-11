@@ -8,12 +8,12 @@ in that repository's `AGENTS.md`.
 ## Ratchet cleaned hotspots, because removals cannot outpace growth
 
 In `tearleads`, one week of late 2026 added about 128k source and 133k test
-lines, while each de-slop PR removed a few hundred; a wave of four PRs nets
-about two hours of that growth. What a campaign delivers is less duplication
-in the densest directories, and that lasts only while nothing copies the code
-back. Rank slices by duplicated lines removed, record each slice's lower counts
-in a duplication ratchet (`agent-tool deslop --baseline`), and judge a
-campaign by hotspot counts rather than total size.
+lines, about 1,500 lines an hour, while a wave of four de-slop PRs removed 268
+lines net: about ten minutes of that growth. What a campaign delivers is less
+duplication in the densest directories, and that lasts only while nothing
+copies the code back. Rank slices by duplicated lines removed, record each
+slice's lower counts in a duplication ratchet (`agent-tool deslop --baseline`),
+and judge a campaign by hotspot counts rather than total size.
 
 ## A passing suite does not prove a consolidation kept coverage
 
