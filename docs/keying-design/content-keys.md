@@ -97,9 +97,8 @@ for nonce uniqueness. Every encrypted content record uses the suite
 `aes-256-gcm-hkdf-sha256-record-key` under a verifier-enforced encryption
 domain:
 
-1. assign a globally unique UUIDv4 `contentRecordId` (at least 128 bits of
-   CSPRNG randomness) for each encrypted update, blob version, or replacement
-   object;
+1. assign a globally unique UUIDv4 `contentRecordId` (122 CSPRNG random bits)
+   for each encrypted update, blob version, or replacement object;
 2. derive a per-record AEAD key with domain-separated HKDF inputs that include
    protocol version, organization id, object kind, object id, content-key
    epoch, encryption suite, and `contentRecordId`;
