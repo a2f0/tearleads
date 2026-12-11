@@ -1,0 +1,148 @@
+//! Local offline demo collaborative note and file addition persistence
+//! helpers. Uses deterministic per-document peer IDs; local offline demo
+//! additions are attributed to the local writer user ID.
+
+use loro::LoroDoc;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::documents::{get_document, upsert_document};
+use tearleads_client::repos::history::{
+    DocumentHistoryCheckpoint, get_history_checkpoint, save_history_checkpoint_cas,
+};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
+
+use crate::crdt::document_shape::DocumentRowAttribution;
+use crate::crdt::{create_document, decode_base64, encode_base64, import_snapshot};
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+
+use super::SeedError;
+use super::document_builder::{apply_file_addition_to_doc, apply_note_addition_to_doc};
+use super::spec::{SeedFileAddition, SeedNoteAddition};
+
+pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    folder_id: &str,
+    organization_id: &str,
+    additions: &[SeedNoteAddition],
+    timestamp_iso: &str,
+) -> Result<usize, SeedError> {
+    let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
+        return Ok(0);
+    };
+    let doc = create_document(format!("local-note-addition:{local_id}").as_bytes())?;
+    import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
+    let mut applied = 0_usize;
+    for add in additions {
+        if apply_note_addition_to_doc(&doc, &add.text)? {
+            applied += 1;
+        }
+    }
+    if applied > 0 {
+        persist_updated_local_doc(
+            storage,
+            local_id,
+            folder_id,
+            organization_id,
+            &doc,
+            &cp.revision,
+            timestamp_iso,
+        )?;
+    }
+    Ok(applied)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    folder_id: &str,
+    organization_id: &str,
+    additions: &[SeedFileAddition],
+    signing_private_key: &[u8],
+    writer_user_id: &str,
+    timestamp_iso: &str,
+) -> Result<usize, SeedError> {
+    let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
+        return Ok(0);
+    };
+    let doc = create_document(format!("local-file-addition:{local_id}").as_bytes())?;
+    import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
+    let mut applied = 0_usize;
+    for (idx, add) in additions.iter().enumerate() {
+        let later = additions.get(idx + 1..).unwrap_or(&[]);
+        let attr = DocumentRowAttribution {
+            user_id: writer_user_id.to_owned(),
+            at: timestamp_iso.to_owned(),
+        };
+        if apply_file_addition_to_doc(&doc, add, later, local_id, idx, signing_private_key, &attr)?
+        {
+            applied += 1;
+        }
+    }
+    if applied > 0 {
+        persist_updated_local_doc(
+            storage,
+            local_id,
+            folder_id,
+            organization_id,
+            &doc,
+            &cp.revision,
+            timestamp_iso,
+        )?;
+    }
+    Ok(applied)
+}
+
+fn persist_updated_local_doc<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    container_id: &str,
+    organization_id: &str,
+    doc: &LoroDoc,
+    prev_revision: &str,
+    timestamp_iso: &str,
+) -> Result<(), SeedError> {
+    let snapshot = crate::crdt::export_full_history_snapshot(doc)?;
+    let vv = crate::crdt::encode_version_vector(doc);
+    let existing_row = get_document(storage, "documents", local_id)?;
+    let document_id = existing_row.as_ref().and_then(|d| d.document_id.clone());
+    run_in_savepoint(storage, "seed_update_local_doc", |tx| {
+        let saved = save_history_checkpoint_cas(
+            tx,
+            &DocumentHistoryCheckpoint {
+                app_kind: "documents".to_owned(),
+                local_id: local_id.to_owned(),
+                snapshot: encode_base64(&snapshot),
+                end_version_vector: vv.clone(),
+                revision: format!("{prev_revision}+add"),
+                updated_at: timestamp_iso.to_owned(),
+            },
+            Some(prev_revision),
+        )?;
+        if !saved {
+            return Err(RepoError::Conflict(format!(
+                "history checkpoint CAS conflict updating seeded document {local_id}"
+            )));
+        }
+        if let Some(mut row) = existing_row {
+            row.snapshot_end_version.clone_from(&vv);
+            row.pending_base_version = Some(vv.clone());
+            row.updated_at = timestamp_iso.to_owned();
+            upsert_document(tx, &row)?;
+        }
+        let _ = materialize_document_projections(
+            tx,
+            doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: document_id.as_deref(),
+                container_id: Some(container_id),
+                organization_id: Some(organization_id),
+                icon: None,
+                updated_at: timestamp_iso,
+            },
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}
