@@ -1,11 +1,10 @@
+import { createContext, useContext, useMemo } from "react";
+import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import {
-  createContext,
-  type PropsWithChildren,
-  useContext,
-  useMemo,
-} from "react";
-import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
-import { useIdentityLinks } from "./useIdentityLinks";
+  useOptionalTearleads,
+  useOptionalTearleadsRuntime,
+} from "../sdk/TearleadsProvider";
+import { createIdentityLinkForUser } from "./useIdentityLinks";
 
 /**
  * Resolves another user's identity link for display surfaces. A new value is
@@ -21,16 +20,36 @@ export interface IdentityLinkResolver {
 export const IdentityLinkResolverContext =
   createContext<IdentityLinkResolver | null>(null);
 
-export function IdentityLinkResolverProvider({ children }: PropsWithChildren) {
-  const sdk = useTearleads();
-  const runtime = useTearleadsRuntime();
-  const { createLinkFor } = useIdentityLinks();
-  const domainScope = sdk.domainScope;
-  const authUserId = runtime.auth.userId;
-  const signingFingerprint = runtime.crypto.signingFingerprint;
-  const value = useMemo<IdentityLinkResolver>(
-    () => ({
-      createLinkFor,
+export function useIdentityLinkResolver(): IdentityLinkResolver {
+  const explicit = useContext(IdentityLinkResolverContext);
+  const hostConfig = useOptionalAppHostConfig();
+  const sdk = useOptionalTearleads();
+  const runtime = useOptionalTearleadsRuntime();
+  const apiBaseUrl = hostConfig?.apiBaseUrl ?? null;
+  const identityLinkWebUrl = hostConfig?.identityLinkWebUrl;
+  const domainScope = sdk?.domainScope ?? null;
+  const hasRuntime = runtime !== null;
+  const authUserId = runtime?.auth.userId ?? null;
+  const signingFingerprint = runtime?.crypto.signingFingerprint ?? null;
+
+  const derived = useMemo<IdentityLinkResolver | null>(() => {
+    if (
+      explicit !== null ||
+      sdk === null ||
+      !hasRuntime ||
+      apiBaseUrl === null ||
+      domainScope === null
+    ) {
+      return null;
+    }
+    return {
+      createLinkFor: (userId: string) =>
+        createIdentityLinkForUser({
+          apiBaseUrl,
+          identityLinkWebUrl,
+          sdk,
+          userId,
+        }),
       isCurrent: () => {
         const current = sdk.runtime.input();
         return (
@@ -39,22 +58,22 @@ export function IdentityLinkResolverProvider({ children }: PropsWithChildren) {
           current.crypto.signingFingerprint === signingFingerprint
         );
       },
-    }),
-    [authUserId, createLinkFor, domainScope, sdk, signingFingerprint],
-  );
+    };
+  }, [
+    apiBaseUrl,
+    authUserId,
+    domainScope,
+    explicit,
+    hasRuntime,
+    identityLinkWebUrl,
+    sdk,
+    signingFingerprint,
+  ]);
 
-  return (
-    <IdentityLinkResolverContext.Provider value={value}>
-      {children}
-    </IdentityLinkResolverContext.Provider>
-  );
-}
-
-export function useIdentityLinkResolver(): IdentityLinkResolver {
-  const resolver = useContext(IdentityLinkResolverContext);
+  const resolver = explicit ?? derived;
   if (!resolver) {
     throw new Error(
-      "useIdentityLinkResolver must be used within an IdentityLinkResolverProvider.",
+      "useIdentityLinkResolver must be used within an AppRuntimeProvider or IdentityLinkResolverContext.",
     );
   }
   return resolver;

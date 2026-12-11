@@ -180,7 +180,7 @@ fn verify_path_refusals(
 
         let mut bk_sym = MockIo::new();
         let bk_err = run_cli(
-            &argv(&["backup", &link_s, "--no-password", "--force"]),
+            &argv(&["backup", &link_s, "--offline", "--no-password", "--force"]),
             env,
             &mut bk_sym,
         )
@@ -205,7 +205,7 @@ fn verify_path_refusals(
     let mut missing_io = MockIo::new();
     assert!(
         run_cli(
-            &argv(&["backup", &missing_s, "--no-password"]),
+            &argv(&["backup", &missing_s, "--offline", "--no-password"]),
             env,
             &mut missing_io,
         )
@@ -235,7 +235,11 @@ fn cli_streaming_multi_chunk_backup_dir_output_inspect_and_restore_roundtrip()
 
     // 1. Existing directory operand writes `<dir>/tearleads-local-backup-*.tbu` with 0600 perms.
     let mut bk_io = MockIo::with_secret("stream-pw-123");
-    run_cli(&argv(&["backup", &out_dir_s]), &mut env, &mut bk_io)?;
+    run_cli(
+        &argv(&["backup", &out_dir_s, "--offline"]),
+        &mut env,
+        &mut bk_io,
+    )?;
     let mut files = Vec::new();
     for entry in fs::read_dir(&out_dir)? {
         let entry = entry?;
@@ -324,7 +328,7 @@ fn cli_backup_refuses_existing_file_without_force_before_acquiring_lock() -> Res
     )?;
     let mut io = MockIo::new();
     let err = run_cli(
-        &argv(&["backup", &existing_s, "--no-password"]),
+        &argv(&["backup", &existing_s, "--offline", "--no-password"]),
         &mut env,
         &mut io,
     )

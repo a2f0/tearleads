@@ -264,7 +264,7 @@ fn ls_renders_cyclic_and_self_parented_containers_without_dropping() -> Result<(
     store.close_now();
 
     let mut ls_io = MockIo::new();
-    run_cli(&argv(&["ls"]), &mut env, &mut ls_io)?;
+    run_cli(&argv(&["ls", "--offline"]), &mut env, &mut ls_io)?;
     let out = ls_io.stdout_str();
     assert!(out.contains("Alpha  (c-a)"));
     assert!(out.contains("Beta  (c-b)"));

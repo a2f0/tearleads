@@ -1,0 +1,424 @@
+//! Strict v6 wire JSON parser for `GET /organizations/{id}/read-model`.
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use tearleads_client::repos::org_read_model::{
+    OrgContainerGrantRow, OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus,
+    OrgGroupMemberRole, OrgGroupMemberRow, OrgGroupRow, OrgGroupVerifiedState, OrgReadModelMode,
+    ReplacedGroupMembership,
+};
+
+use super::org_read_model::{ORGANIZATION_READ_MODEL_WIRE_VERSION, ParsedOrgReadModelPage};
+use super::wire::{
+    opt_str, req_array, req_bool, req_i64, req_non_empty_str, req_obj, req_str, req_u64,
+};
+use crate::sync::SyncError;
+
+/// Parses and validates a raw v6 `GET /organizations/{id}/read-model` JSON page.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if the wire version, mode, organization scope,
+/// grant subject bindings, or group membership invariants fail validation.
+pub fn parse_org_read_model_page(
+    value: &Value,
+    expected_organization_id: &str,
+) -> Result<ParsedOrgReadModelPage, SyncError> {
+    let ctx = "org_read_model";
+    let root = req_obj(value, ctx)?;
+    let version = req_u64(root, "version", ctx)?;
+    if version != ORGANIZATION_READ_MODEL_WIRE_VERSION {
+        return Err(SyncError::Protocol(format!(
+            "unsupported organization read-model version {version}"
+        )));
+    }
+    let organization_id = req_non_empty_str(root, "organizationId", ctx)?;
+    if organization_id != expected_organization_id {
+        return Err(SyncError::Protocol(format!(
+            "organization read-model scope mismatch: expected {expected_organization_id}, got {organization_id}"
+        )));
+    }
+    let mode = match req_str(root, "mode", ctx)?.as_str() {
+        "snapshot" => OrgReadModelMode::Snapshot,
+        "delta" => OrgReadModelMode::Delta,
+        other => {
+            return Err(SyncError::Protocol(format!(
+                "unsupported organization read-model mode '{other}'"
+            )));
+        }
+    };
+    let has_more = req_bool(root, "hasMore", ctx)?;
+    if mode == OrgReadModelMode::Snapshot && has_more {
+        return Err(SyncError::Protocol(
+            "snapshot read-model page cannot set hasMore = true".to_owned(),
+        ));
+    }
+    let next_cursor = req_non_empty_str(root, "nextCursor", ctx)?;
+    let current_user = req_obj(
+        root.get("currentUser")
+            .ok_or_else(|| SyncError::Protocol("read-model missing currentUser".to_owned()))?,
+        "org_read_model.currentUser",
+    )?;
+    let is_org_admin = req_bool(current_user, "isOrgAdmin", "org_read_model.currentUser")?;
+    let lanes = req_obj(
+        root.get("lanes")
+            .ok_or_else(|| SyncError::Protocol("read-model missing lanes".to_owned()))?,
+        "org_read_model.lanes",
+    )?;
+
+    let (profile_document_id, directory_users) = match lanes.get("directory") {
+        Some(v) => {
+            let (prof, users) = parse_directory_lane(v, &organization_id)?;
+            (Some(prof), Some(users))
+        }
+        None => (None, None),
+    };
+    let (member_group_id, groups) = match lanes.get("groups") {
+        Some(v) => {
+            let (mg_id, rows) = parse_groups_lane(v, &organization_id)?;
+            (Some(mg_id), Some(rows))
+        }
+        None => (None, None),
+    };
+    let (replaced_memberships, deleted_group_ids) = match lanes.get("groupMemberships") {
+        Some(v) => parse_memberships_lane(v, &organization_id, mode)?,
+        None => (Vec::new(), Vec::new()),
+    };
+    let grants = match lanes.get("grants") {
+        Some(v) => Some(parse_grants_lane(v, &organization_id)?),
+        None => None,
+    };
+    let organization_policy = match lanes.get("organizationPolicy") {
+        Some(v) => Some(parse_org_policy_lane(v, &organization_id)?),
+        None => None,
+    };
+
+    if mode == OrgReadModelMode::Snapshot
+        && (directory_users.is_none()
+            || groups.is_none()
+            || lanes.get("groupMemberships").is_none()
+            || grants.is_none()
+            || organization_policy.is_none())
+    {
+        return Err(SyncError::Protocol(
+            "snapshot read-model response must include all five lanes".to_owned(),
+        ));
+    }
+
+    Ok(ParsedOrgReadModelPage {
+        organization_id,
+        mode,
+        has_more,
+        next_cursor,
+        is_org_admin,
+        profile_document_id,
+        directory_users,
+        member_group_id,
+        groups,
+        replaced_memberships,
+        deleted_group_ids,
+        grants,
+        organization_policy,
+    })
+}
+
+fn parse_directory_lane(
+    val: &Value,
+    expected_org_id: &str,
+) -> Result<(Option<String>, Vec<OrgDirectoryUserRow>), SyncError> {
+    let ctx = "org_read_model.directory";
+    let obj = req_obj(val, ctx)?;
+    if req_str(obj, "organizationId", ctx)? != expected_org_id {
+        return Err(SyncError::Protocol(
+            "directory lane organizationId mismatch".to_owned(),
+        ));
+    }
+    let profile_document_id = opt_str(obj, "profileDocumentId", ctx)?;
+    let users_arr = req_array(obj, "users", ctx)?;
+    let mut users = Vec::with_capacity(users_arr.len());
+    for (idx, item) in users_arr.iter().enumerate() {
+        let u = req_obj(item, "org_read_model.directory.user")?;
+        let raw_status = req_str(u, "status", ctx)?;
+        let status = OrgDirectoryUserStatus::parse(&raw_status).ok_or_else(|| {
+            SyncError::Protocol(format!("invalid directory user status '{raw_status}'"))
+        })?;
+        let leave_request = match u.get("leaveRequest") {
+            None | Some(Value::Null) => None,
+            Some(lr) if lr.is_object() => Some(serde_json::to_string(lr).map_err(|e| {
+                SyncError::Protocol(format!("failed to serialize leaveRequest: {e}"))
+            })?),
+            Some(_) => {
+                return Err(SyncError::Protocol(
+                    "directory user leaveRequest must be an object or null".to_owned(),
+                ));
+            }
+        };
+        users.push(OrgDirectoryUserRow {
+            organization_id: expected_org_id.to_owned(),
+            user_id: req_non_empty_str(u, "userId", ctx)?,
+            sort_order: i64::try_from(idx).unwrap_or(i64::MAX),
+            signing_key_fingerprint: req_str(u, "signingKeyFingerprint", ctx)?,
+            encapsulation_key_fingerprint: req_str(u, "encapsulationKeyFingerprint", ctx)?,
+            is_personal_organization_owner: req_bool(u, "isPersonalOrganizationOwner", ctx)?,
+            created_at: req_str(u, "createdAt", ctx)?,
+            status,
+            profile_document_id: opt_str(u, "profileDocumentId", ctx)?,
+            joined_at: req_str(u, "joinedAt", ctx)?,
+            updated_at: req_str(u, "updatedAt", ctx)?,
+            disabled_at: opt_str(u, "disabledAt", ctx)?,
+            disabled_by_user_id: opt_str(u, "disabledByUserId", ctx)?,
+            leave_request,
+            two_factor_required: req_bool(u, "twoFactorRequired", ctx)?,
+        });
+    }
+    Ok((profile_document_id, users))
+}
+
+fn parse_verified_state(
+    val: &Value,
+    require_non_empty_hash: bool,
+    ctx: &str,
+) -> Result<OrgGroupVerifiedState, SyncError> {
+    let obj = req_obj(val, ctx)?;
+    let state_hash = if require_non_empty_hash {
+        req_non_empty_str(obj, "stateHash", ctx)?
+    } else {
+        req_str(obj, "stateHash", ctx)?
+    };
+    let state_version = req_i64(obj, "version", ctx)?;
+    let key_epoch = req_i64(obj, "keyEpoch", ctx)?;
+    let member_count = req_i64(obj, "memberCount", ctx)?;
+    if state_version < 1 || key_epoch < 1 || member_count < 0 {
+        return Err(SyncError::Protocol(format!(
+            "{ctx}: invalid version/keyEpoch/memberCount"
+        )));
+    }
+    Ok(OrgGroupVerifiedState {
+        state_hash,
+        state_version,
+        key_epoch,
+        key_fingerprint: req_non_empty_str(obj, "keyFingerprint", ctx)?,
+        member_count,
+    })
+}
+
+fn parse_groups_lane(
+    val: &Value,
+    expected_org_id: &str,
+) -> Result<(String, Vec<OrgGroupRow>), SyncError> {
+    let ctx = "org_read_model.groups";
+    let obj = req_obj(val, ctx)?;
+    if req_str(obj, "organizationId", ctx)? != expected_org_id {
+        return Err(SyncError::Protocol(
+            "groups lane organizationId mismatch".to_owned(),
+        ));
+    }
+    let member_group_id = req_non_empty_str(obj, "memberGroupId", ctx)?;
+    let arr = req_array(obj, "groups", ctx)?;
+    let mut rows = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let g = req_obj(item, "org_read_model.groups.item")?;
+        if req_str(g, "organizationId", ctx)? != expected_org_id {
+            return Err(SyncError::Protocol(
+                "group summary organizationId mismatch".to_owned(),
+            ));
+        }
+        let verified_state = match g.get("currentState") {
+            None | Some(Value::Null) => None,
+            Some(st) => Some(parse_verified_state(
+                st,
+                false,
+                "org_read_model.groups.currentState",
+            )?),
+        };
+        rows.push(OrgGroupRow {
+            organization_id: expected_org_id.to_owned(),
+            group_id: req_non_empty_str(g, "groupId", ctx)?,
+            sort_order: i64::try_from(idx).unwrap_or(i64::MAX),
+            name: String::new(),
+            created_at: req_str(g, "createdAt", ctx)?,
+            is_builtin: req_bool(g, "isBuiltin", ctx)?,
+            verified_state,
+            members_state_hash: None,
+        });
+    }
+    Ok((member_group_id, rows))
+}
+
+fn parse_memberships_lane(
+    val: &Value,
+    expected_org_id: &str,
+    mode: OrgReadModelMode,
+) -> Result<(Vec<ReplacedGroupMembership>, Vec<String>), SyncError> {
+    let ctx = "org_read_model.groupMemberships";
+    let obj = req_obj(val, ctx)?;
+    if req_str(obj, "organizationId", ctx)? != expected_org_id {
+        return Err(SyncError::Protocol(
+            "groupMemberships lane organizationId mismatch".to_owned(),
+        ));
+    }
+    let groups_arr = req_array(obj, "groups", ctx)?;
+    let deleted_arr = req_array(obj, "deletedGroupIds", ctx)?;
+    if mode == OrgReadModelMode::Snapshot && !deleted_arr.is_empty() {
+        return Err(SyncError::Protocol(
+            "snapshot groupMemberships cannot list deletedGroupIds".to_owned(),
+        ));
+    }
+    let mut seen_groups = BTreeSet::new();
+    let mut replaced = Vec::with_capacity(groups_arr.len());
+    for item in groups_arr {
+        let g = req_obj(item, "org_read_model.groupMemberships.group")?;
+        let group_id = req_non_empty_str(g, "groupId", ctx)?;
+        if !seen_groups.insert(group_id.clone()) {
+            return Err(SyncError::Protocol(format!(
+                "duplicate groupId '{group_id}' in groupMemberships"
+            )));
+        }
+        let state_hash = req_non_empty_str(g, "stateHash", ctx)?;
+        let members_arr = req_array(g, "members", ctx)?;
+        let mut seen_users = BTreeSet::new();
+        let mut members = Vec::with_capacity(members_arr.len());
+        for (idx, m_val) in members_arr.iter().enumerate() {
+            let m = req_obj(m_val, "org_read_model.groupMemberships.member")?;
+            let user_id = req_non_empty_str(m, "userId", ctx)?;
+            if !seen_users.insert(user_id.clone()) {
+                return Err(SyncError::Protocol(format!(
+                    "duplicate userId '{user_id}' in group '{group_id}'"
+                )));
+            }
+            let raw_role = req_str(m, "role", ctx)?;
+            let role = OrgGroupMemberRole::parse(&raw_role).ok_or_else(|| {
+                SyncError::Protocol(format!("invalid group member role '{raw_role}'"))
+            })?;
+            members.push(OrgGroupMemberRow {
+                organization_id: expected_org_id.to_owned(),
+                group_id: group_id.clone(),
+                user_id,
+                sort_order: i64::try_from(idx).unwrap_or(i64::MAX),
+                state_hash: state_hash.clone(),
+                role,
+            });
+        }
+        replaced.push(ReplacedGroupMembership {
+            group_id,
+            state_hash,
+            members,
+        });
+    }
+    let mut seen_deleted = BTreeSet::new();
+    let mut deleted = Vec::with_capacity(deleted_arr.len());
+    for item in deleted_arr {
+        let gid = item
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                SyncError::Protocol("deletedGroupIds must contain non-empty strings".to_owned())
+            })?
+            .to_owned();
+        if seen_groups.contains(&gid) || !seen_deleted.insert(gid.clone()) {
+            return Err(SyncError::Protocol(format!(
+                "conflicting or duplicate deletedGroupId '{gid}'"
+            )));
+        }
+        deleted.push(gid);
+    }
+    Ok((replaced, deleted))
+}
+
+fn parse_grants_lane(
+    val: &Value,
+    expected_org_id: &str,
+) -> Result<Vec<OrgContainerGrantRow>, SyncError> {
+    let ctx = "org_read_model.grants";
+    let obj = req_obj(val, ctx)?;
+    if req_str(obj, "organizationId", ctx)? != expected_org_id {
+        return Err(SyncError::Protocol(
+            "grants lane organizationId mismatch".to_owned(),
+        ));
+    }
+    let arr = req_array(obj, "grants", ctx)?;
+    let mut seen = BTreeSet::new();
+    let mut rows = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let g = req_obj(item, "org_read_model.grants.item")?;
+        let container_id = req_non_empty_str(g, "containerId", ctx)?;
+        let subject_type = req_str(g, "subjectType", ctx)?;
+        let subject_id = req_non_empty_str(g, "subjectId", ctx)?;
+        let user_id = opt_str(g, "userId", ctx)?;
+        let group_id = opt_str(g, "groupId", ctx)?;
+        let signing_fp = opt_str(g, "signingKeyFingerprint", ctx)?;
+        let subject = match subject_type.as_str() {
+            "user" if user_id.as_deref() == Some(subject_id.as_str()) && group_id.is_none() => {
+                OrgContainerGrantSubject::User {
+                    id: subject_id.clone(),
+                    signing_key_fingerprint: signing_fp,
+                }
+            }
+            "group"
+                if group_id.as_deref() == Some(subject_id.as_str())
+                    && user_id.is_none()
+                    && signing_fp.is_none() =>
+            {
+                OrgContainerGrantSubject::Group {
+                    id: subject_id.clone(),
+                }
+            }
+            _ => {
+                return Err(SyncError::Protocol(format!(
+                    "invalid grant subject binding ({subject_type}:{subject_id})"
+                )));
+            }
+        };
+        if !seen.insert((subject_type, subject_id, container_id.clone())) {
+            return Err(SyncError::Protocol(
+                "duplicate container grant in read model".to_owned(),
+            ));
+        }
+        let access_level = req_str(g, "accessLevel", ctx)?;
+        if !matches!(access_level.as_str(), "read" | "write" | "admin") {
+            return Err(SyncError::Protocol(format!(
+                "invalid container grant accessLevel '{access_level}'"
+            )));
+        }
+        let depth = req_i64(g, "depth", ctx)?;
+        let epoch = req_i64(g, "metadataAccessEpoch", ctx)?;
+        if depth < 0 || epoch < 1 {
+            return Err(SyncError::Protocol(
+                "invalid grant depth or metadataAccessEpoch".to_owned(),
+            ));
+        }
+        rows.push(OrgContainerGrantRow {
+            organization_id: expected_org_id.to_owned(),
+            container_id,
+            subject,
+            sort_order: i64::try_from(idx).unwrap_or(i64::MAX),
+            access_level,
+            created_at: req_str(g, "createdAt", ctx)?,
+            depth,
+            is_builtin: req_bool(g, "isBuiltin", ctx)?,
+            metadata_access_epoch: epoch,
+            metadata_access_state_hash: req_non_empty_str(g, "metadataAccessStateHash", ctx)?,
+            metadata_document_id: opt_str(g, "metadataDocumentId", ctx)?,
+            parent_id: opt_str(g, "parentId", ctx)?,
+            updated_at: req_str(g, "updatedAt", ctx)?,
+        });
+    }
+    Ok(rows)
+}
+
+fn parse_org_policy_lane(
+    val: &Value,
+    expected_org_id: &str,
+) -> Result<OrgGroupVerifiedState, SyncError> {
+    let ctx = "org_read_model.organizationPolicy";
+    let obj = req_obj(val, ctx)?;
+    if req_str(obj, "organizationId", ctx)? != expected_org_id {
+        return Err(SyncError::Protocol(
+            "organizationPolicy lane organizationId mismatch".to_owned(),
+        ));
+    }
+    let st = obj
+        .get("currentState")
+        .ok_or_else(|| SyncError::Protocol("organizationPolicy missing currentState".to_owned()))?;
+    parse_verified_state(st, true, "org_read_model.organizationPolicy.currentState")
+}

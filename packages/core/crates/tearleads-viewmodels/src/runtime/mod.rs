@@ -4,6 +4,10 @@
 //! Zero React, DOM, `web_sys`, or `wasm_bindgen` types: every transition here
 //! runs identically across Web/Capacitor/Electrobun WASM and native hosts.
 
+/// Top-level application runtime boot lifecycle state machine.
+pub mod app_runtime;
+#[cfg(test)]
+mod app_runtime_tests;
 /// Device-reset gate, root bootstrap, and provisioned pull state machines.
 pub mod bootstrap;
 /// Server-events connection, container-interest binding, and reconciliation

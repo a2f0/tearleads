@@ -3,6 +3,8 @@
 //! materialization over [`tearleads_client::ports::StoragePort`], encrypted
 //! blob v2 streaming, and `.tbu` v19 backup export/restore pipelines.
 
+/// Organization administration and Root administration imperative workflows.
+pub mod admin;
 /// User registration, device enrollment/management, multi-device pairing, 2FA,
 /// and active session workflows over `tearleads-client` ports.
 pub mod auth;
@@ -23,6 +25,26 @@ pub mod projectors;
 /// authentication/device-chain verification, and principal policy sync.
 pub mod sync;
 
+#[cfg(test)]
+mod admin_grants_billing_tests;
+#[cfg(test)]
+mod admin_org_create_tests;
+#[cfg(test)]
+mod admin_org_read_model_edge_tests;
+#[cfg(test)]
+mod admin_org_read_model_tests;
+#[cfg(test)]
+mod admin_policy_history_security_tests;
+#[cfg(test)]
+mod admin_policy_history_tests;
+#[cfg(test)]
+mod admin_policy_journal_tests;
+#[cfg(test)]
+mod admin_policy_tests;
+#[cfg(test)]
+mod admin_root_ops_tests;
+#[cfg(test)]
+mod admin_root_tests;
 #[cfg(test)]
 mod auth_device_enrollment_tests;
 #[cfg(test)]
@@ -66,6 +88,26 @@ mod sync_attachments_upload_tests;
 #[cfg(test)]
 mod sync_canary_and_parity_tests;
 #[cfg(test)]
+mod sync_container_carried_rekeys_tests;
+#[cfg(test)]
+mod sync_container_create_share_tests;
+#[cfg(test)]
+mod sync_container_crypto_tests;
+#[cfg(test)]
+mod sync_container_group_history_tests;
+#[cfg(test)]
+mod sync_container_query_helpers;
+#[cfg(test)]
+mod sync_container_rekey_move_tests;
+#[cfg(test)]
+mod sync_container_repair_tests;
+#[cfg(test)]
+mod sync_container_replay_security_tests;
+#[cfg(test)]
+mod sync_container_security_tests;
+#[cfg(test)]
+mod sync_container_test_helpers;
+#[cfg(test)]
 mod sync_containers_tests;
 #[cfg(test)]
 mod sync_coordinator_lifecycle_tests;
@@ -82,11 +124,17 @@ mod sync_device_chain_security_tests;
 #[cfg(test)]
 mod sync_device_chain_tests;
 #[cfg(test)]
+mod sync_document_ancestor_rekey_tests;
+#[cfg(test)]
 mod sync_document_flow_tests;
+#[cfg(test)]
+mod sync_document_frontier_tests;
 #[cfg(test)]
 mod sync_document_guards_tests;
 #[cfg(test)]
 mod sync_document_recovery_tests;
+#[cfg(test)]
+mod sync_document_stale_heal_tests;
 #[cfg(test)]
 mod sync_document_voids_tests;
 #[cfg(test)]

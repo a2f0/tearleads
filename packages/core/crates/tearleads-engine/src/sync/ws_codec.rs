@@ -78,7 +78,7 @@ pub fn build_events_ws_url(api_origin: &str, ticket: &str) -> Result<String, Syn
     Ok(format!("{ws_origin}/events?ticket={encoded_ticket}"))
 }
 
-fn percent_encode_query_value(input: &str) -> String {
+pub(crate) fn percent_encode_query_value(input: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {

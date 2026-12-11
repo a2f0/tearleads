@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ResolveAppHostProfileResponse, TransitionContainerInterestBindingResponse, TransitionDeviceResetGateResponse, TransitionProvisionedPullResponse, TransitionReconciliationPassResponse, TransitionRootBootstrapResponse, TransitionSeedRunnerResponse, TransitionServerEventsConnectionResponse, TransitionSystemBootstrapResponse } from "./runtime_pb";
-import { ResolveAppHostProfileRequestSchema, ResolveAppHostProfileResponseSchema, TransitionContainerInterestBindingRequestSchema, TransitionContainerInterestBindingResponseSchema, TransitionDeviceResetGateRequestSchema, TransitionDeviceResetGateResponseSchema, TransitionProvisionedPullRequestSchema, TransitionProvisionedPullResponseSchema, TransitionReconciliationPassRequestSchema, TransitionReconciliationPassResponseSchema, TransitionRootBootstrapRequestSchema, TransitionRootBootstrapResponseSchema, TransitionSeedRunnerRequestSchema, TransitionSeedRunnerResponseSchema, TransitionServerEventsConnectionRequestSchema, TransitionServerEventsConnectionResponseSchema, TransitionSystemBootstrapRequestSchema, TransitionSystemBootstrapResponseSchema } from "./runtime_pb";
+import type { ResolveAppHostProfileResponse, TransitionAppRuntimeResponse, TransitionContainerInterestBindingResponse, TransitionDeviceResetGateResponse, TransitionProvisionedPullResponse, TransitionReconciliationPassResponse, TransitionRootBootstrapResponse, TransitionSeedRunnerResponse, TransitionServerEventsConnectionResponse, TransitionSystemBootstrapResponse } from "./runtime_pb";
+import { ResolveAppHostProfileRequestSchema, ResolveAppHostProfileResponseSchema, TransitionAppRuntimeRequestSchema, TransitionAppRuntimeResponseSchema, TransitionContainerInterestBindingRequestSchema, TransitionContainerInterestBindingResponseSchema, TransitionDeviceResetGateRequestSchema, TransitionDeviceResetGateResponseSchema, TransitionProvisionedPullRequestSchema, TransitionProvisionedPullResponseSchema, TransitionReconciliationPassRequestSchema, TransitionReconciliationPassResponseSchema, TransitionRootBootstrapRequestSchema, TransitionRootBootstrapResponseSchema, TransitionSeedRunnerRequestSchema, TransitionSeedRunnerResponseSchema, TransitionServerEventsConnectionRequestSchema, TransitionServerEventsConnectionResponseSchema, TransitionSystemBootstrapRequestSchema, TransitionSystemBootstrapResponseSchema } from "./runtime_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -24,6 +24,7 @@ export interface RuntimeViewModelServiceClient {
   readonly transitionSeedRunner: (request?: MessageInitShape<typeof TransitionSeedRunnerRequestSchema>) => TransitionSeedRunnerResponse;
   readonly transitionProvisionedPull: (request?: MessageInitShape<typeof TransitionProvisionedPullRequestSchema>) => TransitionProvisionedPullResponse;
   readonly transitionSystemBootstrap: (request?: MessageInitShape<typeof TransitionSystemBootstrapRequestSchema>) => TransitionSystemBootstrapResponse;
+  readonly transitionAppRuntime: (request?: MessageInitShape<typeof TransitionAppRuntimeRequestSchema>) => TransitionAppRuntimeResponse;
 }
 
 export function createRuntimeViewModelServiceClient(transport: CoreWasmTransport): RuntimeViewModelServiceClient {
@@ -54,6 +55,9 @@ export function createRuntimeViewModelServiceClient(transport: CoreWasmTransport
     },
     transitionSystemBootstrap(request) {
       return callCoreRpc(transport, "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionSystemBootstrap", TransitionSystemBootstrapRequestSchema, TransitionSystemBootstrapResponseSchema, request);
+    },
+    transitionAppRuntime(request) {
+      return callCoreRpc(transport, "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime", TransitionAppRuntimeRequestSchema, TransitionAppRuntimeResponseSchema, request);
     },
   };
 }

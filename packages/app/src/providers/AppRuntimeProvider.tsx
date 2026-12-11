@@ -8,20 +8,19 @@ import { FavoritesProvider } from "../stores/favorites/FavoritesProvider";
 import { BillingProvider } from "./billing/BillingProvider";
 import { CryptoSessionProvider } from "./crypto/CryptoSessionProvider";
 import { DatabaseProvider } from "./db/DatabaseProvider";
-import { DirectCheckoutProvider } from "./direct-checkout/DirectCheckoutProvider";
+import {
+  type AppEngineRuntimeMode,
+  AppRuntimeLifecycleProvider,
+} from "./engine/AppRuntimeLifecycleProvider";
 import { EngineProvider } from "./engine/EngineProvider";
-import { FileSaverProvider } from "./file-saver/FileSaverProvider";
-import { FileViewerProvider } from "./file-viewer/FileViewerProvider";
+import { AppCapabilitiesProvider } from "./host/AppCapabilitiesProvider";
 import { AppHostConfigProvider } from "./host/AppHostConfigProvider";
 import { IdentityProvider } from "./identity/IdentityProvider";
-import { IdentityLinkResolverProvider } from "./identity-links/IdentityLinkResolverProvider";
 import { LocalKeyringLockProvider } from "./local-keyring/LocalKeyringLockProvider";
 import { DiagnosticsIdentityReset } from "./logging/DiagnosticsIdentityReset";
 import { LogProvider } from "./logging/LogProvider";
-import { PurchasesProvider } from "./purchases/PurchasesProvider";
 import { TearleadsProvider } from "./sdk/TearleadsProvider";
 import { SeedRunnerProvider } from "./seed/SeedRunnerProvider";
-import { SyncModeProvider } from "./sync-mode/SyncModeProvider";
 import { SystemBootstrapProvider } from "./system-bootstrap/SystemBootstrapProvider";
 import { UserSystemContainersProvider } from "./system-bootstrap/UserSystemContainersProvider";
 
@@ -33,74 +32,75 @@ interface AppRuntimeProviderProps extends PropsWithChildren {
    * mounted but inactive workspaces do not provision a second identity.
    */
   autoProvisionEnabled?: boolean | undefined;
+  /**
+   * Opt-in runtime engine mode. Defaults to `"legacy"` (existing
+   * `DatabaseProvider` SQLite worker) so the app never double-opens the same
+   * OPFS database file in both `worker.js` and `/engine-worker.js`.
+   */
+  engineRuntimeMode?: AppEngineRuntimeMode | undefined;
 }
 
 export function AppRuntimeProvider({
   autoProvisionEnabled = true,
   children,
+  engineRuntimeMode = "legacy",
   hostConfig,
 }: AppRuntimeProviderProps) {
   return (
     <AppHostConfigProvider value={hostConfig}>
-      <FileSaverProvider>
-        <FileViewerProvider>
-          <PurchasesProvider>
-            <DirectCheckoutProvider>
-              <LocalKeyringLockProvider>
-                <LogProvider diagnostics={hostConfig.diagnostics}>
-                  <SyncModeProvider>
-                    <TearleadsProvider>
-                      <DatabaseProvider>
-                        <EngineProvider>
-                          <IdentityProvider>
-                            <DiagnosticsIdentityReset />
-                            <CryptoSessionProvider>
-                              <UserSystemContainersProvider>
-                                <DeviceFirstProvider>
-                                  <FavoritesProvider>
-                                    <SystemBootstrapProvider
+      <AppCapabilitiesProvider>
+        <LocalKeyringLockProvider>
+          <LogProvider diagnostics={hostConfig.diagnostics}>
+            <TearleadsProvider>
+              <DatabaseProvider disabled={engineRuntimeMode === "rust-engine"}>
+                <EngineProvider>
+                  <IdentityProvider>
+                    <DiagnosticsIdentityReset />
+                    <CryptoSessionProvider>
+                      <UserSystemContainersProvider>
+                        <DeviceFirstProvider>
+                          <FavoritesProvider>
+                            <SystemBootstrapProvider
+                              enabled={autoProvisionEnabled}
+                            >
+                              <AppRuntimeLifecycleProvider
+                                engineRuntimeMode={engineRuntimeMode}
+                              >
+                                <IdentityAutopilot
+                                  enabled={autoProvisionEnabled}
+                                >
+                                  {hostConfig.profile.features
+                                    .seedPeerIdentities && (
+                                    <DemoPeerBootstrap
                                       enabled={autoProvisionEnabled}
-                                    >
-                                      <IdentityAutopilot
-                                        enabled={autoProvisionEnabled}
-                                      >
-                                        {hostConfig.profile.features
-                                          .seedPeerIdentities && (
-                                          <DemoPeerBootstrap
-                                            enabled={autoProvisionEnabled}
-                                          />
-                                        )}
-                                        <BillingProvider>
-                                          <IdentityLinkResolverProvider>
-                                            {hostConfig.profile.features
-                                              .panePeerUserIds ? (
-                                              <DemoSeedRunnerProvider>
-                                                {children}
-                                              </DemoSeedRunnerProvider>
-                                            ) : (
-                                              <SeedRunnerProvider>
-                                                {children}
-                                              </SeedRunnerProvider>
-                                            )}
-                                          </IdentityLinkResolverProvider>
-                                        </BillingProvider>
-                                      </IdentityAutopilot>
-                                    </SystemBootstrapProvider>
-                                  </FavoritesProvider>
-                                </DeviceFirstProvider>
-                              </UserSystemContainersProvider>
-                            </CryptoSessionProvider>
-                          </IdentityProvider>
-                        </EngineProvider>
-                      </DatabaseProvider>
-                    </TearleadsProvider>
-                  </SyncModeProvider>
-                </LogProvider>
-              </LocalKeyringLockProvider>
-            </DirectCheckoutProvider>
-          </PurchasesProvider>
-        </FileViewerProvider>
-      </FileSaverProvider>
+                                    />
+                                  )}
+                                  <BillingProvider>
+                                    {hostConfig.profile.features
+                                      .panePeerUserIds ? (
+                                      <DemoSeedRunnerProvider>
+                                        {children}
+                                      </DemoSeedRunnerProvider>
+                                    ) : (
+                                      <SeedRunnerProvider>
+                                        {children}
+                                      </SeedRunnerProvider>
+                                    )}
+                                  </BillingProvider>
+                                </IdentityAutopilot>
+                              </AppRuntimeLifecycleProvider>
+                            </SystemBootstrapProvider>
+                          </FavoritesProvider>
+                        </DeviceFirstProvider>
+                      </UserSystemContainersProvider>
+                    </CryptoSessionProvider>
+                  </IdentityProvider>
+                </EngineProvider>
+              </DatabaseProvider>
+            </TearleadsProvider>
+          </LogProvider>
+        </LocalKeyringLockProvider>
+      </AppCapabilitiesProvider>
     </AppHostConfigProvider>
   );
 }

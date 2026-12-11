@@ -335,6 +335,10 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
   );
 }
 
+export function useOptionalTearleads(): Tearleads | null {
+  return useContext(SdkContext);
+}
+
 export function useTearleads(): Tearleads {
   const context = useContext(SdkContext);
   if (!context) {
@@ -342,6 +346,10 @@ export function useTearleads(): Tearleads {
   }
 
   return context;
+}
+
+export function useOptionalTearleadsRuntime(): RuntimeSnapshot | null {
+  return useContext(RuntimeContext);
 }
 
 export function useTearleadsRuntime(): RuntimeSnapshot {

@@ -80,6 +80,32 @@ pub enum SyncError {
     /// Malformed wire JSON, missing required field, or violated protocol invariant.
     #[error("protocol error: {0}")]
     Protocol(String),
+    /// Stale ancestor KEK cannot be repaired by this caller (`ContainerKekRepairInaccessibleError`).
+    #[error("container KEK repair inaccessible for container {container_id}")]
+    ContainerKekRepairInaccessible {
+        /// Stale container ID that this caller cannot rekey.
+        container_id: String,
+    },
+    /// Author lacks required `write` or `admin` access on the verified container path.
+    #[error("container author lacks required access: {0}")]
+    ContainerAuthorAccess(String),
+    /// Caller does not hold any key able to unwrap the container's KEK on the path.
+    #[error("container KEK target unreachable for container {container_id}")]
+    ContainerKekTargetUnreachable {
+        /// Container ID whose KEK could not be unwrapped.
+        container_id: String,
+    },
+    /// Rebuilt keyring override omits an epoch named by signed lineage (retryable, not tampering).
+    #[error(
+        "container rekey keyring override omits an epoch the container's signed lineage names; rebuild from current log"
+    )]
+    ContainerKeyringOverrideStale,
+    /// Container path exceeds `MAX_CONTAINER_PATH_LENGTH` (`container_path_too_deep`).
+    #[error("container path exceeds maximum depth")]
+    ContainerPathTooDeep,
+    /// Rotation or structural change exceeds `MAX_ROTATION_CONTAINER_REKEYS` (`container_carried_rekey_limit_reached`).
+    #[error("container carried rekey limit reached")]
+    ContainerCarriedRekeyLimit,
     /// `tearleads-core` envelope/PQC/canonicalization error.
     #[error(transparent)]
     Core(#[from] CoreError),

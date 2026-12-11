@@ -10,7 +10,16 @@ mod cmd_identity;
 mod cmd_storage;
 mod error;
 mod io_ctx;
+mod io_format;
+mod online_sync;
+mod online_sync_attachments;
+mod online_sync_containers;
+mod online_sync_docs;
+mod online_sync_keys;
+mod online_sync_orgs;
 mod runner;
+mod trace;
+mod trace_http;
 
 #[cfg(test)]
 mod args_tests;
@@ -21,9 +30,23 @@ mod cli_backup_stream_tests;
 #[cfg(test)]
 mod cli_fs_tests;
 #[cfg(test)]
+mod cli_online_sync_failure_tests;
+#[cfg(test)]
+mod cli_online_sync_tests;
+#[cfg(test)]
 mod cli_tests;
 #[cfg(test)]
+mod online_sync_mock_attachments;
+#[cfg(test)]
+mod online_sync_mock_crypto;
+#[cfg(test)]
+mod online_sync_mock_docs;
+#[cfg(test)]
+mod online_sync_mock_server;
+#[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod trace_tests;
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
@@ -42,6 +65,7 @@ use crate::io_ctx::{
     read_bounded_utf8,
 };
 use crate::runner::{NativeHttpFactory, run_cli};
+use crate::trace::TraceLineWriter;
 
 struct StdCliIo;
 
@@ -101,6 +125,15 @@ impl CliIo for StdCliIo {
     fn stdin_is_terminal(&self) -> bool {
         io::stdin().is_terminal()
     }
+
+    fn live_stderr_writer(&self) -> Option<TraceLineWriter> {
+        Some(Box::new(|line: &str| {
+            let mut err = io::stderr().lock();
+            let _ = err.write_all(line.as_bytes());
+            let _ = err.write_all(b"\n");
+            let _ = err.flush();
+        }))
+    }
 }
 
 fn main() -> ExitCode {
@@ -123,12 +156,14 @@ fn main() -> ExitCode {
             None
         }
     };
+    let trace_by_default = std::env::var_os("TEARLEADS_TRACE").is_some_and(|v| v == "1");
     let mut env = CliEnv {
         key_store: RecoveryKeyStore::new(OsKeychain),
         http_factory: NativeHttpFactory,
         data_dir,
         clock: NativeClock,
         rng: NativeRng,
+        trace_by_default,
     };
     match run_cli(&args, &mut env, &mut io) {
         Ok(()) => ExitCode::SUCCESS,

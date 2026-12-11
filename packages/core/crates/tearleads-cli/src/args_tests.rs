@@ -101,23 +101,54 @@ fn parses_identity_and_online_commands() -> Result<(), CliError> {
 fn parses_local_store_backup_restore_storage_and_fs_commands() -> Result<(), CliError> {
     let ls = parse_cli_args(&s(&["ls", "--org", "org-1"]))?;
     assert_eq!(ls.global.org.as_deref(), Some("org-1"));
-    assert_eq!(ls.command, Command::Ls);
+    assert_eq!(ls.command, Command::Ls { offline: false });
+
+    let ls_off = parse_cli_args(&s(&["ls", "--offline", "--org", "org-1"]))?;
+    assert_eq!(ls_off.command, Command::Ls { offline: true });
+
+    let ls_ephemeral = parse_cli_args(&s(&["ls", "--ephemeral", "--trace", "--key-stdin"]))?;
+    assert!(ls_ephemeral.global.ephemeral);
+    assert!(ls_ephemeral.global.trace);
+    assert!(ls_ephemeral.global.key_stdin);
+    assert_eq!(ls_ephemeral.command, Command::Ls { offline: false });
 
     let bk = parse_cli_args(&s(&[
         "backup",
+        "--org",
+        "org-1",
+        "--ephemeral",
+        "--trace",
+        "--key-stdin",
         "--no-blobs",
         "--no-password",
         "--force",
         "--",
         "-archive.tbu",
     ]))?;
+    assert!(bk.global.ephemeral);
+    assert!(bk.global.trace);
+    assert!(bk.global.key_stdin);
+    assert_eq!(bk.global.org.as_deref(), Some("org-1"));
     assert_eq!(
         bk.command,
         Command::Backup {
             output: Some(PathBuf::from("-archive.tbu")),
+            offline: false,
             no_blobs: true,
             no_password: true,
             force: true,
+        }
+    );
+
+    let bk_off = parse_cli_args(&s(&["backup", "snap.tbu", "--offline"]))?;
+    assert_eq!(
+        bk_off.command,
+        Command::Backup {
+            output: Some(PathBuf::from("snap.tbu")),
+            offline: true,
+            no_blobs: false,
+            no_password: false,
+            force: false,
         }
     );
 
@@ -196,20 +227,67 @@ fn rejects_unsafe_and_misscoped_flag_combinations() {
     );
     assert_usage_err(
         &["login", "--key-stdin"],
-        "only supported on online API commands",
-    );
-    assert_usage_err(
-        &["ls", "--key-stdin"],
-        "only supported on online API commands",
-    );
-    assert_usage_err(
-        &["backup", "--key-stdin"],
-        "only supported on online API commands",
+        "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup)",
     );
     assert_usage_err(
         &["fs", "ls", "--key-stdin"],
-        "only supported on online API commands",
+        "--key-stdin is only supported on sign-in commands (whoami, orgs, ls, backup)",
     );
+    assert_usage_err(
+        &["login", "--ephemeral"],
+        "--ephemeral is only supported on whoami, orgs, ls, and backup",
+    );
+    assert_usage_err(
+        &["restore", "a.tbu", "--ephemeral"],
+        "--ephemeral is only supported on whoami, orgs, ls, and backup",
+    );
+    assert_usage_err(
+        &["whoami", "--offline"],
+        "--offline is only supported on `backup` and `ls`",
+    );
+    assert_usage_err(
+        &["ls", "--offline", "--ephemeral"],
+        "--offline cannot be combined with --ephemeral",
+    );
+    assert_usage_err(
+        &["backup", "--offline", "--ephemeral"],
+        "--offline cannot be combined with --ephemeral",
+    );
+    assert_usage_err(
+        &["backup", "--offline", "--key-stdin"],
+        "--offline cannot be combined with --key-stdin",
+    );
+    assert_usage_err(
+        &[
+            "backup",
+            "--offline",
+            "--key-stdin",
+            "--api-url",
+            "http://127.0.0.1:4123",
+        ],
+        "--offline cannot be combined with --key-stdin",
+    );
+    assert_usage_err(
+        &["backup", "--offline", "--org", "org-1"],
+        "--offline cannot be combined with --org on `backup`",
+    );
+    assert_usage_err(
+        &[
+            "whoami",
+            "--key-stdin",
+            "--env",
+            "staging",
+            "--api-url",
+            "http://127.0.0.1:4123",
+        ],
+        "--api-url cannot be combined with --env",
+    );
+    assert_usage_err(&["ls", "--org", "   "], "--org cannot be empty");
+    assert_usage_err(&["whoami", "--identity", ""], "--identity cannot be empty");
+}
+
+#[test]
+fn rejects_misscoped_command_specific_flags_and_bad_operands() {
     assert_usage_err(&["whoami", "--label", "x"], "--label is only supported");
     assert_usage_err(&["ls", "--all"], "--all is only supported");
     assert_usage_err(&["ls", "--no-password"], "--no-blobs and --no-password");

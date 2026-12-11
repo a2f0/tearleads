@@ -25,6 +25,7 @@ fn help_version_printable_and_format_bytes() -> Result<(), CliError> {
         data_dir: None,
         clock: NativeClock,
         rng: NativeRng,
+        trace_by_default: false,
     };
     let mut io = MockIo::new();
     run_cli(&argv(&["--help"]), &mut env, &mut io)?;
@@ -76,6 +77,7 @@ fn login_switch_whoami_orgs_ls_storage_and_lock_safe_logout() -> Result<(), CliE
         data_dir: Some(tmp.path().to_path_buf()),
         clock: NativeClock,
         rng: NativeRng,
+        trace_by_default: false,
     };
 
     let mut login_io = MockIo::with_secret(&alice.phrase);
@@ -134,8 +136,11 @@ fn verify_switch_whoami_and_orgs(
 
     let mut who_io = MockIo::new();
     run_cli(&argv(&["whoami", "--env", "development"]), env, &mut who_io)?;
-    assert!(who_io.stdout_str().contains("user-alice"));
-    assert!(who_io.stdout_str().contains("org-personal"));
+    let who_out = who_io.stdout_str();
+    assert!(who_out.contains("target        development (http://localhost:3001)"));
+    assert!(who_out.contains("label         alice"));
+    assert!(who_out.contains("user-alice"));
+    assert!(who_out.contains("org-personal"));
     assert_eq!(server.logout_calls.load(Ordering::Relaxed), 3);
 
     let mut orgs_io = MockIo::new();
@@ -143,7 +148,7 @@ fn verify_switch_whoami_and_orgs(
     let orgs_out = orgs_io.stdout_str();
     assert!(orgs_out.contains("org-personal"));
     assert!(!orgs_out.contains('\x1b'));
-    assert!(orgs_out.contains("(sync paused)"));
+    assert!(orgs_out.contains("(sync paused, leave requested)"));
     assert_eq!(server.logout_calls.load(Ordering::Relaxed), 4);
     Ok(())
 }
@@ -155,7 +160,14 @@ fn verify_local_ls_storage_and_lock_safe_logout(
 ) -> Result<(), CliError> {
     let mut tree_io = MockIo::new();
     run_cli(
-        &argv(&["ls", "--env", "development", "--org", "org-personal"]),
+        &argv(&[
+            "ls",
+            "--offline",
+            "--env",
+            "development",
+            "--org",
+            "org-personal",
+        ]),
         env,
         &mut tree_io,
     )?;
@@ -171,6 +183,8 @@ fn verify_local_ls_storage_and_lock_safe_logout(
     )?;
     assert!(status_io.stdout_str().contains(&alice.fingerprint));
 
+    // Match TS CLI parity: logout removes the Keychain recovery key BEFORE
+    // clearing local data so a locked store never leaves a secret key behind.
     let mut held_store = NativeAccountStore::open_persistent(
         data_dir,
         TargetName::Development,
@@ -185,39 +199,51 @@ fn verify_local_ls_storage_and_lock_safe_logout(
         &mut busy_io,
     )
     .err();
-    assert!(busy_err.is_some());
+    assert!(
+        matches!(busy_err, Some(CliError::Runtime(ref msg)) if msg.contains("storage clear --env development")),
+        "expected recovery hint on busy store after logout, got {busy_err:?}"
+    );
     assert!(
         env.key_store
             .read_recovery_key(TargetName::Development, &alice.fingerprint)?
-            .is_some(),
-        "Keychain key must survive failed logout when local store is locked"
+            .is_none(),
+        "Keychain key must be deleted before attempting to clear a locked local store"
     );
-    held_store.close_now();
+    assert!(
+        busy_io
+            .stdout_str()
+            .contains("Logged out development identity ")
+    );
 
-    let mut logout_io = MockIo::new();
-    run_cli(
-        &argv(&["logout", "alice", "--env", "development"]),
-        env,
-        &mut logout_io,
-    )?;
-    assert!(
-        env.key_store
-            .read_recovery_key(TargetName::Development, &alice.fingerprint)?
-            .is_none()
-    );
-    let mut logout_all = MockIo::new();
-    run_cli(
+    // `logout --all` must also remove remaining Keychain keys BEFORE failing on
+    // a locked local store, reporting the `storage clear` recovery command.
+    let mut logout_all_busy = MockIo::new();
+    let logout_all_err = run_cli(
         &argv(&["logout", "--all", "--env", "development"]),
         env,
-        &mut logout_all,
-    )?;
+        &mut logout_all_busy,
+    )
+    .err();
+    assert!(
+        matches!(logout_all_err, Some(CliError::Runtime(ref msg)) if msg.contains("storage clear --env development")),
+        "expected recovery hint on busy store during logout --all, got {logout_all_err:?}"
+    );
     assert_eq!(
         env.key_store
             .read_index(TargetName::Development)?
             .identities
             .len(),
-        0
+        0,
+        "Keychain keys must be deleted before attempting to clear locked local stores"
     );
+    held_store.close_now();
+
+    let mut clear_io = MockIo::new();
+    run_cli(
+        &argv(&["storage", "clear", "--env", "development"]),
+        env,
+        &mut clear_io,
+    )?;
     Ok(())
 }
 
@@ -306,6 +332,7 @@ fn whoami_key_stdin_with_production_http_factory_uses_no_keychain_or_disk() -> R
         data_dir: None,
         clock: NativeClock,
         rng: NativeRng,
+        trace_by_default: false,
     };
     let mut io = MockIo::with_secret(&alice.phrase);
     run_cli(
@@ -314,6 +341,8 @@ fn whoami_key_stdin_with_production_http_factory_uses_no_keychain_or_disk() -> R
         &mut io,
     )?;
     let out = io.stdout_str();
+    assert!(out.contains(&format!("target        {}", server.origin)));
+    assert!(!out.contains("label         "));
     assert!(out.contains("user-stdin"));
     assert!(out.contains(&alice.fingerprint));
     assert_eq!(server.logout_calls.load(Ordering::Relaxed), 1);
@@ -394,6 +423,7 @@ fn archive_regular_file_guard_and_stdin_size_cap_enforce_limits_before_locking()
         data_dir: Some(data_dir.clone()),
         clock: NativeClock,
         rng: NativeRng,
+        trace_by_default: false,
     };
     let mut held_lock = NativeAccountStore::open_persistent(
         &data_dir,

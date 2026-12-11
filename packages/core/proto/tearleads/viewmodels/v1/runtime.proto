@@ -32,6 +32,9 @@ service RuntimeViewModelService {
 
   // Transitions system container bootstrap lifecycle (`systemBootstrapMachine.ts`).
   rpc TransitionSystemBootstrap(TransitionSystemBootstrapRequest) returns (TransitionSystemBootstrapResponse);
+
+  // Transitions the top-level app runtime boot lifecycle (`appRuntimeMachine.ts`).
+  rpc TransitionAppRuntime(TransitionAppRuntimeRequest) returns (TransitionAppRuntimeResponse);
 }
 
 enum PaneRuntimePolicy {
@@ -398,4 +401,56 @@ message TransitionSystemBootstrapResponse {
   bool use_event_run = 7;
   bool use_event_error = 8;
   bool changed = 9;
+}
+
+enum AppRuntimeStatus {
+  APP_RUNTIME_STATUS_UNSPECIFIED = 0;
+  APP_RUNTIME_STATUS_LOCKED = 1;
+  APP_RUNTIME_STATUS_KEYLESS = 2;
+  APP_RUNTIME_STATUS_OPENING_ENGINE = 3;
+  APP_RUNTIME_STATUS_RESTORING_SESSION = 4;
+  APP_RUNTIME_STATUS_BOOTSTRAPPING = 5;
+  APP_RUNTIME_STATUS_READY = 6;
+  APP_RUNTIME_STATUS_ERROR = 7;
+}
+
+enum AppRuntimeEventKind {
+  APP_RUNTIME_EVENT_KIND_UNSPECIFIED = 0;
+  APP_RUNTIME_EVENT_KIND_LOCK = 1;
+  APP_RUNTIME_EVENT_KIND_UNLOCK = 2;
+  APP_RUNTIME_EVENT_KIND_IDENTITY_SELECTED = 3;
+  APP_RUNTIME_EVENT_KIND_IDENTITY_SWITCHED = 4;
+  APP_RUNTIME_EVENT_KIND_IDENTITY_CLEARED = 5;
+  APP_RUNTIME_EVENT_KIND_ENGINE_OPENED = 6;
+  APP_RUNTIME_EVENT_KIND_ENGINE_OPEN_FAILED = 7;
+  APP_RUNTIME_EVENT_KIND_SESSION_RESTORED = 8;
+  APP_RUNTIME_EVENT_KIND_SESSION_RESTORE_FAILED = 9;
+  APP_RUNTIME_EVENT_KIND_BOOTSTRAP_COMPLETED = 10;
+  APP_RUNTIME_EVENT_KIND_BOOTSTRAP_FAILED = 11;
+  APP_RUNTIME_EVENT_KIND_RETRY = 12;
+}
+
+enum AppRuntimeEffect {
+  APP_RUNTIME_EFFECT_UNSPECIFIED = 0;
+  APP_RUNTIME_EFFECT_NONE = 1;
+  APP_RUNTIME_EFFECT_OPEN_ENGINE = 2;
+  APP_RUNTIME_EFFECT_CLOSE_ENGINE = 3;
+  APP_RUNTIME_EFFECT_RESTORE_SESSION = 4;
+  APP_RUNTIME_EFFECT_BOOTSTRAP_SYSTEM = 5;
+}
+
+message TransitionAppRuntimeRequest {
+  AppRuntimeStatus status = 1;
+  uint32 generation = 2;
+  AppRuntimeEventKind event_kind = 3;
+  uint32 event_generation = 4;
+  bool has_identity = 5;
+}
+
+message TransitionAppRuntimeResponse {
+  AppRuntimeStatus status = 1;
+  uint32 generation = 2;
+  AppRuntimeEffect effect = 3;
+  bool use_event_error = 4;
+  bool changed = 5;
 }

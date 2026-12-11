@@ -2328,6 +2328,7 @@ name = "tearleads-cli"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "loro",
  "rustix",
  "serde_json",
  "tearleads-client",

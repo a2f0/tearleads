@@ -15,6 +15,10 @@ pub(crate) struct GlobalOptions {
     pub(crate) api_url: Option<String>,
     /// Read a one-time recovery key from stdin instead of OS Keychain.
     pub(crate) key_stdin: bool,
+    /// Use an ephemeral in-memory store and leave nothing on disk (`--ephemeral`).
+    pub(crate) ephemeral: bool,
+    /// Emit timestamped phase and HTTP timing traces to stderr (`--trace`).
+    pub(crate) trace: bool,
     /// Optional organization filter (`--org <id>`).
     pub(crate) org: Option<String>,
 }
@@ -26,6 +30,8 @@ impl Default for GlobalOptions {
             identity: None,
             api_url: None,
             key_stdin: false,
+            ephemeral: false,
+            trace: false,
             org: None,
         }
     }
@@ -111,13 +117,18 @@ pub(crate) enum Command {
     Whoami,
     /// Authenticate and list organization memberships.
     Orgs,
-    /// List cached container folder tree from the local encrypted store.
-    Ls,
-    /// Export local encrypted store as a `.tbu` v19 backup archive.
+    /// Sync (unless `--offline`) and list container folder tree.
+    Ls {
+        /// Read cached containers from the local encrypted store without contacting the API.
+        offline: bool,
+    },
+    /// Sync account (unless `--offline`) and export as a `.tbu` v19 backup archive.
     Backup {
         /// Optional explicit output file path (defaults to manifest filename).
         output: Option<PathBuf>,
-        /// Exclude attachment blobs from archive.
+        /// Export directly from the local persistent store without contacting the API.
+        offline: bool,
+        /// Exclude attachment blobs from archive (and skip attachment downloads when online).
         no_blobs: bool,
         /// Write unencrypted `.tbu` archive instead of prompting for a password.
         no_password: bool,

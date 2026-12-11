@@ -1,6 +1,26 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import {
+  createEngineClient,
+  type EngineSliceSnapshot,
+  type EngineTransport,
+  type EngineTransportPushHandlers,
+} from "@tearleads/client-sdk";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
+import { createAppHostConfig } from "../../host/AppHostConfig";
+import {
+  type EngineHostContextValue,
+  EngineProvider,
+  useOptionalEngineHost,
+} from "../../providers/engine/EngineProvider";
+import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
+import {
+  type FavoritesContextValue,
   FavoritesStorageProvider,
   getFavoriteRecordKey,
   useFavorites,
@@ -134,4 +154,172 @@ test("reloads on dynamic scope changes, ignores writes while scope is unsettled,
   expect(
     globalThis.localStorage.getItem(getFavoritesStorageKey("bob")),
   ).not.toBeNull();
+});
+
+test("consumes live Rust EngineClient favorites slice with push invalidations and falls back cleanly when closed", async () => {
+  let revision = 1;
+  let folderTitle = "Alpha Folder";
+  let docTitle = "Draft Plan";
+  let pushHandlers: EngineTransportPushHandlers | null = null;
+  const requestedParams: Array<{
+    readonly containerIds: ReadonlyArray<string>;
+    readonly documentLocalIds: ReadonlyArray<string>;
+  }> = [];
+
+  const transport: EngineTransport = {
+    async close() {},
+    async execute(command) {
+      if (
+        command.method === "getSliceSnapshot" &&
+        command.slice === "favorites"
+      ) {
+        const containerIds = command.params?.containerIds ?? [];
+        const documentLocalIds = command.params?.documentLocalIds ?? [];
+        requestedParams.push({ containerIds, documentLocalIds });
+        const snapshot: EngineSliceSnapshot<"favorites"> = {
+          revision,
+          slice: "favorites",
+          state: {
+            containers: containerIds.map((id) => ({
+              displayName: id === "folder-a" ? folderTitle : id,
+              effectiveAccessLevel: "write",
+              id,
+              localUpdatedAt: "2026-01-01T00:00:00Z",
+              organizationId: "org-1",
+              parentId: null,
+              rootLaneMember: true,
+              systemSlot: null,
+            })),
+            documents: documentLocalIds.map((localId) => ({
+              documentId: `remote-${localId}`,
+              documentKind: "note",
+              localId,
+              title: localId === "doc-b" ? docTitle : localId,
+              updatedAt: "2026-01-02T00:00:00Z",
+            })),
+          },
+        };
+        return { kind: "sliceSnapshot", snapshot };
+      }
+      return { kind: "closed" };
+    },
+    subscribePushEvents(handlers) {
+      pushHandlers = handlers;
+      return () => {
+        pushHandlers = null;
+      };
+    },
+  };
+
+  const captured: {
+    favorites: FavoritesContextValue | null;
+    host: EngineHostContextValue | null;
+  } = {
+    favorites: null,
+    host: null,
+  };
+
+  function EngineFavoritesProbe() {
+    captured.host = useOptionalEngineHost();
+    captured.favorites = useFavorites();
+    return null;
+  }
+
+  const hostConfig = createAppHostConfig({
+    apiBaseUrl: "http://localhost:3001",
+    createEngineClient: async () => createEngineClient(transport),
+    wsUrl: "ws://localhost:3001/events",
+  });
+
+  const view = render(
+    <AppHostConfigProvider value={hostConfig}>
+      <EngineProvider>
+        <FavoritesStorageProvider scopeId="alice">
+          <EngineFavoritesProbe />
+        </FavoritesStorageProvider>
+      </EngineProvider>
+    </AppHostConfigProvider>,
+  );
+
+  // Legacy mode (engine closed): engineSlice is null, local favorites still work.
+  expect(captured.favorites?.engineSlice).toBeNull();
+  act(() => {
+    captured.favorites?.addFavorite({
+      containerId: "folder-a",
+      kind: "container",
+    });
+    captured.favorites?.addFavorite({ kind: "document", localId: "doc-b" });
+  });
+  expect(captured.favorites?.favorites).toHaveLength(2);
+  expect(captured.favorites?.engineSlice).toBeNull();
+
+  // Open Rust engine: FavoritesProvider immediately subscribes to "favorites".
+  await act(async () => {
+    await captured.host?.open({
+      dbName: "favorites-slice-test",
+      key: "k",
+      persistence: "memory",
+      scopeKey: "alice",
+    });
+  });
+
+  await waitFor(() => {
+    expect(captured.favorites?.engineSlice?.status).toBe("ready");
+  });
+  expect(captured.favorites?.engineSlice?.revision).toBe(1);
+  expect(
+    captured.favorites?.engineSlice?.state?.containers.map(
+      (c) => c.displayName,
+    ),
+  ).toEqual(["Alpha Folder"]);
+  expect(
+    captured.favorites?.engineSlice?.state?.documents.map((d) => d.title),
+  ).toEqual(["Draft Plan"]);
+  expect(requestedParams.at(-1)).toEqual({
+    containerIds: ["folder-a"],
+    documentLocalIds: ["doc-b"],
+  });
+
+  // Push invalidation for "favorites" refreshes slice snapshot reactively.
+  revision = 2;
+  folderTitle = "Renamed Folder";
+  docTitle = "Final Plan";
+  act(() => {
+    pushHandlers?.onInvalidateSlices?.(["favorites"]);
+  });
+
+  await waitFor(() => {
+    expect(captured.favorites?.engineSlice?.revision).toBe(2);
+    expect(
+      captured.favorites?.engineSlice?.state?.containers.map(
+        (c) => c.displayName,
+      ),
+    ).toEqual(["Renamed Folder"]);
+    expect(
+      captured.favorites?.engineSlice?.state?.documents.map((d) => d.title),
+    ).toEqual(["Final Plan"]);
+  });
+
+  // Removing a favorite updates slice params and re-queries the Rust engine.
+  act(() => {
+    captured.favorites?.removeFavorite({ kind: "document", localId: "doc-b" });
+  });
+  await waitFor(() => {
+    expect(requestedParams.at(-1)).toEqual({
+      containerIds: ["folder-a"],
+      documentLocalIds: [],
+    });
+    expect(captured.favorites?.engineSlice?.state?.documents).toEqual([]);
+  });
+
+  // Closing the Rust engine falls back seamlessly to localFavoritesStorage.
+  await act(async () => {
+    await captured.host?.close();
+  });
+  expect(captured.favorites?.engineSlice).toBeNull();
+  expect(captured.favorites?.favorites.map(getFavoriteRecordKey)).toEqual([
+    "container:folder-a",
+  ]);
+
+  view.unmount();
 });

@@ -1,0 +1,357 @@
+//! Target-wrapping, predecessor-bridge/keyring sealing, and writer-signed
+//! `DocumentContentKeyBundle` assembly for stale document content-key healing.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_core::keying::base64::encode_canonical_base64;
+use zeroize::Zeroizing;
+
+use super::SyncError;
+use super::crypto_dek_seal::{
+    DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
+    seal_document_dek_predecessor_bridge,
+};
+use super::crypto_dek_wrap::{
+    DocumentDekWrapTarget, compute_document_content_key_target_hash,
+    compute_document_dek_bridge_hash, compute_document_dek_keyring_hash,
+    sign_document_content_key_bundle, wrap_document_dek_for_container,
+};
+use super::crypto_kek::derive_container_kek_wrapping_key_pair;
+use super::document_stale_heal::ResolvedStaleHealMaterial;
+use super::document_stale_heal_support::{
+    VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash,
+};
+use super::document_sync_types::WriterKeyIdentity;
+use super::document_sync_wire::DocumentPullFrontier;
+use super::http::SyncHttpClient;
+use super::mutations::ancestor_repair::{
+    first_stale_document_container, repair_document_ancestors_standalone,
+};
+use super::mutations::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
+use super::mutations::projection_verify::verify_document_writer_projection;
+use super::mutations::workflows::ContainerMutationContext;
+use super::projections::{
+    query_document_writer_projections, verify_signed_document_content_key_bundle,
+};
+use super::projections_wire::{DecodedDocumentProjectionItem, HeldProjectionCitations};
+
+pub(super) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
+    rng: &mut R,
+    document_id: &str,
+    next_epoch: u32,
+    new_dek: &[u8; 32],
+    verified_targets: &[VerifiedDocWrapTarget],
+    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    expected_target_hash: &str,
+) -> Result<(Vec<Value>, Vec<String>, String), SyncError> {
+    let mut target_envelopes = Vec::with_capacity(verified_targets.len());
+    let mut target_refs = Vec::with_capacity(verified_targets.len());
+    let mut opening_hashes = BTreeSet::new();
+    for target in verified_targets {
+        if let Some(kek) = collected_keks.get(&target.key_epoch_id) {
+            let pair = derive_container_kek_wrapping_key_pair(&target.id, kek)?;
+            if encode_canonical_base64(&pair.public_key) != target.key_public_key {
+                return Err(SyncError::Crypto(format!(
+                    "container {} public key disagrees with held KEK",
+                    target.id
+                )));
+            }
+        }
+        let env = wrap_document_dek_for_container(
+            rng,
+            &DocumentDekWrapTarget {
+                document_id,
+                content_key_epoch: next_epoch,
+                container_id: &target.id,
+                container_manifest_hash: &target.manifest_hash,
+                container_key_epoch_id: &target.key_epoch_id,
+                container_key_epoch: target.key_epoch,
+                container_public_key_b64: &target.key_public_key,
+            },
+            new_dek,
+        )?;
+        let _ = opening_hashes.insert(target.manifest_hash.clone());
+        target_refs.push(env.target_ref_json());
+        target_envelopes.push(env.to_json());
+    }
+    let computed_target_hash =
+        compute_document_content_key_target_hash(&Value::Array(target_refs))?;
+    if computed_target_hash != expected_target_hash {
+        return Err(SyncError::Crypto(
+            "document stale-heal targetHash disagrees with documentKekTargets".to_owned(),
+        ));
+    }
+    Ok((
+        target_envelopes,
+        opening_hashes.into_iter().collect(),
+        computed_target_hash,
+    ))
+}
+
+pub(super) struct SealHealedBundleSpec<'a> {
+    pub(super) document_id: String,
+    pub(super) organization_id: &'a str,
+    pub(super) link_set_manifest_hash: &'a str,
+    pub(super) stale_epoch: u32,
+    pub(super) stale_commitment: &'a str,
+    pub(super) prior_dek: &'a [u8; 32],
+    pub(super) prior_entries: &'a [DocumentDekKeyringEntryInput],
+    pub(super) next_epoch: u32,
+    pub(super) next_commitment: String,
+    pub(super) new_dek: Zeroizing<[u8; 32]>,
+    pub(super) computed_target_hash: String,
+    pub(super) target_envelopes: Vec<Value>,
+    pub(super) opening_hashes: Vec<String>,
+    pub(super) auth_hashes: Vec<String>,
+    pub(super) author: &'a ContainerMutationAuthor,
+    pub(super) signed_at: &'a str,
+}
+
+pub(super) fn seal_and_sign_healed_bundle<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+    crypto: &C,
+    rng: &mut R,
+    spec: SealHealedBundleSpec<'_>,
+) -> Result<ResolvedStaleHealMaterial, SyncError> {
+    let bridge = seal_document_dek_predecessor_bridge(
+        crypto,
+        rng,
+        &SealDocumentDekBridgeInput {
+            document_id: &spec.document_id,
+            predecessor_epoch: spec.stale_epoch,
+            predecessor_commitment: spec.stale_commitment,
+            predecessor_dek: spec.prior_dek,
+            successor_epoch: spec.next_epoch,
+            successor_commitment: &spec.next_commitment,
+            successor_dek: &spec.new_dek,
+        },
+    )?;
+    let bridge_json = bridge.to_json();
+    let bridge_hash = compute_document_dek_bridge_hash(&bridge_json)?;
+
+    let keyring = seal_document_dek_keyring(
+        crypto,
+        rng,
+        &spec.document_id,
+        spec.next_epoch,
+        &spec.next_commitment,
+        &spec.new_dek,
+        spec.prior_entries,
+    )?;
+    let keyring_json = keyring.to_json();
+    let keyring_hash = compute_document_dek_keyring_hash(&keyring_json)?;
+
+    let signed_bundle = sign_document_content_key_bundle(
+        rng,
+        &json!({
+            "version": 1,
+            "documentId": spec.document_id,
+            "organizationId": spec.organization_id,
+            "linkSetManifestHash": spec.link_set_manifest_hash,
+            "openingContainerManifestHashes": spec.opening_hashes,
+            "authorizingManifestHashes": spec.auth_hashes,
+            "contentKeyEpoch": spec.next_epoch,
+            "contentKeyCommitment": spec.next_commitment,
+            "predecessorBridgeHash": bridge_hash,
+            "sealedKeyringHash": keyring_hash,
+            "signerUserId": spec.author.signer_user_id,
+            "signerDeviceId": spec.author.signer_device_id,
+            "signerKeyFingerprint": spec.author.signer_key_fingerprint(),
+            "signedAt": spec.signed_at,
+        }),
+        &spec.author.signer_secret_key,
+    )?;
+    let request_bundle = json!({
+        "contentKeyCommitment": spec.next_commitment,
+        "contentKeyEpoch": spec.next_epoch,
+        "linkSetManifestHash": spec.link_set_manifest_hash,
+        "predecessorBridge": bridge_json,
+        "sealedKeyring": keyring_json,
+        "signedBundle": signed_bundle.signed_bundle,
+        "targetHash": spec.computed_target_hash,
+        "targets": spec.target_envelopes,
+    });
+    let mut response_bundle = request_bundle.clone();
+    if let Some(obj) = response_bundle.as_object_mut() {
+        obj.insert(
+            "documentId".to_owned(),
+            Value::String(spec.document_id.clone()),
+        );
+    }
+    let _ = verify_signed_document_content_key_bundle(
+        &response_bundle,
+        &spec.author.signer_public_key,
+        spec.organization_id,
+        true,
+    )?;
+    Ok(ResolvedStaleHealMaterial {
+        document_id: spec.document_id,
+        new_dek: spec.new_dek,
+        content_key_epoch: spec.next_epoch,
+        content_key_commitment: spec.next_commitment,
+        request_bundle,
+        response_bundle,
+    })
+}
+
+pub(super) fn fetch_single_document_projection<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    document_id: &str,
+    signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
+    group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
+) -> Result<Value, SyncError> {
+    let ids = vec![document_id.to_owned()];
+    let batch = query_document_writer_projections(client, &ids, held)?;
+    for item in batch.results {
+        match item {
+            DecodedDocumentProjectionItem::Projection {
+                document_id: did,
+                projection,
+            } if did == document_id => {
+                verify_document_writer_projection(&projection, signer_public_keys, group_policies)?;
+                return Ok(projection);
+            }
+            DecodedDocumentProjectionItem::Failure {
+                document_id: did,
+                failure,
+            } if did == document_id => {
+                return Err(SyncError::HttpStatus {
+                    status: failure.status,
+                    code: failure.code,
+                    message: failure.error,
+                    retry_after_ms: None,
+                    body: None,
+                });
+            }
+            _ => {}
+        }
+    }
+    Err(SyncError::Protocol(format!(
+        "document projection query omitted {document_id}"
+    )))
+}
+
+pub(super) fn build_authorizing_path_refs(doc_projection: &Value) -> Result<Value, SyncError> {
+    let paths = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
+        })?;
+    let mut all_refs = Vec::with_capacity(paths.len());
+    for auth in paths {
+        let arr = auth
+            .get("path")
+            .and_then(Value::as_array)
+            .ok_or_else(|| SyncError::Protocol("authorizing path missing path".to_owned()))?;
+        let mut refs = Vec::with_capacity(arr.len());
+        for b in arr {
+            let cid = b
+                .get("state")
+                .and_then(|s| s.get("containerId"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    SyncError::Protocol("auth path bundle missing containerId".to_owned())
+                })?;
+            let mh = req_field(b, "manifestHash", "auth path bundle")?;
+            refs.push(json!({ "containerId": cid, "manifestHash": mh }));
+        }
+        all_refs.push(Value::Array(refs));
+    }
+    Ok(Value::Array(all_refs))
+}
+
+pub(super) fn collect_authorizing_manifest_hashes(
+    doc_projection: &Value,
+) -> Result<Vec<String>, SyncError> {
+    let mut set = BTreeSet::new();
+    let paths = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::Protocol("doc projection missing authorizingContainerPaths".to_owned())
+        })?;
+    for auth in paths {
+        if let Some(arr) = auth.get("path").and_then(Value::as_array) {
+            for b in arr {
+                let mh = req_field(b, "manifestHash", "auth path bundle")?;
+                let _ = set.insert(mh.to_owned());
+            }
+        }
+    }
+    Ok(set.into_iter().collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn repair_and_refresh_document_projection<S, H, K, C, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    document_id: &str,
+    current_projection: Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    repaired_containers: &mut Vec<String>,
+) -> Result<Value, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let was_stale = first_stale_document_container(&current_projection).is_some();
+    let newly = repair_document_ancestors_standalone(
+        storage,
+        client,
+        crypto,
+        rng,
+        held,
+        &current_projection,
+        None,
+        ctx,
+        known_keks,
+    )?;
+    if newly.is_empty() && !was_stale {
+        return Ok(current_projection);
+    }
+    repaired_containers.extend(newly);
+    fetch_single_document_projection(
+        client,
+        held,
+        document_id,
+        ctx.signer_public_keys,
+        ctx.group_policies,
+    )
+}
+
+pub(super) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
+    doc_projection
+        .get("documentManifest")
+        .and_then(|m| m.get("state"))
+        .and_then(|s| s.get("organizationId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| SyncError::Protocol("doc projection missing organizationId".to_owned()))
+}
+
+pub(super) fn build_refreshed_frontier(
+    base_frontier: &DocumentPullFrontier,
+    doc_projection: &Value,
+    content_key_epoch: u32,
+) -> Result<DocumentPullFrontier, SyncError> {
+    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
+        SyncError::Protocol("doc projection missing documentKekTargets".to_owned())
+    })?;
+    let mut frontier = base_frontier.clone();
+    frontier.content_key_epoch = content_key_epoch;
+    verified_link_set_manifest_hash(doc_projection, kek_targets)?
+        .clone_into(&mut frontier.expected_link_set_manifest_hash);
+    req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?
+        .clone_into(&mut frontier.expected_target_hash);
+    Ok(frontier)
+}

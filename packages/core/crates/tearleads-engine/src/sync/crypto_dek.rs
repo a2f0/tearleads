@@ -20,12 +20,15 @@ use super::{SyncError, hex_lower};
 
 pub(super) const DOCUMENT_CONTENT_RECORD_HKDF_SALT: &[u8] =
     b"tearleads.document.content-record-hkdf-salt";
-const CONTENT_KEY_KEM_WRAP_AAD_DOMAIN: &str = "tearleads.content-key-kem-wrap.aad";
-const DOCUMENT_CONTENT_KEY_WRAP_SUITE: &str =
+pub(super) const CONTENT_KEY_KEM_WRAP_AAD_DOMAIN: &str = "tearleads.content-key-kem-wrap.aad";
+/// Document content-key ML-KEM wrap suite (`DOCUMENT_CONTENT_KEY_WRAP_SUITE`).
+pub const DOCUMENT_CONTENT_KEY_WRAP_SUITE: &str =
     "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek";
-const DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE: &str =
+/// Document content-key predecessor bridge wrap suite.
+pub const DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE: &str =
     "tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek";
-const DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE: &str =
+/// Document content-key keyring sealing suite.
+pub const DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE: &str =
     "tearleads.document.content-key-keyring.aes-256-gcm-current-dek";
 
 /// Computes the 64-hex HKDF-SHA-256 `contentKeyCommitment` binding a 32-byte
