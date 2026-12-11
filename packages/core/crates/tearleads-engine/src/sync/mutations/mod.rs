@@ -77,6 +77,7 @@ pub use self::plan_rekey::{
 };
 pub(crate) use self::plan_share::build_container_share_plan;
 pub use self::plan_share::{ContainerSharePlan, ContainerShareRecipient};
+pub(crate) use self::projection_verify::verify_container_manifest_path_bundles;
 pub use self::projection_verify::{
     verify_container_writer_projection, verify_document_writer_projection,
 };

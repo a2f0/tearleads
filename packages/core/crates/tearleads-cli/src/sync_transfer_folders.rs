@@ -52,8 +52,8 @@ const STABLE_DOCUMENT_ID_NAMESPACE: [u8; 16] = [
     0x7A, 0x1C, 0x94, 0xE0, 0x5B, 0x63, 0x4E, 0x11, 0x9F, 0x2D, 0xA8, 0x74, 0x36, 0xC1, 0x0E, 0x52,
 ];
 
-/// Derives the deterministic v4-shaped UUID matching `restoreDocumentId` +
-/// `deriveStableDocumentId` in `@tearleads/cli` and `@tearleads/client-sdk`.
+/// Derives the deterministic v4-shaped UUID compatible with
+/// `deriveStableDocumentId` in `@tearleads/client-sdk`.
 pub(crate) fn derive_restore_document_id(
     signing_secret_key: &[u8],
     scope: &str,

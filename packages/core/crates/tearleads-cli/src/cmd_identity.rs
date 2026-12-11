@@ -31,7 +31,7 @@ pub(crate) fn run_login<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     let secret = io.read_secret("Recovery key: ")?;
     let derived = derive_identity_from_phrase(&secret)?;
 
-    // Check label conflict before hitting the API (matching packages/cli).
+    // Check label conflict before hitting the API.
     if let Some(ref lbl) = normalized_label {
         let existing = env.key_store.read_index(global.target)?;
         if existing.identities.iter().any(|entry| {
@@ -163,7 +163,7 @@ pub(crate) fn run_logout<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 ) -> Result<(), CliError> {
     if all {
         // Delete Keychain keys FIRST so a locked/busy local store never leaves
-        // recovery keys behind (matching `packages/cli/src/commands/account.ts`).
+        // recovery keys behind.
         let removed_keys = env.key_store.remove_all(global.target)?;
         io.write_stdout_line(&format!(
             "Removed {removed_keys} saved {} identit{} from {}.",

@@ -437,16 +437,11 @@ fn repeated_tombstone_and_restore_rerevoke_restore_between_child_crawls_unblock_
     let (r1, r2) = ("c".repeat(64), "d".repeat(64));
     let t = "2026-04-01T00:00:01Z";
     let mut http = ScriptedHttp::new(vec![
-        // 1. Quarantine root (gen 1) -> fences child (1:1).
         tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
-        // 2. Repeated tombstone while uncleared -> bumps root to gen 2.
         tombs_page("root", &[tomb("ctr-root", None, "deleted", t)]),
-        // 3. Restore root at gen 2 via r1 BEFORE child lane is crawled.
         items_page("root", &[ctr("ctr-root", None, Some(&r1), t)]),
-        // 4. Re-revoke root (gen 3) before child lane is crawled, then restore via r2.
         tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
         items_page("root", &[ctr("ctr-root", None, Some(&r2), t)]),
-        // 5. Child lane finally crawls -> child (1:1) unblocks under root gen 3 >= 1!
         items_page(
             "parent:ctr-root",
             &[ctr("ctr-child", Some("ctr-root"), None, t)],
@@ -456,15 +451,47 @@ fn repeated_tombstone_and_restore_rerevoke_restore_between_child_crawls_unblock_
     for rev in ["rev-1", "rev-2", "rev-3", "rev-4", "rev-5"] {
         let _ = crawl_container_parent_lane(&mut db, &mut client, None, rev, t).unwrap();
     }
-    assert_eq!(
-        get_container_tombstone(&mut db, "ctr-root")
-            .unwrap()
-            .unwrap()
-            .generation,
-        3
-    );
+    let tomb_gen = get_container_tombstone(&mut db, "ctr-root")
+        .unwrap()
+        .unwrap()
+        .generation;
+    assert_eq!(tomb_gen, 3);
     let out =
         crawl_container_parent_lane(&mut db, &mut client, Some("ctr-root"), "rev-6", t).unwrap();
     assert_eq!(out.hydrated_container_ids, vec!["ctr-child"]);
     assert!(get_container(&mut db, "ctr-child").unwrap().is_some());
+}
+
+#[test]
+fn root_lane_live_parent_with_same_page_child_tombstone_fences_descendants() {
+    let dir = TempTestDir::new("same-page-child-tomb");
+    let mut db = open_chacha_db(&dir, "tomb.db", 0x6a);
+    let clock = FixedClock(1_765_000_000_000);
+    for (id, p) in [
+        ("ctr-root", None),
+        ("ctr-child", Some("ctr-root")),
+        ("ctr-grand", Some("ctr-child")),
+    ] {
+        seed_ctr(&mut db, id, p);
+    }
+    let t = "2026-04-01T00:00:02Z";
+    let mut http = ScriptedHttp::new(vec![
+        lane_page(
+            "root",
+            &json!([ctr("ctr-root", None, None, t)]),
+            &json!([tomb("ctr-child", Some("ctr-root"), "access_revoked", t)]),
+        ),
+        items_page(
+            "parent:ctr-child",
+            &[ctr("ctr-grand", Some("ctr-child"), None, t)],
+        ),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+    let _ = crawl_container_parent_lane(&mut db, &mut client, None, "rev-1", t).unwrap();
+    assert!(get_container(&mut db, "ctr-root").unwrap().is_some());
+    assert!(get_container(&mut db, "ctr-child").unwrap().is_none());
+    let stale =
+        crawl_container_parent_lane(&mut db, &mut client, Some("ctr-child"), "rev-2", t).unwrap();
+    assert_eq!(stale.hydrated_container_ids, Vec::<String>::new());
+    assert!(get_container(&mut db, "ctr-grand").unwrap().is_none());
 }

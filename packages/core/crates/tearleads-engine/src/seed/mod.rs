@@ -46,7 +46,9 @@ mod roster_rematerialize;
 mod runner_local_additions;
 mod runner_online;
 mod runner_online_attachments;
+mod runner_online_attachments_reconcile;
 mod runner_online_docs;
+mod runner_online_purge;
 mod spec_decode;
 mod validate_calendar;
 mod verify_content;
@@ -66,6 +68,12 @@ mod tests_metadata_guards;
 mod tests_metadata_recovery;
 #[cfg(test)]
 mod tests_online;
+#[cfg(test)]
+mod tests_online_purge_founding;
+#[cfg(test)]
+mod tests_online_race_harness;
+#[cfg(test)]
+mod tests_online_races;
 #[cfg(test)]
 mod tests_online_resume;
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! Account registration command (`tearleads register [--label <label>] [--accept-terms]`).
 //!
-//! Mirrors the TypeScript CLI registration workflow (`packages/cli/src/commands/account.ts`,
-//! `registerAccount.ts`, `legalTerms.ts`, `cliDeviceDescriptor.ts`) on top of
-//! [`tearleads_engine::auth::register::register_user`].
+//! Probes existing sign-in, enforces legal-terms acceptance, registers via
+//! [`tearleads_engine::auth::register::register_user`], verifies sign-in, and
+//! stores the recovery key in the native OS keychain when appropriate.
 
 use std::time::Duration;
 
@@ -326,7 +326,7 @@ pub(crate) fn create_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     }
 }
 
-/// Builds the CLI [`UserDeviceDescriptor`] matching `packages/cli/src/cliDeviceDescriptor.ts`.
+/// Builds the CLI [`UserDeviceDescriptor`] for the current host OS and version.
 #[must_use]
 pub(crate) fn cli_device_descriptor() -> UserDeviceDescriptor {
     let os = match std::env::consts::OS {

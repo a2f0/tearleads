@@ -84,8 +84,7 @@ pub(crate) fn short_fingerprint(fp: &str) -> String {
 }
 
 /// Escapes terminal control characters and Unicode bidirectional overrides
-/// (`\p{Cc}`, U+200E–U+200F, U+202A–U+202E, U+2066–U+2069) as `\u{xxxx}`,
-/// matching `packages/cli/src/printable.ts`.
+/// (`\p{Cc}`, U+200E–U+200F, U+202A–U+202E, U+2066–U+2069) as `\u{xxxx}`.
 #[must_use]
 pub(crate) fn printable(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());

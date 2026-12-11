@@ -419,7 +419,7 @@ pub(crate) fn api_label(global: &GlobalOptions) -> String {
         .unwrap_or_else(|| global.target.as_str().to_owned())
 }
 
-/// Formats singular/plural count strings (matching `packages/cli/src/plural.ts`).
+/// Formats singular/plural count strings.
 #[must_use]
 pub(crate) fn plural(count: usize, singular: &str, plural_form: Option<&str>) -> String {
     if count == 1 {

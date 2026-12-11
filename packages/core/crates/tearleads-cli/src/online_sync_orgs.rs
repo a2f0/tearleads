@@ -119,8 +119,7 @@ pub(crate) fn parse_organizations_response(body: &Value) -> Vec<OrganizationMemb
     out
 }
 
-/// Selects target organizations for sync, matching `selectTargetOrganizations`
-/// in `packages/cli/src/syncAccountForBackup.ts`:
+/// Selects target organizations for sync:
 /// - Explicit `--org <id>` must belong to `memberships` and must not be paused
 ///   (unless personal owner).
 /// - Without `--org`, paused non-personal organizations are skipped and reported.

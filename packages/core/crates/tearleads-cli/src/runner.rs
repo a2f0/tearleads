@@ -248,6 +248,21 @@ fn dispatch_data_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             tracer,
             io,
         ),
-        _ => Ok(()),
+        Command::Help
+        | Command::Version
+        | Command::Login { .. }
+        | Command::Register { .. }
+        | Command::Identities
+        | Command::Switch { .. }
+        | Command::Logout { .. }
+        | Command::Whoami
+        | Command::Orgs
+        | Command::Ls { .. }
+        | Command::Backup { .. }
+        | Command::Restore { .. }
+        | Command::Storage(_)
+        | Command::Fs(_) => Err(CliError::Runtime(
+            "internal error: command routed to wrong dispatcher".to_owned(),
+        )),
     }
 }

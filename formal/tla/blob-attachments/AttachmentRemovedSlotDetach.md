@@ -143,4 +143,7 @@ client never parsed, wait after a refusal without listing again, and let a
 held copy's waiting marker pass to the next;
 [`syncedDocumentView.test.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncedDocumentView.test.ts)
 refuses to cite a document holding an edit not yet enqueued and keeps an
-unparsed entry recorded.
+unparsed entry recorded. The Rust online seed regression in
+[`tests_online_races.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests_online_races.rs)
+verifies that an offline or in-flight slot removal leaves zero bindings and
+cleans up any pending upload stage.

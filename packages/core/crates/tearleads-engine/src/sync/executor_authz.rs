@@ -228,7 +228,7 @@ fn build_historical_update_authorization(
 /// Extracts a verified container path array (`[{ manifestHash, state, principals }]`)
 /// from a verified `ContainerWriterProjection` or `DocumentWriterProjection`
 /// for `verify_and_commit_document_purge_proof`.
-pub(super) fn extract_verified_container_path_json(projection: &Value) -> Result<Value, SyncError> {
+pub(crate) fn extract_verified_container_path_json(projection: &Value) -> Result<Value, SyncError> {
     let path_arr = if let Some(p) = projection.get("path").and_then(Value::as_array) {
         p
     } else if let Some(p) = projection
@@ -303,7 +303,7 @@ pub(super) fn resolve_verified_container_write_access_level(
     }
 }
 
-pub(super) fn build_optional_policies(
+pub(crate) fn build_optional_policies(
     group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
 ) -> Option<Value> {
     if group_policies.is_empty() {

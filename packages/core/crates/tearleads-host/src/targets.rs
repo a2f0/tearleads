@@ -1,5 +1,5 @@
 //! Deployment environment targets, API origin validation, and signing
-//! fingerprint validation matching `packages/cli/src/targets.ts`.
+//! fingerprint validation.
 
 use std::fmt;
 
