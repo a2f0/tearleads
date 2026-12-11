@@ -8,12 +8,15 @@ import {
   render,
   within,
 } from "@testing-library/react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { JsonFileFields } from "../../json-file/JsonFileDocument";
+import type { PdfFindEventBus } from "../pdfFindBridge";
 import {
   StructuredDocument,
   StructuredDocumentReadFields,
 } from "../StructuredDocument";
+import { usePdfDocumentFind } from "../usePdfDocumentFind";
+import { DocumentFind } from "./DocumentFind";
 import {
   DocumentFindHeaderSlotProvider,
   DocumentFindInBody,
@@ -162,4 +165,60 @@ test("a viewer embedded in a document keeps its Find in its own body", () => {
   expect(
     within(view.getByTestId("pane-body")).getByLabelText("Find text"),
   ).toBeTruthy();
+});
+
+// A PDF viewer's Find, minus pdf.js: the bus records the searches it is sent.
+function PdfInHeaderHost(props: {
+  readonly bus: PdfFindEventBus;
+  readonly disabled: boolean;
+}) {
+  const widgetRef = useRef<HTMLElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const eventBusRef = useRef<PdfFindEventBus | null>(props.bus);
+  const { find } = usePdfDocumentFind({
+    containerRef: widgetRef,
+    disabled: props.disabled,
+    documentKey: "pdf-1",
+    eventBusRef,
+    pagesRef,
+    viewportRef,
+  });
+  return (
+    <HeaderHost>
+      <section ref={widgetRef}>
+        <DocumentFind find={find} />
+        <div data-testid="pdf-viewport" ref={viewportRef} tabIndex={-1}>
+          <div ref={pagesRef} />
+        </div>
+      </section>
+    </HeaderHost>
+  );
+}
+
+test("a PDF's Find searches from the header once its pages can be searched", () => {
+  const searchedQueries: unknown[] = [];
+  const bus: PdfFindEventBus = {
+    dispatch: (_name, { query }) => {
+      searchedQueries.push(query);
+    },
+    off: () => undefined,
+    on: () => undefined,
+  };
+  const view = render(<PdfInHeaderHost bus={bus} disabled />);
+  expect(
+    within(view.getByTestId("pane-header")).queryByLabelText("Find text"),
+  ).toBeNull();
+
+  view.rerender(<PdfInHeaderHost bus={bus} disabled={false} />);
+  const header = within(view.getByTestId("pane-header"));
+  const input = header.getByLabelText("Find text") as HTMLInputElement;
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: "receipt" } });
+  expect(header.getByText("Searching…")).toBeTruthy();
+  expect(searchedQueries).toContain("receipt");
+
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(view.getByTestId("pdf-viewport"));
 });

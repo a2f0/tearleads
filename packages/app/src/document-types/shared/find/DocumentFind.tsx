@@ -8,7 +8,7 @@ import { useDocumentFindHeaderSlot } from "./DocumentFindScope";
 /** The part of a document's Find controller its bar draws and drives. */
 export interface DocumentFindBarModel {
   readonly activeIndex: number;
-  /** Find can open here now: enabled, not suppressed, and its content ready. */
+  /** Find can open here now: its host enables it and nothing suppresses it. */
   readonly available: boolean;
   readonly close: (reason?: DocumentFindCloseReason) => void;
   readonly focusRevision: number;
