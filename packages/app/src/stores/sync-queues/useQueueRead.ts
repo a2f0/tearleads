@@ -4,10 +4,6 @@ import { INITIAL_QUEUE_READ, type QueueReadState } from "./queueReadMachine";
 import type { QueueReadStore } from "./queueReadStore";
 import { useSyncQueuesEngineSlice } from "./useSyncQueuesEngineSlice";
 
-// Deduplicate engine-driven refreshes per shared store so N mounted views of
-// the same queue trigger one `readNow()` per Rust `"sync-queues"` revision.
-const lastRefreshedRevisionByStore = new WeakMap<object, number>();
-
 /**
  * A queue-read store's state, kept current with `source` while this
  * component is mounted. A null source (the database is not ready) watches
@@ -30,20 +26,10 @@ export function useQueueRead<TSource, TItem>(
   );
 
   useEffect(() => {
-    if (engineRevision === null) {
-      if (source !== null) {
-        lastRefreshedRevisionByStore.delete(store);
-      }
-      return;
-    }
     if (source === null) {
       return;
     }
-    const previous = lastRefreshedRevisionByStore.get(store);
-    lastRefreshedRevisionByStore.set(store, engineRevision);
-    if (previous !== undefined && previous !== engineRevision) {
-      store.readNow();
-    }
+    store.syncEngineRevision(engineRevision);
   }, [engineRevision, source, store]);
 
   const state = useTearleadsExternalStoreSnapshot(store);

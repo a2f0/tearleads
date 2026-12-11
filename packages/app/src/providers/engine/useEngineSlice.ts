@@ -9,17 +9,22 @@ import { useEffect, useState } from "react";
 import { useEngineSliceSnapshot } from "../sdk/useTearleadsSubscription";
 import { useOptionalEngineHost } from "./EngineProvider";
 
+export interface OptionalEngineSliceOptions {
+  readonly enabled?: boolean | undefined;
+}
+
 /**
  * Subscribes to a live SQLite-backed Rust {@link EngineClient} ViewModel slice
  * when `EngineProvider` has an active client, or returns `null` when the Rust
- * engine is unavailable or not yet open.
+ * engine is unavailable, not yet open, or `options.enabled` is `false`.
  */
 export function useOptionalEngineSlice<K extends EngineSliceId>(
   slice: K,
   params?: EngineSliceParamsMap[K],
-  enabled = true,
+  options?: OptionalEngineSliceOptions,
 ): EngineSliceView<K> | null {
   const engineHost = useOptionalEngineHost();
+  const enabled = options?.enabled ?? true;
   return useEngineSliceSnapshot(
     enabled ? (engineHost?.client ?? null) : null,
     slice,

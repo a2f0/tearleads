@@ -396,10 +396,9 @@ export function ContactsProvider({ children }: PropsWithChildren) {
   // subscribe without a legacy container id so Rust contacts still populate.
   const contactsSliceEnabled =
     contactsContainer.id !== null || !containerContentsSnapshot.ready;
-  const engineSlice = useContactsEngineSlice(
-    contactsSliceParams,
-    contactsSliceEnabled,
-  );
+  const engineSlice = useContactsEngineSlice(contactsSliceParams, {
+    enabled: contactsSliceEnabled,
+  });
   const contextValue = useMemo<ContactsProviderContextValue>(
     () => ({ canWrite: contactsContainer.canWrite, engineSlice, store }),
     [contactsContainer.canWrite, engineSlice, store],

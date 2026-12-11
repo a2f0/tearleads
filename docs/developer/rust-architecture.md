@@ -116,5 +116,9 @@ CLI) through two focused hubs:
   consumed across every store domain in
   [`packages/app/src/stores/`](../../packages/app/src/stores/), Calendar,
   and System Monitor Environment through `useOptionalEngineSlice` and
-  `useEngineSyncStatus` with seamless fallback to legacy SDK stores while
-  `engineRuntimeMode` defaults to `"legacy"`.
+  `useEngineSyncStatus` with fallback to legacy SDK stores while
+  `engineRuntimeMode` defaults to `"legacy"`. Under live Rust engine overlays,
+  Explorer (when legacy SQLite is unready), Contacts (when unready), Documents
+  (while overlaid), and Calendar currently fail closed read-only until write
+  commands migrate onto `EngineClient`, and the `sync-queues` recovery summary
+  reports partial counts (`partial: true`) when legacy SQLite is disabled.

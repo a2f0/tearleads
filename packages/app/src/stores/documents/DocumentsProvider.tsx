@@ -265,19 +265,24 @@ export function useDocument(): AppDocumentContextValue {
     [engineSlice, snapshot],
   );
 
-  const legacyWritable = engineSlice === null || snapshot.ready;
+  // Mutations still write through the legacy DocumentStore, so fail closed
+  // read-only whenever a live Rust `"document-session"` snapshot is overlaid
+  // to prevent reading Rust state while writing against a separate store.
+  const engineOverlayActive =
+    engineSlice?.status === "ready" && engineSlice.state.document !== null;
 
   return useMemo(
     () => ({
       ...projectFacade(store, documentContextStoreKeys),
       ...effectiveSnapshot,
-      // Fold the host read-only flag and legacy write-store readiness into both
-      // write gates so trashed documents and rust-engine read-only overlays
-      // never present write controls against a closed legacy store.
-      canAttach: effectiveSnapshot.canAttach && !readOnly && legacyWritable,
-      canWrite: effectiveSnapshot.canWrite && !readOnly && legacyWritable,
+      // Fold the host read-only flag and live Rust overlay guard into both
+      // write gates so trashed documents and Rust read-only overlays never
+      // expose mismatched write controls.
+      canAttach:
+        effectiveSnapshot.canAttach && !readOnly && !engineOverlayActive,
+      canWrite: effectiveSnapshot.canWrite && !readOnly && !engineOverlayActive,
       engineSlice,
     }),
-    [effectiveSnapshot, engineSlice, legacyWritable, readOnly, store],
+    [effectiveSnapshot, engineOverlayActive, engineSlice, readOnly, store],
   );
 }

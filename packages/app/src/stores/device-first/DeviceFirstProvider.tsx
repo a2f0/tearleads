@@ -71,7 +71,9 @@ export function DeviceFirstProvider({ children }: PropsWithChildren) {
  */
 export function useDeviceFirstRuntimeSlice(): EngineSliceView<"runtime"> | null {
   const fromContext = useContext(DeviceFirstRuntimeSliceContext);
-  const direct = useDeviceFirstEngineSlice(fromContext === undefined);
+  const direct = useDeviceFirstEngineSlice({
+    enabled: fromContext === undefined,
+  });
   return fromContext !== undefined ? fromContext : direct;
 }
 

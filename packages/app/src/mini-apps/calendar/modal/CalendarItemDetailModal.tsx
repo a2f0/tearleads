@@ -12,6 +12,19 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import { CALENDAR_CATEGORY_BADGES, CALENDAR_LABELS } from "../labels";
 
+function formatItemSchedule(
+  item: CalendarItemRow,
+  occurrenceDate: string,
+): string {
+  if (item.allDay) {
+    return `${occurrenceDate} · ${CALENDAR_LABELS.allDay}`;
+  }
+  if (item.endTime) {
+    return `${occurrenceDate} · ${item.startTime ?? ""}–${item.endTime}`;
+  }
+  return `${occurrenceDate}${item.startTime ? ` · ${item.startTime}` : ""}`;
+}
+
 export function CalendarItemDetailModal(params: {
   readonly item: CalendarItemRow;
   readonly occurrenceDate: string;
@@ -29,11 +42,7 @@ export function CalendarItemDetailModal(params: {
     category: item.category,
   });
   const repeatText = calendarRepeatLabel(item.repeat, item.repeatInterval);
-  const schedule = item.allDay
-    ? `${occurrenceDate} · ${CALENDAR_LABELS.allDay}`
-    : item.endTime
-      ? `${occurrenceDate} · ${item.startTime ?? ""}–${item.endTime}`
-      : `${occurrenceDate}${item.startTime ? ` · ${item.startTime}` : ""}`;
+  const schedule = formatItemSchedule(item, occurrenceDate);
 
   return (
     <MiniAppModalBackdrop role="presentation">
@@ -83,17 +92,19 @@ export function CalendarItemDetailModal(params: {
             <MiniAppButton onClick={onClose} ref={closeRef} type="button">
               Close
             </MiniAppButton>
-            <MiniAppButton
-              onClick={() => {
-                onClose();
-                onOpenInExplorer(item.containerId, item.localId);
-              }}
-              type="button"
-              withIcon
-            >
-              <ArrowSquareOutIcon aria-hidden size={14} />
-              {CALENDAR_LABELS.openInExplorer}
-            </MiniAppButton>
+            {item.containerId ? (
+              <MiniAppButton
+                onClick={() => {
+                  onClose();
+                  onOpenInExplorer(item.containerId, item.localId);
+                }}
+                type="button"
+                withIcon
+              >
+                <ArrowSquareOutIcon aria-hidden size={14} />
+                {CALENDAR_LABELS.openInExplorer}
+              </MiniAppButton>
+            ) : null}
           </MiniAppActions>
         </div>
       </MiniAppModalPanel>

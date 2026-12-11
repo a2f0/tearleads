@@ -109,7 +109,6 @@ function useEnsureExplorerTrashContainer(
   const {
     currentOrganizationId,
     currentRootContainerId,
-    engineSlice,
     logError,
     store,
     trashSystemSlot,
@@ -121,26 +120,18 @@ function useEnsureExplorerTrashContainer(
     }
 
     const currentSnapshot = store.getSnapshot();
-    const currentNodes =
-      engineSlice?.status === "ready"
-        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers, {
-            readOnly: !currentSnapshot.ready,
-          })
-        : currentSnapshot.nodes;
+    if (!currentSnapshot.ready) {
+      return null;
+    }
+
     const currentTrashNode = findExplorerSystemNode(
-      currentNodes,
+      currentSnapshot.nodes,
       trashSystemSlot,
       currentOrganizationId,
       currentRootContainerId,
     );
     if (currentTrashNode) {
       return currentTrashNode;
-    }
-
-    // Mutations still go through the legacy ContainerContentsStore; fail closed
-    // when overlaying a live Rust slice over an unready legacy store.
-    if (engineSlice !== null && !currentSnapshot.ready) {
-      return null;
     }
 
     try {
@@ -152,7 +143,6 @@ function useEnsureExplorerTrashContainer(
   }, [
     currentOrganizationId,
     currentRootContainerId,
-    engineSlice,
     logError,
     store,
     trashSystemSlot,
@@ -301,12 +291,8 @@ export function useExplorer(): ExplorerContextValue {
       ...projectFacade(store, explorerContextStoreKeys),
       ...snapshot,
       builtInSystemContainers,
-      // Trash creation still writes through the legacy ContainerContentsStore;
-      // gate resolution on legacy store readiness when overlaying a Rust slice
-      // so rust-engine read-only mode never offers a broken write path.
       canResolveTrashContainer:
-        (engineSlice === null || snapshot.ready) &&
-        canResolveExplorerTrashContainer(trashSystemSlot),
+        snapshot.ready && canResolveExplorerTrashContainer(trashSystemSlot),
       contactsSystemSlot,
       engineSlice,
       ensureTrashContainer,

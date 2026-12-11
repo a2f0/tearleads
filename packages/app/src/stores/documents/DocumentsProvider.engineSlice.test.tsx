@@ -128,6 +128,8 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
     expect(captured.doc?.versionVector).toBe("vv-1");
   });
   expect(requestedLocalIds.at(-1)).toBe("doc-live");
+  expect(captured.doc?.canWrite).toBe(false);
+  expect(captured.doc?.canAttach).toBe(false);
 
   // Push invalidation refreshes live document-session text and version vector.
   revision = 2;

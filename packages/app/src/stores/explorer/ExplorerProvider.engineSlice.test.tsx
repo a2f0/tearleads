@@ -391,6 +391,12 @@ test("ExplorerProvider fails closed read-only when overlaying live Rust slice ov
     </AppHostConfigProvider>,
   );
 
+  // Legacy mode with unready store also fails closed without creating Trash.
+  expect(captured.explorer?.engineSlice).toBeNull();
+  expect(captured.explorer?.canResolveTrashContainer).toBe(false);
+  expect(await captured.explorer?.ensureTrashContainer()).toBeNull();
+  expect(ensureCalls).toBe(0);
+
   await act(async () => {
     await captured.host?.open({
       dbName: "explorer-readonly-test",

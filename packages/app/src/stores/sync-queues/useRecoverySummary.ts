@@ -98,6 +98,7 @@ export interface RecoverySummaryReadState {
 
 const INITIAL_RECOVERY_SUMMARY_STATE: RecoverySummaryReadState = {
   loaded: false,
+  partial: false,
   summary: EMPTY_RECOVERY_SUMMARY,
 };
 
@@ -171,7 +172,7 @@ function useLegacyRecoverySummary(params: {
           setState((previous) =>
             previous.loaded && areRecoverySummariesEqual(previous.summary, next)
               ? previous
-              : { loaded: true, summary: next },
+              : { loaded: true, partial: false, summary: next },
           );
         })
         .catch(() => {
@@ -217,9 +218,7 @@ function useLegacyRecoverySummary(params: {
     stableAccessibleIds,
   ]);
 
-  return dbReady
-    ? { ...state, partial: false }
-    : { ...INITIAL_RECOVERY_SUMMARY_STATE, partial: false };
+  return dbReady ? state : INITIAL_RECOVERY_SUMMARY_STATE;
 }
 
 /**
@@ -295,5 +294,8 @@ export function useRecoverySummary(params: {
     };
   }, [currentOrganizationId, dbReady, engineSlice, resolvedAccessible]);
 
-  return engineReadState ?? { ...legacyReadState, engineSlice };
+  return useMemo(
+    () => engineReadState ?? { ...legacyReadState, engineSlice },
+    [engineReadState, engineSlice, legacyReadState],
+  );
 }

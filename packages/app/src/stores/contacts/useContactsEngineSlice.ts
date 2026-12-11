@@ -4,7 +4,10 @@ import type {
   EngineSliceView,
 } from "@tearleads/client-sdk";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
-import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
+import {
+  type OptionalEngineSliceOptions,
+  useOptionalEngineSlice,
+} from "../../providers/engine/useEngineSlice";
 
 /**
  * Projects Rust `"contacts"` slice summaries into {@link ContactEntry} rows
@@ -37,7 +40,7 @@ export function mapEngineContactsToEntries(
  */
 export function useContactsEngineSlice(
   params?: EngineSliceParamsMap["contacts"],
-  enabled = true,
+  options?: OptionalEngineSliceOptions,
 ): EngineSliceView<"contacts"> | null {
-  return useOptionalEngineSlice("contacts", params, enabled);
+  return useOptionalEngineSlice("contacts", params, options);
 }

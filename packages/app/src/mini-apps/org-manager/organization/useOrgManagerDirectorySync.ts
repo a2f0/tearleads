@@ -29,7 +29,7 @@ interface OrgManagerDirectorySyncInput {
 
 function useOrgManagerEngineRefreshEffect(input: {
   readonly canLoadAuthenticatedOrgData: boolean;
-  readonly mutatingRef: { readonly current: boolean };
+  readonly mutating: boolean;
   readonly refreshDirectoryAndGroupsRef: {
     readonly current: (
       options?: DirectoryRefreshOptions,
@@ -47,23 +47,28 @@ function useOrgManagerEngineRefreshEffect(input: {
       return;
     }
     const previous = lastEngineRevisionRef.current;
-    lastEngineRevisionRef.current = engineRevision;
-    if (
-      previous !== null &&
-      previous !== engineRevision &&
-      !input.mutatingRef.current &&
-      input.canLoadAuthenticatedOrgData
-    ) {
-      void input.refreshDirectoryAndGroupsRef.current({
-        clearError: true,
-        localOnly: true,
-        manageLoading: false,
-      });
+    if (previous === null) {
+      lastEngineRevisionRef.current = engineRevision;
+      return;
     }
+    if (previous === engineRevision) {
+      return;
+    }
+    // Hold the pending revision while a mutation is in flight so settling
+    // triggers one catch-up refresh instead of dropping the invalidation.
+    if (input.mutating || !input.canLoadAuthenticatedOrgData) {
+      return;
+    }
+    lastEngineRevisionRef.current = engineRevision;
+    void input.refreshDirectoryAndGroupsRef.current({
+      clearError: true,
+      localOnly: true,
+      manageLoading: false,
+    });
   }, [
     engineRevision,
     input.canLoadAuthenticatedOrgData,
-    input.mutatingRef,
+    input.mutating,
     input.refreshDirectoryAndGroupsRef,
   ]);
 }
@@ -82,7 +87,7 @@ export function useOrgManagerDirectorySync(
   refreshDirectoryAndGroupsRef.current = input.refreshDirectoryAndGroups;
   useOrgManagerEngineRefreshEffect({
     canLoadAuthenticatedOrgData: input.canLoadAuthenticatedOrgData,
-    mutatingRef,
+    mutating: input.mutating,
     refreshDirectoryAndGroupsRef,
   });
   const catchUpKey =
