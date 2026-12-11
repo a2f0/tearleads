@@ -2,7 +2,7 @@
 
 set -eu
 
-OPENAPI_PATH=docs/openapi.json
+OPENAPI_PATH=generated/openapi.json
 ERROR_IGNORE_PATH=scripts/checks/openApiCompatibilityErrors.ignore
 CUSTOM_IGNORE_PATH=scripts/checks/openApiCustomCompatibility.ignore
 
@@ -69,6 +69,10 @@ else
 fi
 
 base_spec="$base_commit:$OPENAPI_PATH"
+# The spec moved from docs/openapi.json to generated/openapi.json. Delete this
+# fallback once main contains generated/openapi.json.
+git cat-file -e "$base_spec" 2>/dev/null ||
+  base_spec="$base_commit:docs/openapi.json"
 git cat-file -e "$base_spec" 2>/dev/null ||
   fail "$OPENAPI_PATH does not exist at $base_description ($base_commit)."
 

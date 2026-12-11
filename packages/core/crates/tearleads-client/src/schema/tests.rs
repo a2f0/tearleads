@@ -29,10 +29,11 @@ fn canonical_migrations_validate_and_match_latest_version() {
 }
 
 #[test]
-fn catalog_matches_docs_database_sqlite_json_without_drift() {
+fn catalog_matches_generated_database_sqlite_json_without_drift() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let sqlite_json_path = manifest_dir.join("../../../../docs/database/sqlite.json");
-    let raw = fs::read_to_string(&sqlite_json_path).expect("docs/database/sqlite.json readable");
+    let sqlite_json_path = manifest_dir.join("../../../../generated/database/sqlite.json");
+    let raw =
+        fs::read_to_string(&sqlite_json_path).expect("generated/database/sqlite.json readable");
     let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid sqlite.json");
 
     let expected_migrations: Vec<String> = parsed["migrations"]
@@ -47,7 +48,7 @@ fn catalog_matches_docs_database_sqlite_json_without_drift() {
         .collect();
     assert_eq!(
         actual_migrations, expected_migrations,
-        "Rust canonical migrations drifted from docs/database/sqlite.json"
+        "Rust canonical migrations drifted from generated/database/sqlite.json"
     );
 
     let json_tables = parsed["tables"].as_array().expect("tables array");
@@ -55,7 +56,7 @@ fn catalog_matches_docs_database_sqlite_json_without_drift() {
     assert_eq!(
         rust_tables.len(),
         json_tables.len(),
-        "Rust canonical table count drifted from docs/database/sqlite.json"
+        "Rust canonical table count drifted from generated/database/sqlite.json"
     );
 
     for (rust_table, json_table) in rust_tables.iter().zip(json_tables.iter()) {
@@ -80,7 +81,7 @@ fn catalog_matches_docs_database_sqlite_json_without_drift() {
         rust_ddl.extend_from_slice(rust_table.indexes);
         assert_eq!(
             rust_ddl, json_ddl,
-            "DDL mismatch between Rust catalog and docs/database/sqlite.json for {json_name}"
+            "DDL mismatch between Rust catalog and generated/database/sqlite.json for {json_name}"
         );
     }
 }

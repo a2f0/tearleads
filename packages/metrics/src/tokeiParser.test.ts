@@ -63,12 +63,19 @@ describe("tokeiParser", () => {
       ),
     ).toBe(false);
 
+    expect(isGeneratedDataPath("/repo/generated/openapi.json", "/repo")).toBe(
+      true,
+    );
+    expect(
+      isGeneratedDataPath("/repo/generated/database/postgres.json", "/repo"),
+    ).toBe(true);
+    expect(
+      isGeneratedDataPath("/repo/generated/database/sqlite.json", "/repo"),
+    ).toBe(true);
+    // Revisions from before the move keep these files under docs/.
     expect(isGeneratedDataPath("/repo/docs/openapi.json", "/repo")).toBe(true);
     expect(
       isGeneratedDataPath("/repo/docs/database/postgres.json", "/repo"),
-    ).toBe(true);
-    expect(
-      isGeneratedDataPath("/repo/docs/database/sqlite.json", "/repo"),
     ).toBe(true);
     expect(
       isGeneratedDataPath(
@@ -118,7 +125,7 @@ describe("tokeiParser", () => {
             stats: { blanks: 0, comments: 0, code: 7400 },
           },
           {
-            name: "/repo/docs/openapi.json",
+            name: "/repo/generated/openapi.json",
             stats: { blanks: 0, comments: 0, code: 500 },
           },
         ],

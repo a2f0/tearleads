@@ -1,7 +1,7 @@
 /**
  * Generates the database schema references the website renders:
- * docs/database/postgres.json (the API's Postgres tables, described from
- * Drizzle via `bun run schema:describe`) and docs/database/sqlite.json (the
+ * generated/database/postgres.json (the API's Postgres tables, described from
+ * Drizzle via `bun run schema:describe`) and generated/database/sqlite.json (the
  * client's canonical Rust SQLite catalog under
  * packages/core/crates/tearleads-client/src/schema/, parsed directly in Bun
  * without invoking `cargo`).
@@ -68,7 +68,7 @@ export const databaseSources: readonly DatabaseSource[] = [
       "packages/api-shared/src/schema/*.ts",
       "packages/loro/src/server/schema.ts",
     ],
-    output: "docs/database/postgres.json",
+    output: "generated/database/postgres.json",
   },
   {
     kind: "rust",
@@ -81,7 +81,7 @@ export const databaseSources: readonly DatabaseSource[] = [
       "packages/core/crates/tearleads-client/src/persistence/migrations.rs",
     migrationsRegistrySource:
       "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
-    output: "docs/database/sqlite.json",
+    output: "generated/database/sqlite.json",
   },
 ];
 

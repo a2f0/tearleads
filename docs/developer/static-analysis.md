@@ -318,10 +318,10 @@ see [schema migrations](api/api-persistence.md#schema-migrations).
 
 `bun run lint:database-reference`, in `check:fast`, regenerates the
 website's database schema reference in memory and fails when
-[`docs/database/postgres.json`](../database/postgres.json) or
-[`docs/database/sqlite.json`](../database/sqlite.json) differs; run
-`bun run generate:database-reference` to rewrite them. Postgres tables are
-described by [`packages/api-shared`](../../packages/api-shared/scripts/describeSchema.ts)
+[`generated/database/postgres.json`](../../generated/database/postgres.json) or
+[`generated/database/sqlite.json`](../../generated/database/sqlite.json)
+differs; run `bun run generate:database-reference` to rewrite them. Postgres
+tables are described by [`packages/api-shared`](../../packages/api-shared/scripts/describeSchema.ts)
 (`schema:describe`) from Drizzle definitions; client SQLite tables are parsed
 directly from the canonical Rust schema catalog under
 [`packages/core/crates/tearleads-client/src/schema/tables/`](../../packages/core/crates/tearleads-client/src/schema/tables/mod.rs)
@@ -348,7 +348,7 @@ The rest of the prose is published as written. Each run reports every problem
 in both databases. `bun run test:database-reference` covers the comment
 parsing, the Rust schema parser, these checks, and parity between the legacy
 TypeScript Drizzle SQLite schema and
-[`docs/database/sqlite.json`](../database/sqlite.json).
+[`generated/database/sqlite.json`](../../generated/database/sqlite.json).
 
 ## Shell scripts
 

@@ -31,8 +31,8 @@ routes -> services -> workflows -> access/read + access/write
 
 The [API architecture](../../docs/api-architecture.md) lists every route and
 explains the protocol planes. The
-[`docs/openapi.json`](../../docs/openapi.json) artifact is generated from the
-operation contracts.
+[`generated/openapi.json`](../../generated/openapi.json) artifact is generated
+from the operation contracts.
 
 Root operators can inspect the read-only blob deletion queue at
 `GET /root/blobs/pending-deletion`, optionally filtered by `organizationId`.

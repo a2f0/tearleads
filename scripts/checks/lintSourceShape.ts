@@ -110,9 +110,9 @@ const ignoredPathPatterns = [
   /^packages\/website\/\.astro\//,
   // Generated or tool-owned files, each kept current by its own generator or
   // drift check rather than edited by hand.
-  /^docs\/openapi\.json$/,
-  // `bun run generate:database-reference` writes the schema references.
-  /^docs\/database\/(?:postgres|sqlite)\.json$/,
+  // generated/ holds checked-in artifacts: the OpenAPI spec and the schema
+  // references (`bun run generate:openapi`, `generate:database-reference`).
+  /^generated\//,
   /^packages\/validators\/src\/operation\/generatedOpenApi\.ts$/,
   /^packages\/core\/src\/generated\//,
   /^formal\/lean\/vectors\/[^/]+\.json$/,

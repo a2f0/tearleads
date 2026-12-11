@@ -7,7 +7,10 @@ interface GeneratedArtifact {
   readonly label: string;
 }
 
-const openApiArtifact = new URL("../../../docs/openapi.json", import.meta.url);
+const openApiArtifact = new URL(
+  "../../../generated/openapi.json",
+  import.meta.url,
+);
 const typeArtifact = new URL(
   "../src/operation/generatedOpenApi.ts",
   import.meta.url,
@@ -36,7 +39,7 @@ const artifacts: readonly GeneratedArtifact[] = [
   {
     expected: openApiSource,
     file: openApiArtifact,
-    label: "docs/openapi.json",
+    label: "generated/openapi.json",
   },
   {
     expected: generatedTypeSource,

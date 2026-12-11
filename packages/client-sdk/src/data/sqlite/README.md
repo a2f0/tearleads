@@ -16,8 +16,8 @@ columns of a key the table declares, in order, with its `where` predicate when
 the index is partial. After a schema change, keep the legacy Drizzle
 definitions under [`schema/`](schema/) aligned while they remain in service,
 run `bun run generate:database-reference` from the root, and commit
-[`docs/database/sqlite.json`](../../../../../docs/database/sqlite.json), which
-the website renders as the
+[`generated/database/sqlite.json`](../../../../../generated/database/sqlite.json),
+which the website renders as the
 [SQLite schema reference](https://tearleads.com/docs/database/sqlite/), in the
 same change; `bun run lint:database-reference` and
 `bun run test:database-reference` fail on drift or broken documentation rules

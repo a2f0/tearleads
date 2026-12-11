@@ -9,7 +9,7 @@ import { handledKeywords } from "./schemaShape";
 
 const repository = resolve(import.meta.dir, "../../../..");
 const openApiText = readFileSync(
-  resolve(repository, "docs/openapi.json"),
+  resolve(repository, "generated/openapi.json"),
   "utf8",
 );
 const glossary = technicalDocPages
@@ -44,7 +44,7 @@ function mentions(text: RichText): string[] {
   );
 }
 
-test("every operation and schema in docs/openapi.json renders", () => {
+test("every operation and schema in generated/openapi.json renders", () => {
   for (const operation of reference.document.operations) {
     const page = reference.operationPage(operation);
     expect(page.responses.length, operation.operationId).toBeGreaterThan(0);

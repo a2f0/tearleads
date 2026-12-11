@@ -11,7 +11,7 @@ import {
 } from "./json";
 
 /**
- * The parts of docs/openapi.json the API reference presents, read with
+ * The parts of generated/openapi.json the API reference presents, read with
  * narrowing helpers. Any key outside the known set throws, so a generator
  * change that adds something the pages would silently drop fails the build.
  */
