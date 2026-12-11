@@ -7,7 +7,7 @@ Part of the [protocol specification](../protocol-specification.md)
 
 This document defines the foundational goals, protocol planes, canonical wire
 encodings, domain-separated hashing frames, and shared cryptographic objects
-referenced by the other modules of this specification series.
+referenced by `TLP-02` through `TLP-06`.
 
 The key words "**MUST**", "**MUST NOT**", "**REQUIRED**", "**SHALL**",
 "**SHALL NOT**", "**SHOULD**", "**SHOULD NOT**", "**RECOMMENDED**", "**MAY**",

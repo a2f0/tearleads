@@ -1,5 +1,12 @@
 # Document Link and Sync Protocol
 
+> **Normative authority:** The normative wire specification for document
+> link-set mutations, atomic `blobRewraps`, DEK rotation, encrypted Loro sync,
+> and coded conflicts is
+> [`TLP-04`](../protocol-specification/document-sync.md) (which governs in case
+> of discrepancy). This document provides companion implementation and
+> scheduling notes.
+
 [Documents](../glossary/content.md#document) do not own direct ACLs. A
 [document link-set manifest](../glossary/access.md#document-link-set-manifest)
 names the [containers](../glossary/access.md#container) that link to the

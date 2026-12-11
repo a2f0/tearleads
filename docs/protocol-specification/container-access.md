@@ -134,10 +134,11 @@ cites that map by hash.
 `POST /containers/writer-projections/query` and
 `POST /documents/writer-projections/query` **MAY** include `knownCitations`
 containing unique digests from bytes the device durably verified within the
-**same organization** (never across organizations; lineage prioritizes stored
-parent chains — or a listed parent's lineage for an unstored prefetched folder
-when listing organization agrees — followed by the organization's most recently
-verified bundles):
+**same organization** (never across organizations). The client cites in order:
+first the latest verified KEK level of each container on the target's lineage
+(following stored container parents, or a listed parent's lineage for an
+unstored prefetched folder when listing organization agrees), then those
+objects' bundles, then the organization's most recently verified bundles:
 
 | Hint Field | Digest & Cap | Server Omission Shape | Client Refill & Fallback |
 | --- | --- | --- | --- |
@@ -227,9 +228,11 @@ statement text):
 
 ## Document Link And Sync Protocol
 
-The normative link, write-verification, pagination, checkpoint, and conflict
-rules live in
-[Document Link and Sync Protocol](../sync/document-link-and-sync-protocol.md).
+The normative link-set, write-verification, DEK-rotation, pagination,
+checkpoint, and conflict rules live in
+[TLP-04: Document Link-Set & E2EE Sync Protocol](./document-sync.md) (with
+extended client sync scheduling notes in
+[document-link-and-sync-protocol.md](../sync/document-link-and-sync-protocol.md)).
 
 ## Security Considerations And Conformance
 
