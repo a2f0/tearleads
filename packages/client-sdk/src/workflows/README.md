@@ -592,19 +592,18 @@ types describe batch inputs and signed-grant retirements.
 
 ## Devices And Pairing
 
-`tearleads.devices` manages the signed-in user's device chain (`list`,
-`rename`, `updateDescriptor`, `remove`), public-key pairing approval (`inspectPairing`,
+`tearleads.devices` manages the signed-in user's device chain (`list`, `rename`,
+`updateDescriptor`, `remove`), public-key pairing approval (`inspectPairing`,
 `approvePairing`), seedless pairing initiation (`startPairing`, `pollPairing`,
 `finishPairing`, `cancelPairing`), and explicit seed-phrase cold recovery
-(`recoverWithSeedPhrase`). Each device may carry a sealed
-`UserDeviceDescriptor` (platform and operating system) that pairing reports,
-approval confirms, and registration and recovery set for the install itself;
-any active device may correct it later. Private device keys generated for
-pairing remain inside the SDK; paired and recovered installs persist a v2
-`DeviceBackedIdentityKeyPackage` (`RootPublicIdentity`,
-`RootIdentityKeyPackage`, `DeviceBackedIdentityKeyPackage`) with no root
-private keys or recovery phrase. See
-[public API](../../../../docs/developer/client-sdk/public-api.md#devices).
+(`recoverWithSeedPhrase`). Each device may carry a sealed `UserDeviceDescriptor`
+(platform and operating system) that pairing reports, approval confirms, and
+registration and recovery set for the install itself; any active device may
+correct it later. Private device keys generated for pairing remain inside the
+SDK; paired and recovered installs persist a v2 `DeviceBackedIdentityKeyPackage`
+(`RootPublicIdentity`, `RootIdentityKeyPackage`,
+`DeviceBackedIdentityKeyPackage`) with no root private keys or recovery phrase.
+See [public API](../../../../docs/developer/client-sdk/public-api.md#devices).
 
 ## API Request Counts
 

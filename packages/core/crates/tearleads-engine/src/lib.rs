@@ -52,6 +52,8 @@ mod admin_root_ops_tests;
 #[cfg(test)]
 mod admin_root_tests;
 #[cfg(test)]
+mod auth_device_descriptor_peer_tests;
+#[cfg(test)]
 mod auth_device_descriptor_tests;
 #[cfg(test)]
 mod auth_device_descriptor_vectors_tests;

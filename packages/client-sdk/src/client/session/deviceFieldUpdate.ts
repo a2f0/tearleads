@@ -41,11 +41,12 @@ export type DeviceFieldUpdateOutcome<U extends DeviceFieldUpdate> =
   | { readonly status: "not_active" }
   | { readonly status: "unavailable"; readonly reason: string };
 
-async function attemptUpdate(
+/** One commit, or null when the chain moved and must be read again. */
+async function attemptUpdate<U extends DeviceFieldUpdate>(
   input: Deadlined,
   deviceId: string,
-  update: DeviceFieldUpdate,
-): Promise<DeviceFieldUpdateOutcome<DeviceFieldUpdate> | null> {
+  update: U,
+): Promise<DeviceFieldUpdateOutcome<U> | null> {
   const { progress, stored } = await readOwnChain(input);
   const device = progress?.devices.find(
     (candidate) => candidate.deviceId === deviceId,
@@ -145,7 +146,6 @@ export async function updateUserDeviceField<U extends DeviceFieldUpdate>(
     const update = prepare();
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       const outcome = await attemptUpdate(input, deviceId, update);
-      if (outcome?.status === "updated") return { status: "updated", update };
       if (outcome) return outcome;
     }
     return { status: "unavailable", reason: "the chain kept changing" };
