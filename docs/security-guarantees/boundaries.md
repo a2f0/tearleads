@@ -45,15 +45,18 @@ transparency log.
 - **Organization group directory:** The organization policy commits an exact
   sorted directory of current group heads (ordered by UTF-16 code units,
   independent of runtime locale). Group mutations advance the group and this
-  directory atomically; group share, rotation-staleness, policy warming, and
-  API-supplied bundle caching all verify the organization policy and require an
-  exact directory match before pinning (even for self-administered groups),
-  detecting single-group replay before a group has a local checkpoint. A
-  historical manifest reference may point below that head on the verified group
-  chain; if a cached group trails the directory, warming fetches its newer
-  chain, while missing or concurrently changing scope evidence remains a cache
-  miss. Shared create and move verification also requires every parent-path
-  manifest to belong to the event's organization.
+  directory atomically:
+  - Group share and rotation-staleness workflows verify the organization policy
+    and require an exact directory match, detecting single-group replay before
+    a group has a local checkpoint.
+  - Policy warming and API-supplied bundle caching require signed directory
+    evidence for the requested organization (even for self-administered groups)
+    that authenticates the full bundle head before pinning. A historical
+    manifest reference may point below that head on the verified group chain;
+    if a cached group trails the directory, warming fetches its newer chain,
+    while missing or concurrently changing scope evidence remains a cache miss.
+  - Shared create and move verification also requires every parent-path
+    manifest to belong to the event's organization.
 - **Cold-start limit:** A server replaying a self-consistent older organization
   policy, reserved `Admins` policy, and group policy to a device with no
   organization checkpoint still exercises the cold-start rollback limit above.
