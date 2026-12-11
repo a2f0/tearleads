@@ -165,9 +165,9 @@ export function createEngineWorkflowMethods(
         }),
       );
     },
-    takeRemoteWorkflowResult(workflowId) {
+    takeRemoteWorkflowResult(workflowId, claimToken) {
       return decodeTakeRemoteWorkflowResult(
-        callJson("takeRemoteWorkflowResult", { workflowId }),
+        callJson("takeRemoteWorkflowResult", { claimToken, workflowId }),
       );
     },
   };
@@ -290,9 +290,9 @@ export function createAsyncWorkflowMethods(
         }),
       );
     },
-    async takeRemoteWorkflowResult(workflowId) {
+    async takeRemoteWorkflowResult(workflowId, claimToken) {
       return decodeTakeRemoteWorkflowResult(
-        await callJson("takeRemoteWorkflowResult", { workflowId }),
+        await callJson("takeRemoteWorkflowResult", { claimToken, workflowId }),
       );
     },
   };

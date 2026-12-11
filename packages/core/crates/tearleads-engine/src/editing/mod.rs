@@ -84,7 +84,7 @@ pub use local_projection_queries::{
 };
 pub use pending_downloads::{
     PendingDownloadObjectKind, PendingDownloadQueueItem, PendingDownloadReason,
-    list_pending_downloads,
+    count_pending_downloads, list_pending_downloads,
 };
 pub use recovery_folders::{RecoveryFolder, discard_recovery_folder, list_recovery_folders};
 pub use session::{DocumentSession, DocumentSessionManager};

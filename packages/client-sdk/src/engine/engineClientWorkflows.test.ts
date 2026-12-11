@@ -221,8 +221,10 @@ describe.if(hasNative)(
         expect(fetchCalls.some((u) => u.endsWith("/auth/sessions"))).toBe(true);
 
         // Sensitive recoveryCodes must never appear in broadcast onSyncStatus!
+        const claimToken = "sdk-client-claim-token-0123456789ab";
         const regenStart = await srcClient.dispatch({
           input: {
+            claimToken,
             code: "123456",
             method: "totp",
             operation: "twoFactorRegenerateRecoveryCodes",
@@ -248,7 +250,17 @@ describe.if(hasNative)(
         expect(
           statuses.some((s) => JSON.stringify(s).includes("REC-ALPHA")),
         ).toBe(false);
+        const wrongClaim = await srcClient.dispatch({
+          claimToken: "wrong-sdk-claim-token-0000000000000",
+          method: "takeRemoteWorkflowResult",
+          workflowId: regenWfId,
+        });
+        expect(wrongClaim).toEqual({
+          kind: "remoteWorkflowResult",
+          result: { found: false, workflowId: regenWfId },
+        });
         const claimed = await srcClient.dispatch({
+          claimToken,
           method: "takeRemoteWorkflowResult",
           workflowId: regenWfId,
         });

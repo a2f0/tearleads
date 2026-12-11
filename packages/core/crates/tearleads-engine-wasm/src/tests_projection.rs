@@ -173,6 +173,12 @@ fn seed_recovery_and_pending_fixtures(host: &NativeCallbackHost, state: &mut Was
     let _ = call_ok(
         host,
         state,
+        "upsertContainer",
+        &json!({ "id": "ctr-live", "organizationId": "org-rec", "displayName": "Live Folder" }),
+    );
+    let _ = call_ok(
+        host,
+        state,
         "saveDocument",
         &json!({
             "localId": "doc-cont",
@@ -244,6 +250,15 @@ fn recovery_folders_and_pending_downloads_surface_in_commands_and_slice_snapshot
     );
     assert_eq!(explorer["result"]["state"]["pendingDownloadCount"], 2);
     assert_eq!(explorer["result"]["state"]["recoveryFolderCount"], 1);
+
+    let other_org = call_ok(
+        &host,
+        &mut state,
+        "getSliceSnapshot",
+        &json!({ "slice": "explorer", "params": { "organizationId": "org-other" } }),
+    );
+    assert_eq!(other_org["result"]["state"]["pendingDownloadCount"], 0);
+    assert_eq!(other_org["result"]["state"]["recoveryFolderCount"], 0);
 
     let queues = call_ok(
         &host,

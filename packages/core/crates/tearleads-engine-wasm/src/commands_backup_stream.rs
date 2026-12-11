@@ -28,29 +28,32 @@ use crate::host_bridge::{
 };
 use crate::session_state::WasmEngineState;
 
+fn invalid(msg: impl Into<String>) -> (&'static str, String) {
+    ("invalid_params", msg.into())
+}
+
+fn missing_session(kind: &str, id: &str) -> (&'static str, String) {
+    (
+        "backup_session_not_found",
+        format!("no active backup {kind} session '{id}'"),
+    )
+}
+
 pub(crate) fn cmd_begin_backup_export<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let password = match params.get("password") {
-        None | Some(Value::Null) => None,
-        Some(raw) => match raw.as_str() {
-            Some(s) if !s.is_empty() => Some(s),
-            _ => {
-                return Err((
-                    "invalid_params",
-                    "beginBackupExport 'password' must be a non-empty string".to_owned(),
-                ));
-            }
-        },
-    };
+    let password = opt_str(params, "password")?;
     let allow_unencrypted = parse_optional_bool(params, "allowUnencrypted", false)?;
     if password.is_none() && !allow_unencrypted {
-        return Err((
-            "invalid_params",
-            "beginBackupExport requires a non-empty 'password' unless 'allowUnencrypted' is true"
-                .to_owned(),
+        return Err(invalid(
+            "beginBackupExport requires a non-empty 'password' unless 'allowUnencrypted' is true",
+        ));
+    }
+    if password.is_some() && allow_unencrypted {
+        return Err(invalid(
+            "beginBackupExport cannot combine 'password' with 'allowUnencrypted: true'",
         ));
     }
     let include_blobs = parse_optional_bool(params, "includeBlobs", true)?;
@@ -146,10 +149,7 @@ pub(crate) fn cmd_read_backup_export_chunk<H: EngineHostCallbacks>(
     let Some(BackupStreamSession::Export(sess)) =
         state.backup_sessions.sessions.get_mut(session_id)
     else {
-        return Err((
-            "backup_session_not_found",
-            format!("no active backup export session '{session_id}'"),
-        ));
+        return Err(missing_session("export", session_id));
     };
     let retry_prev = expected_idx
         .is_some_and(|req| sess.next_chunk_index > 0 && req == sess.next_chunk_index - 1);
@@ -157,13 +157,10 @@ pub(crate) fn cmd_read_backup_export_chunk<H: EngineHostCallbacks>(
         && !retry_prev
         && req_idx != sess.next_chunk_index
     {
-        return Err((
-            "invalid_params",
-            format!(
-                "expected chunkIndex {}, got {req_idx}",
-                sess.next_chunk_index
-            ),
-        ));
+        return Err(invalid(format!(
+            "expected chunkIndex {}, got {req_idx}",
+            sess.next_chunk_index
+        )));
     }
     if !retry_prev && sess.next_chunk_index >= sess.chunk_count {
         return Ok(json!({
@@ -227,10 +224,7 @@ pub(crate) fn cmd_finish_backup_export<H: EngineHostCallbacks>(
     cleanup_session_chunks(host, session_id, &session);
     state.backup_sessions.sync_staging_index(host);
     let BackupStreamSession::Export(exp) = session else {
-        return Err((
-            "backup_session_not_found",
-            format!("no active backup export session '{session_id}'"),
-        ));
+        return Err(missing_session("export", session_id));
     };
     Ok(json!({
         "sessionId": session_id,
@@ -285,94 +279,104 @@ pub(crate) fn cmd_begin_backup_restore<H: EngineHostCallbacks>(
     Ok(json!({ "sessionId": session_id }))
 }
 
+fn decode_restore_chunk_bytes(encoded: &str) -> Result<Zeroizing<Vec<u8>>, (&'static str, String)> {
+    if encoded.len() > MAX_STREAM_CHUNK_BASE64_LEN {
+        return Err(invalid(format!(
+            "dataBase64 exceeds {MAX_STREAM_CHUNK_BYTES}-byte chunk limit"
+        )));
+    }
+    let bytes = Zeroizing::new(
+        decode_canonical_base64(encoded)
+            .ok_or_else(|| invalid("dataBase64 must be canonical base64"))?,
+    );
+    if bytes.is_empty() || bytes.len() > MAX_STREAM_CHUNK_BYTES {
+        return Err(invalid(format!(
+            "backup restore chunk must be 1..={MAX_STREAM_CHUNK_BYTES} bytes"
+        )));
+    }
+    Ok(bytes)
+}
+
+fn verify_retry_restore_chunk<H: EngineHostCallbacks>(
+    host: &H,
+    session_id: &str,
+    sess: &RestoreBackupSession,
+    prev_idx: usize,
+    bytes: &[u8],
+) -> Result<Value, (&'static str, String)> {
+    let mut store = sess.blob_encryption.open_store(host)?;
+    let staged = store
+        .read_blob(&restore_chunk_key(session_id, prev_idx))
+        .map_err(|e| ("blob_error", e.to_string()))?;
+    if staged.as_deref() != Some(bytes) {
+        return Err(invalid(format!(
+            "retry of chunkIndex {prev_idx} does not match previously staged bytes"
+        )));
+    }
+    Ok(json!({
+        "sessionId": session_id,
+        "chunkIndex": prev_idx,
+        "byteLength": bytes.len(),
+        "totalBytesReceived": sess.total_bytes_received,
+    }))
+}
+
 pub(crate) fn cmd_append_backup_restore_chunk<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let session_id = req_str(params, "sessionId")?;
-    let encoded = req_str(params, "dataBase64")?;
-    if encoded.len() > MAX_STREAM_CHUNK_BASE64_LEN {
-        return Err((
-            "invalid_params",
-            format!("dataBase64 exceeds {MAX_STREAM_CHUNK_BYTES}-byte chunk limit"),
-        ));
-    }
+    let bytes = decode_restore_chunk_bytes(req_str(params, "dataBase64")?)?;
     let expected_idx = parse_optional_chunk_index(params)?;
-    let Some(BackupStreamSession::Restore(sess)) =
-        state.backup_sessions.sessions.get_mut(session_id)
+    let Some(BackupStreamSession::Restore(sess)) = state.backup_sessions.sessions.get(session_id)
     else {
-        return Err((
-            "backup_session_not_found",
-            format!("no active backup restore session '{session_id}'"),
-        ));
+        return Err(missing_session("restore", session_id));
     };
     let next_idx = sess.chunks.len();
+    if expected_idx.is_some_and(|req| next_idx > 0 && req == next_idx - 1) {
+        return verify_retry_restore_chunk(host, session_id, sess, next_idx - 1, &bytes);
+    }
     if let Some(req_idx) = expected_idx
         && req_idx != next_idx
     {
-        return Err((
-            "invalid_params",
-            format!("expected chunkIndex {next_idx}, got {req_idx}"),
-        ));
+        return Err(invalid(format!(
+            "expected chunkIndex {next_idx}, got {req_idx}"
+        )));
     }
     if next_idx >= MAX_STREAM_TOTAL_CHUNKS {
-        return Err((
-            "invalid_params",
-            format!("backup restore exceeded maximum of {MAX_STREAM_TOTAL_CHUNKS} chunks"),
-        ));
-    }
-    let mut bytes = decode_canonical_base64(encoded).ok_or_else(|| {
-        (
-            "invalid_params",
-            "dataBase64 must be canonical base64".to_owned(),
-        )
-    })?;
-    if bytes.is_empty() || bytes.len() > MAX_STREAM_CHUNK_BYTES {
-        bytes.zeroize();
-        return Err((
-            "invalid_params",
-            format!("backup restore chunk must be 1..={MAX_STREAM_CHUNK_BYTES} bytes"),
-        ));
+        return Err(invalid(format!(
+            "backup restore exceeded maximum of {MAX_STREAM_TOTAL_CHUNKS} chunks"
+        )));
     }
     let chunk_len = bytes.len();
     let chunk_len_u64 = u64::try_from(chunk_len).unwrap_or(0);
     let next_total = sess
         .total_bytes_received
         .checked_add(chunk_len_u64)
-        .ok_or_else(|| {
-            bytes.zeroize();
-            ("invalid_params", "backup restore size overflow".to_owned())
-        })?;
+        .ok_or_else(|| invalid("backup restore size overflow"))?;
     if next_total > MAX_STREAM_TOTAL_BYTES {
-        bytes.zeroize();
-        return Err((
-            "invalid_params",
-            format!(
-                "received bytes ({next_total}) exceed {MAX_STREAM_TOTAL_BYTES}-byte restore cap"
-            ),
-        ));
+        return Err(invalid(format!(
+            "received bytes ({next_total}) exceed {MAX_STREAM_TOTAL_BYTES}-byte restore cap"
+        )));
     }
     if let Some(expected) = sess.expected_total_bytes
         && next_total > expected
     {
-        bytes.zeroize();
-        return Err((
-            "invalid_params",
-            format!("received bytes ({next_total}) exceed declared totalBytes ({expected})"),
-        ));
+        return Err(invalid(format!(
+            "received bytes ({next_total}) exceed declared totalBytes ({expected})"
+        )));
     }
 
-    let key = restore_chunk_key(session_id, next_idx);
     let mut store = sess.blob_encryption.open_store(host)?;
     let start_offset = sess.total_bytes_received;
-    let _ = sess;
     state
         .backup_sessions
         .record_staging_ahead(host, session_id, "restore", next_idx + 1);
-    let write_res = store.write_blob(&key, &bytes);
-    bytes.zeroize();
-    write_res.map_err(|e| ("blob_error", e.to_string()))?;
+    store
+        .write_blob(&restore_chunk_key(session_id, next_idx), &bytes)
+        .map_err(|e| ("blob_error", e.to_string()))?;
+    drop(bytes);
 
     if let Some(BackupStreamSession::Restore(sess)) =
         state.backup_sessions.sessions.get_mut(session_id)
@@ -384,7 +388,6 @@ pub(crate) fn cmd_append_backup_restore_chunk<H: EngineHostCallbacks>(
         sess.total_bytes_received = next_total;
     }
     state.backup_sessions.sync_staging_index(host);
-
     Ok(json!({
         "sessionId": session_id,
         "chunkIndex": next_idx,

@@ -385,6 +385,20 @@ fn remote_container_mutation_multi_step_share_replays_rng_and_defers_held_citati
     );
     assert_eq!(state.sync.as_mut().unwrap().held_bundle_count(), 2);
 
+    // Rotating bearer token via syncSetSession mid-workflow must NOT trigger replay_diverged
+    // (http_request_digest ignores Authorization headers).
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncSetSession",
+        &json!({
+            "userId": "alice",
+            "token": "tok-rotated-2",
+            "issuedAtMs": 1_775_044_800_500_u64,
+            "loginWsTicket": { "ticket": "ws-2", "issuedAtMs": 1_775_044_800_500_u64 }
+        }),
+    );
+
     // Deliver 409 container_ancestor_rekeys_required -> triggers projection query step 2a.
     let proj_step = deliver_json(
         &host,

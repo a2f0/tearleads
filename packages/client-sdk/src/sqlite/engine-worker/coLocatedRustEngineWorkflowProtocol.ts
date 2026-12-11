@@ -138,6 +138,7 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly id: number;
       readonly method: "takeRemoteWorkflowResult";
       readonly workflowId: number;
+      readonly claimToken: string;
     };
 
 type OmitWorkflowRequestId<T> = T extends { readonly id: number }

@@ -76,8 +76,13 @@ pub(crate) fn http_request_digest(req: &HttpRequest) -> [u8; 32] {
     };
     push_bytes(&mut buf, method);
     push_bytes(&mut buf, req.url.as_bytes());
-    buf.extend_from_slice(&(req.headers.len() as u64).to_be_bytes());
-    for h in &req.headers {
+    let non_auth_headers: Vec<_> = req
+        .headers
+        .iter()
+        .filter(|h| !h.name.eq_ignore_ascii_case("authorization"))
+        .collect();
+    buf.extend_from_slice(&(non_auth_headers.len() as u64).to_be_bytes());
+    for h in non_auth_headers {
         push_bytes(&mut buf, h.name.as_bytes());
         push_bytes(&mut buf, h.value.as_bytes());
     }
@@ -162,6 +167,7 @@ pub(crate) enum RemoteWorkflowOpState {
     Tape {
         workflow_id: u64,
         request_id: u64,
+        claim_token_digest: Option<[u8; 32]>,
         pending_request_digest: [u8; 32],
         pending_request_mutating: bool,
         now_ms: u64,
@@ -364,6 +370,32 @@ pub(crate) fn encode_remote_workflow_result_flagged(
         map.insert("error".to_owned(), payload);
     }
     Value::Object(map)
+}
+
+/// Encodes a terminal step-limit-exceeded remote workflow error result.
+pub(crate) fn encode_step_limit_result(
+    kind: &'static str,
+    operation: &'static str,
+    workflow_id: u64,
+    completed: &[RecordedHttpStep],
+) -> Value {
+    let committed = completed
+        .iter()
+        .any(RecordedHttpStep::server_may_have_committed);
+    let code = if committed {
+        "step_limit_outcome_unknown"
+    } else {
+        "step_limit_exceeded"
+    };
+    let error =
+        format!("remote workflow exceeded maximum of {MAX_REMOTE_WORKFLOW_STEPS} HTTP steps");
+    encode_remote_workflow_result(
+        kind,
+        operation,
+        Some(workflow_id),
+        false,
+        json!({ "error": error, "errorCode": code, "serverMayHaveCommitted": committed }),
+    )
 }
 
 /// Encodes a terminal replay-divergence error workflow result, distinguishing

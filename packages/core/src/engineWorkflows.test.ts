@@ -375,8 +375,10 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
       });
 
       // Sensitive workflow outputs (recoveryCodes) are stripped from broadcast
-      // lastWorkflowResult and claimed once via takeRemoteWorkflowResult(workflowId).
+      // lastWorkflowResult and claimed once with the initiator's claimToken.
+      const claimToken = "core-workflow-claim-token-0123456789";
       const regenStart = engine.remoteAuthWorkflow({
+        claimToken,
         code: "123456",
         method: "totp",
         operation: "twoFactorRegenerateRecoveryCodes",
@@ -401,7 +403,19 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
         requestId: regenEff.requestId,
         sensitiveResultAvailable: true,
       });
-      const claimed = engine.takeRemoteWorkflowResult(regenEff.requestId);
+      expect(
+        engine.takeRemoteWorkflowResult(
+          regenEff.requestId,
+          "wrong-claim-token-0000000000000000",
+        ),
+      ).toEqual({
+        found: false,
+        workflowId: regenEff.requestId,
+      });
+      const claimed = engine.takeRemoteWorkflowResult(
+        regenEff.requestId,
+        claimToken,
+      );
       expect(claimed).toEqual({
         data: { recoveryCodes: ["REC-1111", "REC-2222"] },
         found: true,
@@ -409,7 +423,9 @@ describe("@tearleads/core engine streaming backup, projection, and remote workfl
         operation: "twoFactorRegenerateRecoveryCodes",
         workflowId: regenEff.requestId,
       });
-      expect(engine.takeRemoteWorkflowResult(regenEff.requestId)).toEqual({
+      expect(
+        engine.takeRemoteWorkflowResult(regenEff.requestId, claimToken),
+      ).toEqual({
         found: false,
         workflowId: regenEff.requestId,
       });

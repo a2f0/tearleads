@@ -1,7 +1,7 @@
 //! Pending content and first-time attachment download queue queries
 //! (`pendingDownloads.ts`).
 
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{SqlValue, StoragePort};
 
 use crate::crdt::empty_version_vector;
 
@@ -193,4 +193,77 @@ pub fn list_pending_downloads<S: StoragePort + ?Sized>(
     let mut items = load_pending_content_downloads(storage, &empty_frontier)?;
     items.extend(load_pending_attachment_downloads(storage, &empty_frontier)?);
     Ok(items)
+}
+
+fn read_count_col(rows: &[tearleads_client::ports::SqlRow]) -> usize {
+    rows.first()
+        .and_then(|r| r.columns.get("cnt"))
+        .and_then(|v| match v {
+            SqlValue::Integer(n) => usize::try_from(*n).ok(),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// Counts durable pending content and attachment downloads via SQL `COUNT(*)`
+/// without materializing the full queue. When `organization_id` is `Some`,
+/// scopes the count to that organization to match `recoveryFolderCount`.
+///
+/// # Errors
+/// Returns [`EditingError::Repo`] on SQLite query failure.
+pub fn count_pending_downloads<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    organization_id: Option<&str>,
+) -> Result<usize, EditingError> {
+    let empty_vv = empty_version_vector();
+    let empty_frontier = format!(
+        "(stored.snapshot_end_version = '' OR (stored.app_kind = 'container-metadata' AND stored.snapshot_end_version = '{empty_vv}'))"
+    );
+    let org_bind = organization_id.map_or(SqlValue::Null, |id| SqlValue::Text(id.to_owned()));
+    let doc_org_match = r#"(?1 IS NULL OR d.organization_id = ?1 OR EXISTS (
+        SELECT 1 FROM "containers" c WHERE c.id = d.container_id AND c.organization_id = ?1
+    ))"#;
+    let content_rows = query_rows(
+        storage,
+        &format!(
+            r#"SELECT COUNT(*) AS cnt
+               FROM "documents" stored
+               LEFT JOIN "document_projection" d
+                 ON stored.app_kind = 'documents' AND d.local_id = stored.local_id
+               LEFT JOIN "containers" folder
+                 ON stored.app_kind = 'container-metadata' AND folder.id = stored.local_id
+               WHERE stored.document_id IS NOT NULL
+                 AND ({empty_frontier} OR stored.pull_continuation IS NOT NULL)
+                 AND ((stored.app_kind = 'documents' AND d.local_id IS NOT NULL AND {doc_org_match})
+                   OR (stored.app_kind = 'container-metadata' AND folder.id IS NOT NULL AND (?1 IS NULL OR folder.organization_id = ?1)))"#
+        ),
+        vec![org_bind.clone()],
+    )?;
+    let attachment_rows = query_rows(
+        storage,
+        &format!(
+            r#"SELECT COUNT(*) AS cnt
+               FROM "documents" stored
+               JOIN "document_projection" d ON d.local_id = stored.local_id
+               JOIN "document_projection_text" projected ON projected.local_id = stored.local_id
+               JOIN json_each(projected.attachment_names) recorded
+               WHERE stored.app_kind = 'documents'
+                 AND stored.document_id IS NOT NULL
+                 AND NOT {empty_frontier}
+                 AND projected.attachment_names IS NOT NULL
+                 AND {doc_org_match}
+                 AND NOT EXISTS (
+                   SELECT 1 FROM "document_attachment_blob_projection" held
+                   WHERE held.local_id = stored.local_id
+                     AND held.slot_id = substr(recorded.key, instr(recorded.key, ':') + 1)
+                 )
+                 AND NOT EXISTS (
+                   SELECT 1 FROM "document_pending_attachments" upload
+                   WHERE upload.local_id = stored.local_id
+                     AND upload.slot_id = substr(recorded.key, instr(recorded.key, ':') + 1)
+                 )"#
+        ),
+        vec![org_bind],
+    )?;
+    Ok(read_count_col(&content_rows).saturating_add(read_count_col(&attachment_rows)))
 }

@@ -87,6 +87,57 @@ function pickPrimaryDocParams(
   };
 }
 
+type AsyncRemoteWorkflowCommand = Extract<
+  AsyncProjectionAndRemoteCommand,
+  {
+    readonly method:
+      | "remoteContainerMutation"
+      | "remoteAuthWorkflow"
+      | "remoteOrgWorkflow"
+      | "remoteRootAdmin"
+      | "takeRemoteWorkflowResult";
+  }
+>;
+
+async function dispatchAsyncRemoteWorkflowCommand(
+  engine: AsyncEngineHost,
+  command: AsyncRemoteWorkflowCommand,
+  applyIfOpen: (
+    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
+  ) => void,
+): Promise<EngineClientCommandResult> {
+  switch (command.method) {
+    case "remoteContainerMutation": {
+      const status = await engine.remoteContainerMutation(command.input);
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteAuthWorkflow": {
+      const status = await engine.remoteAuthWorkflow(command.input);
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteOrgWorkflow": {
+      const status = await engine.remoteOrgWorkflow(command.input);
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteRootAdmin": {
+      const status = await engine.remoteRootAdmin(command.input);
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
+    case "takeRemoteWorkflowResult":
+      return {
+        kind: "remoteWorkflowResult",
+        result: await engine.takeRemoteWorkflowResult(
+          command.workflowId,
+          command.claimToken,
+        ),
+      };
+  }
+}
+
 async function dispatchAsyncProjectionAndRemoteCommand(
   engine: AsyncEngineHost,
   command: AsyncProjectionAndRemoteCommand,
@@ -95,6 +146,12 @@ async function dispatchAsyncProjectionAndRemoteCommand(
   ) => void,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
+    case "remoteContainerMutation":
+    case "remoteAuthWorkflow":
+    case "remoteOrgWorkflow":
+    case "remoteRootAdmin":
+    case "takeRemoteWorkflowResult":
+      return dispatchAsyncRemoteWorkflowCommand(engine, command, applyIfOpen);
     case "setContainerPrimaryDocument":
       return {
         kind: "containerPrimaryDocumentUpdated",
@@ -157,31 +214,6 @@ async function dispatchAsyncProjectionAndRemoteCommand(
         discarded: (await engine.discardUnreadablePolicyJournal(command.params))
           .discarded,
         kind: "policyJournalDiscarded",
-      };
-    case "remoteContainerMutation": {
-      const status = await engine.remoteContainerMutation(command.input);
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
-    case "remoteAuthWorkflow": {
-      const status = await engine.remoteAuthWorkflow(command.input);
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
-    case "remoteOrgWorkflow": {
-      const status = await engine.remoteOrgWorkflow(command.input);
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
-    case "remoteRootAdmin": {
-      const status = await engine.remoteRootAdmin(command.input);
-      applyIfOpen(status);
-      return { kind: "syncStatus", status };
-    }
-    case "takeRemoteWorkflowResult":
-      return {
-        kind: "remoteWorkflowResult",
-        result: await engine.takeRemoteWorkflowResult(command.workflowId),
       };
   }
 }

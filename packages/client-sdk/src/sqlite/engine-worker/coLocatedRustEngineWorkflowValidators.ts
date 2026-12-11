@@ -56,6 +56,21 @@ function isPosInt(value: unknown): boolean {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
+const MIN_CLAIM_TOKEN_LEN = 16;
+const MAX_CLAIM_TOKEN_LEN = 256;
+
+function isValidClaimToken(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.length >= MIN_CLAIM_TOKEN_LEN &&
+    value.length <= MAX_CLAIM_TOKEN_LEN
+  );
+}
+
+function isOptClaimToken(value: unknown): boolean {
+  return value === undefined || isValidClaimToken(value);
+}
+
 function isOptPosInt(value: unknown): boolean {
   return value === undefined || isPosInt(value);
 }
@@ -289,7 +304,8 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       const input = prop(obj, "input");
       return (
         isPlainRecord(input) &&
-        isKnownOperation(prop(input, "operation"), REMOTE_CONTAINER_OPS)
+        isKnownOperation(prop(input, "operation"), REMOTE_CONTAINER_OPS) &&
+        isOptClaimToken(prop(input, "claimToken"))
       );
     },
   ],
@@ -299,7 +315,8 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       const input = prop(obj, "input");
       return (
         isPlainRecord(input) &&
-        isKnownOperation(prop(input, "operation"), REMOTE_AUTH_OPS)
+        isKnownOperation(prop(input, "operation"), REMOTE_AUTH_OPS) &&
+        isOptClaimToken(prop(input, "claimToken"))
       );
     },
   ],
@@ -309,7 +326,8 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       const input = prop(obj, "input");
       return (
         isPlainRecord(input) &&
-        isKnownOperation(prop(input, "operation"), REMOTE_ORG_OPS)
+        isKnownOperation(prop(input, "operation"), REMOTE_ORG_OPS) &&
+        isOptClaimToken(prop(input, "claimToken"))
       );
     },
   ],
@@ -320,11 +338,17 @@ const WORKFLOW_METHOD_VALIDATORS: ReadonlyMap<
       return (
         isPlainRecord(input) &&
         typeof prop(input, "isRoot") === "boolean" &&
-        isKnownOperation(prop(input, "operation"), REMOTE_ROOT_OPS)
+        isKnownOperation(prop(input, "operation"), REMOTE_ROOT_OPS) &&
+        isOptClaimToken(prop(input, "claimToken"))
       );
     },
   ],
-  ["takeRemoteWorkflowResult", (obj) => isPosInt(prop(obj, "workflowId"))],
+  [
+    "takeRemoteWorkflowResult",
+    (obj) =>
+      isPosInt(prop(obj, "workflowId")) &&
+      isValidClaimToken(prop(obj, "claimToken")),
+  ],
 ]);
 
 export function hasValidWorkflowMethodPayload(

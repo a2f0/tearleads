@@ -127,7 +127,7 @@ fn build_explorer_slice<H: EngineHostCallbacks>(
         };
     let org_filter = opt_str(slice_params, "organizationId")?;
     let recovery_folder_count = count_recovery_folders(host, org_filter)?;
-    let pending_download_count = count_pending_downloads(host)?;
+    let pending_download_count = count_pending_downloads(host, org_filter)?;
     Ok(json!({
         "containers": take_field(containers_res, "containers"),
         "documents": documents,
@@ -195,7 +195,7 @@ fn build_sync_queues_slice<H: EngineHostCallbacks>(
     let intents = cmd_list_local_intents(host, slice_params)?;
     let notices = cmd_list_local_sync_notices(host)?;
     let sync_status = state.sync.as_ref().map(|s| s.status_json(&[]));
-    let pending_download_count = count_pending_downloads(host)?;
+    let pending_download_count = count_pending_downloads(host, None)?;
     let recovery_folder_count = count_recovery_folders(host, None)?;
     Ok(json!({
         "syncStatus": sync_status,

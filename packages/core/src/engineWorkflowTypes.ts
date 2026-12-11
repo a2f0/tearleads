@@ -278,8 +278,11 @@ export interface EngineWorkflowMethods {
   ): { readonly discarded: boolean };
   /**
    * Claims and zeroizes the unredacted sensitive result for a completed remote
-   * workflow (`sensitiveResultAvailable: true`) directly without broadcasting
-   * secrets on `syncStatus`.
+   * workflow (`sensitiveResultAvailable: true`) using the initiator's
+   * `claimToken` nonce, without broadcasting secrets on `syncStatus`.
    */
-  takeRemoteWorkflowResult(workflowId: number): EngineRemoteWorkflowClaimResult;
+  takeRemoteWorkflowResult(
+    workflowId: number,
+    claimToken: string,
+  ): EngineRemoteWorkflowClaimResult;
 }

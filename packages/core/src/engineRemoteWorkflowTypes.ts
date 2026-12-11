@@ -66,6 +66,11 @@ export interface EngineRemoteContainerMutationBaseInput {
   }>;
   readonly knownKeks?: Readonly<Record<string, string>>;
   readonly nowIso?: string;
+  /**
+   * Optional high-entropy initiator nonce (16..=256 characters) required to
+   * later claim redacted secret outputs via `takeRemoteWorkflowResult`.
+   */
+  readonly claimToken?: string;
 }
 
 export type EngineRemoteContainerMutationInput =
@@ -123,7 +128,13 @@ export type EngineRemoteContainerMutationInput =
         }
     );
 
-export type EngineRemoteAuthWorkflowInput =
+export type EngineRemoteAuthWorkflowInput = {
+  /**
+   * Optional high-entropy initiator nonce (16..=256 characters) required to
+   * later claim redacted secret outputs via `takeRemoteWorkflowResult`.
+   */
+  readonly claimToken?: string;
+} & (
   | {
       readonly operation: "register";
       readonly rootKeys: EngineRemoteRootKeysInput;
@@ -222,9 +233,12 @@ export type EngineRemoteAuthWorkflowInput =
       readonly operation: "revokeSession";
       readonly sessionId: string;
       readonly nowIso?: string;
-    };
+    }
+);
 
-export type EngineRemoteOrgWorkflowInput =
+export type EngineRemoteOrgWorkflowInput = {
+  readonly claimToken?: string;
+} & (
   | {
       readonly operation: "syncReadModel" | "syncDataUsage";
       readonly organizationId: string;
@@ -265,9 +279,11 @@ export type EngineRemoteOrgWorkflowInput =
       readonly signingPublicKeyBase64: string;
       readonly readModelCursor?: string;
       readonly nowIso?: string;
-    };
+    }
+);
 
 export interface EngineRemoteRootAdminInput {
+  readonly claimToken?: string;
   /**
    * Client-side fail-closed guard matching `RootAdminContext` so non-root
    * sessions fail locally without emitting `/root/*` traffic. The API server

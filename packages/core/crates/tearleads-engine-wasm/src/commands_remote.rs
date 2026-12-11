@@ -2,7 +2,7 @@
 //! workflows (`remoteContainerMutation`, `remoteAuthWorkflow`,
 //! `remoteOrgWorkflow`, `remoteRootAdmin`).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -21,10 +21,12 @@ use crate::commands_remote_root::{execute_root_admin, parse_root_admin_spec};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::remote_secrets::apply_held_citations_delta;
+use crate::remote_secrets::{
+    RemoteResultMeta, apply_held_citations_delta, parse_optional_claim_token_digest,
+};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
-    RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
+    RemoteWorkflowOpState, encode_diverged_result, encode_step_limit_result,
     encode_sync_error_payload, http_request_digest, is_mutating_http_method,
     push_invalidation_effect, run_in_remote_savepoint,
 };
@@ -57,7 +59,15 @@ fn start_tape_cmd<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let now_ms = host.now_ms();
     let now_iso = resolve_now_iso(params, now_ms)?;
-    require_sync(state)?.start_remote_tape(host, spec, requires_session, now_ms, now_iso)
+    let claim_token_digest = parse_optional_claim_token_digest(params)?;
+    require_sync(state)?.start_remote_tape(
+        host,
+        spec,
+        requires_session,
+        now_ms,
+        now_iso,
+        claim_token_digest,
+    )
 }
 
 /// Command entry point: `remoteContainerMutation`.
@@ -164,6 +174,7 @@ impl WasmSyncRuntime {
         requires_session: bool,
         now_ms: u64,
         now_iso: String,
+        claim_token_digest: Option<[u8; 32]>,
     ) -> Result<Value, (&'static str, String)> {
         self.ensure_remote_slot(requires_session)?;
         let kind = spec.workflow_kind();
@@ -187,6 +198,7 @@ impl WasmSyncRuntime {
                 let op = RemoteWorkflowOpState::Tape {
                     workflow_id,
                     request_id: workflow_id,
+                    claim_token_digest,
                     pending_request_digest,
                     pending_request_mutating,
                     now_ms,
@@ -220,9 +232,12 @@ impl WasmSyncRuntime {
                 push_invalidation_effect(&mut effects, &invalidate_slices);
                 let wf = self.sensitive_workflow_results.finalize_result(
                     || self.driver.alloc_request_id(),
-                    kind,
-                    operation,
-                    None,
+                    RemoteResultMeta {
+                        kind,
+                        operation,
+                        workflow_id: None,
+                        claim_token_digest,
+                    },
                     ok,
                     payload,
                 );
@@ -271,6 +286,7 @@ impl WasmSyncRuntime {
         match op {
             RemoteWorkflowOpState::Tape {
                 workflow_id,
+                claim_token_digest,
                 pending_request_digest,
                 pending_request_mutating,
                 now_ms,
@@ -289,15 +305,11 @@ impl WasmSyncRuntime {
                     response,
                 });
                 if completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
-                    let msg = format!(
-                        "remote workflow exceeded maximum of {MAX_REMOTE_WORKFLOW_STEPS} HTTP steps"
-                    );
-                    return Some(encode_remote_workflow_result(
+                    return Some(encode_step_limit_result(
                         kind,
                         operation,
-                        Some(workflow_id),
-                        false,
-                        json!({ "error": msg }),
+                        workflow_id,
+                        &completed,
                     ));
                 }
                 let step_input = TapeStepInput {
@@ -314,6 +326,7 @@ impl WasmSyncRuntime {
                         let next_op = RemoteWorkflowOpState::Tape {
                             workflow_id,
                             request_id: next_id,
+                            claim_token_digest,
                             pending_request_digest: next_digest,
                             pending_request_mutating: next_mutating,
                             now_ms,
@@ -344,9 +357,12 @@ impl WasmSyncRuntime {
                         push_invalidation_effect(effects, &invalidate_slices);
                         Some(self.sensitive_workflow_results.finalize_result(
                             || self.driver.alloc_request_id(),
-                            kind,
-                            operation,
-                            Some(workflow_id),
+                            RemoteResultMeta {
+                                kind,
+                                operation,
+                                workflow_id: Some(workflow_id),
+                                claim_token_digest,
+                            },
                             ok,
                             payload,
                         ))

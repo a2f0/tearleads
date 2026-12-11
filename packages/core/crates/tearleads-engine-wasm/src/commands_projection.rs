@@ -9,8 +9,8 @@ use tearleads_engine::editing::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, DocumentHistoryViewer,
     MAX_BLAME_CHARACTER_COUNT, PendingDownloadObjectKind, PendingDownloadQueueItem,
     PendingDownloadReason, ProjectionContainerNode, RecoveryFolder, compute_document_blame_report,
-    discard_recovery_folder, list_pending_downloads, list_recovery_folders,
-    set_container_primary_document,
+    count_pending_downloads as count_engine_pending_downloads, discard_recovery_folder,
+    list_pending_downloads, list_recovery_folders, set_container_primary_document,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -288,10 +288,11 @@ pub(crate) fn count_recovery_folders<H: EngineHostCallbacks>(
 /// Count of durable pending content and attachment downloads for slice summaries.
 pub(crate) fn count_pending_downloads<H: EngineHostCallbacks>(
     host: &H,
+    organization_id: Option<&str>,
 ) -> Result<usize, (&'static str, String)> {
     let mut storage = HostStoragePort::new(host);
-    let items = list_pending_downloads(&mut storage).map_err(|err| map_editing_error(&err))?;
-    Ok(items.len())
+    count_engine_pending_downloads(&mut storage, organization_id)
+        .map_err(|err| map_editing_error(&err))
 }
 
 pub(crate) fn dirty_slices_for_projection_command(method: &str, result: &Value) -> Vec<SliceId> {

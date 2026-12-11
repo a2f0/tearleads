@@ -278,12 +278,14 @@ fn remote_auth_sessions_work() {
 fn remote_auth_two_factor_redacts_secrets_and_claims_once() {
     let (signing_pub, signing_sec) = ml_dsa87_keygen(&[0x10_u8; 32]).unwrap();
     let (host, mut state) = setup_sync(true);
+    let claim_token = "initiator-claim-nonce-0123456789abcdef";
     let setup_start = call_ok(
         &host,
         &mut state,
         "remoteAuthWorkflow",
         &json!({
             "operation": "twoFactorSetup",
+            "claimToken": claim_token,
             "rootSigningPublicKeyBase64": encode_canonical_base64(&signing_pub),
             "rootSigningSecretKeyBase64": encode_canonical_base64(&signing_sec),
         }),
@@ -315,23 +317,26 @@ fn remote_auth_two_factor_redacts_secrets_and_claims_once() {
     );
     let wf = &setup_done["result"]["lastWorkflowResult"];
     assert_eq!(wf["ok"], true);
-    assert_eq!(
-        wf["requestId"], ch_id,
-        "multi-step workflow must report stable initial workflow id"
-    );
+    assert_eq!(wf["requestId"], ch_id);
     assert_eq!(wf["sensitiveResultAvailable"], true);
     assert_eq!(wf["data"]["setupChallenge"], setup_challenge_hex);
-    assert!(
-        wf["data"].get("secret").is_none() && wf["data"].get("otpauthUri").is_none(),
-        "broadcast lastWorkflowResult must redact secret and otpauthUri"
-    );
+    assert!(wf["data"].get("secret").is_none() && wf["data"].get("otpauthUri").is_none());
 
-    // Caller claims unredacted TOTP secret once via takeRemoteWorkflowResult.
+    // Wrong claimToken cannot steal OR evict the secret.
+    let wrong = call_ok(
+        &host,
+        &mut state,
+        "takeRemoteWorkflowResult",
+        &json!({ "workflowId": ch_id, "claimToken": "wrong-claim-nonce-0000000000000000" }),
+    );
+    assert_eq!(wrong["result"]["found"], false);
+
+    // Legitimate initiator claims the unredacted TOTP secret once.
     let claimed = call_ok(
         &host,
         &mut state,
         "takeRemoteWorkflowResult",
-        &json!({ "workflowId": ch_id }),
+        &json!({ "workflowId": ch_id, "claimToken": claim_token }),
     );
     assert_eq!(claimed["result"]["found"], true);
     assert_eq!(claimed["result"]["workflowId"], ch_id);
@@ -345,7 +350,7 @@ fn remote_auth_two_factor_redacts_secrets_and_claims_once() {
         &host,
         &mut state,
         "takeRemoteWorkflowResult",
-        &json!({ "workflowId": ch_id }),
+        &json!({ "workflowId": ch_id, "claimToken": claim_token }),
     );
     assert_eq!(second["result"]["found"], false);
 }

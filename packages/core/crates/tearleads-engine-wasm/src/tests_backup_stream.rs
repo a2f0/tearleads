@@ -436,6 +436,16 @@ fn migrate_schema_sweeps_orphaned_backup_stream_chunks_and_enforces_size_cap() {
     let blob_key_b64 = encode_canonical_base64(&[0x78_u8; 32]);
     let (host, mut state) = seed_host_with_blob(&blob_key_b64);
 
+    // Combining password + allowUnencrypted: true is rejected (matching TS validator).
+    let conflict = call_state(
+        &host,
+        &mut state,
+        "beginBackupExport",
+        &json!({ "password": "pw", "allowUnencrypted": true }),
+    );
+    assert_eq!(conflict["ok"], false);
+    assert_eq!(conflict["code"], "invalid_params");
+
     // Declared totalBytes exceeding 4 GiB cap is rejected.
     let over_cap = call_state(
         &host,
@@ -446,7 +456,7 @@ fn migrate_schema_sweeps_orphaned_backup_stream_chunks_and_enforces_size_cap() {
     assert_eq!(over_cap["ok"], false);
     assert_eq!(over_cap["code"], "invalid_params");
 
-    // Stage export and restore chunks, then drop WasmEngineState (simulating worker crash).
+    // Stage export and restore chunks (including idempotent retry of chunk 0), then simulate crash.
     let _ = call_ok(
         &host,
         &mut state,
@@ -460,12 +470,20 @@ fn migrate_schema_sweeps_orphaned_backup_stream_chunks_and_enforces_size_cap() {
         &json!({ "allowUnencrypted": true }),
     );
     let rest_id = rest["result"]["sessionId"].as_str().unwrap().to_owned();
-    let _ = call_ok(
+    let chunk_b64 = encode_canonical_base64(b"orphan-chunk");
+    let app0 = call_ok(
         &host,
         &mut state,
         "appendBackupRestoreChunk",
-        &json!({ "sessionId": rest_id, "dataBase64": encode_canonical_base64(b"orphan-chunk") }),
+        &json!({ "sessionId": rest_id, "chunkIndex": 0, "dataBase64": chunk_b64 }),
     );
+    let retry0 = call_ok(
+        &host,
+        &mut state,
+        "appendBackupRestoreChunk",
+        &json!({ "sessionId": rest_id, "chunkIndex": 0, "dataBase64": chunk_b64 }),
+    );
+    assert_eq!(retry0["result"], app0["result"]);
     assert!(has_staged_stream_chunks(&host));
     drop(state);
 

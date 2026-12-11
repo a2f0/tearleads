@@ -97,12 +97,67 @@ function pickPrimaryDocParams(
   };
 }
 
+type RemoteWorkflowCommand = Extract<
+  ProjectionAndRemoteCommand,
+  {
+    readonly method:
+      | "remoteContainerMutation"
+      | "remoteAuthWorkflow"
+      | "remoteOrgWorkflow"
+      | "remoteRootAdmin"
+      | "takeRemoteWorkflowResult";
+  }
+>;
+
+function dispatchRemoteWorkflowCommand(
+  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  request: RemoteWorkflowCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): WorkflowDispatchResult {
+  switch (request.method) {
+    case "remoteContainerMutation": {
+      const status = engine.remoteContainerMutation(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteAuthWorkflow": {
+      const status = engine.remoteAuthWorkflow(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteOrgWorkflow": {
+      const status = engine.remoteOrgWorkflow(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "remoteRootAdmin": {
+      const status = engine.remoteRootAdmin(request.input);
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "takeRemoteWorkflowResult":
+      return {
+        kind: "remoteWorkflowResult",
+        result: engine.takeRemoteWorkflowResult(
+          request.workflowId,
+          request.claimToken,
+        ),
+      };
+  }
+}
+
 function dispatchProjectionAndRemoteCommand(
   engine: EngineDomainMethods & EngineWasmSyncMethods,
   request: ProjectionAndRemoteCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): WorkflowDispatchResult {
   switch (request.method) {
+    case "remoteContainerMutation":
+    case "remoteAuthWorkflow":
+    case "remoteOrgWorkflow":
+    case "remoteRootAdmin":
+    case "takeRemoteWorkflowResult":
+      return dispatchRemoteWorkflowCommand(engine, request, syncRunner);
     case "setContainerPrimaryDocument":
       return {
         kind: "containerPrimaryDocumentUpdated",
@@ -164,31 +219,6 @@ function dispatchProjectionAndRemoteCommand(
         discarded: engine.discardUnreadablePolicyJournal(request.params)
           .discarded,
         kind: "policyJournalDiscarded",
-      };
-    case "remoteContainerMutation": {
-      const status = engine.remoteContainerMutation(request.input);
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "remoteAuthWorkflow": {
-      const status = engine.remoteAuthWorkflow(request.input);
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "remoteOrgWorkflow": {
-      const status = engine.remoteOrgWorkflow(request.input);
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "remoteRootAdmin": {
-      const status = engine.remoteRootAdmin(request.input);
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "takeRemoteWorkflowResult":
-      return {
-        kind: "remoteWorkflowResult",
-        result: engine.takeRemoteWorkflowResult(request.workflowId),
       };
   }
 }

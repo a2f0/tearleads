@@ -312,3 +312,37 @@ fn remote_workflow_replay_divergence_aborts_on_early_return() {
     assert_eq!(wf["errorCode"], "replay_diverged_outcome_unknown");
     assert_eq!(wf["serverMayHaveCommitted"], true);
 }
+
+#[test]
+fn sensitive_workflow_without_claim_token_redacts_and_stashes_nothing() {
+    let (host, mut state) = setup_authed_sync();
+    let start = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "twoFactorRegenerateRecoveryCodes",
+            "code": "123456",
+            "method": "totp",
+        }),
+    );
+    let req_id = first_send_http_id(&start);
+    let done = deliver_json(
+        &host,
+        &mut state,
+        req_id,
+        200,
+        &json!({ "recoveryCodes": ["R-1"] }),
+    );
+    let wf = &done["result"]["lastWorkflowResult"];
+    assert_eq!(wf["ok"], true);
+    assert!(wf["data"].get("recoveryCodes").is_none());
+    assert!(wf.get("sensitiveResultAvailable").is_none());
+    let claim = call_ok(
+        &host,
+        &mut state,
+        "takeRemoteWorkflowResult",
+        &json!({ "workflowId": req_id, "claimToken": "any-random-nonce-0123456789abcdef" }),
+    );
+    assert_eq!(claim["result"]["found"], false);
+}

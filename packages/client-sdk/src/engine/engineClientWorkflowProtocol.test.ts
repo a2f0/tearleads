@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import {
+  isNativeLibraryAvailable,
+  openNativeMemoryEngine,
+} from "@tearleads/core/native";
 import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
+import { dispatchWorkflowEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowDispatch";
+import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
+import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 describe("EngineClient workflow read-only classification and worker protocol validation", () => {
@@ -159,14 +166,19 @@ describe("EngineClient workflow read-only classification and worker protocol val
         input: { isRoot: true, operation: "listJobs" },
         method: "remoteRootAdmin",
       },
-      { id: 21, method: "takeRemoteWorkflowResult", workflowId: 7 },
+      {
+        claimToken: "initiator-nonce-0123456789abcdef",
+        id: 21,
+        method: "takeRemoteWorkflowResult",
+        workflowId: 7,
+      },
     ];
     for (const sample of validSamples) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
     }
 
     const invalidSamples: unknown[] = [
-      // Silent unencrypted beginBackupExport, zero totalBytes, negative chunkIndex, invalid workflowId.
+      // Silent unencrypted beginBackupExport, zero totalBytes, negative chunkIndex, invalid workflowId/claimToken.
       { id: 1, method: "beginBackupExport", options: { includeBlobs: false } },
       { id: 2, method: "readBackupExportChunk", sessionId: "" },
       {
@@ -176,7 +188,23 @@ describe("EngineClient workflow read-only classification and worker protocol val
         sessionId: "s-1",
       },
       { id: 10, method: "beginBackupRestore", options: { totalBytes: 0 } },
-      { id: 11, method: "takeRemoteWorkflowResult", workflowId: 0 },
+      {
+        claimToken: "initiator-nonce-0123456789abcdef",
+        id: 11,
+        method: "takeRemoteWorkflowResult",
+        workflowId: 0,
+      },
+      {
+        claimToken: "too-short",
+        id: 14,
+        method: "takeRemoteWorkflowResult",
+        workflowId: 7,
+      },
+      {
+        id: 15,
+        input: { claimToken: "short", operation: "listSessions" },
+        method: "remoteAuthWorkflow",
+      },
       {
         id: 3,
         method: "appendBackupRestoreChunk",
@@ -211,4 +239,148 @@ describe("EngineClient workflow read-only classification and worker protocol val
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
     }
   });
+
+  test("maps conditional dirty slices in coLocatedRustPushHub for recovery and policy journal commands", () => {
+    const scope = {
+      identityTrustDomain: "api.example",
+      organizationId: "org-1",
+      signingFingerprint: "a".repeat(64),
+      userId: "u-1",
+    };
+    expect(
+      dirtySlicesForRustCommand(
+        {
+          containerId: "c-1",
+          expectedRevision: "r-1",
+          method: "discardRecoveryFolder",
+          organizationId: "org-1",
+        },
+        {
+          kind: "recoveryFolderDiscarded",
+          result: { containerId: "c-1", discarded: true },
+        },
+      ),
+    ).toContain("explorer");
+    expect(
+      dirtySlicesForRustCommand(
+        {
+          containerId: "c-1",
+          expectedRevision: "r-1",
+          method: "discardRecoveryFolder",
+          organizationId: "org-1",
+        },
+        {
+          kind: "recoveryFolderDiscarded",
+          result: { containerId: "c-1", discarded: false },
+        },
+      ),
+    ).toEqual([]);
+    expect(
+      dirtySlicesForRustCommand(
+        {
+          method: "abandonPolicyJournal",
+          params: {
+            acknowledgeUnknownOutcome: true,
+            expectedMutation: {
+              groupId: "g-1",
+              kind: "group-create",
+              request: {},
+            },
+            scope,
+            signingPublicKeyBase64: "AAAA",
+          },
+        },
+        { abandoned: true, kind: "policyJournalAbandoned" },
+      ),
+    ).toContain("org-manager");
+    expect(
+      dirtySlicesForRustCommand(
+        {
+          method: "abandonPolicyJournal",
+          params: {
+            acknowledgeUnknownOutcome: true,
+            expectedMutation: {
+              groupId: "g-1",
+              kind: "group-create",
+              request: {},
+            },
+            scope,
+            signingPublicKeyBase64: "AAAA",
+          },
+        },
+        { abandoned: false, kind: "policyJournalAbandoned" },
+      ),
+    ).toEqual([]);
+    expect(
+      dirtySlicesForRustCommand(
+        {
+          method: "discardUnreadablePolicyJournal",
+          params: {
+            acknowledgeUnknownOutcome: true,
+            expectedRecordId: "rec-1",
+            scope,
+            signingPublicKeyBase64: "AAAA",
+          },
+        },
+        { discarded: true, kind: "policyJournalDiscarded" },
+      ),
+    ).toContain("org-manager");
+    expect(
+      dirtySlicesForRustCommand(
+        {
+          method: "discardUnreadablePolicyJournal",
+          params: {
+            acknowledgeUnknownOutcome: true,
+            expectedRecordId: "rec-1",
+            scope,
+            signingPublicKeyBase64: "AAAA",
+          },
+        },
+        { discarded: false, kind: "policyJournalDiscarded" },
+      ),
+    ).toEqual([]);
+  });
+
+  test.if(isNativeLibraryAvailable())(
+    "wires coLocatedRustEngineWorkflowDispatch applyStatus directly into CoLocatedRustSyncEffectRunner",
+    () => {
+      const engine = openNativeMemoryEngine();
+      const observedStatuses: unknown[] = [];
+      const runner = new CoLocatedRustSyncEffectRunner(
+        {
+          runSerializedSyncCallback: (fn) =>
+            Promise.resolve(fn(engine)).then(() => {}),
+        },
+        { onSyncStatus: (st) => observedStatuses.push(st) },
+      );
+      try {
+        engine.migrateSchema();
+        engine.syncInit({
+          apiOrigin: "https://api.example",
+          deviceId: "d-1",
+          userId: "u-1",
+        });
+        const nowMs = Date.now();
+        engine.syncSetSession({
+          issuedAtMs: nowMs,
+          loginWsTicket: { issuedAtMs: nowMs, ticket: "ws-1" },
+          token: "tok-1",
+          userId: "u-1",
+        });
+        const res = dispatchWorkflowEngineCommand(
+          engine,
+          {
+            input: { isRoot: false, operation: "listJobs" },
+            method: "remoteRootAdmin",
+          },
+          runner,
+        );
+        expect(res.kind).toBe("syncStatus");
+        expect(observedStatuses.length).toBe(1);
+      } finally {
+        runner.stop();
+        engine.close();
+      }
+    },
+  );
 });

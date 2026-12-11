@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use serde_json::{Map, Value, json};
+use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
 
@@ -14,7 +15,40 @@ use crate::remote_tape::{encode_remote_workflow_result, encode_remote_workflow_r
 use crate::session_state::WasmEngineState;
 
 /// Maximum number of unclaimed sensitive workflow results held in memory.
-const MAX_SENSITIVE_WORKFLOW_RESULTS: usize = 8;
+const MAX_SENSITIVE_WORKFLOW_RESULTS: usize = 16;
+const MIN_CLAIM_TOKEN_LEN: usize = 16;
+const MAX_CLAIM_TOKEN_LEN: usize = 256;
+
+fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0_u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Validates and hashes an optional caller-supplied `claimToken` nonce
+/// (16..=256 characters) used to bind sensitive workflow outputs strictly to
+/// the caller that initiated the workflow.
+pub(crate) fn parse_optional_claim_token_digest(
+    params: &Value,
+) -> Result<Option<[u8; 32]>, (&'static str, String)> {
+    let Some(raw) = params.get("claimToken").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let Some(token) = raw
+        .as_str()
+        .filter(|s| (MIN_CLAIM_TOKEN_LEN..=MAX_CLAIM_TOKEN_LEN).contains(&s.len()))
+    else {
+        return Err((
+            "invalid_params",
+            format!(
+                "'claimToken' must be a string of {MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters"
+            ),
+        ));
+    };
+    Ok(Some(sha256_bytes(token.as_bytes())))
+}
 
 /// Keys stripped from broadcast `syncStatus.lastWorkflowResult` so passive
 /// `onSyncStatus` listeners and cross-tab relays never observe secrets.
@@ -76,9 +110,11 @@ pub(crate) fn redact_sensitive_workflow_payload(value: &Value) -> (Value, bool) 
 }
 
 /// One unclaimed remote workflow result whose raw JSON bytes are zeroized on
-/// drop, claim, logout, or session clear.
+/// drop, claim, logout, or session clear, and bound to the initiating caller's
+/// `claim_token_digest`.
 pub(crate) struct StoredSensitiveWorkflowResult {
     pub(crate) workflow_id: u64,
+    claim_token_digest: [u8; 32],
     pub(crate) kind: &'static str,
     pub(crate) operation: &'static str,
     pub(crate) payload_json: Zeroizing<Vec<u8>>,
@@ -91,8 +127,17 @@ impl fmt::Debug for StoredSensitiveWorkflowResult {
             .field("kind", &self.kind)
             .field("operation", &self.operation)
             .field("payload_bytes", &self.payload_json.len())
-            .finish()
+            .finish_non_exhaustive()
     }
+}
+
+/// Metadata passed when finalizing a completed remote workflow result.
+#[derive(Clone, Copy)]
+pub(crate) struct RemoteResultMeta {
+    pub(crate) kind: &'static str,
+    pub(crate) operation: &'static str,
+    pub(crate) workflow_id: Option<u64>,
+    pub(crate) claim_token_digest: Option<[u8; 32]>,
 }
 
 /// Bounded in-memory FIFO stash of unclaimed sensitive remote workflow results.
@@ -105,6 +150,7 @@ impl SensitiveWorkflowStash {
     pub(crate) fn store(
         &mut self,
         workflow_id: u64,
+        claim_token_digest: [u8; 32],
         kind: &'static str,
         operation: &'static str,
         payload: &Value,
@@ -118,17 +164,21 @@ impl SensitiveWorkflowStash {
         }
         self.entries.push_back(StoredSensitiveWorkflowResult {
             workflow_id,
+            claim_token_digest,
             kind,
             operation,
             payload_json: Zeroizing::new(bytes),
         });
     }
 
-    pub(crate) fn take(&mut self, workflow_id: u64) -> Option<StoredSensitiveWorkflowResult> {
-        let pos = self
-            .entries
-            .iter()
-            .position(|e| e.workflow_id == workflow_id)?;
+    pub(crate) fn take(
+        &mut self,
+        workflow_id: u64,
+        claim_token_digest: &[u8; 32],
+    ) -> Option<StoredSensitiveWorkflowResult> {
+        let pos = self.entries.iter().position(|e| {
+            e.workflow_id == workflow_id && ct_eq_32(&e.claim_token_digest, claim_token_digest)
+        })?;
         self.entries.remove(pos)
     }
 
@@ -139,29 +189,44 @@ impl SensitiveWorkflowStash {
     pub(crate) fn finalize_result(
         &mut self,
         alloc_workflow_id: impl FnOnce() -> u64,
-        kind: &'static str,
-        operation: &'static str,
-        workflow_id: Option<u64>,
+        meta: RemoteResultMeta,
         ok: bool,
         payload: Value,
     ) -> Value {
         if !ok {
-            return encode_remote_workflow_result(kind, operation, workflow_id, false, payload);
+            return encode_remote_workflow_result(
+                meta.kind,
+                meta.operation,
+                meta.workflow_id,
+                false,
+                payload,
+            );
         }
         let (sanitized, redacted) = redact_sensitive_workflow_payload(&payload);
         if redacted {
-            let wf_id = workflow_id.unwrap_or_else(alloc_workflow_id);
-            self.store(wf_id, kind, operation, &payload);
-            return encode_remote_workflow_result_flagged(
-                kind,
-                operation,
-                Some(wf_id),
+            if let Some(digest) = meta.claim_token_digest {
+                let wf_id = meta.workflow_id.unwrap_or_else(alloc_workflow_id);
+                self.store(wf_id, digest, meta.kind, meta.operation, &payload);
+                return encode_remote_workflow_result_flagged(
+                    meta.kind,
+                    meta.operation,
+                    Some(wf_id),
+                    true,
+                    sanitized,
+                    true,
+                );
+            }
+            // Fail-closed: secrets are still stripped from broadcast status,
+            // and without an initiator-supplied claimToken nothing is stashed.
+            return encode_remote_workflow_result(
+                meta.kind,
+                meta.operation,
+                meta.workflow_id,
                 true,
                 sanitized,
-                true,
             );
         }
-        encode_remote_workflow_result(kind, operation, workflow_id, true, payload)
+        encode_remote_workflow_result(meta.kind, meta.operation, meta.workflow_id, true, payload)
     }
 }
 
@@ -205,8 +270,10 @@ pub(crate) fn apply_held_citations_delta(
 
 /// One-shot command: `takeRemoteWorkflowResult`.
 ///
-/// Pops and zeroizes the unredacted sensitive payload for `workflowId` directly
-/// into the RPC response without broadcasting it on `syncStatus`.
+/// Requires both `workflowId` and the initiator's high-entropy `claimToken`
+/// nonce (verified via constant-time SHA-256 comparison). Pops and zeroizes
+/// the unredacted sensitive payload directly into the RPC response without
+/// broadcasting it on `syncStatus`.
 pub(crate) fn cmd_take_remote_workflow_result(
     state: &mut WasmEngineState,
     params: &Value,
@@ -221,10 +288,21 @@ pub(crate) fn cmd_take_remote_workflow_result(
                 "'workflowId' must be a positive integer".to_owned(),
             )
         })?;
+    let claim_digest = parse_optional_claim_token_digest(params)?.ok_or_else(|| {
+        (
+            "invalid_params",
+            format!(
+                "missing 'claimToken' string ({MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} characters)"
+            ),
+        )
+    })?;
     let Some(sync) = state.sync.as_mut() else {
         return Ok(json!({ "found": false, "workflowId": workflow_id }));
     };
-    let Some(stored) = sync.sensitive_workflow_results.take(workflow_id) else {
+    let Some(stored) = sync
+        .sensitive_workflow_results
+        .take(workflow_id, &claim_digest)
+    else {
         return Ok(json!({ "found": false, "workflowId": workflow_id }));
     };
     let data: Value = serde_json::from_slice(&stored.payload_json)
