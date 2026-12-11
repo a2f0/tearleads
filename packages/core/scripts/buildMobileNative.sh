@@ -21,6 +21,15 @@ build_ios() {
   local out_dir="${OUT_DIR_ARG:-$PKG_ROOT/pkg/mobile}"
   local header_dir="$PKG_ROOT/include"
 
+  # cc-rs runs a bare `clang` for these targets, and an earlier PATH entry can
+  # shadow Xcode's: the Lean toolchain in .mise.toml ships a clang without its
+  # built-in headers (stdarg.h), which fails the SQLite3MultipleCiphers build.
+  local device_cc simulator_cc
+  device_cc="$(xcrun --sdk iphoneos --find clang)"
+  simulator_cc="$(xcrun --sdk iphonesimulator --find clang)"
+  export CC_aarch64_apple_ios="$device_cc"
+  export CC_aarch64_apple_ios_sim="$simulator_cc"
+
   cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios --crate-type staticlib
   cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios-sim --crate-type staticlib
 
@@ -62,7 +71,7 @@ resolve_android_ndk_clang() {
 
 build_android() {
   if ! command -v cargo-ndk >/dev/null 2>&1; then
-    echo "error: Android native builds require cargo-ndk and the Android NDK." >&2
+    echo "error: Android native builds require cargo-ndk (run \`mise install\` from the repo root) and the Android NDK." >&2
     exit 1
   fi
   cd "$PKG_ROOT"

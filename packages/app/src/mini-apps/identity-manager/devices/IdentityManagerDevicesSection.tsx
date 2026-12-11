@@ -1,4 +1,7 @@
-import type { UserDeviceSummary } from "@tearleads/client-sdk";
+import type {
+  UserDeviceDescriptor,
+  UserDeviceSummary,
+} from "@tearleads/client-sdk";
 import {
   type Dispatch,
   type FormEvent,
@@ -12,6 +15,7 @@ import {
 import { DeviceDescriptorFields } from "../../../components/identity/device-descriptor/DeviceDescriptorFields";
 import {
   type DeviceDescriptorDraft,
+  descriptorFromDraft,
   deviceDescriptorDraftProblem,
   draftFromDescriptor,
   formatDeviceDescriptor,
@@ -39,8 +43,8 @@ import {
   transitionDevicesState,
 } from "./devicesState";
 import {
+  useDeviceDescriptorSaveEffect,
   useDevicesSectionActions,
-  useUpdateDeviceDescriptor,
 } from "./useDevicesSectionActions";
 import "./IdentityManagerDevices.css";
 
@@ -159,13 +163,23 @@ function DeviceRenameForm({
   );
 }
 
+function sameDescriptor(
+  a: UserDeviceDescriptor | null,
+  b: UserDeviceDescriptor | null,
+): boolean {
+  return a?.platform === b?.platform && a?.os === b?.os;
+}
+
 function DeviceDescriptorForm({
+  current,
   draft,
   onCancel,
   onDraftChange,
   onSubmit,
   saving,
 }: {
+  /** What the device's descriptor is now; saving it unchanged would only add a chain version. */
+  readonly current: UserDeviceDescriptor | null;
   readonly draft: DeviceDescriptorDraft;
   readonly onCancel: () => void;
   readonly onDraftChange: (draft: DeviceDescriptorDraft) => void;
@@ -173,12 +187,14 @@ function DeviceDescriptorForm({
   readonly saving: boolean;
 }) {
   const problem = deviceDescriptorDraftProblem(draft);
+  const canSave =
+    problem === null && !sameDescriptor(descriptorFromDraft(draft), current);
   return (
     <form
       className="identity-manager-device-descriptor-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (problem === null && !saving) onSubmit();
+        if (canSave && !saving) onSubmit();
       }}
     >
       <DeviceDescriptorFields
@@ -189,11 +205,7 @@ function DeviceDescriptorForm({
         problem={problem}
       />
       <MiniAppActions>
-        <MiniAppButton
-          disabled={problem !== null}
-          loading={saving}
-          type="submit"
-        >
+        <MiniAppButton disabled={!canSave} loading={saving} type="submit">
           {saving ? "Saving..." : "Save"}
         </MiniAppButton>
         <MiniAppButton disabled={saving} onClick={onCancel} type="button">
@@ -266,17 +278,12 @@ function DeviceListItem({
   disabled,
   dispatch,
   mutation,
-  onDescribeSubmit,
   onRenameSubmit,
 }: {
   readonly device: UserDeviceSummary;
   readonly disabled: boolean;
   readonly dispatch: Dispatch<DevicesEvent>;
   readonly mutation: DevicesMutationState | null;
-  readonly onDescribeSubmit: (
-    deviceId: string,
-    draft: DeviceDescriptorDraft,
-  ) => void;
   readonly onRenameSubmit: (
     event: FormEvent<HTMLFormElement>,
     deviceId: string,
@@ -328,12 +335,18 @@ function DeviceListItem({
       )}
       {edit?.field === "descriptor" && (
         <DeviceDescriptorForm
+          current={device.descriptor}
           draft={edit.draft}
           onCancel={cancel}
           onDraftChange={(next) =>
             dispatch({ draft: next, type: "change-descriptor-draft" })
           }
-          onSubmit={() => onDescribeSubmit(device.deviceId, edit.draft)}
+          onSubmit={() =>
+            dispatch({
+              request: Symbol("update-device-descriptor"),
+              type: "submit-describe",
+            })
+          }
           saving={edit.saving}
         />
       )}
@@ -350,10 +363,6 @@ export function IdentityManagerDevicesSection() {
   const [pairDialogOpen, setPairDialogOpen] = useState(false);
   const { refreshDevices, removeDevice, renameDevice, scope } =
     useDevicesSectionActions(dispatch);
-  const updateDeviceDescriptor = useUpdateDeviceDescriptor(
-    dispatch,
-    refreshDevices,
-  );
 
   useEffect(() => {
     void scope;
@@ -362,6 +371,7 @@ export function IdentityManagerDevicesSection() {
   }, [refreshDevices, scope]);
 
   const mutation = state.status === "ready" ? state.mutation : null;
+  useDeviceDescriptorSaveEffect(mutation, dispatch, refreshDevices);
   const mutating = mutation !== null && isDevicesMutationBusy(mutation);
   const rowDisabled = state.status !== "ready" || mutation?.status !== "idle";
 
@@ -404,9 +414,6 @@ export function IdentityManagerDevicesSection() {
               dispatch={dispatch}
               key={device.deviceId}
               mutation={mutation}
-              onDescribeSubmit={(deviceId, draft) =>
-                void updateDeviceDescriptor(deviceId, draft)
-              }
               onRenameSubmit={(event, deviceId, draft) => {
                 event.preventDefault();
                 void renameDevice(deviceId, draft);

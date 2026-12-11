@@ -32,3 +32,21 @@ test("only the active camera or photo request can open or close the crop dialog"
   expect(failed).toEqual({ status: "failed", message: "failed" });
   expect(transition(failed, { type: "pick", source })).toEqual(editing);
 });
+
+test("the viewer opens only at rest and alone closes when the avatar goes", () => {
+  const idle = { status: "idle" } as const;
+  const source = { blob: new Blob(["photo"]) };
+  const viewing = transition(idle, { type: "view" });
+  expect(viewing).toEqual({ status: "viewing" });
+  expect(
+    transition({ status: "failed", message: "failed" }, { type: "view" }),
+  ).toEqual(viewing);
+  const loading = transition(idle, { type: "load", request: 1 });
+  expect(transition(loading, { type: "view" })).toBe(loading);
+  const editing = transition(idle, { type: "pick", source });
+  expect(transition(editing, { type: "view" })).toBe(editing);
+  expect(transition(editing, { type: "avatar-removed" })).toBe(editing);
+  expect(transition(viewing, { type: "avatar-removed" })).toEqual(idle);
+  expect(transition(viewing, { type: "close" })).toEqual(idle);
+  expect(transition(viewing, { type: "pick", source })).toEqual(editing);
+});

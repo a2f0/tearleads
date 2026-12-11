@@ -295,8 +295,13 @@ test("edits a device's platform, refusing one it cannot seal, and clears it", as
       "Operating system (optional)",
     ) as HTMLInputElement;
     expect([platform.value, os.value]).toEqual(["web", "macOS"]);
+    // Saving what is already sealed would only add a chain version.
+    expect(
+      (view.getByRole("button", { name: "Save" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     fireEvent.change(platform, { target: { value: "ios" } });
-    fireEvent.change(os, { target: { value: "iPad​OS" } });
+    fireEvent.change(os, { target: { value: "iPad\u200bOS" } });
     const save = view.getByRole("button", { name: "Save" });
     expect((save as HTMLButtonElement).disabled).toBe(true);
     expect(view.getByRole("alert").textContent).toContain(
@@ -326,6 +331,72 @@ test("edits a device's platform, refusing one it cannot seal, and clears it", as
       expect(view.queryByText(/iPadOS 19/)).toBeNull();
     });
     expect(updates).toEqual([{ os: "iPadOS 19", platform: "ios" }, null]);
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+});
+
+test("saves a device's platform once per submit and says why a save failed", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+  const device: UserDeviceSummary = {
+    addedAt: "2026-12-04T01:00:00.000Z",
+    descriptor: null,
+    deviceId: "55555555-5555-4555-8555-555555555555",
+    isThisInstall: false,
+    label: "Old laptop",
+  };
+  let finishSave: (outcome: { readonly status: "not_active" }) => void = () =>
+    undefined;
+  const saved: Array<UserDeviceDescriptor | null> = [];
+  try {
+    const view = render(
+      <IdentityManagerTestRuntime
+        hostConfig={TEST_HOST_CONFIG}
+        onTearleadsReady={(sdk) => {
+          spyOn(sdk, "requestWebSocketTicket").mockResolvedValue(null);
+          spyOn(sdk.devices, "list").mockResolvedValue([device]);
+          spyOn(sdk.devices, "updateDescriptor").mockImplementation(
+            (_deviceId, descriptor) => {
+              saved.push(descriptor);
+              return new Promise((resolve) => {
+                finishSave = resolve;
+              });
+            },
+          );
+        }}
+      >
+        <IdentityManagerDevicesSection />
+      </IdentityManagerTestRuntime>,
+    );
+    await waitFor(() => {
+      expect(view.getByText("Old laptop")).toBeTruthy();
+    });
+    fireEvent.click(view.getByRole("button", { name: "Edit platform" }));
+    const platform = view.getByLabelText("Platform") as HTMLSelectElement;
+    fireEvent.change(platform, { target: { value: "desktop" } });
+    expect(platform.value).toBe("desktop");
+    const form = view.getByRole("button", { name: "Save" }).closest("form");
+    if (!form) throw new Error("the platform form renders");
+
+    // Two submits before React renders the first: one save.
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await waitFor(() => {
+      expect(saved).toEqual([{ os: null, platform: "desktop" }]);
+    });
+    await act(async () => {
+      finishSave({ status: "not_active" });
+    });
+    await waitFor(() => {
+      expect(view.getByRole("alert").textContent).toContain(
+        "That device is no longer active.",
+      );
+    });
+    expect(saved).toHaveLength(1);
+    expect(view.queryByLabelText("Platform")).toBeNull();
   } finally {
     Reflect.set(globalThis, "WebSocket", originalWebSocket);
   }

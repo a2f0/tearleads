@@ -104,6 +104,9 @@ native_release_prepare_workspace() {
 native_release_ensure_android_wrapper() {
   printf 'wrapper\\n' >> "$NATIVE_RELEASE_TEST_LOG"
 }
+native_release_ensure_mobile_rust_toolchain() {
+  printf 'toolchain:%s\\n' "$1" >> "$NATIVE_RELEASE_TEST_LOG"
+}
 native_release_main android build staging build_number:42`,
         stagingAndroidWrapper,
         nativeReleaseScript,
@@ -128,6 +131,7 @@ native_release_main android build staging build_number:42`,
         "guard:android:staging",
         "workspace",
         "wrapper",
+        "toolchain:android",
         "bun:staging:run android:build-release:staging build_number:42",
         "",
       ].join("\n"),

@@ -56,11 +56,12 @@ test("any active device corrects another's descriptor, and clears it", async () 
 test("a descriptor that cannot be sealed is refused before the chain is read", async () => {
   const { laptop, phoneId, user } = await twoInstalls("describe-refused");
   try {
-    const commits = user.server.commits;
+    // Offline, a read of the chain would fail for another reason, so this
+    // reason shows the descriptor was refused before any request.
     user.server.offline = true;
     expect(
       await updateUserDeviceDescriptor(laptop.input, phoneId, {
-        os: "Android‮16",
+        os: "Android\u202e16",
         platform: "android",
       }),
     ).toEqual({
@@ -68,7 +69,6 @@ test("a descriptor that cannot be sealed is refused before the chain is read", a
         "Device operating system must be plain text, without control or invisible formatting characters.",
       status: "unavailable",
     });
-    expect(user.server.commits).toBe(commits);
   } finally {
     user.close();
   }

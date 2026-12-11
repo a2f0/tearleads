@@ -832,9 +832,10 @@ device keys inside the SDK. Explicit cold recovery runs
 private keys. Registration (`RegisterIdentityOptions.deviceDescriptor`) and
 recovery (`RecoverWithSeedPhraseOptions.descriptor`) describe the install
 itself. The SDK trims the operating system; for a descriptor it still cannot
-seal, pairing and recovery return `unavailable` and registration rejects with
-a `RangeError`, each before any request. `tearleads.identity` also supports
-seedless device-backed identities (`RootPublicIdentity`, `Identity.rootIdentity`,
+seal, pairing, recovery, and `updateDescriptor` return `unavailable` and
+registration rejects with a `RangeError`, each before any request.
+`tearleads.identity` also supports seedless device-backed identities
+(`RootPublicIdentity`, `Identity.rootIdentity`,
 `IdentitySnapshot.rootIdentity`, the v1/v2 `IdentityKeyPackage` union of
 `RootIdentityKeyPackage | DeviceBackedIdentityKeyPackage`,
 `setDeviceBackedIdentity`, and `discardRootSecrets`). The root entry point
