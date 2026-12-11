@@ -155,8 +155,11 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
     async (options?: RegisterCurrentIdentityOptions): Promise<boolean> => {
       if (!canRegisterCurrentIdentity) return false;
 
-      // Detected first: the identity and its agreement are read with no wait
-      // between them and the registration that carries them.
+      // Detection awaits, so the gate above, read at render, may be stale by
+      // the time it resolves. The SDK reads its keys, container, and database
+      // again when called and refuses a key already bound, and the identity
+      // and its agreement below are read with no wait between them and the
+      // registration that carries them.
       const deviceDescriptor = await detectDeviceDescriptor();
       const identitySnapshot = tearleads.identity.snapshot;
       const response = await registerWithAgreement(

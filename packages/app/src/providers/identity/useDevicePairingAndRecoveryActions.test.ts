@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { renderHook } from "@testing-library/react";
+import { AppHostConfigTestWrapper } from "../../../test/helpers/appHostConfigWrapper";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 import { useDevicePairingAndRecoveryActions } from "./useDevicePairingAndRecoveryActions";
 
@@ -29,16 +30,18 @@ test("rejects pairing and recovery when another transition is in flight without 
   const generationInFlight = { current: false };
   const generationIdRef = { current: 1 };
 
-  const { result } = renderHook(() =>
-    useDevicePairingAndRecoveryActions({
-      ensureIdentityDatabaseReady,
-      generationIdRef,
-      generationInFlight,
-      persistLocalIdentity,
-      setTransitionInFlight,
-      tearleads,
-      transitionInFlightRef,
-    }),
+  const { result } = renderHook(
+    () =>
+      useDevicePairingAndRecoveryActions({
+        ensureIdentityDatabaseReady,
+        generationIdRef,
+        generationInFlight,
+        persistLocalIdentity,
+        setTransitionInFlight,
+        tearleads,
+        transitionInFlightRef,
+      }),
+    { wrapper: AppHostConfigTestWrapper },
   );
 
   const paired = await result.current.completeDevicePairing(
@@ -79,16 +82,18 @@ test("refuses active-identity mismatch before switching the database", async () 
   const generationInFlight = { current: false };
   const generationIdRef = { current: 1 };
 
-  const { result } = renderHook(() =>
-    useDevicePairingAndRecoveryActions({
-      ensureIdentityDatabaseReady,
-      generationIdRef,
-      generationInFlight,
-      persistLocalIdentity,
-      setTransitionInFlight,
-      tearleads,
-      transitionInFlightRef,
-    }),
+  const { result } = renderHook(
+    () =>
+      useDevicePairingAndRecoveryActions({
+        ensureIdentityDatabaseReady,
+        generationIdRef,
+        generationInFlight,
+        persistLocalIdentity,
+        setTransitionInFlight,
+        tearleads,
+        transitionInFlightRef,
+      }),
+    { wrapper: AppHostConfigTestWrapper },
   );
 
   const paired = await result.current.completeDevicePairing(
@@ -148,16 +153,18 @@ test("runs database preparation, SDK completion, and local persistence in order 
   const generationInFlight = { current: false };
   const generationIdRef = { current: 1 };
 
-  const { result } = renderHook(() =>
-    useDevicePairingAndRecoveryActions({
-      ensureIdentityDatabaseReady,
-      generationIdRef,
-      generationInFlight,
-      persistLocalIdentity,
-      setTransitionInFlight,
-      tearleads,
-      transitionInFlightRef,
-    }),
+  const { result } = renderHook(
+    () =>
+      useDevicePairingAndRecoveryActions({
+        ensureIdentityDatabaseReady,
+        generationIdRef,
+        generationInFlight,
+        persistLocalIdentity,
+        setTransitionInFlight,
+        tearleads,
+        transitionInFlightRef,
+      }),
+    { wrapper: AppHostConfigTestWrapper },
   );
 
   const paired = await result.current.completeDevicePairing(
@@ -201,16 +208,18 @@ test("recovery detects a descriptor only when none is given", async () => {
     },
     identity: { signingFingerprint: null as string | null },
   } as unknown as ReturnType<typeof useTearleads>;
-  const { result } = renderHook(() =>
-    useDevicePairingAndRecoveryActions({
-      ensureIdentityDatabaseReady: async () => undefined,
-      generationIdRef: { current: 1 },
-      generationInFlight: { current: false },
-      persistLocalIdentity: async () => undefined,
-      setTransitionInFlight: () => undefined,
-      tearleads,
-      transitionInFlightRef: { current: false },
-    }),
+  const { result } = renderHook(
+    () =>
+      useDevicePairingAndRecoveryActions({
+        ensureIdentityDatabaseReady: async () => undefined,
+        generationIdRef: { current: 1 },
+        generationInFlight: { current: false },
+        persistLocalIdentity: async () => undefined,
+        setTransitionInFlight: () => undefined,
+        tearleads,
+        transitionInFlightRef: { current: false },
+      }),
+    { wrapper: AppHostConfigTestWrapper },
   );
   const seedPhrase = createIdentitySeedPhraseFromEntropy(
     new Uint8Array(32).fill(0x66),

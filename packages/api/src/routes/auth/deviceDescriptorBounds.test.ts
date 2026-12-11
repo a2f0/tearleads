@@ -11,7 +11,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   MAX_USER_DEVICE_DESCRIPTOR_BYTES,
-  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
+  SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES,
 } from "@tearleads/validators/util";
 import {
   commitUserDeviceState,
@@ -22,7 +22,7 @@ import { routeApp } from "../../routeApp";
 
 /** The most bytes a sealed descriptor holds: its IV, plaintext, and tag. */
 const LARGEST_SEALED_DESCRIPTOR =
-  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES + MAX_USER_DEVICE_DESCRIPTOR_BYTES;
+  SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES + MAX_USER_DEVICE_DESCRIPTOR_BYTES;
 
 /** Canonical base64 of `bytes` random bytes, standing in for a sealed value. */
 function sealedOf(bytes: number): string {

@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import type { ReadNativeBuildNumberFn } from "../../../host/AppHostConfig";
 import { useTearleadsExternalValue } from "../../../providers/sdk/useTearleadsSubscription";
 import { formatByteSize } from "../../../utils/formatByteSize";
-import { UNKNOWN_ENVIRONMENT_VALUE } from "../../../utils/userAgentOs";
+import {
+  readHighEntropyHints,
+  UNKNOWN_ENVIRONMENT_VALUE,
+} from "../../../utils/userAgentOs";
 
 /**
  * Reads of the live browser environment for the System Monitor.
@@ -198,24 +201,18 @@ export function useNativeBuildNumber(
  * freezes out of the user-agent string. Empty on browsers without the API,
  * where the user-agent parse stands on its own.
  */
-export function useHighEntropyHints(): NavigatorUAHighEntropyValues {
-  const [hints, setHints] = useState<NavigatorUAHighEntropyValues>({});
+type HighEntropyHints = Awaited<ReturnType<typeof readHighEntropyHints>>;
+
+export function useHighEntropyHints(): HighEntropyHints {
+  const [hints, setHints] = useState<HighEntropyHints>({});
 
   useEffect(() => {
-    const { userAgentData } = navigator;
-    if (!userAgentData) {
-      return;
-    }
-
     let cancelled = false;
-    userAgentData
-      .getHighEntropyValues(["platformVersion"])
-      .then((resolved) => {
-        if (!cancelled) {
-          setHints(resolved);
-        }
-      })
-      .catch(() => undefined);
+    void readHighEntropyHints().then((resolved) => {
+      if (!cancelled) {
+        setHints(resolved);
+      }
+    });
 
     return () => {
       cancelled = true;
