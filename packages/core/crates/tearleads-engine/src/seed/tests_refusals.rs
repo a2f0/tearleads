@@ -48,6 +48,13 @@ fn count_rows(db: &mut impl StoragePort, sql: &str) -> i64 {
     }
 }
 
+fn count_refused_documents(db: &mut impl StoragePort, code: &str) -> i64 {
+    count_rows(
+        db,
+        &format!(r#"SELECT COUNT(*) FROM "documents" WHERE "sync_failure_code" = '{code}'"#),
+    )
+}
+
 #[test]
 fn local_sync_refusals_seeds_all_16_and_17_fixtures_idempotently() {
     let dir = TempTestDir::new("seed-sync-refusals-local");
@@ -98,10 +105,7 @@ fn local_sync_refusals_seeds_all_16_and_17_fixtures_idempotently() {
     );
     // The offline original writer's edit is a document held by its refusal.
     assert_eq!(
-        count_rows(
-            &mut db,
-            r#"SELECT COUNT(*) FROM "documents" WHERE "sync_failure_code" = 'peer_ownership_terminal'"#
-        ),
+        count_refused_documents(&mut db, "peer_ownership_terminal"),
         1
     );
     // 2 blocked container creates + 3 refused doc moves + 1 detached pending container move = 6 intents.
