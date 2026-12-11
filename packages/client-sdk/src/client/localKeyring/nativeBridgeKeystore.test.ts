@@ -288,7 +288,7 @@ test("migrates a pre-existing PIN-locked raw-bytes manifest onto PIN + OS keycha
   nextBoot.close?.();
 });
 
-test("preserves legacy manifest and raw-bytes key if native rewrap fails", async () => {
+test("keeps legacy session accessible and preserves legacy key if native rewrap fails, retrying on next open", async () => {
   const indexedDB = createFakeIndexedDb();
   const manifestStore = createMemoryLocalKeyringManifestStore();
 
@@ -315,18 +315,38 @@ test("preserves legacy manifest and raw-bytes key if native rewrap fails", async
     manifestStore,
   });
 
-  await expect(failingKeyring.loadSession(SCOPE)).rejects.toThrow(
-    "Simulated OS keychain locked during wrap",
-  );
+  // Even when the OS keystore fails to wrap, the already-unwrapped legacy
+  // session still opens and preserves the legacy manifest and key for retry.
+  const degraded = await failingKeyring.loadSession(SCOPE);
+  expect(degraded?.sqliteKey).toBe(before.sqliteKey);
+  expect(degraded?.blobStoreKey).toEqual(before.blobStoreKey);
+  expect(degraded?.manifest.rootKeyEnvelope.provider).toBe("browser-indexeddb");
   failingKeyring.close?.();
 
-  // Original legacy manifest and key must still open cleanly once unlocked.
   const persisted = await manifestStore.loadManifest(SCOPE);
   expect(persisted?.rootKeyEnvelope.provider).toBe("browser-indexeddb");
-  const recovery = createWebViewLocalKeyring({ indexedDB, manifestStore });
-  const recovered = await recovery.loadSession(SCOPE);
-  expect(recovered?.sqliteKey).toBe(before.sqliteKey);
-  recovery.close?.();
+
+  // Once the OS keystore becomes healthy, the next open completes migration.
+  const healthyBridge = createMemoryBridgeTransport("android-keystore");
+  const retryKeyring = createLocalKeyring({
+    keystore: createNativeBridgeWrappingKeyKeystore({
+      legacyKeystore: {
+        create: () =>
+          createIndexedDbWrappingKeyKeystore({
+            indexedDB,
+            keyMaterialStorage: "raw-bytes",
+          }),
+        provider: "browser-indexeddb",
+      },
+      provider: "android-keystore",
+      transport: healthyBridge.transport,
+    }),
+    manifestStore,
+  });
+  const migrated = await retryKeyring.loadSession(SCOPE);
+  expect(migrated?.sqliteKey).toBe(before.sqliteKey);
+  expect(migrated?.manifest.rootKeyEnvelope.provider).toBe("android-keystore");
+  retryKeyring.close?.();
 });
 
 test("deleteSession still removes corrupt manifests when loadManifest throws", async () => {

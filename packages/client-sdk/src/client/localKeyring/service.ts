@@ -24,6 +24,13 @@ type LocalKeyringServiceOptions = Omit<LocalKeyringOptions, "now"> & {
   readonly now: () => Date;
 };
 
+class ManifestDeletedDuringMigrationError extends Error {
+  constructor() {
+    super("Local keyring manifest was deleted during migration.");
+    this.name = "ManifestDeletedDuringMigrationError";
+  }
+}
+
 class LocalKeyringService implements LocalKeyring {
   private readonly sessionOperationsByScopeKey = new Map<
     string,
@@ -208,8 +215,18 @@ class LocalKeyringService implements LocalKeyring {
       try {
         activeManifest = await this.migrateManifest(manifest, rootKey);
       } catch (error) {
-        rootKey.fill(0);
-        throw error;
+        if (error instanceof ManifestDeletedDuringMigrationError) {
+          rootKey.fill(0);
+          throw error;
+        }
+        // The legacy key already unwrapped `rootKey`; treat re-wrap onto the
+        // new keystore as best-effort so a temporarily locked or misbehaving
+        // OS keychain never locks an upgraded user out of existing data. The
+        // legacy manifest and key remain intact and migration retries next open.
+        console.warn(
+          "local-keyring: deferred manifest migration after rewrap failure; keeping legacy manifest",
+          error instanceof Error ? error.message : String(error),
+        );
       }
     }
 
@@ -239,7 +256,7 @@ class LocalKeyringService implements LocalKeyring {
       manifest.scope,
     );
     if (!current) {
-      throw new Error("Local keyring manifest was deleted during migration.");
+      throw new ManifestDeletedDuringMigrationError();
     }
     if (
       current.rootKeyEnvelope.provider !== manifest.rootKeyEnvelope.provider ||

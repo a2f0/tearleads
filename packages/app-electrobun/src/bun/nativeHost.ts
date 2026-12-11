@@ -111,14 +111,33 @@ function probeLinuxKeychainEvent(
     keychain.get(service, KEYCHAIN_PROBE_ACCOUNT);
     return { type: "probe-available" };
   } catch (error) {
-    if (error instanceof NativeKeychainError && error.kind === "unavailable") {
-      console.warn(
-        "electrobun: Linux D-Bus Secret Service is unavailable; pinning Chromium IndexedDB CryptoKey wrapping",
-        error.message,
-      );
-      return { type: "probe-unavailable" };
+    // Only an explicitly locked Secret Service daemon stays unpinned and
+    // fail-closed on nativeKeystore=true; unavailable or misconfigured daemons
+    // (before any OS-keychain keys exist) fall back and pin CryptoKey mode so
+    // desktop startup and local key creation are never permanently stuck.
+    if (error instanceof NativeKeychainError && error.kind === "locked") {
+      return { type: "probe-locked" };
     }
-    return { type: "probe-locked" };
+    console.warn(
+      "electrobun: Linux D-Bus Secret Service probe failed; pinning Chromium IndexedDB CryptoKey wrapping",
+      error instanceof Error ? error.message : String(error),
+    );
+    return { type: "probe-unavailable" };
+  }
+}
+
+function readLinuxModeSafely(modeFilePath: string): LinuxKeystoreModeState {
+  try {
+    const pinnedMode = readPinnedKeystoreModeSync(modeFilePath);
+    return pinnedMode ? { status: pinnedMode } : { status: "unprobed" };
+  } catch (error) {
+    // Never brick desktop startup on a corrupt mode marker; log and re-probe
+    // (existing OS-keychain vaults still fail closed via hasExistingKeystoreMarker).
+    console.warn(
+      "electrobun: ignoring corrupt native keystore mode marker and re-probing",
+      error instanceof Error ? error.message : String(error),
+    );
+    return { status: "unprobed" };
   }
 }
 
@@ -139,10 +158,7 @@ function resolveNativeKeystoreEnabled(input: {
   if (input.platform !== "linux") {
     return true;
   }
-  const pinnedMode = readPinnedKeystoreModeSync(input.modeFilePath);
-  const initialState: LinuxKeystoreModeState = pinnedMode
-    ? { status: pinnedMode }
-    : { status: "unprobed" };
+  const initialState = readLinuxModeSafely(input.modeFilePath);
   if (initialState.status !== "unprobed") {
     return initialState.status === "os-keychain";
   }

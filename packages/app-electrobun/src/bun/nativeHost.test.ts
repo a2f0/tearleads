@@ -244,6 +244,38 @@ describe("createElectrobunNativeHost boot policy", () => {
     } finally {
       await rm(lockedDir, { force: true, recursive: true });
     }
+
+    // A non-locked Linux keychain error (e.g. misconfigured Secret Service
+    // returning "keychain" / "io") falls back and pins browser-indexeddb, and a
+    // corrupt mode file recovers via re-probe instead of aborting startup.
+    const brokenDaemonDir = await mkdtemp(
+      join(tmpdir(), "tearleads-linux-broken-"),
+    );
+    try {
+      await writeFile(
+        join(brokenDaemonDir, "native-keystore-mode.json"),
+        "{corrupt",
+      );
+      const brokenKeychain: NativeKeychainBackend = {
+        delete: () => false,
+        get: () => {
+          throw new NativeKeychainError("keychain", "D-Bus policy denied");
+        },
+        set: () => {},
+      };
+      const brokenHost = createElectrobunNativeHost(
+        {
+          ...BASE_OPTIONS,
+          requireNativeStorage: true,
+          userDataDir: brokenDaemonDir,
+        },
+        createDeps({ keychainBackend: brokenKeychain, platform: "linux" }),
+      );
+      expect(brokenHost.bridgeConfig.nativeKeystore).toBe(false);
+      await brokenHost.close();
+    } finally {
+      await rm(brokenDaemonDir, { force: true, recursive: true });
+    }
   });
 
   test("resolves workspace native library via packageDir when packaged path is absent", async () => {
