@@ -270,12 +270,10 @@ async function seedBlockedFolderCreates(
   input: SeedSyncRefusalsLocalInput,
   timestamp: string,
   assertActive: () => void,
+  scope: ReturnType<typeof captureContinuityScope>,
 ) {
   const { signingPrivateKey, targetFolderId } = input;
-  const tree = await openReadyContainerTree(
-    session.sdk,
-    captureContinuityScope(session.sdk),
-  );
+  const tree = await openReadyContainerTree(session.sdk, scope, session.signal);
   assertActive();
   const foreignParentId = deriveSeedUuid(
     signingPrivateKey,
@@ -373,6 +371,7 @@ async function seedBlockedFolderCreates(
 function createLocalSeedContext(session: SeedSession): {
   readonly assertActive: () => void;
   readonly execSql: ExecSql;
+  readonly scope: ReturnType<typeof captureContinuityScope>;
 } {
   const scope = captureContinuityScope(session.sdk);
   const initialFingerprint = session.sdk.identity.signingFingerprint;
@@ -396,7 +395,7 @@ function createLocalSeedContext(session: SeedSession): {
       return Reflect.apply(target, thisArg, args);
     },
   });
-  return { assertActive, execSql };
+  return { assertActive, execSql, scope };
 }
 
 /**
@@ -409,7 +408,7 @@ export async function seedSyncRefusalsLocalState(
   session: SeedSession,
   input: SeedSyncRefusalsLocalInput,
 ): Promise<SeedSyncRefusalsLocalResult> {
-  const { assertActive, execSql } = createLocalSeedContext(session);
+  const { assertActive, execSql, scope } = createLocalSeedContext(session);
   const timestamp = new Date().toISOString();
   const detachedOrganizationId = deriveSeedUuid(
     input.signingPrivateKey,
@@ -426,6 +425,7 @@ export async function seedSyncRefusalsLocalState(
     input,
     timestamp,
     assertActive,
+    scope,
   );
   assertActive();
   const recovery = await seedRecoveryFixtures(
@@ -435,6 +435,7 @@ export async function seedSyncRefusalsLocalState(
     detachedOrganizationId,
     timestamp,
     assertActive,
+    scope,
   );
   assertActive();
   const docRefusals = await seedDocumentSyncRefusals(session, execSql, {

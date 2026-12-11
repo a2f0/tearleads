@@ -115,13 +115,15 @@ async function seedDetachedRetainedFolder(
   input: {
     readonly detachedOrganizationId: string;
     readonly rootId: string;
+    readonly scope: ReturnType<typeof captureContinuityScope>;
     readonly signingPrivateKey: Uint8Array;
     readonly timestamp: string;
   },
 ): Promise<string> {
   const tree = await openReadyContainerTree(
     session.sdk,
-    captureContinuityScope(session.sdk),
+    input.scope,
+    session.signal,
   );
   const folderId = deriveSeedUuid(
     input.signingPrivateKey,
@@ -206,13 +208,15 @@ async function seedDetachedPendingFolderMove(
   input: {
     readonly detachedOrganizationId: string;
     readonly rootId: string;
+    readonly scope: ReturnType<typeof captureContinuityScope>;
     readonly signingPrivateKey: Uint8Array;
     readonly timestamp: string;
   },
 ): Promise<string> {
   const tree = await openReadyContainerTree(
     session.sdk,
-    captureContinuityScope(session.sdk),
+    input.scope,
+    session.signal,
   );
   const folderId = deriveSeedUuid(
     input.signingPrivateKey,
@@ -341,6 +345,9 @@ export async function seedRecoveryFixtures(
   detachedOrganizationId: string,
   timestamp: string,
   assertActive: () => void = () => throwIfSeedAborted(session.signal),
+  scope: ReturnType<typeof captureContinuityScope> = captureContinuityScope(
+    session.sdk,
+  ),
 ) {
   const { organizationId, rootId, signingPrivateKey, targetFolderId } = input;
 
@@ -387,13 +394,13 @@ export async function seedRecoveryFixtures(
   const detachedRetainedFolderId = await seedDetachedRetainedFolder(
     session,
     execSql,
-    { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
+    { detachedOrganizationId, rootId, scope, signingPrivateKey, timestamp },
   );
   assertActive();
   const detachedPendingFolderMoveId = await seedDetachedPendingFolderMove(
     session,
     execSql,
-    { detachedOrganizationId, rootId, signingPrivateKey, timestamp },
+    { detachedOrganizationId, rootId, scope, signingPrivateKey, timestamp },
   );
   const remotelyPurgedLocalId = await seedRemotelyPurgedFixture(
     session,

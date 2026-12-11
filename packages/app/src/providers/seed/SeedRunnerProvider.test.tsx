@@ -2,7 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { act, render, waitFor } from "@testing-library/react";
 import { AppLayoutTestProviders } from "../../../test/helpers/appLayoutTestProviders";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import {
+  MOCK_SERVER_RESET_TIMEOUT_MS,
+  useTestApiAppHandlers,
+} from "../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
@@ -19,6 +22,7 @@ import {
   type SeedRunnerContextValue,
   useSeedRunner,
 } from "./SeedRunnerProvider";
+import { isSeedRunnerBusy } from "./seedRunnerMachine";
 import { SEED_RUN_TRACE_PATTERN } from "./seedRunTrace";
 
 afterEach(async () => {
@@ -114,10 +118,13 @@ test(
 
     await waitFor(
       () => {
-        expect(probe.runner?.state.status).toBe("completed");
+        expect(probe.runner ? isSeedRunnerBusy(probe.runner.state) : true).toBe(
+          false,
+        );
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
+    expect(probe.runner?.state).toMatchObject({ status: "completed" });
 
     expect(probe.logMessages).toContain("Activity: system-monitor.seed");
     const structuredSeedLines = probe.logMessages
@@ -170,3 +177,105 @@ test("AppRuntimeProvider mounts SeedRunnerProvider without PaneSideProvider on s
 
   view.unmount();
 });
+
+test(
+  "SeedRunnerProvider holds local-only seeding until post-registration sign-in finishes",
+  async () => {
+    let verifyStarted = false;
+    let releaseVerify = () => {};
+    const verifyReleased = new Promise<void>((resolve) => {
+      releaseVerify = resolve;
+    });
+    useTestApiAppHandlers({
+      holdRequest: (request) => {
+        if (new URL(request.url).pathname === "/auth/verify") {
+          verifyStarted = true;
+          return verifyReleased;
+        }
+        return undefined;
+      },
+    });
+
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+      profile: APP_HOST_PROFILES.demo,
+    });
+
+    const probe: {
+      runner: SeedRunnerContextValue | null;
+      sdk: Tearleads | null;
+    } = {
+      runner: null,
+      sdk: null,
+    };
+
+    function Probe() {
+      probe.runner = useSeedRunner();
+      probe.sdk = useTearleads();
+      return null;
+    }
+
+    const view = render(
+      <AppLayoutTestProviders>
+        <DualPaneProvider>
+          <PaneSideProvider side="left">
+            <PaneProvider hostConfig={hostConfig}>
+              <Probe />
+            </PaneProvider>
+          </PaneSideProvider>
+        </DualPaneProvider>
+      </AppLayoutTestProviders>,
+    );
+
+    try {
+      await waitFor(
+        () => {
+          expect(verifyStarted).toBe(true);
+          expect(probe.sdk?.session.defaultOrganizationId).toBeTruthy();
+          expect(probe.sdk?.session.pendingInitialSignIn).toBe(true);
+          expect(probe.sdk?.session.isAuthenticated).toBe(false);
+        },
+        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+      );
+
+      // Registration committed the personal org, but /auth/verify has not
+      // landed yet; starting a local-only seed here would lose its writer
+      // scope when sign-in finishes and rotates the session boundary.
+      expect(probe.runner?.canRunSyncRefusalsLocalOnly).toBe(false);
+      expect(probe.runner?.syncRefusalsLocalBlockedReason).toBe(
+        "Waiting for account sign-in to finish.",
+      );
+
+      act(() => {
+        releaseVerify();
+      });
+
+      await waitFor(
+        () => {
+          expect(probe.runner?.canRunSyncRefusalsLocalOnly).toBe(true);
+        },
+        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+      );
+      expect(probe.sdk?.session.isAuthenticated).toBe(true);
+      expect(probe.sdk?.session.pendingInitialSignIn).toBe(false);
+
+      act(() => {
+        probe.runner?.startSyncRefusalsSeed({ includeRemote: false });
+      });
+
+      await waitFor(
+        () => {
+          expect(
+            probe.runner ? isSeedRunnerBusy(probe.runner.state) : true,
+          ).toBe(false);
+        },
+        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+      );
+      expect(probe.runner?.state).toMatchObject({ status: "completed" });
+    } finally {
+      releaseVerify();
+      view.unmount();
+    }
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
