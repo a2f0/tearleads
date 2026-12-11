@@ -18,16 +18,22 @@ const library = join(import.meta.dir, "mobileRustToolchain.sh");
 // Lists STUB_TARGETS as the installed targets and logs every call.
 const RUSTUP_STUB = `#!/bin/sh
 printf 'rustup %s\\n' "$*" >> "$STUB_LOG"
-[ "$1 $2" != "target list" ] || { printf '%s\\n' $STUB_TARGETS; exit 0; }
+if [ "$1 $2" = "target list" ]; then
+  [ -z "\${STUB_LIST_FAIL:-}" ] || exit 4
+  printf '%s\\n' $STUB_TARGETS
+  exit 0
+fi
 [ -z "\${STUB_RUSTUP_FAIL:-}" ] || exit 3
 `;
 
-// Installs an executable cargo-ndk under STUB_MISE_DIR and reports that
-// directory as the tool's install location.
+// Installs an executable cargo-ndk under STUB_MISE_DIR (unless told to fail or
+// to install nothing) and reports that directory as the tool's location.
 const MISE_STUB = `#!/bin/sh
 printf 'mise %s\\n' "$*" >> "$STUB_LOG"
 case "$1" in
   install)
+    [ -z "\${STUB_MISE_FAIL:-}" ] || exit 5
+    [ -z "\${STUB_MISE_EMPTY:-}" ] || exit 0
     mkdir -p "$STUB_MISE_DIR/bin"
     printf '#!/bin/sh\\n' > "$STUB_MISE_DIR/bin/cargo-ndk"
     chmod +x "$STUB_MISE_DIR/bin/cargo-ndk"
@@ -74,7 +80,10 @@ function fixture(tools: readonly Tool[]): Fixture {
   return { bin, mise: join(root, "mise"), log: join(root, "stub.log") };
 }
 
-/** Runs the helper, then reports where the same shell now finds cargo-ndk. */
+/**
+ * Runs the helper under `set -eu` as a plain statement, as the release
+ * wrappers do, then reports where the same shell now finds cargo-ndk.
+ */
 function ensure(
   setup: Fixture,
   platform: string,
@@ -84,7 +93,7 @@ function ensure(
     cmd: [
       "/bin/sh",
       "-c",
-      `. "${library}"\nensure_mobile_rust_toolchain "$1" || exit\necho "cargo-ndk: $(command -v cargo-ndk)"`,
+      `set -eu\n. "${library}"\nensure_mobile_rust_toolchain "$1"\necho "cargo-ndk: $(command -v cargo-ndk || true)"`,
       "sh",
       platform,
     ],
@@ -175,10 +184,37 @@ test("a failed target install fails the caller", () => {
   expect(result.stdout).not.toContain("cargo-ndk:");
 });
 
+test("a failed target listing fails the caller", () => {
+  const setup = fixture(["rustup", "cargo-ndk"]);
+
+  const result = ensure(setup, "android", { STUB_LIST_FAIL: "1" });
+  expect(result.exitCode).toBe(1);
+  expect(stubCalls(setup)).toEqual(["rustup target list --installed"]);
+});
+
+test("a failed cargo-ndk install fails Android", () => {
+  const setup = fixture(["rustup", "mise"]);
+
+  const result = ensure(setup, "android", { STUB_MISE_FAIL: "1" });
+  expect(result.exitCode).toBe(1);
+  expect(stubCalls(setup)).toEqual([
+    "rustup target list --installed",
+    "mise install cargo:cargo-ndk",
+  ]);
+});
+
+test("a mise install without a cargo-ndk binary fails Android", () => {
+  const setup = fixture(["rustup", "mise"]);
+
+  const result = ensure(setup, "android", { STUB_MISE_EMPTY: "1" });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain(`${setup.mise}/bin lacks it`);
+});
+
 test("without rustup or with an unknown platform it fails", () => {
-  expect(ensure(fixture([]), "android").stderr).toContain(
-    "rustup is unavailable",
-  );
+  const noRustup = ensure(fixture([]), "android");
+  expect(noRustup.exitCode).toBe(1);
+  expect(noRustup.stderr).toContain("rustup is unavailable");
   const unknown = ensure(fixture(["rustup"]), "windows");
   expect(unknown.exitCode).toBe(1);
   expect(unknown.stderr).toContain("unknown mobile platform: windows");

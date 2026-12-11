@@ -13,7 +13,7 @@
 # Android also needs cargo-ndk: the one on PATH, else the .mise.toml pin,
 # installed on first use and put on PATH for the Fastlane lane started next.
 ensure_mobile_rust_toolchain() {
-  mobile_rust_platform="$1"
+  mobile_rust_platform="${1:-}"
   case "$mobile_rust_platform" in
     android) set -- aarch64-linux-android x86_64-linux-android ;;
     ios) set -- aarch64-apple-ios aarch64-apple-ios-sim ;;

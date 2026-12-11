@@ -236,7 +236,10 @@ merged PR. The iOS app version comes from the Xcode target's
 ### iOS releases
 
 `ios build_release` builds and verifies `packages/core`'s
-`TearleadsNative.xcframework` (`build:mobile:ios`), runs a release Capacitor
+`TearleadsNative.xcframework` (`build:mobile:ios`, whose device and simulator
+Rust targets the `scripts/release` wrappers add first through
+[`mobileRustToolchain.sh`](../../scripts/lib/mobileRustToolchain.sh)), runs a
+release Capacitor
 sync, verifies that the generated native config is fully bundled, renders the
 icon and splash images, archives with `TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK=1`
 (linking the staticlib via
