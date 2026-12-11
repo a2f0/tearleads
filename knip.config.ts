@@ -387,6 +387,7 @@ const productionConfig = {
         "src/realtime/contention/index.ts!",
         "src/realtime/routingBurst.ts!",
         "src/reload/index.ts!",
+        "src/refresh/index.ts!",
         "src/hydration/index.ts!",
         "src/rotations/index.ts!",
         "src/baselines/index.ts!",

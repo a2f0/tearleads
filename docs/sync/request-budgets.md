@@ -257,7 +257,7 @@ These are baselines, not claimed optimizations or outage/retry limits.
 
 Explorer's Refresh runs a reconnect's catch-up and costs one tree crawl when
 nothing moved; Rebuild Sync State revalidates every registered document. Their
-pinned counts are in
+pinned counts, and how each scales to 1,000 notes, are in
 [Explorer refresh and rebuild](request-budgets/explorer-refresh.md).
 
 ## Design decisions
