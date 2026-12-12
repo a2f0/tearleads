@@ -34,7 +34,12 @@ with galleries through `getDocumentPhotoCapability` in the
 - [`documentAvatarRef.ts`](documentAvatarRef.ts) resolves the selection to the
   blob a list row loads.
 - [`useAvatarUrls.ts`](useAvatarUrls.ts) turns refs into object URLs and
-  revokes them when they change.
+  revokes them when they change. Each URL is the avatar's small cached
+  [thumbnail](../../../../../../docs/developer/client-sdk/thumbnails.md) when
+  this device drew one, else the image itself when it is small enough to
+  preview. A thumbnail drawn later replaces the shown image without a gap,
+  through the `thumbnailChanged` event of
+  [`avatarUrlLoadMachine.ts`](avatarUrlLoadMachine.ts).
 - [`documentAvatarSource.ts`](documentAvatarSource.ts) opens a listed
   document to read its avatar. It opens only a document with a local copy, and
   with `createIfMissing: false`, so a stale row is never created, even when

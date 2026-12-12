@@ -351,6 +351,7 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
           <NoteAttachmentsPanel
             attachments={props.attachments}
             attachmentStatusBySlotId={props.attachmentStatusBySlotId}
+            attachmentStorageKeyBySlotId={props.attachmentStorageKeyBySlotId}
             canAttach={props.canAttach}
             dropzoneClassName={dropzoneClassName}
             handleDragEnter={props.handleDragEnter}

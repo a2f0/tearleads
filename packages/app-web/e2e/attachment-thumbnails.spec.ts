@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { attachToNewNote } from "./noteAttachments";
 import { twoPagePdf } from "./pdfFixtures";
 
@@ -17,6 +17,14 @@ function blobRow(page: Page, name: string) {
     .filter({ hasText: name });
 }
 
+// A drawn page, not a broken image: the browser decoded the cached bytes.
+async function expectDrawnImage(image: Locator): Promise<void> {
+  await expect(image).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+}
+
 test("a PDF's first page becomes its thumbnail in the blob list", async ({
   page,
 }) => {
@@ -24,14 +32,22 @@ test("a PDF's first page becomes its thumbnail in the blob list", async ({
   await attachPdfToNewNote(page, "drawn.pdf");
   await page.goto("/app/explorer/blobs");
 
-  const image = blobRow(page, "drawn.pdf").locator(
-    "img.explorer-blob-browser-thumb-image",
+  await expectDrawnImage(
+    blobRow(page, "drawn.pdf").locator("img.explorer-blob-browser-thumb-image"),
   );
-  await expect(image).toBeVisible({ timeout: 30_000 });
-  // A drawn page, not a broken image: the browser decoded the cached bytes.
-  await expect
-    .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
-    .toBeGreaterThan(0);
+});
+
+test("a PDF attached to a note shows its first page on its tile", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await attachPdfToNewNote(page, "tiled.pdf");
+
+  await expectDrawnImage(
+    page
+      .getByRole("button", { name: "Open tiled.pdf" })
+      .locator("img.note-document-attachment-thumb-image"),
+  );
 });
 
 test("with thumbnails off a PDF keeps its icon until they are turned on", async ({

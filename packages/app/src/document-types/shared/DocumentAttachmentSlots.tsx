@@ -21,6 +21,7 @@ import {
   type AttachmentPreviewNoticeSource,
 } from "./AttachmentPreviewNotice";
 import { useDocumentBlobOpen } from "./DocumentBlobOpenContext";
+import { useAttachmentTileUrl } from "./useAttachmentTileUrl";
 
 // "Choose Blob" hands selection off to the Explorer's blob-browser panel (in
 // pick mode) rather than showing an inline list. The host passes a callback
@@ -194,6 +195,7 @@ function DocumentAttachmentSlotCard(params: {
     status,
     storedAttachment,
   } = params;
+  const tileUrl = useAttachmentTileUrl(attachmentStorageKey, imageUrl);
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const accept = getAttachmentSlotAccept(slot);
@@ -219,7 +221,7 @@ function DocumentAttachmentSlotCard(params: {
       </div>
       <DocumentAttachmentSlotPreview
         hasStorageKey={Boolean(attachmentStorageKey)}
-        imageUrl={imageUrl}
+        imageUrl={tileUrl}
         onOpenAttachment={openAttachment}
         slot={slot}
         storedAttachment={storedAttachment}
