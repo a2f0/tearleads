@@ -15,7 +15,6 @@ import {
   buildMetadataDocumentCreateRequest,
 } from "./containerCreateRequests";
 import { buildRevokeRequest } from "./containerMutationRotations";
-import { requestSingleContainerParentLane as listContainersForUser } from "./containerParentLaneQuery";
 import { buildGrantRequest } from "./containerShareRequests";
 import {
   bootstrapRoot,
@@ -81,13 +80,6 @@ export async function deleteContainerForUser(input: {
       Authorization: `Bearer ${input.token}`,
     },
   });
-}
-
-export async function listRootContainers(input: {
-  readonly token: string;
-  readonly watermark?: { id: string; updatedAt: string } | null;
-}): Promise<Response> {
-  return listContainersForUser({ ...input, parentId: null });
 }
 
 export async function expectMutationSuccess(
