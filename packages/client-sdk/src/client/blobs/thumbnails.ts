@@ -42,7 +42,7 @@ export class Thumbnails {
   private scope = new AbortController();
   private readonly controllers = new Map<number, AbortController>();
   private readonly backfillListeners = createListenerSet();
-  private readonly changeListeners = createListenerSet<[string]>();
+  private readonly changeListeners = createListenerSet<[string | null]>();
   private readonly runtimes = new WeakMap<BlobStore, BlobThumbnailRuntime>();
 
   constructor(
@@ -96,9 +96,14 @@ export class Thumbnails {
   subscribe = (listener: () => void): (() => void) =>
     this.backfillListeners.subscribe(listener);
 
-  /** Subscribe to a source's thumbnails being written or removed. */
-  subscribeChanges = (listener: (storageKey: string) => void): (() => void) =>
-    this.changeListeners.subscribe(listener);
+  /**
+   * Subscribe to a source's thumbnails being written or removed. The listener
+   * gets null when every source's may have changed: another database opened,
+   * or none is open, so a read made before then is out of date.
+   */
+  subscribeChanges = (
+    listener: (storageKey: string | null) => void,
+  ): (() => void) => this.changeListeners.subscribe(listener);
 
   /** A source attachment's thumbnail at one size, or null when it has none. */
   async read(
@@ -138,8 +143,10 @@ export class Thumbnails {
 
   /** @internal The open database and identity, or null while none is ready. */
   databaseChanged(databaseKey: string | null): void {
-    if (databaseKey !== this.state.databaseKey) this.resetScope();
+    const changed = databaseKey !== this.state.databaseKey;
+    if (changed) this.resetScope();
     this.send({ databaseKey, type: "databaseChanged" });
+    if (changed) this.changeListeners.notify(null);
   }
 
   /**

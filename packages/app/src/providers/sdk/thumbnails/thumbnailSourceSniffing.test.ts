@@ -80,3 +80,26 @@ test("an AVIF may list its brand after another major brand", () => {
   // HEIC shares the container but is not a format the app decodes.
   expect(sniffThumbnailSource(ftyp("mif1", "heic"))).toBeNull();
 });
+
+test("an AVIF's ftyp box may give a 64-bit size or run to the end", () => {
+  const avif = { kind: "image", mimeType: "image/avif" } as const;
+  // Size 1: the 64-bit size follows the type, then the brands.
+  expect(
+    sniffThumbnailSource(
+      bytes(
+        [0, 0, 0, 1],
+        "ftyp",
+        [0, 0, 0, 0, 0, 0, 0, 28],
+        "mif1",
+        [0, 0, 0, 0],
+        "avif",
+      ),
+    ),
+  ).toEqual(avif);
+  // Size 0: the box runs to the end of the file.
+  expect(
+    sniffThumbnailSource(
+      bytes([0, 0, 0, 0], "ftyp", "mif1", [0, 0, 0, 0], "avif"),
+    ),
+  ).toEqual(avif);
+});

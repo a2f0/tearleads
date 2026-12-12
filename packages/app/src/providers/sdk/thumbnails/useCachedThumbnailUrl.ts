@@ -19,7 +19,8 @@ type ThumbnailReader = Pick<Thumbnails, "read" | "subscribeChanges">;
 
 /**
  * Reads a source's thumbnail at one size, and reads it again whenever this
- * device draws or drops that source's thumbnails. A later read replaces the
+ * device draws or drops that source's thumbnails, or a database opens or
+ * closes (a display may mount before one is ready). A later read replaces the
  * shown URL only when it finishes, so a redraw never flashes a fallback. The
  * result belongs to the source and client it was read for: once either
  * changes, the previous URL (already revoked) is never returned.
@@ -67,7 +68,7 @@ export function useCachedThumbnailUrlFrom(
     };
     read();
     const unsubscribe = thumbnails.subscribeChanges((changed) => {
-      if (changed === storageKey) read();
+      if (changed === null || changed === storageKey) read();
     });
     return () => {
       request += 1;

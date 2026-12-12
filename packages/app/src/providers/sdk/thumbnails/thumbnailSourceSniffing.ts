@@ -38,19 +38,32 @@ function rasterImageType(head: Uint8Array): string | null {
   return isAvif(head) ? "image/avif" : null;
 }
 
+function u32be(bytes: Uint8Array, at: number): number {
+  return (
+    (((bytes[at] ?? 0) << 24) >>> 0) +
+    ((bytes[at + 1] ?? 0) << 16) +
+    ((bytes[at + 2] ?? 0) << 8) +
+    (bytes[at + 3] ?? 0)
+  );
+}
+
 // An AVIF's `ftyp` box names the AVIF brand as its major brand or among its
-// compatible brands, after a major brand such as `mif1`.
+// compatible brands, after a major brand such as `mif1`. A size field of 1
+// means a 64-bit size follows the type; 0 means the box runs to the end.
 function isAvif(head: Uint8Array): boolean {
   if (!startsWith(head, FTYP, 4)) return false;
-  const boxEnd = Math.min(
-    head.byteLength,
-    (((head[0] ?? 0) << 24) >>> 0) +
-      ((head[1] ?? 0) << 16) +
-      ((head[2] ?? 0) << 8) +
-      (head[3] ?? 0),
-  );
-  const brandOffsets = [8];
-  for (let at = 16; at + 4 <= boxEnd; at += 4) brandOffsets.push(at);
+  const size = u32be(head, 0);
+  const header = size === 1 ? 16 : 8;
+  const declaredEnd =
+    size === 1
+      ? u32be(head, 8) * 0x100000000 + u32be(head, 12)
+      : size === 0
+        ? head.byteLength
+        : size;
+  const boxEnd = Math.min(head.byteLength, declaredEnd);
+  // The major brand, then a minor version, then the compatible brands.
+  const brandOffsets = [header];
+  for (let at = header + 8; at + 4 <= boxEnd; at += 4) brandOffsets.push(at);
   return brandOffsets.some((at) =>
     AVIF_BRANDS.some((brand) => startsWith(head, brand, at)),
   );

@@ -69,7 +69,7 @@ test("a ready database backfills, reports progress, and serves the result", asyn
   const thumbnails = new Thumbnails(renderer);
   await withHarness(thumbnails, async () => {
     const statuses: string[] = [];
-    const changed: string[] = [];
+    const changed: Array<string | null> = [];
     thumbnails.subscribe(() => statuses.push(thumbnails.backfill.status));
     thumbnails.subscribeChanges((storageKey) => changed.push(storageKey));
 
@@ -78,11 +78,17 @@ test("a ready database backfills, reports progress, and serves the result", asyn
 
     expect(statuses.at(0)).toBe("running");
     expect(statuses.at(-1)).toBe("idle");
-    expect(changed).toEqual(["photo"]);
+    // The database opening may change every read; then the drawn source.
+    expect(changed).toEqual([null, "photo"]);
     expect(await thumbnails.read("photo", "small")).toEqual({
       bytes: new Uint8Array([192]),
       mimeType: "image/webp",
     });
+    // The same database again changes nothing; closing it changes every read.
+    thumbnails.databaseChanged("db-1");
+    expect(changed).toEqual([null, "photo"]);
+    thumbnails.databaseChanged(null);
+    expect(changed).toEqual([null, "photo", null]);
   });
 });
 

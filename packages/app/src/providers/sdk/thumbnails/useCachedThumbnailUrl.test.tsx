@@ -8,7 +8,7 @@ afterEach(cleanup);
 class FakeThumbnailCache {
   readonly stored = new Map<string, Uint8Array<ArrayBuffer>>();
   readonly reads: string[] = [];
-  private readonly listeners = new Set<(storageKey: string) => void>();
+  private readonly listeners = new Set<(storageKey: string | null) => void>();
 
   read = async (storageKey: string, size: BlobThumbnailSize) => {
     this.reads.push(`${storageKey}@${size}`);
@@ -16,7 +16,7 @@ class FakeThumbnailCache {
     return bytes ? { bytes, mimeType: "image/webp" } : null;
   };
 
-  subscribeChanges = (listener: (storageKey: string) => void) => {
+  subscribeChanges = (listener: (storageKey: string | null) => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
@@ -25,6 +25,13 @@ class FakeThumbnailCache {
     if (bytes) this.stored.set(storageKey, bytes);
     else this.stored.delete(storageKey);
     for (const listener of this.listeners) listener(storageKey);
+  }
+
+  // A database opened with these thumbnails already drawn.
+  open(stored: Record<string, Uint8Array<ArrayBuffer>>) {
+    for (const [storageKey, bytes] of Object.entries(stored))
+      this.stored.set(storageKey, bytes);
+    for (const listener of this.listeners) listener(null);
   }
 }
 
@@ -58,6 +65,18 @@ test("a drawn thumbnail is shown, and redrawn or dropped as its source changes",
   act(() => cache.change("photo", null));
   await waitFor(() => expect(view.result.current.status).toBe("absent"));
   expect(cache.reads).toEqual(["photo@large", "photo@large", "photo@large"]);
+});
+
+test("a display shown before its database opened reads once it does", async () => {
+  const cache = new FakeThumbnailCache();
+  const view = renderHook(() =>
+    useCachedThumbnailUrlFrom(cache, "photo", "small"),
+  );
+  await waitFor(() => expect(view.result.current.status).toBe("absent"));
+
+  act(() => cache.open({ photo: new Uint8Array([1]) }));
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  expect(cache.reads).toEqual(["photo@small", "photo@small"]);
 });
 
 test("a read that finishes after its source changed is dropped", async () => {

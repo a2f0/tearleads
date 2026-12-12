@@ -45,6 +45,31 @@ function pngSize(bytes: Uint8Array): ImageSize | null {
     : null;
 }
 
+const GIF_EXTENSION = 0x21;
+const GIF_IMAGE = 0x2c;
+
+// Skips a GIF extension's data sub-blocks, each led by its length, up to the
+// empty one that ends them; `at` is the first sub-block's length byte.
+function skipGifSubBlocks(bytes: Uint8Array, start: number): number {
+  let at = start;
+  while (at < bytes.byteLength && bytes[at] !== 0) at += (bytes[at] ?? 0) + 1;
+  return at + 1;
+}
+
+// A GIF declares a screen size, and its first frame, which is what a decoder
+// draws, its own offset and size, which may reach past the screen. Both bound
+// the decode, so the larger extent of each counts.
+function gifSize(bytes: Uint8Array): ImageSize | null {
+  const packed = bytes[10] ?? 0;
+  let at = 13 + (packed & 0x80 ? 3 * 2 ** ((packed & 0x07) + 1) : 0);
+  while (bytes[at] === GIF_EXTENSION) at = skipGifSubBlocks(bytes, at + 2);
+  if (bytes[at] !== GIF_IMAGE || at + 9 > bytes.byteLength) return null;
+  return sized(
+    Math.max(u16le(bytes, 6), u16le(bytes, at + 1) + u16le(bytes, at + 5)),
+    Math.max(u16le(bytes, 8), u16le(bytes, at + 3) + u16le(bytes, at + 7)),
+  );
+}
+
 function bmpSize(bytes: Uint8Array): ImageSize | null {
   if (bytes.byteLength < 26) return null;
   // The OS/2 core header stores 16-bit sizes; every later header 32-bit ones,
@@ -186,7 +211,7 @@ export function readImageSize(
     case "image/png":
       return pngSize(bytes);
     case "image/gif":
-      return sized(u16le(bytes, 6), u16le(bytes, 8));
+      return gifSize(bytes);
     case "image/bmp":
       return bmpSize(bytes);
     case "image/webp":

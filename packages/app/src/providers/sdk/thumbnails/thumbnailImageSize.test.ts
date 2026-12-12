@@ -28,6 +28,24 @@ function png(width: number, height: number) {
   );
 }
 
+// A GIF: its screen, a colour table and a frame-control extension when
+// asked, then its first frame's descriptor at `frame` [left, top, w, h].
+function gif(
+  screen: [number, number],
+  frame: [number, number, number, number] | null,
+  colours = false,
+) {
+  return of(
+    ascii("GIF89a"),
+    le16(screen[0]),
+    le16(screen[1]),
+    [colours ? 0x81 : 0, 0, 0],
+    colours ? Array(12).fill(0) : [],
+    [0x21, 0xf9, 4, 0, 0, 0, 0, 0],
+    frame ? [0x2c, ...frame.flatMap(le16), 0] : [0x3b],
+  );
+}
+
 function box(type: string, ...body: number[][]) {
   const content = body.flat();
   return [...be32(8 + content.length), ...ascii(type), ...content];
@@ -46,7 +64,8 @@ function avif(...sizes: Array<[number, number]>) {
 test("each accepted format's header gives its size", () => {
   const cases: Array<[string, Uint8Array, number, number]> = [
     ["image/png", png(4032, 3024), 4032, 3024],
-    ["image/gif", of(ascii("GIF89a"), le16(320), le16(200)), 320, 200],
+    ["image/gif", gif([320, 200], [0, 0, 320, 200]), 320, 200],
+    ["image/gif", gif([320, 200], [0, 0, 320, 200], true), 320, 200],
     [
       "image/bmp",
       of(ascii("BM"), Array(12).fill(0), le32(40), le32(640), le32(-480)),
@@ -143,7 +162,20 @@ test("a malformed or truncated header gives no size", () => {
     readImageSize(of(box("ftyp", ascii("avif"))), "image/avif"),
   ).toBeNull();
   expect(readImageSize(png(0, 10), "image/png")).toBeNull();
+  // A GIF with no frame to draw.
+  expect(readImageSize(gif([320, 200], null), "image/gif")).toBeNull();
   expect(readImageSize(png(10, 10), "image/svg+xml")).toBeNull();
+});
+
+test("a GIF's first frame counts where it reaches past the screen", () => {
+  expect(readImageSize(gif([10, 10], [5, 0, 9000, 9000]), "image/gif")).toEqual(
+    { height: 9000, width: 9005 },
+  );
+  expect(
+    isDecodableImageSize(
+      readImageSize(gif([10, 10], [0, 0, 9000, 9000]), "image/gif"),
+    ),
+  ).toBe(false);
 });
 
 test("only a known size within the pixel limit may be decoded", () => {
@@ -209,6 +241,13 @@ test("only data the browser cannot decode is undrawable; other failures retry", 
       mimeType: "image/png",
     });
   expect(await draw()).toBeNull();
+  // Names other engines use for data they cannot decode.
+  for (const name of ["EncodingError", "NotSupportedError"]) {
+    failure = new DOMException("cannot decode", name);
+    expect([name, await draw()]).toEqual([name, null]);
+  }
+  failure = new DOMException("no memory", "UnknownError");
+  await expect(draw()).rejects.toThrow("no memory");
   failure = new RangeError("Out of memory");
   await expect(draw()).rejects.toThrow("Out of memory");
 });
