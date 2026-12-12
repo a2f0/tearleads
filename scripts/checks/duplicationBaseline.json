@@ -357,7 +357,7 @@
     "scripts/deploy/softReset": 344,
     "scripts/dev": 458,
     "scripts/localstack": 108,
-    "scripts/protocol": 924,
+    "scripts/protocol": 934,
     "terraform/scripts": 311
   }
 }
