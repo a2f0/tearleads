@@ -22,7 +22,9 @@ It returns one encoded image per edge, with their shared `mimeType`
 `BlobThumbnailRefusal` naming why (`mismatched-type`, `malformed`,
 `too-many-pixels`, `undecodable`, `unreadable-pdf`, `password-pdf`, or
 `no-pages`, with the decoder's error name where one refused it), or `null`
-to refuse without a reason. The SDK
+to refuse without a reason. A failed `source.read` must reject the render:
+refusing instead would record a source that could not be read as
+unrenderable, never tried again. The SDK
 asks it to draw only the types `isBlobThumbnailSourceType` accepts, `image/*`
 other than SVG and `application/pdf`, and only sources up to 64 MiB. An SVG is
 a document that can carry scripts, not pixels, so it gets none. The sharer

@@ -239,7 +239,7 @@ test("a backfill that stops logs only the error's name", async () => {
   const lines: string[] = [];
   thumbnails.bindRuntime({
     log: (message) => lines.push(message),
-    logError: (message) => lines.push(message),
+    logError: (message) => lines.push(`error: ${message}`),
     workflowInput: () => ({
       infra: {
         blobStore: createMemoryBlobStore(),
@@ -255,7 +255,7 @@ test("a backfill that stops logs only the error's name", async () => {
   try {
     thumbnails.databaseChanged("db-1");
     await untilIdle(thumbnails);
-    expect(lines).toEqual(["Thumbnails: backfill stopped: Error"]);
+    expect(lines).toEqual(["error: Thumbnails: backfill stopped: Error"]);
   } finally {
     thumbnails.dispose();
   }

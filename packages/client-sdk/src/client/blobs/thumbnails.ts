@@ -233,7 +233,9 @@ export class Thumbnails {
     } catch (error) {
       // A database that closed mid-pass ends it; the next one starts afresh.
       if (!signal.aborted)
-        access.log(`Thumbnails: backfill stopped: ${reportedErrorName(error)}`);
+        access.logError(
+          `Thumbnails: backfill stopped: ${reportedErrorName(error)}`,
+        );
     }
   }
 }

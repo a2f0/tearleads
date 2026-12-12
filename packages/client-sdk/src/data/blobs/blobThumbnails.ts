@@ -161,6 +161,9 @@ export function reportedThumbnailRefusal(refusal: BlobThumbnailRefusal): {
  * Sources include attachments other people shared, drawn before anyone opens
  * them, so a host draws them as untrusted input: off the main thread where it
  * can, and with any active content off (for PDFs, no script evaluation).
+ * A failed `source.read` must reject the render: refusing instead would record
+ * a source that could not be read as unrenderable, and it would never be
+ * tried again.
  */
 export interface BlobThumbnailRenderer {
   render(
