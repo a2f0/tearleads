@@ -20,6 +20,12 @@ export type AutoAuthentication =
   | "initial-sign-in"
   | "device-sign-in";
 
+/** The identity an install holds: its fingerprint, and its root key if any. */
+interface InstallIdentity {
+  readonly signingFingerprint: string | null;
+  readonly signingKeyPair: object | null;
+}
+
 /**
  * Whether this install holds an identity without its root signing key. A
  * device that was paired, or recovered with the recovery phrase, keeps its
@@ -27,21 +33,15 @@ export type AutoAuthentication =
  * keys, so it can never register and signs in with its device key or not at
  * all: the SDK refuses rather than fall back to a root key.
  */
-export function holdsDeviceKeyOnly(identity: {
-  readonly signingFingerprint: string | null;
-  readonly signingKeyPair: object | null;
-}): boolean {
+export function holdsDeviceKeyOnly(identity: InstallIdentity): boolean {
   return (
     identity.signingFingerprint !== null && identity.signingKeyPair === null
   );
 }
 
-export interface AutoAuthenticationInput {
+export interface AutoAuthenticationInput extends InstallIdentity {
   /** The identity, root container and database a registration needs are in. */
   readonly canRegisterCurrentIdentity: boolean;
-  /** See {@link holdsDeviceKeyOnly}. */
-  readonly deviceKeyOnly: boolean;
-  readonly hasRootSigningKey: boolean;
   /**
    * Pairing and recovery adopt the identity before they commit the session
    * they signed in with, so a sign-in started in between would race theirs.
@@ -65,12 +65,12 @@ export function resolveAutoAuthentication(
 ): AutoAuthentication | null {
   if (input.canRegisterCurrentIdentity) return "register";
   if (input.isAuthenticated || !input.localStoreReady) return null;
-  if (input.hasRootSigningKey) {
+  if (input.signingKeyPair !== null) {
     return input.pendingInitialSignIn && input.userId !== null
       ? "initial-sign-in"
       : null;
   }
-  return input.deviceKeyOnly &&
+  return holdsDeviceKeyOnly(input) &&
     !input.identityTransitionInFlight &&
     input.userId === null
     ? "device-sign-in"

@@ -15,12 +15,12 @@ import {
 // only, a ready local store, and a session that names no user.
 const PAIRED_RELOAD: AutoAuthenticationInput = {
   canRegisterCurrentIdentity: false,
-  deviceKeyOnly: true,
-  hasRootSigningKey: false,
   identityTransitionInFlight: false,
   isAuthenticated: false,
   localStoreReady: true,
   pendingInitialSignIn: false,
+  signingFingerprint: "root",
+  signingKeyPair: null,
   userId: null,
 };
 
@@ -67,7 +67,7 @@ describe("resolveAutoAuthentication", () => {
   });
 
   test("an install that holds the root signing key behaves as before", () => {
-    const root = { deviceKeyOnly: false, hasRootSigningKey: true };
+    const root = { signingKeyPair: {} };
     expect(resolved({ ...root, canRegisterCurrentIdentity: true })).toBe(
       "register",
     );
@@ -89,9 +89,7 @@ describe("resolveAutoAuthentication", () => {
   });
 
   test("no identity runs nothing", () => {
-    expect(
-      resolved({ deviceKeyOnly: false, hasRootSigningKey: false }),
-    ).toBeNull();
+    expect(resolved({ signingFingerprint: null })).toBeNull();
   });
 });
 

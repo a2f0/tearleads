@@ -20,7 +20,6 @@ import type { AccountNamingState } from "./accountNamingMachine";
 import {
   type AutoAuthenticationState,
   deviceSignInFailureMessage,
-  holdsDeviceKeyOnly,
   resolveAutoAuthentication,
   runAutoAuthentication,
 } from "./autoAuthentication";
@@ -267,12 +266,12 @@ function useAutoAuthentication(pending: PendingRegistration) {
   const { accountName, awaitingInput } = pendingRegistration(pending);
   const authentication = resolveAutoAuthentication({
     canRegisterCurrentIdentity,
-    deviceKeyOnly: holdsDeviceKeyOnly({ signingFingerprint, signingKeyPair }),
-    hasRootSigningKey: signingKeyPair !== null,
     identityTransitionInFlight,
     isAuthenticated,
     localStoreReady: containerId !== null && dbClient !== null,
     pendingInitialSignIn,
+    signingFingerprint,
+    signingKeyPair,
     userId,
   });
   const describeDeviceSignInFailure = useCallback(
