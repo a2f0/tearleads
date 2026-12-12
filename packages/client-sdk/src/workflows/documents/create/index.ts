@@ -475,6 +475,7 @@ export async function createRemoteDocument(
           input.expectedOrganizationId ??
           createPlan.containerProjection.organizationId,
         expectedSignerUserId: input.author.signerUserId,
+        onTerminalSubmitFailure: input.onTerminalSubmitFailure,
         resolveProjectionUserKey,
         stillCurrent: input.stillCurrent,
         targetSecretKey: input.targetSecretKey,

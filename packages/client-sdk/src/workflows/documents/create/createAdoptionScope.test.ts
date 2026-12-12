@@ -22,7 +22,8 @@ test.each(SCOPE_RETIREMENTS)(
     try {
       const adopted = adoptExistingRemoteDocument({
         apiClient: createMockApiClient({
-          getDocumentWriterProjection: server.api.getDocumentWriterProjection,
+          getDocumentWriterProjectionResult:
+            server.api.getDocumentWriterProjectionResult,
         }),
         documentId,
         execSql,

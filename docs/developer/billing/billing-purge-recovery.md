@@ -232,7 +232,7 @@ Because no other user can create a freed id, and outsiders cannot predict the
 owner's HKDF-derived replacement ids, a foreign copy under either an old
 reserved id or a derived replacement id can come only from a dishonest server.
 The client's adoption checks
-([`assertExpectedAdoptionScope`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts),
+([`adoptExistingRemoteDocument`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts),
 [`assertContainerCreateAdoptable`](../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createAdoption.ts))
 still refuse such a copy, and the folder lane parks it ([container create
 adoption](../../../formal/tla/local-trust/ContainerCreateAdoption.md)).

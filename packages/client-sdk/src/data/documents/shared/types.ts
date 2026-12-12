@@ -112,10 +112,18 @@ export interface DocumentCreateApi {
   // Needed to adopt an existing remote document on a create conflict: the
   // committed manifest, content-key bundle and KEK targets are refetched here
   // (the create response that carried them was lost).
-  getDocumentWriterProjection(
+  // Result-returning, like the container read above: a refused read of the
+  // committed document is persisted to the write queue.
+  getDocumentWriterProjectionResult(
     documentId: string,
-    options?: { readonly stillCurrent?: (() => boolean) | undefined },
-  ): Promise<DocumentWriterProjectionResponse | null>;
+    options?: DocumentSyncRequestResultOptions | undefined,
+  ): Promise<
+    | {
+        readonly data: DocumentWriterProjectionResponse;
+        readonly ok: true;
+      }
+    | DocumentSyncSubmitFailure
+  >;
   evictContainerWriterProjection(containerId: string): void;
   primeDocumentWriterProjection(
     documentId: string,

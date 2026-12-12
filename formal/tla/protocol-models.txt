@@ -55,6 +55,7 @@ formal/tla/local-trust/ContainerAuthoring.tla|formal/tla/local-trust/ContainerAu
 formal/tla/local-trust/ContainerClockDiscipline.tla|formal/tla/local-trust/ContainerClockDiscipline.cfg
 formal/tla/local-trust/ContainerCreateAdoption.tla|formal/tla/local-trust/ContainerCreateAdoption.cfg
 formal/tla/local-trust/ContainerMoveReplay.tla|formal/tla/local-trust/ContainerMoveReplay.cfg
+formal/tla/local-trust/DocumentCreateAdoption.tla|formal/tla/local-trust/DocumentCreateAdoption.cfg
 formal/tla/local-trust/DocumentMovePlacement.tla|formal/tla/local-trust/DocumentMovePlacement.cfg
 formal/tla/local-trust/DurableIdentityBinding.tla|formal/tla/local-trust/DurableIdentityBinding.cfg
 formal/tla/local-trust/MemberIdentityChain.tla|formal/tla/local-trust/MemberIdentityChain.cfg

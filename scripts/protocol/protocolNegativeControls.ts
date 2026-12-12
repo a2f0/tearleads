@@ -13,6 +13,7 @@ import { CONTENT_KEY_COMMITMENT_NEGATIVE_CONTROLS } from "./protocolContentKeyCo
 import { CONTENT_WRITE_NEGATIVE_CONTROLS } from "./protocolContentWriteNegativeControls";
 import { DEFERRED_TAIL_NEGATIVE_CONTROLS } from "./protocolDeferredTailNegativeControls";
 import { DISCOVERY_LANE_NEGATIVE_CONTROLS } from "./protocolDiscoveryLaneNegativeControls";
+import { DOCUMENT_ADOPTION_NEGATIVE_CONTROLS } from "./protocolDocumentAdoptionNegativeControls";
 import { DOCUMENT_KEYRING_NEGATIVE_CONTROLS } from "./protocolDocumentKeyringNegativeControls";
 import { DOCUMENT_LISTING_NEGATIVE_CONTROLS } from "./protocolDocumentListingNegativeControls";
 import { DOCUMENT_MOVE_NEGATIVE_CONTROLS } from "./protocolDocumentMoveNegativeControls";
@@ -82,6 +83,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...RECOVERY_NEGATIVE_CONTROLS,
   ...RESTART_PROBE_NEGATIVE_CONTROLS,
   ...CONTAINER_ADOPTION_NEGATIVE_CONTROLS,
+  ...DOCUMENT_ADOPTION_NEGATIVE_CONTROLS,
   ...CONTAINER_CLOCK_NEGATIVE_CONTROLS,
   ...CONTAINER_MOVE_REPLAY_NEGATIVE_CONTROLS,
   ...ORGANIZATION_DIRECTORY_KEY_NEGATIVE_CONTROLS,

@@ -149,8 +149,7 @@
     "packages/app/test/helpers/document-store": 345,
     "packages/app/test/helpers/dual-pane": 221,
     "packages/app/test/helpers/explorer-provider": 234,
-    "packages/bob-and-alice/src/harness": 107,
-    "packages/bob-and-alice/src/scenarios": 1569,
+    "packages/bob-and-alice/src/scenarios": 1585,
     "packages/chaos-monkey/src/harness": 116,
     "packages/chaos-monkey/src/scenarios": 219,
     "packages/cli/src": 649,
@@ -243,7 +242,7 @@
     "packages/client-sdk/src/workflows/containers/rematerialization": 182,
     "packages/client-sdk/src/workflows/documents": 622,
     "packages/client-sdk/src/workflows/documents/calendar": 219,
-    "packages/client-sdk/src/workflows/documents/create": 929,
+    "packages/client-sdk/src/workflows/documents/create": 945,
     "packages/client-sdk/src/workflows/documents/linkSet": 792,
     "packages/client-sdk/src/workflows/documents/purge": 461,
     "packages/client-sdk/src/workflows/documents/search": 211,
@@ -357,7 +356,7 @@
     "scripts/deploy/softReset": 344,
     "scripts/dev": 458,
     "scripts/localstack": 108,
-    "scripts/protocol": 922,
+    "scripts/protocol": 931,
     "terraform/scripts": 311
   }
 }
