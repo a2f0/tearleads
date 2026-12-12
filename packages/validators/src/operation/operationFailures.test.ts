@@ -63,6 +63,15 @@ test("keeps each status's exact schema type", () => {
   >();
 });
 
+test("refuses an override for a status the list does not name", () => {
+  const overrides: Readonly<Record<number, z.ZodType>> = {
+    490: ErrorResponseSchema,
+  };
+  expect(() => operationFailures([400, 500], overrides)).toThrow(
+    "An override names failure status 490, which is not listed",
+  );
+});
+
 test("returns the status list it was given, in order", () => {
   const statuses = [500, 400, 401] as const;
   const failures = operationFailures(statuses);

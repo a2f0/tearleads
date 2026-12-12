@@ -150,6 +150,13 @@ export function operationFailures(
   failureStatuses: readonly number[],
   overrides: Readonly<Record<number, z.ZodType>> = {},
 ): Pick<HttpOperation, "failureResponses" | "failureStatuses"> {
+  for (const status of Object.keys(overrides)) {
+    if (!failureStatuses.includes(Number(status))) {
+      throw new Error(
+        `An override names failure status ${status}, which is not listed`,
+      );
+    }
+  }
   const failureResponses: Record<number, z.ZodType> = {};
   for (const status of failureStatuses) {
     failureResponses[status] = conventionalFailureResponse(status);
