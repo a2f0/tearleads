@@ -162,6 +162,12 @@ export function runAutoAuthentication(input: {
       if (!result.completed || currentRef.current.authentication === null) {
         return null;
       }
+      // A run that skipped bootstrap only ever signs in.
+      if (started === "device-sign-in") {
+        return currentRef.current.authentication === started
+          ? currentRef.current.login()
+          : null;
+      }
 
       return signsInOnly(currentRef.current)
         ? currentRef.current.login()

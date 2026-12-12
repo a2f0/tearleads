@@ -71,13 +71,13 @@ test("a paired device is signed in again after a reload, with or without its sto
   try {
     const paired = await phone.newPage();
     await pairPhone(page, paired);
-    await expectSynced(paired);
-
     // The session pairing signed in with is stored, so a reload has one to
     // restore.
     await expect
       .poll(() => storedSessionRecords(paired), { timeout: 30_000 })
       .toHaveLength(1);
+    await expectSynced(paired);
+
     const authRequests = watchAuthRequests(paired);
     await paired.goto("/app/contacts");
     await expectSignedIn(paired);

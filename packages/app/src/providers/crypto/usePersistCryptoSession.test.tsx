@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, test } from "bun:test";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
 import { localIdentityScope } from "../local-keyring/localKeyringScopes";
 import {
@@ -11,6 +11,8 @@ import {
   type PersistableCryptoSessionState,
   usePersistCryptoSession,
 } from "./usePersistCryptoSession";
+
+afterEach(cleanup);
 
 const signingFingerprint = "e".repeat(64);
 

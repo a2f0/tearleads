@@ -125,12 +125,14 @@ function autoAuthenticationRun(overrides: Partial<AutoAuthenticationState>) {
     },
     ...overrides,
   };
+  const currentRef = { current: state };
   return {
     calls,
+    currentRef,
     logged,
     run: (bootstrapCompleted = true) =>
       runAutoAuthentication({
-        currentRef: { current: state },
+        currentRef,
         ensureBootstrapped: async () => {
           calls.push("bootstrap");
           return { completed: bootstrapCompleted };
@@ -149,6 +151,15 @@ describe("runAutoAuthentication", () => {
     // bootstrap that cannot complete must not hold the sign-in.
     expect(await run(false)).toEqual({ status: "idle" });
     expect(calls).toEqual(["login"]);
+  });
+
+  test("a run that skipped bootstrap never registers, whatever the identity has become", async () => {
+    const { calls, currentRef, run } = autoAuthenticationRun({});
+    const settled = run();
+    // The root signing key arrives before the run reads its inputs again.
+    currentRef.current = { ...currentRef.current, authentication: "register" };
+    expect(await settled).toEqual({ status: "idle" });
+    expect(calls).toEqual([]);
   });
 
   test("a paired install whose login is refused reports why instead of staying in flight", async () => {
