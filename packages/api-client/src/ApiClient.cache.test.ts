@@ -17,134 +17,109 @@ import {
 import {
   apiBaseUrl,
   type CapturedHttpCall,
-  captureHttpCall,
   createDeferred,
+  recordedRoute,
   server,
+  summarizeHttpCalls,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import {
-  encodeSingleContainerProjectionBatch,
-  encodeSingleDocumentProjectionBatch,
-} from "../test/helpers/writerProjectionWireTestHelpers";
+import { projectionQueryRoute } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
+
+const containerQueryCall = {
+  body: JSON.stringify({ containerIds: ["container-1"] }),
+  input: `${apiBaseUrl}/containers/writer-projections/query`,
+  method: "POST",
+};
+
+const documentQueryCall = {
+  body: JSON.stringify({ documentIds: ["document-1"] }),
+  input: `${apiBaseUrl}/documents/writer-projections/query`,
+  method: "POST",
+};
+
+const documentSyncCall = {
+  body: JSON.stringify(createDocumentSyncRequest()),
+  input: `${apiBaseUrl}/documents/document-1/sync`,
+  method: "POST",
+};
+
+function staleKekTargets() {
+  return HttpResponse.json(
+    { error: "Document KEK targets are stale" },
+    { status: 409, statusText: "Conflict" },
+  );
+}
+
+async function expectContainerProjection(client: ApiClient) {
+  await expect(
+    client.getContainerWriterProjection("container-1"),
+  ).resolves.toEqual(createContainerWriterProjectionResponse());
+}
+
+async function expectDocumentProjection(client: ApiClient) {
+  await expect(
+    client.getDocumentWriterProjection("document-1"),
+  ).resolves.toEqual(createDocumentWriterProjectionResponse());
+}
 
 testApiClient(
   "caches writer projection requests and invalidates on mutations",
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.post(
-        `${apiBaseUrl}/containers/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(
-            encodeSingleContainerProjectionBatch(
-              createContainerWriterProjectionResponse(),
-            ),
-          );
-        },
+      projectionQueryRoute(
+        "container",
+        calls,
+        createContainerWriterProjectionResponse(),
       ),
-      http.post(
-        `${apiBaseUrl}/documents/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(
-            encodeSingleDocumentProjectionBatch(
-              createDocumentWriterProjectionResponse(),
-            ),
-          );
-        },
+      projectionQueryRoute(
+        "document",
+        calls,
+        createDocumentWriterProjectionResponse(),
       ),
-      http.post(
-        `${apiBaseUrl}/containers/:containerId/share`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(createContainerMutationResponse());
-        },
+      recordedRoute("post", "/containers/:containerId/share", calls, () =>
+        HttpResponse.json(createContainerMutationResponse()),
       ),
-      http.post(
-        `${apiBaseUrl}/documents/:documentId/link`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(createDocumentLinkSetMutationResponse());
-        },
+      recordedRoute("post", "/documents/:documentId/link", calls, () =>
+        HttpResponse.json(createDocumentLinkSetMutationResponse()),
       ),
     );
 
     const client = new ApiClient(apiBaseUrl);
 
-    await expect(
-      client.getContainerWriterProjection("container-1"),
-    ).resolves.toEqual(createContainerWriterProjectionResponse());
-    await expect(
-      client.getContainerWriterProjection("container-1"),
-    ).resolves.toEqual(createContainerWriterProjectionResponse());
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
+    await expectContainerProjection(client);
+    await expectContainerProjection(client);
+    await expectDocumentProjection(client);
+    await expectDocumentProjection(client);
 
     await expect(
       client.shareContainer("container-1", createContainerMutationRequest()),
     ).resolves.not.toBeNull();
-    await expect(
-      client.getContainerWriterProjection("container-1"),
-    ).resolves.toEqual(createContainerWriterProjectionResponse());
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
+    await expectContainerProjection(client);
+    await expectDocumentProjection(client);
 
     await expect(
       client.linkDocument("document-1", createDocumentLinkSetMutationRequest()),
     ).resolves.not.toBeNull();
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
+    await expectDocumentProjection(client);
 
-    expect(
-      calls.map((call) => ({
-        body: call.body,
-        input: call.url,
-        method: call.method,
-      })),
-    ).toEqual([
-      {
-        body: JSON.stringify({ containerIds: ["container-1"] }),
-        input: `${apiBaseUrl}/containers/writer-projections/query`,
-        method: "POST",
-      },
-      {
-        body: JSON.stringify({ documentIds: ["document-1"] }),
-        input: `${apiBaseUrl}/documents/writer-projections/query`,
-        method: "POST",
-      },
+    expect(summarizeHttpCalls(calls)).toEqual([
+      containerQueryCall,
+      documentQueryCall,
       {
         body: JSON.stringify(createContainerMutationRequest()),
         input: `${apiBaseUrl}/containers/container-1/share`,
         method: "POST",
       },
-      {
-        body: JSON.stringify({ containerIds: ["container-1"] }),
-        input: `${apiBaseUrl}/containers/writer-projections/query`,
-        method: "POST",
-      },
-      {
-        body: JSON.stringify({ documentIds: ["document-1"] }),
-        input: `${apiBaseUrl}/documents/writer-projections/query`,
-        method: "POST",
-      },
+      containerQueryCall,
+      documentQueryCall,
       {
         body: JSON.stringify(createDocumentLinkSetMutationRequest()),
         input: `${apiBaseUrl}/documents/document-1/link`,
         method: "POST",
       },
-      {
-        body: JSON.stringify({ documentIds: ["document-1"] }),
-        input: `${apiBaseUrl}/documents/writer-projections/query`,
-        method: "POST",
-      },
+      documentQueryCall,
     ]);
   },
 );
@@ -155,45 +130,27 @@ testApiClient(
     const calls: CapturedHttpCall[] = [];
     let failSync = false;
     server.use(
-      http.post(
-        `${apiBaseUrl}/documents/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(
-            encodeSingleDocumentProjectionBatch(
-              createDocumentWriterProjectionResponse(),
-            ),
-          );
-        },
+      projectionQueryRoute(
+        "document",
+        calls,
+        createDocumentWriterProjectionResponse(),
       ),
-      http.post(
-        `${apiBaseUrl}/documents/:documentId/sync`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          if (failSync) {
-            return HttpResponse.json(
-              { error: "Document KEK targets are stale" },
-              { status: 409, statusText: "Conflict" },
-            );
-          }
-          return HttpResponse.json(createDocumentSyncResponse());
-        },
+      recordedRoute("post", "/documents/:documentId/sync", calls, () =>
+        failSync
+          ? staleKekTargets()
+          : HttpResponse.json(createDocumentSyncResponse()),
       ),
     );
 
     const client = new ApiClient(apiBaseUrl);
 
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
+    await expectDocumentProjection(client);
     await expect(
       client.syncDocumentResult("document-1", createDocumentSyncRequest(), {
         reportErrors: false,
       }),
     ).resolves.toMatchObject({ ok: true });
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
+    await expectDocumentProjection(client);
 
     failSync = true;
     await expect(
@@ -201,37 +158,13 @@ testApiClient(
         reportErrors: false,
       }),
     ).resolves.toMatchObject({ ok: false, status: 409 });
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
+    await expectDocumentProjection(client);
 
-    expect(
-      calls.map((call) => ({
-        body: call.body,
-        input: call.url,
-        method: call.method,
-      })),
-    ).toEqual([
-      {
-        body: JSON.stringify({ documentIds: ["document-1"] }),
-        input: `${apiBaseUrl}/documents/writer-projections/query`,
-        method: "POST",
-      },
-      {
-        body: JSON.stringify(createDocumentSyncRequest()),
-        input: `${apiBaseUrl}/documents/document-1/sync`,
-        method: "POST",
-      },
-      {
-        body: JSON.stringify(createDocumentSyncRequest()),
-        input: `${apiBaseUrl}/documents/document-1/sync`,
-        method: "POST",
-      },
-      {
-        body: JSON.stringify({ documentIds: ["document-1"] }),
-        input: `${apiBaseUrl}/documents/writer-projections/query`,
-        method: "POST",
-      },
+    expect(summarizeHttpCalls(calls)).toEqual([
+      documentQueryCall,
+      documentSyncCall,
+      documentSyncCall,
+      documentQueryCall,
     ]);
   },
 );
@@ -242,32 +175,23 @@ testApiClient(
     const calls: CapturedHttpCall[] = [];
     const attachmentBinding = createBlobAttachmentBindResponse();
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/attachments`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json([]);
-        },
+      recordedRoute("get", "/documents/:documentId/attachments", calls, () =>
+        HttpResponse.json([]),
       ),
-      http.post(
-        `${apiBaseUrl}/blobs/:blobId/attachment-bindings`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(attachmentBinding);
-        },
+      recordedRoute("post", "/blobs/:blobId/attachment-bindings", calls, () =>
+        HttpResponse.json(attachmentBinding),
       ),
-      http.post(
-        `${apiBaseUrl}/blobs/:blobId/attachment-bindings/:bindingId/detach`,
-        async ({ params, request }) => {
-          calls.push(await captureHttpCall(request));
-          const { bindingId, blobId } = params;
-          return HttpResponse.json({
+      recordedRoute(
+        "post",
+        "/blobs/:blobId/attachment-bindings/:bindingId/detach",
+        calls,
+        ({ bindingId, blobId }) =>
+          HttpResponse.json({
             bindingId: String(bindingId),
             blobId: String(blobId),
             documentId: "document-1",
             slotId: "slot-a",
-          });
-        },
+          }),
       ),
     );
 
@@ -296,13 +220,7 @@ testApiClient(
       [],
     );
 
-    expect(
-      calls.map((call) => ({
-        body: call.body,
-        input: call.url,
-        method: call.method,
-      })),
-    ).toEqual([
+    expect(summarizeHttpCalls(calls)).toEqual([
       {
         body: null,
         input: `${apiBaseUrl}/documents/document-1/attachments`,
@@ -329,29 +247,16 @@ testApiClient(
     const syncStarted = createDeferred<void>();
     const finishSync = createDeferred<void>();
     server.use(
-      http.post(
-        `${apiBaseUrl}/documents/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(
-            encodeSingleDocumentProjectionBatch(
-              createDocumentWriterProjectionResponse(),
-            ),
-          );
-        },
+      projectionQueryRoute(
+        "document",
+        calls,
+        createDocumentWriterProjectionResponse(),
       ),
-      http.post(
-        `${apiBaseUrl}/documents/:documentId/sync`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          syncStarted.resolve();
-          await finishSync.promise;
-          return HttpResponse.json(
-            { error: "Document KEK targets are stale" },
-            { status: 409, statusText: "Conflict" },
-          );
-        },
-      ),
+      recordedRoute("post", "/documents/:documentId/sync", calls, async () => {
+        syncStarted.resolve();
+        await finishSync.promise;
+        return staleKekTargets();
+      }),
     );
 
     const client = new ApiClient(apiBaseUrl);
@@ -362,33 +267,15 @@ testApiClient(
     );
     await syncStarted.promise;
 
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
+    await expectDocumentProjection(client);
 
     finishSync.resolve();
     await expect(syncResult).resolves.toMatchObject({ ok: false, status: 409 });
-    await expect(
-      client.getDocumentWriterProjection("document-1"),
-    ).resolves.toEqual(createDocumentWriterProjectionResponse());
+    await expectDocumentProjection(client);
 
-    expect(
-      calls.map((call) => ({
-        body: call.body,
-        input: call.url,
-        method: call.method,
-      })),
-    ).toEqual([
-      {
-        body: JSON.stringify(createDocumentSyncRequest()),
-        input: `${apiBaseUrl}/documents/document-1/sync`,
-        method: "POST",
-      },
-      {
-        body: JSON.stringify({ documentIds: ["document-1"] }),
-        input: `${apiBaseUrl}/documents/writer-projections/query`,
-        method: "POST",
-      },
+    expect(summarizeHttpCalls(calls)).toEqual([
+      documentSyncCall,
+      documentQueryCall,
     ]);
   },
 );
