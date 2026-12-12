@@ -1,24 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
-import { createFirstIdentity } from "./createFirstIdentity";
+import { attachToNewNote } from "./noteAttachments";
 import { twoPagePdf } from "./pdfFixtures";
 
-// The phone layout lists notes first, so an empty list offers to create one.
-async function attachPdfToNewNote(page: Page, name: string) {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/app/notes");
-  await createFirstIdentity(page);
-  await page.getByRole("button", { name: "No notes. Create one" }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Notes editor" }),
-  ).toBeEditable();
-  await page.locator(".note-document-file-input").setInputFiles({
+function attachPdfToNewNote(page: Page, name: string) {
+  return attachToNewNote(page, {
     buffer: twoPagePdf(),
     mimeType: "application/pdf",
     name,
   });
-  await expect(
-    page.getByRole("button", { name: `Open ${name}` }),
-  ).toBeVisible();
 }
 
 function blobRow(page: Page, name: string) {

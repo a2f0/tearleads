@@ -92,3 +92,18 @@ test("a changed source never shows the previous source's revoked URL", async () 
   await waitFor(() => expect(view.result.current.status).toBe("absent"));
   expect(seen).not.toContain(first);
 });
+
+test("a changed client reads again rather than showing the old one's URL", async () => {
+  const first = new FakeThumbnailCache();
+  first.stored.set("photo", new Uint8Array([1]));
+  const second = new FakeThumbnailCache();
+  let cache = first;
+  const view = renderHook(() =>
+    useCachedThumbnailUrlFrom(cache, "photo", "small"),
+  );
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  cache = second;
+  view.rerender();
+  expect(view.result.current).toEqual({ status: "loading", url: null });
+  await waitFor(() => expect(view.result.current.status).toBe("absent"));
+});

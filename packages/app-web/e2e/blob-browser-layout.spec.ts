@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
-import { createFirstIdentity } from "./createFirstIdentity";
+import { attachToNewNote } from "./noteAttachments";
 import { twoPagePdf } from "./pdfFixtures";
 
 async function boxOf(locator: Locator) {
@@ -13,23 +13,6 @@ async function boxOf(locator: Locator) {
 
 async function switchView(page: Page, name: string) {
   await page.getByRole("button", { name, exact: true }).click();
-}
-
-async function attachToNewNote(
-  page: Page,
-  file: { buffer: Buffer; mimeType: string; name: string },
-) {
-  await page.goto("/app/notes");
-  await createFirstIdentity(page);
-  // The empty-list action appears once the notes directory finishes loading.
-  await page.getByRole("button", { name: "No notes. Create one" }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Notes editor" }),
-  ).toBeEditable();
-  await page.locator(".note-document-file-input").setInputFiles(file);
-  await expect(
-    page.getByRole("button", { name: `Open ${file.name}` }),
-  ).toBeVisible();
 }
 
 async function attachThumbnailToNewNote(page: Page) {

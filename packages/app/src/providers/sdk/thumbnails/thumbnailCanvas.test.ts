@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { scaledThumbnailSize } from "./thumbnailCanvas";
+import { encodeThumbnails, scaledThumbnailSize } from "./thumbnailCanvas";
 
 test("a thumbnail fits its edge on the longest side", () => {
   expect(scaledThumbnailSize(4000, 3000, 192)).toEqual({
@@ -19,4 +19,21 @@ test("a small source is never scaled up, and no side rounds to zero", () => {
     width: 192,
   });
   expect(scaledThumbnailSize(0, 0, 192)).toEqual({ height: 1, width: 1 });
+});
+
+test("a canvas the browser will not give throws, so a later pass retries", async () => {
+  const original = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = () => null;
+  try {
+    await expect(
+      encodeThumbnails({
+        edges: [192],
+        height: 10,
+        source: document.createElement("canvas"),
+        width: 10,
+      }),
+    ).rejects.toThrow("No 2D canvas");
+  } finally {
+    HTMLCanvasElement.prototype.getContext = original;
+  }
 });

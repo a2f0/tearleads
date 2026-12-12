@@ -63,3 +63,20 @@ test("a declared type promises an image, a PDF, or nothing", () => {
   expect(declaredThumbnailSourceKind("application/pdf")).toBe("pdf");
   expect(declaredThumbnailSourceKind("text/html")).toBeNull();
 });
+
+test("an AVIF may list its brand after another major brand", () => {
+  const ftyp = (...brands: string[]) =>
+    bytes(
+      [0, 0, 0, 8 + 4 * brands.length + 4],
+      "ftyp",
+      brands[0] ?? "",
+      [0, 0, 0, 0],
+      brands.slice(1).join(""),
+    );
+  expect(sniffThumbnailSource(ftyp("mif1", "miaf", "avif"))).toEqual({
+    kind: "image",
+    mimeType: "image/avif",
+  });
+  // HEIC shares the container but is not a format the app decodes.
+  expect(sniffThumbnailSource(ftyp("mif1", "heic"))).toBeNull();
+});

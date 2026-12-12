@@ -176,7 +176,7 @@ test("an image whose header claims too many pixels is never decoded", async () =
     configurable: true,
     value: async () => {
       decoded += 1;
-      throw new Error("not decodable in this test");
+      throw new DOMException("not decodable here", "InvalidStateError");
     },
   });
   const draw = (bytes: Uint8Array) =>
@@ -192,4 +192,23 @@ test("an image whose header claims too many pixels is never decoded", async () =
   // A size within the limit reaches the decoder.
   expect(await draw(png(4032, 3024))).toBeNull();
   expect(decoded).toBe(1);
+});
+
+test("only data the browser cannot decode is undrawable; other failures retry", async () => {
+  let failure: unknown = new DOMException("cannot decode", "InvalidStateError");
+  Object.defineProperty(globalThis, "createImageBitmap", {
+    configurable: true,
+    value: async () => {
+      throw failure;
+    },
+  });
+  const draw = () =>
+    renderImageThumbnails({
+      bytes: Uint8Array.from(png(64, 64)),
+      edges: [192],
+      mimeType: "image/png",
+    });
+  expect(await draw()).toBeNull();
+  failure = new RangeError("Out of memory");
+  await expect(draw()).rejects.toThrow("Out of memory");
 });

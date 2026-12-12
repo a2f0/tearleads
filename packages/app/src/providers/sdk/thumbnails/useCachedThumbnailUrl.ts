@@ -21,8 +21,8 @@ type ThumbnailReader = Pick<Thumbnails, "read" | "subscribeChanges">;
  * Reads a source's thumbnail at one size, and reads it again whenever this
  * device draws or drops that source's thumbnails. A later read replaces the
  * shown URL only when it finishes, so a redraw never flashes a fallback. The
- * result belongs to the source it was read for: once the source changes, the
- * previous one's URL (already revoked) is never returned.
+ * result belongs to the source and client it was read for: once either
+ * changes, the previous URL (already revoked) is never returned.
  */
 export function useCachedThumbnailUrlFrom(
   thumbnails: ThumbnailReader | null,
@@ -32,8 +32,9 @@ export function useCachedThumbnailUrlFrom(
   const key = thumbnails && storageKey ? `${storageKey}@${size}` : null;
   const [state, setState] = useState<{
     readonly key: string | null;
+    readonly reader: ThumbnailReader | null;
     readonly value: CachedThumbnailUrl;
-  }>({ key: null, value: ABSENT });
+  }>({ key: null, reader: null, value: ABSENT });
 
   useEffect(() => {
     if (!thumbnails || !storageKey || key === null) return;
@@ -42,7 +43,7 @@ export function useCachedThumbnailUrlFrom(
     const show = (next: CachedThumbnailUrl) => {
       if (shown) URL.revokeObjectURL(shown);
       shown = next.url;
-      setState({ key, value: next });
+      setState({ key, reader: thumbnails, value: next });
     };
     const read = () => {
       request += 1;
@@ -76,7 +77,9 @@ export function useCachedThumbnailUrlFrom(
   }, [key, size, storageKey, thumbnails]);
 
   if (key === null) return ABSENT;
-  return state.key === key ? state.value : LOADING;
+  return state.key === key && state.reader === thumbnails
+    ? state.value
+    : LOADING;
 }
 
 /** {@link useCachedThumbnailUrlFrom} for the running client's thumbnails. */

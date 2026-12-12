@@ -2,6 +2,12 @@ import type { RenderedBlobThumbnails } from "@tearleads/client-sdk";
 import { encodeThumbnails } from "./thumbnailCanvas";
 import { isDecodableImageSize, readImageSize } from "./thumbnailImageSize";
 
+// Browsers reject undecodable image data with this name; any other failure
+// (such as running short of memory) may pass on a later try.
+function isUndecodable(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "InvalidStateError";
+}
+
 /**
  * Decodes a raster image off the main thread and draws its thumbnails.
  * Resolves null, without decoding, for an image whose header is malformed or
@@ -23,8 +29,9 @@ export async function renderImageThumbnails(input: {
     bitmap = await createImageBitmap(
       new Blob([input.bytes], { type: input.mimeType }),
     );
-  } catch {
-    return null;
+  } catch (error) {
+    if (isUndecodable(error)) return null;
+    throw error;
   }
   try {
     return await encodeThumbnails({

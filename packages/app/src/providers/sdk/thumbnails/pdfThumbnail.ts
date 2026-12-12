@@ -1,7 +1,7 @@
 import type { RenderedBlobThumbnails } from "@tearleads/client-sdk";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { preparePdfjs } from "../../../utils/pdfjs/pdfjsAssets";
-import { encodeThumbnails } from "./thumbnailCanvas";
+import { encodeThumbnails, releaseCanvas } from "./thumbnailCanvas";
 import { MAX_THUMBNAIL_SOURCE_PIXELS } from "./thumbnailImageSize";
 
 // pdf.js names the errors a file causes; anything else (a worker or asset
@@ -49,6 +49,7 @@ export async function renderPdfThumbnails(
   open: OpenPdf = openWithPdfjs,
 ): Promise<RenderedBlobThumbnails | null> {
   const task = open(input.bytes);
+  let canvas: HTMLCanvasElement | null = null;
   const stop = () => void task.destroy();
   input.signal?.addEventListener("abort", stop, { once: true });
   try {
@@ -59,7 +60,7 @@ export async function renderPdfThumbnails(
     const viewport = page.getViewport({
       scale: largest / Math.max(natural.width, natural.height, 1),
     });
-    const canvas = window.document.createElement("canvas");
+    canvas = window.document.createElement("canvas");
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
     await page.render({ canvas, viewport }).promise;
@@ -74,6 +75,8 @@ export async function renderPdfThumbnails(
     if (input.signal?.aborted || !isUndrawablePdfError(error)) throw error;
     return null;
   } finally {
+    // The page is drawn at the largest edge: free it before the next source.
+    if (canvas) releaseCanvas(canvas);
     input.signal?.removeEventListener("abort", stop);
     await task.destroy();
   }

@@ -35,13 +35,25 @@ function rasterImageType(head: Uint8Array): string | null {
   if (startsWith(head, GIF87) || startsWith(head, GIF89)) return "image/gif";
   if (startsWith(head, RIFF) && startsWith(head, WEBP, 8)) return "image/webp";
   if (startsWith(head, BMP)) return "image/bmp";
-  if (
-    startsWith(head, FTYP, 4) &&
-    AVIF_BRANDS.some((brand) => startsWith(head, brand, 8))
-  ) {
-    return "image/avif";
-  }
-  return null;
+  return isAvif(head) ? "image/avif" : null;
+}
+
+// An AVIF's `ftyp` box names the AVIF brand as its major brand or among its
+// compatible brands, after a major brand such as `mif1`.
+function isAvif(head: Uint8Array): boolean {
+  if (!startsWith(head, FTYP, 4)) return false;
+  const boxEnd = Math.min(
+    head.byteLength,
+    (((head[0] ?? 0) << 24) >>> 0) +
+      ((head[1] ?? 0) << 16) +
+      ((head[2] ?? 0) << 8) +
+      (head[3] ?? 0),
+  );
+  const brandOffsets = [8];
+  for (let at = 16; at + 4 <= boxEnd; at += 4) brandOffsets.push(at);
+  return brandOffsets.some((at) =>
+    AVIF_BRANDS.some((brand) => startsWith(head, brand, at)),
+  );
 }
 
 // Readers accept a PDF header anywhere in the first kilobyte.
