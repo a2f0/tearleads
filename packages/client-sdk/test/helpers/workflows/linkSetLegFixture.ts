@@ -5,7 +5,9 @@ import {
 } from "@tearleads/crypto";
 import { createContainerWriterProjectionFixture } from "@tearleads/test-utils";
 import type {
+  AccessManifestBundleWireResponse,
   BlobAttachmentSummary,
+  ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { contentKeyTargetReference } from "../../../src/data/blobs/attachments/readers";
@@ -20,20 +22,57 @@ import { documents } from "../../../src/data/sqlite/schema/documentRecordSchema"
 import { getClientSQLitePersistenceRuntime } from "../../../src/data/sqlite/sqlitePersistenceRuntime";
 import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
 import { buildMaterializedDocumentCreatePlan } from "../../../src/workflows/documents/create";
+import { buildMaterializedDocumentLinkSetMutationPlan } from "../../../src/workflows/documents/linkSet";
 import {
   createAuthor,
+  createLinkSetResponseFromRequest,
   createResponse,
   writerProjectionEvidence,
 } from "../data/documentFixtures";
 import { createTestTrustedUserIdentityResolver } from "../data/trustedUserIdentity";
 
-/** A created document and a sibling destination for one link or unlink leg. */
-export async function linkLegFixture(name: string) {
+/** The writer projection serving `response` through `paths`. */
+function servedWriterProjection(
+  response: {
+    readonly accessManifest: DocumentWriterProjectionResponse["documentManifest"];
+    readonly contentKeyBundle: DocumentWriterProjectionResponse["contentKeyBundle"];
+    readonly documentKekTargets: DocumentWriterProjectionResponse["documentKekTargets"];
+    readonly id: string;
+  },
+  paths: ContainerWriterProjectionResponse[],
+  documentManifestHistory: AccessManifestBundleWireResponse[],
+): DocumentWriterProjectionResponse {
+  return {
+    policyEvidence: {
+      organization: null,
+      organizationPayloads: [],
+      groups: [],
+    },
+    authorizingContainerPaths: paths,
+    contentKeyBundle: response.contentKeyBundle,
+    ...writerProjectionEvidence(paths, documentManifestHistory),
+    documentId: response.id,
+    documentKekTargets: response.documentKekTargets,
+    documentManifest: response.accessManifest,
+  };
+}
+
+/**
+ * A document created under a root container, and a sibling destination for
+ * one link or unlink leg, both in `organization`: an organization id, or
+ * `"author"` for the author's own organization.
+ */
+export async function linkLegFixture(
+  name: string,
+  organization = "reuse-organization",
+) {
   const { author, signingPublicKey } = await createAuthor();
+  const organizationId =
+    organization === "author" ? author.organizationId : organization;
   const keyPair = generateKemSeedAndKeyPair();
   const fixture = {
     encapsulationPublicKey: keyPair.publicKey,
-    organizationId: "reuse-organization",
+    organizationId,
     signerKeyFingerprint: author.signerKeyFingerprint,
     signerPrivateKey: author.signerPrivateKey,
     userId: author.signerUserId,
@@ -54,23 +93,15 @@ export async function linkLegFixture(name: string) {
     targetSecretKey: keyPair.secretKey,
     trustedLocalProjection: true,
   });
-  const createdResponse = createResponse(created.plan);
-  const writerProjection: DocumentWriterProjectionResponse = {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
-    authorizingContainerPaths: [projection],
-    contentKeyBundle: createdResponse.contentKeyBundle,
-    ...writerProjectionEvidence([projection], []),
-    documentId: createdResponse.id,
-    documentKekTargets: createdResponse.documentKekTargets,
-    documentManifest: createdResponse.accessManifest,
-  };
+  const writerProjection = servedWriterProjection(
+    createResponse(created.plan),
+    [projection],
+    [],
+  );
   return {
     author,
     keyPair,
+    projection,
     resolveProjectionUserKey: createTestTrustedUserIdentityResolver({
       encapsulationPublicKey: keyPair.publicKey,
       signingKeyFingerprint: author.signerKeyFingerprint,
@@ -80,6 +111,32 @@ export async function linkLegFixture(name: string) {
     sibling,
     writerProjection,
   };
+}
+
+/** The writer projection served once `leg`'s document links into its sibling. */
+export async function linkedWriterProjection(
+  leg: Awaited<ReturnType<typeof linkLegFixture>>,
+): Promise<DocumentWriterProjectionResponse> {
+  const { projection, sibling, writerProjection } = leg;
+  const linked = await buildMaterializedDocumentLinkSetMutationPlan({
+    prepareBlobRewraps: async () => [],
+    author: leg.author,
+    operation: "link",
+    targetContainerProjection: sibling,
+    targetSecretKey: leg.keyPair.secretKey,
+    trustedLocalProjection: true,
+    writerProjection,
+  });
+  const linkResponse = await createLinkSetResponseFromRequest(
+    writerProjection.documentId,
+    linked.plan.request,
+    writerProjection.contentKeyBundle,
+  );
+  return servedWriterProjection(
+    linkResponse,
+    [projection, sibling],
+    [writerProjection.documentManifest],
+  );
 }
 
 /** The `linkDocumentResult` failure a mock API answers with. */
