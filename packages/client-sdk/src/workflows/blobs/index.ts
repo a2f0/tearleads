@@ -40,6 +40,7 @@ export {
   type BlobThumbnailRenderRequest,
   type BlobThumbnailSize,
   blobThumbnailNamespace,
+  isBareErrorName,
   isBlobThumbnailSourceType,
   type RenderedBlobThumbnails,
   type ThumbnailDraw,

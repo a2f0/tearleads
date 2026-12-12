@@ -72,7 +72,7 @@ function isUsable(rendered: RenderedBlobThumbnails): boolean {
     typeof mimeType === "string" &&
     Array.isArray(images) &&
     images.length === EDGES.length &&
-    images.every((image) => image instanceof Uint8Array && image.byteLength > 0)
+    images.every((image) => ArrayBuffer.isView(image) && image.byteLength > 0)
   );
 }
 

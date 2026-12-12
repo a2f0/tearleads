@@ -137,8 +137,10 @@ test("each outcome's line gives the type, size, timings, and cause", () => {
   ];
   for (const [draw, line] of refusals)
     expect(describeThumbnailDraw(draw)).toBe(line);
-  expect(describeThumbnailDraw(failed(new Error("Worker was destroyed")))).toBe(
-    "Thumbnails: could not draw application/pdf (3.1 MB) while drawing it, after 1.4 s; a later pass tries again: Error: Worker was destroyed",
+  const canvas = new Error("No 2D canvas for a thumbnail.");
+  canvas.name = "ThumbnailCanvasUnavailable";
+  expect(describeThumbnailDraw(failed(canvas))).toBe(
+    "Thumbnails: could not draw application/pdf (3.1 MB) while drawing it, after 1.4 s; a later pass tries again: ThumbnailCanvasUnavailable",
   );
   expect(
     describeThumbnailDraw({
@@ -154,11 +156,27 @@ test("each outcome's line gives the type, size, timings, and cause", () => {
   );
 });
 
-test("a failure's text is its first line, bounded", () => {
-  const long = `${"x".repeat(300)}\nsecond line`;
-  const line = describeThumbnailDraw(failed(long));
-  expect(line.endsWith(`: ${"x".repeat(200)}…`)).toBe(true);
-  expect(line).not.toContain("second line");
+test("a failure gives only the thrown value's name, never its text", () => {
+  // pdf.js and decoders can quote the file; anything not an Error is "Error".
+  for (const thrown of [
+    new Error("Unknown font QuarterlyResults-Bold"),
+    "QuarterlyResults-Bold",
+  ]) {
+    const line = describeThumbnailDraw(failed(thrown));
+    expect(line.endsWith("a later pass tries again: Error")).toBe(true);
+    expect(line).not.toContain("QuarterlyResults");
+  }
+});
+
+test("a draw recorded after its run finished is not counted or logged", () => {
+  const { draws, errors, logs, sink } = createSink();
+  const run = createThumbnailDrawRun("commit", sink, () => 0);
+  run.record(drawn("image/png", 10));
+  run.finish();
+  run.record(failed(new Error("late")));
+  expect(draws).toHaveLength(1);
+  expect(errors).toEqual([]);
+  expect(logs).toHaveLength(1);
 });
 
 test("a run of one draw logs that draw and no summary", () => {

@@ -113,7 +113,7 @@ test("backfill passes over a renderer failure and stops when aborted", async () 
     expect(errors).toHaveLength(2);
     for (const line of errors)
       expect(line).toMatch(
-        /^Thumbnails: could not draw image\/png \(1 B\) while drawing it, after \d+ ms; a later pass tries again: Error: renderer crashed$/,
+        /^Thumbnails: could not draw image\/png \(1 B\) while drawing it, after \d+ ms; a later pass tries again: Error$/,
       );
     expect(logs).toEqual([
       expect.stringMatching(

@@ -32,7 +32,10 @@ test("a canvas the browser will not give throws, so a later pass retries", async
         source: document.createElement("canvas"),
         width: 10,
       }),
-    ).rejects.toThrow("No 2D canvas");
+    ).rejects.toMatchObject({
+      message: "No 2D canvas for a thumbnail.",
+      name: "ThumbnailCanvasUnavailable",
+    });
   } finally {
     HTMLCanvasElement.prototype.getContext = original;
   }
@@ -59,7 +62,7 @@ test("sizes the browser encoded differently throw rather than record the file", 
         source: document.createElement("canvas"),
         width: 10,
       }),
-    ).rejects.toThrow("encoded differently");
+    ).rejects.toMatchObject({ name: "ThumbnailEncodingsDiffer" });
   } finally {
     HTMLCanvasElement.prototype.getContext = original.getContext;
     HTMLCanvasElement.prototype.toBlob = original.toBlob;

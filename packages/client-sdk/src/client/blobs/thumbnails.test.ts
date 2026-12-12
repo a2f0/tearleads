@@ -212,7 +212,7 @@ test("each draw is announced and logged through the host's log", async () => {
     [
       failing,
       "failed",
-      /^error: Thumbnails: could not draw image\/png \(3 B\) while drawing it, .*: Error: No 2D canvas for a thumbnail\.$/,
+      /^error: Thumbnails: could not draw image\/png \(3 B\) while drawing it, .*: Error$/,
     ],
   ] as const) {
     const thumbnails = new Thumbnails(drawer);

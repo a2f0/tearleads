@@ -1,4 +1,5 @@
 import {
+  isBareErrorName,
   isBlobThumbnailSourceType,
   type ThumbnailDrawRun,
 } from "../../../../workflows/blobs";
@@ -119,7 +120,14 @@ export function queueCommittedAttachmentThumbnails(
       // Drawing resolves even when a draw fails. Should it reject, only that
       // source's thumbnail is lost: every source settles and the queue goes on.
       await drawSource(state, thumbnails, queue, signal, source).catch(
-        () => undefined,
+        (error: unknown) =>
+          state.runtime.util.log(
+            `Thumbnails: a queued draw stopped unexpectedly: ${
+              error instanceof Error && isBareErrorName(error.name)
+                ? error.name
+                : "Error"
+            }`,
+          ),
       );
       settleDraw(queue);
     }

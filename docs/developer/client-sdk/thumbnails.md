@@ -92,13 +92,15 @@ database or setting changes.
   `Thumbnails: did not draw image/heic (1.2 KB) after 40 ms: the image
   decoder rejected it (EncodingError).`
 - A failed one logs, as an error, whether it stopped reading the source,
-  drawing it, or storing it. A drawing failure adds the first line of what
-  was thrown, up to 200 characters: `Thumbnails: could not draw
-  application/pdf (3.1 MB) while drawing it, after 1.4 s; a later pass tries
-  again: Error: Worker was destroyed`. A renderer is handed only bytes, never
-  a name, so its errors carry none. A reading or storing failure gives only
-  the error's name, such as `QuotaExceededError`: its text comes from the
-  blob store or SQLite, which the SDK cannot vouch for.
+  drawing it, or storing it, and the name of what was thrown:
+  `Thumbnails: could not draw application/pdf (3.1 MB) while drawing it,
+  after 1.4 s; a later pass tries again: ThumbnailCanvasUnavailable`. Never
+  its message: a decoder's or pdf.js's text can quote the file, and the blob
+  store's or SQLite's can name a storage key. A name that is not a bare
+  identifier, or a thrown value that is not an `Error`, reads `Error`. The
+  app's renderer names its own failures (`ThumbnailCanvasUnavailable`,
+  `ThumbnailCanvasNotEncoded`, `ThumbnailEncodingsDiffer`) so the name says
+  which.
 - A run of more than one draw ends with a summary: how many were drawn,
   refused, and failed, and each type's median and slowest time.
 

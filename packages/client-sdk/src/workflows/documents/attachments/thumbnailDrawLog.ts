@@ -26,8 +26,6 @@ export interface ThumbnailDrawSink {
 // its summary counts the rest.
 const DRAWN_LINES_PER_RUN = 5;
 const NOT_DRAWN_LINES_PER_RUN = 10;
-const ERROR_TEXT_LIMIT = 200;
-
 const RUN_LABELS: Record<ThumbnailDrawTrigger, string> = {
   backfill: "A backfill pass",
   commit: "Uploads and downloads",
@@ -80,28 +78,12 @@ function describeSource(draw: ThumbnailDrawMeasurement): string {
   return `${draw.sourceType} (${size})`;
 }
 
-// The first line of what was thrown, bounded. Renderers see only bytes, never
-// a name, so their errors carry none. Reading the source and storing go
-// through the blob store and SQLite, whose text the SDK cannot vouch for, so
-// their failures give only the error's name.
-function describeError(error: unknown, stage: ThumbnailDrawStage): string {
-  if (stage !== "render")
-    return error instanceof Error && isBareErrorName(error.name)
-      ? error.name
-      : "Error";
-  let text: string;
-  try {
-    text =
-      error instanceof Error
-        ? `${error.name}: ${error.message}`
-        : String(error);
-  } catch {
-    text = "a value that could not be printed";
-  }
-  const line = text.split("\n", 1)[0] ?? "";
-  return line.length > ERROR_TEXT_LIMIT
-    ? `${line.slice(0, ERROR_TEXT_LIMIT)}…`
-    : line;
+// Only the name of what was thrown, never its message: a decoder's or pdf.js's
+// text can quote the file, and the blob store's or SQLite's can name a key.
+function describeError(error: unknown): string {
+  return error instanceof Error && isBareErrorName(error.name)
+    ? error.name
+    : "Error";
 }
 
 /** The line one draw logs. */
@@ -116,7 +98,7 @@ export function describeThumbnailDraw(draw: ThumbnailDrawMeasurement): string {
       return `Thumbnails: did not draw ${source} after ${elapsed}: ${REASON_LABELS[draw.reason]}${cause}.`;
     }
     case "failed":
-      return `Thumbnails: could not draw ${source} while ${STAGE_LABELS[draw.stage]}, after ${elapsed}; a later pass tries again: ${describeError(draw.error, draw.stage)}`;
+      return `Thumbnails: could not draw ${source} while ${STAGE_LABELS[draw.stage]}, after ${elapsed}; a later pass tries again: ${describeError(draw.error)}`;
   }
 }
 
@@ -209,6 +191,8 @@ export function createThumbnailDrawRun(
   let finished = false;
   return {
     record(draw) {
+      // A summary covers every draw it counts: none are taken once it is out.
+      if (finished) return;
       quietly(() => sink.notify({ ...draw, trigger }));
       recordTiming(trigger, draw, clock());
       if (draw.outcome === "drawn") {
