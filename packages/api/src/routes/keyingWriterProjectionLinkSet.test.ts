@@ -8,60 +8,35 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { DocumentAccessEventBody } from "@tearleads/crypto";
 import { computeAccessEventHash } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentLinkSetMutationRequest } from "@tearleads/validators/request";
 import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../test/helpers/authenticate";
+import { postJson } from "../../test/helpers/containerMutationRoutes";
 import { currentDocumentLinkRows } from "../../test/helpers/currentDocumentLinks";
-import { withDocumentMutationArtifacts } from "../../test/helpers/documentAcknowledgementFixture";
 import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../test/helpers/documentEnvelopeFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  linkDocumentToChild,
+  postDocumentUnlink,
+  rootDocumentWithChild,
 } from "../../test/helpers/documentLinkMutation";
 import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
-  bootstrapRoot,
-  createDocument,
   createSignedAccessEvent,
+  registeredRootDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../test/helpers/registerUser";
 import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
-import { routeApp } from "../routeApp";
 
 test("POST /documents/:documentId/link advances a signed link-set manifest", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const createdDocument = await createDocument({ owner, root });
-  const request = await buildDocumentLinkRequest({
-    child,
-    createdDocument,
-    owner,
-    root,
-  });
+  const fixture = await rootDocumentWithChild();
+  const { child, createdDocument, root } = fixture;
+  const { linkRequest: request, linkedDocument: linked } =
+    await linkDocumentToChild(fixture);
 
-  const response = await routeApp.request(
-    `/documents/${createdDocument.id}/link`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
-
-  expect(response.status).toBe(200);
-  const linked = await response.json();
-  expect(isDocumentLinkSetMutationResponse(linked)).toBe(true);
   expect(linked.manifestHash).toBe(request.expectedManifestHash);
   expect(linked.eventHash).toBe(
     await computeAccessEventHash(
@@ -78,52 +53,24 @@ test("POST /documents/:documentId/link advances a signed link-set manifest", asy
 });
 
 test("POST /documents/:documentId/link rejects stale previous manifests", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const createdDocument = await createDocument({ owner, root });
-  const staleRequest = await buildDocumentLinkRequest({
-    child,
-    createdDocument,
-    owner,
-    root,
-  });
-  const linkedResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/link`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(staleRequest),
-    },
-  );
-  expect(linkedResponse.status).toBe(200);
+  const fixture = await rootDocumentWithChild();
+  const { createdDocument, owner, root } = fixture;
+  await linkDocumentToChild(fixture);
 
   const nextChild = await createChildContainer({
     parent: root,
     signer: owner,
   });
-  const staleSecondRequest = await buildDocumentLinkRequest({
-    child: nextChild,
-    createdDocument,
-    owner,
-    root,
+  const staleResponse = await postJson({
+    path: `/documents/${createdDocument.id}/link`,
+    request: await buildDocumentLinkRequest({
+      child: nextChild,
+      createdDocument,
+      owner,
+      root,
+    }),
+    token: owner.token,
   });
-  const staleResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/link`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(staleSecondRequest),
-    },
-  );
 
   expect(staleResponse.status).toBe(409);
   // The server resolves the previous manifest from the current head, so a stale
@@ -140,12 +87,8 @@ test("POST /documents/:documentId/link rejects stale previous manifests", async 
  * one child container: an unlink must now rotate past that update.
  */
 async function linkDocumentWithCommittedUpdate() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const createdDocument = await createDocument({ owner, root });
+  const fixture = await rootDocumentWithChild();
+  const { createdDocument, owner, root } = fixture;
   const preRotationSync = await createSignedDocumentSyncRequest({
     created: createdDocument,
     owner,
@@ -155,74 +98,31 @@ async function linkDocumentWithCommittedUpdate() {
     (await postDocumentSync(owner, createdDocument.id, preRotationSync.request))
       .status,
   ).toBe(200);
-  const linkRequest = await buildDocumentLinkRequest({
-    child,
-    createdDocument,
-    owner,
-    root,
-  });
-  const linkResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/link`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(linkRequest),
-    },
-  );
-  expect(linkResponse.status).toBe(200);
-  const linkedDocument = withDocumentMutationArtifacts(
-    linkRequest,
-    await linkResponse.json(),
-  );
-  expect(isDocumentLinkSetMutationResponse(linkedDocument)).toBe(true);
+  const { linkedDocument } = await linkDocumentToChild(fixture);
 
-  return { child, createdDocument, linkedDocument, owner, root };
+  return { ...fixture, linkedDocument };
 }
 
 test("POST /documents/:documentId/unlink rotates with a signed bundle and DEK keyring", async () => {
-  const { child, createdDocument, linkedDocument, owner, root } =
-    await linkDocumentWithCommittedUpdate();
+  const fixture = await linkDocumentWithCommittedUpdate();
+  const { createdDocument, linkedDocument, owner } = fixture;
 
-  const unlinkRequest = await buildDocumentUnlinkRequest({
-    child,
-    linkedDocument,
-    owner,
-    root,
-  });
+  const unlinkRequest = await buildDocumentUnlinkRequest(fixture);
   // Unsigned rotation is refused even when targets are current.
-  const unsignedResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/unlink`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        ...unlinkRequest,
-        contentKeyBundle: {
-          ...unlinkRequest.contentKeyBundle,
-          signedBundle: undefined,
-        },
-      }),
+  const unsignedResponse = await postDocumentUnlink(owner, createdDocument.id, {
+    ...unlinkRequest,
+    contentKeyBundle: {
+      ...unlinkRequest.contentKeyBundle,
+      signedBundle: undefined,
     },
-  );
+  });
   expect(unsignedResponse.status).toBe(400);
 
   // Unlink succeeds with verified signedBundle + bridge + keyring.
-  const unlinkResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/unlink`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(unlinkRequest),
-    },
+  const unlinkResponse = await postDocumentUnlink(
+    owner,
+    createdDocument.id,
+    unlinkRequest,
   );
   expect(unlinkResponse.status).toBe(200);
   const unlinked = await unlinkResponse.json();
@@ -231,8 +131,8 @@ test("POST /documents/:documentId/unlink rotates with a signed bundle and DEK ke
 });
 
 test("POST /documents/:documentId/unlink advances a signed link-set manifest", async () => {
-  const { child, createdDocument, linkedDocument, owner, root } =
-    await linkDocumentWithCommittedUpdate();
+  const fixture = await linkDocumentWithCommittedUpdate();
+  const { child, createdDocument, linkedDocument, owner, root } = fixture;
 
   const preUnlinkUpdatedAt = new Date("2026-05-05T00:00:00.000Z");
   await db
@@ -246,22 +146,11 @@ test("POST /documents/:documentId/unlink advances a signed link-set manifest", a
       inArray(containers.id, [root.kekState.containerId, child.containerId]),
     );
 
-  const unlinkRequest = await buildDocumentUnlinkRequest({
-    child,
-    linkedDocument,
+  const unlinkRequest = await buildDocumentUnlinkRequest(fixture);
+  const unlinkResponse = await postDocumentUnlink(
     owner,
-    root,
-  });
-  const unlinkResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/unlink`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(unlinkRequest),
-    },
+    createdDocument.id,
+    unlinkRequest,
   );
 
   expect(unlinkResponse.status).toBe(200);
@@ -329,52 +218,18 @@ test("POST /documents/:documentId/unlink advances a signed link-set manifest", a
 });
 
 test("POST /documents/:documentId/unlink accepts an unlink for an empty committed frontier", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const createdDocument = await createDocument({ owner, root });
-  const linkRequest = await buildDocumentLinkRequest({
-    child,
-    createdDocument,
-    owner,
-    root,
-  });
-  const linkResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/link`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(linkRequest),
-    },
-  );
-  expect(linkResponse.status).toBe(200);
-  const linkedDocument = withDocumentMutationArtifacts(
-    linkRequest,
-    await linkResponse.json(),
-  );
-  expect(isDocumentLinkSetMutationResponse(linkedDocument)).toBe(true);
+  const fixture = await rootDocumentWithChild();
+  const { createdDocument, owner, root } = fixture;
+  const { linkedDocument } = await linkDocumentToChild(fixture);
 
   const unlinkRequest = await buildDocumentUnlinkRequest({
-    child,
+    ...fixture,
     linkedDocument,
-    owner,
-    root,
   });
-  const unlinkResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/unlink`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(unlinkRequest),
-    },
+  const unlinkResponse = await postDocumentUnlink(
+    owner,
+    createdDocument.id,
+    unlinkRequest,
   );
 
   expect(unlinkResponse.status).toBe(200);
@@ -396,11 +251,11 @@ test("POST /documents/:documentId/unlink accepts an unlink for an empty committe
 });
 
 test("POST /documents/:documentId/unlink rejects removing the final signed link", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const createdDocument = await createDocument({ owner, root });
+  const {
+    created: createdDocument,
+    owner,
+    root,
+  } = await registeredRootDocument();
   const body: DocumentAccessEventBody = {
     blobRewraps: [],
     eventType: "document.unlink",
@@ -417,24 +272,16 @@ test("POST /documents/:documentId/unlink rejects removing the final signed link"
     previousManifestHash: createdDocument.manifestHash,
     signer: owner,
   });
+  const rootRef = {
+    containerId: root.kekState.containerId,
+    manifestHash: root.bundle.manifestHash,
+  };
   const request: DocumentLinkSetMutationRequest = {
     event: event.event as unknown as Record<string, unknown>,
     body: body as unknown as Record<string, unknown>,
     expectedManifestHash: createdDocument.manifestHash,
-    targetContainerPathRefs: [
-      {
-        containerId: root.kekState.containerId,
-        manifestHash: root.bundle.manifestHash,
-      },
-    ],
-    authorizingContainerPathRefs: [
-      [
-        {
-          containerId: root.kekState.containerId,
-          manifestHash: root.bundle.manifestHash,
-        },
-      ],
-    ],
+    targetContainerPathRefs: [rootRef],
+    authorizingContainerPathRefs: [[rootRef]],
     contentKeyBundle: {
       contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
       contentKeyEpoch: createdDocument.contentKeyEpoch,
@@ -444,17 +291,7 @@ test("POST /documents/:documentId/unlink rejects removing the final signed link"
     },
   };
 
-  const response = await routeApp.request(
-    `/documents/${createdDocument.id}/unlink`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
+  const response = await postDocumentUnlink(owner, createdDocument.id, request);
 
   expect(response.status).toBe(409);
   expect(await response.json()).toEqual({
