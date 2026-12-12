@@ -39,6 +39,16 @@ export function twoFactorRefusal(
   return isTwoFactorPromptCode(code) ? code : null;
 }
 
+export const SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE =
+  "This device's local database could not start, so it cannot sign in. Log in to try again, or reload.";
+
+/** The provider's refusal when the database a sign-in needs would not open. */
+function isSignInDatabaseUnavailable(error: unknown): boolean {
+  return (
+    error instanceof Error && error.name === "SignInDatabaseUnavailableError"
+  );
+}
+
 export const ACCOUNT_SUSPENDED_MESSAGE =
   "This account is suspended. Contact support to restore access.";
 
@@ -140,6 +150,14 @@ export function useAuthenticateAction(): AuthenticateAction {
             message: TWO_FACTOR_MESSAGES[refusal],
             prompt: refusal,
             type: "second-factor-refused",
+          });
+          return false;
+        }
+        if (isSignInDatabaseUnavailable(caught)) {
+          logError("Sign-in could not open the local database", caught);
+          finish({
+            message: SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE,
+            type: "failed",
           });
           return false;
         }

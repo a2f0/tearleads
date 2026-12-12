@@ -79,7 +79,21 @@ const CryptoSessionContext = createContext<CryptoSessionContextValue | null>(
   null,
 );
 
-function useCryptoAuthActions(tearleads: ReturnType<typeof useTearleads>) {
+/**
+ * A sign-in could not start because this device's local database would not
+ * open. The database holds the device key a sign-in uses.
+ */
+export class SignInDatabaseUnavailableError extends Error {
+  constructor(cause: unknown) {
+    super("The local database is not available for sign-in", { cause });
+    this.name = "SignInDatabaseUnavailableError";
+  }
+}
+
+function useCryptoAuthActions(
+  tearleads: ReturnType<typeof useTearleads>,
+  ensureIdentityDatabaseReady: (signingFingerprint: string) => Promise<void>,
+) {
   const logout = useCallback(() => {
     tearleads.session.logout();
   }, [tearleads]);
@@ -96,9 +110,26 @@ function useCryptoAuthActions(tearleads: ReturnType<typeof useTearleads>) {
         return false;
       }
 
+      // The SDK refuses a sign-in while the local database is not ready: the
+      // install's device key is stored there, and it never signs in with a
+      // root key instead. So a login waits for a database that is still
+      // opening, as one is after a log out that emptied it, and asks again
+      // for one that gave up, rather than fail without sending a request.
+      const signingFingerprint = tearleads.identity.signingFingerprint;
+      if (signingFingerprint) {
+        try {
+          await ensureIdentityDatabaseReady(signingFingerprint);
+        } catch (error) {
+          throw new SignInDatabaseUnavailableError(error);
+        }
+        if (tearleads.identity.signingFingerprint !== signingFingerprint) {
+          return false;
+        }
+      }
+
       return tearleads.session.login(challengeHex, twoFactor);
     },
-    [tearleads],
+    [ensureIdentityDatabaseReady, tearleads],
   );
   const login = useCallback(() => authenticate(), [authenticate]);
   const loginWithSecondFactor = useCallback(
@@ -361,7 +392,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
   });
   const sessionRestoreSettled =
     checkedPersistedSessionFingerprint === signingFingerprint;
-  const actions = useCryptoAuthActions(tearleads);
+  const actions = useCryptoAuthActions(tearleads, ensureIdentityDatabaseReady);
   const prepareForRestoreReload = usePrepareForRestoreReload({
     localPersistence: localSessionPersistence,
     restoreSettled: sessionRestoreSettled,

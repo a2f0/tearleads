@@ -15,7 +15,13 @@ import {
 test("crypto session context changes only with its exposed state", async () => {
   const login = mock((_challengeHex?: string) => Promise.resolve(true));
   const logout = mock(() => undefined);
-  const identity = { signingKeyPair: {} as object | null };
+  const identity = {
+    signingFingerprint: null as string | null,
+    signingKeyPair: {} as object | null,
+  };
+  const ensureIdentityReady = mock((_signingFingerprint: string) =>
+    Promise.resolve(),
+  );
   // The provider subscribes to the session store more than once (snapshot and
   // acknowledgment), so the mock must fan out like the real listener set.
   const sessionListeners = new Set<() => void>();
@@ -65,7 +71,7 @@ test("crypto session context changes only with its exposed state", async () => {
     ),
     spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
       client: null,
-      ensureIdentityReady: () => Promise.resolve(),
+      ensureIdentityReady,
       status: "idle",
     } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
@@ -126,11 +132,48 @@ test("crypto session context changes only with its exposed state", async () => {
     });
     expect(login.mock.calls).toEqual([[undefined], ["challenge"], [undefined]]);
 
+    // With an identity, a login waits for its database before the SDK is
+    // asked: the SDK refuses a sign-in while the database is not ready.
+    expect(ensureIdentityReady).not.toHaveBeenCalled();
+    identity.signingFingerprint = "fingerprint";
+    const databaseReady = Promise.withResolvers<void>();
+    ensureIdentityReady.mockImplementationOnce(() => databaseReady.promise);
+    let waiting: Promise<boolean> | undefined;
+    await act(async () => {
+      waiting = firstValue.login();
+      await Promise.resolve();
+    });
+    expect(ensureIdentityReady.mock.calls).toEqual([["fingerprint"]]);
+    expect(login).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      databaseReady.resolve();
+      expect(await waiting).toBe(true);
+    });
+    expect(login).toHaveBeenCalledTimes(4);
+
+    // An identity replaced while its database opened is not signed in.
+    ensureIdentityReady.mockImplementationOnce(async () => {
+      identity.signingFingerprint = "another-fingerprint";
+    });
+    await act(async () => {
+      expect(await firstValue.login()).toBe(false);
+    });
+    // A database that will not open refuses the login by name.
+    ensureIdentityReady.mockImplementationOnce(() =>
+      Promise.reject(new Error("SQLite database failed to initialize.")),
+    );
+    await act(async () => {
+      await expect(firstValue.login()).rejects.toMatchObject({
+        name: "SignInDatabaseUnavailableError",
+      });
+    });
+    expect(login).toHaveBeenCalledTimes(4);
+
     identity.signingKeyPair = null;
     await act(async () => {
       expect(await firstValue?.login()).toBe(false);
     });
-    expect(login).toHaveBeenCalledTimes(3);
+    expect(login).toHaveBeenCalledTimes(4);
 
     firstValue?.logout();
     expect(logout).toHaveBeenCalledTimes(1);
