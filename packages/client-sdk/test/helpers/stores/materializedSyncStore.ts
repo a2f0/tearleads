@@ -159,14 +159,19 @@ export async function openMaterializedSyncStore(
 ) {
   const fixture = await createMaterializedSyncFixture();
   const database = await createTestExecSql(name);
-  await defaultDocumentsPersistence.ensureSchema(database.execSql);
-  const runtime = createOnlineDocumentsRuntime({
-    apiClient: createApiClient(fixture, database.execSql),
-    execSql: database.execSql,
-    fixture,
-  });
-  const document = await createDocument(name);
-  return { database, document, fixture, runtime };
+  try {
+    await defaultDocumentsPersistence.ensureSchema(database.execSql);
+    const runtime = createOnlineDocumentsRuntime({
+      apiClient: createApiClient(fixture, database.execSql),
+      execSql: database.execSql,
+      fixture,
+    });
+    const document = await createDocument(name);
+    return { database, document, fixture, runtime };
+  } catch (error) {
+    database.close();
+    throw error;
+  }
 }
 
 /** One remote sync pass of `state`, with nothing pending to send. */
