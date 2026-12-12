@@ -179,8 +179,8 @@ type RevenueCatWorkflowDeps = Parameters<
 >[3];
 
 /**
- * A one-period purchase of `fields.product_id` for `organizationId`, made by
- * `appUserId` at `at` and delivered straight to the workflow.
+ * A one-period purchase event for `organizationId`, made by `appUserId` at
+ * `at`; `fields` supplies the store and product and overrides any default.
  */
 export function revenuecatPurchaseEvent(
   owner: {
@@ -267,12 +267,12 @@ export async function withMutedConsoleError<T>(
 export async function expectUnclaimedRetry(
   event: RevenueCatWebhookEvent,
   reason: string,
-  deps?: RevenueCatWorkflowDeps,
 ): Promise<void> {
   await withMutedConsoleError(async () => {
-    expect(
-      await runRevenueCatWebhookWorkflow(db, event, undefined, deps),
-    ).toEqual({ reason, status: "retry" });
+    expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual({
+      reason,
+      status: "retry",
+    });
   });
   const [claim] = await db
     .select({ id: revenuecatWebhookEvents.id })

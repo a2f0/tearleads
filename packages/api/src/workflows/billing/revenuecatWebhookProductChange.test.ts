@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
 import {
   applyInitialRevenueCatPurchase,
@@ -107,8 +108,8 @@ test("a Stripe product change is acknowledged as provider-managed", async () => 
     original_transaction_id: "sub_stripe_subscription",
     product_id: "price_solo",
     store: "STRIPE",
-    type: "PRODUCT_CHANGE" as const,
-  };
+    type: "PRODUCT_CHANGE",
+  } satisfies RevenueCatWebhookEvent;
 
   await withMutedConsoleError(async (errorSpy) => {
     expect(await runRevenueCatWebhookWorkflow(db, change)).toEqual({
