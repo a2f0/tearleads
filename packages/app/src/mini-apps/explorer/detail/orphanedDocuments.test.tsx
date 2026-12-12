@@ -42,7 +42,6 @@ test("the orphan recovery collection queries null scope without folder actions",
   const view = render(
     <ExplorerContainerDetail
       containerNodes={[node]}
-      documentAvatarSource={null}
       contextTarget={null}
       currentOrganizationId="org-1"
       currentSigningFingerprint={null}

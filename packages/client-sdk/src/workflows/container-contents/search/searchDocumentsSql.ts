@@ -1,3 +1,4 @@
+import { documentAvatarColumnSql } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import {
   CONTAINER_SEARCH_CONTENT_TABLE,
   CONTAINER_SEARCH_FTS_TRIGRAM_TABLE,
@@ -365,6 +366,7 @@ export function buildMatchedItemsDetailSelectSql(params: {
         m.document_kind AS document_kind,
         m.type_sort AS type_sort,
         m.icon AS icon,
+        ${documentAvatarColumnSql("m.item_id")},
         m.title AS title,
         m.updated_at AS updated_at,
         ${structuredTextSql} AS structured_text,
@@ -398,6 +400,7 @@ export function buildMatchedItemsDetailSelectSql(params: {
         NULL AS document_kind,
         m.type_sort AS type_sort,
         m.icon AS icon,
+        NULL AS avatar,
         m.title AS title,
         m.updated_at AS updated_at,
         '' AS structured_text,

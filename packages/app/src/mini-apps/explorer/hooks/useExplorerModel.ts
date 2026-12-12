@@ -7,10 +7,6 @@ import type {
   DocumentSummary,
 } from "@tearleads/client-sdk";
 import { type ReactNode, useEffect, useMemo } from "react";
-import {
-  type DocumentAvatarSource,
-  useDocumentAvatarSource,
-} from "../../../document-types/shared/avatar/documentAvatarSource";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { useDomainStructuralSyncActive } from "../../../providers/sdk/useDomainSyncSnapshot";
@@ -82,7 +78,6 @@ interface ExplorerModel {
   documentListRevision: number;
   documentLinkProjectionVersion: number;
   onRecoveryChanged: () => void;
-  documentAvatarSource: DocumentAvatarSource;
   documentQueries: ContainerDocumentQueries;
   documentSummaries: ReadonlyArray<DocumentSummary>;
   documentVersionCopy: ExplorerPanelState["documentVersionCopy"];
@@ -174,12 +169,6 @@ export function useExplorerModel(
   // never removes contacts, so it needs no Trash resolver.
   const contactsStore = useContactsStoreForContainer(contactsContainerId);
   const contactsSnapshot = useTearleadsExternalStoreSnapshot(contactsStore);
-  // Every listed document whose kind keeps a photo gallery (contacts,
-  // appliances, tools) shows its avatar in place of the kind's glyph.
-  const documentAvatarSource = useDocumentAvatarSource(
-    appData,
-    documentQueries,
-  );
   const currentSelfContactLocalId = useMemo(
     () =>
       findCurrentSelfContactLocalId(
@@ -439,7 +428,6 @@ export function useExplorerModel(
     purgeDocument,
     documentLinkProjectionVersion,
     documentListRevision,
-    documentAvatarSource,
     documentQueries,
     documentSummaries,
     documentVersionCopy,

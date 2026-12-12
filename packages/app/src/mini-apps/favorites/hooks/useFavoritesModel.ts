@@ -15,10 +15,6 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  type DocumentAvatarSource,
-  useDocumentAvatarSource,
-} from "../../../document-types/shared/avatar/documentAvatarSource";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { explorerDocumentRouteContainerId } from "../../../stores/explorer/orphanedDocuments";
@@ -47,7 +43,6 @@ export interface FavoritesModel {
   readonly currentSelfContactLocalId: string | null;
   readonly currentSigningFingerprint: string | null;
   readonly currentUserId: string | null;
-  readonly documentAvatarSource: DocumentAvatarSource;
   readonly error: string | null;
   readonly isLoading: boolean;
   readonly isRefreshing: boolean;
@@ -406,10 +401,6 @@ export function useFavoritesModel(): FavoritesModel {
     visibleContainerIds,
   } = useFavoritesContainerContext(appData);
   const documentQueries = useDomainDocumentQueries(appData);
-  const documentAvatarSource = useDocumentAvatarSource(
-    appData,
-    documentQueries,
-  );
   const { documentLocalIds, hasContainerFavorites } =
     useFavoriteTargetSummary(favorites);
 
@@ -466,7 +457,6 @@ export function useFavoritesModel(): FavoritesModel {
     currentSelfContactLocalId,
     currentSigningFingerprint: appData.crypto.signingFingerprint,
     currentUserId: appData.auth.userId,
-    documentAvatarSource,
     error:
       documentLoadState.status === "error" ? documentLoadState.message : null,
     isLoading:

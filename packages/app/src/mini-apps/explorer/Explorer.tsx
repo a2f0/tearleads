@@ -163,7 +163,6 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
       dbReady={dbReady}
       canMutateDocumentLinks={model.canMutateDocumentLinks}
       canShareWithPeer={model.canShareWithPeer}
-      documentAvatarSource={model.documentAvatarSource}
       contextTarget={model.contextMenuState.contextMenu?.id ?? null}
       currentOrganizationId={appData.auth.organizationId}
       currentSigningFingerprint={appData.crypto.signingFingerprint}

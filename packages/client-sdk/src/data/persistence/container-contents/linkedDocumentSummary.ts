@@ -1,6 +1,7 @@
 import { canWriteEffectiveAccessLevel } from "../../keying/accessLevel";
 import type { ExecSql } from "../../sqlite/sqlSchema";
 import type { ContainerRecord } from "./containerPersistence";
+import { documentAvatarColumnSql } from "./documentAvatarColumn";
 
 /** Canonical identity lookup shared by the view and its transactional write guard. */
 export async function loadLinkedDocumentSummaryRow(
@@ -9,7 +10,8 @@ export async function loadLinkedDocumentSummaryRow(
 ) {
   const rows = await execSql(
     `SELECT d.local_id, d.document_id, ? AS container_id,
-      d.document_kind, d.icon, d.title, d.updated_at,
+      d.document_kind, d.icon, ${documentAvatarColumnSql("d.local_id")},
+      d.title, d.updated_at,
       stored.access_state_hash, stored.effective_access_level
     FROM document_projection d
     INNER JOIN documents stored ON stored.app_kind = 'documents'

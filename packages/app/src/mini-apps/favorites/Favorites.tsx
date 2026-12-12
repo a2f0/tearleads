@@ -26,10 +26,7 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { shouldFoldCompactRows } from "../../components/mini-app/MiniAppTable";
 import { useMiniAppVirtualWindow } from "../../components/mini-app/virtual/MiniAppVirtual";
-import {
-  type DocumentAvatarCandidate,
-  useDocumentRowAvatarUrls,
-} from "../shared/explorer-items/documentAvatar";
+import { useListedDocumentAvatarUrls } from "../../document-types/shared/avatar/useListedDocumentAvatarUrls";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { FavoritesContextMenu } from "./context-menu/FavoritesContextMenu";
 import { useFavoritesRoutedChromeActions } from "./FavoritesRoutedChrome";
@@ -43,9 +40,7 @@ import "./Favorites.css";
 
 const FAVORITES_ITEM_VIEW_STORAGE_KEY = "tearleads.favorites:item-view";
 
-function collectDocumentAvatarCandidates(
-  rows: ReadonlyArray<ContainerItemRow>,
-): ReadonlyArray<DocumentAvatarCandidate> {
+function documentRowsOf(rows: ReadonlyArray<ContainerItemRow>) {
   return rows.filter(
     (row): row is Extract<ContainerItemRow, { itemKind: "document" }> =>
       row.itemKind === "document",
@@ -169,14 +164,11 @@ function FavoritesContent() {
       ),
     [model.rows, viewport.itemRange.limit, viewport.itemRange.offset],
   );
-  const avatarCandidates = useMemo(
-    () => collectDocumentAvatarCandidates(visibleRows),
+  const visibleDocuments = useMemo(
+    () => documentRowsOf(visibleRows),
     [visibleRows],
   );
-  const avatarUrlByLocalId = useDocumentRowAvatarUrls(
-    model.documentAvatarSource,
-    avatarCandidates,
-  );
+  const avatarUrlByLocalId = useListedDocumentAvatarUrls(visibleDocuments);
   const { closeContextMenu, contextMenu, handleItemContextMenu, menuRow } =
     useFavoritesItemContextMenu(model.rows);
 

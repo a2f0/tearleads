@@ -1,5 +1,6 @@
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
 import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
+import type { DocumentListAvatar } from "../../../data/documents/documentSummary";
 import type {
   DocumentBlameRange,
   DocumentCharacterBlameSummary,
@@ -16,6 +17,8 @@ export type DocumentInfoRemoteMode = "if-synced" | "never";
 
 export interface DocumentInfoLocalDetails {
   accessEpoch: number | null;
+  /** The document's avatar once its bytes are on this device; absent without one. */
+  avatar?: DocumentListAvatar;
   accessStateHash: string | null;
   containerId: string | null;
   documentId: string | null;

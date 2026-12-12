@@ -1,5 +1,6 @@
 import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
 import { syncContainerSearchIndex } from "../../../data/persistence/container-contents/containerSearchIndexPersistence";
+import { readDocumentListAvatar } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import {
   readRowNonEmptyString,
@@ -99,7 +100,9 @@ function mapSearchResultRow(
     };
   }
 
+  const avatar = readDocumentListAvatar(row);
   return {
+    ...(avatar ? { avatar } : {}),
     containerId: readRowString(row, "container_id"),
     documentId: readRowNonEmptyString(row, "document_id"),
     documentKind: readRowString(row, "document_kind"),
