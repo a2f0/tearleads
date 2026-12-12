@@ -16,6 +16,7 @@ import {
   localIntents,
 } from "../../data/sqlite/schema";
 import {
+  documentAvatarProjection,
   documentProjection,
   documentProjectionText,
 } from "../../data/sqlite/schema/documentProjectionSchema";
@@ -192,6 +193,9 @@ test("replacement reset folds pre-hydrated containers, metadata history, and doc
       { localId: "old-local-doc", text: "base\nfrom-device-2\n" },
       { localId: derivedDocId, text: "base\nfrom-device-1\n" },
     ]);
+    await db
+      .insert(documentAvatarProjection)
+      .values({ localId: "old-local-doc", slotId: "contact-photos:1" });
 
     const result = await clearRemoteSyncState(execSql, {
       organizationId: oldOrganizationId,
@@ -274,6 +278,8 @@ test("replacement reset folds pre-hydrated containers, metadata history, and doc
       .from(documentProjection)
       .where(eq(documentProjection.localId, derivedDocId));
     expect(mergedProjection?.title).toBe("base");
+    // The folded document's rows go with it, its avatar row included.
+    expect(await db.select().from(documentAvatarProjection)).toEqual([]);
     reader.free();
     for (const doc of [
       baseMeta,
@@ -429,6 +435,9 @@ test("replacement reset moves canonical self_contact_v1 rows off their canonical
       localId: canonicalLocalId,
       text: "Owner Bio",
     });
+    await db
+      .insert(documentAvatarProjection)
+      .values({ localId: canonicalLocalId, slotId: "contact-photos:1" });
     selfDoc.free();
 
     await clearRemoteSyncState(execSql, {
@@ -477,6 +486,10 @@ test("replacement reset moves canonical self_contact_v1 rows off their canonical
         .from(documentHistoryUpdates)
         .where(eq(documentHistoryUpdates.origin, "outbox")),
     ).toEqual([expect.objectContaining({ localId: expectedDerivedDocId })]);
+    // Its avatar moves with it.
+    expect(await db.select().from(documentAvatarProjection)).toEqual([
+      { localId: expectedDerivedDocId, slotId: "contact-photos:1" },
+    ]);
   } finally {
     close();
   }

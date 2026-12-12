@@ -25,7 +25,8 @@ pub struct AvatarAttachment<'a> {
 
 /// The gallery slot whose photos a document kind may choose as its avatar;
 /// `None` for kinds without a photo gallery. Matches each app definition's
-/// `photos.slotId`.
+/// `photos.slotId`, which `rustDocumentProjectorAvatar.test.ts` in
+/// `packages/app-domain` checks.
 #[must_use]
 pub fn avatar_gallery_slot(document_kind: &str) -> Option<&'static str> {
     match document_kind {

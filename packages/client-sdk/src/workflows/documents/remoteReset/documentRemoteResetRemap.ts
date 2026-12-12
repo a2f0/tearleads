@@ -20,6 +20,7 @@ import {
 } from "../../../data/sqlite/schema";
 import { documentRecordedAttachmentSlots } from "../../../data/sqlite/schema/documentAttachmentSightingSchema";
 import {
+  documentAvatarProjection,
   documentProjection,
   documentProjectionText,
 } from "../../../data/sqlite/schema/documentProjectionSchema";
@@ -295,6 +296,7 @@ async function deleteFoldedOldDocumentRows(input: {
   ]);
   for (const table of [
     documentAttachmentBlobProjection,
+    documentAvatarProjection,
     documentPendingAttachments,
     documentProjectionText,
     documentProjection,
@@ -379,7 +381,8 @@ async function refreshMergedDocumentProjection(input: {
     })
     .run();
   await saveDocumentAvatarProjections(tx, [
-    { avatarSlotId: projected.avatarSlotId, id: existingLocalId },
+    // The merge rewrites the kind, so a kind without avatars clears the row.
+    { avatarSlotId: projected.avatarSlotId ?? null, id: existingLocalId },
   ]);
   // Deleting the search and calendar index rows marks the merged document for
   // re-indexing on the next backfill pass (which uses the host's projectors).
@@ -481,6 +484,7 @@ export async function remapArchivedCanonicalDocumentLocalIds(input: {
     for (const table of [
       documentProjection,
       documentProjectionText,
+      documentAvatarProjection,
       documentAttachmentBlobProjection,
       documentPendingAttachments,
     ] as const) {
