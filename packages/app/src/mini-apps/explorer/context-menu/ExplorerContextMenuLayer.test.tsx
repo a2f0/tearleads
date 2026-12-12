@@ -226,6 +226,25 @@ test("contacts container context menu opens container info", () => {
   ).toBeNull();
 });
 
+// Like every other menu action, New Contact is left out, not greyed, when the
+// folder forbids it; the Contacts toolbar does the same.
+test("contacts container context menu leaves out a forbidden New Contact", () => {
+  const view = render(
+    <ExplorerContextMenuLayerHarness
+      canCreateContactContextMenuNode={false}
+      containerContextMenuVariant="contacts"
+    />,
+  );
+
+  expect(
+    view.getAllByRole("button").map((button) => button.textContent),
+  ).toEqual([
+    EXPLORER_LABELS.searchFolderAction,
+    EXPLORER_LABELS.documentInfoGetInfoAction,
+    EXPLORER_LABELS.addToFavoritesAction,
+  ]);
+});
+
 test("system container context menu hides unavailable actions", () => {
   const view = render(
     <ExplorerContextMenuLayerHarness

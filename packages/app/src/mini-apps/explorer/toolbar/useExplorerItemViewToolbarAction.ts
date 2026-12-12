@@ -11,8 +11,9 @@ const EXPLORER_ITEM_VIEW_SWITCH_LABELS: MiniAppItemViewSwitchLabels = {
   rows: EXPLORER_LABELS.itemViewSwitchToRows,
 };
 
-// Right of the container's Get Info (100) and left of the hub's Sync entry
-// point (50); the toolbar orders highest priority first.
+// Right of the folder's own toolbar actions (see EXPLORER_CONTAINER_ACTIONS)
+// and left of the hub's Sync entry point (50); the toolbar orders highest
+// priority first.
 const EXPLORER_ITEM_VIEW_ACTION_PRIORITY = 75;
 
 /** The item list's view switch (see {@link useMiniAppItemViewToolbarAction}). */

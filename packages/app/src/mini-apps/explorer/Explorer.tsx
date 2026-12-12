@@ -336,7 +336,7 @@ function ExplorerContent() {
   );
   const toolbarUpload = useExplorerToolbarUpload(model.uploadManager);
   const itemView = useExplorerItemViewState();
-  useExplorerRoutedChromeActions({
+  const selectionToolbar = useExplorerRoutedChromeActions({
     historyCanGoBack,
     itemView,
     model,
@@ -398,6 +398,7 @@ function ExplorerContent() {
         </MiniAppStatus>
       )}
       {toolbarUpload.input}
+      {selectionToolbar}
       <BlobPickProvider
         loadBlobInfo={model.loadBlobInfo}
         openBlobBrowserRoute={routeState.openBlobBrowserRoute}
