@@ -1,13 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  createMockApiClient,
-  createMockRequestFailure,
-  createTestExecSql,
-} from "@tearleads/test-utils";
+import { createTestExecSql } from "@tearleads/test-utils";
 import { DOCUMENT_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
-import { createPendingUpdateRecord } from "../../../../test/helpers/data/documentFixtures";
-import { createDocumentPurgeProof } from "../../../../test/helpers/workflows/documentPurge";
-import { syncRemoteDocumentWithoutImportValidationForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/documentSync";
+import {
+  createDocumentPurgeProof,
+  syncAfterDocumentNotFound,
+} from "../../../../test/helpers/workflows/documentPurge";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
 
 test("purge proof for the same document id in another organization fails closed", async () => {
@@ -29,58 +26,45 @@ test("purge proof for the same document id in another organization fails closed"
 
   try {
     await expect(
-      syncRemoteDocument({
-        apiClient: createMockApiClient({
+      syncAfterDocumentNotFound(
+        local,
+        execSql,
+        {
+          code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+          endpoint: "submit",
           getDocumentPurgeProof: async () => {
             proofFetches += 1;
             return foreignProof;
           },
-          getDocumentWriterProjection: async () => {
-            throw new Error("Unexpected writer projection fetch");
-          },
-          syncDocument: async () => {
-            throw new Error("Expected syncDocumentResult failure");
-          },
-          syncDocumentResult: async () =>
-            createMockRequestFailure({
-              code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-              message: "Document not found",
-              status: 404,
-            }),
-        }),
-        author: local.author,
-        documentId: local.writerProjection.documentId,
-        execSql,
-        localVersionVector: null,
-        onRemoteDocumentDeleted: ({ documentId }) => {
-          deletedDocumentIds.push(documentId);
+          message: "Document not found",
         },
-        pendingUpdates: [createPendingUpdateRecord()],
-        resolveProjectionUserKey: Object.assign(
-          async (userId: string) =>
-            (await local.resolveProjectionUserKey(userId)) ??
-            foreign.resolveProjectionUserKey(userId),
-          {
-            userDeviceChain: async (
-              identity: Parameters<
-                NonNullable<
-                  typeof local.resolveProjectionUserKey.userDeviceChain
-                >
-              >[0],
-            ) =>
-              (await local.resolveProjectionUserKey.userDeviceChain?.(
-                identity,
-              )) ??
-              (await foreign.resolveProjectionUserKey.userDeviceChain?.(
-                identity,
-              )) ??
-              null,
+        {
+          onRemoteDocumentDeleted: ({ documentId }) => {
+            deletedDocumentIds.push(documentId);
           },
-        ),
-        resolveWriterPublicKey: async () => null,
-        targetSecretKey: local.secretKey,
-        writerProjection: local.writerProjection,
-      }),
+          resolveProjectionUserKey: Object.assign(
+            async (userId: string) =>
+              (await local.resolveProjectionUserKey(userId)) ??
+              foreign.resolveProjectionUserKey(userId),
+            {
+              userDeviceChain: async (
+                identity: Parameters<
+                  NonNullable<
+                    typeof local.resolveProjectionUserKey.userDeviceChain
+                  >
+                >[0],
+              ) =>
+                (await local.resolveProjectionUserKey.userDeviceChain?.(
+                  identity,
+                )) ??
+                (await foreign.resolveProjectionUserKey.userDeviceChain?.(
+                  identity,
+                )) ??
+                null,
+            },
+          ),
+        },
+      ),
     ).rejects.toMatchObject({ code: "object_mismatch" });
 
     expect(proofFetches).toBe(1);
