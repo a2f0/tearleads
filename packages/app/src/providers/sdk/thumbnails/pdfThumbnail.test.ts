@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import {
-  isUnreadablePdfError,
   type OpenPdf,
   renderPdfThumbnails,
+  unreadablePdfRefusal,
 } from "./pdfThumbnail";
 
 function named(name: string, message = name): Error {
@@ -50,16 +50,25 @@ const renderFailing = (error: Error) =>
 const input = { bytes: new Uint8Array([1]), edges: [192, 640] };
 
 test("only what pdf.js 6 raises for a file it cannot read is unreadable", () => {
-  for (const error of [
-    named("InvalidPDFException"),
-    named("PasswordException"),
+  for (const [error, refusal] of [
+    [
+      named("InvalidPDFException"),
+      { errorName: "InvalidPDFException", refused: "unreadable-pdf" },
+    ],
+    [
+      named("PasswordException"),
+      { errorName: "PasswordException", refused: "password-pdf" },
+    ],
     // The worker wraps other parse failures, such as a FormatError, so.
-    named("UnknownErrorException", "Bad FCHECK in flate stream"),
-    new Error("Invalid page request."),
-  ]) {
-    expect([error.message, isUnreadablePdfError(error)]).toEqual([
+    [
+      named("UnknownErrorException", "Bad FCHECK in flate stream"),
+      { errorName: "UnknownErrorException", refused: "unreadable-pdf" },
+    ],
+    [new Error("Invalid page request."), { refused: "no-pages" }],
+  ] as const) {
+    expect([error.message, unreadablePdfRefusal(error)]).toEqual([
       error.message,
-      true,
+      refusal,
     ]);
   }
   // Names pdf.js no longer raises, a worker that failed to load, and a
@@ -70,21 +79,26 @@ test("only what pdf.js 6 raises for a file it cannot read is unreadable", () => 
     new Error("Setting up fake worker failed"),
     new TypeError("Cannot read properties of null (reading 'save')"),
   ]) {
-    expect([error.message, isUnreadablePdfError(error)]).toEqual([
+    expect([error.message, unreadablePdfRefusal(error)]).toEqual([
       error.message,
-      false,
+      null,
     ]);
   }
-  expect(isUnreadablePdfError("PasswordException")).toBe(false);
+  expect(unreadablePdfRefusal("PasswordException")).toBeNull();
 });
 
-test("a damaged, locked, or empty PDF draws nothing and is not retried", async () => {
-  for (const unreadable of [
-    failingOpen(named("PasswordException")),
-    pageFailing(new Error("Invalid page request.")),
-    pageFailing(named("UnknownErrorException", "Pages tree is broken")),
-  ]) {
-    expect(await renderPdfThumbnails(input, unreadable.open)).toBeNull();
+test("a damaged, locked, or empty PDF is refused, saying why", async () => {
+  for (const [unreadable, refused] of [
+    [failingOpen(named("PasswordException")), "password-pdf"],
+    [pageFailing(new Error("Invalid page request.")), "no-pages"],
+    [
+      pageFailing(named("UnknownErrorException", "Pages tree is broken")),
+      "unreadable-pdf",
+    ],
+  ] as const) {
+    expect(await renderPdfThumbnails(input, unreadable.open)).toEqual(
+      expect.objectContaining({ refused }),
+    );
     expect(unreadable.destroyed()).toBeGreaterThan(0);
   }
 });
@@ -128,7 +142,10 @@ test("a cancelled draw rejects, whatever it failed with", async () => {
 
 test("a failed teardown never replaces the draw's own result or error", async () => {
   const locked = failingOpen(named("PasswordException"), true);
-  expect(await renderPdfThumbnails(input, locked.open)).toBeNull();
+  expect(await renderPdfThumbnails(input, locked.open)).toEqual({
+    errorName: "PasswordException",
+    refused: "password-pdf",
+  });
 
   const broken = failingOpen(new Error("worker failed to load"), true);
   await expect(renderPdfThumbnails(input, broken.open)).rejects.toThrow(

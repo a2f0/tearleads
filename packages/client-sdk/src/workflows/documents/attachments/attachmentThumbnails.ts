@@ -7,11 +7,18 @@ import {
   BLOB_THUMBNAIL_EDGES,
   BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
   BLOB_THUMBNAIL_SIZES,
+  type BlobThumbnailRenderer,
+  type BlobThumbnailRenderRequest,
   type BlobThumbnailRuntime,
   type BlobThumbnailSize,
   blobThumbnailSourceType,
   blobThumbnailStorageKey,
   type RenderedBlobThumbnails,
+  reportedThumbnailSourceType,
+  type ThumbnailDrawFacts,
+  type ThumbnailDrawMeasurement,
+  type ThumbnailDrawStage,
+  type ThumbnailNotDrawnReason,
 } from "../../../data/blobs/blobThumbnails";
 import {
   type BlobThumbnailStatus,
@@ -20,13 +27,18 @@ import {
   readReadyBlobThumbnailMimeType,
   recordBlobThumbnail,
 } from "../../../data/persistence/documents/attachmentThumbnailRows";
+import { readUserTimingClock } from "../../../data/shared/userTiming";
 import {
   type ExecSql,
   runSerializedSqlMutation,
 } from "../../../data/sqlite/sqlSchema";
 import { runSerializedDocumentBlobMutation } from "./blobMutationLock";
 
-export type AttachmentThumbnailOutcome = BlobThumbnailStatus | "skipped";
+/** `failed` leaves no record, so a later pass tries the source again. */
+export type AttachmentThumbnailOutcome =
+  | BlobThumbnailStatus
+  | "failed"
+  | "skipped";
 
 export interface AttachmentThumbnailSource {
   readonly mimeType: string | null;
@@ -36,13 +48,65 @@ export interface AttachmentThumbnailSource {
 
 const EDGES = BLOB_THUMBNAIL_SIZES.map((size) => BLOB_THUMBNAIL_EDGES[size]);
 
-function usableRendering(
-  rendered: RenderedBlobThumbnails | null,
-): RenderedBlobThumbnails | null {
-  return rendered?.images.length === EDGES.length &&
+type Rendering =
+  | { readonly status: "drawn"; readonly rendered: RenderedBlobThumbnails }
+  | {
+      readonly status: "refused";
+      readonly reason: ThumbnailNotDrawnReason;
+      readonly errorName: string | null;
+    };
+
+function refused(
+  reason: ThumbnailNotDrawnReason,
+  errorName: string | null = null,
+): Rendering {
+  return { errorName, reason, status: "refused" };
+}
+
+function isUsable(rendered: RenderedBlobThumbnails): boolean {
+  return (
+    rendered.images.length === EDGES.length &&
     rendered.images.every((image) => image.byteLength > 0)
-    ? rendered
-    : null;
+  );
+}
+
+async function renderSource(
+  renderer: BlobThumbnailRenderer,
+  request: BlobThumbnailRenderRequest,
+): Promise<Rendering> {
+  if (request.source.byteLength > BLOB_THUMBNAIL_MAX_SOURCE_BYTES)
+    return refused("too-large");
+  const result = await renderer.render(request);
+  if (result === null) return refused("unspecified");
+  if ("refused" in result)
+    return refused(result.refused, result.errorName ?? null);
+  return isUsable(result)
+    ? { rendered: result, status: "drawn" }
+    : refused("unusable");
+}
+
+// The draw a stored rendering reports: its images, or why there were none.
+function storedDraw(
+  rendering: Rendering,
+  facts: ThumbnailDrawFacts,
+  renderMs: number,
+): ThumbnailDrawMeasurement {
+  if (rendering.status === "refused")
+    return {
+      ...facts,
+      errorName: rendering.errorName,
+      outcome: "refused",
+      reason: rendering.reason,
+    };
+  const { images, mimeType } = rendering.rendered;
+  return {
+    ...facts,
+    outcome: "drawn",
+    renderMs,
+    storeMs: facts.elapsedMs - renderMs,
+    thumbnailBytes: images.reduce((sum, image) => sum + image.byteLength, 0),
+    thumbnailType: mimeType,
+  };
 }
 
 async function storeThumbnails(input: {
@@ -85,21 +149,75 @@ async function storeThumbnails(input: {
   });
 }
 
-/**
- * Draws and stores a held attachment's thumbnails, unless the device setting
- * is off, the host draws none, or the type gets none. A source too large or
- * one the renderer cannot draw is recorded as unrenderable; a renderer that
- * throws leaves no record, so a later backfill tries again.
- */
-export async function generateAttachmentThumbnails(input: {
+interface GenerateInput {
   readonly blobStore: BlobStore;
   readonly execSql: ExecSql;
+  /** Told each draw's outcome and timings; skipped work is not a draw. */
+  readonly onDraw?: ((draw: ThumbnailDrawMeasurement) => void) | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly source: AttachmentThumbnailSource;
   readonly thumbnails: BlobThumbnailRuntime | undefined;
-}): Promise<AttachmentThumbnailOutcome> {
-  const { blobStore, execSql, signal, thumbnails } = input;
+}
+
+// Draws, stores, and reports one source; `stage` follows the work, so a
+// failure reports where it stopped.
+async function drawAndStore(
+  input: GenerateInput & { readonly thumbnails: BlobThumbnailRuntime },
+  renderer: BlobThumbnailRenderer,
+  mimeType: string,
+): Promise<AttachmentThumbnailOutcome> {
+  const { blobStore, execSql, onDraw, signal, thumbnails } = input;
   const { source, storageKey } = input.source;
+  const startedAt = readUserTimingClock();
+  const facts = (): ThumbnailDrawFacts => ({
+    elapsedMs: readUserTimingClock() - startedAt,
+    sourceBytes: source.byteLength,
+    sourceType: reportedThumbnailSourceType(mimeType),
+  });
+  let stage: ThumbnailDrawStage = "store";
+  try {
+    await ensureBlobThumbnailTables(execSql);
+    stage = "render";
+    const rendering = await renderSource(renderer, {
+      edges: EDGES,
+      mimeType,
+      signal,
+      source,
+    });
+    const renderMs = readUserTimingClock() - startedAt;
+    stage = "store";
+    const outcome = await storeThumbnails({
+      blobStore,
+      execSql,
+      rendered: rendering.status === "drawn" ? rendering.rendered : null,
+      signal,
+      storageKey,
+      thumbnails,
+    });
+    // Work stopped, or a source reclaimed meanwhile, was not a draw.
+    if (outcome === "skipped") return outcome;
+    onDraw?.(storedDraw(rendering, facts(), renderMs));
+    if (outcome === "ready") thumbnails.notifyChanged(storageKey);
+    return outcome;
+  } catch (error) {
+    // A draw stopped because its work was no longer wanted did not fail.
+    if (signal?.aborted) return "skipped";
+    onDraw?.({ ...facts(), error, outcome: "failed", stage });
+    return "failed";
+  }
+}
+
+/**
+ * Draws and stores a held attachment's thumbnails, unless the device setting
+ * is off, the host draws none, or the type gets none. A source too large or
+ * one the renderer cannot draw is recorded as unrenderable. A renderer or
+ * store that throws leaves no record and resolves `failed`, so a later
+ * backfill tries again.
+ */
+export async function generateAttachmentThumbnails(
+  input: GenerateInput,
+): Promise<AttachmentThumbnailOutcome> {
+  const { signal, thumbnails } = input;
   const mimeType = blobThumbnailSourceType(input.source.mimeType);
   const renderer = thumbnails?.renderer;
   if (
@@ -110,23 +228,41 @@ export async function generateAttachmentThumbnails(input: {
     signal?.aborted
   )
     return "skipped";
-  await ensureBlobThumbnailTables(execSql);
-  const rendered =
-    source.byteLength > BLOB_THUMBNAIL_MAX_SOURCE_BYTES
-      ? null
-      : usableRendering(
-          await renderer.render({ edges: EDGES, mimeType, signal, source }),
-        );
-  const outcome = await storeThumbnails({
-    blobStore,
-    execSql,
-    rendered,
-    signal,
-    storageKey,
-    thumbnails,
+  return drawAndStore({ ...input, thumbnails }, renderer, mimeType);
+}
+
+/**
+ * Opens a held source and draws its thumbnails, reporting a source that
+ * could not be opened as a failure to read it. Never rejects.
+ */
+export async function drawHeldAttachmentThumbnails(
+  input: Omit<GenerateInput, "source"> & {
+    readonly mimeType: string | null;
+    readonly storageKey: string;
+  },
+): Promise<AttachmentThumbnailOutcome> {
+  const { blobStore, mimeType, signal, storageKey } = input;
+  const startedAt = readUserTimingClock();
+  let source: BlobByteSource | null;
+  try {
+    source = await blobStore.openByteSource(storageKey);
+  } catch (error) {
+    if (signal?.aborted) return "skipped";
+    input.onDraw?.({
+      elapsedMs: readUserTimingClock() - startedAt,
+      error,
+      outcome: "failed",
+      sourceBytes: null,
+      sourceType: reportedThumbnailSourceType(mimeType),
+      stage: "read",
+    });
+    return "failed";
+  }
+  if (!source) return "skipped";
+  return generateAttachmentThumbnails({
+    ...input,
+    source: { mimeType, source, storageKey },
   });
-  if (outcome === "ready") thumbnails.notifyChanged(storageKey);
-  return outcome;
 }
 
 /**

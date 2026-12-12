@@ -218,11 +218,18 @@ test("an image whose header claims too many pixels is never decoded", async () =
       mimeType: "image/png",
     });
 
-  expect(await draw(png(30_000, 30_000))).toBeNull();
-  expect(await draw(of([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+  expect(await draw(png(30_000, 30_000))).toEqual({
+    refused: "too-many-pixels",
+  });
+  expect(await draw(of([0x89, 0x50, 0x4e, 0x47]))).toEqual({
+    refused: "malformed",
+  });
   expect(decoded).toBe(0);
   // A size within the limit reaches the decoder.
-  expect(await draw(png(4032, 3024))).toBeNull();
+  expect(await draw(png(4032, 3024))).toEqual({
+    errorName: "InvalidStateError",
+    refused: "undecodable",
+  });
   expect(decoded).toBe(1);
 });
 
@@ -240,11 +247,14 @@ test("only data the browser cannot decode is undrawable; other failures retry", 
       edges: [192],
       mimeType: "image/png",
     });
-  expect(await draw()).toBeNull();
+  expect(await draw()).toEqual({
+    errorName: "InvalidStateError",
+    refused: "undecodable",
+  });
   // Names other engines use for data they cannot decode.
   for (const name of ["EncodingError", "NotSupportedError"]) {
     failure = new DOMException("cannot decode", name);
-    expect([name, await draw()]).toEqual([name, null]);
+    expect(await draw()).toEqual({ errorName: name, refused: "undecodable" });
   }
   failure = new DOMException("no memory", "UnknownError");
   await expect(draw()).rejects.toThrow("no memory");

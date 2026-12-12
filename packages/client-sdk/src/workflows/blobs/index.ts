@@ -34,12 +34,19 @@ export {
 } from "../../data/blobs/blobContracts";
 export {
   BLOB_THUMBNAIL_EDGES,
+  type BlobThumbnailRefusal,
+  type BlobThumbnailRefusalReason,
   type BlobThumbnailRenderer,
   type BlobThumbnailRenderRequest,
   type BlobThumbnailSize,
   blobThumbnailNamespace,
   isBlobThumbnailSourceType,
   type RenderedBlobThumbnails,
+  type ThumbnailDraw,
+  type ThumbnailDrawRun,
+  type ThumbnailDrawStage,
+  type ThumbnailDrawTrigger,
+  type ThumbnailNotDrawnReason,
 } from "../../data/blobs/blobThumbnails";
 export {
   type CoLocatedRustBlobExecutor,

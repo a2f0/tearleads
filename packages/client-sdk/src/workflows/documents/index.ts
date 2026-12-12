@@ -72,11 +72,15 @@ export {
 export { backfillAttachmentThumbnails } from "./attachments/attachmentThumbnailBackfill";
 export {
   type AttachmentThumbnail,
-  generateAttachmentThumbnails,
+  drawHeldAttachmentThumbnails,
   readAttachmentThumbnail,
 } from "./attachments/attachmentThumbnails";
 export { runSerializedDocumentBlobMutation } from "./attachments/blobMutationLock";
 export { reclaimDocumentOrphanBlobs } from "./attachments/orphanBlobReclaims";
+export {
+  createThumbnailDrawRun,
+  type ThumbnailDrawSink,
+} from "./attachments/thumbnailDrawLog";
 export { resolveDocumentCreateAuthor } from "./author";
 export {
   backfillDocumentCalendarIndex,

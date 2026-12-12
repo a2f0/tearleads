@@ -77,9 +77,36 @@ export interface RenderedBlobThumbnails {
 }
 
 /**
+ * Why a renderer declined a source. Trying again cannot help, so the source
+ * is recorded as unrenderable.
+ */
+export type BlobThumbnailRefusalReason =
+  /** Its leading bytes are not the format its type declares. */
+  | "mismatched-type"
+  /** Its image header is missing or malformed. */
+  | "malformed"
+  /** Its header declares more pixels than a thumbnail source may decode to. */
+  | "too-many-pixels"
+  /** The image decoder rejected it: damaged, or a format it does not read. */
+  | "undecodable"
+  /** The PDF reader could not read it. */
+  | "unreadable-pdf"
+  /** The PDF is password-protected. */
+  | "password-pdf"
+  /** The PDF has no first page. */
+  | "no-pages";
+
+export interface BlobThumbnailRefusal {
+  readonly refused: BlobThumbnailRefusalReason;
+  /** The decoder's error name, such as `EncodingError`, when one refused it. */
+  readonly errorName?: string | undefined;
+}
+
+/**
  * Host port that draws thumbnails: an image scaled down, or a PDF's first
- * page. Resolves null when the source cannot be drawn (an unsupported or
- * damaged file); rejects only for a failure worth trying again later.
+ * page. Resolves a refusal, saying why, when the source cannot be drawn (an
+ * unsupported or damaged file), or null when it gives no reason; rejects only
+ * for a failure worth trying again later.
  *
  * Sources include attachments other people shared, drawn before anyone opens
  * them, so a host draws them as untrusted input: off the main thread where it
@@ -88,7 +115,100 @@ export interface RenderedBlobThumbnails {
 export interface BlobThumbnailRenderer {
   render(
     request: BlobThumbnailRenderRequest,
-  ): Promise<RenderedBlobThumbnails | null>;
+  ): Promise<RenderedBlobThumbnails | BlobThumbnailRefusal | null>;
+}
+
+/** What started a draw: a committed upload or download, or a backfill pass. */
+export type ThumbnailDrawTrigger = "commit" | "backfill";
+
+/** Where a failed draw stopped: reading the source, drawing, or storing. */
+export type ThumbnailDrawStage = "read" | "render" | "store";
+
+/**
+ * Why a source was not drawn, without failing: the renderer's refusal, a
+ * source over `BLOB_THUMBNAIL_MAX_SOURCE_BYTES` (`too-large`), images the
+ * SDK could not use (`unusable`), or a renderer that gave no reason.
+ */
+export type ThumbnailNotDrawnReason =
+  | BlobThumbnailRefusalReason
+  | "too-large"
+  | "unusable"
+  | "unspecified";
+
+/** What every draw reports, whatever its outcome. */
+export interface ThumbnailDrawFacts {
+  /**
+   * The source's type, from a fixed list (`image/other` for the rest), never
+   * the sharer's own text or the attachment's name.
+   */
+  readonly sourceType: string;
+  /** The source's size, or null when it could not be opened. */
+  readonly sourceBytes: number | null;
+  /** From the start of the draw to its outcome. */
+  readonly elapsedMs: number;
+}
+
+/** One draw's outcome and timings, as the workflow measured it. */
+export type ThumbnailDrawMeasurement = ThumbnailDrawFacts &
+  (
+    | {
+        readonly outcome: "drawn";
+        readonly renderMs: number;
+        readonly storeMs: number;
+        /** Every size's bytes together. */
+        readonly thumbnailBytes: number;
+        readonly thumbnailType: string;
+      }
+    | {
+        readonly outcome: "refused";
+        readonly reason: ThumbnailNotDrawnReason;
+        readonly errorName: string | null;
+      }
+    | {
+        readonly outcome: "failed";
+        readonly stage: ThumbnailDrawStage;
+        /** What was thrown; a later pass tries the source again. */
+        readonly error: unknown;
+      }
+  );
+
+/** One attempted draw, as `Thumbnails.subscribeDraws` announces it. */
+export type ThumbnailDraw = ThumbnailDrawMeasurement & {
+  readonly trigger: ThumbnailDrawTrigger;
+};
+
+/** Collects a run's draws: `finish` once no more are coming. */
+export interface ThumbnailDrawRun {
+  readonly record: (draw: ThumbnailDrawMeasurement) => void;
+  readonly finish: () => void;
+}
+
+// The types a draw reports by name; any other image type is `image/other`.
+const REPORTED_SOURCE_TYPES = new Set([
+  "application/pdf",
+  "image/apng",
+  "image/avif",
+  "image/bmp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/tiff",
+  "image/vnd.microsoft.icon",
+  "image/webp",
+  "image/x-icon",
+]);
+
+/**
+ * A source's type as a draw reports it. The sharer chooses the type, and
+ * after `image/` it is free text, so only well-known types keep their name.
+ */
+export function reportedThumbnailSourceType(mimeType: string | null): string {
+  const type = blobThumbnailSourceType(mimeType);
+  if (type === null) return "other";
+  return REPORTED_SOURCE_TYPES.has(type) ? type : "image/other";
 }
 
 /** What a workflow needs to draw, store, and announce a source's thumbnails. */
@@ -104,6 +224,11 @@ export interface BlobThumbnailRuntime {
    * disposed. Work queued before then reads it to stop.
    */
   readonly scopeSignal: () => AbortSignal;
+  /**
+   * Starts a run of draws (a backfill pass, or the draws queued by commits
+   * until that queue empties), which logs and announces each one.
+   */
+  readonly startDraws: (trigger: ThumbnailDrawTrigger) => ThumbnailDrawRun;
   /** The identity's thumbnail namespace, bound to the current session. */
   readonly store: BlobStore;
 }

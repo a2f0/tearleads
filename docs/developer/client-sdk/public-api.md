@@ -104,11 +104,11 @@ store opener.
 
 ## Thumbnails
 
-`TearleadsOptions.thumbnailRenderer` (`BlobThumbnailRenderer`),
-`TearleadsOptions.thumbnailsEnabled`, and `tearleads.thumbnails` (`Thumbnails`,
-`ThumbnailBackfillPhase`, `AttachmentThumbnail`) draw and serve a local cache
-of attachment thumbnails.
-[Attachment thumbnails](thumbnails.md) describes them.
+`TearleadsOptions.thumbnailRenderer` (`BlobThumbnailRenderer`,
+`BlobThumbnailRefusal`), `TearleadsOptions.thumbnailsEnabled`, and
+`tearleads.thumbnails` (`Thumbnails`, `ThumbnailBackfillPhase`,
+`AttachmentThumbnail`, `ThumbnailDraw`) draw, serve, log thumbnails:
+[Attachment thumbnails](thumbnails.md).
 
 ## Public API Entry Points
 

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   blobThumbnailSourceType,
   isBlobThumbnailSourceType,
+  reportedThumbnailSourceType,
 } from "./blobThumbnails";
 
 test("a source's type is read without case, parameters, or surrounding space", () => {
@@ -24,4 +25,20 @@ test("a source's type is read without case, parameters, or surrounding space", (
     expect(blobThumbnailSourceType(mimeType)).toBe(drawnAs);
     expect(isBlobThumbnailSourceType(mimeType)).toBe(drawnAs !== null);
   }
+});
+
+test("a draw names only well-known source types", () => {
+  const cases: Array<[string | null, string]> = [
+    ["image/png", "image/png"],
+    ["IMAGE/JPEG; q=1", "image/jpeg"],
+    ["application/pdf", "application/pdf"],
+    ["image/heic", "image/heic"],
+    // After `image/` the sharer writes what they like: never repeated.
+    ["image/x-quarterly-results", "image/other"],
+    ["image/svg+xml", "other"],
+    ["text/plain", "other"],
+    [null, "other"],
+  ];
+  for (const [mimeType, reported] of cases)
+    expect(reportedThumbnailSourceType(mimeType)).toBe(reported);
 });

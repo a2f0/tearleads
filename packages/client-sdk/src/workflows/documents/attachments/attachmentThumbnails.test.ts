@@ -10,8 +10,10 @@ import {
 import { createBlobByteSource } from "../../../data/blobs/blobContracts";
 import {
   BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
+  type BlobThumbnailRenderer,
   type BlobThumbnailRuntime,
   blobThumbnailStorageKey,
+  type ThumbnailDrawMeasurement,
 } from "../../../data/blobs/blobThumbnails";
 import { createMemoryBlobStore } from "../../../data/blobs/memoryBlobStore";
 import { defaultDocumentProjectorRegistry } from "../../../data/documents/documentKinds";
@@ -19,6 +21,7 @@ import { createDomainScope } from "../../../data/shared/domainScope";
 import type { DocumentsWorkflowRuntimeGroups } from "../runtime";
 import {
   deleteAttachmentThumbnails,
+  drawHeldAttachmentThumbnails,
   generateAttachmentThumbnails,
   readAttachmentThumbnail,
 } from "./attachmentThumbnails";
@@ -293,3 +296,122 @@ for (const thumbnailStoreFails of [false, true])
       );
     });
   });
+
+/** Draws one held source and returns its outcome and what it reported. */
+async function drawReporting(input: {
+  readonly byteLength?: number;
+  readonly renderer: BlobThumbnailRenderer;
+  readonly failStore?: boolean;
+}) {
+  let result: {
+    readonly draws: ThumbnailDrawMeasurement[];
+    readonly outcome: string;
+    readonly rows: unknown[];
+  } = { draws: [], outcome: "", rows: [] };
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    await blobStore.writeBytes("source", bytes(1));
+    const { thumbnails } = createThumbnails(input.renderer);
+    if (input.failStore)
+      thumbnails.store.writeBytes = async () => {
+        throw new DOMException("The disk is full.", "QuotaExceededError");
+      };
+    const draws: ThumbnailDrawMeasurement[] = [];
+    const outcome = await generateAttachmentThumbnails({
+      blobStore,
+      execSql,
+      onDraw: (draw) => draws.push(draw),
+      source: {
+        mimeType: "image/png",
+        source: {
+          byteLength: input.byteLength ?? 1,
+          read: async () => bytes(1),
+        },
+        storageKey: "source",
+      },
+      thumbnails,
+    });
+    result = { draws, outcome, rows: await thumbnailRows(execSql) };
+  });
+  return result;
+}
+
+test("each draw reports its outcome, and a failure leaves no record", async () => {
+  const refusing = createRenderer(() => "refuse").renderer;
+  const throwing = createRenderer(() => "throw").renderer;
+  const unspecified = createRenderer(() => "unrenderable").renderer;
+  const oneImage: BlobThumbnailRenderer = {
+    render: async () => ({ images: [bytes(1)], mimeType: "image/webp" }),
+  };
+  const drawn = await drawReporting({ renderer: createRenderer().renderer });
+  expect(drawn.outcome).toBe("ready");
+  expect(drawn.draws).toEqual([
+    expect.objectContaining({
+      outcome: "drawn",
+      sourceBytes: 1,
+      sourceType: "image/png",
+      thumbnailBytes: 2,
+      thumbnailType: "image/webp",
+    }),
+  ]);
+  const refusals = [
+    [refusing, 1, "undecodable", "EncodingError"],
+    [unspecified, 1, "unspecified", null],
+    [oneImage, 1, "unusable", null],
+    [refusing, BLOB_THUMBNAIL_MAX_SOURCE_BYTES + 1, "too-large", null],
+  ] as const;
+  for (const [renderer, byteLength, reason, errorName] of refusals) {
+    const refused = await drawReporting({ byteLength, renderer });
+    expect(refused.outcome).toBe("unrenderable");
+    expect(refused.draws).toEqual([
+      expect.objectContaining({ errorName, outcome: "refused", reason }),
+    ]);
+  }
+  const renderFailure = await drawReporting({ renderer: throwing });
+  expect(renderFailure.outcome).toBe("failed");
+  expect(renderFailure.rows).toEqual([]);
+  expect(renderFailure.draws).toEqual([
+    expect.objectContaining({ outcome: "failed", stage: "render" }),
+  ]);
+  const storeFailure = await drawReporting({
+    failStore: true,
+    renderer: createRenderer().renderer,
+  });
+  expect(storeFailure.outcome).toBe("failed");
+  expect(storeFailure.rows).toEqual([]);
+  expect(storeFailure.draws).toEqual([
+    expect.objectContaining({ outcome: "failed", stage: "store" }),
+  ]);
+});
+
+test("a held source that cannot be opened is a failure to read it", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    blobStore.openByteSource = async () => {
+      throw new Error("read failed");
+    };
+    const { renderer, requests } = createRenderer();
+    const { thumbnails } = createThumbnails(renderer);
+    const draws: ThumbnailDrawMeasurement[] = [];
+
+    const outcome = await drawHeldAttachmentThumbnails({
+      blobStore,
+      execSql,
+      mimeType: "application/pdf",
+      onDraw: (draw) => draws.push(draw),
+      storageKey: "source",
+      thumbnails,
+    });
+
+    expect(outcome).toBe("failed");
+    expect(requests).toEqual([]);
+    expect(draws).toEqual([
+      expect.objectContaining({
+        outcome: "failed",
+        sourceBytes: null,
+        sourceType: "application/pdf",
+        stage: "read",
+      }),
+    ]);
+  });
+});

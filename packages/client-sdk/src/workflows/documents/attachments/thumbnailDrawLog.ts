@@ -1,0 +1,209 @@
+import {
+  BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
+  type ThumbnailDraw,
+  type ThumbnailDrawMeasurement,
+  type ThumbnailDrawRun,
+  type ThumbnailDrawStage,
+  type ThumbnailDrawTrigger,
+  type ThumbnailNotDrawnReason,
+} from "../../../data/blobs/blobThumbnails";
+import {
+  readUserTimingClock,
+  recordUserTimingEntry,
+} from "../../../data/shared/userTiming";
+
+/** Where a run's lines and draws go. */
+export interface ThumbnailDrawSink {
+  readonly log: (message: string) => void;
+  /** A failed draw's line: shown as an error, with no `Error` attached. */
+  readonly logError: (message: string) => void;
+  readonly notify: (draw: ThumbnailDraw) => void;
+}
+
+// A backfill can visit thousands of sources, and the System Monitor keeps the
+// last thousand lines: a run logs only its first few draws one by one, and
+// its summary counts the rest.
+const DRAWN_LINES_PER_RUN = 5;
+const NOT_DRAWN_LINES_PER_RUN = 10;
+const ERROR_TEXT_LIMIT = 200;
+
+const RUN_LABELS: Record<ThumbnailDrawTrigger, string> = {
+  backfill: "A backfill pass",
+  commit: "Uploads and downloads",
+};
+
+const STAGE_LABELS: Record<ThumbnailDrawStage, string> = {
+  read: "reading it",
+  render: "drawing it",
+  store: "storing it",
+};
+
+const REASON_LABELS: Record<ThumbnailNotDrawnReason, string> = {
+  "mismatched-type": "its bytes are not the format its type declares",
+  malformed: "its image header is malformed",
+  "no-pages": "the PDF has no pages",
+  "password-pdf": "the PDF is password-protected",
+  "too-large": `it is over the ${formatBytes(BLOB_THUMBNAIL_MAX_SOURCE_BYTES)} source limit`,
+  "too-many-pixels": "it declares more pixels than a thumbnail may decode",
+  undecodable: "the image decoder rejected it",
+  "unreadable-pdf": "the PDF reader could not read it",
+  unspecified: "the renderer could not draw it",
+  unusable: "the renderer returned images that could not be used",
+};
+
+/** A size in bytes, as the System Monitor shows sizes. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+/** A duration: milliseconds below a second, else seconds. */
+export function formatDuration(ms: number): string {
+  return ms < 1000
+    ? `${Math.round(ms)} ms`
+    : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+}
+
+function describeSource(draw: ThumbnailDrawMeasurement): string {
+  const size =
+    draw.sourceBytes === null ? "size unknown" : formatBytes(draw.sourceBytes);
+  return `${draw.sourceType} (${size})`;
+}
+
+// The first line of what was thrown, bounded. Renderers see only bytes, never
+// a name, so their errors carry none.
+function describeError(error: unknown): string {
+  const text =
+    error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  const line = text.split("\n", 1)[0] ?? "";
+  return line.length > ERROR_TEXT_LIMIT
+    ? `${line.slice(0, ERROR_TEXT_LIMIT)}…`
+    : line;
+}
+
+/** The line one draw logs. */
+export function describeThumbnailDraw(draw: ThumbnailDrawMeasurement): string {
+  const source = describeSource(draw);
+  const elapsed = formatDuration(draw.elapsedMs);
+  switch (draw.outcome) {
+    case "drawn":
+      return `Thumbnails: drew ${source} in ${elapsed}: render ${formatDuration(draw.renderMs)}, store ${formatDuration(draw.storeMs)}; ${formatBytes(draw.thumbnailBytes)} of ${draw.thumbnailType}.`;
+    case "refused": {
+      const cause = draw.errorName ? ` (${draw.errorName})` : "";
+      return `Thumbnails: did not draw ${source} after ${elapsed}: ${REASON_LABELS[draw.reason]}${cause}.`;
+    }
+    case "failed":
+      return `Thumbnails: could not draw ${source} while ${STAGE_LABELS[draw.stage]}, after ${elapsed}; a later pass tries again: ${describeError(draw.error)}`;
+  }
+}
+
+function median(values: ReadonlyArray<number>): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? (sorted[middle] ?? 0)
+    : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+}
+
+interface RunTally {
+  readonly drawnMs: Map<string, number[]>;
+  drawn: number;
+  failed: number;
+  refused: number;
+  omitted: number;
+}
+
+function describeTypes(drawnMs: Map<string, number[]>): string {
+  return [...drawnMs.entries()]
+    .sort(([a, x], [b, y]) => y.length - x.length || (a < b ? -1 : 1))
+    .map(
+      ([type, times]) =>
+        ` ${type}: ${times.length} drawn, median ${formatDuration(median(times))}, slowest ${formatDuration(Math.max(...times))}.`,
+    )
+    .join("");
+}
+
+function describeRun(
+  trigger: ThumbnailDrawTrigger,
+  tally: RunTally,
+  elapsedMs: number,
+): string {
+  const total = tally.drawn + tally.refused + tally.failed;
+  const omitted = tally.omitted
+    ? ` ${tally.omitted} of their lines were left out.`
+    : "";
+  return `Thumbnails: ${RUN_LABELS[trigger]} drew ${tally.drawn} of ${total} sources in ${formatDuration(elapsedMs)}; ${tally.refused} not drawn, ${tally.failed} failed.${describeTypes(tally.drawnMs)}${omitted}`;
+}
+
+function recordTiming(
+  trigger: ThumbnailDrawTrigger,
+  draw: ThumbnailDrawMeasurement,
+  endMs: number,
+): void {
+  recordUserTimingEntry({
+    endMs,
+    failed: draw.outcome === "failed",
+    name: `Thumbnail: ${draw.sourceType}`,
+    properties: [
+      ["outcome", draw.outcome],
+      ["trigger", trigger],
+      ["source", describeSource(draw)],
+    ],
+    startMs: endMs - draw.elapsedMs,
+    track: "Thumbnails",
+  });
+}
+
+/**
+ * A run of draws: each is announced and timed on the DevTools "Thumbnails"
+ * track; the first few are logged one by one, and a run of more than one ends
+ * with a summary of every draw, with each type's median and slowest times.
+ */
+export function createThumbnailDrawRun(
+  trigger: ThumbnailDrawTrigger,
+  sink: ThumbnailDrawSink,
+  clock: () => number = readUserTimingClock,
+): ThumbnailDrawRun {
+  const startedAt = clock();
+  const tally: RunTally = {
+    drawn: 0,
+    drawnMs: new Map(),
+    failed: 0,
+    omitted: 0,
+    refused: 0,
+  };
+  let finished = false;
+  return {
+    record(draw) {
+      sink.notify({ ...draw, trigger });
+      recordTiming(trigger, draw, clock());
+      if (draw.outcome === "drawn") {
+        tally.drawn += 1;
+        const times = tally.drawnMs.get(draw.sourceType) ?? [];
+        times.push(draw.elapsedMs);
+        tally.drawnMs.set(draw.sourceType, times);
+      } else tally[draw.outcome === "failed" ? "failed" : "refused"] += 1;
+      const logged =
+        draw.outcome === "drawn"
+          ? tally.drawn <= DRAWN_LINES_PER_RUN
+          : tally.refused + tally.failed <= NOT_DRAWN_LINES_PER_RUN;
+      if (!logged) tally.omitted += 1;
+      else if (draw.outcome === "failed")
+        sink.logError(describeThumbnailDraw(draw));
+      else sink.log(describeThumbnailDraw(draw));
+    },
+    finish() {
+      if (finished) return;
+      finished = true;
+      if (tally.drawn + tally.refused + tally.failed > 1)
+        sink.log(describeRun(trigger, tally, clock() - startedAt));
+    },
+  };
+}

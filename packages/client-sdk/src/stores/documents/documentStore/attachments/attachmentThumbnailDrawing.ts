@@ -1,6 +1,8 @@
-import { errorMessage } from "../../../../data/shared/errorMessage";
-import { isBlobThumbnailSourceType } from "../../../../workflows/blobs";
-import { generateAttachmentThumbnails } from "../../../../workflows/documents";
+import {
+  isBlobThumbnailSourceType,
+  type ThumbnailDrawRun,
+} from "../../../../workflows/blobs";
+import { drawHeldAttachmentThumbnails } from "../../../../workflows/documents";
 import type { DocumentStoreState } from "../state";
 
 type BlobThumbnailRuntime = NonNullable<
@@ -13,33 +15,47 @@ export interface CommittedAttachmentSource {
   readonly storageKey: string;
 }
 
-// One draw at a time per thumbnail store, so a burst of uploads or a large
-// sync queues its renders instead of running them all at once.
-const drawQueues = new WeakMap<BlobThumbnailRuntime, Promise<void>>();
+/**
+ * One thumbnail store's queue: draws run one at a time, so a burst of uploads
+ * or a large sync queues its renders instead of running them all at once.
+ * The draws from the queue's first until it empties are one run, which ends
+ * with a summary.
+ */
+interface DrawQueue {
+  tail: Promise<void>;
+  pending: number;
+  run: ThumbnailDrawRun | null;
+}
+
+const drawQueues = new WeakMap<BlobThumbnailRuntime, DrawQueue>();
+
+function queueFor(thumbnails: BlobThumbnailRuntime): DrawQueue {
+  let queue = drawQueues.get(thumbnails);
+  if (!queue) {
+    queue = { pending: 0, run: null, tail: Promise.resolve() };
+    drawQueues.set(thumbnails, queue);
+  }
+  return queue;
+}
 
 async function drawSource(
   state: DocumentStoreState,
   thumbnails: BlobThumbnailRuntime,
   signal: AbortSignal,
+  run: ThumbnailDrawRun,
   { mimeType, storageKey }: CommittedAttachmentSource,
 ): Promise<void> {
+  if (signal.aborted) return;
   const { blobStore, execSql } = state.runtime.infra;
-  try {
-    if (signal.aborted) return;
-    const source = await blobStore.openByteSource(storageKey);
-    if (!source) return;
-    await generateAttachmentThumbnails({
-      blobStore,
-      execSql,
-      signal,
-      source: { mimeType, source, storageKey },
-      thumbnails,
-    });
-  } catch (error) {
-    state.runtime.util.log(
-      `Thumbnails: could not draw ${storageKey}: ${errorMessage(error)}`,
-    );
-  }
+  await drawHeldAttachmentThumbnails({
+    blobStore,
+    execSql,
+    mimeType,
+    onDraw: run.record,
+    signal,
+    storageKey,
+    thumbnails,
+  });
 }
 
 /**
@@ -61,19 +77,26 @@ export function queueCommittedAttachmentThumbnails(
   if (drawable.length === 0) return;
   // Draws queued before the setting or the open database changes stop.
   const signal = thumbnails.scopeSignal();
-  const previous = drawQueues.get(thumbnails) ?? Promise.resolve();
-  drawQueues.set(
-    thumbnails,
-    previous.then(async () => {
-      for (const source of drawable)
-        await drawSource(state, thumbnails, signal, source);
-    }),
-  );
+  const queue = queueFor(thumbnails);
+  queue.pending += drawable.length;
+  queue.tail = queue.tail.then(async () => {
+    for (const source of drawable) {
+      const run = queue.run ?? thumbnails.startDraws("commit");
+      queue.run = run;
+      // Never rejects, so one source cannot stop the queue.
+      await drawSource(state, thumbnails, signal, run, source);
+      queue.pending -= 1;
+      if (queue.pending === 0) {
+        run.finish();
+        queue.run = null;
+      }
+    }
+  });
 }
 
 /** Resolves once every draw queued so far for this thumbnail store has run. */
 export function settledAttachmentThumbnails(
   thumbnails: BlobThumbnailRuntime,
 ): Promise<void> {
-  return drawQueues.get(thumbnails) ?? Promise.resolve();
+  return drawQueues.get(thumbnails)?.tail ?? Promise.resolve();
 }
