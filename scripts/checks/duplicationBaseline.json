@@ -5,7 +5,7 @@
   "directories": {
     ".": 240,
     "packages/api-cli/src": 181,
-    "packages/api-client/src": 2687,
+    "packages/api-client/src": 2261,
     "packages/api-client/src/client": 390,
     "packages/api-client/src/routes/containers": 132,
     "packages/api-client/test/helpers": 208,
