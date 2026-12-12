@@ -59,6 +59,36 @@ function createThumbnails(
   };
 }
 
+/** An offline document store of `kind` that draws through a recording renderer. */
+async function openThumbnailStore(
+  dbName: string,
+  options: {
+    readonly gate?: Promise<void>;
+    readonly kind: string;
+    readonly localId: string;
+    readonly scope?: AbortController;
+  },
+) {
+  const { close, execSql } = await createTestExecSql(dbName);
+  await ensureDeferredBirthSchema(execSql);
+  const { drawn, thumbnails } = createThumbnails(options.gate, options.scope);
+  const runtime = offlineAttachRuntime({
+    blobStore: createMemoryBlobStore(),
+    canAttach: true,
+    execSql,
+  });
+  const store = createDocumentStore(
+    options.localId,
+    { ...runtime, infra: { ...runtime.infra, thumbnails } },
+    defaultDocumentsPersistence,
+    null,
+    "",
+    options.kind,
+  );
+  expect(await store.ensureInitialized()).toBe(true);
+  return { close, drawn, execSql, store, thumbnails };
+}
+
 async function readyThumbnailKeys(execSql: ExecSql): Promise<string[]> {
   const rows = await execSql(
     "SELECT storage_key FROM blob_thumbnails WHERE status = 'ready' ORDER BY storage_key",
@@ -71,25 +101,11 @@ function file(name: string, mimeType: string, bytes: BlobBytes) {
 }
 
 test("attaching files draws thumbnails for images, not other types", async () => {
-  const { close, execSql } = await createTestExecSql("thumbnail-upload");
+  const { close, drawn, execSql, store, thumbnails } = await openThumbnailStore(
+    "thumbnail-upload",
+    { kind: "note", localId: "thumbnail-note" },
+  );
   try {
-    await ensureDeferredBirthSchema(execSql);
-    const { drawn, thumbnails } = createThumbnails();
-    const runtime = offlineAttachRuntime({
-      blobStore: createMemoryBlobStore(),
-      canAttach: true,
-      execSql,
-    });
-    const store = createDocumentStore(
-      "thumbnail-note",
-      { ...runtime, infra: { ...runtime.infra, thumbnails } },
-      defaultDocumentsPersistence,
-      null,
-      "",
-      "note",
-    );
-    expect(await store.ensureInitialized()).toBe(true);
-
     await store.attachFiles([
       file("photo.png", "image/png", new Uint8Array([1, 2])),
       file("notes.txt", "text/plain", new Uint8Array([3])),
@@ -109,26 +125,12 @@ test("attaching files draws thumbnails for images, not other types", async () =>
 });
 
 test("an attach resolves without waiting for its thumbnails to be drawn", async () => {
-  const { close, execSql } = await createTestExecSql("thumbnail-upload-gate");
+  const gate = Promise.withResolvers<void>();
+  const { close, drawn, execSql, store, thumbnails } = await openThumbnailStore(
+    "thumbnail-upload-gate",
+    { kind: "note", localId: "thumbnail-gated-note", gate: gate.promise },
+  );
   try {
-    await ensureDeferredBirthSchema(execSql);
-    const gate = Promise.withResolvers<void>();
-    const { drawn, thumbnails } = createThumbnails(gate.promise);
-    const runtime = offlineAttachRuntime({
-      blobStore: createMemoryBlobStore(),
-      canAttach: true,
-      execSql,
-    });
-    const store = createDocumentStore(
-      "thumbnail-gated-note",
-      { ...runtime, infra: { ...runtime.infra, thumbnails } },
-      defaultDocumentsPersistence,
-      null,
-      "",
-      "note",
-    );
-    expect(await store.ensureInitialized()).toBe(true);
-
     await store.attachFiles([
       file("photo.png", "image/png", new Uint8Array([1])),
     ]);
@@ -145,25 +147,11 @@ test("an attach resolves without waiting for its thumbnails to be drawn", async 
 });
 
 test("a slot attachment draws its thumbnail", async () => {
-  const { close, execSql } = await createTestExecSql("thumbnail-slot-upload");
+  const { close, drawn, execSql, store, thumbnails } = await openThumbnailStore(
+    "thumbnail-slot-upload",
+    { kind: "pdf", localId: "thumbnail-pdf" },
+  );
   try {
-    await ensureDeferredBirthSchema(execSql);
-    const { drawn, thumbnails } = createThumbnails();
-    const runtime = offlineAttachRuntime({
-      blobStore: createMemoryBlobStore(),
-      canAttach: true,
-      execSql,
-    });
-    const store = createDocumentStore(
-      "thumbnail-pdf",
-      { ...runtime, infra: { ...runtime.infra, thumbnails } },
-      defaultDocumentsPersistence,
-      null,
-      "",
-      "pdf",
-    );
-    expect(await store.ensureInitialized()).toBe(true);
-
     const slotId = "document";
     await store.replaceAttachment(
       slotId,
@@ -254,27 +242,18 @@ test("a downloaded attachment is drawn once its copy is committed", async () => 
 });
 
 test("draws queued before the scope ends write nothing", async () => {
-  const { close, execSql } = await createTestExecSql("thumbnail-scope-end");
+  const gate = Promise.withResolvers<void>();
+  const scope = new AbortController();
+  const { close, drawn, execSql, store, thumbnails } = await openThumbnailStore(
+    "thumbnail-scope-end",
+    {
+      kind: "note",
+      localId: "thumbnail-scoped-note",
+      gate: gate.promise,
+      scope,
+    },
+  );
   try {
-    await ensureDeferredBirthSchema(execSql);
-    const gate = Promise.withResolvers<void>();
-    const scope = new AbortController();
-    const { drawn, thumbnails } = createThumbnails(gate.promise, scope);
-    const runtime = offlineAttachRuntime({
-      blobStore: createMemoryBlobStore(),
-      canAttach: true,
-      execSql,
-    });
-    const store = createDocumentStore(
-      "thumbnail-scoped-note",
-      { ...runtime, infra: { ...runtime.infra, thumbnails } },
-      defaultDocumentsPersistence,
-      null,
-      "",
-      "note",
-    );
-    expect(await store.ensureInitialized()).toBe(true);
-
     await store.attachFiles([
       file("first.png", "image/png", new Uint8Array([1])),
       file("second.png", "image/png", new Uint8Array([2])),

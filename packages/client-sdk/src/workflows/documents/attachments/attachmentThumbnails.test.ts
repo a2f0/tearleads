@@ -3,6 +3,7 @@ import {
   bytes,
   createRenderer,
   createThumbnails,
+  drawFromBytes,
   thumbnailRows,
   withDatabase,
 } from "../../../../test/helpers/workflows/attachmentThumbnailFixtures";
@@ -117,14 +118,11 @@ test("records a source the renderer cannot draw, or one too large, as unrenderab
     const { renderer, requests } = createRenderer(() => "unrenderable");
     const { changed, thumbnails } = createThumbnails(renderer);
 
-    await generateAttachmentThumbnails({
+    await drawFromBytes({
       blobStore,
       execSql,
-      source: {
-        mimeType: "application/pdf",
-        source: createBlobByteSource(bytes(1)),
-        storageKey: "broken",
-      },
+      mimeType: "application/pdf",
+      storageKey: "broken",
       thumbnails,
     });
     await generateAttachmentThumbnails({
@@ -191,14 +189,11 @@ test("deleting a source's thumbnails removes the row and every size", async () =
     await blobStore.writeBytes("photo", bytes(1));
     const { renderer } = createRenderer();
     const { changed, thumbnails } = createThumbnails(renderer);
-    await generateAttachmentThumbnails({
+    await drawFromBytes({
       blobStore,
       execSql,
-      source: {
-        mimeType: "image/png",
-        source: createBlobByteSource(bytes(1)),
-        storageKey: "photo",
-      },
+      mimeType: "image/png",
+      storageKey: "photo",
       thumbnails,
     });
 
@@ -235,14 +230,11 @@ for (const thumbnailStoreFails of [false, true])
       const { renderer } = createRenderer();
       const { thumbnails } = createThumbnails(renderer);
       const logs: string[] = [];
-      await generateAttachmentThumbnails({
+      await drawFromBytes({
         blobStore,
         execSql,
-        source: {
-          mimeType: "image/png",
-          source: createBlobByteSource(bytes(1)),
-          storageKey: "orphan",
-        },
+        mimeType: "image/png",
+        storageKey: "orphan",
         thumbnails,
       });
       await execSql(

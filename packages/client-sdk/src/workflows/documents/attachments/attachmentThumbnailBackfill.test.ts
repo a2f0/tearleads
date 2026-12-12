@@ -3,49 +3,29 @@ import {
   bytes,
   createRenderer,
   createThumbnails,
+  drawFromBytes,
+  holdAttachments,
   insertPendingAttachment,
   insertProjectedAttachment,
   thumbnailRows,
   withDatabase,
 } from "../../../../test/helpers/workflows/attachmentThumbnailFixtures";
-import { createBlobByteSource } from "../../../data/blobs/blobContracts";
 import { blobThumbnailStorageKey } from "../../../data/blobs/blobThumbnails";
 import { createMemoryBlobStore } from "../../../data/blobs/memoryBlobStore";
 import { backfillAttachmentThumbnails } from "./attachmentThumbnailBackfill";
-import {
-  generateAttachmentThumbnails,
-  readAttachmentThumbnail,
-} from "./attachmentThumbnails";
+import { readAttachmentThumbnail } from "./attachmentThumbnails";
 
 test("backfill draws held committed and pending sources without a record", async () => {
   await withDatabase(async (execSql) => {
     const blobStore = createMemoryBlobStore();
-    for (const key of [
-      "a-photo",
-      "b-pdf",
-      "c-text",
-      "c-vector",
-      "d-pending",
-      "f-done",
-    ])
-      await blobStore.writeBytes(key, bytes(1));
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/png",
-      storageKey: "a-photo",
+    await holdAttachments(execSql, blobStore, {
+      "a-photo": "image/png",
+      "b-pdf": "application/pdf",
+      "c-text": "text/plain",
+      // An SVG is a document, not pixels: recorded as unrenderable, never drawn.
+      "c-vector": "image/svg+xml",
     });
-    await insertProjectedAttachment(execSql, {
-      mimeType: "application/pdf",
-      storageKey: "b-pdf",
-    });
-    await insertProjectedAttachment(execSql, {
-      mimeType: "text/plain",
-      storageKey: "c-text",
-    });
-    // An SVG is a document, not pixels: recorded as unrenderable, never drawn.
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/svg+xml",
-      storageKey: "c-vector",
-    });
+    await blobStore.writeBytes("d-pending", bytes(1));
     await insertPendingAttachment(execSql, {
       mimeType: "image/heic",
       storageKey: "d-pending",
@@ -60,10 +40,7 @@ test("backfill draws held committed and pending sources without a record", async
       mimeType: "image/png",
       storageKey: "g-detached",
     });
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/png",
-      storageKey: "f-done",
-    });
+    await holdAttachments(execSql, blobStore, { "f-done": "image/png" });
     await execSql(
       "INSERT INTO blob_thumbnails (storage_key, status) VALUES ('f-done', 'unrenderable')",
     );
@@ -105,13 +82,11 @@ test("backfill draws held committed and pending sources without a record", async
 test("backfill passes over a renderer failure and stops when aborted", async () => {
   await withDatabase(async (execSql) => {
     const blobStore = createMemoryBlobStore();
-    for (const key of ["a", "b", "c"]) {
-      await blobStore.writeBytes(key, bytes(1));
-      await insertProjectedAttachment(execSql, {
-        mimeType: "image/png",
-        storageKey: key,
-      });
-    }
+    await holdAttachments(execSql, blobStore, {
+      a: "image/png",
+      b: "image/png",
+      c: "image/png",
+    });
     const controller = new AbortController();
     const { renderer } = createRenderer(() => "throw");
     const { thumbnails } = createThumbnails(renderer);
@@ -141,21 +116,14 @@ test("backfill passes over a renderer failure and stops when aborted", async () 
 test("a ready row whose file is gone is dropped, so a backfill draws it again", async () => {
   await withDatabase(async (execSql) => {
     const blobStore = createMemoryBlobStore();
-    await blobStore.writeBytes("photo", bytes(1));
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/png",
-      storageKey: "photo",
-    });
+    await holdAttachments(execSql, blobStore, { photo: "image/png" });
     const { renderer, requests } = createRenderer();
     const { changed, thumbnails } = createThumbnails(renderer);
-    await generateAttachmentThumbnails({
+    await drawFromBytes({
       blobStore,
       execSql,
-      source: {
-        mimeType: "image/png",
-        source: createBlobByteSource(bytes(1)),
-        storageKey: "photo",
-      },
+      mimeType: "image/png",
+      storageKey: "photo",
       thumbnails,
     });
     await thumbnails.store.deleteBytes(
@@ -196,11 +164,7 @@ test("a ready row whose file is gone is dropped, so a backfill draws it again", 
 test("a render the pass no longer wants is handed the signal and discarded", async () => {
   await withDatabase(async (execSql) => {
     const blobStore = createMemoryBlobStore();
-    await blobStore.writeBytes("photo", bytes(1));
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/png",
-      storageKey: "photo",
-    });
+    await holdAttachments(execSql, blobStore, { photo: "image/png" });
     const controller = new AbortController();
     // The setting is turned off, or the database changes, mid-render.
     const { renderer, requests } = createRenderer(() => {
@@ -232,19 +196,10 @@ test("a render the pass no longer wants is handed the signal and discarded", asy
 test("backfill draws by the normalized type and records rejected types once", async () => {
   await withDatabase(async (execSql) => {
     const blobStore = createMemoryBlobStore();
-    for (const key of ["shouty", "vector", "pdf-params"])
-      await blobStore.writeBytes(key, bytes(1));
-    await insertProjectedAttachment(execSql, {
-      mimeType: "IMAGE/PNG",
-      storageKey: "shouty",
-    });
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/SVG+XML; charset=utf-8",
-      storageKey: "vector",
-    });
-    await insertProjectedAttachment(execSql, {
-      mimeType: "application/pdf; version=1.7",
-      storageKey: "pdf-params",
+    await holdAttachments(execSql, blobStore, {
+      shouty: "IMAGE/PNG",
+      vector: "image/SVG+XML; charset=utf-8",
+      "pdf-params": "application/pdf; version=1.7",
     });
     const { renderer, requests } = createRenderer();
     const { thumbnails } = createThumbnails(renderer);
@@ -280,11 +235,7 @@ test("backfill draws by the normalized type and records rejected types once", as
 test("a renderer that stops for an aborted pass is not a failure", async () => {
   await withDatabase(async (execSql) => {
     const blobStore = createMemoryBlobStore();
-    await blobStore.writeBytes("photo", bytes(1));
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/png",
-      storageKey: "photo",
-    });
+    await holdAttachments(execSql, blobStore, { photo: "image/png" });
     const controller = new AbortController();
     const { renderer } = createRenderer(() => {
       controller.abort();

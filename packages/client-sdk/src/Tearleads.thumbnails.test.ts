@@ -10,6 +10,18 @@ import {
   Tearleads,
 } from ".";
 import { sqlDocumentsPersistence } from "./data/persistence/documents/documentsPersistence";
+import type { ExecSql } from "./data/sqlite/sqlSchema";
+
+/** A committed PNG attachment stored as `photo`, its bytes not yet held. */
+async function projectPhoto(execSql: ExecSql): Promise<void> {
+  await sqlDocumentsPersistence.ensureSchema(execSql);
+  await execSql(
+    `INSERT INTO document_attachment_blob_projection (
+      local_id, slot_id, storage_key, mime_type, byte_length, content_sha256,
+      updated_at
+    ) VALUES ('doc', 'slot', 'photo', 'image/png', 1, hex(zeroblob(32)), '')`,
+  );
+}
 
 const renderer: BlobThumbnailRenderer = {
   render: async ({ edges }) => ({
@@ -32,13 +44,7 @@ test("the client backfills an identity's held attachments into its thumbnail nam
     thumbnailRenderer: renderer,
   });
   try {
-    await sqlDocumentsPersistence.ensureSchema(execSql);
-    await execSql(
-      `INSERT INTO document_attachment_blob_projection (
-        local_id, slot_id, storage_key, mime_type, byte_length, content_sha256,
-        updated_at
-      ) VALUES ('doc', 'slot', 'photo', 'image/png', 1, hex(zeroblob(32)), '')`,
-    );
+    await projectPhoto(execSql);
     await sdk.identity.importSeedPhrase(
       createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(9)),
     );
@@ -87,13 +93,7 @@ test("a client started with the setting off draws nothing when its database open
     thumbnailsEnabled: false,
   });
   try {
-    await sqlDocumentsPersistence.ensureSchema(execSql);
-    await execSql(
-      `INSERT INTO document_attachment_blob_projection (
-        local_id, slot_id, storage_key, mime_type, byte_length, content_sha256,
-        updated_at
-      ) VALUES ('doc', 'slot', 'photo', 'image/png', 1, hex(zeroblob(32)), '')`,
-    );
+    await projectPhoto(execSql);
     expect(sdk.thumbnails.enabled).toBe(false);
     await sdk.identity.importSeedPhrase(
       createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(8)),
