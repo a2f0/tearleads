@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
@@ -31,7 +32,10 @@ function readPlain(client: ApiClient) {
   return client.getContainerWriterProjection("container-1");
 }
 
-function seedEntry(client: ApiClient, entry: Promise<object | null>) {
+function seedEntry(
+  client: ApiClient,
+  entry: Promise<ContainerWriterProjectionResponse | null>,
+) {
   seedWriterProjectionCache(client, "container", "container-1", entry);
 }
 
@@ -99,7 +103,8 @@ testApiClient(
     query.release();
 
     const client = new ApiClient(apiBaseUrl);
-    const emptyEntry = createDeferred<object | null>();
+    const emptyEntry =
+      createDeferred<ContainerWriterProjectionResponse | null>();
     seedEntry(client, emptyEntry.promise);
 
     const result = readResult(client);

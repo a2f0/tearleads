@@ -142,17 +142,17 @@ const writerProjectionCaches = {
  * Installs `entry` straight into a client's private writer-projection cache,
  * as a read racing the one under test would.
  */
-export function seedWriterProjectionCache(
+export function seedWriterProjectionCache<K extends WriterProjectionKind>(
   client: object,
-  kind: WriterProjectionKind,
+  kind: K,
   id: string,
-  entry: Promise<object | null>,
+  entry: Promise<WriterProjections[K] | null>,
 ): void {
   (
     client as unknown as {
       context: Record<
-        (typeof writerProjectionCaches)[WriterProjectionKind],
-        Map<string, Promise<object | null>>
+        (typeof writerProjectionCaches)[K],
+        Map<string, Promise<WriterProjections[K] | null>>
       >;
     }
   ).context[writerProjectionCaches[kind]].set(id, entry);
