@@ -17,7 +17,8 @@ if [ "$platform" = android ]; then
   CAPACITOR_BUILD_CONFIGURATION=Release-Staging NATIVE_RELEASE_TIER=staging \
     bunx cap sync android
   cd android
-  gradle :app:compileDebugKotlin :app:testDebugUnitTest --no-daemon
+  # Fail on Gradle deprecations, which become errors in the next major Gradle.
+  gradle :app:compileDebugKotlin :app:testDebugUnitTest --no-daemon --warning-mode fail
   exit 0
 fi
 

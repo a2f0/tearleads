@@ -315,7 +315,7 @@ end
 def ios_export_options(team_id, profile_name)
   {
     manageAppVersionAndBuildNumber: false,
-    method: 'app-store',
+    method: 'app-store-connect',
     provisioningProfiles: { NATIVE_APP_IDENTIFIER => profile_name },
     signingStyle: 'manual',
     teamID: team_id,
@@ -455,7 +455,7 @@ platform :ios do
             clean: true,
             configuration: IOS_CONFIGURATION,
             disable_package_automatic_updates: true,
-            export_method: 'app-store',
+            export_method: 'app-store-connect',
             export_options: ios_export_options(team_id, profile_name),
             include_symbols: true,
             output_directory: IOS_OUTPUT_DIR,
