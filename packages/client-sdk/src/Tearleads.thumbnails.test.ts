@@ -114,3 +114,36 @@ test("a client started with the setting off draws nothing when its database open
     await close();
   }
 });
+
+// The app disposes the client before each identity change and keeps using it.
+test("a client disposed for an identity change draws for the next identity", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "tearleads-thumbnails-switch",
+  );
+  const sdk = new Tearleads({
+    blobStoreFactory: () => createMemoryBlobStore(),
+    database: { execSql, id: "tearleads-thumbnails-switch" },
+    logger: quietLogger,
+    thumbnailRenderer: renderer,
+  });
+  try {
+    await projectPhoto(execSql);
+    await sdk.identity.importSeedPhrase(
+      createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(5)),
+    );
+    sdk.dispose();
+    await sdk.identity.importSeedPhrase(
+      createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(6)),
+    );
+    await sdk.blobs.store.writeBytes("photo", new Uint8Array([7]));
+    sdk.thumbnails.requestBackfill();
+
+    await waitFor(
+      async () => (await sdk.thumbnails.read("photo", "small")) !== null,
+      "Expected the next identity's backfill to draw the held attachment.",
+    );
+  } finally {
+    sdk.dispose();
+    await close();
+  }
+});

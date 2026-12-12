@@ -37,7 +37,6 @@ export class Thumbnails {
   private setting: boolean;
   private state: ThumbnailBackfillState;
   private access: ThumbnailRuntimeAccess | null = null;
-  private disposed = false;
   // Aborted when the setting or the open database changes, or on dispose, so
   // draws queued before then stop.
   private scope = new AbortController();
@@ -82,8 +81,7 @@ export class Thumbnails {
     const phase = this.state.phase;
     this.send({ enabled: this.drawing, type: "settingChanged" });
     // The setting changed even when the backfill phase did not.
-    if (!this.disposed && this.state.phase === phase)
-      this.backfillListeners.notify();
+    if (this.state.phase === phase) this.backfillListeners.notify();
   }
 
   /**
@@ -144,16 +142,18 @@ export class Thumbnails {
     this.send({ databaseKey, type: "databaseChanged" });
   }
 
-  /** @internal Ends any pass and ignores later events; the client is going away. */
+  /**
+   * @internal Ends the drawing for the current database: queued draws and any
+   * pass stop, and the backfill waits for the next database. Like
+   * `Tearleads.dispose()`, which the app calls at every identity change, it
+   * leaves the facade usable, so the next identity's database draws again.
+   */
   dispose(): void {
-    this.disposed = true;
-    this.scope.abort();
-    for (const controller of this.controllers.values()) controller.abort();
-    this.controllers.clear();
+    this.resetScope();
+    this.send({ databaseKey: null, type: "databaseChanged" });
   }
 
   private resetScope(): void {
-    if (this.disposed) return;
     this.scope.abort();
     this.scope = new AbortController();
   }
@@ -163,7 +163,6 @@ export class Thumbnails {
   }
 
   private send(event: ThumbnailBackfillEvent): void {
-    if (this.disposed) return;
     const previous = this.state;
     const transition = transitionThumbnailBackfill(previous, event);
     this.state = transition.state;
