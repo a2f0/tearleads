@@ -146,4 +146,26 @@ describe("legacy TS Drizzle SQLite schema parity", () => {
       expect(expected.checks).toHaveLength(0);
     }
   });
+
+  test("lists the same device-local tables as the Rust backup reader", () => {
+    const listed = (path: string, pattern: RegExp): string[] => {
+      const body = readFileSync(resolve(repositoryRoot, path), "utf8").match(
+        pattern,
+      )?.[1];
+      if (!body) throw new Error(`No device-local table list in ${path}`);
+      return [...body.matchAll(/"([a-z_]+)"/g)].map((match) =>
+        String(match[1]),
+      );
+    };
+    const typescript = listed(
+      "packages/client-sdk/src/data/sqlite/schema/userDeviceEnrollmentSchema.ts",
+      /DEVICE_LOCAL_TABLE_NAMES[^=]*= new Set\(\[([^\]]*)\]/,
+    );
+    const rust = listed(
+      "packages/core/crates/tearleads-engine/src/backup/database.rs",
+      /DEVICE_LOCAL_TABLE_NAMES: &\[&str\] = &\[([^\]]*)\]/,
+    );
+    expect(typescript).toContain("blob_thumbnails");
+    expect(rust).toEqual(typescript);
+  });
 });

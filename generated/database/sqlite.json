@@ -118,6 +118,52 @@
       ]
     },
     {
+      "name": "blob_thumbnails",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_attachments.rs",
+      "description": "Which local blobs have thumbnails in the identity's thumbnail namespace.\n\nA row is written after a source's thumbnails are, so a crash between the two\nleaves a source without a row, which the thumbnail backfill draws again. A\nrow goes when orphan reclaim deletes its source's bytes. The thumbnails are\nthis device's cache, so backups neither carry nor replace this table.",
+      "columns": [
+        {
+          "name": "storage_key",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": true,
+          "unique": false,
+          "enumValues": null,
+          "description": "Local blob storage key of the source attachment."
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`ready` when every size was written; `unrenderable` when the\nrenderer could not draw the source, so the backfill does not try again."
+        },
+        {
+          "name": "mime_type",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Encoding shared by the source's thumbnails; null when\n`unrenderable`."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"blob_thumbnails\" (\n  \"storage_key\" TEXT NOT NULL PRIMARY KEY,\n  \"status\" TEXT NOT NULL,\n  \"mime_type\" TEXT\n)"
+      ]
+    },
+    {
       "name": "contact_projection",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/contact_projection.rs",

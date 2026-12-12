@@ -24,9 +24,9 @@ test.each([
     const resume = Promise.withResolvers<void>();
     const stores: ReturnType<typeof createMemoryBlobStore>[] = [];
     const sdk = new Tearleads({
-      blobStoreFactory: () => {
+      blobStoreFactory: (namespace) => {
         const store = createMemoryBlobStore();
-        stores.push(store);
+        if (!namespace.endsWith(".thumbnails")) stores.push(store);
         return store;
       },
       database: {

@@ -33,6 +33,15 @@ export {
   readBlobByteSource,
 } from "../../data/blobs/blobContracts";
 export {
+  BLOB_THUMBNAIL_EDGES,
+  type BlobThumbnailRenderer,
+  type BlobThumbnailRenderRequest,
+  type BlobThumbnailSize,
+  blobThumbnailNamespace,
+  isBlobThumbnailSourceType,
+  type RenderedBlobThumbnails,
+} from "../../data/blobs/blobThumbnails";
+export {
   type CoLocatedRustBlobExecutor,
   type CreateCoLocatedRustBlobStoreOptions,
   createCoLocatedRustBlobStore,

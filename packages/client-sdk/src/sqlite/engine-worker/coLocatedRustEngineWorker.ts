@@ -487,7 +487,7 @@ class CoLocatedRustEngineWorkerHostImpl
 
 /**
  * Creates the browser Dedicated Worker host that co-locates the compiled Rust
- * `tearleads-engine-wasm` module (`loro` + 74-table schema + 26 projectors +
+ * `tearleads-engine-wasm` module (`loro` + 75-table schema + 26 projectors +
  * FTS5 + `.tbu` v19 backup/restore) alongside `sqlite3.wasm` (`opfs-sahpool`
  * + ChaCha20) and synchronous blob storage in a single worker thread.
  */

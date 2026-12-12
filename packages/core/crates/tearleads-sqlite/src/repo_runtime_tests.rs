@@ -3,6 +3,10 @@
 use std::collections::BTreeSet;
 
 use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_client::repos::blob_thumbnails::{
+    BlobThumbnailRecord, BlobThumbnailStatus, delete_blob_thumbnail, get_blob_thumbnail,
+    record_blob_thumbnail,
+};
 use tearleads_client::repos::document_runtime::{
     DocumentLoroWindow, IntentLinkOperation, LoroWindowKind, acknowledge_orphan_blob_reclaim,
     delete_document_loro_state, delete_own_loro_window, forget_attachment_slots,
@@ -177,12 +181,43 @@ fn intent_link_targets_orphan_blobs_and_recorded_attachment_slots() {
     );
 }
 
+#[test]
+fn blob_thumbnails_record_replace_read_and_delete() {
+    let mut db = open_db();
+    assert_eq!(get_blob_thumbnail(&mut db, "photo").unwrap(), None);
+
+    let unrenderable = BlobThumbnailRecord {
+        storage_key: "photo".to_owned(),
+        status: BlobThumbnailStatus::Unrenderable,
+        mime_type: None,
+    };
+    record_blob_thumbnail(&mut db, &unrenderable).unwrap();
+    assert_eq!(
+        get_blob_thumbnail(&mut db, "photo").unwrap(),
+        Some(unrenderable)
+    );
+
+    let ready = BlobThumbnailRecord {
+        storage_key: "photo".to_owned(),
+        status: BlobThumbnailStatus::Ready,
+        mime_type: Some("image/webp".to_owned()),
+    };
+    record_blob_thumbnail(&mut db, &ready).unwrap();
+    assert_eq!(get_blob_thumbnail(&mut db, "photo").unwrap(), Some(ready));
+
+    assert!(delete_blob_thumbnail(&mut db, "photo").unwrap());
+    assert!(!delete_blob_thumbnail(&mut db, "photo").unwrap());
+    assert_eq!(get_blob_thumbnail(&mut db, "photo").unwrap(), None);
+}
+
 const EXPECTED_COVERED_TABLES: &[&str] = &[
     // schema/migrations.rs (1)
     "local_schema_migrations",
     // repos/attachments.rs (2)
     "document_attachment_blob_projection",
     "document_pending_attachments",
+    // repos/blob_thumbnails.rs (1)
+    "blob_thumbnails",
     // repos/calendar.rs (4)
     "document_calendar_index",
     "document_calendar_items",
@@ -298,10 +333,10 @@ fn file_references_table_in_sql(source: &str, table: &str) -> bool {
 }
 
 #[test]
-fn all_74_canonical_sqlite_tables_have_rust_repository_coverage() {
+fn all_75_canonical_sqlite_tables_have_rust_repository_coverage() {
     let covered: BTreeSet<&str> = EXPECTED_COVERED_TABLES.iter().copied().collect();
     let canonical: BTreeSet<&str> = all_tables().into_iter().map(|t| t.name).collect();
-    assert_eq!(canonical.len(), 74);
+    assert_eq!(canonical.len(), 75);
     assert_eq!(
         covered, canonical,
         "every canonical SQLite table must be owned by a Rust repository"

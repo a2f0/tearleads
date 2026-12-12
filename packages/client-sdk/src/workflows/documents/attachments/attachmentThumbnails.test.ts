@@ -1,0 +1,295 @@
+import { expect, test } from "bun:test";
+import {
+  bytes,
+  createRenderer,
+  createThumbnails,
+  drawFromBytes,
+  thumbnailRows,
+  withDatabase,
+} from "../../../../test/helpers/workflows/attachmentThumbnailFixtures";
+import { createBlobByteSource } from "../../../data/blobs/blobContracts";
+import {
+  BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
+  type BlobThumbnailRuntime,
+  blobThumbnailStorageKey,
+} from "../../../data/blobs/blobThumbnails";
+import { createMemoryBlobStore } from "../../../data/blobs/memoryBlobStore";
+import { defaultDocumentProjectorRegistry } from "../../../data/documents/documentKinds";
+import { createDomainScope } from "../../../data/shared/domainScope";
+import type { DocumentsWorkflowRuntimeGroups } from "../runtime";
+import {
+  deleteAttachmentThumbnails,
+  generateAttachmentThumbnails,
+  readAttachmentThumbnail,
+} from "./attachmentThumbnails";
+import { reclaimDocumentOrphanBlobs } from "./orphanBlobReclaims";
+
+test("draws every size, records the encoding, and tells readers", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    await blobStore.writeBytes("photo", bytes(9, 9, 9));
+    const { renderer, requests } = createRenderer();
+    const { changed, thumbnails } = createThumbnails(renderer);
+
+    const outcome = await generateAttachmentThumbnails({
+      blobStore,
+      execSql,
+      source: {
+        mimeType: "image/jpeg",
+        source: createBlobByteSource(bytes(9, 9, 9)),
+        storageKey: "photo",
+      },
+      thumbnails,
+    });
+
+    expect(outcome).toBe("ready");
+    expect(requests.map((request) => request.edges)).toEqual([[192, 640]]);
+    expect(
+      await thumbnails.store.readBytes(
+        blobThumbnailStorageKey("photo", "small"),
+      ),
+    ).toEqual(bytes(1));
+    expect(
+      await thumbnails.store.readBytes(
+        blobThumbnailStorageKey("photo", "large"),
+      ),
+    ).toEqual(bytes(2));
+    expect(await thumbnailRows(execSql)).toEqual([
+      { mime_type: "image/webp", status: "ready", storage_key: "photo" },
+    ]);
+    expect(changed).toEqual(["photo"]);
+    expect(
+      await readAttachmentThumbnail({
+        execSql,
+        size: "large",
+        storageKey: "photo",
+        thumbnails,
+      }),
+    ).toEqual({ bytes: bytes(2), mimeType: "image/webp" });
+  });
+});
+
+test("draws nothing while the setting is off, without a renderer, or for other types", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    await blobStore.writeBytes("source", bytes(1));
+    const source = createBlobByteSource(bytes(1));
+    const { renderer, requests } = createRenderer();
+    const cases: Array<{
+      mimeType: string | null;
+      thumbnails: BlobThumbnailRuntime | undefined;
+    }> = [
+      {
+        mimeType: "image/png",
+        thumbnails: createThumbnails(renderer, false).thumbnails,
+      },
+      { mimeType: "image/png", thumbnails: createThumbnails(null).thumbnails },
+      { mimeType: "image/png", thumbnails: undefined },
+      {
+        mimeType: "text/plain",
+        thumbnails: createThumbnails(renderer).thumbnails,
+      },
+      {
+        mimeType: "image/svg+xml",
+        thumbnails: createThumbnails(renderer).thumbnails,
+      },
+      { mimeType: null, thumbnails: createThumbnails(renderer).thumbnails },
+    ];
+
+    for (const { mimeType, thumbnails } of cases) {
+      expect(
+        await generateAttachmentThumbnails({
+          blobStore,
+          execSql,
+          source: { mimeType, source, storageKey: "source" },
+          thumbnails,
+        }),
+      ).toBe("skipped");
+    }
+    expect(requests).toEqual([]);
+  });
+});
+
+test("records a source the renderer cannot draw, or one too large, as unrenderable", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    await blobStore.writeBytes("broken", bytes(1));
+    await blobStore.writeBytes("huge", bytes(1));
+    const { renderer, requests } = createRenderer(() => "unrenderable");
+    const { changed, thumbnails } = createThumbnails(renderer);
+
+    await drawFromBytes({
+      blobStore,
+      execSql,
+      mimeType: "application/pdf",
+      storageKey: "broken",
+      thumbnails,
+    });
+    await generateAttachmentThumbnails({
+      blobStore,
+      execSql,
+      source: {
+        mimeType: "image/png",
+        source: {
+          byteLength: BLOB_THUMBNAIL_MAX_SOURCE_BYTES + 1,
+          read: async () => bytes(),
+        },
+        storageKey: "huge",
+      },
+      thumbnails,
+    });
+
+    // The oversized source never reaches the renderer.
+    expect(requests).toHaveLength(1);
+    expect(await thumbnailRows(execSql)).toEqual([
+      { mime_type: null, status: "unrenderable", storage_key: "broken" },
+      { mime_type: null, status: "unrenderable", storage_key: "huge" },
+    ]);
+    expect(changed).toEqual([]);
+    expect(
+      await readAttachmentThumbnail({
+        execSql,
+        size: "small",
+        storageKey: "broken",
+        thumbnails,
+      }),
+    ).toBeNull();
+  });
+});
+
+test("stores no thumbnails for a source whose bytes are already gone", async () => {
+  await withDatabase(async (execSql) => {
+    const { renderer } = createRenderer();
+    const { thumbnails } = createThumbnails(renderer);
+
+    const outcome = await generateAttachmentThumbnails({
+      blobStore: createMemoryBlobStore(),
+      execSql,
+      source: {
+        mimeType: "image/png",
+        source: createBlobByteSource(bytes(1)),
+        storageKey: "reclaimed",
+      },
+      thumbnails,
+    });
+
+    expect(outcome).toBe("skipped");
+    expect(await thumbnailRows(execSql)).toEqual([]);
+    expect(
+      await thumbnails.store.readBytes(
+        blobThumbnailStorageKey("reclaimed", "small"),
+      ),
+    ).toBeNull();
+  });
+});
+
+test("deleting a source's thumbnails removes the row and every size", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    await blobStore.writeBytes("photo", bytes(1));
+    const { renderer } = createRenderer();
+    const { changed, thumbnails } = createThumbnails(renderer);
+    await drawFromBytes({
+      blobStore,
+      execSql,
+      mimeType: "image/png",
+      storageKey: "photo",
+      thumbnails,
+    });
+
+    await deleteAttachmentThumbnails({
+      execSql,
+      storageKey: "photo",
+      thumbnails,
+    });
+
+    expect(await thumbnailRows(execSql)).toEqual([]);
+    for (const size of ["small", "large"] as const)
+      expect(
+        await thumbnails.store.readBytes(
+          blobThumbnailStorageKey("photo", size),
+        ),
+      ).toBeNull();
+    expect(changed).toEqual(["photo", "photo"]);
+
+    // Nothing was left to delete, so readers are not told again.
+    await deleteAttachmentThumbnails({
+      execSql,
+      storageKey: "photo",
+      thumbnails,
+    });
+    expect(changed).toEqual(["photo", "photo"]);
+  });
+});
+
+for (const thumbnailStoreFails of [false, true])
+  test(`orphan reclaim deletes a source's thumbnails with its bytes (thumbnail store fails: ${thumbnailStoreFails})`, async () => {
+    await withDatabase(async (execSql) => {
+      const blobStore = createMemoryBlobStore();
+      await blobStore.writeBytes("orphan", bytes(1));
+      const { renderer } = createRenderer();
+      const { thumbnails } = createThumbnails(renderer);
+      const logs: string[] = [];
+      await drawFromBytes({
+        blobStore,
+        execSql,
+        mimeType: "image/png",
+        storageKey: "orphan",
+        thumbnails,
+      });
+      await execSql(
+        "INSERT INTO document_orphan_blob_reclaims (storage_key) VALUES ('orphan')",
+      );
+      const runtime: DocumentsWorkflowRuntimeGroups = {
+        auth: {
+          defaultOrganizationId: null,
+          isAuthenticated: false,
+          organizationId: null,
+          userId: null,
+        },
+        crypto: {
+          encapsulationKeyPair: null,
+          signingFingerprint: null,
+          signingKeyPair: null,
+        },
+        infra: {
+          blobStore,
+          dbStatus: "ready",
+          documentProjectors: defaultDocumentProjectorRegistry,
+          execSql,
+          thumbnails,
+        },
+        state: {
+          containerId: null,
+          domainScope: createDomainScope(),
+          events: [],
+          online: false,
+        },
+        util: {
+          log: (message) => logs.push(message),
+          reportSecurityIncident: async () => undefined,
+        },
+      };
+      if (thumbnailStoreFails)
+        thumbnails.store.deleteBytes = async () => {
+          throw new Error("thumbnail store unavailable");
+        };
+
+      await reclaimDocumentOrphanBlobs(runtime);
+
+      // The cache never holds up reclaiming its source.
+      expect(await blobStore.readBytes("orphan")).toBeNull();
+      expect(
+        await execSql("SELECT storage_key FROM document_orphan_blob_reclaims"),
+      ).toEqual([]);
+      expect(await thumbnailRows(execSql)).toEqual([]);
+      expect(
+        (await thumbnails.store.readBytes(
+          blobThumbnailStorageKey("orphan", "small"),
+        )) === null,
+      ).toBe(!thumbnailStoreFails);
+      expect(logs.some((message) => message.startsWith("Thumbnails:"))).toBe(
+        thumbnailStoreFails,
+      );
+    });
+  });
