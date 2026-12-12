@@ -81,19 +81,28 @@ build_android() {
   fi
   cd "$PKG_ROOT"
   local jni_libs="${OUT_DIR_ARG:-$PKG_ROOT/pkg/mobile/android/jniLibs}"
-  mkdir -p "$jni_libs"
-  cargo ndk -t arm64-v8a -t x86_64 -o "$jni_libs" build --locked --profile release-native -p tearleads-native
+  local target_dir="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
+  cargo ndk -t arm64-v8a -t x86_64 build --locked --profile release-native -p tearleads-native
 
-  local abi prefix clang_bin
+  local abi triple clang_bin
   for pair in "arm64-v8a:aarch64-linux-android" "x86_64:x86_64-linux-android"; do
     abi="${pair%%:*}"
-    prefix="${pair#*:}"
-    clang_bin="$(resolve_android_ndk_clang "$prefix")"
+    triple="${pair#*:}"
+    # Package only the library the app loads. Cargo also builds a shared
+    # library for each cdylib dependency (tearleads-engine-wasm), and
+    # `cargo ndk -o` copied those into jniLibs too.
+    rm -rf "${jni_libs:?}/$abi"
+    mkdir -p "$jni_libs/$abi"
+    cp "$target_dir/$triple/release-native/libtearleads_native.so" "$jni_libs/$abi/"
+    clang_bin="$(resolve_android_ndk_clang "$triple")"
+    # Google Play requires 64-bit libraries of apps targeting Android 15 or
+    # later to align their segments to 16 KB pages.
     "$clang_bin" -shared -fPIC -O2 \
       -I"$PKG_ROOT/include" \
       "$PKG_ROOT/mobile/android/tearleads_jni.c" \
       -L"$jni_libs/$abi" -ltearleads_native \
       -Wl,-soname,libtearleads_native_jni.so \
+      -Wl,-z,max-page-size=16384 \
       -o "$jni_libs/$abi/libtearleads_native_jni.so"
   done
 

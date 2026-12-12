@@ -81,10 +81,11 @@ Android options:
 GOOGLE_PLAY_JSON_KEY_FILE (or SUPPLY_JSON_KEY) can override the default
 .secrets/<tier>/google-play-service-account-admin.json key path.
 
-Android release builds invoke \`packages/core\` \`build:mobile:android\` (requiring
-an Android NDK via ANDROID_NDK_HOME, ANDROID_NDK_ROOT, or ANDROID_HOME/ndk) and
-verify the resulting AAB bundles libtearleads_native.so
-and libtearleads_native_jni.so for arm64-v8a and x86_64.
+Android release builds invoke \`packages/core\` \`build:mobile:android\` with the
+NDK pinned in android/variables.gradle (installed through the Android SDK's
+sdkmanager when missing) and verify the resulting AAB bundles
+libtearleads_native.so and libtearleads_native_jni.so for arm64-v8a and x86_64,
+aligned to 16 KB pages and with their debug symbols.
 EOF
   else
     cat <<'EOF'
