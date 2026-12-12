@@ -37,3 +37,31 @@ test("a canvas the browser will not give throws, so a later pass retries", async
     HTMLCanvasElement.prototype.getContext = original;
   }
 });
+
+test("sizes the browser encoded differently throw rather than record the file", async () => {
+  const types = ["image/webp", "image/png"];
+  const original = {
+    getContext: HTMLCanvasElement.prototype.getContext,
+    toBlob: HTMLCanvasElement.prototype.toBlob,
+  };
+  HTMLCanvasElement.prototype.getContext = (() => ({
+    drawImage: () => undefined,
+    imageSmoothingQuality: "low",
+  })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.toBlob = (callback) => {
+    callback(new Blob([new Uint8Array([1])], { type: types.shift() }));
+  };
+  try {
+    await expect(
+      encodeThumbnails({
+        edges: [192, 640],
+        height: 10,
+        source: document.createElement("canvas"),
+        width: 10,
+      }),
+    ).rejects.toThrow("encoded differently");
+  } finally {
+    HTMLCanvasElement.prototype.getContext = original.getContext;
+    HTMLCanvasElement.prototype.toBlob = original.toBlob;
+  }
+});

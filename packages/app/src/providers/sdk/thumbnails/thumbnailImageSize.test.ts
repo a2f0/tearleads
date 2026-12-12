@@ -212,3 +212,25 @@ test("only data the browser cannot decode is undrawable; other failures retry", 
   failure = new RangeError("Out of memory");
   await expect(draw()).rejects.toThrow("Out of memory");
 });
+
+test("a draw cancelled before decoding never decodes", async () => {
+  let decoded = 0;
+  Object.defineProperty(globalThis, "createImageBitmap", {
+    configurable: true,
+    value: async () => {
+      decoded += 1;
+      throw new DOMException("not decodable here", "InvalidStateError");
+    },
+  });
+  const controller = new AbortController();
+  controller.abort();
+  expect(
+    await renderImageThumbnails({
+      bytes: Uint8Array.from(png(64, 64)),
+      edges: [192],
+      mimeType: "image/png",
+      signal: controller.signal,
+    }),
+  ).toBeNull();
+  expect(decoded).toBe(0);
+});

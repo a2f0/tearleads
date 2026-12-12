@@ -31,9 +31,9 @@ function encodeCanvas(canvas: HTMLCanvasElement): Promise<Blob | null> {
 
 /**
  * Draws `source` once per edge, scaled to fit, and encodes each. Resolves null
- * when the browser encodes the sizes differently, since one record holds one
- * encoding for every size. A canvas the browser would not give or encode
- * throws instead: that is usually a brief memory shortage, and a throw leaves
+ * only when cancelled. A canvas the browser would not give or encode, or sizes
+ * it encoded differently (one record holds one encoding for every size),
+ * throw instead: the browser, not the file, is at fault, and a throw leaves
  * no record, so a later pass tries again.
  */
 export async function encodeThumbnails(input: {
@@ -62,5 +62,7 @@ export async function encodeThumbnails(input: {
     images.push(new Uint8Array(await blob.arrayBuffer()));
   }
   const [mimeType] = encodings;
-  return encodings.size === 1 && mimeType ? { images, mimeType } : null;
+  if (encodings.size !== 1 || !mimeType)
+    throw new Error("Thumbnail sizes were encoded differently.");
+  return { images, mimeType };
 }

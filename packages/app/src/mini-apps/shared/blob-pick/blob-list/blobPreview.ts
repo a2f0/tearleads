@@ -5,7 +5,10 @@ import {
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useCachedThumbnailUrl } from "../../../../providers/sdk/thumbnails/useCachedThumbnailUrl";
+import {
+  type CachedThumbnailUrl,
+  useCachedThumbnailUrl,
+} from "../../../../providers/sdk/thumbnails/useCachedThumbnailUrl";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 const BLOB_TEXT_PREVIEW_LIMIT = 64 * 1024;
@@ -368,9 +371,22 @@ export function useBlobThumbnailUrl(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
 }): string | null {
-  const { blobStore } = params;
+  const cached = useCachedThumbnailUrl(params.blob.storageKey, "small");
+  return useBlobThumbnailUrlFrom({ ...params, cached });
+}
+
+/**
+ * {@link useBlobThumbnailUrl} given the cache's answer: the cached thumbnail
+ * wins, nothing shows while the cache is still reading, and only once it has
+ * none does a small image's own bytes stand in.
+ */
+export function useBlobThumbnailUrlFrom(params: {
+  blob: BlobInfo;
+  blobStore: BlobStore;
+  cached: CachedThumbnailUrl;
+}): string | null {
+  const { blobStore, cached } = params;
   const { storageKey } = params.blob;
-  const cached = useCachedThumbnailUrl(storageKey, "small");
   const usesOriginal =
     cached.status === "absent" &&
     isImageDocumentAttachmentBlob(params.blob) &&

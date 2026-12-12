@@ -24,6 +24,8 @@ export async function renderImageThumbnails(input: {
   if (!isDecodableImageSize(readImageSize(input.bytes, input.mimeType))) {
     return null;
   }
+  // Decoding is the costly step: a cancelled draw stops before it.
+  if (input.signal?.aborted) return null;
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(

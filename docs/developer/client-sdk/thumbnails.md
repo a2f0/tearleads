@@ -104,8 +104,9 @@ the bytes were sniffed as, never the declared type.
 
 Each size is encoded as WebP, or PNG where the browser cannot encode WebP.
 Only data a decoder rejects as undecodable is recorded as unrenderable. A
-canvas the browser will not give or encode, or another decode failure, is
-usually a brief memory shortage, so it throws and a later pass tries again.
+canvas the browser will not give or encode, sizes it encodes differently, or
+another decode failure is the browser's doing, usually a brief memory
+shortage, so it throws and a later pass tries again.
 Where `createImageBitmap` is missing, the app passes no renderer.
 
 The device's choice is the **Generate thumbnails** switch in Settings >
