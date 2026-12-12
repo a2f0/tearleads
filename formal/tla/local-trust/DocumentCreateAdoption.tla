@@ -11,32 +11,32 @@ CONSTANTS Containers, Target, Unreadable, Signers, Self, MaxPeerChanges,
           CheckCreateSigner,  \* only this user's own create is adopted
           AcceptStaleBundle,  \* a bundle a folder rekey left stale is adopted
           ReportRefusedRead,  \* a refused read reaches the write queue
-          KeepSeedOnAdoption  \* the queued first update survives adoption
+          KeepDeferredListing \* a pending create's listing stays staged
 ASSUME /\ IsFiniteSet(Containers) /\ Target \in Containers
        /\ Unreadable \subseteq Containers /\ Target \notin Unreadable
        /\ IsFiniteSet(Signers) /\ Self \in Signers
        /\ MaxPeerChanges \in Nat
        /\ {AdoptByBirth, CheckCreateSigner, AcceptStaleBundle,
-           ReportRefusedRead, KeepSeedOnAdoption} \subseteq BOOLEAN
+           ReportRefusedRead, KeepDeferredListing} \subseteq BOOLEAN
 
 VARIABLES signer, birth, links, stale, changes,
           pending, outcome, accessLost, adopted,
-          seedQueued, listingOwed, placed
+          listingOwed, deferred, placed
 serverVars == <<signer, birth, links, stale, changes>>
 deviceVars == <<pending, outcome, accessLost, adopted>>
-laneVars == <<seedQueued, listingOwed, placed>>
+laneVars == <<listingOwed, deferred, placed>>
 vars == <<serverVars, deviceVars, laneVars>>
 
 (* The server holds one document under the id the device derived: its own  *)
 (* create in the folder it targeted, or a foreign one, signed by another   *)
-(* user or born in another folder. The device queued the create's seed and *)
-(* places its record in the folder it targeted.                            *)
+(* user or born in another folder. The device places its record in the     *)
+(* folder it targeted and has not listed the document's lanes yet.         *)
 Init ==
   /\ signer \in Signers /\ birth \in Containers /\ links = {birth}
   /\ stale = FALSE /\ changes = 0
   /\ pending = TRUE /\ outcome = "none" /\ accessLost = FALSE
   /\ adopted = "none"
-  /\ seedQueued = TRUE /\ listingOwed = TRUE /\ placed = {Target}
+  /\ listingOwed = TRUE /\ deferred = FALSE /\ placed = {Target}
 
 Readable == links \ Unreadable # {}
 InTarget == links = {Target}
@@ -45,7 +45,7 @@ InTarget == links = {Target}
 PeerChange(next) ==
   /\ changes < MaxPeerChanges /\ next # links /\ next # {}
   /\ links' = next /\ changes' = changes + 1 /\ listingOwed' = TRUE
-  /\ UNCHANGED <<signer, birth, stale, seedQueued, placed>>
+  /\ UNCHANGED <<signer, birth, stale, deferred, placed>>
   /\ UNCHANGED deviceVars
 
 (* A move replaces the link set; a delete is a move to Trash. *)
@@ -76,43 +76,42 @@ Genuine == signer = Self /\ (birth = Target \/ InTarget)
 
 (* The retry is refused as already existing and reads the document. A read *)
 (* the server refuses says the author lost access; a document that is not  *)
-(* the device's own create, or that it will not take, fails the pass.      *)
+(* the device's own create, or that it will not take, fails the pass. An   *)
+(* adoption gives the record its id, which makes a staged listing due.     *)
 Retry ==
   /\ pending
   /\ IF ~Readable
        THEN /\ outcome' = "denied"
             /\ accessLost' = (accessLost \/ ReportRefusedRead)
-            /\ UNCHANGED <<pending, adopted, seedQueued>>
+            /\ UNCHANGED <<pending, adopted, listingOwed, deferred>>
        ELSE IF ~Adoptable
          THEN /\ outcome' = "refused"
-              /\ UNCHANGED <<pending, accessLost, adopted, seedQueued>>
+              /\ UNCHANGED <<pending, accessLost, adopted, listingOwed,
+                              deferred>>
          ELSE /\ pending' = FALSE /\ outcome' = "adopted"
               /\ accessLost' = FALSE
               /\ adopted' = IF Genuine THEN "own" ELSE "foreign"
-              /\ seedQueued' = (seedQueued /\ KeepSeedOnAdoption)
-  /\ UNCHANGED <<listingOwed, placed>>
+              /\ listingOwed' = (listingOwed \/ deferred)
+              /\ deferred' = FALSE
+  /\ UNCHANGED placed
   /\ UNCHANGED serverVars
 
-(* The adopted record's queued row syncs as an ordinary update. The write  *)
-(* heals a stale bundle and publishes the document to its lanes again.     *)
-SyncQueuedRow ==
-  /\ ~pending /\ seedQueued /\ Readable
-  /\ seedQueued' = FALSE /\ stale' = FALSE /\ listingOwed' = TRUE
-  /\ UNCHANGED <<signer, birth, links, changes, placed>>
-  /\ UNCHANGED deviceVars
-
-(* The device lists the document's lanes. Discovery leaves a pending       *)
-(* create alone, and the lane's watermark passes it; a held document is    *)
-(* placed where its verified head links it.                                *)
+(* The device lists the document's lanes, and the lane's watermark passes  *)
+(* the document. Discovery cannot bind a pending create to it, so it keeps *)
+(* the listing staged; a held document is placed where its verified head   *)
+(* links it.                                                               *)
 ListLanes ==
   /\ listingOwed /\ listingOwed' = FALSE
-  /\ placed' = IF pending \/ ~Readable THEN placed ELSE links
-  /\ UNCHANGED seedQueued
+  /\ IF pending \/ ~Readable
+       THEN /\ deferred' =
+                 (deferred \/ (pending /\ Readable /\ KeepDeferredListing))
+            /\ UNCHANGED placed
+       ELSE /\ placed' = links /\ deferred' = FALSE
   /\ UNCHANGED serverVars
   /\ UNCHANGED deviceVars
 
 Next == \/ \E c \in Containers : PeerMove(c) \/ PeerLink(c) \/ PeerUnlink(c)
-        \/ PeerRekeyFolder \/ Retry \/ SyncQueuedRow \/ ListLanes
+        \/ PeerRekeyFolder \/ Retry \/ ListLanes
         \/ UNCHANGED vars
 (* Peers get no fairness: nothing the device does may wait on one. *)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Retry)
@@ -122,7 +121,7 @@ TypeOK ==
   /\ links \in SUBSET Containers /\ links # {}
   /\ placed \in SUBSET Containers
   /\ changes \in 0..MaxPeerChanges
-  /\ {stale, pending, accessLost, seedQueued, listingOwed} \subseteq BOOLEAN
+  /\ {stale, pending, accessLost, listingOwed, deferred} \subseteq BOOLEAN
   /\ outcome \in {"none", "denied", "refused", "adopted"}
   /\ adopted \in {"none", "own", "foreign"}
 (* Another user's create, or one in a folder the device neither targeted   *)
@@ -130,10 +129,10 @@ TypeOK ==
 AdoptedCreateIsOwn == adopted # "foreign"
 (* A create whose document the author cannot read says so in the queue.    *)
 UnreadableCreateIsReported == outcome = "denied" => accessLost
-(* Once the adopted record's row committed and its lanes were listed, the  *)
-(* record sits where the verified head links the document.                 *)
+(* An adopted record with no listing owed sits where the verified head     *)
+(* links the document, whether or not the retry had anything to send.      *)
 PlacementFollowsHead ==
-  (~pending /\ Readable /\ ~seedQueued /\ ~listingOwed) => placed = links
+  (~pending /\ Readable /\ ~listingOwed) => placed = links
 (* This device's own create settles whatever honest peers did to the       *)
 (* document meanwhile: it is adopted, or it waits for access it lost with  *)
 (* that recorded, and it does not fail every pass.                         *)

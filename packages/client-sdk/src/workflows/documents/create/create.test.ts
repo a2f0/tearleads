@@ -358,6 +358,7 @@ test("createRemoteDocument does not report a conflict when adoption fails transi
     userId: author.signerUserId,
   });
   let reported = false;
+  let surfaced = false;
   const { close, execSql } = await createTestExecSql(
     "transient-document-adoption",
   );
@@ -388,6 +389,9 @@ test("createRemoteDocument does not report a conflict when adoption fails transi
     containerId: projection.containerId,
     documentId: "document-stable",
     execSql,
+    onTerminalSubmitFailure: () => {
+      surfaced = true;
+    },
     resolveProjectionUserKey: createTestTrustedUserIdentityResolver({
       encapsulationPublicKey: keyPair.publicKey,
       signingKeyFingerprint: author.signerKeyFingerprint,
@@ -399,8 +403,10 @@ test("createRemoteDocument does not report a conflict when adoption fails transi
   });
   // The conflict is expected during an idempotent retry; failing to adopt it yet
   // must not surface as a UI error — the sync engine retries on a later tick.
+  // Only a refused read of the document is recorded (createAdoptionBirth).
   expect(adopted).toBeNull();
   expect(reported).toBe(false);
+  expect(surfaced).toBe(false);
   close();
 });
 

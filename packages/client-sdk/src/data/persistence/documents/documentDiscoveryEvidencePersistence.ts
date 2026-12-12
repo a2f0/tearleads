@@ -406,6 +406,26 @@ export class DocumentDiscoveryEvidenceRepository {
 }
 
 /**
+ * Makes every staged listing of `documentId` due at once. Discovery defers a
+ * listed document that maps to a create still pending on this device, because
+ * only the create's own retry may bind the record to it. Once the record
+ * holds the remote id, those listings apply as for any held document, so the
+ * next pass must not wait out their backoff. Runs inside the transaction
+ * that assigns the id.
+ */
+export async function releaseDeferredDocumentDiscoveries(
+  transactionExecSql: ExecSql,
+  documentId: string,
+): Promise<void> {
+  await ensureSqlTables(transactionExecSql, documentContainerProjectionTables);
+  await getClientSQLitePersistenceRuntime(transactionExecSql)
+    .db.update(pending)
+    .set({ attempts: 0, retryAt: 0 })
+    .where(eq(pending.documentId, documentId))
+    .run();
+}
+
+/**
  * A document head this client signed, already checked against the server's
  * create acknowledgement and pinned as its access-manifest checkpoint in the
  * same transaction. It is the same signed head a discovery projection would

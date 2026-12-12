@@ -75,11 +75,16 @@ names the [containers](../glossary/access.md#container) linked to the document.
   wait on what another honest device did. The adopted record takes the head
   as served: its link set, and its content-key bundle even when a container
   rekey left that bundle stale, which the record's next write heals. The
-  queued seed row's commit publishes the document to its container lanes
-  again, and that listing, not the adoption, places the local record where
-  the head links it. A refused read of the committed document
-  **MUST** be recorded on the queued create as lost access
-  (`write_access_denied`), not retried unseen. Any other document under the
+  adoption does not place the local record: container discovery does. A
+  listing that names a document whose create is still pending locally
+  **MUST NOT** bind the record to it and **MUST** stay owed, because the
+  lane's cursor passes the document and a create whose seed already committed
+  publishes nothing that would list it again. That listing becomes due when
+  the record takes its remote id, and then places the record where the head
+  links the document. A read of the committed document that the
+  server refuses (`403`) **MUST** be recorded on the queued create as lost
+  access (`write_access_denied`), not retried unseen; any other failed read
+  leaves the create queued for a later retry. Any other document under the
   id (another signer, another organization, or a container the document was
   neither created in nor moved to) is a foreign collision and **MUST NOT** be
   adopted

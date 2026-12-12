@@ -37,11 +37,11 @@ export const DOCUMENT_ADOPTION_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     why: "A retried create whose document moved out of its author's reach must record the lost access, or the queued create retries unseen on every pass.",
   },
   {
-    id: "document-adoption-drops-seed-before-listing",
+    id: "document-adoption-forgets-deferred-listing",
     module: MODULE,
     config: CONFIG,
-    constants: { KeepSeedOnAdoption: "FALSE" },
+    constants: { KeepDeferredListing: "FALSE" },
     expect: { kind: "invariant", name: "PlacementFollowsHead" },
-    why: "Discovery leaves a pending create alone and its watermark passes the document, so only the adopted record's queued update, by committing, has the lanes list it again and place it where a peer moved it.",
+    why: "Discovery cannot bind a pending create to a listed document and the lane's watermark passes it, so acknowledging that listing leaves the adopted record where the create put it once a peer moved the document; a create whose seed already committed publishes nothing to list it again.",
   },
 ];

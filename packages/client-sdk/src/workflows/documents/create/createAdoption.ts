@@ -6,6 +6,7 @@ import {
 } from "@tearleads/crypto";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import {
+  assertDocumentCreateSignedBy,
   assertDocumentWriterProjectionConsistent,
   readLinkedContainerIdsFromDocumentManifest,
   readServedDocumentCreate,
@@ -78,12 +79,7 @@ function assertOwnCreate(
   ) {
     throw new Error(`${LABEL} belongs to another container or organization`);
   }
-  if (scope.signerUserId !== input.expectedSignerUserId) {
-    throw new KeyingVerificationError(
-      "signer_mismatch",
-      `${LABEL} create event was signed by another user`,
-    );
-  }
+  assertDocumentCreateSignedBy(scope.signerUserId, input.expectedSignerUserId);
 }
 
 /** The scope as the served projection states it, before any signature check. */
@@ -163,12 +159,15 @@ export async function adoptExistingRemoteDocument(
   // A read that outlived its caller says nothing about the queued create.
   if (input.stillCurrent?.() === false) return null;
   if (!read.ok) {
-    // The id is taken and this device cannot read the document: a peer may
-    // have moved it out of this user's reach. The write queue says so, as it
+    // A refusal means the id is taken by a document this user may not read:
+    // a peer may have moved it out of reach. The write queue says so, as it
     // does when the create's container cannot be read, instead of retrying
-    // the create unseen on every pass.
-    read.report();
-    await input.onTerminalSubmitFailure?.(read);
+    // the create unseen on every pass. Any other failed read is a benign
+    // conflict: a later pass retries the adoption.
+    if (read.status === 403) {
+      read.report();
+      await input.onTerminalSubmitFailure?.(read);
+    }
     return null;
   }
   const writerProjection = read.data;

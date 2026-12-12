@@ -23,6 +23,15 @@ function isDocumentCreate(request: ObservedRequest): boolean {
   return request.method === "POST" && request.path === "/documents";
 }
 
+/** Whether a create request carries its first update as a seed. */
+function hasSeed(requestBody: unknown): boolean {
+  return (
+    typeof requestBody === "object" &&
+    requestBody !== null &&
+    "initialSync" in requestBody
+  );
+}
+
 function createdDocumentId(responseBody: unknown): string {
   if (
     typeof responseBody !== "object" ||
@@ -39,6 +48,8 @@ export interface LostCreate {
   readonly device: Device;
   readonly document: SharedDocument;
   readonly localId: string;
+  /** The edit queued behind the create, or null when its seed is all it has. */
+  readonly queuedEdit: string | null;
   /** Ends the outage that swallowed the create's response. */
   readonly reconnect: () => void;
   readonly store: DocumentStore;
@@ -48,12 +59,15 @@ export interface LostCreate {
  * `actor`'s first device creates a document in `folder`. The API commits the
  * create and the device never sees the response: its connection is down from
  * then on, so it holds a create it still believes is unsent, and it queues
- * an edit behind it.
+ * an edit behind it. With `seedOnly` the document is born with its text, so
+ * the create commits that text as its seed, and nothing else is queued: the
+ * retry then has no new update to send.
  */
 export async function loseCommittedCreate(
   world: World,
   actor: User,
   folder: Folder,
+  seedOnly = false,
 ): Promise<LostCreate> {
   const [device] = actor.devices;
   if (!device) throw new Error(`${actor.name} has no device`);
@@ -66,10 +80,22 @@ export async function loseCommittedCreate(
     () => new Response("Network is down", { status: 503 }),
   );
   const localId = crypto.randomUUID();
-  const store = device.sdk.documents.open({ containerId: folder.id, localId });
-  await store.setText(BORN);
+  const store = device.sdk.documents.open({
+    containerId: folder.id,
+    localId,
+    ...(seedOnly ? { initialText: BORN } : {}),
+  });
+  if (seedOnly) {
+    await store.ensureInitialized();
+    store.requestSync();
+  } else {
+    await store.setText(BORN);
+  }
   const committed = await lost.wait();
   expect(committed.status).toBe(200);
+  // Whether a typed first edit rides the create as its seed depends on how
+  // many rows are queued when the create starts; a born text always does.
+  if (seedOnly) expect(hasSeed(committed.body)).toBe(true);
   const documentId = createdDocumentId(committed.responseBody);
   down = true;
   device.setOnline(false);
@@ -80,12 +106,15 @@ export async function loseCommittedCreate(
   await device.idle();
   expect(store.getSnapshot().documentId).toBeNull();
   world.model.addDocument(documentId, folder.id, BORN);
-  await store.setText(QUEUED);
-  await device.idle();
+  if (!seedOnly) {
+    await store.setText(QUEUED);
+    await device.idle();
+  }
   return {
     device,
     document: { containerId: folder.id, documentId },
     localId,
+    queuedEdit: seedOnly ? null : QUEUED,
     reconnect: () => {
       down = false;
     },
@@ -97,12 +126,12 @@ export async function loseCommittedCreate(
  * Alice with two folders. Her first device creates a document in Drafts and
  * loses the committed response.
  */
-export async function lostCreateInDrafts(world: World) {
+export async function lostCreateInDrafts(world: World, seedOnly = false) {
   const alice = await world.register("alice");
   const root = world.root(alice);
   const drafts = await world.createFolder(alice, root, "Drafts");
   const archive = await world.createFolder(alice, root, "Archive");
-  const lost = await loseCommittedCreate(world, alice, drafts);
+  const lost = await loseCommittedCreate(world, alice, drafts, seedOnly);
   return { alice, archive, drafts, lost };
 }
 
@@ -281,7 +310,11 @@ export async function expectRetryConverged(
   const { documentId } = lost.document;
   const folderIds = folders.map((folder) => folder.id).sort();
   await expectCreateSettled(retried, lost);
-  expect(world.model.edit(documentId, author.userId, QUEUED)).toBe(true);
+  if (lost.queuedEdit !== null) {
+    expect(world.model.edit(documentId, author.userId, lost.queuedEdit)).toBe(
+      true,
+    );
+  }
   const fresh = await world.newDevice(author);
   expect(await committedLinks(fresh, lost.document)).toEqual(folderIds);
   await expectAccess(world, lost.document);

@@ -31,6 +31,7 @@ import {
 export { unwrapContainerKekPath } from "../containerKek/containerKekPath";
 export { ContainerKekHistoryUnavailableError } from "../containerKek/containerKekPathHistory";
 export {
+  assertDocumentCreateSignedBy,
   assertDocumentCreateSigner,
   readServedDocumentCreate,
 } from "./documentCreateSigner";

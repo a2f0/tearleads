@@ -165,8 +165,20 @@ export function createDiscoveredDocumentVerifier(
     return {
       inputs: [...verified.values()],
       isCurrent,
-      commit: async () => {
-        await store.acknowledge(settled, generation);
+      commit: async (deferredDocumentIds) => {
+        const applied = settled.filter(
+          (row) => !deferredDocumentIds?.has(row.documentId),
+        );
+        // Acknowledging a deferred document's listing would let the lane's
+        // watermark pass it for good: nothing lists the document again
+        // unless it changes, and the record its pending create adopts would
+        // stay where that create put it.
+        await Promise.all(
+          settled
+            .filter((row) => deferredDocumentIds?.has(row.documentId))
+            .map((row) => store.defer(row, generation)),
+        );
+        await store.acknowledge(applied, generation);
         const retryDelay = await store.retryDelay(containerIds);
         if (retryDelay !== null) onPendingDiscovery?.(retryDelay);
         return retryDelay === null;

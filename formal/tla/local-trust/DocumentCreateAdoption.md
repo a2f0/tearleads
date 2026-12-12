@@ -18,9 +18,9 @@ device's writes must not wait on what another honest device did.
 | `CheckCreateSigner` / `Genuine` / `adopted` | `assertOwnCreate` refuses a create signed by anyone but `expectedSignerUserId` |
 | `Adoptable` / `AcceptStaleBundle` | `adoptExistingRemoteDocument` passes `allowStaleContentKeyBundle` to [`assertDocumentWriterProjectionConsistent`](../../../packages/client-sdk/src/data/documents/shared/projection/index.ts), as document sync does |
 | `Readable` / `ReportRefusedRead` / `accessLost` / `outcome` | the adoption reads through `getDocumentWriterProjectionResult` and hands a refused read to `onTerminalSubmitFailure`, which [`documentTerminalSubmitFailureHandler`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncShared.ts) records with [`classifySyncSubmitRefusal`](../../../packages/client-sdk/src/data/sync/syncAttention.ts) |
-| `seedQueued` / `KeepSeedOnAdoption` | an adoption returns no create response, so [`persistCreatedRemoteDocument`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/createdDocumentPersistence.ts) leaves the create's seed queued |
-| `SyncQueuedRow` / `listingOwed` | the queued row syncs through `syncRemoteDocument`, which heals a stale bundle with [`buildRotatedDocumentContentKeyBundle`](../../../packages/client-sdk/src/data/documents/shared/projection/projectionContentKeys.ts); the API's [`touchAcceptedSyncTargets`](../../../packages/api/src/workflows/documents/mutations/syncWriteCommit.ts) publishes the accepted update to the document's lanes |
-| `ListLanes` / `placed` | [`upsertDiscoveredDocumentsInTransaction`](../../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentUpsert.ts) defers a listed document that [`mapPendingCreateLocalIds`](../../../packages/client-sdk/src/data/persistence/documents/internal/pendingCreateAdoption.ts) maps to a pending create, and places a held one with [`discoveredDocumentPlacement`](../../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentPlacement.ts) and `replaceDocumentLinksBatch` |
+| `ListLanes` / `listingOwed` / `placed` | [`upsertDiscoveredDocumentsInTransaction`](../../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentUpsert.ts) defers a listed document that [`mapPendingCreateLocalIds`](../../../packages/client-sdk/src/data/persistence/documents/internal/pendingCreateAdoption.ts) maps to a pending create, and places a held one with [`discoveredDocumentPlacement`](../../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentPlacement.ts) and `replaceDocumentLinksBatch` |
+| `deferred` / `KeepDeferredListing` | [`createDiscoveredDocumentVerifier`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryEvidence.ts) does not acknowledge a deferred document's staged candidates: `commit` backs them off with `defer`, so the lane stays owed ([`documentLaneDiscoveryState`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts)) |
+| `Retry` releasing `deferred` | [`persistCreatedRemoteDocument`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/createdDocumentPersistence.ts) calls [`releaseDeferredDocumentDiscoveries`](../../../packages/client-sdk/src/data/persistence/documents/documentDiscoveryEvidencePersistence.ts) in the transaction that assigns the record its remote id, which makes the staged candidates due |
 
 The configuration has the folder the create targeted, another readable
 folder, one the author cannot read, and two signers. The document under the
@@ -34,9 +34,9 @@ It checks four safety properties and one liveness property:
   in the folder the create targets or now linked into exactly that folder;
 - `UnreadableCreateIsReported`: a retry whose read the server refuses leaves
   the lost access recorded on the queued write;
-- `PlacementFollowsHead`: once the adopted record's queued row committed and
-  the device listed its lanes, the record sits where the verified head links
-  the document;
+- `PlacementFollowsHead`: an adopted record with no listing owed sits where
+  the verified head links the document, whether or not the retry had anything
+  to send;
 - `OwnCreateSettles`: this device's own create is eventually and for good
   either adopted, or waiting for access it lost with that recorded. It is
   never left refused on every pass.
@@ -44,10 +44,13 @@ It checks four safety properties and one liveness property:
 Five negative controls restore the current-placement check and refuse a stale
 bundle (both break `OwnCreateSettles`), adopt any signer's create
 (`AdoptedCreateIsOwn`), drop the refused read (`UnreadableCreateIsReported`),
-and drop the seed on adoption (`PlacementFollowsHead`). The last one shows
-what placement rests on: discovery leaves a pending create alone and its
-watermark passes the listed document, so the adopted record is placed only
-because its queued row commits and the lanes list the document again.
+and acknowledge a pending create's listing (`PlacementFollowsHead`). The last
+one shows what placement rests on. Discovery cannot bind a pending create to
+a listed document, and the lane's watermark passes it. The adopted record's
+queued row cannot be relied on to have the lanes list the document again: a
+create whose seed already committed settles that row by content, and the API
+publishes nothing. So the listing stays staged and becomes due when the
+record takes its id.
 
 The scenarios are in
 [`createRetryAfterPeerChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterPeerChange.test.ts)
@@ -56,13 +59,16 @@ and
 the adoption's unit tests are in
 [`createAdoptionBirth.test.ts`](../../../packages/client-sdk/src/workflows/documents/create/createAdoptionBirth.test.ts).
 
-The model leaves three things out. A foreign document under the id is refused
+The model leaves four things out. A foreign document under the id is refused
 on every pass and the lane stays failed: an honest server commits only this
 user's create under a derived id, and parking the refusal, as
 [ContainerCreateAdoption](./ContainerCreateAdoption.md) does for folders, is
-not modeled. The device's target is fixed: if its own user moves the unsent
+not modeled. The staged listing's backoff is abstracted: the model treats a
+released listing as owed at once. The device's target is fixed: if its own
+user moves the unsent
 document before the retry, the retry targets the new folder, the committed
 document was born in the old one, and the adoption refuses it, which the
 `gap:` scenario in `createRetryAfterFolderChange.test.ts` pins. Signatures,
-checkpoints and the seed's settlement are abstracted; the seed's own rules
-are in [QueuedDocumentCreate](./QueuedDocumentCreate.md).
+checkpoints, the stale bundle's healing and the seed's settlement are
+abstracted; the seed's own rules are in
+[QueuedDocumentCreate](./QueuedDocumentCreate.md).

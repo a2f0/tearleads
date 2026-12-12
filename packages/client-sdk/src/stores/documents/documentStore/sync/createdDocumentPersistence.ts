@@ -8,6 +8,7 @@ import {
   type DocumentRecord,
   type PendingUpdateRecord,
   recordCommittedDocumentSeedProgress,
+  releaseDeferredDocumentDiscoveries,
 } from "../../../../workflows/documents";
 import { persistDocument } from "../persistence";
 import type {
@@ -156,15 +157,25 @@ export async function persistCreatedRemoteDocument(input: {
       preserveSnapshotText: true,
     },
     input.generation,
-    // The create made its committed seed the document's only update, so the
-    // cursor a first pull would have left is known without that pull.
-    settlement && createdDocumentId && seedUpdateId
-      ? (transactionExecSql) =>
-          recordCommittedDocumentSeedProgress(transactionExecSql, {
-            documentId: createdDocumentId,
-            scope: { appKind: DOCUMENTS_APP_KIND, localId: state.localId },
-            seedUpdateId,
-          })
+    createdDocumentId
+      ? async (transactionExecSql) => {
+          // The create made its committed seed the document's only update,
+          // so the cursor a first pull would have left is known without it.
+          if (settlement && seedUpdateId) {
+            await recordCommittedDocumentSeedProgress(transactionExecSql, {
+              documentId: createdDocumentId,
+              scope: { appKind: DOCUMENTS_APP_KIND, localId: state.localId },
+              seedUpdateId,
+            });
+          }
+          // A listing that named the document while this create was pending
+          // was deferred. The record holds the id now, so it applies: after
+          // an adoption it is what places the record where a peer moved it.
+          await releaseDeferredDocumentDiscoveries(
+            transactionExecSql,
+            createdDocumentId,
+          );
+        }
       : undefined,
   );
   if (persisted && settlement) {

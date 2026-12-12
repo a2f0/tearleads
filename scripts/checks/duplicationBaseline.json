@@ -242,7 +242,7 @@
     "packages/client-sdk/src/workflows/containers/rematerialization": 182,
     "packages/client-sdk/src/workflows/documents": 622,
     "packages/client-sdk/src/workflows/documents/calendar": 219,
-    "packages/client-sdk/src/workflows/documents/create": 945,
+    "packages/client-sdk/src/workflows/documents/create": 935,
     "packages/client-sdk/src/workflows/documents/linkSet": 792,
     "packages/client-sdk/src/workflows/documents/purge": 461,
     "packages/client-sdk/src/workflows/documents/search": 211,

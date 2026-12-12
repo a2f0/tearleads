@@ -482,7 +482,8 @@ export async function createRemoteDocument(
         warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
       }),
     );
-    // Benign conflict: if adoption cannot finish yet, let a later sync tick retry.
+    // Benign conflict: if adoption cannot finish yet, let a later sync tick
+    // retry. A refused read of the document was recorded by the adoption.
     return adopted ?? null;
   }
 

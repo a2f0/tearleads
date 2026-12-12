@@ -39,6 +39,7 @@ export type {
   DocumentLinkSetMutationFailure,
   RelinkRemoteDocumentResult,
 } from "../../data/documents/shared/types";
+export { releaseDeferredDocumentDiscoveries } from "../../data/persistence/documents/documentDiscoveryEvidencePersistence";
 export { DocumentRecordRepository } from "../../data/persistence/documents/records";
 export {
   DOCUMENT_HISTORY_COMPACTION_MAX_BYTES,

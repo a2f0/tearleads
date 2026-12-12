@@ -108,7 +108,18 @@ export function assertDocumentCreateSigner(
     readDocumentCreateBundle(input.documentId, writerProjection).event.event,
     `${LABEL} create event`,
   );
-  if (createEvent.signerUserId !== input.expectedSignerUserId) {
+  assertDocumentCreateSignedBy(
+    createEvent.signerUserId,
+    input.expectedSignerUserId,
+  );
+}
+
+/** Refuses a create that `expectedSignerUserId` did not sign. */
+export function assertDocumentCreateSignedBy(
+  signerUserId: string,
+  expectedSignerUserId: string,
+): void {
+  if (signerUserId !== expectedSignerUserId) {
     throw new KeyingVerificationError(
       "signer_mismatch",
       `${LABEL} create event was signed by another user`,

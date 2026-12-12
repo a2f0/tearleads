@@ -156,47 +156,56 @@ test.each(REFUSED)(
   },
 );
 
-test("a retried create whose document it may not read reports the refusal to the write queue", async () => {
-  const leg = await linkLegFixture("adoption-unreadable", "author");
-  const { close, execSql } = await createTestExecSql("adoption-unreadable");
-  const refusal = {
-    kind: "http" as const,
-    message:
-      "POST /documents/writer-projections/query: 403 Forbidden: Forbidden",
-    method: "POST" as const,
-    ok: false as const,
-    path: "/documents/writer-projections/query",
-    status: 403,
-    statusText: "Forbidden",
-  };
-  const reported: unknown[] = [];
-  let reports = 0;
-  try {
-    const adopted = await adoptExistingRemoteDocument({
-      apiClient: createMockApiClient({
-        getDocumentWriterProjectionResult: async () => ({
-          ...refusal,
-          report: () => {
-            reports += 1;
-          },
+// A refusal says the author lost access and reaches the write queue. A read
+// that merely failed is retried on a later pass without surfacing.
+test.each([
+  [403, "Forbidden", 1],
+  [503, "Service Unavailable", 0],
+] as const)(
+  "a retried create whose read of its document answers %i reports %s to the write queue %i time(s)",
+  async (status, statusText, expected) => {
+    const leg = await linkLegFixture(`adoption-unreadable-${status}`, "author");
+    const { close, execSql } = await createTestExecSql(
+      `adoption-unreadable-${status}`,
+    );
+    const refusal = {
+      kind: "http" as const,
+      message: `POST /documents/writer-projections/query: ${status} ${statusText}`,
+      method: "POST" as const,
+      ok: false as const,
+      path: "/documents/writer-projections/query",
+      status,
+      statusText,
+    };
+    const reported: unknown[] = [];
+    let reports = 0;
+    try {
+      const adopted = await adoptExistingRemoteDocument({
+        apiClient: createMockApiClient({
+          getDocumentWriterProjectionResult: async () => ({
+            ...refusal,
+            report: () => {
+              reports += 1;
+            },
+          }),
         }),
-      }),
-      documentId: leg.writerProjection.documentId,
-      execSql,
-      expectedContainerId: leg.projection.containerId,
-      expectedOrganizationId: leg.projection.organizationId,
-      expectedSignerUserId: leg.author.signerUserId,
-      onTerminalSubmitFailure: (failure) => {
-        reported.push(failure);
-      },
-      resolveProjectionUserKey: leg.resolveProjectionUserKey,
-      targetSecretKey: leg.keyPair.secretKey,
-    });
+        documentId: leg.writerProjection.documentId,
+        execSql,
+        expectedContainerId: leg.projection.containerId,
+        expectedOrganizationId: leg.projection.organizationId,
+        expectedSignerUserId: leg.author.signerUserId,
+        onTerminalSubmitFailure: (failure) => {
+          reported.push(failure);
+        },
+        resolveProjectionUserKey: leg.resolveProjectionUserKey,
+        targetSecretKey: leg.keyPair.secretKey,
+      });
 
-    expect(adopted).toBeNull();
-    expect(reported).toMatchObject([refusal]);
-    expect(reports).toBe(1);
-  } finally {
-    close();
-  }
-});
+      expect(adopted).toBeNull();
+      expect(reported).toMatchObject(expected === 1 ? [refusal] : []);
+      expect(reports).toBe(expected);
+    } finally {
+      close();
+    }
+  },
+);

@@ -46,7 +46,8 @@ committed the request.
 | The containing folder's create is pending | Retry when that create settles. |
 | `isRemoteSyncBlocked` blocks the organization | Resume after the block clears. |
 | `stillCurrent()` becomes false, including during verification | Discard this invocation; let the current identity/store generation drive work. |
-| Projection fetching, author access, or submission fails and invokes `onTerminalSubmitFailure` | Record the failure through that callback and apply the host's recovery policy; do not treat it as a silent deferral. A stable-ID retry that finds an existing document it cannot read reports that read's failure here too, such as a `403` once another device moved the document out of the author's reach; retry with the same document ID when access returns. |
+| Projection fetching, author access, or submission fails and invokes `onTerminalSubmitFailure` | Record the failure through that callback and apply the host's recovery policy; do not treat it as a silent deferral. A stable-ID retry that finds an existing document the server refuses to serve (`403`, as once another device moved the document out of the author's reach) reports that refusal here too; retry with the same document ID when access returns. |
+| A stable-ID retry finds an existing document but its read fails for any other reason | Retry with the same document ID to finish adoption. |
 
 Keep a stable `documentId` across retries. Cancellation after submission can
 leave a committed remote document to adopt later. An adoption returns the

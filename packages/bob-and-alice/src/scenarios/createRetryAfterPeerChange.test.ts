@@ -20,8 +20,8 @@ afterEach(() => {
  * response and queues an edit behind the create it still believes is unsent.
  * Her second device is the peer that changes the document next.
  */
-async function lostCreateWithPeer(current: World) {
-  const created = await lostCreateInDrafts(current);
+async function lostCreateWithPeer(current: World, seedOnly = false) {
+  const created = await lostCreateInDrafts(current, seedOnly);
   return { ...created, peer: await current.newDevice(created.alice) };
 }
 
@@ -49,21 +49,32 @@ test("a create retried after a peer moved the document settles in the new folder
 }, 240_000);
 
 // The retrying device's tree may list the document in its new folder before
-// the retry proves the document its own. Discovery leaves a pending create
-// alone, and the lanes list the document again once the adopted record's
-// queued update commits.
-test("a create retried after its device listed the moved document settles in the new folder", async () => {
-  world = await World.create();
-  const { alice, archive, drafts, lost, peer } =
-    await lostCreateWithPeer(world);
-  await moveDocument(world, peer, lost.document, drafts, archive);
+// the retry proves the document its own. Discovery cannot bind a pending
+// create to it, so it keeps that listing staged, and the listing becomes due
+// when the record takes its id. Nothing else would place the record when the
+// create committed its only update as its seed: the retry then has nothing
+// new to send, and the adopted record's sync publishes nothing.
+test.each([
+  ["an edit queued behind it", false],
+  ["only its committed seed", true],
+] as const)(
+  "a create with %s retried after its device listed the moved document settles in the new folder",
+  async (_queued, seedOnly) => {
+    world = await World.create();
+    const { alice, archive, drafts, lost, peer } = await lostCreateWithPeer(
+      world,
+      seedOnly,
+    );
+    await moveDocument(world, peer, lost.document, drafts, archive);
 
-  const { device } = await retryLostCreate(world, alice, lost, [
-    drafts,
-    archive,
-  ]);
-  await expectRetryConverged(world, alice, lost, device, [archive]);
-}, 240_000);
+    const { device } = await retryLostCreate(world, alice, lost, [
+      drafts,
+      archive,
+    ]);
+    await expectRetryConverged(world, alice, lost, device, [archive]);
+  },
+  240_000,
+);
 
 // Deleting a document moves it to the organization's Trash.
 test("a create retried after a peer deleted the document settles in Trash", async () => {
