@@ -264,7 +264,9 @@ Do not edit generated or build output directly:
 - Reuse code before copying it. `bun run lint:duplication` fails when a
   directory's duplicated lines grow past
   `scripts/checks/duplicationBaseline.json`; record a justified rise, or a
-  cleanup's drop, with `bun run lint:duplication -- --apply` as the
+  cleanup's drop, with `bun run lint:duplication -- --apply`; when the
+  recording lowers any entry, check the branch merged with fresh `main`
+  before merging, as the
   [duplication ratchet](docs/developer/static-analysis.md#duplication-ratchet)
   describes.
 - When changing public SDK exports, update `packages/client-sdk/package.json`,

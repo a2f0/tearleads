@@ -317,21 +317,24 @@ and names the same merges.
 
 A recorded drop is exposed to the same race: if one pull request lowers an
 entry while a concurrent one adds copies within the room its base still had,
-`main` ends above the lowered entry. So a pull request that lowers entries
-checks the branch merged with a freshly fetched `main` just before merging,
-in a scratch worktree outside the checkout. From the repository root:
+`main` ends above the lowered entry. `--apply` records every directory's
+exact count, so even a pull request that only meant to record a rise lowers
+entries that shrank since the last recording; its report says how many fell.
+A pull request whose recording lowered any entry checks the branch merged with
+a freshly fetched `main` just before merging, in a scratch worktree outside
+the checkout. From the repository root:
 
 ```sh
-git fetch origin main
-git worktree add --detach <scratch> HEAD
-git -C <scratch> merge --no-commit origin/main
-(cd <scratch> && "$OLDPWD/node_modules/.bin/agent-tool" deslop \
-  --baseline scripts/checks/duplicationBaseline.json)
+git fetch origin main &&
+  git worktree add --detach <scratch> HEAD &&
+  git -C <scratch> merge --no-commit origin/main &&
+  (cd <scratch> && "$OLDPWD/node_modules/.bin/agent-tool" deslop \
+    --baseline scripts/checks/duplicationBaseline.json)
 git worktree remove --force <scratch>
 ```
 
-If that fails, merge the pinned base into the branch and record again, as
-AGENTS.md's base-integration rule allows for this check.
+If the merge conflicts or the check fails, merge the pinned base into the
+branch and record again, as AGENTS.md's base-integration rule allows.
 
 Entries fail only on growth, not on unrecorded drops, because an exact rule
 like source shape's would make every pull request that removes duplication
