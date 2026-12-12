@@ -29,8 +29,7 @@ import { createPrincipalHistoryKeyProvider } from "./principalHistoryKeyProvider
 import { useServerEventsBinding } from "./serverEventsBinding";
 import { appThumbnailOptions } from "./thumbnails/appThumbnailOptions";
 import { useThumbnailPreferenceSync } from "./thumbnails/thumbnailPreference";
-import { useApiNetworkFailureDiagnostics } from "./useApiNetworkFailureDiagnostics";
-import { useApiVersionDiagnostics } from "./useApiVersionDiagnostics";
+import { useSdkDiagnostics } from "./useSdkDiagnostics";
 import { useTearleadsExternalValue } from "./useTearleadsSubscription";
 
 const SdkContext = createContext<Tearleads | null>(null);
@@ -317,8 +316,7 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
   useNetworkStatusBinding(tearleads, hostConfig.createNetworkStatus, log);
   useThumbnailPreferenceSync(tearleads.thumbnails);
   useNetworkTransitionLog(tearleads);
-  useApiVersionDiagnostics(tearleads.apiVersion, hostConfig.diagnostics);
-  useApiNetworkFailureDiagnostics(tearleads, hostConfig.diagnostics);
+  useSdkDiagnostics(tearleads, hostConfig.diagnostics);
   useTearleadsDisposeOnUnmount(tearleads);
   useServerEventsBinding(
     tearleads,

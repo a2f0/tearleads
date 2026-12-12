@@ -8,6 +8,7 @@ export {
   type DiagnosticBreadcrumb,
   isDiagnosticAction,
   isDiagnosticArea,
+  type ThumbnailFailureInput,
 } from "@tearleads/diagnostics/activity";
 
 /**
