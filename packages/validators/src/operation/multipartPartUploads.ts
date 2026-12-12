@@ -1,16 +1,11 @@
 import type { z } from "zod";
-import {
-  ErrorResponseSchema,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
-} from "../response";
 import { nonEmptyStringSchema, uuidStringSchema } from "../schema";
 import {
   MultipartBlobPartDescriptorSchema,
   MultipartBlobPartUploadSchema,
 } from "../util/blobTransferSchemas";
 import { MultipartBlobPartPathParamsSchema } from "./blobBytes";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 // Initiation already returns sources for the first parts. This route covers
 // later parts and renews a part whose URL expired or failed.
@@ -35,16 +30,7 @@ export type MultipartBlobPartUploadResponse = z.infer<
 export const authorizeMultipartBlobPartUploadOperation = defineJsonOperation({
   auth: "session",
   body: MultipartBlobPartUploadRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 402, 403, 404, 409, 500]),
   id: "blobs.multipartStages.parts.authorize",
   summary: "Authorize a direct multipart blob part upload",
   description:

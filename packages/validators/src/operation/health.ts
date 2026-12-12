@@ -1,20 +1,12 @@
 import { z } from "zod";
-import {
-  ErrorResponseSchema,
-  HealthResponseSchema,
-  isHealthResponse,
-} from "../response";
-import { defineJsonOperation } from "./definition";
+import { HealthResponseSchema, isHealthResponse } from "../response";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const HealthPathParamsSchema = z.strictObject({});
 
 export const getHealthOperation = defineJsonOperation({
   auth: "none",
-  failureResponses: {
-    413: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [413, 500],
+  ...operationFailures([413, 500]),
   id: "health.get",
   summary: "Health check",
   description:

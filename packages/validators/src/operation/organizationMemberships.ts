@@ -4,19 +4,17 @@ import {
   UpdateOrganizationMembershipRequestSchema,
 } from "../request";
 import {
-  ErrorResponseSchema,
   isOrganizationMembershipResponse,
   isOrganizationMembershipsResponse,
   OrganizationMembershipResponseSchema,
   OrganizationMembershipsResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { uuidV4StringSchema } from "../schema";
 import {
   isOrganizationLeaveRequest,
   OrganizationLeaveRequestSchema,
 } from "../util/organizationLeaveRequest";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 /**
  * The session user's conduit to the organizations they belong to: one row per
@@ -33,11 +31,7 @@ export type OrganizationMembershipPathParams = z.infer<
 
 export const listOrganizationMembershipsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 500],
+  ...operationFailures([401, 500]),
   id: "organizationMemberships.list",
   summary: "List your organization memberships",
   description:
@@ -53,13 +47,7 @@ export const listOrganizationMembershipsOperation = defineJsonOperation({
 export const updateOrganizationMembershipOperation = defineJsonOperation({
   auth: "session",
   body: UpdateOrganizationMembershipRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 404, 500],
+  ...operationFailures([400, 401, 404, 500]),
   id: "organizationMemberships.update",
   summary: "Update an organization membership",
   description:
@@ -80,14 +68,7 @@ export const updateOrganizationMembershipOperation = defineJsonOperation({
 export const requestOrganizationLeaveOperation = defineJsonOperation({
   auth: "session",
   body: OrganizationLeaveRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 404, 409, 500],
+  ...operationFailures([400, 401, 404, 409, 500]),
   id: "organizationMemberships.leaveRequest.put",
   summary: "Request to leave an organization",
   description:
@@ -102,12 +83,7 @@ export const requestOrganizationLeaveOperation = defineJsonOperation({
 
 export const withdrawOrganizationLeaveRequestOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 404, 500],
+  ...operationFailures([401, 404, 500]),
   id: "organizationMemberships.leaveRequest.delete",
   summary: "Withdraw a request to leave an organization",
   description:

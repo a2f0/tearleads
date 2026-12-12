@@ -16,20 +16,17 @@ import {
   DocumentMutationFailureResponseSchema,
   DocumentPurgeProofResponseSchema,
   DocumentPurgeResponseSchema,
-  ErrorResponseSchema,
   isDocumentCreateResponse,
   isDocumentLinkSetMutationResponse,
   isDocumentPurgeProofResponse,
   isDocumentPurgeResponse,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import {
   PrincipalHistoryPreparationFailureResponseSchema,
   PrincipalHistoryPreparationResponseSchema,
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { DocumentSyncPathParamsSchema } from "./documentSync";
 
 const EmptyDocumentMutationPathParamsSchema = z.strictObject({});
@@ -53,26 +50,18 @@ export type DocumentPurgeProofQuery = z.infer<
   typeof DocumentPurgeProofQuerySchema
 >;
 
-const documentMutationFailureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  402: PaymentRequiredErrorResponseSchema,
-  403: ErrorResponseSchema,
-  404: DocumentMutationFailureResponseSchema,
-  409: DocumentMutationFailureResponseSchema,
-  500: ErrorResponseSchema,
-  503: ErrorResponseSchema,
-} as const;
-
-const documentMutationFailureStatuses = [
-  400, 401, 402, 403, 404, 409, 500, 503,
-] as const;
+const documentMutationFailures = operationFailures(
+  [400, 401, 402, 403, 404, 409, 500, 503],
+  {
+    404: DocumentMutationFailureResponseSchema,
+    409: DocumentMutationFailureResponseSchema,
+  },
+);
 
 export const createDocumentOperation = defineJsonOperation({
   auth: "session",
   body: DocumentCreateRequestSchema,
-  failureResponses: documentMutationFailureResponses,
-  failureStatuses: documentMutationFailureStatuses,
+  ...documentMutationFailures,
   id: "documents.create",
   summary: "Create a document",
   description:
@@ -96,8 +85,7 @@ function defineDocumentLinkSetMutationOperation<
   return defineJsonOperation({
     auth: "session",
     body: DocumentLinkSetMutationRequestSchema,
-    failureResponses: documentMutationFailureResponses,
-    failureStatuses: documentMutationFailureStatuses,
+    ...documentMutationFailures,
     id: input.id,
     summary: input.summary,
     description: input.description,
@@ -125,10 +113,14 @@ export const unlinkDocumentOperation = defineDocumentLinkSetMutationOperation({
   path: "/documents/{documentId}/unlink",
 });
 
-const documentPurgeFailureResponses = {
-  ...documentMutationFailureResponses,
-  503: PrincipalHistoryPreparationFailureResponseSchema,
-} as const;
+const documentPurgeFailures = operationFailures(
+  [400, 401, 402, 403, 404, 409, 500, 503],
+  {
+    404: DocumentMutationFailureResponseSchema,
+    409: DocumentMutationFailureResponseSchema,
+    503: PrincipalHistoryPreparationFailureResponseSchema,
+  },
+);
 
 const preparationResponseDescriptions = {
   202: "The attempted operation rolled back. Retry the identical request to continue verification preparation.",
@@ -137,8 +129,7 @@ const preparationResponseDescriptions = {
 export const purgeDocumentOperation = defineJsonOperation({
   auth: "session",
   body: DocumentPurgeRequestSchema,
-  failureResponses: documentPurgeFailureResponses,
-  failureStatuses: documentMutationFailureStatuses,
+  ...documentPurgeFailures,
   id: "documents.purge",
   summary: "Purge a document",
   description:
@@ -156,8 +147,7 @@ export const purgeDocumentOperation = defineJsonOperation({
 
 export const getDocumentPurgeProofOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: documentPurgeFailureResponses,
-  failureStatuses: documentMutationFailureStatuses,
+  ...documentPurgeFailures,
   id: "documents.purgeProof",
   summary: "Get a document purge proof",
   description:

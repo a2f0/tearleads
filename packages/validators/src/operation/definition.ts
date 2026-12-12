@@ -1,6 +1,8 @@
 import type { z } from "zod";
 import { isPlainObject } from "../isPlainObject";
+import { SessionFailureResponseSchema } from "../response/auth/sessionFailure";
 import { ErrorResponseSchema } from "../response/error";
+import { PaymentRequiredErrorResponseSchema } from "../response/organizationBilling";
 
 export type HttpOperationMethod = "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
 export type JsonOperationMethod = HttpOperationMethod;
@@ -95,6 +97,74 @@ export function defineJsonOperation<const Operation extends JsonOperation>(
   operation: Operation,
 ): OperationWithGlobalServiceUnavailable<Operation> {
   return withGlobalServiceUnavailable(operation);
+}
+
+type ConventionalFailureResponse<Status extends number> = Status extends 401
+  ? typeof SessionFailureResponseSchema
+  : Status extends 402
+    ? typeof PaymentRequiredErrorResponseSchema
+    : typeof ErrorResponseSchema;
+
+function conventionalFailureResponse(status: number): z.ZodType {
+  if (status === 401) {
+    return SessionFailureResponseSchema;
+  }
+  if (status === 402) {
+    return PaymentRequiredErrorResponseSchema;
+  }
+  return ErrorResponseSchema;
+}
+
+type FailureResponseOverrides<Statuses extends readonly number[]> = {
+  readonly [Status in Statuses[number]]?: z.ZodType;
+};
+
+type OperationFailures<
+  Statuses extends readonly number[],
+  Overrides extends FailureResponseOverrides<Statuses>,
+> = {
+  readonly failureResponses: {
+    readonly [Status in Statuses[number]]: Status extends keyof Overrides
+      ? Overrides[Status]
+      : ConventionalFailureResponse<Status>;
+  };
+  readonly failureStatuses: Statuses;
+};
+
+/**
+ * Builds an operation's `failureStatuses` and the body each declares: a 401 is
+ * a session failure, a 402 a payment refusal, and any other status the generic
+ * error envelope unless `overrides` names its schema.
+ */
+export function operationFailures<
+  const Statuses extends readonly number[],
+  const Overrides extends FailureResponseOverrides<Statuses> = Record<
+    never,
+    never
+  >,
+>(
+  failureStatuses: Statuses,
+  overrides?: Overrides,
+): OperationFailures<Statuses, Overrides>;
+export function operationFailures(
+  failureStatuses: readonly number[],
+  overrides: Readonly<Record<number, z.ZodType>> = {},
+): Pick<HttpOperation, "failureResponses" | "failureStatuses"> {
+  for (const status of Object.keys(overrides)) {
+    if (!failureStatuses.includes(Number(status))) {
+      throw new Error(
+        `An override names failure status ${status}, which is not listed`,
+      );
+    }
+  }
+  const failureResponses: Record<number, z.ZodType> = {};
+  for (const status of failureStatuses) {
+    failureResponses[status] = conventionalFailureResponse(status);
+  }
+  return {
+    failureResponses: { ...failureResponses, ...overrides },
+    failureStatuses,
+  };
 }
 
 const PATH_PARAMETER_PATTERN = /\{([^/{}]+)\}/g;

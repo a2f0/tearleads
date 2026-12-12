@@ -1,13 +1,11 @@
 import { z } from "zod";
 import {
-  ErrorResponseSchema,
   RootOrganizationRevenuecatEventsResponseSchema,
   RootRevenuecatDispositionSchema,
   RootRevenuecatEventsReportResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { loosePlainObject, uuidV4StringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { rootIdentityPageLimitSchema } from "./root";
 
 const pageShape = {
@@ -26,12 +24,6 @@ const RootRevenuecatEventsReportQuerySchema = loosePlainObject({
 export type RootRevenuecatEventsReportQuery = z.infer<
   typeof RootRevenuecatEventsReportQuerySchema
 >;
-const failureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
 
 /**
  * An organization's stored RevenueCat webhook deliveries, newest first: the
@@ -41,8 +33,7 @@ const failureResponses = {
 export const listRootOrganizationRevenuecatEventsOperation =
   defineJsonOperation({
     auth: "session",
-    failureResponses,
-    failureStatuses: [400, 401, 403, 500],
+    ...operationFailures([400, 401, 403, 500]),
     id: "root.organizations.revenuecatEvents.list",
     summary: "Page an organization's RevenueCat deliveries",
     description:
@@ -60,8 +51,7 @@ export const listRootOrganizationRevenuecatEventsOperation =
  */
 export const listRootRevenuecatEventsReportOperation = defineJsonOperation({
   auth: "session",
-  failureResponses,
-  failureStatuses: [400, 401, 403, 500],
+  ...operationFailures([400, 401, 403, 500]),
   id: "root.reports.revenuecatEvents.list",
   summary: "Page unmatched or ignored RevenueCat deliveries",
   description:

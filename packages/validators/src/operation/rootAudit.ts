@@ -1,11 +1,7 @@
 import { z } from "zod";
-import {
-  ErrorResponseSchema,
-  RootAuditEventsResponseSchema,
-  SessionFailureResponseSchema,
-} from "../response";
+import { RootAuditEventsResponseSchema } from "../response";
 import { loosePlainObject, uuidV4StringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { rootIdentityPageLimitSchema } from "./root";
 
 const RootAuditEventsQuerySchema = loosePlainObject({
@@ -18,13 +14,7 @@ export type RootAuditEventsQuery = z.infer<typeof RootAuditEventsQuerySchema>;
 
 export const listRootAuditEventsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 500],
+  ...operationFailures([400, 401, 403, 500]),
   id: "root.auditEvents.list",
   summary: "Page recorded operator actions",
   description:

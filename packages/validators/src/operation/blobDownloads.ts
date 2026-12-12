@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { ErrorResponseSchema, SessionFailureResponseSchema } from "../response";
 import {
   safeNonNegativeIntegerSchema,
   sha256HexStringSchema,
@@ -10,7 +9,7 @@ import {
   signedBlobUrlSchema,
 } from "../util/blobTransferSchemas";
 import { BlobBytesPathParamsSchema } from "./blobBytes";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 export const BlobDownloadResponseSchema = z.strictObject({
   blobId: uuidStringSchema,
@@ -30,15 +29,7 @@ export type BlobDownloadResponse = z.infer<typeof BlobDownloadResponseSchema>;
 
 export const getBlobDownloadOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "blobs.download.get",
   summary: "Get a blob download source",
   description:

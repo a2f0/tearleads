@@ -12,16 +12,14 @@ import {
   CompleteDevicePairingResponseSchema,
   CreateDevicePairingResponseSchema,
   DevicePairingStatusResponseSchema,
-  ErrorResponseSchema,
   GetDevicePairingResponseSchema,
   isCancelDevicePairingResponse,
   isCompleteDevicePairingResponse,
   isCreateDevicePairingResponse,
   isDevicePairingStatusResponse,
   isGetDevicePairingResponse,
-  SessionFailureResponseSchema,
 } from "../response";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const NoPathParamsSchema = z.strictObject({});
 
@@ -52,12 +50,7 @@ export type DevicePairingStatusRequestHeaders = z.infer<
 export const createDevicePairingOperation = defineJsonOperation({
   auth: "none",
   body: CreateDevicePairingRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    429: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 429, 500],
+  ...operationFailures([400, 429, 500]),
   id: "auth.devicePairing.create",
   summary: "Open a public-key device pairing rendezvous",
   description:
@@ -72,13 +65,7 @@ export const createDevicePairingOperation = defineJsonOperation({
 
 export const getDevicePairingOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 404, 500],
+  ...operationFailures([400, 401, 404, 500]),
   id: "auth.devicePairing.get",
   summary: "Fetch a pending device pairing request",
   description:
@@ -94,15 +81,7 @@ export const getDevicePairingOperation = defineJsonOperation({
 export const completeDevicePairingOperation = defineJsonOperation({
   auth: "session",
   body: CompleteDevicePairingRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "auth.devicePairing.complete",
   summary: "Complete a pending device pairing rendezvous",
   description:
@@ -117,12 +96,7 @@ export const completeDevicePairingOperation = defineJsonOperation({
 
 export const getDevicePairingStatusOperation = defineJsonOperation({
   auth: "none",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 404, 500],
+  ...operationFailures([400, 404, 500]),
   headers: DevicePairingStatusRequestHeadersSchema,
   id: "auth.devicePairing.status",
   summary: "Poll a device pairing rendezvous status",
@@ -138,12 +112,7 @@ export const getDevicePairingStatusOperation = defineJsonOperation({
 
 export const cancelDevicePairingOperation = defineJsonOperation({
   auth: "none",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 404, 500],
+  ...operationFailures([400, 404, 500]),
   headers: DevicePairingStatusRequestHeadersSchema,
   id: "auth.devicePairing.cancel",
   summary: "Cancel a device pairing rendezvous",

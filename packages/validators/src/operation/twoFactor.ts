@@ -8,12 +8,10 @@ import {
   TwoFactorSetupRequestSchema,
 } from "../request";
 import {
-  ErrorResponseSchema,
   isTwoFactorEnableResponse,
   isTwoFactorRecoveryCodesResponse,
   isTwoFactorSetupResponse,
   isTwoFactorStatusResponse,
-  SessionFailureResponseSchema,
   TwoFactorEnableResponseSchema,
   TwoFactorErrorResponseSchema,
   TwoFactorRecoveryCodesResponseSchema,
@@ -21,28 +19,20 @@ import {
   TwoFactorSetupResponseSchema,
   TwoFactorStatusResponseSchema,
 } from "../response";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const TwoFactorPathParamsSchema = z.strictObject({});
 
 /** Failures of the requests that check a code. */
 const codeCheckedFailureResponses = {
   400: TwoFactorErrorResponseSchema,
-  401: SessionFailureResponseSchema,
   409: TwoFactorErrorResponseSchema,
   429: TwoFactorErrorResponseSchema,
-  500: ErrorResponseSchema,
 } as const;
-
-const codeCheckedFailureStatuses = [400, 401, 409, 429, 500] as const;
 
 export const getTwoFactorStatusOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 500],
+  ...operationFailures([401, 500]),
   id: "auth.twoFactor.status",
   summary: "Get two-factor authentication status",
   description:
@@ -58,14 +48,10 @@ export const getTwoFactorStatusOperation = defineJsonOperation({
 export const beginTwoFactorSetupOperation = defineJsonOperation({
   auth: "session",
   body: TwoFactorSetupRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
+  ...operationFailures([400, 401, 403, 409, 500], {
     403: TwoFactorRootKeyRequiredResponseSchema,
     409: TwoFactorErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 409, 500],
+  }),
   id: "auth.twoFactor.setup",
   summary: "Start authenticator setup",
   description:
@@ -81,11 +67,10 @@ export const beginTwoFactorSetupOperation = defineJsonOperation({
 export const enableTwoFactorOperation = defineJsonOperation({
   auth: "session",
   body: TwoFactorEnableRequestSchema,
-  failureResponses: {
+  ...operationFailures([400, 401, 403, 409, 429, 500], {
     ...codeCheckedFailureResponses,
     403: TwoFactorRootKeyRequiredResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 409, 429, 500],
+  }),
   id: "auth.twoFactor.enable",
   summary: "Turn on two-factor authentication",
   description:
@@ -101,8 +86,7 @@ export const enableTwoFactorOperation = defineJsonOperation({
 export const disableTwoFactorOperation = defineJsonOperation({
   auth: "session",
   body: TwoFactorConfirmationRequestSchema,
-  failureResponses: codeCheckedFailureResponses,
-  failureStatuses: codeCheckedFailureStatuses,
+  ...operationFailures([400, 401, 409, 429, 500], codeCheckedFailureResponses),
   id: "auth.twoFactor.disable",
   summary: "Turn off two-factor authentication",
   description:
@@ -118,8 +102,7 @@ export const disableTwoFactorOperation = defineJsonOperation({
 export const regenerateTwoFactorRecoveryCodesOperation = defineJsonOperation({
   auth: "session",
   body: TwoFactorConfirmationRequestSchema,
-  failureResponses: codeCheckedFailureResponses,
-  failureStatuses: codeCheckedFailureStatuses,
+  ...operationFailures([400, 401, 409, 429, 500], codeCheckedFailureResponses),
   id: "auth.twoFactor.recoveryCodes",
   summary: "Replace two-factor recovery codes",
   description:

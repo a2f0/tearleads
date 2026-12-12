@@ -15,7 +15,6 @@ import {
   ChallengeErrorResponseSchema,
   ChallengeResponseSchema,
   DestroySessionResponseSchema,
-  ErrorResponseSchema,
   isChallengeResponse,
   isDestroySessionResponse,
   isListSessionsResponse,
@@ -27,14 +26,13 @@ import {
   RegistrationConflictResponseSchema,
   RegistrationResponseSchema,
   registrationCommitCheckpointRefinements,
-  SessionFailureResponseSchema,
   UserIdentityResponseSchema,
   VerifyFailureResponseSchema,
   VerifySuccessResponseSchema,
   WebSocketTicketResponseSchema,
 } from "../response";
 import { sha256HexStringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const AuthPathParamsSchema = z.strictObject({});
 const SessionPathParamsSchema = z.strictObject({
@@ -47,12 +45,10 @@ const UserIdentityPathParamsSchema = z.strictObject({
 export const challengeOperation = defineJsonOperation({
   auth: "none",
   body: ChallengeRequestSchema,
-  failureResponses: {
+  ...operationFailures([400, 404, 500], {
     400: ChallengeErrorResponseSchema,
     404: ChallengeErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 404, 500],
+  }),
   id: "auth.challenge",
   summary: "Request an auth challenge",
   description:
@@ -68,15 +64,13 @@ export const challengeOperation = defineJsonOperation({
 export const verifyOperation = defineJsonOperation({
   auth: "none",
   body: VerifyRequestSchema,
-  failureResponses: {
+  ...operationFailures([400, 401, 403, 404, 429, 500], {
     400: ChallengeErrorResponseSchema,
     401: VerifyFailureResponseSchema,
     403: VerifyFailureResponseSchema,
     404: VerifyFailureResponseSchema,
     429: VerifyFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 429, 500],
+  }),
   id: "auth.verify",
   summary: "Verify an auth challenge",
   description:
@@ -92,15 +86,9 @@ export const verifyOperation = defineJsonOperation({
 export const registerOperation = defineJsonOperation({
   auth: "none",
   body: RegistrationRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
+  ...operationFailures([400, 403, 404, 409, 500, 503], {
     409: RegistrationConflictResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 403, 404, 409, 500, 503],
+  }),
   id: "auth.register",
   summary: "Register an identity and bootstrap its root state",
   description:
@@ -120,11 +108,7 @@ export const registerOperation = defineJsonOperation({
 
 export const logoutOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 500],
+  ...operationFailures([401, 500]),
   id: "auth.logout",
   summary: "Destroy the current session",
   description:
@@ -139,11 +123,7 @@ export const logoutOperation = defineJsonOperation({
 
 export const webSocketTicketOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 500],
+  ...operationFailures([401, 500]),
   id: "auth.webSocketTicket",
   summary: "Mint a one-time WebSocket ticket",
   description:
@@ -158,11 +138,7 @@ export const webSocketTicketOperation = defineJsonOperation({
 
 export const listSessionsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 500],
+  ...operationFailures([401, 500]),
   id: "auth.sessions.list",
   summary: "List auth sessions",
   description:
@@ -177,13 +153,7 @@ export const listSessionsOperation = defineJsonOperation({
 
 export const destroySessionOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 404, 500],
+  ...operationFailures([400, 401, 404, 500]),
   id: "auth.sessions.destroy",
   summary: "Destroy a user session",
   description:
@@ -198,12 +168,7 @@ export const destroySessionOperation = defineJsonOperation({
 
 export const userIdentityOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 404, 500],
+  ...operationFailures([401, 404, 500]),
   id: "auth.userIdentity",
   summary: "Get a complete user identity",
   description:

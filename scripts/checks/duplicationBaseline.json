@@ -339,7 +339,7 @@
     "packages/sqlite-worker/tests": 451,
     "packages/test-utils/src": 212,
     "packages/validators/src": 225,
-    "packages/validators/src/operation": 3172,
+    "packages/validators/src/operation": 2553,
     "packages/validators/src/request": 806,
     "packages/validators/src/response": 1371,
     "packages/validators/src/schemaDescriptions": 1613,

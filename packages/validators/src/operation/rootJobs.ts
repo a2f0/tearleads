@@ -1,15 +1,13 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
-  ErrorResponseSchema,
   RootJobRunFilterSchema,
   RootJobRunResponseSchema,
   RootJobRunsResponseSchema,
   RootJobsResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { loosePlainObject, uuidV4StringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { rootIdentityPageLimitSchema } from "./root";
 
 const ROOT_JOB_ID_PATTERN = "^[a-z][a-z0-9-]{0,63}$";
@@ -28,16 +26,9 @@ const RootJobRunsQuerySchema = loosePlainObject({
 });
 export type RootJobRunsQuery = z.infer<typeof RootJobRunsQuerySchema>;
 
-const failureResponses = {
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
-
 export const listRootJobsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses,
-  failureStatuses: [401, 403, 500],
+  ...operationFailures([401, 403, 500]),
   id: "root.jobs.list",
   summary: "List scheduled jobs with their schedules and latest runs",
   description:
@@ -50,12 +41,7 @@ export const listRootJobsOperation = defineJsonOperation({
 
 export const listRootJobRunsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    ...failureResponses,
-    404: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.jobs.runs.list",
   summary: "Page a scheduled job's runs",
   description:
@@ -69,12 +55,7 @@ export const listRootJobRunsOperation = defineJsonOperation({
 
 export const getRootJobRunOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    ...failureResponses,
-    404: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.jobs.runs.get",
   summary: "Read one scheduled job run with its steps and output",
   description:
