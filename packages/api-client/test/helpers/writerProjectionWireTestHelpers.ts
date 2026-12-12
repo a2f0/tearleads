@@ -81,6 +81,20 @@ function projectionResponse<K extends WriterProjectionKind>(
     : HttpResponse.json(singleProjectionBatchEncoders[kind](reply));
 }
 
+/** Records each `kind` writer-projection query into `calls`, answering `reply`. */
+export function projectionQueryRoute<K extends WriterProjectionKind>(
+  kind: K,
+  calls: CapturedHttpCall[],
+  reply: ProjectionReply<WriterProjections[K]>,
+) {
+  return recordedRoute(
+    "post",
+    `/${kind}s/writer-projections/query`,
+    calls,
+    () => projectionResponse(kind, reply),
+  );
+}
+
 /** A writer-projection query route that holds its first request open. */
 interface HeldProjectionQuery {
   /** Every request the route received, in arrival order. */
