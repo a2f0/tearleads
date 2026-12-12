@@ -4,39 +4,30 @@ import {
   containerSyncTombstones,
   containers,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq, inArray } from "drizzle-orm";
 import { buildMoveRequest } from "../../../test/helpers/containerMutationRotations";
 import {
   accessManifestFromResponse,
+  arrangeRootChild,
   createChild,
   expectMutationSuccess,
   kekStateFromResponse,
   postMutation,
+  shareWithUser,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
 import {
   firstContainerTombstone as firstTombstone,
   requestSingleContainerParentLane as listContainersForUser,
+  readSingleContainerParentLane as readLane,
   readContainerParentLanePage as readLanePage,
 } from "../../../test/helpers/containerParentLaneQuery";
-import { buildGrantRequest } from "../../../test/helpers/containerShareRequests";
 import { expectedDiscoveryId } from "../../../test/helpers/discoveryTimestamp";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 
 test("POST /containers/:containerId/move validates destination manifest heads", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const source = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const { child: source, owner, recipient, root } = await arrangeRootChild();
   const sourceBundle = accessManifestFromResponse(source);
   const sourceKekState = kekStateFromResponse(source);
   const grandchild = await createChild({
@@ -58,24 +49,13 @@ test("POST /containers/:containerId/move validates destination manifest heads", 
       inArray(containers.id, [source.containerId, grandchild.containerId]),
     );
 
-  const destinationShareRequest = await buildGrantRequest({
+  const updatedDestination = await shareWithUser({
+    ancestors: [root.bundle],
+    head: destination,
     parentKekState: root.kekState,
-    previous: accessManifestFromResponse(destination),
-    previousContainerPath: [
-      root.bundle,
-      accessManifestFromResponse(destination),
-    ],
-    previousKekState: kekStateFromResponse(destination),
     recipient,
     signer: owner,
   });
-  const updatedDestination = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${destination.containerId}/share`,
-      request: destinationShareRequest,
-      token: owner.token,
-    }),
-  );
 
   const staleMoveRequest = await buildMoveRequest({
     destinationParent: accessManifestFromResponse(destination),
@@ -167,9 +147,7 @@ test("POST /containers/:containerId/move relocates a folder into a system (Trash
   // deliberately does NOT guard the destination's slot, so a normal folder can be
   // re-parented under Trash. This locks that in — a destination-slot guard would
   // silently break folder trashing — and confirms the round trip (restore) works.
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-
+  const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
   const trash = await createChild({
     parent: root.bundle,
@@ -249,32 +227,14 @@ test("POST /containers/:containerId/move relocates a folder into a system (Trash
 });
 
 test("POST /containers/:containerId/move emits tombstones when inherited access is lost", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const oldParent = await createChild({
-    parent: root.bundle,
+  const { child: oldParent, owner, recipient, root } = await arrangeRootChild();
+  const sharedOldParent = await shareWithUser({
+    ancestors: [root.bundle],
+    head: oldParent,
     parentKekState: root.kekState,
-    signer: owner,
-  });
-  const oldParentShareRequest = await buildGrantRequest({
-    parentKekState: root.kekState,
-    previous: accessManifestFromResponse(oldParent),
-    previousContainerPath: [root.bundle, accessManifestFromResponse(oldParent)],
-    previousKekState: kekStateFromResponse(oldParent),
     recipient,
     signer: owner,
   });
-  const sharedOldParent = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${oldParent.containerId}/share`,
-      request: oldParentShareRequest,
-      token: owner.token,
-    }),
-  );
   const sharedOldParentBundle = accessManifestFromResponse(sharedOldParent);
   const sharedOldParentKekState = kekStateFromResponse(sharedOldParent);
   const source = await createChild({
@@ -299,12 +259,10 @@ test("POST /containers/:containerId/move emits tombstones when inherited access 
     parentKekState: kekStateFromResponse(source),
     signer: owner,
   });
-  const recipientBaselineResponse = await listContainersForUser({
+  const recipientBaseline = await readLane({
     parentId: oldParent.containerId,
     token: recipient.token,
   });
-  expect(recipientBaselineResponse.status).toBe(200);
-  const recipientBaseline = await readLanePage(recipientBaselineResponse);
   expect(
     recipientBaseline.items.map((container: { id: string }) => container.id),
   ).toContain(source.containerId);
@@ -335,13 +293,11 @@ test("POST /containers/:containerId/move emits tombstones when inherited access 
     }),
   );
 
-  const recipientDeltaResponse = await listContainersForUser({
+  const recipientDelta = await readLane({
     parentId: oldParent.containerId,
     token: recipient.token,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(recipientDeltaResponse.status).toBe(200);
-  const recipientDelta = await readLanePage(recipientDeltaResponse);
   expect(
     recipientDelta.items.map((container: { id: string }) => container.id),
   ).not.toContain(source.containerId);

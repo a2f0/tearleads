@@ -1,64 +1,38 @@
 import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { buildRevokeRequest } from "../../../test/helpers/containerMutationRotations";
 import {
   accessManifestFromResponse,
+  arrangeRootChild,
   createChild,
-  expectMutationSuccess,
   kekStateFromResponse,
-  listRootContainers,
   postMutation,
+  revokeUser,
+  shareWithUser,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
 import {
   firstContainerTombstone as firstTombstone,
-  requestSingleContainerParentLane as listContainersForUser,
-  readContainerParentLanePage as readLanePage,
+  readSingleContainerParentLane as readLane,
 } from "../../../test/helpers/containerParentLaneQuery";
-import {
-  buildGrantRequest,
-  buildGroupGrantRequest,
-} from "../../../test/helpers/containerShareRequests";
 import { expectedDiscoveryId } from "../../../test/helpers/discoveryTimestamp";
 import {
-  commitGroupGrant,
-  firstCompoundMutation,
   putGroupPrincipalPolicy,
+  shareWithNewGroup,
 } from "../../../test/helpers/groupPolicyContainerCommits";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { joinOrg } from "../../../test/helpers/organizationMembership";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
 test("POST /containers/:containerId/revoke advances the KEK epoch", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
+  const shared = await shareWithUser({
+    ancestors: [root.bundle],
+    head: created,
     parentKekState: root.kekState,
-    signer: owner,
-  });
-  const shareRequest = await buildGrantRequest({
-    parentKekState: root.kekState,
-    previous: accessManifestFromResponse(created),
-    previousContainerPath: [root.bundle, accessManifestFromResponse(created)],
-    previousKekState: kekStateFromResponse(created),
     recipient,
     signer: owner,
   });
-  const shared = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${created.containerId}/share`,
-      request: shareRequest,
-      token: owner.token,
-    }),
-  );
   // A discovery the recipient already applied can have a later entity clock
   // than this revocation, even though the revocation commits afterwards.
   const cachedUpdatedAt = new Date(Date.now() + 60_000);
@@ -66,11 +40,7 @@ test("POST /containers/:containerId/revoke advances the KEK epoch", async () => 
     .update(containers)
     .set({ updatedAt: cachedUpdatedAt })
     .where(eq(containers.id, created.containerId));
-  const recipientBaselineResponse = await listRootContainers({
-    token: recipient.token,
-  });
-  expect(recipientBaselineResponse.status).toBe(200);
-  const recipientBaseline = await readLanePage(recipientBaselineResponse);
+  const recipientBaseline = await readLane({ token: recipient.token });
   expect(
     recipientBaseline.items.map((container: { id: string }) => container.id),
   ).toContain(created.containerId);
@@ -84,30 +54,18 @@ test("POST /containers/:containerId/revoke advances the KEK epoch", async () => 
       ?.updatedAt,
   ).toBe(cachedUpdatedAt.toISOString());
 
-  const sharedBundle = accessManifestFromResponse(shared);
-  const revokeRequest = await buildRevokeRequest({
+  const revoked = await revokeUser({
+    ancestors: [root.bundle],
+    head: shared,
     parentKekState: root.kekState,
-    previous: sharedBundle,
-    previousContainerPath: [root.bundle, sharedBundle],
-    previousKekState: kekStateFromResponse(shared),
     revokedUser: recipient,
     signer: owner,
   });
 
-  const revoked = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${created.containerId}/revoke`,
-      request: revokeRequest,
-      token: owner.token,
-    }),
-  );
-
-  const recipientDeltaResponse = await listRootContainers({
+  const recipientDelta = await readLane({
     token: recipient.token,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(recipientDeltaResponse.status).toBe(200);
-  const recipientDelta = await readLanePage(recipientDeltaResponse);
   expect(
     recipientDelta.items.map((container: { id: string }) => container.id),
   ).not.toContain(created.containerId);
@@ -144,47 +102,17 @@ test("POST /containers/:containerId/revoke advances the KEK epoch", async () => 
 });
 
 test("group grant revoke requires and commits with principal rotation", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
+  await joinOrg(created.organizationId, owner, recipient);
+  const { grantedGroup, groupPrincipalId, shared } = await shareWithNewGroup({
+    ancestors: [root.bundle],
+    head: created,
+    members: [{ userId: recipient.userId }],
     parentKekState: root.kekState,
     signer: owner,
   });
-  const createdBundle = accessManifestFromResponse(created);
-  await joinOrg(created.organizationId, owner, recipient);
-  const groupPrincipalId = crypto.randomUUID();
-  const group = await putGroupPrincipalPolicy({
-    actor: owner,
-    members: [{ userId: recipient.userId }],
-    principalId: groupPrincipalId,
-  });
-  const grantedGroup = await commitGroupGrant({
-    actor: owner,
-    buildMutation: ({ policy, reference }) =>
-      buildGroupGrantRequest({
-        parentKekState: root.kekState,
-        previous: createdBundle,
-        previousContainerPath: [root.bundle, createdBundle],
-        previousKekState: kekStateFromResponse(created),
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-      }),
-    containerId: created.containerId,
-    current: group,
-  });
-  const shared = await firstCompoundMutation(grantedGroup);
 
-  const recipientBaselineResponse = await listRootContainers({
-    token: recipient.token,
-  });
-  expect(recipientBaselineResponse.status).toBe(200);
-  const recipientBaseline = await readLanePage(recipientBaselineResponse);
+  const recipientBaseline = await readLane({ token: recipient.token });
   expect(
     recipientBaseline.items.map((container: { id: string }) => container.id),
   ).toContain(created.containerId);
@@ -234,12 +162,10 @@ test("group grant revoke requires and commits with principal rotation", async ()
     version: grantedGroup.policy.version + 1,
   });
 
-  const recipientDeltaResponse = await listRootContainers({
+  const recipientDelta = await readLane({
     token: recipient.token,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(recipientDeltaResponse.status).toBe(200);
-  const recipientDelta = await readLanePage(recipientDeltaResponse);
   expect(
     recipientDelta.items.map((container: { id: string }) => container.id),
   ).not.toContain(created.containerId);
@@ -255,32 +181,14 @@ test("group grant revoke requires and commits with principal rotation", async ()
 });
 
 test("POST /containers/:containerId/revoke skips tombstones while access remains inherited", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const child = await createChild({
-    parent: root.bundle,
+  const { child, owner, recipient, root } = await arrangeRootChild();
+  const sharedChild = await shareWithUser({
+    ancestors: [root.bundle],
+    head: child,
     parentKekState: root.kekState,
-    signer: owner,
-  });
-  const childShareRequest = await buildGrantRequest({
-    parentKekState: root.kekState,
-    previous: accessManifestFromResponse(child),
-    previousContainerPath: [root.bundle, accessManifestFromResponse(child)],
-    previousKekState: kekStateFromResponse(child),
     recipient,
     signer: owner,
   });
-  const sharedChild = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${child.containerId}/share`,
-      request: childShareRequest,
-      token: owner.token,
-    }),
-  );
   const sharedChildBundle = accessManifestFromResponse(sharedChild);
   const sharedChildKekState = kekStateFromResponse(sharedChild);
   const grandchild = await createChild({
@@ -289,31 +197,18 @@ test("POST /containers/:containerId/revoke skips tombstones while access remains
     parentKekState: sharedChildKekState,
     signer: owner,
   });
-  const grandchildShareRequest = await buildGrantRequest({
+  const grandchildPlacement = {
+    ancestors: [root.bundle, sharedChildBundle],
     parentKekState: sharedChildKekState,
-    previous: accessManifestFromResponse(grandchild),
-    previousContainerPath: [
-      root.bundle,
-      sharedChildBundle,
-      accessManifestFromResponse(grandchild),
-    ],
-    previousKekState: kekStateFromResponse(grandchild),
+  };
+  const sharedGrandchild = await shareWithUser({
+    ...grandchildPlacement,
+    head: grandchild,
     recipient,
     signer: owner,
   });
-  const sharedGrandchild = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${grandchild.containerId}/share`,
-      request: grandchildShareRequest,
-      token: owner.token,
-    }),
-  );
 
-  const recipientBaselineResponse = await listRootContainers({
-    token: recipient.token,
-  });
-  expect(recipientBaselineResponse.status).toBe(200);
-  const recipientBaseline = await readLanePage(recipientBaselineResponse);
+  const recipientBaseline = await readLane({ token: recipient.token });
   expect(
     recipientBaseline.items.map((container: { id: string }) => container.id),
   ).toEqual(
@@ -321,45 +216,26 @@ test("POST /containers/:containerId/revoke skips tombstones while access remains
   );
   expect(recipientBaseline.nextWatermark).not.toBeNull();
 
-  const sharedGrandchildBundle = accessManifestFromResponse(sharedGrandchild);
-  const revokeRequest = await buildRevokeRequest({
-    parentKekState: sharedChildKekState,
-    previous: sharedGrandchildBundle,
-    previousContainerPath: [
-      root.bundle,
-      sharedChildBundle,
-      sharedGrandchildBundle,
-    ],
-    previousKekState: kekStateFromResponse(sharedGrandchild),
+  await revokeUser({
+    ...grandchildPlacement,
+    head: sharedGrandchild,
     revokedUser: recipient,
     signer: owner,
   });
 
-  await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${grandchild.containerId}/revoke`,
-      request: revokeRequest,
-      token: owner.token,
-    }),
-  );
-
-  const recipientRootDeltaResponse = await listRootContainers({
+  const recipientRootDelta = await readLane({
     token: recipient.token,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(recipientRootDeltaResponse.status).toBe(200);
-  const recipientRootDelta = await readLanePage(recipientRootDeltaResponse);
   expect(recipientRootDelta.tombstones).toEqual([]);
   expect(recipientRootDelta.nextWatermark).toEqual(
     recipientBaseline.nextWatermark,
   );
 
-  const recipientChildLaneResponse = await listContainersForUser({
+  const recipientChildLane = await readLane({
     parentId: child.containerId,
     token: recipient.token,
   });
-  expect(recipientChildLaneResponse.status).toBe(200);
-  const recipientChildLane = await readLanePage(recipientChildLaneResponse);
   expect(
     recipientChildLane.items.map((container: { id: string }) => container.id),
   ).toContain(grandchild.containerId);
