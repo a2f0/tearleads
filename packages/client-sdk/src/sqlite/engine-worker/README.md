@@ -1,6 +1,6 @@
 # Co-Located Rust Engine Dedicated Worker
 
-Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 75-table schema, 26 document
+Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 76-table schema, 26 document
 projectors, FTS5, step-driven sync, encrypted v2 blobs, and `.tbu` v19 backup /
 restore), `sqlite3.wasm` (`opfs-sahpool` + ChaCha20), and synchronous OPFS
 `FileSystemSyncAccessHandle` encrypted dual-pack blob storage inside one browser

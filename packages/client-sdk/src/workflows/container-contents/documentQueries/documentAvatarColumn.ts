@@ -21,15 +21,22 @@ export const DOCUMENT_AVATAR_COLUMN_SQL = `(
       WHERE av.local_id = d.local_id
     ) AS avatar`;
 
-function isDocumentListAvatar(value: unknown): value is DocumentListAvatar {
-  if (typeof value !== "object" || value === null) return false;
-  const { byteLength, mimeType, storageKey } = value as Record<string, unknown>;
-  return (
-    typeof storageKey === "string" &&
-    storageKey.length > 0 &&
-    Number.isSafeInteger(byteLength) &&
-    (mimeType === null || typeof mimeType === "string")
-  );
+// The column's JSON object, read without trusting its shape.
+function toDocumentListAvatar(value: unknown): DocumentListAvatar | null {
+  if (typeof value !== "object" || value === null) return null;
+  const byteLength: unknown = Reflect.get(value, "byteLength");
+  const mimeType: unknown = Reflect.get(value, "mimeType");
+  const storageKey: unknown = Reflect.get(value, "storageKey");
+  if (
+    typeof storageKey !== "string" ||
+    storageKey.length === 0 ||
+    typeof byteLength !== "number" ||
+    !Number.isSafeInteger(byteLength) ||
+    (mimeType !== null && typeof mimeType !== "string")
+  ) {
+    return null;
+  }
+  return { byteLength, mimeType, storageKey };
 }
 
 /** The avatar a row's `avatar` column names, or null when it has none. */
@@ -39,8 +46,7 @@ export function readDocumentListAvatar(
   const json = readRowNonEmptyString(row, "avatar");
   if (json === null) return null;
   try {
-    const parsed: unknown = JSON.parse(json);
-    return isDocumentListAvatar(parsed) ? parsed : null;
+    return toDocumentListAvatar(JSON.parse(json));
   } catch {
     return null;
   }
