@@ -380,9 +380,9 @@ async function refreshMergedDocumentProjection(input: {
       set: { text: projected.text },
     })
     .run();
+  // One document, one kind: projectors without avatars leave its row alone.
   await saveDocumentAvatarProjections(tx, [
-    // The merge rewrites the kind, so a kind without avatars clears the row.
-    { avatarSlotId: projected.avatarSlotId ?? null, id: existingLocalId },
+    { avatarSlotId: projected.avatarSlotId, id: existingLocalId },
   ]);
   // Deleting the search and calendar index rows marks the merged document for
   // re-indexing on the next backfill pass (which uses the host's projectors).

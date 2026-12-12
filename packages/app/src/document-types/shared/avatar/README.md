@@ -68,7 +68,8 @@ square crop, else the photo. The SDK stores it in
 `avatar` (its storage key, MIME type, and size) once its bytes are on this
 device. Rows read it with one indexed lookup, without opening the document.
 A document projected before the table existed has no row until it is next
-saved or synced; there is no backfill.
+saved or synced; there is no backfill. No list draws `avatar` yet, so the
+cost below still applies until Explorer reads it.
 
 ## Cost
 

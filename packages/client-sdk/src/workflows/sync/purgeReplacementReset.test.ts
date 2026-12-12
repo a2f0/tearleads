@@ -193,9 +193,10 @@ test("replacement reset folds pre-hydrated containers, metadata history, and doc
       { localId: "old-local-doc", text: "base\nfrom-device-2\n" },
       { localId: derivedDocId, text: "base\nfrom-device-1\n" },
     ]);
-    await db
-      .insert(documentAvatarProjection)
-      .values({ localId: "old-local-doc", slotId: "contact-photos:1" });
+    await db.insert(documentAvatarProjection).values([
+      { localId: "old-local-doc", slotId: "contact-photos:1" },
+      { localId: derivedDocId, slotId: "contact-photos:2" },
+    ]);
 
     const result = await clearRemoteSyncState(execSql, {
       organizationId: oldOrganizationId,
@@ -278,8 +279,11 @@ test("replacement reset folds pre-hydrated containers, metadata history, and doc
       .from(documentProjection)
       .where(eq(documentProjection.localId, derivedDocId));
     expect(mergedProjection?.title).toBe("base");
-    // The folded document's rows go with it, its avatar row included.
-    expect(await db.select().from(documentAvatarProjection)).toEqual([]);
+    // The folded copy's avatar row goes; the merged copy keeps its own, as
+    // no projectors were passed and the merge has no avatar to record.
+    expect(await db.select().from(documentAvatarProjection)).toEqual([
+      { localId: derivedDocId, slotId: "contact-photos:2" },
+    ]);
     reader.free();
     for (const doc of [
       baseMeta,

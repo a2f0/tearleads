@@ -3,6 +3,7 @@ import { documentAvatarProjection } from "../../../sqlite/schema/documentProject
 import {
   sqliteBatches,
   sqliteInsertBatchSize,
+  sqliteRowsPerStatement,
 } from "../../../sqlite/sqliteBindBudget";
 import type { ClientSQLiteTransactionScope } from "../../../sqlite/sqlitePersistenceRuntime";
 import { excludedValue } from "../../../sqlite/sqliteUpsert";
@@ -26,13 +27,14 @@ export async function saveDocumentAvatarProjections(
     if (avatarSlotId === null) cleared.push(id);
     else rows.push({ localId: id, slotId: avatarSlotId });
   }
-  const batch = sqliteInsertBatchSize(documentAvatarProjection);
-  for (const chunk of sqliteBatches(cleared, batch)) {
+  // One bind per id in the IN list.
+  for (const chunk of sqliteBatches(cleared, sqliteRowsPerStatement(1))) {
     await tx
       .delete(documentAvatarProjection)
       .where(inArray(documentAvatarProjection.localId, chunk))
       .run();
   }
+  const batch = sqliteInsertBatchSize(documentAvatarProjection);
   for (const chunk of sqliteBatches(rows, batch)) {
     await tx
       .insert(documentAvatarProjection)

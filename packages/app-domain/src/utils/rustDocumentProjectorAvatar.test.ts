@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
 import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "../document-projectors/appDocumentProjectors";
+import {
+  findAvatarCrop,
+  findDocumentAvatar,
+} from "../document-types/shared/documentPhotos";
 import { projectDocumentWithRust } from "./rustDocumentProjector";
 
 const photoSha = "a".repeat(64);
@@ -50,6 +54,41 @@ test("the Rust projector knows every app kind's photo gallery, and no other", ()
     expect([definition.kind, avatar]).toEqual([
       definition.kind,
       definition.photos ? slotId : undefined,
+    ]);
+  }
+});
+
+// What an open contact shows as its avatar: the chosen photo's crop, else it.
+function openDocumentAvatar(attachments: ReadonlyArray<DocumentAttachment>) {
+  const snapshot = {
+    attachments: [...attachments],
+    structuredFields: { avatarPhotoSlotId: photo.slotId },
+  };
+  const chosen = findDocumentAvatar({ slotId: "contact-photos" }, snapshot);
+  return chosen
+    ? (findAvatarCrop(snapshot.attachments, chosen) ?? chosen).slotId
+    : null;
+}
+
+test("lists and open documents show the same avatar", () => {
+  const cases: ReadonlyArray<[string, ReadonlyArray<DocumentAttachment>]> = [
+    ["a current crop", [photo, crop]],
+    ["a crop named for other bytes", [photo, { ...crop, name: "old.png" }]],
+    ["a crop that is not a PNG", [photo, { ...crop, mimeType: "image/jpeg" }]],
+    [
+      "a later copy of the photo",
+      [photo, crop, { ...photo, contentSha256: "b".repeat(64) }],
+    ],
+    ["a crop without its photo", [crop]],
+    [
+      "a photo that is not an image",
+      [{ ...photo, mimeType: "application/pdf" }],
+    ],
+  ];
+  for (const [label, attachments] of cases) {
+    expect([label, avatarOf("contact", attachments)]).toEqual([
+      label,
+      openDocumentAvatar(attachments),
     ]);
   }
 });
