@@ -1,18 +1,10 @@
 import { expect, test } from "bun:test";
 import { createContainerContentsStore as createExplorerStore } from "@tearleads/client-sdk";
 import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  asContainerMutationFixture,
   createContainerParentLaneBatchMock,
   createMockApiClient,
 } from "@tearleads/test-utils";
 import {
-  createExplorerMetadataContainerProjection,
   listContainersResponse,
   listedContainer,
   loadContainers,
@@ -22,40 +14,26 @@ import {
   createSqlRuntime,
   runtimeWithPatch,
 } from "../../../test/helpers/explorer-provider/explorerProviderHarness";
+import {
+  createExplorerMoveFixture,
+  createExplorerSession,
+} from "../../../test/helpers/explorer-provider/explorerSessionFixtures";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
 
 test("explorer store creates a child under a writable shared root through the parent KEK", async () => {
   let runtime = await createSqlRuntime();
   const requestedPrincipalPolicies: string[] = [];
-  const localKeyPair = generateKemSeedAndKeyPair();
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
+  const session = await createExplorerSession("org-2");
   const harness = createExplorerContainerApiHarness([
-    await createExplorerMetadataContainerProjection({
-      containerId: "shared-root-container",
-      encapsulationPublicKey: localKeyPair.publicKey,
-      organizationId: "org-2",
-      signerKeyFingerprint: signingFingerprint,
-      signerPrivateKey: signingKeyPair.signingPrivateKey,
-      userId: "user-1",
-    }),
+    await session.projection("shared-root-container"),
   ]);
 
   runtime = runtimeWithPatch(runtime, {
+    ...session.runtimePatch,
     apiClient: createMockApiClient({
       ...runtime.apiClient,
       ...harness.apiClient,
-      getUserIdentity: async (requestedUserId: string) => ({
-        encapsulationKeyFingerprint: await toFingerprint(
-          localKeyPair.publicKey,
-        ),
-        encapsulationPublicKey: bytesToBase64(localKeyPair.publicKey),
-        signingKeyFingerprint: signingFingerprint,
-        signingPublicKey: bytesToBase64(signingKeyPair.signingPublicKey),
-        userId: requestedUserId,
-      }),
+      getUserIdentity: session.getUserIdentity,
       getCurrentPrincipalPolicy: async (principalType, principalId) => {
         requestedPrincipalPolicies.push(`${principalType}:${principalId}`);
         return null;
@@ -83,13 +61,6 @@ test("explorer store creates a child under a writable shared root through the pa
         ]),
       ),
     }),
-    encapsulationKeyPair: localKeyPair,
-    isAuthenticated: true,
-    online: true,
-    organizationId: "org-2",
-    signingFingerprint,
-    signingKeyPair,
-    userId: "user-1",
   });
 
   try {
@@ -137,127 +108,12 @@ test("explorer store creates a child under a writable shared root through the pa
 
 test("explorer store moves authenticated child containers locally before background sync", async () => {
   let runtime = await createSqlRuntime();
-  const localKeyPair = generateKemSeedAndKeyPair();
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
-  const rootProjection = await createExplorerMetadataContainerProjection({
-    containerId: "root-container",
-    encapsulationPublicKey: localKeyPair.publicKey,
-    organizationId: "org-1",
-    signerKeyFingerprint: signingFingerprint,
-    signerPrivateKey: signingKeyPair.signingPrivateKey,
-    userId: "user-1",
-  });
-  const parentAProjection = await createExplorerMetadataContainerProjection({
-    containerId: "parent-a",
-    encapsulationPublicKey: localKeyPair.publicKey,
-    organizationId: "org-1",
-    parentProjection: rootProjection,
-    signerKeyFingerprint: signingFingerprint,
-    signerPrivateKey: signingKeyPair.signingPrivateKey,
-    userId: "user-1",
-  });
-  const parentBProjection = await createExplorerMetadataContainerProjection({
-    containerId: "parent-b",
-    encapsulationPublicKey: localKeyPair.publicKey,
-    organizationId: "org-1",
-    parentProjection: rootProjection,
-    signerKeyFingerprint: signingFingerprint,
-    signerPrivateKey: signingKeyPair.signingPrivateKey,
-    userId: "user-1",
-  });
-  const childProjection = await createExplorerMetadataContainerProjection({
-    containerId: "child-container",
-    encapsulationPublicKey: localKeyPair.publicKey,
-    organizationId: "org-1",
-    parentProjection: parentAProjection,
-    signerKeyFingerprint: signingFingerprint,
-    signerPrivateKey: signingKeyPair.signingPrivateKey,
-    userId: "user-1",
-  });
-  const harness = createExplorerContainerApiHarness([
-    rootProjection,
-    parentAProjection,
-    parentBProjection,
-    childProjection,
-  ]);
-  let remoteContainers = [
-    listedContainer({
-      id: "root-container",
-      metadataAccessEpoch: 1,
-      metadataAccessStateHash: "root-access-state-hash-1",
-      metadataDocumentId: "root-metadata-document",
-      organizationId: "org-1",
-      parentId: null,
-    }),
-    listedContainer({
-      id: "parent-a",
-      metadataAccessEpoch: 1,
-      metadataAccessStateHash: "parent-a-access-state-hash-1",
-      metadataDocumentId: "parent-a-metadata-document",
-      organizationId: "org-1",
-      parentId: "root-container",
-    }),
-    listedContainer({
-      id: "parent-b",
-      metadataAccessEpoch: 1,
-      metadataAccessStateHash: "parent-b-access-state-hash-1",
-      metadataDocumentId: "parent-b-metadata-document",
-      organizationId: "org-1",
-      parentId: "root-container",
-    }),
-    listedContainer({
-      id: "child-container",
-      metadataAccessEpoch: 1,
-      metadataAccessStateHash: "child-access-state-hash-1",
-      metadataDocumentId: "child-metadata-document",
-      organizationId: "org-1",
-      parentId: "parent-a",
-    }),
-  ];
+  const session = await createExplorerSession("org-1");
+  const { apiClient, harness } = await createExplorerMoveFixture(session);
 
   runtime = runtimeWithPatch(runtime, {
-    apiClient: createMockApiClient({
-      ...runtime.apiClient,
-      ...harness.apiClient,
-      listContainerParentLanes: createContainerParentLaneBatchMock(async () =>
-        listContainersResponse(remoteContainers),
-      ),
-      moveContainer: async (containerId, request) => {
-        const response = await harness.apiClient.moveContainer(
-          containerId,
-          request,
-        );
-        if (response) {
-          remoteContainers = remoteContainers.map((container) =>
-            container.id === containerId
-              ? {
-                  ...container,
-                  metadataAccessEpoch: response.manifestHead.epoch,
-                  metadataAccessStateHash: response.manifestHead.manifestHash,
-                  metadataDocumentId: String(
-                    Reflect.get(
-                      asContainerMutationFixture(response).accessManifest.state,
-                      "metadataDocumentId",
-                    ),
-                  ),
-                  parentId: response.parentId,
-                }
-              : container,
-          );
-        }
-        return response;
-      },
-    }),
-    encapsulationKeyPair: localKeyPair,
-    isAuthenticated: true,
-    online: true,
-    organizationId: "org-1",
-    signingFingerprint,
-    signingKeyPair,
-    userId: "user-1",
+    ...session.runtimePatch,
+    apiClient: createMockApiClient({ ...runtime.apiClient, ...apiClient }),
   });
 
   try {
