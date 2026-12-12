@@ -1,6 +1,10 @@
 import { expect, spyOn } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { organizationBilling, users } from "@tearleads/api-shared/schema";
+import {
+  organizationBilling,
+  revenuecatWebhookEvents,
+  users,
+} from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
@@ -259,6 +263,24 @@ export async function withMutedConsoleError<T>(
   }
 }
 
+/** Expects `event` to be refused for retry without recording its delivery. */
+export async function expectUnclaimedRetry(
+  event: RevenueCatWebhookEvent,
+  reason: string,
+  deps?: RevenueCatWorkflowDeps,
+): Promise<void> {
+  await withMutedConsoleError(async () => {
+    expect(
+      await runRevenueCatWebhookWorkflow(db, event, undefined, deps),
+    ).toEqual({ reason, status: "retry" });
+  });
+  const [claim] = await db
+    .select({ id: revenuecatWebhookEvents.id })
+    .from(revenuecatWebhookEvents)
+    .where(eq(revenuecatWebhookEvents.eventId, event.id));
+  expect(claim).toBeUndefined();
+}
+
 /** The seat count of the organization's scheduled native product change. */
 export async function readPendingSeatCount(
   organizationId: string,
@@ -266,4 +288,29 @@ export async function readPendingSeatCount(
 ): Promise<number | null> {
   return (await runGetOrganizationBillingWorkflow(db, organizationId, userId))
     .pendingSeatCount;
+}
+
+/** A one-period Play Store `sync` purchase on `subscriptionId` at `eventTimestamp`. */
+export function nativePlayEvent(input: {
+  readonly appUserId: string;
+  readonly eventTimestamp: number;
+  readonly organizationId: string;
+  readonly productId?: string;
+  readonly subscriptionId: string;
+  readonly type?: RevenueCatWebhookEvent["type"];
+}): RevenueCatWebhookEvent {
+  return revenuecatPurchaseEvent(
+    {
+      appUserId: input.appUserId,
+      at: input.eventTimestamp,
+      organizationId: input.organizationId,
+    },
+    {
+      entitlement_ids: ["sync"],
+      original_transaction_id: input.subscriptionId,
+      product_id: input.productId ?? "sync_solo_monthly",
+      store: "PLAY_STORE",
+      type: input.type ?? "INITIAL_PURCHASE",
+    },
+  );
 }

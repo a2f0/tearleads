@@ -35,7 +35,7 @@
     "packages/api/src/services/containers": 262,
     "packages/api/src/services/documents": 208,
     "packages/api/src/worker": 124,
-    "packages/api/src/workflows/billing": 3136,
+    "packages/api/src/workflows/billing": 2777,
     "packages/api/src/workflows/blobs/gc": 380,
     "packages/api/src/workflows/blobs/mutations": 476,
     "packages/api/src/workflows/containers": 273,
