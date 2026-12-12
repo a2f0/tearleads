@@ -94,7 +94,11 @@ reload or restart in two ways:
   storing the identity creates, so
   [`usePersistCryptoSession`](../../packages/app/src/providers/crypto/usePersistCryptoSession.ts)
   writes the record once the identity is stored. A reload restores it without
-  a sign-in.
+  a sign-in. No key the reloaded client holds opened that session, and the
+  install has no root key to sign with instead, so the SDK gives the restored
+  session the device key of the install's stored enrollment
+  ([`restoredDeviceSigner.ts`](../../packages/client-sdk/src/client/runtime/restoredDeviceSigner.ts)):
+  the API accepts an artifact from any active device of the session's user.
 - **Device sign-in:** when a reload restores no session, the identity
   autopilot signs the install in with its device key
   ([`autoAuthentication.ts`](../../packages/app/src/identity/autoAuthentication.ts)),

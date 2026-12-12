@@ -11,9 +11,9 @@ import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "./signedInServer";
  * the identity, so the session was never stored for a reload to restore, and
  * nothing signed an install without a root signing key back in.
  *
- * This reloads a paired device twice: once with the session pairing stored,
- * and once with no stored session, where it has to sign in with its device
- * key.
+ * This reloads a paired device with the session pairing stored, which has to
+ * be able to sign what the device writes, and then with no stored session,
+ * where it has to sign in with its device key.
  */
 
 test.use({
@@ -22,6 +22,7 @@ test.use({
 });
 
 const SESSION_RECORD_PREFIX = "tearleads.local-session:";
+const PAIRED_NOTE = "Written on the paired device";
 
 /**
  * Contacts lists the account's self contact and sync has nothing left to do,
@@ -33,6 +34,25 @@ async function expectSignedIn(page: Page): Promise<void> {
   ).toBeVisible({ timeout: 60_000 });
   await expectSynced(page);
   await expect(page.getByText("Signing you in")).toHaveCount(0);
+}
+
+/**
+ * A note written on `author` reaches the account's other device. A restored
+ * session was opened by no key the page holds, and a paired device has no
+ * root signing key to sign with instead.
+ */
+async function expectNoteSyncs(author: Page, reader: Page): Promise<void> {
+  await author.goto("/app/notes");
+  await author
+    .getByRole("button", { name: "No notes. Create one", exact: true })
+    .click({ timeout: 60_000 });
+  await author.getByRole("textbox", { name: "Notes editor" }).click();
+  await author.keyboard.type(PAIRED_NOTE);
+  await expectSynced(author);
+  await reader.goto("/app/notes");
+  await expect(reader.getByText(PAIRED_NOTE).first()).toBeVisible({
+    timeout: 60_000,
+  });
 }
 
 function storedSessionRecords(page: Page): Promise<string[]> {
@@ -55,7 +75,7 @@ function watchAuthRequests(page: Page): string[] {
   return paths;
 }
 
-test("a paired device is signed in again after a reload, with or without its stored session", async ({
+test("a paired device is signed in and syncing again after a reload, with or without its stored session", async ({
   browser,
   page,
 }) => {
@@ -81,6 +101,7 @@ test("a paired device is signed in again after a reload, with or without its sto
     const authRequests = watchAuthRequests(paired);
     await paired.goto("/app/contacts");
     await expectSignedIn(paired);
+    await expectNoteSyncs(paired, page);
     // The restored session accounts for it: no sign-in was needed.
     expect(authRequests).not.toContain("/auth/challenge");
     expect(authRequests).not.toContain("/auth/verify");

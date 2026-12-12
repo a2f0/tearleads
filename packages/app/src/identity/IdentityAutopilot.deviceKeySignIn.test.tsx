@@ -77,7 +77,7 @@ async function createDeviceKeyOnlyInstall(
 }
 
 test(
-  "an install that holds only its device key signs back in after a reload that restored no session, and says so when it cannot",
+  "an install that holds only its device key stays signed in across reloads, and says so when it cannot sign in",
   async () => {
     useTestApiAppHandlers();
     const namespace = `test-device-key-reload-${crypto.randomUUID()}`;
@@ -116,6 +116,25 @@ test(
         createLocalKeyring,
       );
       expect(userId).not.toBeNull();
+
+      // Reload with the stored session: restored without a sign-in, and able
+      // to sign what it writes with its device key, the only key it holds.
+      authRequests.length = 0;
+      const restored = renderLifecyclePane(hostConfig);
+      await waitFor(
+        () => {
+          expect(restored.sdk().session.isAuthenticated).toBe(true);
+          expect(
+            restored.sdk().runtime.input().crypto.artifactSigner?.deviceName,
+          ).toMatch(/^device:/u);
+        },
+        { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
+      );
+      expect(restored.sdk().session.userId).toBe(userId);
+      expect(restored.sdk().identity.signingKeyPair).toBeNull();
+      expect(authRequests).not.toContain("/auth/challenge");
+      await waitForPaneRuntimeToSettle(PANE_LONG_ASYNC_TEST_TIMEOUT_MS);
+      await unmountLifecyclePane(restored);
 
       // Reload with no stored session and a server that cannot be reached:
       // one attempt, then the reason and what to do, not a sign-in that is

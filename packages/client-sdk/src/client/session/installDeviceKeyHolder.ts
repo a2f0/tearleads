@@ -26,6 +26,10 @@ interface DeviceKeySession {
  * opened, and with the root key before a sign-in found the install enrolled,
  * after sign-out, in a session the host restored, and after the server
  * refused the device key.
+ *
+ * An install with no root signing key is the exception: a session the host
+ * restored for it is given its enrolled device key, the only key it could
+ * sign with (see `createRestoredDeviceSigner`).
  */
 export class InstallDeviceKeyHolder {
   private held: { key: InstallDeviceKey; session: DeviceKeySession } | null =
@@ -84,6 +88,19 @@ export class InstallDeviceKeyHolder {
 
   adopt(key: InstallDeviceKey | null, session: DeviceKeySession): void {
     this.held = key ? { key, session } : null;
+  }
+
+  /**
+   * Gives `session`, which the host restored, the install's enrolled device
+   * key, unless a sign-in already gave it one.
+   */
+  adoptForRestoredSession(
+    key: InstallDeviceKey,
+    session: DeviceKeySession,
+  ): void {
+    if (session.authToken === null || this.opened(session)) return;
+    this.held = { key, session };
+    this.notify();
   }
 
   for(session: DeviceKeySession): InstallDeviceKey | null {
