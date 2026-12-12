@@ -83,7 +83,7 @@ const CryptoSessionContext = createContext<CryptoSessionContextValue | null>(
  * A sign-in could not start because this device's local database would not
  * open. The database holds the device key a sign-in uses.
  */
-export class SignInDatabaseUnavailableError extends Error {
+class SignInDatabaseUnavailableError extends Error {
   constructor(cause: unknown) {
     super("The local database is not available for sign-in", { cause });
     this.name = "SignInDatabaseUnavailableError";

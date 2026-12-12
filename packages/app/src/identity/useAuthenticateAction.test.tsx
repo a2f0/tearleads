@@ -79,42 +79,41 @@ test("a login refused for a different acknowledged account is not reported as a 
   }
 });
 
-test.each([
-  ["a suspended account", "AccountSuspendedError", ACCOUNT_SUSPENDED_MESSAGE],
-  [
-    "a local database that will not open",
-    "SignInDatabaseUnavailableError",
-    SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE,
-  ],
-])(
-  "%s is named instead of reported as a failed login",
-  async (_case, name, message) => {
-    const refusal = Object.assign(new Error("Sign-in refused."), { name });
-    const spies = [
-      spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue({
-        login: async () => {
-          throw refusal;
-        },
-      } as unknown as CryptoSessionProvider.CryptoSessionContextValue),
-      spyOn(LogProvider, "useLog").mockReturnValue({
-        log: () => undefined,
-        logError: () => undefined,
-      } as unknown as ReturnType<typeof LogProvider.useLog>),
-      spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-        network: { online: true },
-      } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
-    ];
-    try {
-      const view = renderHook(() => useAuthenticateAction());
-      await act(async () => {
-        expect(await view.result.current.authenticate()).toBe(false);
-      });
-      expect(view.result.current.error).toBe(message);
-    } finally {
-      for (const spy of spies) spy.mockRestore();
-    }
-  },
-);
+test("a suspended account, and a local database that will not open, are named instead of reported as a failed login", async () => {
+  const refusal = { name: "AccountSuspendedError" };
+  const spies = [
+    spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue({
+      login: async () => {
+        throw Object.assign(new Error("Sign-in refused."), refusal);
+      },
+    } as unknown as CryptoSessionProvider.CryptoSessionContextValue),
+    spyOn(LogProvider, "useLog").mockReturnValue({
+      log: () => undefined,
+      logError: () => undefined,
+    } as unknown as ReturnType<typeof LogProvider.useLog>),
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+      network: { online: true },
+    } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
+  ];
+  try {
+    const view = renderHook(() => useAuthenticateAction());
+    await act(async () => {
+      expect(await view.result.current.authenticate()).toBe(false);
+    });
+    expect(view.result.current.error).toBe(ACCOUNT_SUSPENDED_MESSAGE);
+
+    // What the provider throws when the database a sign-in needs stays shut.
+    refusal.name = "SignInDatabaseUnavailableError";
+    await act(async () => {
+      expect(await view.result.current.authenticate()).toBe(false);
+    });
+    expect(view.result.current.error).toBe(
+      SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE,
+    );
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+});
 
 async function renderAuthenticateAction() {
   const tearleadsRef: { current: Tearleads | null } = { current: null };
