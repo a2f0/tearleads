@@ -36,6 +36,33 @@ test("lets an override replace a status's conventional body", () => {
   expect(failures.failureResponses[500]).toBe(ErrorResponseSchema);
 });
 
+type IsEqual<Left, Right> =
+  (<Value>() => Value extends Left ? 1 : 2) extends <
+    Value,
+  >() => Value extends Right ? 1 : 2
+    ? true
+    : false;
+
+function assertType<Condition extends true>(_condition?: Condition): void {}
+
+test("keeps each status's exact schema type", () => {
+  const ChallengeSchema = z.strictObject({ challenge: z.string() });
+  const failures = operationFailures([401, 402, 409, 500], {
+    409: ChallengeSchema,
+  });
+  type Responses = typeof failures.failureResponses;
+
+  assertType<IsEqual<Responses[401], typeof SessionFailureResponseSchema>>();
+  assertType<
+    IsEqual<Responses[402], typeof PaymentRequiredErrorResponseSchema>
+  >();
+  assertType<IsEqual<Responses[409], typeof ChallengeSchema>>();
+  assertType<IsEqual<Responses[500], typeof ErrorResponseSchema>>();
+  assertType<
+    IsEqual<typeof failures.failureStatuses, readonly [401, 402, 409, 500]>
+  >();
+});
+
 test("returns the status list it was given, in order", () => {
   const statuses = [500, 400, 401] as const;
   const failures = operationFailures(statuses);
