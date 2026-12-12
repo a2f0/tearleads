@@ -26,6 +26,7 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../test/helpers/persistedPaneStorage";
+import { AUTO_SIGN_IN_INCOMPLETE_MESSAGE } from "./autoAuthentication";
 import {
   createLegalTermsAgreementStore,
   KEPT_LEGAL_TERMS_STORAGE_PREFIX,
@@ -155,6 +156,10 @@ test(
       expect(
         within(offlineManager).getByRole("button", { name: "Login" }),
       ).toBeTruthy();
+      // The reason the autopilot gave up shows beside the Login it asks for.
+      expect(offlineManager.textContent).toContain(
+        AUTO_SIGN_IN_INCOMPLETE_MESSAGE,
+      );
       expect(
         within(offlineManager).queryByRole("button", { name: "Register" }),
       ).toBeNull();

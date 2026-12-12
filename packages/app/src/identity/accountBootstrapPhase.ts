@@ -20,7 +20,8 @@ import type { LegalTermsRequirement } from "./legalTermsRequirement";
  *   recovery key and agree that they have.
  * - `restoring-identity`: the app is importing the recovered keys.
  * - `creating-account`: the autopilot is registering a new identity.
- * - `signing-in`: the autopilot is logging a restored identity back in.
+ * - `signing-in`: the autopilot is logging a restored identity, or a paired
+ *   install, back in.
  * - `signed-out`: nothing is in flight; the user has to act.
  */
 export type AccountBootstrapPhase =
@@ -40,6 +41,12 @@ export interface AccountBootstrapInput {
   readonly autoRegisterIdentity: boolean;
   /** "error" once the local database gave up booting (retries exhausted). */
   readonly databaseFailed: boolean;
+  /**
+   * The install holds this identity without its root signing key (it was
+   * paired), so it never registers: the autopilot signs it in with its device
+   * key, without waiting for bootstrap, the legal terms, or a name.
+   */
+  readonly deviceKeyOnly?: boolean | undefined;
   readonly generation: AutoProvisioningStep["status"];
   readonly hasSigningKey: boolean;
   readonly identityDestroyed: boolean;
@@ -140,7 +147,9 @@ function registrationPhase(
   // Registration stores the user id before its login lands, so an in-flight
   // run outranks the user-id check below.
   if (autoRegistering && input.registration === "running") {
-    return input.identityRestored ? "signing-in" : "creating-account";
+    return input.identityRestored || input.deviceKeyOnly
+      ? "signing-in"
+      : "creating-account";
   }
   if (!autoRegistering) {
     return "signed-out";
@@ -149,6 +158,9 @@ function registrationPhase(
     input.registration === "failed" || input.systemBootstrapStatus === "error";
   if (input.userId !== null) {
     return input.pendingInitialSignIn && !stalled ? "signing-in" : "signed-out";
+  }
+  if (input.deviceKeyOnly) {
+    return input.registration === "failed" ? "signed-out" : "signing-in";
   }
   return unregisteredPhase(input, stalled);
 }

@@ -373,6 +373,7 @@ export function createUserDevices(
   };
 }
 
+export { enrolledInstallDeviceKey } from "./installDeviceHooks";
 export { InstallDeviceKeyHolder } from "./installDeviceKeyHolder";
 export { retryInstallEnrollment } from "./retryInstallEnrollment";
 export type {

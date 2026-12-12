@@ -312,7 +312,7 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     ensureIdentityReady: ensureIdentityDatabaseReady,
     status: dbStatus,
   } = useDatabase();
-  const { signingFingerprint } = useIdentity();
+  const { localIdentities, signingFingerprint } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
   const [rootBootstrap] = useState(createRootBootstrapDriver);
   const sessionState = useSdkBackedCryptoSessionState(tearleads);
@@ -354,6 +354,9 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
   });
   usePersistCryptoSession({
     checkedFingerprint: checkedPersistedSessionFingerprint,
+    identityStored: localIdentities.some(
+      (identity) => identity.signingFingerprint === signingFingerprint,
+    ),
     localPersistence: localSessionPersistence,
     logError,
     sessionState,

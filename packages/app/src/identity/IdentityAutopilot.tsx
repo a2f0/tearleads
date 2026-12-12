@@ -18,13 +18,18 @@ import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstra
 import { AccountNameContactSeeder } from "./AccountNameContactSeeder";
 import type { AccountNamingState } from "./accountNamingMachine";
 import {
+  type AutoAuthenticationState,
+  deviceSignInFailureMessage,
+  resolveAutoAuthentication,
+  runAutoAuthentication,
+} from "./autoAuthentication";
+import {
   AUTO_PROVISIONING_IDLE,
   type AutoProvisioningStatus,
   AutoProvisioningStatusContext,
   type AutoProvisioningStep,
 } from "./autoProvisioningStatus";
 import type { LegalTermsRequirement } from "./legalTermsRequirement";
-import { autoRegisterFailureMessage } from "./registrationRecoveryError";
 import {
   INITIAL_REGISTRATION_RUN,
   type RegistrationRun,
@@ -245,59 +250,49 @@ function useRegistrationRuns(signingFingerprint: string | null) {
   };
 }
 
-interface AutoAuthenticationState {
-  readonly accountName: string | undefined;
-  readonly canAutoAuthenticate: boolean;
-  readonly login: () => Promise<boolean>;
-  readonly registerCurrentIdentity: (options?: {
-    readonly accountName?: string | undefined;
-  }) => Promise<boolean>;
-  readonly signInOnly: boolean;
-}
-
-function runAutoAuthentication(input: {
-  readonly currentRef: { readonly current: AutoAuthenticationState };
-  readonly ensureBootstrapped: () => Promise<{ readonly completed: boolean }>;
-  readonly logError: (message: string, error: unknown) => void;
-}): Promise<AutoProvisioningStep> {
-  const { currentRef, ensureBootstrapped, logError } = input;
-  const startedSignInOnly = currentRef.current.signInOnly;
-  return ensureBootstrapped()
-    .then((result) => {
-      // System bootstrap is a hard precondition: only register once the
-      // system containers and self contact are in place. ensureBootstrapped
-      // never rejects, so a failed/incomplete run resolves with
-      // completed: false — skip registration and let a later status/input
-      // change re-arm this effect to retry bootstrap (and then register).
-      if (!result.completed || !currentRef.current.canAutoAuthenticate) {
-        return null;
-      }
-
-      return currentRef.current.signInOnly
-        ? currentRef.current.login()
-        : currentRef.current.registerCurrentIdentity({
-            accountName: currentRef.current.accountName,
-          });
-    })
-    .then(
-      // null: bootstrap did not complete and a later change re-arms this
-      // effect, so the run is not a failure. false: the login refused or the
-      // identity changed underneath; signed-out surfaces offer manual login.
-      (registered): AutoProvisioningStep =>
-        registered === false
-          ? { message: AUTO_SIGN_IN_INCOMPLETE_MESSAGE, status: "failed" }
-          : AUTO_PROVISIONING_IDLE,
-      (error: unknown): AutoProvisioningStep => {
-        // Logged and kept, so signed-out surfaces show the reason beside
-        // the manual Login fallback.
-        const message =
-          startedSignInOnly || currentRef.current.signInOnly
-            ? AUTO_SIGN_IN_INCOMPLETE_MESSAGE
-            : autoRegisterFailureMessage(error);
-        logError(message, error);
-        return { message, status: "failed" };
-      },
-    );
+/**
+ * What the autopilot can run for the current identity now, with the inputs a
+ * run reads when it gets to them rather than when it started.
+ */
+function useAutoAuthentication(pending: PendingRegistration) {
+  const { client: dbClient } = useDatabase();
+  const { containerId, isAuthenticated, login, pendingInitialSignIn, userId } =
+    useCryptoSession();
+  const { canRegisterCurrentIdentity, registerCurrentIdentity } =
+    useRegisterCurrentIdentity();
+  const tearleads = useTearleads();
+  const { identityTransitionInFlight, signingFingerprint, signingKeyPair } =
+    useIdentity();
+  const { accountName, awaitingInput } = pendingRegistration(pending);
+  const authentication = resolveAutoAuthentication({
+    canRegisterCurrentIdentity,
+    identityTransitionInFlight,
+    isAuthenticated,
+    localStoreReady: containerId !== null && dbClient !== null,
+    pendingInitialSignIn,
+    signingFingerprint,
+    signingKeyPair,
+    userId,
+  });
+  const describeDeviceSignInFailure = useCallback(
+    () =>
+      deviceSignInFailureMessage({
+        deviceRemoved: tearleads.session.deviceSignInRemoved,
+        online: tearleads.network.online,
+      }),
+    [tearleads],
+  );
+  const current: AutoAuthenticationState = {
+    accountName,
+    authentication,
+    describeDeviceSignInFailure,
+    login,
+    recovered: pending.recovered,
+    registerCurrentIdentity,
+  };
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  return { authentication, awaitingInput, currentRef, signingFingerprint };
 }
 
 function useAutoRegisterIdentity(
@@ -305,53 +300,20 @@ function useAutoRegisterIdentity(
   pending: PendingRegistration,
 ): AutoProvisioningStep {
   const { features } = useAppHostConfig().profile;
-  const { client: dbClient } = useDatabase();
-  const {
-    containerId,
-    isAuthenticated,
-    login,
-    pendingInitialSignIn,
-    sessionRestoreSettled,
-    userId,
-  } = useCryptoSession();
-  const { canRegisterCurrentIdentity, registerCurrentIdentity } =
-    useRegisterCurrentIdentity();
+  const { sessionRestoreSettled } = useCryptoSession();
   const { ensureBootstrapped, status: systemBootstrapStatus } =
     useSystemBootstrap();
   const { logError } = useLog();
-  const { signingFingerprint, signingKeyPair } = useIdentity();
+  const { authentication, awaitingInput, currentRef, signingFingerprint } =
+    useAutoAuthentication(pending);
   const { rearm, registration, settle, start } =
     useRegistrationRuns(signingFingerprint);
-  const { accountName, awaitingInput } = pendingRegistration(pending);
-  const canCompleteInitialSignIn =
-    pendingInitialSignIn &&
-    !isAuthenticated &&
-    userId !== null &&
-    signingKeyPair !== null &&
-    containerId !== null &&
-    dbClient !== null;
-  const canAutoAuthenticate =
-    canRegisterCurrentIdentity || canCompleteInitialSignIn;
-  const currentRef = useRef<AutoAuthenticationState>({
-    accountName,
-    canAutoAuthenticate,
-    login,
-    registerCurrentIdentity,
-    signInOnly: pending.recovered || canCompleteInitialSignIn,
-  });
-  currentRef.current = {
-    accountName,
-    canAutoAuthenticate,
-    login,
-    registerCurrentIdentity,
-    signInOnly: pending.recovered || canCompleteInitialSignIn,
-  };
 
   useEffect(() => {
     if (
       !enabled ||
       !features.autoRegisterIdentity ||
-      !canAutoAuthenticate ||
+      authentication === null ||
       // Wait for the persisted-session restore so a returning user's session is
       // adopted instead of being re-registered as a duplicate on every reload.
       !sessionRestoreSettled ||
@@ -362,11 +324,15 @@ function useAutoRegisterIdentity(
       // effect. In both cases wait for a later input/status change (e.g. the
       // runtime advancing, prerequisites arriving) to re-arm bootstrap rather
       // than spinning here. The manual Register action remains as a fallback.
-      systemBootstrapStatus === "waiting" ||
-      systemBootstrapStatus === "error" ||
+      // A paired install's sign-in is what yields the keys bootstrap needs, so
+      // it does not wait for bootstrap.
+      (authentication !== "device-sign-in" &&
+        (systemBootstrapStatus === "waiting" ||
+          systemBootstrapStatus === "error")) ||
       // An already-registered identity finishing an interrupted first sign-in
-      // only logs in, so it does not wait on registration-only inputs.
-      (!canCompleteInitialSignIn && awaitingInput) ||
+      // and a paired install only log in, so neither waits on
+      // registration-only inputs.
+      (authentication === "register" && awaitingInput) ||
       // Once a run fails for this identity, stay idle until reload, an
       // identity switch, or manual Login/Register rather than retrying on
       // incidental status updates.
@@ -376,7 +342,7 @@ function useAutoRegisterIdentity(
     }
     // Holding one run at a time keeps StrictMode's double-invoke (and any
     // re-render while the request is outstanding) from firing a second run; on
-    // success canAutoAuthenticate flips false.
+    // success nothing is left for the autopilot to run.
     const run = start(signingFingerprint);
     if (!run) {
       return;
@@ -387,9 +353,9 @@ function useAutoRegisterIdentity(
       logError,
     }).then((step) => settle(run, step));
   }, [
+    authentication,
     awaitingInput,
-    canAutoAuthenticate,
-    canCompleteInitialSignIn,
+    currentRef,
     enabled,
     ensureBootstrapped,
     features.autoRegisterIdentity,
@@ -405,9 +371,6 @@ function useAutoRegisterIdentity(
 
   return registration;
 }
-
-const AUTO_SIGN_IN_INCOMPLETE_MESSAGE =
-  "Automatic sign-in did not finish. Log in to continue.";
 
 /**
  * Runs {@link useAutoProvisionIdentity} and publishes its progress through

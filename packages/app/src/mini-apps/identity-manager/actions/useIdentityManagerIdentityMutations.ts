@@ -1,5 +1,6 @@
 import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
 import { useCallback, useState } from "react";
+import { useAutoProvisioningStatus } from "../../../identity/autoProvisioningStatus";
 import { registrationFailureMessage } from "../../../identity/registrationRecoveryError";
 import { useAuthenticateAction } from "../../../identity/useAuthenticateAction";
 import type { IdentityContextValue } from "../../../providers/identity/IdentityProvider";
@@ -13,6 +14,7 @@ export function useIdentityManagerIdentityMutations({
   clearSessionError,
   clearSessions,
   destroyKey,
+  hasAccountSession,
   logError,
   signingFingerprint,
   registerCurrentIdentity,
@@ -20,6 +22,11 @@ export function useIdentityManagerIdentityMutations({
   clearSessionError: () => void;
   clearSessions: () => void;
   destroyKey: IdentityContextValue["destroyKey"];
+  /**
+   * The session names a user whose first sign-in is not still owed: it has
+   * signed in, or was signed out, since.
+   */
+  hasAccountSession: boolean;
   logError: LogContextValue["logError"];
   signingFingerprint: string | null;
   registerCurrentIdentity: () => Promise<boolean>;
@@ -86,7 +93,18 @@ export function useIdentityManagerIdentityMutations({
       : authenticating
         ? "authenticate"
         : null;
-  const identityError = registerError ?? authError;
+  // A sign-in or registration the autopilot gave up on leaves the person at
+  // these controls, so its reason shows beside them until they act: not
+  // while their own Login or Register is in flight, and not once the session
+  // has an account, since a sign-in has landed since.
+  const { registration } = useAutoProvisioningStatus();
+  const autoFailure =
+    identityBusy === null &&
+    !hasAccountSession &&
+    registration.status === "failed"
+      ? registration.message
+      : null;
+  const identityError = registerError ?? authError ?? autoFailure;
 
   return {
     ...destroyDialog,
