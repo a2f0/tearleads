@@ -129,7 +129,7 @@ test("relinkRemoteDocument submits a verified signed link-set mutation", async (
 });
 
 test("link planning rolls back checkpoints after generation expiry", async () => {
-  const leg = await linkLegFixture("expired-link");
+  const leg = await linkLegFixture("expired-link", "author");
   const { sibling: siblingProjection, writerProjection } = leg;
   const database = await createTestExecSql("expired-link-generation");
   let submitted = false;
@@ -192,7 +192,7 @@ test("link planning rolls back checkpoints after generation expiry", async () =>
 });
 
 test("relinkRemoteDocument rejects bad unlink target container signatures before sending", async () => {
-  const leg = await linkLegFixture("remote-unlink");
+  const leg = await linkLegFixture("remote-unlink", "author");
   const { projection } = leg;
   const linkedProjection = await linkedWriterProjection(leg);
   const tamperedTargetProjection = structuredClone(projection);

@@ -59,13 +59,16 @@ function servedWriterProjection(
 
 /**
  * A document created under a root container, and a sibling destination for
- * one link or unlink leg, both in `organizationId`.
+ * one link or unlink leg, both in `organization`: an organization id, or
+ * `"author"` for the author's own organization.
  */
 export async function linkLegFixture(
   name: string,
-  organizationId = "reuse-organization",
+  organization = "reuse-organization",
 ) {
   const { author, signingPublicKey } = await createAuthor();
+  const organizationId =
+    organization === "author" ? author.organizationId : organization;
   const keyPair = generateKemSeedAndKeyPair();
   const fixture = {
     encapsulationPublicKey: keyPair.publicKey,

@@ -9,7 +9,7 @@ import {
 import { createRemoteDocumentServiceFixture } from "../../../../test/helpers/workflows/remoteDocumentServiceFixture";
 
 test("relinkRemoteDocument supports baseline-free unlink with signed DEK bridge and keyring", async () => {
-  const leg = await linkLegFixture("baseline-free-unlink");
+  const leg = await linkLegFixture("baseline-free-unlink", "author");
   const { projection, sibling: siblingProjection } = leg;
   const linkedProjection = await linkedWriterProjection(leg);
   const submittedRequests: DocumentLinkSetMutationRequest[] = [];
