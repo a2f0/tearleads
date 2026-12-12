@@ -11,7 +11,7 @@
 //!   grants, attachment upload, collaborative member note & file additions,
 //!   and idempotent re-run) -> `verify-seed`
 //! - `seed-sync-refusals --no-password --accept-terms` (live owner Trash &
-//!   Sync Refusals folder + derived collaborator read-only share + 15 local
+//!   Sync Refusals folder + derived collaborator read-only share + 16 local
 //!   SQLite refusal fixtures + `.tbu` v19 archive) -> `restore --inspect`
 //!
 //! Marked `#[ignore]` so `cargo test --workspace` stays fast and offline.
@@ -456,7 +456,7 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     assert_ok(&inspect_backup, "restore --inspect (backup)");
     assert!(inspect_backup.stdout.contains("version     19"));
 
-    // 6. seed-sync-refusals (full remote + collaborator share + 15 local fixtures) -> restore --inspect.
+    // 6. seed-sync-refusals (full remote + collaborator share + 16 local fixtures) -> restore --inspect.
     let refusals_path = tmp.path().join("live-refusals.tbu");
     let refusals_arg = refusals_path.to_string_lossy().into_owned();
     let refusals = run_bin(
@@ -477,7 +477,7 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
         refusals.stdout.contains("Seeded remote refusal fixtures")
             && refusals
                 .stdout
-                .contains("Seeded 15 local refusal/recovery fixtures"),
+                .contains("Seeded 16 local refusal/recovery fixtures"),
         "unexpected seed-sync-refusals output:\n{}",
         refusals.stdout
     );

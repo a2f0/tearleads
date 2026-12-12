@@ -387,7 +387,7 @@ fn mock_http_seed_sync_refusals_skip_remote_writes_valid_v19_backup_and_enforces
         "unexpected error: {guard_err}"
     );
 
-    // `--skip-remote --no-password` seeds all 15 local refusal fixtures and streams a valid v19 archive.
+    // `--skip-remote --no-password` seeds all 16 local refusal fixtures and streams a valid v19 archive.
     let mut io = MockIo::new();
     run_cli(
         &argv(&[
@@ -403,7 +403,7 @@ fn mock_http_seed_sync_refusals_skip_remote_writes_valid_v19_backup_and_enforces
     )?;
     let stdout = io.stdout_str();
     assert!(
-        stdout.contains("Seeded 15 local refusal/recovery fixtures"),
+        stdout.contains("Seeded 16 local refusal/recovery fixtures"),
         "unexpected output: {stdout}"
     );
     assert!(out_path.exists(), "expected backup file to exist");

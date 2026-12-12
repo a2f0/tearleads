@@ -45,7 +45,7 @@ pub(crate) fn run_login<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         }
     }
 
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let user_id = with_authenticated_session(
         env,
         &api_origin,

@@ -54,7 +54,7 @@ pub(crate) struct SeedSyncRefusalsOptions {
 /// Always uses an ephemeral in-memory store (leaving local CLI storage
 /// untouched): optionally seeds live remote refusal fixtures + derived
 /// read-only collaborator share, syncs account state without blobs, populates
-/// the 15 deterministic local SQLite refusal/recovery fixtures, and exports a
+/// the 16 deterministic local SQLite refusal/recovery fixtures, and exports a
 /// `.tbu` v19 backup archive.
 ///
 /// # Errors
@@ -84,7 +84,7 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
     let mut temp_guard = TempArchiveGuard::new(temp_path.clone());
     let mut sink = FileBackupSink::new(temp_file);
 
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let mut store = NativeAccountStore::open_ephemeral(
         global.target,

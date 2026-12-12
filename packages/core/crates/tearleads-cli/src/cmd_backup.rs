@@ -144,7 +144,7 @@ fn open_backup_source_store<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     if opts.source_mode == BackupSourceMode::Offline {
         return Ok((open_account_store(env, global, cred)?, Vec::new()));
     }
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let mut store = open_sync_account_store(env, global, cred)?;
     let sync_res = with_authenticated_session(
@@ -323,7 +323,7 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 
     let mut store = open_account_store(env, global, &cred)?;
     let now_iso = env.clock.now_iso();
-    let trust_domain = resolve_api_origin(global).to_owned();
+    let trust_domain = resolve_api_origin(env, global).to_owned();
     let restore_opts = RestoreLocalBackupOptions {
         password: password.as_deref().map(String::as_str),
         trust_domain: Some(&trust_domain),

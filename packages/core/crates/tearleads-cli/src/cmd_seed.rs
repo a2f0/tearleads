@@ -64,7 +64,7 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         load_continuity_assets(&mut asset_source).map_err(CliError::from)
     })?;
     let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let now_ms = env.clock.now_ms();
     let now_iso = env.clock.now_iso();

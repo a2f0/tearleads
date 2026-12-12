@@ -90,7 +90,7 @@ pub(crate) fn run_register<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         )?;
     }
 
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let api_label = global
         .api_url
         .as_deref()

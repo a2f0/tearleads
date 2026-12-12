@@ -19,15 +19,23 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::ClockPort;
 use tearleads_core::identity::seed_phrase_from_entropy;
+use tearleads_engine::auth::device_enrollment::self_pin_root_identity;
+use tearleads_engine::auth::device_management::list_user_devices;
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
+use tearleads_host::targets::TargetName;
 
+use crate::cmd_register::cli_device_descriptor;
 use crate::error::CliError;
-use crate::io_ctx::{CliEnv, HttpPortFactory};
+use crate::io_ctx::{
+    CliEnv, HttpPortFactory, derive_identity_from_phrase, with_authenticated_session,
+};
 use crate::keepass::{
     KeepassCredentials, KeepassOutputEntry, KeepassOutputGroup, KeepassWriteOptions,
     read_keepass_database, write_keepass_database,
@@ -35,36 +43,20 @@ use crate::keepass::{
 use crate::keepass_tests::FAST_TEST_KDF;
 use crate::runner::run_cli;
 use crate::test_support::{MockIo, argv};
-
-struct LiveOriginHttpPort {
-    from_origin: String,
-    to_origin: String,
-    inner: NativeHttpPort,
-}
-
-impl HttpPort for LiveOriginHttpPort {
-    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
-        let mut req = request.clone();
-        if let Some(rest) = req.url.strip_prefix(&self.from_origin) {
-            req.url = format!("{}{rest}", self.to_origin);
-        }
-        self.inner.send(&req)
-    }
-}
+use crate::trace::Tracer;
 
 struct LiveOriginHttpFactory(String);
 
 impl HttpPortFactory for LiveOriginHttpFactory {
-    type Port = LiveOriginHttpPort;
+    type Port = NativeHttpPort;
+
+    fn effective_origin<'a>(&'a self, _api_origin: &'a str) -> &'a str {
+        self.0.trim_end_matches('/')
+    }
 
     fn create(&self, api_origin: &str) -> Result<Self::Port, CliError> {
-        let to_origin = self.0.trim_end_matches('/').to_owned();
-        let cfg = NativeHttpConfig::new(&to_origin)?;
-        Ok(LiveOriginHttpPort {
-            from_origin: api_origin.trim_end_matches('/').to_owned(),
-            to_origin,
-            inner: NativeHttpPort::new(cfg)?,
-        })
+        let cfg = NativeHttpConfig::new(api_origin)?;
+        Ok(NativeHttpPort::new(cfg)?)
     }
 }
 
@@ -154,7 +146,7 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
 
     let mut env = CliEnv {
         key_store: RecoveryKeyStore::new(MemoryKeychain::new()),
-        http_factory: LiveOriginHttpFactory(origin),
+        http_factory: LiveOriginHttpFactory(origin.clone()),
         data_dir: Some(data_dir.clone()),
         clock: NativeClock,
         rng: NativeRng,
@@ -187,6 +179,64 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
     let mut who_io = MockIo::new();
     run_cli(&argv(&["whoami"]), &mut env, &mut who_io).expect("whoami alice");
     assert!(who_io.stdout_str().contains("user"));
+
+    // Verify `--key-stdin` sign-in does not enroll extra undescribed devices and
+    // every device the CLI added carries its `cli` + OS UserDeviceDescriptor.
+    let mut who_stdin_io = MockIo::with_secret(&alice_phrase);
+    run_cli(
+        &argv(&["whoami", "--key-stdin"]),
+        &mut env,
+        &mut who_stdin_io,
+    )
+    .expect("whoami alice --key-stdin");
+    let alice_derived = derive_identity_from_phrase(&alice_phrase).expect("derive alice");
+    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
+    let now_iso = env.clock.now_iso();
+    let mut inspect_store = NativeAccountStore::open_ephemeral(
+        TargetName::Production,
+        &alice_derived.signing_fingerprint,
+        now_ms,
+    )
+    .expect("open ephemeral inspect store");
+    let mut inspect_io = MockIo::new();
+    let tracer = Tracer::disabled();
+    let devices = with_authenticated_session(
+        &mut env,
+        origin.trim_end_matches('/'),
+        &alice_derived,
+        None,
+        &tracer,
+        &mut inspect_io,
+        |client, auth, _rng| {
+            let _ = self_pin_root_identity(
+                inspect_store.db_mut(),
+                client.api_origin(),
+                &auth.session.user_id,
+                &alice_derived.keys.signing_public_key,
+                &alice_derived.keys.encapsulation_public_key,
+                &now_iso,
+            )?;
+            list_user_devices(
+                inspect_store.db_mut(),
+                client,
+                &PureRustBulkCrypto,
+                &auth.session.user_id,
+                &alice_derived.keys.signing_public_key,
+                &alice_derived.keys.encapsulation_public_key,
+                &alice_derived.keys.encapsulation_secret_key,
+                None,
+                &now_iso,
+            )
+            .map_err(CliError::from)
+        },
+    )
+    .expect("list_user_devices");
+    inspect_store.close_now();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(
+        devices[0].descriptor.as_ref(),
+        Some(&cli_device_descriptor())
+    );
 
     // 2. Live restore-keepass -> export-keepass round-trip against real API.
     let kf_path = tmp.0.join("vault.key");
