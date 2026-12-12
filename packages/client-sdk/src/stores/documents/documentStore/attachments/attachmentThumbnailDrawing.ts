@@ -35,7 +35,10 @@ type DrawQueueRun =
  */
 interface DrawQueue {
   tail: Promise<void>;
-  /** Sources queued and not yet settled. */
+  /**
+   * Sources queued and not yet settled. Above zero while `idle` between a
+   * queueing and its first draw, which starts the run.
+   */
   pending: number;
   state: DrawQueueRun;
 }

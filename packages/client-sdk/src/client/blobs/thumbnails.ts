@@ -1,11 +1,11 @@
 import type { BlobStore } from "../../data/blobs/blobContracts";
-import type {
-  BlobThumbnailRenderer,
-  BlobThumbnailRuntime,
-  BlobThumbnailSize,
-  ThumbnailDraw,
+import {
+  type BlobThumbnailRenderer,
+  type BlobThumbnailRuntime,
+  type BlobThumbnailSize,
+  isBareErrorName,
+  type ThumbnailDraw,
 } from "../../data/blobs/blobThumbnails";
-import { errorMessage } from "../../data/shared/errorMessage";
 import { createListenerSet } from "../../data/shared/listenerSet";
 import {
   type AttachmentThumbnail,
@@ -232,8 +232,15 @@ export class Thumbnails {
       });
     } catch (error) {
       // A database that closed mid-pass ends it; the next one starts afresh.
+      // Only the name: SQLite's or the blob store's text can name a key.
       if (!signal.aborted)
-        access.log(`Thumbnails: backfill stopped: ${errorMessage(error)}`);
+        access.log(
+          `Thumbnails: backfill stopped: ${
+            error instanceof Error && isBareErrorName(error.name)
+              ? error.name
+              : "Error"
+          }`,
+        );
     }
   }
 }

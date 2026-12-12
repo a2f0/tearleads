@@ -71,7 +71,11 @@ async function recordUndrawn(
   }
 }
 
-/** Draws one candidate if its bytes are held; the run logs the outcome. */
+/**
+ * Draws one candidate if its bytes are held; the run logs the outcome. Needs
+ * no catch: drawing reports its failures and resolves, and a run's logging and
+ * listeners are guarded.
+ */
 async function drawCandidate(
   input: BackfillInput,
   candidate: BlobThumbnailCandidate,
