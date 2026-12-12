@@ -6,40 +6,89 @@ import {
   exportAllUpdates,
   getTextValue,
 } from "@tearleads/loro";
-import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
+import { createTestExecSql } from "@tearleads/test-utils";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
-import { createSyncResponse } from "../../../../../test/helpers/data/documentFixtures";
-import { createMaterializedSyncFixture } from "../../../../../test/helpers/workflows/materializedSyncFixture";
-import { createMemoryBlobStore } from "../../../../data/blobs/memoryBlobStore";
+import {
+  captureLiveSyncGeneration,
+  createLiveDocumentStoreState,
+  createMaterializedDocumentRecord,
+  createOfflineRetryApiClient,
+  openMaterializedSyncStore,
+  requestMaterializedDocumentSync,
+} from "../../../../../test/helpers/stores/materializedSyncStore";
 import { defaultDocumentProjectorRegistry } from "../../../../data/documents/documentKinds";
-import { deleteDocumentPlacements } from "../../../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import { createDomainScope } from "../../../../data/shared/domainScope";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
-import type {
-  DocumentRecord,
-  DocumentsPersistence,
-} from "../../../../workflows/documents";
 import {
-  createDocumentsWorkflowRuntime,
+  type DocumentRecord,
+  type DocumentsPersistence,
   defaultDocumentsPersistence,
 } from "../../../../workflows/documents";
-import { createDocumentSyncLoroWindow } from "../../../../workflows/documents/sync/loroPassWindow";
-import { buildMaterializedDocumentSyncPlan } from "../../../../workflows/documents/syncPlan/syncPlanMaterial";
-import { createPrincipalPolicyOperation } from "../../../../workflows/principals/principalPolicyService";
 import type { DocumentsRuntime } from "../../types";
-import { noopDocumentStorePersistenceEffects } from "../documentStore.testFixtures";
 import { chainIdentityWrite } from "../identityWriteChain";
-import { createDocumentStoreState } from "../state";
+import type { DocumentState } from "../state";
 import { invalidateDocumentStorePullContinuation } from "./pullContinuationInvalidation";
-import { captureDocumentStoreSyncGeneration } from "./syncGeneration";
-import {
-  deleteUpstreamDeletedDocument,
-  requestRemoteDocumentSync,
-} from "./syncRequest";
+import { deleteUpstreamDeletedDocument } from "./syncRequest";
+
+/**
+ * A signed-out store holding document `n` at a rejected pull continuation,
+ * with `invalidate` reporting that continuation refused.
+ */
+function createInvalidationStore(input: {
+  readonly document: DocumentState;
+  readonly execSql: ExecSql;
+  readonly n: number;
+  readonly persistence: DocumentsPersistence;
+  readonly rejectedContinuation: NonNullable<
+    DocumentRecord["pullContinuation"]
+  >;
+}) {
+  const { document, n, rejectedContinuation } = input;
+  const record: DocumentRecord = {
+    accessEpoch: n,
+    accessStateHash: `access-${n}`,
+    containerId: `container-${n}`,
+    contentKeyBundle: `content-key-${n}`,
+    documentId: `document-${n}`,
+    documentKekTargets: `targets-${n}`,
+    documentManifestBundle: `manifest-${n}`,
+    id: `local-${n}`,
+    lastCommitLsn: "0/2",
+    pendingBaseVersion: encodeVersionVector(document),
+    pullContinuation: rejectedContinuation,
+    snapshotEndVersion: encodeVersionVector(document),
+    text: "",
+  };
+  const runtime = {
+    auth: { isAuthenticated: false, organizationId: null, userId: null },
+    infra: {
+      documentProjectors: defaultDocumentProjectorRegistry,
+      execSql: input.execSql,
+    },
+    resolveTrustedUserIdentity: async () => null,
+    state: { containerId: `container-${n}`, domainScope: createDomainScope() },
+    util: { log: () => undefined },
+  } as unknown as DocumentsRuntime;
+  const state = createLiveDocumentStoreState({
+    document,
+    persistence: input.persistence,
+    record,
+    runtime,
+  });
+  state.pendingBaseVersion = record.pendingBaseVersion ?? null;
+  state.pullContinuation = rejectedContinuation;
+  const invalidate = () =>
+    invalidateDocumentStorePullContinuation({
+      continuation: rejectedContinuation,
+      currentRecord: record,
+      generation: captureLiveSyncGeneration(state, document),
+      state,
+    });
+  return { invalidate, record, state };
+}
 
 test("a deletion response waits behind relink and cannot delete the new identity", async () => {
   const currentDoc = await createDocument("deletion-relink-document");
-  const execSql = (async () => []) as ExecSql;
   const requestRecord = {
     accessEpoch: 1,
     containerId: "container-a",
@@ -56,43 +105,32 @@ test("a deletion response waits behind relink and cannot delete the new identity
   const runtime = {
     infra: {
       documentProjectors: defaultDocumentProjectorRegistry,
-      execSql,
+      execSql: (async () => []) as ExecSql,
     },
     resolveTrustedUserIdentity: async () => null,
     state: { domainScope: createDomainScope() },
     util: { log: () => undefined },
   } as unknown as DocumentsRuntime;
-  const state = createDocumentStoreState(
-    requestRecord.id,
-    runtime,
+  const state = createLiveDocumentStoreState({
+    document: currentDoc,
     persistence,
-    noopDocumentStorePersistenceEffects,
-    requestRecord.documentId,
-  );
-  state.doc = currentDoc;
-  state.initialized = true;
-  state.record = requestRecord;
-  const generation = captureDocumentStoreSyncGeneration(state, currentDoc);
-  if (!generation) throw new Error("Expected a live sync generation");
+    record: requestRecord,
+    runtime,
+  });
+  const generation = captureLiveSyncGeneration(state, currentDoc);
 
-  let releaseRelink: () => void = () => undefined;
-  const relinkBlocked = new Promise<void>((resolve) => {
-    releaseRelink = resolve;
-  });
-  let signalRelinkStarted: () => void = () => undefined;
-  const relinkStarted = new Promise<void>((resolve) => {
-    signalRelinkStarted = resolve;
-  });
+  const relinkBlocked = Promise.withResolvers<void>();
+  const relinkStarted = Promise.withResolvers<void>();
   const relink = chainIdentityWrite(state, async () => {
-    signalRelinkStarted();
-    await relinkBlocked;
+    relinkStarted.resolve();
+    await relinkBlocked.promise;
     state.record = {
       ...requestRecord,
       containerId: "container-b",
       documentId: "document-b",
     };
   });
-  await relinkStarted;
+  await relinkStarted.promise;
 
   const deletion = deleteUpstreamDeletedDocument(
     state,
@@ -103,7 +141,7 @@ test("a deletion response waits behind relink and cannot delete the new identity
       purgeProofCommits += 1;
     },
   );
-  releaseRelink();
+  relinkBlocked.resolve();
   await Promise.all([relink, deletion]);
 
   expect(deletedLocalIds).toEqual([]);
@@ -114,101 +152,16 @@ test("a deletion response waits behind relink and cannot delete the new identity
 });
 
 test("a store durably invalidates a regressed cursor before a failed fresh retry", async () => {
-  const fixture = await createMaterializedSyncFixture();
-  const database = await createTestExecSql("pull-mode-restart");
-  await defaultDocumentsPersistence.ensureSchema(database.execSql);
   const requests: DocumentSyncRequest[] = [];
-  const apiClient = createMockApiClient({
-    getDocumentWriterProjection: async () => fixture.writerProjection,
-    syncDocument: async () => {
-      throw new Error("Expected result-aware document sync");
-    },
-    syncDocumentResult: async (documentId, request) => {
-      requests.push(request);
-      if (requests.length > 1) {
-        return {
-          kind: "network",
-          message: "fresh retry offline",
-          method: "POST",
-          ok: false,
-          path: `/documents/${documentId}/sync`,
-          report: () => undefined,
-          status: null,
-          statusText: "",
-        };
-      }
-      const materialized = await buildMaterializedDocumentSyncPlan({
-        author: fixture.author,
-        execSql: database.execSql,
-        localVersionVector: null,
-        pendingUpdates: [],
-        resolveProjectionUserKey: fixture.resolveProjectionUserKey,
-        targetSecretKey: fixture.secretKey,
-        writerProjection: fixture.writerProjection,
-      });
-      return {
-        data: await createSyncResponse(
-          { ...materialized.plan, documentId, request },
-          { commitLsn: "0/1", commitLsnMode: "tracked" },
-        ),
-        ok: true,
-      };
-    },
-  });
-  const runtime = createDocumentsWorkflowRuntime({
-    apiClient,
-    auth: {
-      isAuthenticated: true,
-      organizationId: fixture.author.organizationId,
-      userId: fixture.author.signerUserId,
-    },
-    crypto: {
-      encapsulationKeyPair: {
-        publicKey: fixture.publicKey,
-        secretKey: fixture.secretKey,
-      },
-      signingFingerprint: fixture.author.signerKeyFingerprint,
-      signingKeyPair: {
-        signingPrivateKey: fixture.author.signerPrivateKey,
-        signingPublicKey: fixture.signingPublicKey,
-      },
-    },
-    deleteDocumentPlacements,
-    infra: {
-      blobStore: createMemoryBlobStore(),
-      dbStatus: "ready",
-      documentProjectors: defaultDocumentProjectorRegistry,
-      execSql: database.execSql,
-    },
-    resolveTrustedUserIdentity: fixture.resolveProjectionUserKey,
-    state: {
-      containerId: fixture.projection.containerId,
-      domainScope: createDomainScope(),
-      events: [],
-      online: true,
-    },
-    util: {
-      log: () => undefined,
-      reportSecurityIncident: async () => undefined,
-    },
-  });
-  const document = await createDocument("pull-mode-restart");
-  const record: DocumentRecord = {
-    accessEpoch: 1,
-    containerId: fixture.projection.containerId,
-    contentKeyBundle: JSON.stringify(fixture.writerProjection.contentKeyBundle),
-    documentId: fixture.writerProjection.documentId,
-    documentKekTargets: JSON.stringify(
-      fixture.writerProjection.documentKekTargets,
-    ),
-    documentManifestBundle: JSON.stringify(
-      fixture.writerProjection.documentManifest,
-    ),
-    id: "pull-mode-restart-local",
-    lastCommitLsn: "0/1",
-    snapshotEndVersion: encodeVersionVector(document),
-    text: "",
-  };
+  const { database, document, fixture, runtime } =
+    await openMaterializedSyncStore("pull-mode-restart", (fixture, execSql) =>
+      createOfflineRetryApiClient(fixture, execSql, requests),
+    );
+  const record = createMaterializedDocumentRecord(
+    fixture,
+    "pull-mode-restart-local",
+    encodeVersionVector(document),
+  );
   const rejectedContinuation = {
     commitLsn: "0/2",
     commitLsnMode: "tracked" as const,
@@ -218,35 +171,20 @@ test("a store durably invalidates a regressed cursor before a failed fresh retry
     ...record,
     pullContinuation: rejectedContinuation,
   });
-  const state = createDocumentStoreState(
-    record.id,
+  const state = createLiveDocumentStoreState({
+    document,
+    record,
     runtime,
-    defaultDocumentsPersistence,
-    noopDocumentStorePersistenceEffects,
-    record.documentId,
-  );
-  state.doc = document;
-  state.initialized = true;
+    writerProjection: fixture.writerProjection,
+  });
   state.pullContinuation = rejectedContinuation;
-  state.record = record;
-  state.writerProjection = fixture.writerProjection;
-  const generation = captureDocumentStoreSyncGeneration(state, document);
-  if (!generation) throw new Error("Expected a live sync generation");
 
   try {
-    const attempt = await requestRemoteDocumentSync({
-      loroWindow: createDocumentSyncLoroWindow(),
-      policyOperation: createPrincipalPolicyOperation(),
-      currentDoc: document,
-      currentRecord: record,
-      encapsulationKeyPair: {
-        publicKey: fixture.publicKey,
-        secretKey: fixture.secretKey,
-      },
-      generation,
-      pendingUpdates: [],
+    const attempt = await requestMaterializedDocumentSync({
+      document,
+      fixture,
+      record,
       state,
-      unavailableWriterLogMessage: "unexpected unavailable writer",
     });
 
     expect(requests.map(({ pullCursor }) => pullCursor)).toEqual([
@@ -272,33 +210,24 @@ test("cursor invalidation reloads progress advanced by another pane", async () =
   const database = await createTestExecSql("pull-invalidation-reload");
   await defaultDocumentsPersistence.ensureSchema(database.execSql);
   const document = await createDocument("pull-invalidation-reload");
-  const rejectedContinuation = {
-    commitLsn: "0/2",
-    commitLsnMode: "tracked" as const,
-    cursor: "page-2",
-  };
   const advancedContinuation = {
     commitLsn: "0/3",
     commitLsnMode: "tracked" as const,
     cursor: "page-3",
   };
-  const requestRecord: DocumentRecord = {
-    accessEpoch: 1,
-    accessStateHash: "access-1",
-    containerId: "container-1",
-    contentKeyBundle: "content-key-1",
-    documentId: "document-1",
-    documentKekTargets: "targets-1",
-    documentManifestBundle: "manifest-1",
-    id: "local-1",
-    lastCommitLsn: "0/2",
-    pendingBaseVersion: encodeVersionVector(document),
-    pullContinuation: rejectedContinuation,
-    snapshotEndVersion: encodeVersionVector(document),
-    text: "",
-  };
+  const { invalidate, record, state } = createInvalidationStore({
+    document,
+    execSql: database.execSql,
+    n: 1,
+    persistence: defaultDocumentsPersistence,
+    rejectedContinuation: {
+      commitLsn: "0/2",
+      commitLsnMode: "tracked",
+      cursor: "page-2",
+    },
+  });
   await defaultDocumentsPersistence.saveDocument(database.execSql, {
-    ...requestRecord,
+    ...record,
     lastCommitLsn: "0/3",
     pullContinuation: advancedContinuation,
   });
@@ -307,42 +236,13 @@ test("cursor invalidation reloads progress advanced by another pane", async () =
   );
   advancedDocument.getText("text").update("content from advanced page");
   await defaultDocumentsPersistence.appendHistoryUpdates(database.execSql, {
-    localId: requestRecord.id,
+    localId: record.id,
     origin: "remote",
     updates: [bytesToBase64(exportAllUpdates(advancedDocument))],
   });
-  const runtime = {
-    auth: { isAuthenticated: false, organizationId: null, userId: null },
-    infra: {
-      documentProjectors: defaultDocumentProjectorRegistry,
-      execSql: database.execSql,
-    },
-    resolveTrustedUserIdentity: async () => null,
-    state: { containerId: "container-1", domainScope: createDomainScope() },
-    util: { log: () => undefined },
-  } as unknown as DocumentsRuntime;
-  const state = createDocumentStoreState(
-    requestRecord.id,
-    runtime,
-    defaultDocumentsPersistence,
-    noopDocumentStorePersistenceEffects,
-    requestRecord.documentId,
-  );
-  state.doc = document;
-  state.initialized = true;
-  state.pendingBaseVersion = requestRecord.pendingBaseVersion ?? null;
-  state.pullContinuation = rejectedContinuation;
-  state.record = requestRecord;
-  const generation = captureDocumentStoreSyncGeneration(state, document);
-  if (!generation) throw new Error("Expected a live sync generation");
 
   try {
-    await invalidateDocumentStorePullContinuation({
-      continuation: rejectedContinuation,
-      currentRecord: requestRecord,
-      generation,
-      state,
-    });
+    await invalidate();
 
     expect(state.pullContinuation).toEqual(advancedContinuation);
     expect(state.record).toMatchObject({
@@ -362,31 +262,12 @@ test("cursor invalidation uses a non-SQL persistence adapter", async () => {
     commitLsnMode: "tracked" as const,
     cursor: "custom-page-2",
   };
-  const requestRecord: DocumentRecord = {
-    accessEpoch: 3,
-    accessStateHash: "access-3",
-    containerId: "container-3",
-    contentKeyBundle: "content-key-3",
-    documentId: "document-3",
-    documentKekTargets: "targets-3",
-    documentManifestBundle: "manifest-3",
-    id: "local-3",
-    lastCommitLsn: "0/2",
-    pendingBaseVersion: encodeVersionVector(document),
-    pullContinuation: rejectedContinuation,
-    snapshotEndVersion: encodeVersionVector(document),
-    text: "",
-  };
   let directSqlCallCount = 0;
-  const execSql = (async () => {
-    directSqlCallCount += 1;
-    throw new Error("Custom persistence must not execute SDK-owned SQL");
-  }) as ExecSql;
   const invalidationInputs: unknown[] = [];
   const persistence = {
     async invalidatePullContinuation(_execSql: ExecSql, input: unknown) {
       invalidationInputs.push(input);
-      const { pullContinuation: _rejected, ...current } = requestRecord;
+      const { pullContinuation: _rejected, ...current } = record;
       return {
         historyRestoreState: null,
         record: {
@@ -399,37 +280,18 @@ test("cursor invalidation uses a non-SQL persistence adapter", async () => {
       return null;
     },
   } as unknown as DocumentsPersistence;
-  const runtime = {
-    auth: { isAuthenticated: false, organizationId: null, userId: null },
-    infra: {
-      documentProjectors: defaultDocumentProjectorRegistry,
-      execSql,
-    },
-    resolveTrustedUserIdentity: async () => null,
-    state: { containerId: "container-3", domainScope: createDomainScope() },
-    util: { log: () => undefined },
-  } as unknown as DocumentsRuntime;
-  const state = createDocumentStoreState(
-    requestRecord.id,
-    runtime,
+  const { invalidate, record, state } = createInvalidationStore({
+    document,
+    execSql: (async () => {
+      directSqlCallCount += 1;
+      throw new Error("Custom persistence must not execute SDK-owned SQL");
+    }) as ExecSql,
+    n: 3,
     persistence,
-    noopDocumentStorePersistenceEffects,
-    requestRecord.documentId,
-  );
-  state.doc = document;
-  state.initialized = true;
-  state.pendingBaseVersion = requestRecord.pendingBaseVersion ?? null;
-  state.pullContinuation = rejectedContinuation;
-  state.record = requestRecord;
-  const generation = captureDocumentStoreSyncGeneration(state, document);
-  if (!generation) throw new Error("Expected a live sync generation");
-
-  await invalidateDocumentStorePullContinuation({
-    continuation: rejectedContinuation,
-    currentRecord: requestRecord,
-    generation,
-    state,
+    rejectedContinuation,
   });
+
+  await invalidate();
 
   expect(directSqlCallCount).toBe(0);
   expect(invalidationInputs).toEqual([
