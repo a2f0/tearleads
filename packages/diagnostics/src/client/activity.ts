@@ -1,6 +1,7 @@
 import type { ApiNetworkFailureInput } from "./apiNetworkFailure";
+import type { ThumbnailFailureInput } from "./thumbnailFailure";
 
-export type { ApiNetworkFailureInput };
+export type { ApiNetworkFailureInput, ThumbnailFailureInput };
 
 // Only this vocabulary may cross the diagnostics boundary. Never add entity
 // IDs, names, document kinds, route segments, or arbitrary text to this contract.
@@ -64,6 +65,11 @@ export interface AppDiagnostics {
   reportApiNetworkFailure?: (failure: ApiNetworkFailureInput) => void;
   /** The operation path templates network reports may name; others: `other`. */
   setApiRouteTemplates?: (routes: ReadonlySet<string>) => void;
+  /**
+   * A thumbnail the device failed to draw. Only the reviewed coarse fields
+   * leave the device, once per kind; see docs/developer/client-sdk/thumbnails.md.
+   */
+  reportThumbnailFailure?: (failure: ThumbnailFailureInput) => void;
 }
 
 export function isDiagnosticArea(value: unknown): value is DiagnosticArea {

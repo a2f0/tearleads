@@ -1,95 +1,68 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { documentManifestObservations } from "@tearleads/api-shared/schema";
-import type { VerifiedContainerKekState } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import type { AccessManifestBundleWire } from "@tearleads/validators/request";
-import {
-  isContainerMutationResponse,
-  isDocumentLinkSetMutationResponse,
-  isDocumentPurgeProofResponse,
-} from "@tearleads/validators/response";
+import { isDocumentPurgeProofResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import {
+  grantUserAccess,
+  storedContainerFixture,
+} from "../../../test/helpers/containerMutationRoutes";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  commitDocumentLinkSet,
 } from "../../../test/helpers/documentLinkMutation";
-import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+import {
+  postDocumentPurge,
+  requestDocumentPurgeProof,
+} from "../../../test/helpers/documentPurge";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  accessManifestFromContainerResponse,
   bootstrapRoot,
   createDocument,
-  kekStateFromContainerResponse,
-  type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedDocumentProjection,
   queryDocumentWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { routeApp } from "../../routeApp";
 
-function storedContainerFixture(input: {
-  readonly response: {
-    readonly accessManifest: unknown;
-    readonly containerKek: unknown;
-  };
-  readonly root: StoredRootFixture;
-}): StoredRootFixture {
-  return {
-    bundle: input.response.accessManifest as AccessManifestBundleWire,
-    kekState: input.response.containerKek as VerifiedContainerKekState,
-    principalPolicies: input.root.principalPolicies,
-  };
+/** Deletes what `userId` observed of the document, or of only one head. */
+async function forgetObservations(
+  documentId: string,
+  userId: string,
+  manifestHash?: string,
+) {
+  await db
+    .delete(documentManifestObservations)
+    .where(
+      and(
+        eq(documentManifestObservations.documentId, documentId),
+        eq(documentManifestObservations.userId, userId),
+        manifestHash === undefined
+          ? undefined
+          : eq(documentManifestObservations.manifestHash, manifestHash),
+      ),
+    );
 }
 
 test("a formerly linked replica cannot retrieve an unrelated later purge proof", async () => {
-  const owner = createTestUser();
-  const formerReplica = createTestUser();
-  await registerAndAuthenticate(owner);
-  await registerAndAuthenticate(formerReplica);
+  const owner = await registeredUser();
+  const formerReplica = await registeredUser();
   const root = await bootstrapRoot(owner);
   const firstChild = await createChildContainer({
     parent: root,
     signer: owner,
   });
-  const firstChildFixture = storedContainerFixture({
-    response: firstChild,
-    root,
-  });
-  const grantRequest = await buildContainerGrantRequest({
+  const sharedFirstChild = await grantUserAccess({
     accessLevel: "write",
+    ancestors: [root.bundle],
+    container: storedContainerFixture(firstChild, root),
     parentKekState: root.kekState,
-    previous: firstChildFixture.bundle,
-    previousContainerPath: [root.bundle, firstChildFixture.bundle],
-    previousKekState: firstChildFixture.kekState,
     recipient: formerReplica,
     signer: owner,
   });
-  const shareResponse = await routeApp.request(
-    `/containers/${firstChild.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(grantRequest),
-    },
-  );
-  expect(shareResponse.status).toBe(200);
-  const shared = await shareResponse.json();
-  if (!isContainerMutationResponse(shared)) {
-    throw new Error("Expected shared container response");
-  }
-  const sharedFirstChild: StoredRootFixture = {
-    bundle: await accessManifestFromContainerResponse(shared),
-    kekState: await kekStateFromContainerResponse(shared),
-    principalPolicies: root.principalPolicies,
-  };
   const firstPath = [root.bundle, sharedFirstChild.bundle];
   const created = await createDocument({
     containerPath: firstPath,
@@ -107,10 +80,7 @@ test("a formerly linked replica cannot retrieve an unrelated later purge proof",
     parent: root,
     signer: owner,
   });
-  const secondChildFixture = storedContainerFixture({
-    response: secondChild,
-    root,
-  });
+  const secondChildFixture = storedContainerFixture(secondChild, root);
   const secondPath = [root.bundle, secondChildFixture.bundle];
   const linkRequest = await buildDocumentLinkRequest({
     authorizingContainerPath: firstPath,
@@ -119,48 +89,30 @@ test("a formerly linked replica cannot retrieve an unrelated later purge proof",
     owner,
     root,
   });
-  const linkResponse = await routeApp.request(`/documents/${created.id}/link`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(linkRequest),
-  });
-  expect(linkResponse.status, await linkResponse.clone().text()).toBe(200);
-  const linkedBody = await linkResponse.json();
-  if (!isDocumentLinkSetMutationResponse(linkedBody)) {
-    throw new Error("Expected linked document response");
-  }
-  const linked = withDocumentMutationArtifacts(linkRequest, linkedBody);
-
-  const unlinkResponse = await routeApp.request(
-    `/documents/${created.id}/unlink`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(
-        await buildDocumentUnlinkRequest({
-          child: firstChild,
-          linkedDocument: linked,
-          owner,
-          remainingContainer: secondChildFixture,
-          remainingContainerPath: secondPath,
-          root,
-          unlinkedContainer: sharedFirstChild,
-          unlinkedContainerPath: firstPath,
-        }),
-      ),
-    },
+  const linked = withDocumentMutationArtifacts(
+    linkRequest,
+    await commitDocumentLinkSet({
+      documentId: created.id,
+      operation: "link",
+      owner,
+      request: linkRequest,
+    }),
   );
-  expect(unlinkResponse.status, await unlinkResponse.clone().text()).toBe(200);
-  const unlinked = await unlinkResponse.json();
-  if (!isDocumentLinkSetMutationResponse(unlinked)) {
-    throw new Error("Expected unlinked document response");
-  }
+  const unlinked = await commitDocumentLinkSet({
+    documentId: created.id,
+    operation: "unlink",
+    owner,
+    request: await buildDocumentUnlinkRequest({
+      child: firstChild,
+      linkedDocument: linked,
+      owner,
+      remainingContainer: secondChildFixture,
+      remainingContainerPath: secondPath,
+      root,
+      unlinkedContainer: sharedFirstChild,
+      unlinkedContainerPath: firstPath,
+    }),
+  });
 
   const purgeResponse = await postDocumentPurge({
     authorizingContainerPath: secondPath,
@@ -171,21 +123,22 @@ test("a formerly linked replica cannot retrieve an unrelated later purge proof",
   });
   expect(purgeResponse.status, await purgeResponse.clone().text()).toBe(200);
 
-  const proofResponse = await routeApp.request(
-    `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${formerReplica.token}` } },
+  const proofResponse = await requestDocumentPurgeProof(
+    created.id,
+    formerReplica.token,
   );
   expect(proofResponse.status).toBe(403);
 
-  const boundedForbiddenResponse = await routeApp.request(
-    `/documents/${created.id}/purge?documentCheckpointManifestHash=${"c".repeat(64)}`,
-    { headers: { Authorization: `Bearer ${formerReplica.token}` } },
+  const boundedForbiddenResponse = await requestDocumentPurgeProof(
+    created.id,
+    formerReplica.token,
+    "c".repeat(64),
   );
   expect(boundedForbiddenResponse.status).toBe(403);
 
-  const ownerProofResponse = await routeApp.request(
-    `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const ownerProofResponse = await requestDocumentPurgeProof(
+    created.id,
+    owner.token,
   );
   expect(ownerProofResponse.status).toBe(200);
   const ownerProof = await ownerProofResponse.json();
@@ -201,9 +154,10 @@ test("a formerly linked replica cannot retrieve an unrelated later purge proof",
     ),
   ).toEqual([linked.manifestHash, created.manifestHash]);
 
-  const boundedProofResponse = await routeApp.request(
-    `/documents/${created.id}/purge?documentCheckpointManifestHash=${created.manifestHash}`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const boundedProofResponse = await requestDocumentPurgeProof(
+    created.id,
+    owner.token,
+    created.manifestHash,
   );
   expect(boundedProofResponse.status).toBe(200);
   const boundedProof = await boundedProofResponse.json();
@@ -222,25 +176,18 @@ test("a formerly linked replica cannot retrieve an unrelated later purge proof",
     expect(predecessor.state).toHaveProperty("documentId", created.id);
   }
 
-  await db
-    .delete(documentManifestObservations)
-    .where(
-      and(
-        eq(documentManifestObservations.documentId, created.id),
-        eq(documentManifestObservations.manifestHash, created.manifestHash),
-        eq(documentManifestObservations.userId, owner.userId),
-      ),
-    );
-  const unobservedCheckpointResponse = await routeApp.request(
-    `/documents/${created.id}/purge?documentCheckpointManifestHash=${created.manifestHash}`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  await forgetObservations(created.id, owner.userId, created.manifestHash);
+  const unobservedCheckpointResponse = await requestDocumentPurgeProof(
+    created.id,
+    owner.token,
+    created.manifestHash,
   );
   expect(unobservedCheckpointResponse.status).toBe(403);
 
   // Another observed head still authorizes the default complete history.
-  const otherObservationResponse = await routeApp.request(
-    `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const otherObservationResponse = await requestDocumentPurgeProof(
+    created.id,
+    owner.token,
   );
   expect(otherObservationResponse.status).toBe(200);
   const otherObservationProof = await otherObservationResponse.json();
@@ -250,17 +197,10 @@ test("a formerly linked replica cannot retrieve an unrelated later purge proof",
   expect(otherObservationProof.documentManifestPredecessors).toHaveLength(2);
 
   // Purge-path access alone must not disclose the retained document chain.
-  await db
-    .delete(documentManifestObservations)
-    .where(
-      and(
-        eq(documentManifestObservations.documentId, created.id),
-        eq(documentManifestObservations.userId, owner.userId),
-      ),
-    );
-  const unobservedProofResponse = await routeApp.request(
-    `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  await forgetObservations(created.id, owner.userId);
+  const unobservedProofResponse = await requestDocumentPurgeProof(
+    created.id,
+    owner.token,
   );
   expect(unobservedProofResponse.status).toBe(200);
   const unobservedProof = await unobservedProofResponse.json();

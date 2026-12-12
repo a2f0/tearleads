@@ -45,7 +45,7 @@ import {
 } from "./client/securityIncidents";
 import { createSession, sessionLifetime } from "./client/session";
 import {
-  createInstallDeviceHooks,
+  type createInstallDeviceHooks,
   InstallDeviceKeyHolder,
   type UserDevices,
 } from "./client/session/installDevice";
@@ -161,6 +161,7 @@ export class Tearleads {
     const deviceSupport = this.createDeviceSupport(
       identityTrustDomain,
       security.report,
+      options,
     );
     this.userEncryptionKeyHydrator = deviceSupport.hydrator;
     this.disposeDeviceSupport = deviceSupport.dispose;
@@ -178,9 +179,8 @@ export class Tearleads {
       options,
       security.report,
       identityTrustDomain,
+      deviceSupport.installHooks,
     );
-    this.commitDeviceSession = (commitInput) =>
-      session.commitDeviceAuthenticatedSession(commitInput);
     this.session = session;
     const runtime = this.createWorkflowRuntime(
       identityTrustDomain,
@@ -226,16 +226,20 @@ export class Tearleads {
   private createDeviceSupport(
     identityTrustDomain: string | null,
     reportSecurityIncident: SecurityIncidentReporter,
+    options: TearleadsOptions,
   ) {
     return createTearleadsDeviceSupport({
       api: this.apiClient,
+      boundUserId: (fingerprint) => this.boundUserId(fingerprint),
       commitAuthenticatedSession: (commitInput) =>
         this.commitDeviceSession(commitInput),
       currentScope: () => this.currentEncryptionKeyScope(this.session),
       database: this.database,
+      deviceDescriptor: options.deviceDescriptor,
       deviceKeys: this.deviceKeys,
       getIdentity: () => this.identity,
       identityTrustDomain,
+      log: this.log,
       logError: this.logError,
       reportSecurityIncident,
       session: () => this.session,
@@ -260,6 +264,7 @@ export class Tearleads {
     options: TearleadsOptions,
     reportSecurityIncident: SecurityIncidentReporter,
     identityTrustDomain: string | null,
+    installHooks: ReturnType<typeof createInstallDeviceHooks>,
   ) {
     const session = createSession({
       identityTrustDomain,
@@ -271,25 +276,7 @@ export class Tearleads {
       logError: this.logError,
       boundUserIdForSigningKey: (signingKeyFingerprint) =>
         this.boundUserId(signingKeyFingerprint),
-      ...createInstallDeviceHooks({
-        api: this.apiClient,
-        boundUserId: (fingerprint) => this.boundUserId(fingerprint),
-        database: this.database,
-        identityTrustDomain,
-        log: this.log,
-        onEnrollmentDeferred: (scope) =>
-          this.userEncryptionKeyHydrator.scheduleDeferredEnrollmentRetry(scope),
-        onUserEncryptionKeysChanged: (scope, secretKeys) => {
-          this.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope);
-          if (secretKeys.length > 0) {
-            this.userEncryptionKeyHydrator.notifyEnrolledKeysReady(
-              scope,
-              secretKeys.length,
-            );
-          }
-        },
-        session: () => this.session,
-      }),
+      ...installHooks,
       deviceKeys: this.deviceKeys,
       onRemoteSyncReset: () => this.rotateDomainScope(),
       onUserDeviceChainSeeded: (seeded) => this.seedUserDeviceChain(seeded),
@@ -300,6 +287,8 @@ export class Tearleads {
     });
     if (options.automaticSessionRenewal !== false)
       this.apiClient.setOnSessionExpired(session.renewExpired);
+    this.commitDeviceSession = (commitInput) =>
+      session.commitDeviceAuthenticatedSession(commitInput);
     return session;
   }
 

@@ -1,5 +1,7 @@
+import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
 import type { CliContext } from "./cliContext";
 import type { SavedIdentity } from "./identityIndex";
+import { openLocalDatabase } from "./localDatabase";
 import { type RecoveryKeyStore, recoveryKeyAccount } from "./recoveryKeyStore";
 import { saveIdentity } from "./savedIdentities";
 import { deriveSigningFingerprint } from "./signingFingerprint";
@@ -24,6 +26,34 @@ export function serveCliTestApi(
     idleTimeout: CLI_TEST_SERVER_IDLE_TIMEOUT_SECONDS,
     fetch,
   });
+}
+
+/**
+ * Signs in to the API with `seedPhrase` as a new in-memory install, as a
+ * person's other device would, runs `work`, and signs out.
+ */
+export async function signInTestDevice<T>(
+  apiBaseUrl: string,
+  seedPhrase: string,
+  work: (sdk: Tearleads) => Promise<T>,
+): Promise<T> {
+  const database = await openLocalDatabase();
+  const sdk = new Tearleads({
+    apiBaseUrl,
+    blobStoreFactory: () => createMemoryBlobStore(),
+    database: { client: database.client, id: crypto.randomUUID() },
+    identityProvisioning: "manual",
+    logger: { log: () => undefined, logError: () => undefined },
+  });
+  try {
+    await sdk.identity.importSeedPhrase(seedPhrase);
+    if (!(await sdk.session.login())) throw new Error("could not sign in");
+    return await work(sdk);
+  } finally {
+    await sdk.session.logoutRemote();
+    sdk.dispose();
+    database.close();
+  }
 }
 
 export interface MemoryRecoveryKeyStore extends RecoveryKeyStore {

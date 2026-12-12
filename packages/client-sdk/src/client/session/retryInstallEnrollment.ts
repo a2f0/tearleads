@@ -1,3 +1,4 @@
+import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import type { Identity } from "../identity";
@@ -17,6 +18,8 @@ import type { Session } from "./sessionTypes";
 export async function retryInstallEnrollment(input: {
   readonly api: DeviceEnrollmentInput["api"];
   readonly database: Pick<Database, "execSql" | "id" | "status">;
+  /** What this install is, sealed into its entry if the retry adds it. */
+  readonly descriptor?: UserDeviceDescriptor | null | undefined;
   readonly deviceKeys: {
     adoptUserEncryptionKeys(
       keys: readonly Uint8Array[],
@@ -62,6 +65,7 @@ export async function retryInstallEnrollment(input: {
   const captured: { secrets: readonly Uint8Array[] | null } = { secrets: null };
   const outcome = await enrollUserDevice({
     api: input.api,
+    descriptor: input.descriptor,
     execSql: sessionLifetime(input.session).bind(execSql),
     identityTrustDomain: input.identityTrustDomain,
     isCurrent,

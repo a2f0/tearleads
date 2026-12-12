@@ -126,6 +126,42 @@ identifier is dropped. A drawn line names its thumbnails' type from the same
 fixed list as sources, and a rendering that is not one image per size reads
 `unusable`.
 
+## Anonymous telemetry
+
+While the user shares [anonymous telemetry](../operations/sentry.md#consent),
+the app forwards each failed draw to its private error diagnostics
+([`useThumbnailFailureDiagnostics`](../../../packages/app/src/providers/sdk/useThumbnailFailureDiagnostics.ts)).
+[`thumbnailFailure.ts`](../../../packages/diagnostics/src/client/thumbnailFailure.ts)
+reduces it to coarse tags, and the event boundary drops a thumbnail event any
+of whose tags leaves this vocabulary:
+
+| Field | Decision | Sent as |
+| --- | --- | --- |
+| trigger | send | `commit` or `backfill` |
+| stage | send | `read`, `render`, or `store` |
+| source type | send | the SDK's reported type (`other` when missing or not an image), else `image/other` |
+| source size | coarsen | `lt-100kib`, `lt-1mib`, `lt-10mib`, `lt-64mib`, `gte-64mib`, `unknown` |
+| elapsed time | coarsen | `lt-100ms`, `lt-1s`, `lt-3s`, `lt-10s`, `lt-30s`, `gte-30s` |
+| error name | coarsen | a fixed list of runtime, DOM, pdf.js, and app renderer error names, else `other` |
+| error message | coarsen | a label for a known phrasing from the app's renderer or pdf.js, else `other` |
+| storage key, name, contents, message text | drop | never sent |
+
+The event's message is fixed, `Thumbnail could not be drawn (<stage>)`, and
+its exception type `ThumbnailError`. It keeps the thrown value's stack frames
+that point into the app's own bundle, as other error reports do, and is sent
+without them when there are none, as when pdf.js or the browser threw. The
+first failure of each kind in a page load (its stage, whether the source is a
+PDF, and the error's name and message label) becomes a `warning` event; later
+ones send nothing, so a backfill that fails on every source sends one event.
+The [client event budget](../operations/sentry.md#collection-policy) still
+applies: should it drop a kind's first event, that kind sends nothing more
+that page load.
+
+Drawn and refused sources, and every timing beyond a failure's coarse elapsed
+bucket, stay on the device. A refusal describes the user's file rather than a
+fault, and the [collection policy](../operations/sentry.md#collection-policy)
+sends errors only, never performance data.
+
 ## Reading and watching
 
 | Member | What it does |

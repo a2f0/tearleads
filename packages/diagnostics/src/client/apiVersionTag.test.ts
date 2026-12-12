@@ -1,9 +1,9 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   type SentryPrivacyConfig,
   sanitizeSentryEvent,
 } from "../combined/privacy";
-import { createBrowserDiagnostics } from "./browser";
+import { withBrowserDiagnostics } from "./browserTransport.testFixtures";
 
 const config: SentryPrivacyConfig = {
   origin: "https://app.tearleads.com",
@@ -19,11 +19,6 @@ function boundaryEvent(apiVersion: string | number) {
     exception: { values: [{ type: "Error", value: "private" }] },
   };
 }
-
-const previousWindow = globalThis.window;
-afterEach(() => {
-  globalThis.window = previousWindow;
-});
 
 test("client reports keep a well-formed API build and drop anything else", () => {
   const safe = sanitizeSentryEvent(boundaryEvent("2461"), config);
@@ -43,28 +38,7 @@ test("client reports keep a well-formed API build and drop anything else", () =>
 });
 
 test("browser diagnostics tag later reports with the API build", async () => {
-  const bodies: string[] = [];
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
-    Object.assign(
-      async (...args: Parameters<typeof fetch>) => {
-        bodies.push(String(args[1]?.body));
-        return new Response(null, { status: 200 });
-      },
-      { preconnect: () => {} },
-    ),
-  );
-  globalThis.window = Object.assign(Object.create(null), {
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  });
-  try {
-    const diagnostics = createBrowserDiagnostics(
-      {
-        ...config,
-        dsn: `https://${"a".repeat(32)}@o1.ingest.us.sentry.io/1`,
-      },
-      { enabled: () => true, subscribe: () => () => {} },
-    );
+  await withBrowserDiagnostics(async (diagnostics, bodies) => {
     diagnostics.setApiVersion?.(2461);
     diagnostics.captureError("not an Error", {
       area: "app",
@@ -74,7 +48,5 @@ test("browser diagnostics tag later reports with the API build", async () => {
 
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toContain('"api_version":"2461"');
-  } finally {
-    fetchSpy.mockRestore();
-  }
+  });
 });

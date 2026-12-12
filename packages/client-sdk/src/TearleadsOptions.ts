@@ -1,4 +1,5 @@
 import type { ApiRequestMetrics } from "@tearleads/api-client";
+import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import type { BlobStoreFactory } from "./client/blobs";
 import type { Logger } from "./client/host/logger";
 import type { IdentityOptions } from "./client/identity";
@@ -30,6 +31,14 @@ export interface TearleadsOptions {
   blobStore?: BlobStore | undefined;
   blobStoreFactory?: BlobStoreFactory | undefined;
   database?: TearleadsDatabaseOptions | undefined;
+  /**
+   * What this install is: its platform and, when known, its operating system.
+   * A sign-in that adds the install to its user's device chain seals it into
+   * the new entry, so the Devices list can tell the install apart; omitted,
+   * the entry has none. The constructor throws a `RangeError` for one that
+   * cannot be sealed. Registration takes its own `deviceDescriptor`.
+   */
+  deviceDescriptor?: UserDeviceDescriptor | null | undefined;
   documentProjectors?: DocumentProjectorRegistryInput | undefined;
   events?: ReadonlyArray<unknown> | undefined;
   identity?: IdentityOptions | undefined;

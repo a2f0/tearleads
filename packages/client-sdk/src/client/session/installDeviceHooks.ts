@@ -1,4 +1,8 @@
-import { deviceSignerName, toFingerprint } from "@tearleads/crypto";
+import {
+  deviceSignerName,
+  toFingerprint,
+  type UserDeviceDescriptor,
+} from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
@@ -20,6 +24,8 @@ export interface InstallDeviceDependencies {
   /** The user this install's trust store binds a root signing key to. */
   readonly boundUserId: (rootFingerprint: string) => Promise<string | null>;
   readonly database: Pick<Database, "execSql" | "id" | "status">;
+  /** What this install is, sealed into its entry when a sign-in adds it. */
+  readonly descriptor?: UserDeviceDescriptor | null | undefined;
   readonly identityTrustDomain: string | null;
   readonly log: (message: string) => void;
   /** Schedules retry when initial post-login enrollment fails transiently. */
@@ -109,6 +115,7 @@ export function createInstallDeviceHooks(
       const outcome = await enrollUserDevice({
         ...input,
         api: dependencies.api,
+        descriptor: dependencies.descriptor,
         // Bound to this sign-in: a statement after it ends is refused.
         execSql: sessionLifetime(dependencies.session()).bind(execSql),
         identityTrustDomain: ready.identityTrustDomain,

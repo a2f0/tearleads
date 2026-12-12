@@ -2,7 +2,11 @@ import { afterEach, beforeAll, expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
 import { runCli } from "./cli";
-import { serveCliTestApi, testContext } from "./cli.testUtils";
+import {
+  serveCliTestApi,
+  signInTestDevice,
+  testContext,
+} from "./cli.testUtils";
 import { openLocalDatabase } from "./localDatabase";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 
@@ -111,24 +115,10 @@ test("each command revokes the session it opened", async () => {
   expect(await runCli(["login"], context)).toBe(0);
   expect(await runCli(["whoami"], context)).toBe(0);
 
-  const database = await openLocalDatabase();
-  const sdk = new Tearleads({
-    apiBaseUrl,
-    blobStoreFactory: () => createMemoryBlobStore(),
-    database: { client: database.client, id: crypto.randomUUID() },
-    identityProvisioning: "manual",
-    logger: { log: () => undefined, logError: () => undefined },
-  });
-  try {
-    await sdk.identity.importSeedPhrase(account.seedPhrase);
-    expect(await sdk.session.login()).toBe(true);
-    // Only this session remains: registration's, login's, and whoami's are gone.
-    expect(await sdk.session.listSessions()).toHaveLength(1);
-  } finally {
-    await sdk.session.logoutRemote();
-    sdk.dispose();
-    database.close();
-  }
+  // Only this session remains: registration's, login's, and whoami's are gone.
+  expect(
+    await asDevice(account.seedPhrase, (sdk) => sdk.session.listSessions()),
+  ).toHaveLength(1);
 }, 60_000);
 
 test("a key for an account the API does not know is not saved", async () => {
@@ -224,27 +214,11 @@ test("ls fails when memberships, and so sync pauses, cannot be read", async () =
 }, 60_000);
 
 /** Signs in with `seedPhrase`, runs `work`, and signs out. */
-async function asDevice<T>(
+function asDevice<T>(
   seedPhrase: string,
   work: (sdk: Tearleads) => Promise<T>,
 ): Promise<T> {
-  const database = await openLocalDatabase();
-  const sdk = new Tearleads({
-    apiBaseUrl,
-    blobStoreFactory: () => createMemoryBlobStore(),
-    database: { client: database.client, id: crypto.randomUUID() },
-    identityProvisioning: "manual",
-    logger: { log: () => undefined, logError: () => undefined },
-  });
-  try {
-    await sdk.identity.importSeedPhrase(seedPhrase);
-    if (!(await sdk.session.login())) throw new Error("could not sign in");
-    return await work(sdk);
-  } finally {
-    await sdk.session.logoutRemote();
-    sdk.dispose();
-    database.close();
-  }
+  return signInTestDevice(apiBaseUrl, seedPhrase, work);
 }
 
 test("ls --org refuses an organization whose sync the user paused", async () => {

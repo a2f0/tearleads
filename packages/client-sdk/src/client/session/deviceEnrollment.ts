@@ -181,10 +181,11 @@ async function confirm(
 }
 
 /**
- * The chain does not name this install: the root identity adds it. The device
- * keys are stored as pending before the state is sent, so a sign-in that ends
- * between the two never leaves the chain naming keys nobody holds; the next
- * sign-in finds the pending keys and either confirms or sends them again.
+ * The chain does not name this install: the root identity adds it, described
+ * as its host describes it. The device keys are stored as pending before the
+ * state is sent, so a sign-in that ends between the two never leaves the chain
+ * naming keys nobody holds; the next sign-in finds the pending keys and either
+ * confirms or sends them again.
  */
 async function add(
   context: Enrolling,
@@ -225,7 +226,7 @@ async function add(
         signingPublicKey: pending.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: pending.encapsulationKeyPair.publicKey,
         label: null,
-        descriptor: null,
+        descriptor: input.descriptor ?? null,
       },
     ],
     removeDeviceIds: [],
