@@ -66,6 +66,7 @@ export function documentSummaryToFavoriteRow(input: {
   const updatedAt = summary.updatedAt.length > 0 ? summary.updatedAt : null;
 
   return {
+    avatar: summary.avatar ?? null,
     containerId,
     createdAt: summary.createdAt ?? null,
     documentId: summary.documentId,

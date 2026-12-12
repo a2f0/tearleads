@@ -1,24 +1,13 @@
 // Link-set acknowledgements carry hashes only; each tampered hash refuses.
 import { expect, test } from "bun:test";
-import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
-import {
-  createContainerWriterProjectionFixture,
-  createMockApiClient,
-  createTestExecSql,
-} from "@tearleads/test-utils";
+import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
 import type {
   DocumentLinkSetMutationResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import {
-  createAuthor,
-  createLinkSetResponseFromRequest,
-  createResponse,
-  writerProjectionEvidence,
-} from "../../../../test/helpers/data/documentFixtures";
-import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
+import { createLinkSetResponseFromRequest } from "../../../../test/helpers/data/documentFixtures";
+import { linkLegFixture } from "../../../../test/helpers/workflows/linkSetLegFixture";
 import { createRemoteDocumentServiceFixture } from "../../../../test/helpers/workflows/remoteDocumentServiceFixture";
-import { buildMaterializedDocumentCreatePlan } from "../create";
 
 const linkSetAcknowledgementTampers: readonly {
   readonly label: string;
@@ -54,53 +43,8 @@ const linkSetAcknowledgementTampers: readonly {
 
 for (const { label, message, tamper } of linkSetAcknowledgementTampers) {
   test(`relinkRemoteDocument refuses a link acknowledgement with a tampered ${label}`, async () => {
-    const { author, signingPublicKey } = await createAuthor();
-    const resourceOrganizationId = "shared-organization";
-    const keyPair = generateKemSeedAndKeyPair();
-    const projection = await createContainerWriterProjectionFixture({
-      containerId: "remote-link-root-container",
-      encapsulationPublicKey: keyPair.publicKey,
-      organizationId: resourceOrganizationId,
-      signerKeyFingerprint: author.signerKeyFingerprint,
-      signerPrivateKey: author.signerPrivateKey,
-      userId: author.signerUserId,
-    });
-    const siblingProjection = await createContainerWriterProjectionFixture({
-      containerId: "remote-link-sibling-container",
-      encapsulationPublicKey: keyPair.publicKey,
-      organizationId: resourceOrganizationId,
-      parentProjection: projection,
-      signerKeyFingerprint: author.signerKeyFingerprint,
-      signerPrivateKey: author.signerPrivateKey,
-      userId: author.signerUserId,
-    });
-    const resolveProjectionUserKey = createTestTrustedUserIdentityResolver({
-      encapsulationPublicKey: keyPair.publicKey,
-      signingKeyFingerprint: author.signerKeyFingerprint,
-      signingPublicKey,
-      userId: author.signerUserId,
-    });
-    const created = await buildMaterializedDocumentCreatePlan({
-      author,
-      containerProjection: projection,
-      documentId: "document-remote-link",
-      targetSecretKey: keyPair.secretKey,
-      trustedLocalProjection: true,
-    });
-    const createdResponse = createResponse(created.plan);
-    const writerProjection: DocumentWriterProjectionResponse = {
-      policyEvidence: {
-        organization: null,
-        organizationPayloads: [],
-        groups: [],
-      },
-      authorizingContainerPaths: [projection],
-      contentKeyBundle: createdResponse.contentKeyBundle,
-      ...writerProjectionEvidence([projection], []),
-      documentId: createdResponse.id,
-      documentKekTargets: createdResponse.documentKekTargets,
-      documentManifest: createdResponse.accessManifest,
-    };
+    const leg = await linkLegFixture("remote-link", "shared-organization");
+    const { sibling: siblingProjection, writerProjection } = leg;
     const { close, execSql } = await createTestExecSql(
       "remote-document-link-tampered-ack",
     );
@@ -130,13 +74,13 @@ for (const { label, message, tamper } of linkSetAcknowledgementTampers) {
               throw new Error("Unexpected unlink call");
             },
           }),
-          encapsulationSecretKey: keyPair.secretKey,
+          encapsulationSecretKey: leg.keyPair.secretKey,
           execSql,
         }).relinkRemoteDocument({
-          author,
+          author: leg.author,
           documentId: writerProjection.documentId,
           operation: "link",
-          resolveProjectionUserKey,
+          resolveProjectionUserKey: leg.resolveProjectionUserKey,
           targetContainerId: siblingProjection.containerId,
         }),
       ).rejects.toThrow(message);

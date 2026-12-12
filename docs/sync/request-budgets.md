@@ -83,6 +83,7 @@ unless noted.
 | [`DeviceFirstOfflineRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx) | Offline folder create, cached note edit, and move to Trash | 0 each | After reconnect the queued create, link and unlink commit |
 | [`PaneRestartRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 8 / 6 / 7 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; each ceiling includes one listing that a restart sends only when Explorer opens ahead of the probe, and the restart costs one less (7 / 5 / 6) when Explorer opens after the probe settles; no unchanged document (including the self contact) is synced; the later restart costs at most 6 with two notes, with eight notes, and with eight folders; a root refresh requested before the tree crawl answers adds one tree request and leaves the probe as the one document listing (6); the probe lists heads only, and the later restart's bytes are pinned: measured 1,980 request and 4,887 response bytes with two notes (ceilings 2,363 and 5,902), 5,949 response bytes with eight (8,884), and 3,269 and 8,144 with eight folders (3,652 and 9,159), where each ceiling adds the one request the count allows beyond the measured five, a second one-lane listing in full rows, and full rows measure 2,505, 5,283 and 5,217 response bytes more; read-path policy warmers and locally held history eliminate policy and history reads across all restart cases |
 | [`PaneReconnectRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 3 / 6 | Measured exactly, with no headroom; disconnect costs zero; one WebSocket ticket, no memberships read (the acknowledgement names the revision of the list the pane holds), one tree crawl (two when discovering a new folder's child lane) and one batched document listing each; batched container+metadata projection query (`includeMetadataDocument: true`) saves a separate document projection read; zero policy or history reads; no write-bearing syncs |
+| [`PaneRefreshRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneRefreshRequestVolume.test.tsx) | Explorer Refresh: the first after local creates / settled / after a peer note whose hints were lost; Rebuild Sync State, settled | 2 / 1 / 4; 9 | Measured exactly, with no headroom; a Refresh is one tree crawl, a listing of each lane that moved or is owed, and a read of each document the listing owes; no ticket, policy or history read; the peer case recovers the note on a socket that stayed connected; Rebuild sends one read-only sync for each of the seven registered documents; byte ceilings keep about 15% headroom ([Explorer refresh and rebuild](request-budgets/explorer-refresh.md)) |
 
 [`DualPaneProvider.sidebarReloadBudget.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.sidebarReloadBudget.test.tsx)
 bounds document link projection changes during cold bootstrap.
@@ -252,6 +253,13 @@ Each canary also rejects data mutations and non-200 responses, checks for
 delayed follow-up traffic before other UI actions, and tears down the pane.
 These are baselines, not claimed optimizations or outage/retry limits.
 
+## Explorer refresh and rebuild
+
+Explorer's Refresh runs a reconnect's catch-up and costs one tree crawl when
+nothing moved; Rebuild Sync State revalidates every registered document. Their
+pinned counts, and how each scales to 1,000 notes, are in
+[Explorer refresh and rebuild](request-budgets/explorer-refresh.md).
+
 ## Design decisions
 
 These choices keep request counts above the minimum on purpose.
@@ -312,8 +320,11 @@ local application.
   session origin, so each client reads only when that cursor is ahead of the
   one its projection applied: the author's echo of its own post-mutation read
   or committed delta costs nothing, and a sibling client still refreshes.
-- Explicit Refresh or Sync is a recovery signal and probes every registered
-  document. While the scope can sync, the device-first scope opens every
+- Rebuild Sync State, and resuming a paused organization, are recovery
+  actions that probe every registered document. Explorer's Refresh is not: it
+  runs a reconnect's catch-up
+  ([Explorer refresh and rebuild](request-budgets/explorer-refresh.md)). While the
+  scope can sync, the device-first scope opens every
   discovered document of an unpaused organization in the background. An
   opened document probes on startup or acknowledged reconnect only when no
   listing covers it; otherwise the listing after the acknowledgement owes a
@@ -329,7 +340,9 @@ local application.
   only new updates this device voided, so the budgets below are unchanged.
 
 There is no periodic full-tree sweep on a healthy socket: a lost hint waits for
-another relevant signal, reconnect, startup or explicit refresh. Server
+another relevant signal, reconnect, startup or Explorer's Refresh, which runs a
+reconnect's catch-up on demand and costs one tree crawl when nothing moved.
+Server
 authorization and cryptographic checks stay authoritative meanwhile; a cached
 view is not proof of continuing remote write access.
 

@@ -1,12 +1,8 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
-import {
-  ErrorResponseSchema,
-  PendingBlobDeletionsResponseSchema,
-  SessionFailureResponseSchema,
-} from "../response";
+import { PendingBlobDeletionsResponseSchema } from "../response";
 import { boundedNonEmptyStringSchema, uuidV4StringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { OrganizationPathParamsSchema } from "./organizations";
 
 const limitDescription = { type: "integer", minimum: 1, maximum: 100 } as const;
@@ -37,19 +33,9 @@ export type RootPendingBlobDeletionsQuery = z.infer<
   typeof RootPendingBlobDeletionsQuerySchema
 >;
 
-const failureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  404: ErrorResponseSchema,
-  409: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
-
 export const listRootPendingBlobDeletionsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses,
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "root.blobs.pendingDeletion.list",
   summary: "List pending blob deletions across organizations",
   description:
@@ -64,8 +50,7 @@ export const listRootPendingBlobDeletionsOperation = defineJsonOperation({
 export const listOrganizationPendingBlobDeletionsOperation =
   defineJsonOperation({
     auth: "session",
-    failureResponses,
-    failureStatuses: [400, 401, 403, 404, 409, 500],
+    ...operationFailures([400, 401, 403, 404, 409, 500]),
     id: "organizations.blobs.pendingDeletion.list",
     summary: "List an organization's pending blob deletions",
     description:

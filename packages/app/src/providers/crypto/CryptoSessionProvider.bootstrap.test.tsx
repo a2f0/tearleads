@@ -10,7 +10,7 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import * as DatabaseProvider from "../db/DatabaseProvider";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
 import * as IdentityProvider from "../identity/IdentityProvider";
@@ -112,7 +112,7 @@ async function createBootstrapFixture({
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue(tearleads),
     spyOn(LogProvider, "useLog").mockReturnValue({ log: () => {}, logError }),
     spyOn(AppHostConfigProvider, "useAppHostConfig").mockReturnValue(
-      createAppHostConfig({
+      createHostConfigForTest({
         apiBaseUrl: "http://localhost:3001",
         wsUrl: "ws://localhost:3002",
       }),

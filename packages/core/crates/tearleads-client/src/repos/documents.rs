@@ -7,6 +7,7 @@ use super::{
     RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
 };
 
+pub use super::document_avatar_projection::save_document_avatar_projection;
 pub use super::document_projections::{
     ContactProjectionRecord, DocumentProjectionRecord, delete_contact_projection,
     delete_document_projection, get_contact_projection, get_document_projection,

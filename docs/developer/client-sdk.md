@@ -52,6 +52,8 @@ protocol-level sync internals, see [`docs/sync/`](../sync/README.md).
   `tearleads.deviceFirst` scheduling and background reconciliation.
 - [Device-first document links](./client-sdk/document-links.md): linking and
   unlinking documents across containers through `linkDocumentToContainer`.
+- [Attachment thumbnails](./client-sdk/thumbnails.md): the local thumbnail
+  cache, its renderer contract, and the setting that controls drawing.
 - [Container views](./client-sdk/container-views.md): primary documents,
   reusable Explorer renderers, and list fallback.
 - [Durable user identity trust](./client-sdk/trusted-user-identity.md): pinned

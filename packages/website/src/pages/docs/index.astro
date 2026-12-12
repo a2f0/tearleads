@@ -15,35 +15,23 @@ import "../../styles/docs.css";
   description="Guides to local backups, re-keying, and edit attribution, plus the Tearleads security, protocol, API, and database schema references."
 >
   <div class="site-page docs-page">
-    <PageHeader
-      title="Documentation"
-      lede="Guides to local backups, re-keying, and edit attribution, along with the security, protocol, API, and database schema references."
-    />
+    <PageHeader title="Documentation" />
 
     <dl class="site-spec site-spec--wide-key docs-index">
       {technicalDocs.map((doc) => (
         <div>
           <dt><a class="site-link" href={docPath(doc)}>{doc.title}</a></dt>
-          <dd>
-            {doc.summary}
-            <span class="docs-index-path">{doc.source}</span>
-          </dd>
+          <dd>{doc.summary}</dd>
         </div>
       ))}
       <div>
         <dt><a class="site-link" href={apiReferenceListing.path}>{apiReferenceListing.title}</a></dt>
-        <dd>
-          {apiReferenceListing.summary}
-          <span class="docs-index-path">{apiReferenceListing.source}</span>
-        </dd>
+        <dd>{apiReferenceListing.summary}</dd>
       </div>
       {databaseReferenceListings.map((listing) => (
         <div>
           <dt><a class="site-link" href={listing.path}>{listing.title}</a></dt>
-          <dd>
-            {listing.summary}
-            <span class="docs-index-path">{listing.source}</span>
-          </dd>
+          <dd>{listing.summary}</dd>
         </div>
       ))}
     </dl>

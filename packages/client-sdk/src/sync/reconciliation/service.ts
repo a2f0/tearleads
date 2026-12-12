@@ -25,6 +25,7 @@ import { rearmFailedContainer } from "./laneFailure";
 import {
   armUnacknowledgedPolling,
   evaluateUnacknowledgedCatchUp,
+  requestCatchUpRefresh,
   resumeOwedDocumentDiscovery,
   startUnacknowledgedCatchUp,
   stopUnacknowledgedCatchUp,
@@ -326,6 +327,7 @@ export function createReconciliationService(
     reconcileRootContainersNow: (options) =>
       requestRootRefresh(host, state, options),
     reconcileNow: (options) => requestFullRefresh(host, state, options),
+    catchUpNow: (options) => requestCatchUpRefresh(host, state, options),
     reconcileAcknowledgedConnection: () => {
       const generation = state.lifecycleGeneration;
       armUnacknowledgedPolling(state);

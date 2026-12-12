@@ -1,6 +1,6 @@
 /*
  * API reference (/docs/api/): operation index, operation pages, and schema
- * pages rendered from docs/openapi.json. Grayscale like the rest of the site:
+ * pages rendered from generated/openapi.json. Grayscale like the rest of the site:
  * methods differ by label and outline, never by hue. Paths and code wrap
  * anywhere, and tables stack on phones, so nothing widens the page.
  */

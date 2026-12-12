@@ -70,6 +70,7 @@ formal/tla/local-trust/SessionRetryIdentity.tla|formal/tla/local-trust/SessionRe
 formal/tla/local-trust/SubtreePurgeScope.tla|formal/tla/local-trust/SubtreePurgeScope.cfg
 formal/tla/local-trust/SystemDestination.tla|formal/tla/local-trust/SystemDestination.cfg
 formal/tla/local-trust/SystemSlotFold.tla|formal/tla/local-trust/SystemSlotFold.cfg
+formal/tla/local-trust/SystemSlotVersions.tla|formal/tla/local-trust/SystemSlotVersions.cfg
 formal/tla/local-trust/TransactionLease.tla|formal/tla/local-trust/TransactionLease.cfg
 formal/tla/local-trust/UnacknowledgedInput.tla|formal/tla/local-trust/UnacknowledgedInput.cfg
 formal/tla/local-trust/UserDeviceChain.tla|formal/tla/local-trust/UserDeviceChain.cfg

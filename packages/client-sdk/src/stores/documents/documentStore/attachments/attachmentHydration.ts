@@ -12,6 +12,10 @@ import {
 } from "../sync/syncGeneration";
 import { commitHydratedAttachment } from "./attachmentHydrationCommit";
 import {
+  type CommittedAttachmentSource,
+  queueCommittedAttachmentThumbnails,
+} from "./attachmentThumbnailDrawing";
+import {
   hydrationBlobIdBySlotId,
   hydrationStorageKeyBySlotId,
   unavailableHeldCopySlotIds,
@@ -93,16 +97,13 @@ export async function hydrateAttachmentBlobs(
     return;
   }
 
-  for (const hydratedBlob of hydratedBlobs) {
-    await commitHydratedAttachment({
-      state,
-      currentDoc,
-      hydratedBlob,
-      generationIsCurrent,
-      expectedStorageKey:
-        expectedStorageKeys[hydratedBlob.attachment.slotId] ?? null,
-    });
-  }
+  const committedSources = await commitHydratedBlobs({
+    currentDoc,
+    expectedStorageKeys,
+    generationIsCurrent,
+    hydratedBlobs,
+    state,
+  });
   if (
     bindingsChecked &&
     generationIsCurrent() &&
@@ -119,6 +120,40 @@ export async function hydrateAttachmentBlobs(
     });
   }
   void runDocumentOrphanMaintenance(state);
+  // Queued once every copy is committed, so no render delays a commit.
+  if (generationIsCurrent())
+    queueCommittedAttachmentThumbnails(state, committedSources);
+}
+
+type HydratedBlob = Parameters<
+  typeof commitHydratedAttachment
+>[0]["hydratedBlob"];
+
+/** Commits each downloaded copy in turn; returns the ones it committed. */
+async function commitHydratedBlobs(input: {
+  readonly currentDoc: DocumentState;
+  readonly expectedStorageKeys: Readonly<Record<string, string>>;
+  readonly generationIsCurrent: () => boolean;
+  readonly hydratedBlobs: ReadonlyArray<HydratedBlob>;
+  readonly state: DocumentStoreState;
+}): Promise<CommittedAttachmentSource[]> {
+  const committedSources: CommittedAttachmentSource[] = [];
+  for (const hydratedBlob of input.hydratedBlobs) {
+    const committed = await commitHydratedAttachment({
+      state: input.state,
+      currentDoc: input.currentDoc,
+      hydratedBlob,
+      generationIsCurrent: input.generationIsCurrent,
+      expectedStorageKey:
+        input.expectedStorageKeys[hydratedBlob.attachment.slotId] ?? null,
+    });
+    if (committed)
+      committedSources.push({
+        mimeType: hydratedBlob.attachment.mimeType,
+        storageKey: hydratedBlob.storageKey,
+      });
+  }
+  return committedSources;
 }
 
 function bindingsAlreadyChecked(

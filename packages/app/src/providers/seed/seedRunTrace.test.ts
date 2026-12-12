@@ -55,6 +55,18 @@ test("every emitted seed trace line matches the clipboard-safe pattern", () => {
     remote: true,
   });
   refusals.result({ durationMs: 120, status: "completed" });
+  const disasterRecovery = createSeedRunTraceEmitter({
+    emit: (line) => lines.push(line),
+    kind: "disaster-recovery",
+    runId: 3,
+  });
+  disasterRecovery.phase("remote-fixtures-done");
+  disasterRecovery.summary({
+    documents: 4,
+    incidents: 5,
+    kind: "disaster-recovery",
+  });
+  disasterRecovery.result({ durationMs: 80, status: "completed" });
 
   for (const line of lines) {
     expect(line).toMatch(SEED_RUN_TRACE_PATTERN);
@@ -123,6 +135,8 @@ test("seed trace pattern is anchored and rejects untrusted tokens", () => {
     "seed run=1 kind=sync-refusals summary synced=1 purged=0 folders=0 shared=0 left=0",
     "seed run=1 kind=continuity summary synced=1 purged=0 folders=0 shared=0 left=0 members=rosa additions=0",
     "seed run=1 kind=sync-refusals summary remote=true fixtures=16",
+    "seed run=1 kind=disaster-recovery summary documents=4",
+    "seed run=1 kind=disaster-recovery summary documents=4 incidents=5 folder=Disaster",
   ];
 
   for (const line of rejected) {

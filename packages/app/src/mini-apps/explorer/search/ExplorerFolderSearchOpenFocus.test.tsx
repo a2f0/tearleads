@@ -450,12 +450,13 @@ test("a hidden window that never takes focus gives the request up", () => {
   }
 });
 
-test("an empty or unavailable workspace settles the opening request; a loading one keeps it", () => {
+test("an empty, offline or unavailable workspace settles the opening request; a loading one keeps it", () => {
   const states: ReadonlyArray<[ExplorerFolderState, boolean]> = [
     ["loading", true],
     ["syncing", true],
     ["available", true],
     ["empty", false],
+    ["offline", false],
     ["unavailable", false],
   ];
   for (const [folderState, keepsRequest] of states) {

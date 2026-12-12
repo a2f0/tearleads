@@ -188,6 +188,13 @@ onto an account root that may already hold its slot: it waits for that root's
 listing or a bound, a taken slot is never posted twice, and the create settles.
 See the [mapping](./local-trust/SystemSlotFold.md).
 
+[`local-trust/SystemSlotVersions.tla`](./local-trust/SystemSlotVersions.tla)
+models one system folder whose slot an account's installs derive in two
+versions: an install lists the account root before it makes or uploads the
+folder, a paired install waits for a listed folder's name, and every install
+ends in the account's one folder. See the
+[mapping](./local-trust/SystemSlotVersions.md).
+
 [`local-trust/ContainerMoveReplay.tla`](./local-trust/ContainerMoveReplay.tla)
 models a queued folder move whose accepted result is lost: the replay settles
 from the verified head without a second rotation, and the lost result schedules

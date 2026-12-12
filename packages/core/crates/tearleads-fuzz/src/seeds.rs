@@ -8,7 +8,7 @@
 //! seed corpora are committed as plain ASCII UTF-8 `.hex` files under
 //! `packages/core/crates/tearleads-fuzz/seeds/<hyphenated-target>.hex`.
 //!
-//! Format (shared identically with `packages/core/scripts/runLibfuzzer.sh`):
+//! Format (shared identically with `packages/core/scripts/libfuzzerCorpus.ts`):
 //! - First non-blank line MUST be `# target: <module>::<test_fn>`
 //! - Subsequent comment lines start with `#`
 //! - Seed lines are either `empty` (0-byte seed) or even-length ASCII hex

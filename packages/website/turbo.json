@@ -3,7 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "description": "The build tests render the agent-tool website image target from assets/brand before building, as prebuild does, publish the repository documents named in src/technicalDocs.ts, render the API reference and /openapi.json from docs/openapi.json, and render the database references from docs/database/*.json.",
+      "description": "The build tests render the agent-tool website image target from assets/brand before building, as prebuild does, publish the repository documents named in src/technicalDocs.ts, render the API reference and /openapi.json from generated/openapi.json, and render the database references from generated/database/*.json.",
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/assets/brand/**",
@@ -14,8 +14,8 @@
         "$TURBO_ROOT$/docs/keying-design/*.md",
         "$TURBO_ROOT$/docs/protocol-specification/*.md",
         "$TURBO_ROOT$/docs/security-guarantees/*.md",
-        "$TURBO_ROOT$/docs/openapi.json",
-        "$TURBO_ROOT$/docs/database/*.json",
+        "$TURBO_ROOT$/generated/openapi.json",
+        "$TURBO_ROOT$/generated/database/*.json",
         "$TURBO_ROOT$/formal/*.md",
         "$TURBO_ROOT$/formal/lean/README.md",
         "$TURBO_ROOT$/formal/tla/README.md"
@@ -36,8 +36,8 @@
         "$TURBO_ROOT$/docs/keying-design/*.md",
         "$TURBO_ROOT$/docs/protocol-specification/*.md",
         "$TURBO_ROOT$/docs/security-guarantees/*.md",
-        "$TURBO_ROOT$/docs/openapi.json",
-        "$TURBO_ROOT$/docs/database/*.json",
+        "$TURBO_ROOT$/generated/openapi.json",
+        "$TURBO_ROOT$/generated/database/*.json",
         "$TURBO_ROOT$/formal/*.md",
         "$TURBO_ROOT$/formal/lean/README.md",
         "$TURBO_ROOT$/formal/tla/README.md"

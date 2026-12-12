@@ -1,5 +1,8 @@
 import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
-import type { DocumentSummary } from "../../../data/documents/documentSummary";
+import type {
+  DocumentListAvatar,
+  DocumentSummary,
+} from "../../../data/documents/documentSummary";
 import type { ContainerDocumentTombstoneInput } from "../../../data/persistence/documents/documentsPersistence";
 import type { ContainerContentsWorkflowSqlRuntime } from "../runtime";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
@@ -31,6 +34,8 @@ export type ContainerItemRow =
       updatedAt: string | null;
     }
   | {
+      /** Null without an avatar, or until its bytes are on this device. */
+      avatar: DocumentListAvatar | null;
       containerId: string | null;
       createdAt: string | null;
       documentId: string | null;

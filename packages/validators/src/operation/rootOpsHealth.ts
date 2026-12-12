@@ -1,19 +1,10 @@
 import { z } from "zod";
-import {
-  ErrorResponseSchema,
-  RootOpsHealthReportResponseSchema,
-  SessionFailureResponseSchema,
-} from "../response";
-import { defineJsonOperation } from "./definition";
+import { RootOpsHealthReportResponseSchema } from "../response";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 export const getRootOpsHealthReportOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 403, 500],
+  ...operationFailures([401, 403, 500]),
   id: "root.reports.opsHealth.get",
   summary: "Report billing and storage maintenance health",
   description:

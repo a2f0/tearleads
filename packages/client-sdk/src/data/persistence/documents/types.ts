@@ -43,6 +43,12 @@ export type {
 } from "./records/peerRebaseInstall";
 
 export interface StoredDocumentRecord extends BaseDocumentRecord {
+  /**
+   * The attachment slot a list shows as the document's avatar, as this save
+   * projected it; null for none. Undefined when the save did not project the
+   * document, so its recorded avatar is left as it is.
+   */
+  avatarSlotId?: string | null | undefined;
   containerId: string | null;
   documentKind?: StoredDocumentKind;
   icon?: string | null;

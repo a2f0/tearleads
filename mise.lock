@@ -152,6 +152,11 @@ url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.3/bun-linux-x64
 checksum = "sha256:80afd4c069b46a6fa8f3ec520bebc750a7843e4a8d5b9583d29ad436c00a3403"
 url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.3/bun-darwin-aarch64.zip"
 
+[[tools."cargo:cargo-ndk"]]
+version = "4.1.2"
+backend = "cargo:cargo-ndk"
+specifiers = ["4.1.2"]
+
 [[tools."github:leanprover/lean4"]]
 version = "4.35.0"
 backend = "github:leanprover/lean4"

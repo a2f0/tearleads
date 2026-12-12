@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import type {
   ContainerGrantPrincipalHead,
+  ContainerUserRecipientKey,
   PrincipalContainerGrant,
   PrincipalProjectionMember,
   PrincipalStateMember,
@@ -15,13 +16,18 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { TestUser } from "@tearleads/test-utils";
-import type { ContainerMutationRequest } from "@tearleads/validators/request";
+import type {
+  AccessManifestBundleWire,
+  ContainerMutationRequest,
+} from "@tearleads/validators/request";
 import type {
   ContainerMutationResponse,
   PrincipalPolicyMutationResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { routeApp } from "../../src/routeApp";
+import { type ContainerHead, headRequestBase } from "./containerMutationRoutes";
+import { buildGroupGrantRequest } from "./containerShareRequests";
 import { groupPolicyPayload } from "./groupPolicyPayload";
 import { getDefaultOrganizationId } from "./organizationMembership";
 import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
@@ -273,4 +279,44 @@ export async function firstCompoundMutation(
   const mutation = result.containerMutations[0];
   invariant(mutation, "expected compound principal container mutation");
   return withStoredContainerMutation(mutation);
+}
+
+/**
+ * Creates a group of `members` (the signer alone by default) and grants it
+ * read access on the head in the group's next policy commit.
+ */
+export async function shareWithNewGroup(
+  input: ContainerHead & {
+    readonly containerManifestHistory?: readonly AccessManifestBundleWire[];
+    readonly members?: readonly PrincipalStateMember[];
+    readonly signer: TestUser;
+    readonly userRecipientKeys?: readonly ContainerUserRecipientKey[];
+  },
+) {
+  const groupPrincipalId = crypto.randomUUID();
+  const group = await putGroupPrincipalPolicy({
+    actor: input.signer,
+    ...(input.members === undefined ? {} : { members: input.members }),
+    principalId: groupPrincipalId,
+  });
+  const grantedGroup = await commitGroupGrant({
+    actor: input.signer,
+    buildMutation: ({ policy, reference }) =>
+      buildGroupGrantRequest({
+        ...headRequestBase(input),
+        ...(input.containerManifestHistory === undefined
+          ? {}
+          : { containerManifestHistory: input.containerManifestHistory }),
+        principalPolicy: policy,
+        principalReference: reference,
+        signer: input.signer,
+        ...(input.userRecipientKeys === undefined
+          ? {}
+          : { userRecipientKeys: input.userRecipientKeys }),
+      }),
+    containerId: input.head.containerId,
+    current: group,
+  });
+  const shared = await firstCompoundMutation(grantedGroup);
+  return { group, grantedGroup, groupPrincipalId, shared };
 }

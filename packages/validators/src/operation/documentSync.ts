@@ -14,7 +14,6 @@ import {
   isQueryDocumentPullsRequest,
   QueryDocumentPullsRequestSchema,
 } from "../request/documentPullQuery";
-import { SessionFailureResponseSchema } from "../response/auth/sessionFailure";
 import {
   DocumentDekLogResponseSchema,
   DocumentSyncResponseSchema,
@@ -30,12 +29,10 @@ import {
   DocumentSyncBadRequestErrorResponseSchema,
   DocumentSyncErrorResponseSchema,
 } from "../response/documentSyncError";
-import { ErrorResponseSchema } from "../response/error";
-import { PaymentRequiredErrorResponseSchema } from "../response/organizationBilling";
 import { loosePlainObject } from "../schema";
 import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "../util/documentContentKeyWire";
 import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "../util/documentSyncLimits";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const DIGITS_PATTERN = /^\d+$/u;
 
@@ -77,18 +74,11 @@ export type DocumentDekLogQuery = z.infer<typeof DocumentDekLogQuerySchema>;
 export const documentSyncOperation = defineJsonOperation({
   auth: "session",
   body: DocumentSyncRequestSchema,
-  failureResponses: {
+  ...operationFailures([400, 401, 402, 403, 404, 409, 413, 500, 503], {
     400: DocumentSyncBadRequestErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
     404: DocumentNotFoundErrorResponseSchema,
     409: DocumentSyncErrorResponseSchema,
-    413: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 409, 413, 500, 503],
+  }),
   id: "documents.sync",
   summary: "Sync encrypted Loro updates",
   description:
@@ -111,14 +101,7 @@ export const documentSyncOperation = defineJsonOperation({
 export const queryDocumentPullsOperation = defineJsonOperation({
   auth: "session",
   body: QueryDocumentPullsRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    413: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 413, 500, 503],
+  ...operationFailures([400, 401, 413, 500, 503]),
   id: "documents.pulls.query",
   summary: "Query read-only document pulls in batch",
   description:
@@ -137,15 +120,9 @@ export const queryDocumentPullsOperation = defineJsonOperation({
 
 export const getDocumentDekLogOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
+  ...operationFailures([400, 401, 403, 404, 409, 500], {
     404: DocumentNotFoundErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  }),
   id: "documents.dekLog.get",
   summary: "Page a document's DEK rotation log",
   description:

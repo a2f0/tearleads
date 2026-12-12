@@ -96,9 +96,12 @@ export const pendingPersonalOrgRotations = sqliteTable(
 
 /**
  * Tables a backup must neither export nor replace: see the backup database
- * reader. A table that holds this install's own secrets is listed here.
+ * reader. A table that holds this install's own secrets, or describes a cache
+ * kept outside the backed-up blob namespace (such as thumbnails), is listed
+ * here.
  */
 export const DEVICE_LOCAL_TABLE_NAMES: ReadonlySet<string> = new Set([
+  "blob_thumbnails",
   "local_sync_notices",
   "pending_personal_org_rotations",
   "user_device_chain_checkpoints",

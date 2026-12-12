@@ -1,26 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="786" viewBox="0 0 600 786" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="786" viewBox="0 0 600 786" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>One document sync round trip</title>
   <desc>The client seals its pending Loro updates and sends them with the expected head, contentKeyEpoch, local version vector, processedThroughUpdateId, and supportsPullPagination: true (read-only pulls batch via POST /documents/pulls/query). The server checks the head, peer ownership, and dependency frontiers, appends encrypted updates, spans, peer owners, and signed write headers in one transaction, and returns one bounded page (up to 64 updates, 32 MiB of update bytes within a 48 MiB response page) with commitLsn, commitLsnMode, older-epoch contentKeyBundles, and pullPage. The client checks contentKeyCommitment and write headers, resolves older DEKs via sealedKeyring (falling back to container KEK unwrap or GET /documents/:id/dek-log), voids any invalid update without aborting valid ones, imports valid updates into Loro, and follows pullPage.nextCursor while pullPage.hasMore is true.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="document-sync-round-trip-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
-      .canvas,.box { fill: #fff; }
-      .band { fill: #f8fafc; }
-      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
-      .edge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
-      .name { font-size: 15px; font-weight: 600; }
-      .colhead,.name { fill: #111827; }
-      .meta { fill: #4b5563; font-size: 12.5px; }
-      .mono { fill: #374151; font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box { fill: #18181b; }
-        .band { fill: #242427; }
-        .colhead,.name { fill: #fafafa; }
-        .meta,.arrowhead { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .box,.edge { stroke: #d4d4d8; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -34,7 +36,7 @@
   <text x="28" y="94" class="meta">Sign writeHeader over key epoch, contentKeyCommitment,</text>
   <text x="28" y="112" class="meta">visible version vectors, and opaque plaintextHash</text>
 
-  <path d="M204 124 V248" class="edge" marker-end="url(#arrow)"/>
+  <path d="M204 124 V248" class="edge" marker-end="url(#document-sync-round-trip-arrow)"/>
   <text x="218" y="146" class="mono">POST /documents/:id/sync</text>
   <text x="218" y="164" class="meta">head/target hashes, contentKeyEpoch, localVV,</text>
   <text x="218" y="182" class="meta">processedThroughUpdateId, supportsPullPagination,</text>
@@ -45,12 +47,12 @@
   <text x="28" y="271" class="name">2 · Verify head, peers &amp; dependencies</text>
   <text x="28" y="290" class="meta">Check link-set manifest, KEK targets, peer ownership</text>
   <text x="28" y="308" class="meta">(document_peer_owners), and dependency frontiers</text>
-  <path d="M392 288 H410" class="edge" marker-end="url(#arrow)"/>
+  <path d="M392 288 H410" class="edge" marker-end="url(#document-sync-round-trip-arrow)"/>
   <rect x="412" y="250" width="172" height="76" rx="4" class="box"/>
   <text x="424" y="271" class="name">409 conflict</text>
   <text x="424" y="290" class="meta">Stale head, peer_owned,</text>
   <text x="424" y="308" class="meta">or dep_uncommitted</text>
-  <path d="M204 326 V346" class="edge" marker-end="url(#arrow)"/>
+  <path d="M204 326 V346" class="edge" marker-end="url(#document-sync-round-trip-arrow)"/>
 
   <rect x="16" y="348" width="376" height="92" rx="4" class="box"/>
   <text x="28" y="369" class="name">3 · Append outgoing updates</text>
@@ -63,14 +65,14 @@
   <text x="424" y="406" class="meta">epochs, signed headers,</text>
   <text x="424" y="424" class="meta">and wrapped keys; never</text>
   <text x="424" y="442" class="meta">plaintext content</text>
-  <path d="M204 440 V460" class="edge" marker-end="url(#arrow)"/>
+  <path d="M204 440 V460" class="edge" marker-end="url(#document-sync-round-trip-arrow)"/>
 
   <rect x="16" y="462" width="376" height="76" rx="4" class="box"/>
   <text x="28" y="483" class="name">4 · Select what the client lacks</text>
   <text x="28" y="502" class="meta">Updates past processedThroughUpdateId not covered</text>
   <text x="28" y="520" class="meta">by localVV, bounded per page (≤ 64 updates / 32 MiB)</text>
 
-  <path d="M204 538 V648" class="edge" marker-end="url(#arrow)"/>
+  <path d="M204 538 V648" class="edge" marker-end="url(#document-sync-round-trip-arrow)"/>
   <text x="218" y="582" class="meta">accepted ids, commitLsn + commitLsnMode,</text>
   <text x="218" y="600" class="meta">updates, older-epoch contentKeyBundles,</text>
   <text x="218" y="618" class="meta">pullPage (hasMore, nextCursor, throughUpdateId)</text>
@@ -83,7 +85,7 @@
   <text x="28" y="726" class="meta">Bad ciphertext, plaintextHash, or spans void only</text>
   <text x="28" y="744" class="meta">that update (document_void_updates); valid updates</text>
   <text x="28" y="762" class="meta">import into Loro and advance processed cursor</text>
-  <path d="M392 710 H410" class="edge" marker-end="url(#arrow)"/>
+  <path d="M392 710 H410" class="edge" marker-end="url(#document-sync-round-trip-arrow)"/>
   <rect x="412" y="650" width="172" height="120" rx="4" class="box"/>
   <text x="424" y="671" class="name">More pages</text>
   <text x="424" y="690" class="meta">If pullPage.hasMore,</text>

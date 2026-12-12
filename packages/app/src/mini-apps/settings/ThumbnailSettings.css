@@ -1,0 +1,18 @@
+.thumbnail-settings-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.thumbnail-settings-hint {
+  margin: 0;
+  line-height: 1.45;
+  opacity: var(--opacity-muted);
+}
+
+:root[data-navigation-mode="routed"] .thumbnail-settings-toggle {
+  min-height: var(--control-height);
+}

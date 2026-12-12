@@ -9,8 +9,7 @@ import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemS
 import { useContextMenuState } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
 import { MiniAppStatePanel } from "../../../components/mini-app/MiniAppLayout";
-import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
-import { useDocumentRowAvatarUrls } from "../../shared/explorer-items/documentAvatar";
+import { useListedDocumentAvatarUrls } from "../../../document-types/shared/avatar/useListedDocumentAvatarUrls";
 import { SearchContextMenu } from "../../shared/search/SearchContextMenu";
 import {
   SEARCH_EMPTY_ICON,
@@ -33,7 +32,6 @@ import { EXPLORER_LABELS } from "../labels";
 
 interface ExplorerFolderSearchResultsProps {
   readonly containerId: string;
-  readonly documentAvatarSource: DocumentAvatarSource | null;
   readonly onFocusSearch?: (() => boolean) | undefined;
   readonly online: boolean;
   readonly openContainer: (containerId: string) => void;
@@ -116,10 +114,7 @@ export function ExplorerFolderSearchResults(
     () => results.rows.filter(isDocumentSearchRow),
     [results.rows],
   );
-  const avatarUrlByLocalId = useDocumentRowAvatarUrls(
-    props.documentAvatarSource,
-    documentRows,
-  );
+  const avatarUrlByLocalId = useListedDocumentAvatarUrls(documentRows);
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<DocumentSearchResultRow>();
   const contextRow = contextMenu?.id ?? null;

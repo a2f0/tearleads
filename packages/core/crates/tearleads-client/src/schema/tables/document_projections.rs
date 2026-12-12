@@ -121,8 +121,32 @@ const DOCUMENT_PROJECTION_TEXT: TableDefinition = TableDefinition {
     required_columns: &["attachment_names"],
 };
 
+/// The attachment slot a document shows as its avatar, resolved by the
+/// document projector (`resolve_avatar_slot_id`) each time the document is
+/// projected. A document without an avatar has no row. List queries join it,
+/// then `document_attachment_blob_projection`, to show avatars without
+/// opening documents. Kept apart from `document_projection` so documents
+/// without a photo gallery carry nothing.
+///
+/// Columns:
+/// - `local_id`: Local document id, matching `documentProjection.localId`.
+/// - `slot_id`: The avatar's attachment slot: the chosen gallery photo's
+///   current square crop, else the photo.
+const DOCUMENT_AVATAR_PROJECTION: TableDefinition = TableDefinition {
+    name: "document_avatar_projection",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "document_avatar_projection" (
+  "local_id" TEXT PRIMARY KEY,
+  "slot_id" TEXT NOT NULL
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     DOCUMENT_CONTAINER_PROJECTION,
     DOCUMENT_PROJECTION,
     DOCUMENT_PROJECTION_TEXT,
+    DOCUMENT_AVATAR_PROJECTION,
 ];

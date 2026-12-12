@@ -61,6 +61,10 @@ type FieldComparators<T> = {
 const DOCUMENT_SUMMARY_COMPARATORS = Object.values({
   accessStateHash: (left, right) =>
     left.accessStateHash === right.accessStateHash,
+  avatar: (left, right) =>
+    left.avatar?.storageKey === right.avatar?.storageKey &&
+    left.avatar?.mimeType === right.avatar?.mimeType &&
+    left.avatar?.byteLength === right.avatar?.byteLength,
   containerId: (left, right) => left.containerId === right.containerId,
   createdAt: (left, right) => left.createdAt === right.createdAt,
   documentId: (left, right) => left.documentId === right.documentId,

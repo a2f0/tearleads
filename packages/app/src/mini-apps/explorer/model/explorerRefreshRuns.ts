@@ -6,8 +6,19 @@ import {
   transitionExplorerRefresh,
 } from "./explorerRefreshMachine";
 
-/** A root catch-up covers the root tree; a full refresh covers everything. */
-export type ExplorerRefreshScope = "root" | "full";
+/**
+ * What a run covers, narrowest first. `root` is the open-time catch-up of the
+ * root tree. `catch-up` is Refresh: a watermarked catch-up, as a reconnect
+ * runs, which also re-lists the root tree. `full` is Rebuild, which lists and
+ * revalidates everything from scratch.
+ */
+export type ExplorerRefreshScope = "root" | "catch-up" | "full";
+
+const SCOPE_BREADTH: Readonly<Record<ExplorerRefreshScope, number>> = {
+  root: 0,
+  "catch-up": 1,
+  full: 2,
+};
 
 interface ExplorerRefreshRun {
   readonly controller: AbortController;
@@ -78,9 +89,9 @@ export function explorerRefreshState(key: object): ExplorerRefreshState {
 }
 
 /**
- * Joins the running refresh when it covers `scope`. A full refresh asked for
- * during a root catch-up replaces it: Explorer withdraws from the catch-up,
- * which the full refresh covers, so no orphaned caller keeps it running.
+ * Joins the running refresh when it covers `scope`. A wider refresh asked for
+ * during a narrower one replaces it: Explorer withdraws from the narrower
+ * run, which the wider one covers, so no orphaned caller keeps it running.
  * Resolves true only when the run this caller joined succeeded.
  */
 export function runExplorerRefresh(input: {
@@ -91,7 +102,7 @@ export function runExplorerRefresh(input: {
 }): Promise<boolean> {
   const entry = entryFor(input.key);
   const current = entry.run;
-  if (current && (current.scope === "full" || input.scope === "root")) {
+  if (current && SCOPE_BREADTH[current.scope] >= SCOPE_BREADTH[input.scope]) {
     return current.outcome;
   }
   if (current) {

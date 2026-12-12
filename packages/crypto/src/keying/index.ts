@@ -281,7 +281,9 @@ export {
   openUserDeviceDescriptor,
   USER_DEVICE_PLATFORMS,
   type UserDeviceDescriptor,
+  type UserDeviceDescriptorRefusal,
   type UserDevicePlatform,
+  userDeviceDescriptorRefusal,
 } from "./userDeviceState/userDeviceDescriptor";
 export {
   deriveUserRecipientKeyEpochId,

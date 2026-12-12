@@ -4,6 +4,8 @@ require 'cfpropertylist'
 require 'open3'
 require 'tmpdir'
 require 'zip'
+require_relative 'android_archive_libraries'
+require_relative 'ios_minimum_os'
 require_relative 'native_release_target'
 
 CORE_PACKAGE_DIR = File.join(NATIVE_REPO_ROOT, 'packages/core')
@@ -160,16 +162,9 @@ module NativeRustBundle
     end
   end
 
-  # Resolves Android NDK paths and validates prebuilt jniLibs and AAB/APK bundles.
+  # Validates prebuilt jniLibs and AAB/APK bundles.
   module Android
     module_function
-
-    def resolve_ndk_home(environment = ENV)
-      explicit = first_non_empty_env(environment, %w[ANDROID_NDK_HOME ANDROID_NDK_ROOT])
-      return explicit unless explicit.nil?
-
-      discover_sdk_ndk(first_non_empty_env(environment, %w[ANDROID_HOME ANDROID_SDK_ROOT]))
-    end
 
     def verify_jni_libs!(jni_libs_dir = ANDROID_NATIVE_JNI_LIBS_DIR)
       missing = required_jni_lib_paths(jni_libs_dir).reject do |path|
@@ -189,31 +184,9 @@ module NativeRustBundle
       entries = read_archive_entries!(archive_path)
       verify_required_archive_libs!(archive_path, lib_prefix, entries)
       verify_packaged_abis_complete!(archive_path, lib_prefix, entries)
-      archive_path
-    end
-
-    def first_non_empty_env(environment, names)
-      names.filter_map do |key|
-        value = environment[key].to_s.strip
-        value unless value.empty?
-      end.first
-    end
-
-    def discover_sdk_ndk(sdk_root)
-      return nil if sdk_root.nil?
-
-      ndk_parent = File.join(sdk_root, 'ndk')
-      return nil unless File.directory?(ndk_parent)
-
-      candidates = Dir.children(ndk_parent).filter_map do |entry|
-        candidate = File.join(ndk_parent, entry)
-        candidate if File.directory?(File.join(candidate, 'toolchains/llvm/prebuilt'))
-      end
-      candidates.max_by { |path| version_sort_key(File.basename(path)) }
-    end
-
-    def version_sort_key(version_name)
-      version_name.split(/[^0-9]+/).reject(&:empty?).map(&:to_i)
+      AndroidArchiveLibraries.verify!(archive_path, lib_prefix, ANDROID_NATIVE_LIBRARY_NAMES)
+    rescue AndroidArchiveLibraries::Error => e
+      raise VerificationError, e.message
     end
 
     def required_jni_lib_paths(jni_libs_dir)
@@ -270,16 +243,19 @@ module NativeRustBundle
 
   module_function
 
-  def verify_ios_xcframework!(xcframework_path = IOS_NATIVE_XCFRAMEWORK_PATH)
+  # minimum_ios is the App target's IPHONEOS_DEPLOYMENT_TARGET; no object in
+  # either slice may be built for a newer iOS.
+  def verify_ios_xcframework!(xcframework_path = IOS_NATIVE_XCFRAMEWORK_PATH, minimum_ios:, **)
     Ios.verify_xcframework!(xcframework_path)
+    slices = IOS_NATIVE_XCFRAMEWORK_SLICE_PATHS.map { |slice| File.join(xcframework_path, slice) }
+    IosMinimumOs.verify_libraries!(slices, minimum_ios, **)
+    xcframework_path
+  rescue IosMinimumOs::Error => e
+    raise VerificationError, "#{e.message}. Rebuild with IPHONEOS_DEPLOYMENT_TARGET=#{minimum_ios}."
   end
 
   def verify_ios_ipa!(ipa_path, required_symbols: IOS_NATIVE_REQUIRED_SYMBOLS, symbol_reader: nil)
     Ios.verify_ipa!(ipa_path, required_symbols: required_symbols, symbol_reader: symbol_reader)
-  end
-
-  def resolve_android_ndk_home(environment = ENV)
-    Android.resolve_ndk_home(environment)
   end
 
   def verify_android_jni_libs!(jni_libs_dir = ANDROID_NATIVE_JNI_LIBS_DIR)

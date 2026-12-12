@@ -82,7 +82,7 @@ describe("Tearleads", () => {
 
   test("uses a blob store factory for identity namespaces", async () => {
     const namespaces: string[] = [];
-    const stores = [createMemoryBlobStore()];
+    const stores = [createMemoryBlobStore(), createMemoryBlobStore()];
     const sdk = new Tearleads({
       blobStoreFactory: (namespace) => {
         namespaces.push(namespace);
@@ -106,7 +106,10 @@ describe("Tearleads", () => {
       throw new Error("Expected identity blob store.");
     }
 
-    expect(namespaces).toEqual([snapshot.signingFingerprint]);
+    expect(namespaces).toEqual([
+      snapshot.signingFingerprint,
+      `${snapshot.signingFingerprint}.thumbnails`,
+    ]);
     expect(sdk.blobs.store).toBe(identityStore);
     expect(sdk.blobs.store).not.toBe(ephemeralStore);
 

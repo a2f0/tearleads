@@ -1,34 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1064" viewBox="0 0 600 1064" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1064" viewBox="0 0 600 1064" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Tearleads Durable Objects</title>
   <defs>
     <marker id="durable-objects-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
     <style>
-      .sub { font-size: 13.5px; fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
-      .lane { font-size: 15px; font-weight: 600; fill: #111827; }
-      .lanesub { font-size: 12px; fill: #6b7280; }
-      .box { fill: #ffffff; stroke: #4b5563; stroke-width: 1.25; }
-      .name { font-size: 14px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 12px; fill: #4b5563; }
-      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
-      .elabel { font-size: 12px; fill: #374151; }
-      .foot { font-size: 13px; fill: #374151; }
-      .foothead { font-size: 13px; font-weight: 600; fill: #111827; }
       .canvas { fill: #ffffff; }
-      .band { fill: #f8fafc; }
-      .rule { stroke: #d1d5db; stroke-width: 1; }
-      .arrowhead { fill: #4b5563; }
+      .band { fill: #f5f5f3; }
+      .rule { stroke: #d6d6d2; stroke-width: 1; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .sub { fill: #555555; font-size: 13.5px; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .lane { fill: #1c1c1c; font-size: 15px; font-weight: 600; }
+      .lanesub { fill: #636363; font-size: 12px; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .elabel { fill: #555555; font-size: 12px; }
+      .foot { fill: #555555; font-size: 13px; }
+      .foothead { fill: #1c1c1c; font-size: 13px; font-weight: 600; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box { fill: #18181b; }
-        .band { fill: #242427; }
-        .rule { stroke: #3f3f46; }
-        .colhead,.lane,.name,.foothead { fill: #fafafa; }
-        .sub,.lanesub,.meta,.elabel,.foot,.arrowhead { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .box,.edge { stroke: #d4d4d8; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .rule { stroke: #363636; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .sub { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .lane { fill: #e5e5e5; }
+        .lanesub { fill: #9e9e9e; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .elabel { fill: #b0b0b0; }
+        .foot { fill: #b0b0b0; }
+        .foothead { fill: #e5e5e5; }
       }
     </style>
   </defs>

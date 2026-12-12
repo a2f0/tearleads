@@ -31,6 +31,7 @@ import {
   type SystemMonitorTabId,
 } from "./routes";
 import { useSystemMonitor } from "./SystemMonitorProvider";
+import { SystemMonitorSecurity } from "./security/SystemMonitorSecurity";
 import { SystemMonitorSeed } from "./seed/SystemMonitorSeed";
 
 type SystemMonitorTab = MiniAppTabDescriptor<SystemMonitorTabId>;
@@ -39,6 +40,7 @@ const BASE_SYSTEM_MONITOR_TABS: ReadonlyArray<SystemMonitorTab> = [
   { id: "logs", label: "Logs" },
   { id: "status", label: "Status" },
   { id: "requests", label: "API Requests" },
+  { id: "security", label: "Security" },
   { id: "environment", label: "Environment" },
 ];
 
@@ -70,6 +72,8 @@ function renderSystemMonitorTabPanel(activeTab: SystemMonitorTabId) {
       return <SystemMonitorEnvironment />;
     case "feature-flags":
       return <SystemMonitorFeatureFlags />;
+    case "security":
+      return <SystemMonitorSecurity />;
     case "seed":
       return <SystemMonitorSeed />;
     case "status":

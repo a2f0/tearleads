@@ -1,31 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="586" viewBox="0 0 360 586" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="586" viewBox="0 0 360 586" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Earliest-covering-span attribution across updates</title>
   <desc>Three updates arrive in server receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1, then Bob uploads a recovery update that re-asserts 0 to 14 on P1 and introduces 0 to 6 on peer P2. Each counter is credited to the earliest upload that covered it, so Alice keeps P1 0 to 14 and Bob is credited only for P2 0 to 6. Per-upload ranges keep each upload separate; compact segments merge adjacent ranges with the same authority.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="attribution-earliest-span-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
-      .canvas,.box,.kbox { fill: #fff; }
-      .band { fill: #f8fafc; }
-      .rule { stroke: #e5e7eb; stroke-width: 1; }
-      .box,.edge { stroke: #4b5563; }
-      .kbox { stroke: #b45309; stroke-dasharray: 5 3; }
-      .box,.kbox,.edge { stroke-width: 1.25; }
-      .edge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
-      .name { font-size: 15px; font-weight: 600; }
-      .colhead,.name { fill: #111827; }
-      .meta { fill: #4b5563; font-size: 13px; }
-      .mono { fill: #374151; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .rule { stroke: #d6d6d2; stroke-width: 1; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box,.kbox { fill: #18181b; }
-        .band { fill: #242427; }
-        .rule { stroke: #3f3f46; }
-        .colhead,.name { fill: #fafafa; }
-        .meta,.arrowhead { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .box,.edge { stroke: #d4d4d8; }
-        .kbox { stroke: #fbbf24; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .rule { stroke: #363636; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -66,7 +67,7 @@
   <text x="16" y="204" class="meta">Earliest covering upload wins each counter;</text>
   <text x="16" y="222" class="meta">Bob's re-assertion does not overwrite Alice.</text>
 
-  <path d="M180 232 V260" class="edge" marker-end="url(#arrow)"/>
+  <path d="M180 232 V260" class="edge" marker-end="url(#attribution-earliest-span-arrow)"/>
 
   <rect y="262" width="360" height="250" class="band"/>
   <text x="16" y="284" class="colhead">RESOLVED ATTRIBUTION</text>

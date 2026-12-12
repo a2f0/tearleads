@@ -28,7 +28,7 @@ import { capacitorNativePlatform } from "./isCapacitor";
 const FROZEN_MAC_OS_VERSION = "10.15.7";
 
 export function describeDevicePlatform(
-  target: AppBuildInfo["target"] | undefined,
+  target: AppBuildInfo["target"],
   nativePlatform: "android" | "ios" | null,
 ): UserDevicePlatform {
   if (nativePlatform !== null) return nativePlatform;
@@ -68,7 +68,7 @@ export function sealableDeviceDescriptor(
 }
 
 export async function detectDeviceDescriptor(
-  target: AppBuildInfo["target"] | undefined,
+  target: AppBuildInfo["target"],
 ): Promise<UserDeviceDescriptor> {
   const platform = describeDevicePlatform(target, capacitorNativePlatform());
   if (typeof navigator === "undefined") return { os: null, platform };

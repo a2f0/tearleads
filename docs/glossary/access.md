@@ -1,6 +1,4 @@
-# Glossary: Access And Authorization
-
-Part of the [glossary](../glossary.md).
+# Access And Authorization
 
 ## Access Epoch
 

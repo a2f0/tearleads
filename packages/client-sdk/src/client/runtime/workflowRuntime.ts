@@ -31,7 +31,7 @@ import type {
   WorkflowRuntimeUtilInput,
 } from "../../workflows/shared/runtimeInput";
 import { getOrCreateOrganizationSyncPauses } from "../../workflows/sync/coordination";
-import type { Blobs } from "../blobs";
+import type { Blobs, Thumbnails } from "../blobs";
 import type { Identity } from "../identity";
 import { sessionLifetime } from "../session";
 import type { InstallDeviceKeyHolder } from "../session/installDevice";
@@ -148,6 +148,8 @@ interface WorkflowRuntimeDependencies {
   reportSecurityIncident: SecurityIncidentReporter;
   session: Session;
   syncBillingGate?: SyncBillingGate | undefined;
+  /** Draws and reads thumbnails; absent in harnesses. */
+  thumbnails?: Pick<Thumbnails, "runtimeFor"> | undefined;
 }
 
 function currentDeviceArtifactSigner(
@@ -420,6 +422,11 @@ function createRuntimeInputFactory(
       // Runtime consumers branch on dbStatus before touching SQLite. The
       // fallback preserves the runtime shape and catches lifecycle bugs.
       execSql,
+      thumbnails: dependencies.thumbnails?.runtimeFor(
+        sessionLifetime(dependencies.session).bindBlobStore(
+          dependencies.blobs.thumbnailStore,
+        ),
+      ),
     });
     state = reuseIfShallowEqual(state, {
       containerId: nextContainerId,

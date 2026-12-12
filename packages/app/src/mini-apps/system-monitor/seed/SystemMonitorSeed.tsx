@@ -15,6 +15,7 @@ import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useSeedRunner } from "../../../providers/seed/SeedRunnerProvider";
 import {
   isSeedRunnerBusy,
+  type SeedActionKind,
   type SeedRunnerState,
 } from "../../../providers/seed/seedRunnerMachine";
 import {
@@ -25,6 +26,13 @@ import {
   peerPaneLabel,
   usePaneSideOptional,
 } from "../../../shell/pane/dual-pane";
+import { DisasterRecoverySeedSection } from "./DisasterRecoverySeedSection";
+
+const ACTIVE_SEED_LABELS: Readonly<Record<SeedActionKind, string>> = {
+  continuity: "Seeding Continuity dataset",
+  "disaster-recovery": "Seeding Disaster Recovery fixtures",
+  "sync-refusals": "Seeding Sync Refusals fixtures",
+};
 
 function ActiveSeedRunBanner({
   onCancel,
@@ -36,10 +44,7 @@ function ActiveSeedRunBanner({
     { status: "running" | "cancelling" }
   >;
 }) {
-  const label =
-    state.kind === "continuity"
-      ? "Seeding Continuity dataset"
-      : "Seeding Sync Refusals fixtures";
+  const label = ACTIVE_SEED_LABELS[state.kind];
   const hasProgress =
     state.completed !== undefined &&
     state.total !== undefined &&
@@ -223,7 +228,7 @@ function SyncRefusalsSeedSection({
         <h2>Sync Refusals &amp; Recovery Fixtures</h2>
       </MiniAppSectionHeading>
       <p className="system-monitor-seed-description">
-        Seeds live remote Trash and guide fixtures plus 15 inert local SQLite
+        Seeds live remote Trash and guide fixtures plus 16 inert local SQLite
         refusal and recovery fixtures (and a device-local sync notice) so
         Explorer, Outgoing, Recovery, Document Info, and Sync Status can be
         inspected directly in this pane.
@@ -398,15 +403,18 @@ function SeedTabForIdentity() {
   const requiresConfirmation = !hostConfig.profile.features.manualSeeding;
   const {
     canRunContinuity,
+    canRunDisasterRecovery,
     canRunSyncRefusalsLocalOnly,
     canRunSyncRefusalsRemote,
     cancel,
     continuityAssetsAvailable,
     continuityBlockedReason,
     derivedAccounts: derivedAccountsStatus,
+    disasterRecoveryBlockedReason,
     peerSharingSupported,
     reset,
     startContinuitySeed,
+    startDisasterRecoverySeed,
     startSyncRefusalsSeed,
     state,
     syncRefusalsLocalBlockedReason,
@@ -470,6 +478,14 @@ function SeedTabForIdentity() {
           startSyncRefusalsSeed({ includeCollaborator, includeRemote })
         }
         remoteBlockedReason={syncRefusalsRemoteBlockedReason}
+        requiresConfirmation={requiresConfirmation}
+      />
+
+      <DisasterRecoverySeedSection
+        blockedReason={disasterRecoveryBlockedReason}
+        canRun={canRunDisasterRecovery}
+        isRunning={isRunning}
+        onStart={startDisasterRecoverySeed}
         requiresConfirmation={requiresConfirmation}
       />
     </div>

@@ -102,6 +102,16 @@ is a source-level change for host-implemented stores and test doubles.
 also forwards optional `createIfMissing` and `remoteSyncMode` to the document
 store opener.
 
+## Thumbnails
+
+`TearleadsOptions.thumbnailRenderer` (`BlobThumbnailRenderer`,
+`BlobThumbnailRefusal`, `BlobThumbnailRefusalReason`),
+`TearleadsOptions.thumbnailsEnabled`, and `tearleads.thumbnails`
+(`Thumbnails`, `ThumbnailBackfillPhase`, `AttachmentThumbnail`,
+`ThumbnailDraw`, `ThumbnailDrawTrigger`, `ThumbnailDrawStage`,
+`ThumbnailNotDrawnReason`) draw, serve, and log a local cache of attachment
+thumbnails. [Attachment thumbnails](thumbnails.md) describes them.
+
 ## Public API Entry Points
 
 Supported package entry points:
@@ -807,6 +817,9 @@ each active device as a
 `UserDevicePlatform` and operating system, or null), `rename(deviceId, label)`
 returns a
 [`RenameUserDeviceOutcome`](../../../packages/client-sdk/src/client/session/deviceRename.ts),
+`updateDescriptor(deviceId, descriptor)` corrects or clears any active
+device's descriptor and returns an
+[`UpdateUserDeviceDescriptorOutcome`](../../../packages/client-sdk/src/client/session/deviceDescriptorUpdate.ts),
 and `remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed` with
 `thisInstall` and optional `personalOrgRotated`, `not_active`, or
 `unavailable`). To approve a new device via public-key pairing, an existing
@@ -829,9 +842,10 @@ device keys inside the SDK. Explicit cold recovery runs
 private keys. Registration (`RegisterIdentityOptions.deviceDescriptor`) and
 recovery (`RecoverWithSeedPhraseOptions.descriptor`) describe the install
 itself. The SDK trims the operating system; for a descriptor it still cannot
-seal, pairing and recovery return `unavailable` and registration rejects with
-a `RangeError`, each before any request. `tearleads.identity` also supports
-seedless device-backed identities (`RootPublicIdentity`, `Identity.rootIdentity`,
+seal, pairing, recovery, and `updateDescriptor` return `unavailable` and
+registration rejects with a `RangeError`, each before any request.
+`tearleads.identity` also supports seedless device-backed identities
+(`RootPublicIdentity`, `Identity.rootIdentity`,
 `IdentitySnapshot.rootIdentity`, the v1/v2 `IdentityKeyPackage` union of
 `RootIdentityKeyPackage | DeviceBackedIdentityKeyPackage`,
 `setDeviceBackedIdentity`, and `discardRootSecrets`). The root entry point

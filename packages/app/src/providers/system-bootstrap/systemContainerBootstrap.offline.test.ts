@@ -74,6 +74,7 @@ test("bootstrap corrects a cached system-folder icon while the remote queue is s
     const correction = ensureSystemBootstrapContainer({
       currentOrganizationId: "org-1",
       currentRootContainerId: "root",
+      isAuthenticated: true,
       store,
       systemContainer: {
         kind: "contacts",

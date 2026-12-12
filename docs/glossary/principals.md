@@ -1,6 +1,4 @@
-# Glossary: Identity And Organizations
-
-Part of the [glossary](../glossary.md).
+# Identity And Organizations
 
 ## Identity Link
 

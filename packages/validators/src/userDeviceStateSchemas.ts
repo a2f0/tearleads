@@ -21,7 +21,7 @@ import {
   MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_DEVICES,
   MAX_USER_KEY_EPOCH,
-  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
+  SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES,
   sealedUserKeyringBytes,
   USER_DEVICE_CHAIN_PAGE_LIMIT,
   USER_DEVICE_STATE_SUITE,
@@ -45,7 +45,7 @@ const SIGNED_AT_LENGTH = 24;
  */
 export const sealedUserDeviceDescriptorSchema = boundedStringSchema(
   base64Length(
-    SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES + MAX_USER_DEVICE_DESCRIPTOR_BYTES,
+    SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES + MAX_USER_DEVICE_DESCRIPTOR_BYTES,
   ),
 ).nullable();
 
@@ -56,7 +56,7 @@ const UserDeviceEntrySchema = loosePlainObject({
   encryptedDescriptor: sealedUserDeviceDescriptorSchema,
   encryptedLabel: boundedStringSchema(
     base64Length(
-      SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES + MAX_USER_DEVICE_LABEL_BYTES,
+      SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES + MAX_USER_DEVICE_LABEL_BYTES,
     ),
   ).nullable(),
   signingKeyFingerprint: sha256HexStringSchema,

@@ -174,6 +174,8 @@ export async function ensureRemoteNote(
   input: {
     readonly containerId: string;
     readonly key: string;
+    /** Derives the note's id; defaults to the Sync Refusals namespace. */
+    readonly namespace?: string | undefined;
     readonly rootId: string;
     readonly signingPrivateKey: Uint8Array;
     readonly text: string;
@@ -182,7 +184,7 @@ export async function ensureRemoteNote(
   throwIfSeedAborted(session.signal);
   const localId = deriveSeedLocalId(
     input.signingPrivateKey,
-    SYNC_REFUSALS_NAMESPACE,
+    input.namespace ?? SYNC_REFUSALS_NAMESPACE,
     `${input.rootId}/note/${input.key}`,
   );
   const documentId = await deriveStableDocumentId(localId);

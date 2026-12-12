@@ -18,10 +18,8 @@ import {
   DocumentContext,
   useDocument,
 } from "../../stores/documents/DocumentsProvider";
-import {
-  DocumentFindBar,
-  type DocumentFindCloseReason,
-} from "../shared/find/DocumentFindBar";
+import { DocumentFind } from "../shared/find/DocumentFind";
+import type { DocumentFindCloseReason } from "../shared/find/DocumentFindBar";
 import {
   HighlightedTextSpans,
   readElementSelectionText,
@@ -132,28 +130,6 @@ function useDebouncedJsonText(params: {
   return { draftText, handleBlur, handleChange };
 }
 
-function JsonFileFindBar({ find }: { find: TextDocumentFindModel }) {
-  if (!find.isOpen) {
-    return null;
-  }
-  return (
-    <DocumentFindBar
-      activeIndex={find.activeIndex}
-      className="json-file-find-bar"
-      focusRevision={find.focusRevision}
-      matchCase={find.matchCase}
-      matchCount={find.matchCount}
-      onClose={find.close}
-      onNext={find.next}
-      onPrevious={find.previous}
-      onQueryChange={find.setQuery}
-      onToggleMatchCase={find.toggleMatchCase}
-      query={find.query}
-      truncated={find.truncated}
-    />
-  );
-}
-
 function JsonFileReadFields(params: {
   fields: ReturnType<typeof readJsonFileFields>;
   find: TextDocumentFindModel;
@@ -179,7 +155,7 @@ function JsonFileReadFields(params: {
       />
       <section className="json-file-content-section">
         <strong>Content</strong>
-        <JsonFileFindBar find={find} />
+        <DocumentFind className="json-file-find-bar" find={find} />
         {text.trim().length === 0 ? (
           <div className="json-file-empty-state">No JSON content</div>
         ) : (
@@ -270,7 +246,7 @@ function JsonFileEditFields(params: {
         <label className="json-file-content-field" htmlFor={contentInputId}>
           Content
         </label>
-        <JsonFileFindBar find={find} />
+        <DocumentFind className="json-file-find-bar" find={find} />
         <div className="json-file-content-stage">
           {showBackdrop ? (
             <div

@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Event } from "@sentry/core";
 import {
   type SentryPrivacyConfig,
@@ -9,7 +9,10 @@ import {
   apiNetworkFailureTags,
   createApiNetworkFailureReporter,
 } from "./apiNetworkFailure";
-import { createBrowserDiagnostics } from "./browser";
+import {
+  sentEvents,
+  withBrowserDiagnostics,
+} from "./browserTransport.testFixtures";
 
 const routes: ReadonlySet<string> = new Set(
   // Stand-in for the app's operation registry (apiRouteTemplates).
@@ -318,97 +321,71 @@ test("one event per class per page load, then deduplicated breadcrumbs", () => {
 });
 
 test("the browser client sends reviewed network events and breadcrumbs only", async () => {
-  const bodies: string[] = [];
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
-    Object.assign(
-      async (...args: Parameters<typeof fetch>) => {
-        bodies.push(String(args[1]?.body));
-        return new Response(null, { status: 200 });
-      },
-      { preconnect: () => {} },
-    ),
-  );
-  const hadWindow = Object.hasOwn(globalThis, "window");
-  const previousWindow = globalThis.window;
-  globalThis.window = Object.assign(Object.create(null), {
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  });
-  try {
-    const diagnostics = createBrowserDiagnostics(
-      {
-        ...unroutedConfig,
-        dsn: `https://${"c".repeat(32)}@o1.ingest.us.sentry.io/1`,
-      },
-      { enabled: () => true, subscribe: () => () => {} },
-    );
-    diagnostics.setApiRouteTemplates?.(routes);
-    for (let index = 0; index < 20; index++)
-      diagnostics.reportApiNetworkFailure?.(failure());
-    diagnostics.reportApiNetworkFailure?.(
-      failure({ classification: "offline" }),
-    );
-    const many = [...routes].slice(3, 40);
-    for (const route of many)
-      diagnostics.reportApiNetworkFailure?.(failure({ pathTemplate: route }));
-    // Logged failures' `error` crumbs do not start a new run; user activity does.
-    diagnostics.addBreadcrumb({ area: "app", action: "error" });
-    for (const route of many)
+  await withBrowserDiagnostics(
+    async (diagnostics, bodies) => {
+      diagnostics.setApiRouteTemplates?.(routes);
+      for (let index = 0; index < 20; index++)
+        diagnostics.reportApiNetworkFailure?.(failure());
       diagnostics.reportApiNetworkFailure?.(
-        failure({ pathTemplate: route, method: "PUT" }),
+        failure({ classification: "offline" }),
       );
-    diagnostics.addBreadcrumb({ area: "explorer", action: "open" });
-    for (const route of many)
-      diagnostics.reportApiNetworkFailure?.(
-        failure({ pathTemplate: route, method: "GET" }),
-      );
-    diagnostics.captureError("not an Error", {
-      area: "app",
-      source: "boundary",
-    });
-    await diagnostics.dispose();
+      const many = [...routes].slice(3, 40);
+      for (const route of many)
+        diagnostics.reportApiNetworkFailure?.(failure({ pathTemplate: route }));
+      // Logged failures' `error` crumbs do not start a new run; user activity does.
+      diagnostics.addBreadcrumb({ area: "app", action: "error" });
+      for (const route of many)
+        diagnostics.reportApiNetworkFailure?.(
+          failure({ pathTemplate: route, method: "PUT" }),
+        );
+      diagnostics.addBreadcrumb({ area: "explorer", action: "open" });
+      for (const route of many)
+        diagnostics.reportApiNetworkFailure?.(
+          failure({ pathTemplate: route, method: "GET" }),
+        );
+      diagnostics.captureError("not an Error", {
+        area: "app",
+        source: "boundary",
+      });
+      await diagnostics.dispose();
 
-    const events = bodies.map((body) =>
-      JSON.parse(body.split("\n")[2] ?? "{}"),
-    );
-    expect(events.map((event) => event.exception.values[0].type)).toEqual([
-      "ApiNetworkError",
-      "ApiNetworkError",
-      "Error",
-    ]);
-    expect(events[0].tags.api_network_class).toBe("api-unreachable");
-    expect(events[0].tags.api_network_route).toBe(
-      "/containers/{containerId}/share",
-    );
-    expect(events[1].tags.api_network_class).toBe("offline");
-    // Repeats became breadcrumbs, not events: ten network crumbs at most
-    // before the activity crumb, and ten more after it.
-    expect(
-      events[2].breadcrumbs.map(
-        (crumb: { category: string }) => crumb.category,
-      ),
-    ).toEqual([
-      ...Array<string>(10).fill("api.network"),
-      "app.activity",
-      "app.activity",
-      ...Array<string>(10).fill("api.network"),
-    ]);
-    expect(
-      events[2].breadcrumbs
-        .filter(
-          (crumb: { category: string }) => crumb.category === "app.activity",
-        )
-        .map((crumb: { data: { action: string } }) => crumb.data.action),
-    ).toEqual(["error", "open"]);
-    const sent = bodies.join("\n");
-    expect(sent).not.toContain(secret);
-    expect(sent).not.toContain(id);
-    expect(sent).not.toContain("self-hosted");
-  } finally {
-    fetchSpy.mockRestore();
-    if (hadWindow) globalThis.window = previousWindow;
-    else Reflect.deleteProperty(globalThis, "window");
-  }
+      const events = sentEvents(bodies);
+      expect(events.map((event) => event.exception.values[0].type)).toEqual([
+        "ApiNetworkError",
+        "ApiNetworkError",
+        "Error",
+      ]);
+      expect(events[0].tags.api_network_class).toBe("api-unreachable");
+      expect(events[0].tags.api_network_route).toBe(
+        "/containers/{containerId}/share",
+      );
+      expect(events[1].tags.api_network_class).toBe("offline");
+      // Repeats became breadcrumbs, not events: ten network crumbs at most
+      // before the activity crumb, and ten more after it.
+      expect(
+        events[2].breadcrumbs.map(
+          (crumb: { category: string }) => crumb.category,
+        ),
+      ).toEqual([
+        ...Array<string>(10).fill("api.network"),
+        "app.activity",
+        "app.activity",
+        ...Array<string>(10).fill("api.network"),
+      ]);
+      expect(
+        events[2].breadcrumbs
+          .filter(
+            (crumb: { category: string }) => crumb.category === "app.activity",
+          )
+          .map((crumb: { data: { action: string } }) => crumb.data.action),
+      ).toEqual(["error", "open"]);
+      const sent = bodies.join("\n");
+      expect(sent).not.toContain(secret);
+      expect(sent).not.toContain(id);
+      expect(sent).not.toContain("self-hosted");
+    },
+    { config: unroutedConfig },
+  );
 });
 
 test("registered templates are sent as themselves, nothing without the registry", () => {

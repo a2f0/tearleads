@@ -127,12 +127,17 @@ export interface ReconciliationHost extends InitialDocumentProbeHost {
   whenTreeCrawlSettles?: (() => Promise<boolean>) | undefined;
   /**
    * Crawls the container tree from each lane's watermark for an unacknowledged
-   * catch-up. Returns `true` when every queued lane completed cleanly, so
-   * settled lanes whose container row was not served did not move; `false`
-   * when it stopped short, refused a row, or could not run, leaving the
-   * catch-up to list every known lane.
+   * or on-demand catch-up. Returns `true` when every queued lane completed
+   * cleanly, so settled lanes whose container row was not served did not
+   * move; `false` when it stopped short, refused a row, or could not run,
+   * leaving the catch-up to list every known lane. `onListingUnavailable`
+   * runs when a container listing request failed or timed out meanwhile.
    */
-  crawlTreeForCatchUp?: (() => Promise<boolean>) | undefined;
+  crawlTreeForCatchUp?:
+    | ((options?: {
+        readonly onListingUnavailable?: (() => void) | undefined;
+      }) => Promise<boolean>)
+    | undefined;
   /**
    * Notifies the reconciler when connectivity, auth, database readiness, or
    * server-events connection status changes so periodic unacknowledged
@@ -143,7 +148,7 @@ export interface ReconciliationHost extends InitialDocumentProbeHost {
     | undefined;
   /** Interval between periodic unacknowledged catch-up sweeps (default 60s). */
   unacknowledgedCatchUpIntervalMs?: number | undefined;
-  /** Refresh the container tree from the server (explicit refresh). */
+  /** Re-list the whole container tree from no watermark (full refresh). */
   refreshTree: () => Promise<void>;
   /** Refresh only the top-level root lane from the server. */
   refreshRootTree: () => Promise<void>;
@@ -212,12 +217,29 @@ export interface ReconciliationService {
     options?: RefreshRequestOptions,
   ) => Promise<void>;
   /**
-   * Refresh the whole tree and reconcile every known container. With
-   * `freshListing`, never join a sweep that already started listing: one
-   * queues behind it instead, so the listing reflects a change made after.
-   * See {@link RefreshRequestOptions} for `signal`.
+   * Rebuild: refresh the whole tree from scratch, list every known
+   * container's document lane, and revalidate every registered document.
+   * Its cost grows with the tree and the document count, not with what
+   * changed, so it is a repair action, not a routine refresh; see
+   * {@link catchUpNow}. With `freshListing`, never join a sweep that already
+   * started listing: one queues behind it instead, so the listing reflects a
+   * change made after. See {@link RefreshRequestOptions} for `signal`.
    */
   reconcileNow: (options?: RefreshRequestOptions) => Promise<void>;
+  /**
+   * Catch up now, as a reconnect does, in a sweep that starts after this
+   * call: crawl the container tree from each lane's watermark (the root lane
+   * from the start), list the document lanes that crawl found moved or that
+   * owe a listing (every known lane when the crawl did not complete), and
+   * read each listed document this device's processed cursor does not cover.
+   * A lane that cannot be listed has its registered documents probed. Nothing
+   * else is revalidated, so a quiet tree costs one crawl. This recovers a
+   * change whose realtime hint was lost while the connection stayed up.
+   * Rejects when a listing it depends on was unavailable, after sweeping what
+   * it could. Without a tree-crawl hook it falls back to {@link reconcileNow}.
+   * See {@link RefreshRequestOptions} for `signal`.
+   */
+  catchUpNow: (options?: RefreshRequestOptions) => Promise<void>;
   /**
    * Catch up after the server acknowledged this socket's interest, in a sweep
    * that starts after this call. Hints sent before the acknowledgement are

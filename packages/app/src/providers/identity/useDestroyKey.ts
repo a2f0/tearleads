@@ -1,11 +1,13 @@
-import { purgeOpfsBlobStore, type Tearleads } from "@tearleads/client-sdk";
+import type { Tearleads } from "@tearleads/client-sdk";
 import { type MutableRefObject, useCallback, useState } from "react";
 import { clearLocalFavoritesForScope } from "../../stores/favorites/localFavoritesStorage";
+import { clearSecurityIncidentAcknowledgement } from "../../stores/security-incidents/securityIncidentAcknowledgement";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 import type {
   LocalIdentityRepository,
   LocalIdentitySummary,
 } from "./localIdentityRegistry";
+import { purgeIdentityBlobStores } from "./purgeIdentityBlobStores";
 
 export function useDestroyKey(input: {
   readonly generationIdRef: MutableRefObject<number>;
@@ -53,8 +55,9 @@ export function useDestroyKey(input: {
         // restores the saved identity; it does not resume deletion. Dialog retries
         // use the captured fingerprint rather than the now-keyless SDK.
         await purgeIdentityDatabase(signingFingerprint);
-        await purgeOpfsBlobStore(signingFingerprint);
+        await purgeIdentityBlobStores(signingFingerprint);
         clearLocalFavoritesForScope(signingFingerprint);
+        clearSecurityIncidentAcknowledgement(signingFingerprint);
         onIdentityRemoved(signingFingerprint);
         const identities = await localPersistence?.remove(signingFingerprint);
         if (identities) {

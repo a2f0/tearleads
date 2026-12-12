@@ -1,5 +1,4 @@
 import { USER_DEVICE_PLATFORMS } from "@tearleads/crypto";
-import { MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES } from "@tearleads/validators/util";
 import { useId } from "react";
 import {
   MiniAppField,
@@ -14,23 +13,27 @@ import {
 } from "./deviceDescriptorText";
 
 /**
- * Asks the user to confirm or correct the platform and operating system a new
- * device reported before it is sealed into their device chain.
+ * Asks the user to confirm or correct the platform and operating system of a
+ * device before they are sealed into their device chain.
  */
 export function DeviceDescriptorFields({
   disabled,
   draft,
   onChange,
-  reported,
+  note,
+  problem,
 }: {
   readonly disabled: boolean;
   readonly draft: DeviceDescriptorDraft;
   readonly onChange: (draft: DeviceDescriptorDraft) => void;
-  /** Whether the new device reported a descriptor to prefill. */
-  readonly reported: boolean;
+  /** Where the prefilled values came from, read before the privacy note. */
+  readonly note: string;
+  /** Why the draft cannot be sealed, from `deviceDescriptorDraftProblem`. */
+  readonly problem: string | null;
 }) {
   const platformId = useId();
   const osId = useId();
+  const problemId = useId();
   return (
     <>
       <MiniAppField htmlFor={platformId}>
@@ -57,20 +60,21 @@ export function DeviceDescriptorFields({
       <MiniAppField htmlFor={osId}>
         <span>Operating system (optional)</span>
         <MiniAppInput
+          aria-describedby={problem === null ? undefined : problemId}
+          aria-invalid={problem === null ? undefined : true}
           disabled={disabled || draft.platform === null}
           id={osId}
-          maxLength={MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES}
           onChange={(event) => onChange({ ...draft, os: event.target.value })}
           placeholder="e.g. iOS 19 or Windows 11"
           value={draft.os}
         />
       </MiniAppField>
-      <MiniAppStatus>
-        {reported
-          ? "The new device reported this. Correct it if it is wrong."
-          : "The new device did not report its platform."}{" "}
-        Only your own devices can read it.
-      </MiniAppStatus>
+      {problem !== null && (
+        <MiniAppStatus id={problemId} role="alert" tone="error">
+          {problem}
+        </MiniAppStatus>
+      )}
+      <MiniAppStatus>{note} Only your own devices can read it.</MiniAppStatus>
     </>
   );
 }

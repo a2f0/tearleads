@@ -1,12 +1,28 @@
 import { expect, test } from "bun:test";
 import { execDatabaseStatement } from "@tearleads/sqlite-worker/load-sqlite3";
 import { initTestSqliteDatabase } from "@tearleads/test-utils";
+import { loadStoredDocument } from "../../../../test/helpers/data/storedDocumentCheckpoints";
 import {
   type ClientSQLitePersistenceRuntime,
   createClientSQLitePersistenceRuntime,
 } from "../../sqlite/sqlitePersistenceRuntime";
-import type { SqlArrayRow, SqlRow } from "../../sqlite/sqlSchema";
+import type { ExecSql, SqlArrayRow, SqlRow } from "../../sqlite/sqlSchema";
 import { sqlDocumentsPersistence } from "./documentsPersistence";
+import type { PendingUpdateFields } from "./records";
+import type { StoredDocumentRecord } from "./types";
+
+const LOCAL_ID = "local-document";
+const QUEUED_UPDATE: PendingUpdateFields = {
+  partialEndVersionVector: "end",
+  partialStartVersionVector: "start",
+  updateData: "dXBkYXRl",
+};
+const RELINK = {
+  accessEpoch: 2,
+  containerId: "replacement-container",
+  documentId: "replacement-document",
+  localId: LOCAL_ID,
+};
 
 async function openTestConnection(input: {
   dbName: string;
@@ -29,6 +45,21 @@ async function openTestConnection(input: {
   };
 }
 
+/** The schema and an empty `local-document` record in the given placement. */
+async function saveEmptyDocument(
+  execSql: ExecSql,
+  placement: { containerId: string; documentId: string | null },
+) {
+  await sqlDocumentsPersistence.ensureSchema(execSql);
+  await sqlDocumentsPersistence.saveDocument(execSql, {
+    accessEpoch: 1,
+    ...placement,
+    id: LOCAL_ID,
+    snapshotEndVersion: "",
+    text: "",
+  });
+}
+
 function attachmentRows(storageKey: string, contentSha256 = "0".repeat(64)) {
   return {
     localAttachments: [
@@ -37,7 +68,7 @@ function attachmentRows(storageKey: string, contentSha256 = "0".repeat(64)) {
         byteLength: 4,
         contentSha256,
         detachedAt: null,
-        localId: "local-document",
+        localId: LOCAL_ID,
         mimeType: "text/plain",
         slotId: "slot-1",
         storageKey,
@@ -47,7 +78,7 @@ function attachmentRows(storageKey: string, contentSha256 = "0".repeat(64)) {
       {
         contentSha256,
         byteLength: 4,
-        localId: "local-document",
+        localId: LOCAL_ID,
         mimeType: "text/plain",
         name: `${storageKey}.txt`,
         slotId: "slot-1",
@@ -57,90 +88,104 @@ function attachmentRows(storageKey: string, contentSha256 = "0".repeat(64)) {
   };
 }
 
+/** Stage `storageKey`'s bytes into slot-1 against `expectedRecord`. */
+function stageAttachment(
+  execSql: ExecSql,
+  input: {
+    contentSha256?: string;
+    expectedRecord: StoredDocumentRecord;
+    pendingUpdate?: PendingUpdateFields;
+    snapshotEndVersion: string;
+    storageKey: string;
+  },
+) {
+  return sqlDocumentsPersistence.commitDocumentMutation(
+    execSql,
+    {
+      acceptedPendingUpdateIds: [],
+      attachmentStaging: attachmentRows(input.storageKey, input.contentSha256),
+      document: {
+        ...input.expectedRecord,
+        snapshotEndVersion: input.snapshotEndVersion,
+      },
+      expectedRecord: input.expectedRecord,
+      pendingUpdate: input.pendingUpdate,
+      settleAcceptedPendingOnConflict: false,
+    },
+    async () => undefined,
+  );
+}
+
+/** Remove slot-1's `storageKey` rows against `expectedRecord`. */
+function removeAttachment(
+  execSql: ExecSql,
+  expectedRecord: StoredDocumentRecord,
+  storageKey: string,
+) {
+  return sqlDocumentsPersistence.commitDocumentMutation(
+    execSql,
+    {
+      acceptedPendingUpdateIds: [],
+      attachmentRemoval: { mode: "delete", slotId: "slot-1", storageKey },
+      document: { ...expectedRecord, snapshotEndVersion: "removed" },
+      expectedRecord,
+      settleAcceptedPendingOnConflict: false,
+    },
+    async () => undefined,
+  );
+}
+
+async function listAttachments(execSql: ExecSql) {
+  return {
+    pending: await sqlDocumentsPersistence.listPendingAttachments(
+      execSql,
+      LOCAL_ID,
+    ),
+    local: await sqlDocumentsPersistence.listLocalAttachments(
+      execSql,
+      LOCAL_ID,
+    ),
+  };
+}
+
 test("a relink between byte staging and the attachment mutation leaves no old-identity rows", async () => {
   const dbName = `/${crypto.randomUUID()}.db`;
   const first = await openTestConnection({ dbName, key: "attachment-race" });
-  await sqlDocumentsPersistence.ensureSchema(first.runtime.execSql);
-  await sqlDocumentsPersistence.saveDocument(first.runtime.execSql, {
-    accessEpoch: 1,
+  const { execSql } = first.runtime;
+  await saveEmptyDocument(execSql, {
     containerId: "old-container",
     documentId: "old-document",
-    id: "local-document",
-    snapshotEndVersion: "",
-    text: "",
   });
   const second = await openTestConnection({ dbName, key: "attachment-race" });
   try {
     await Promise.all(
-      [first.runtime.execSql, second.runtime.execSql].map((execSql) =>
-        execSql("PRAGMA busy_timeout = 5000"),
+      [execSql, second.runtime.execSql].map((connection) =>
+        connection("PRAGMA busy_timeout = 5000"),
       ),
     );
-    const staleRecord = await sqlDocumentsPersistence.loadDocument(
-      first.runtime.execSql,
-      "local-document",
-    );
-    if (!staleRecord) throw new Error("Expected the stale document record");
+    const staleRecord = await loadStoredDocument(execSql, LOCAL_ID);
     await sqlDocumentsPersistence.relinkPersistedDocument(
       second.runtime.execSql,
-      {
-        accessEpoch: 2,
-        containerId: "replacement-container",
-        documentId: "replacement-document",
-        localId: "local-document",
-      },
+      RELINK,
     );
 
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
-        first.runtime.execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          attachmentStaging: attachmentRows("stale-storage"),
-          document: {
-            ...staleRecord,
-            snapshotEndVersion: "stale-attachment-version",
-          },
-          expectedRecord: staleRecord,
-          pendingUpdate: {
-            partialEndVersionVector: "end",
-            partialStartVersionVector: "start",
-            updateData: "dXBkYXRl",
-          },
-          settleAcceptedPendingOnConflict: false,
-        },
-        async () => undefined,
-      ),
+      stageAttachment(execSql, {
+        expectedRecord: staleRecord,
+        pendingUpdate: QUEUED_UPDATE,
+        snapshotEndVersion: "stale-attachment-version",
+        storageKey: "stale-storage",
+      }),
     ).resolves.toMatchObject({ committed: false });
+    expect(await listAttachments(execSql)).toEqual({ local: [], pending: [] });
     expect(
-      await sqlDocumentsPersistence.listPendingAttachments(
-        first.runtime.execSql,
-        "local-document",
-      ),
+      await sqlDocumentsPersistence.listPendingUpdates(execSql, LOCAL_ID),
     ).toEqual([]);
     expect(
-      await sqlDocumentsPersistence.listLocalAttachments(
-        first.runtime.execSql,
-        "local-document",
-      ),
-    ).toEqual([]);
-    expect(
-      await sqlDocumentsPersistence.listPendingUpdates(
-        first.runtime.execSql,
-        "local-document",
-      ),
-    ).toEqual([]);
-    expect(
-      await sqlDocumentsPersistence.loadHistoryRestoreState(
-        first.runtime.execSql,
-        "local-document",
-      ),
+      await sqlDocumentsPersistence.loadHistoryRestoreState(execSql, LOCAL_ID),
     ).toBeNull();
     expect(
-      await sqlDocumentsPersistence.loadDocument(
-        first.runtime.execSql,
-        "local-document",
-      ),
+      await sqlDocumentsPersistence.loadDocument(execSql, LOCAL_ID),
     ).toMatchObject({ documentId: "replacement-document" });
   } finally {
     first.close();
@@ -154,72 +199,34 @@ test("a queue insertion failure rolls back every staged attachment row", async (
     key: "attachment-rollback",
   });
   try {
-    await sqlDocumentsPersistence.ensureSchema(connection.runtime.execSql);
-    await sqlDocumentsPersistence.saveDocument(connection.runtime.execSql, {
-      accessEpoch: 1,
+    const execSql = connection.runtime.execSql;
+    await saveEmptyDocument(execSql, {
       containerId: "container",
       documentId: "document",
-      id: "local-document",
-      snapshotEndVersion: "",
-      text: "",
     });
-    await connection.runtime.execSql(`
+    await execSql(`
       CREATE TRIGGER reject_attachment_history
       BEFORE INSERT ON document_history_updates
       BEGIN
         SELECT RAISE(ABORT, 'forced attachment history failure');
       END
     `);
-    const currentRecord = await sqlDocumentsPersistence.loadDocument(
-      connection.runtime.execSql,
-      "local-document",
-    );
-    if (!currentRecord) throw new Error("Expected the current document record");
+    const currentRecord = await loadStoredDocument(execSql, LOCAL_ID);
 
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
-        connection.runtime.execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          attachmentStaging: attachmentRows("rolled-back-storage"),
-          document: {
-            ...currentRecord,
-            snapshotEndVersion: "rolled-back-version",
-          },
-          expectedRecord: currentRecord,
-          pendingUpdate: {
-            partialEndVersionVector: "end",
-            partialStartVersionVector: "start",
-            updateData: "dXBkYXRl",
-          },
-          settleAcceptedPendingOnConflict: false,
-        },
-        async () => undefined,
-      ),
+      stageAttachment(execSql, {
+        expectedRecord: currentRecord,
+        pendingUpdate: QUEUED_UPDATE,
+        snapshotEndVersion: "rolled-back-version",
+        storageKey: "rolled-back-storage",
+      }),
     ).rejects.toThrow();
+    expect(await listAttachments(execSql)).toEqual({ local: [], pending: [] });
     expect(
-      await sqlDocumentsPersistence.listPendingAttachments(
-        connection.runtime.execSql,
-        "local-document",
-      ),
+      await sqlDocumentsPersistence.listPendingUpdates(execSql, LOCAL_ID),
     ).toEqual([]);
     expect(
-      await sqlDocumentsPersistence.listLocalAttachments(
-        connection.runtime.execSql,
-        "local-document",
-      ),
-    ).toEqual([]);
-    expect(
-      await sqlDocumentsPersistence.listPendingUpdates(
-        connection.runtime.execSql,
-        "local-document",
-      ),
-    ).toEqual([]);
-    expect(
-      await sqlDocumentsPersistence.loadDocument(
-        connection.runtime.execSql,
-        "local-document",
-      ),
+      await sqlDocumentsPersistence.loadDocument(execSql, LOCAL_ID),
     ).toMatchObject({ snapshotEndVersion: "" });
   } finally {
     connection.close();
@@ -232,75 +239,38 @@ test("successful slot replacement queues the displaced blob key", async () => {
     key: "attachment-replacement-reclaim",
   });
   try {
-    await sqlDocumentsPersistence.ensureSchema(connection.runtime.execSql);
-    await sqlDocumentsPersistence.saveDocument(connection.runtime.execSql, {
-      accessEpoch: 1,
+    const execSql = connection.runtime.execSql;
+    await saveEmptyDocument(execSql, {
       containerId: "container",
       documentId: "document",
-      id: "local-document",
-      snapshotEndVersion: "",
-      text: "",
     });
-    const originalRecord = await sqlDocumentsPersistence.loadDocument(
-      connection.runtime.execSql,
-      "local-document",
-    );
-    if (!originalRecord) throw new Error("Expected the original document");
-    await sqlDocumentsPersistence.commitDocumentMutation(
-      connection.runtime.execSql,
-      {
-        acceptedPendingUpdateIds: [],
-        attachmentStaging: attachmentRows("displaced-storage"),
-        document: { ...originalRecord, snapshotEndVersion: "attached" },
-        expectedRecord: originalRecord,
-        settleAcceptedPendingOnConflict: false,
-      },
-      async () => undefined,
-    );
-    const attachedRecord = await sqlDocumentsPersistence.loadDocument(
-      connection.runtime.execSql,
-      "local-document",
-    );
-    if (!attachedRecord) throw new Error("Expected the attached document");
-
-    await sqlDocumentsPersistence.commitDocumentMutation(
-      connection.runtime.execSql,
-      {
-        acceptedPendingUpdateIds: [],
-        attachmentStaging: attachmentRows(
-          "replacement-storage",
-          "1".repeat(64),
-        ),
-        document: { ...attachedRecord, snapshotEndVersion: "replaced" },
-        expectedRecord: attachedRecord,
-        settleAcceptedPendingOnConflict: false,
-      },
-      async () => undefined,
-    );
+    await stageAttachment(execSql, {
+      expectedRecord: await loadStoredDocument(execSql, LOCAL_ID),
+      snapshotEndVersion: "attached",
+      storageKey: "displaced-storage",
+    });
+    await stageAttachment(execSql, {
+      expectedRecord: await loadStoredDocument(execSql, LOCAL_ID),
+      contentSha256: "1".repeat(64),
+      snapshotEndVersion: "replaced",
+      storageKey: "replacement-storage",
+    });
 
     expect(
-      await connection.runtime.execSql(
+      await execSql(
         "SELECT storage_key FROM document_orphan_blob_reclaims ORDER BY storage_key",
       ),
     ).toEqual([{ storage_key: "displaced-storage" }]);
-    expect(
-      await sqlDocumentsPersistence.listPendingAttachments(
-        connection.runtime.execSql,
-        "local-document",
-      ),
-    ).toMatchObject([
-      { contentSha256: "1".repeat(64), storageKey: "replacement-storage" },
-    ]);
-    expect(
-      await sqlDocumentsPersistence.listLocalAttachments(
-        connection.runtime.execSql,
-        "local-document",
-      ),
-    ).toMatchObject([
-      // The replaced slot's local row carries the replacement's digest, so a
-      // reload does not read the new bytes as an intent mismatch.
-      { contentSha256: "1".repeat(64), storageKey: "replacement-storage" },
-    ]);
+    // The replaced slot's local row carries the replacement's digest, so a
+    // reload does not read the new bytes as an intent mismatch.
+    const replacement = {
+      contentSha256: "1".repeat(64),
+      storageKey: "replacement-storage",
+    };
+    expect(await listAttachments(execSql)).toMatchObject({
+      local: [replacement],
+      pending: [replacement],
+    });
   } finally {
     connection.close();
   }
@@ -312,75 +282,26 @@ test("a stale removal cannot change attachment rows after a relink", async () =>
     key: "attachment-removal-cas",
   });
   try {
-    await sqlDocumentsPersistence.ensureSchema(connection.runtime.execSql);
-    await sqlDocumentsPersistence.saveDocument(connection.runtime.execSql, {
-      accessEpoch: 1,
+    const execSql = connection.runtime.execSql;
+    await saveEmptyDocument(execSql, {
       containerId: "old-container",
       documentId: "old-document",
-      id: "local-document",
-      snapshotEndVersion: "",
-      text: "",
     });
-    const originalRecord = await sqlDocumentsPersistence.loadDocument(
-      connection.runtime.execSql,
-      "local-document",
-    );
-    if (!originalRecord) throw new Error("Expected the original document");
-    await sqlDocumentsPersistence.commitDocumentMutation(
-      connection.runtime.execSql,
-      {
-        acceptedPendingUpdateIds: [],
-        attachmentStaging: attachmentRows("retained-storage"),
-        document: { ...originalRecord, snapshotEndVersion: "attached" },
-        expectedRecord: originalRecord,
-        settleAcceptedPendingOnConflict: false,
-      },
-      async () => undefined,
-    );
-    const attachedRecord = await sqlDocumentsPersistence.loadDocument(
-      connection.runtime.execSql,
-      "local-document",
-    );
-    if (!attachedRecord) throw new Error("Expected the attached document");
+    await stageAttachment(execSql, {
+      expectedRecord: await loadStoredDocument(execSql, LOCAL_ID),
+      snapshotEndVersion: "attached",
+      storageKey: "retained-storage",
+    });
+    const attachedRecord = await loadStoredDocument(execSql, LOCAL_ID);
 
-    await sqlDocumentsPersistence.relinkPersistedDocument(
-      connection.runtime.execSql,
-      {
-        accessEpoch: 2,
-        containerId: "replacement-container",
-        documentId: "replacement-document",
-        localId: "local-document",
-      },
-    );
+    await sqlDocumentsPersistence.relinkPersistedDocument(execSql, RELINK);
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
-        connection.runtime.execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          attachmentRemoval: {
-            mode: "delete",
-            slotId: "slot-1",
-            storageKey: "retained-storage",
-          },
-          document: { ...attachedRecord, snapshotEndVersion: "removed" },
-          expectedRecord: attachedRecord,
-          settleAcceptedPendingOnConflict: false,
-        },
-        async () => undefined,
-      ),
+      removeAttachment(execSql, attachedRecord, "retained-storage"),
     ).resolves.toMatchObject({ committed: false });
-    expect(
-      await sqlDocumentsPersistence.listPendingAttachments(
-        connection.runtime.execSql,
-        "local-document",
-      ),
-    ).toMatchObject([{ storageKey: "retained-storage" }]);
-    expect(
-      await sqlDocumentsPersistence.listLocalAttachments(
-        connection.runtime.execSql,
-        "local-document",
-      ),
-    ).toMatchObject([{ detachedAt: null, storageKey: "retained-storage" }]);
+    expect(await listAttachments(execSql)).toMatchObject({
+      local: [{ detachedAt: null, storageKey: "retained-storage" }],
+      pending: [{ storageKey: "retained-storage" }],
+    });
   } finally {
     connection.close();
   }
@@ -392,70 +313,26 @@ test("local-only attachment removal durably queues its blob key", async () => {
     key: "attachment-removal-reclaim",
   });
   try {
-    await sqlDocumentsPersistence.ensureSchema(connection.runtime.execSql);
-    await sqlDocumentsPersistence.saveDocument(connection.runtime.execSql, {
-      accessEpoch: 1,
+    const execSql = connection.runtime.execSql;
+    await saveEmptyDocument(execSql, {
       containerId: "container",
       documentId: null,
-      id: "local-document",
-      snapshotEndVersion: "",
-      text: "",
     });
-    const originalRecord = await sqlDocumentsPersistence.loadDocument(
-      connection.runtime.execSql,
-      "local-document",
-    );
-    if (!originalRecord) throw new Error("Expected the original document");
-    await sqlDocumentsPersistence.commitDocumentMutation(
-      connection.runtime.execSql,
-      {
-        acceptedPendingUpdateIds: [],
-        attachmentStaging: attachmentRows("removed-storage"),
-        document: { ...originalRecord, snapshotEndVersion: "attached" },
-        expectedRecord: originalRecord,
-        settleAcceptedPendingOnConflict: false,
-      },
-      async () => undefined,
-    );
-    const attachedRecord = await sqlDocumentsPersistence.loadDocument(
-      connection.runtime.execSql,
-      "local-document",
-    );
-    if (!attachedRecord) throw new Error("Expected the attached document");
-
-    await sqlDocumentsPersistence.commitDocumentMutation(
-      connection.runtime.execSql,
-      {
-        acceptedPendingUpdateIds: [],
-        attachmentRemoval: {
-          mode: "delete",
-          slotId: "slot-1",
-          storageKey: "removed-storage",
-        },
-        document: { ...attachedRecord, snapshotEndVersion: "removed" },
-        expectedRecord: attachedRecord,
-        settleAcceptedPendingOnConflict: false,
-      },
-      async () => undefined,
+    await stageAttachment(execSql, {
+      expectedRecord: await loadStoredDocument(execSql, LOCAL_ID),
+      snapshotEndVersion: "attached",
+      storageKey: "removed-storage",
+    });
+    await removeAttachment(
+      execSql,
+      await loadStoredDocument(execSql, LOCAL_ID),
+      "removed-storage",
     );
 
     expect(
-      await connection.runtime.execSql(
-        "SELECT storage_key FROM document_orphan_blob_reclaims",
-      ),
+      await execSql("SELECT storage_key FROM document_orphan_blob_reclaims"),
     ).toEqual([{ storage_key: "removed-storage" }]);
-    expect(
-      await sqlDocumentsPersistence.listPendingAttachments(
-        connection.runtime.execSql,
-        "local-document",
-      ),
-    ).toEqual([]);
-    expect(
-      await sqlDocumentsPersistence.listLocalAttachments(
-        connection.runtime.execSql,
-        "local-document",
-      ),
-    ).toEqual([]);
+    expect(await listAttachments(execSql)).toEqual({ local: [], pending: [] });
   } finally {
     connection.close();
   }

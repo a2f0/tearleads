@@ -1,4 +1,5 @@
 import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
+import { blobThumbnails, blobThumbnailTables } from "./blobThumbnailSchema";
 import { containerDocumentTombstoneHolds } from "./containerDocumentTombstoneHoldSchema";
 import {
   containerSQLiteSchema,
@@ -155,6 +156,7 @@ export const clientSqlTables: ReadonlyArray<SqlTableSchema> = [
   ...documentContainerProjectionTables,
   ...documentPlacementIntentTables,
   ...documentProjectionTables,
+  ...blobThumbnailTables,
   ...documentCalendarTables,
   ...documentSearchTables,
   ...containerSearchTables,
@@ -198,6 +200,7 @@ export const clientSQLiteSchema = {
   documentPendingAttachments,
   documentAttachmentBlobProjection,
   documentOrphanBlobReclaims: documentOrphanBlobReclaims,
+  blobThumbnails,
   containerSyncWatermarks,
   ...organizationReadModelSQLiteSchema,
   ...organizationDataUsage.organizationDataUsageSQLiteSchema,

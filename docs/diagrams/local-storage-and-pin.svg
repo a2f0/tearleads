@@ -1,29 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="456" viewBox="0 0 600 456" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="456" viewBox="0 0 600 456" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Unlocking the local database with and without a PIN</title>
   <desc>With a PIN, the app first opens the outer layer using a key derived from the PIN. Both paths then use the host wrapping key to recover the SQLite scope’s root key. The app derives the database key from that root. Local files and saved identities use separate keyring scopes.</desc>
   <defs>
-    <marker id="local-storage-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <marker id="local-storage-and-pin-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
     <style>
       .canvas { fill: #ffffff; }
-      .band { fill: #f8fafc; }
-      .box { fill: #ffffff; stroke: #4b5563; stroke-width: 1.25; }
-      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
-      .arrowhead { fill: #4b5563; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
-      .name { font-size: 14px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 12px; fill: #4b5563; }
-      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .elabel { font-size: 12px; fill: #374151; }
-      .lane { font-size: 15px; font-weight: 600; fill: #111827; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .lane { fill: #1c1c1c; font-size: 15px; font-weight: 600; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .elabel { fill: #555555; font-size: 12px; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box { fill: #18181b; }
-        .band { fill: #242427; }
-        .box,.edge { stroke: #d4d4d8; }
-        .arrowhead,.meta,.elabel { fill: #d4d4d8; }
-        .colhead,.name,.lane { fill: #fafafa; }
-        .mono { fill: #e4e4e7; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .lane { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .elabel { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -42,22 +47,22 @@
   <text x="330" y="92" class="meta">Derive a key with PBKDF2-SHA256.</text>
   <text x="330" y="109" class="meta">Use it to open the outer AES-GCM layer.</text>
 
-  <path d="M150 124 V176 H194" class="edge" marker-end="url(#local-storage-arrow)"/>
-  <path d="M450 124 V176 H406" class="edge" marker-end="url(#local-storage-arrow)"/>
+  <path d="M150 124 V176 H194" class="edge" marker-end="url(#local-storage-and-pin-arrow)"/>
+  <path d="M450 124 V176 H406" class="edge" marker-end="url(#local-storage-and-pin-arrow)"/>
   <rect x="196" y="155" width="208" height="42" rx="4" class="box"/>
   <text x="300" y="181" text-anchor="middle" class="name">Host-wrapped root key</text>
 
-  <path d="M300 197 V247" class="edge" marker-end="url(#local-storage-arrow)"/>
+  <path d="M300 197 V247" class="edge" marker-end="url(#local-storage-and-pin-arrow)"/>
   <text x="312" y="226" class="elabel">Unwrap with the host key</text>
   <rect x="196" y="250" width="208" height="42" rx="4" class="box"/>
   <text x="300" y="276" text-anchor="middle" class="lane">SQLite scope’s root key</text>
 
-  <path d="M300 292 V337" class="edge" marker-end="url(#local-storage-arrow)"/>
+  <path d="M300 292 V337" class="edge" marker-end="url(#local-storage-and-pin-arrow)"/>
   <text x="312" y="319" class="mono">HKDF-SHA256</text>
   <rect x="196" y="340" width="208" height="42" rx="4" class="box"/>
   <text x="300" y="366" text-anchor="middle" class="name">Database key</text>
 
-  <path d="M300 382 V408" class="edge" marker-end="url(#local-storage-arrow)"/>
+  <path d="M300 382 V408" class="edge" marker-end="url(#local-storage-and-pin-arrow)"/>
   <rect x="196" y="411" width="208" height="32" rx="4" class="box"/>
   <text x="300" y="432" text-anchor="middle" class="name">Encrypted SQLite database</text>
 </svg>

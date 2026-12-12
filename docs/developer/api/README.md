@@ -4,7 +4,7 @@ Implementation details for [`packages/api`](../../../packages/api/),
 [`packages/api-shared`](../../../packages/api-shared/), and
 [`packages/api-client`](../../../packages/api-client/). For protocol planes and
 HTTP surface design, start with [API architecture](../../api-architecture.md)
-and [`docs/openapi.json`](../../openapi.json).
+and [`generated/openapi.json`](../../../generated/openapi.json).
 
 ## Guides
 

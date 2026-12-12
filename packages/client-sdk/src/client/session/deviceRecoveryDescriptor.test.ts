@@ -159,7 +159,7 @@ test("recovery refuses a descriptor it cannot seal before signing in", async () 
     platform: "web",
   });
   expect(result.outcome).toMatchObject({
-    reason: expect.stringContaining("Device platform must be known"),
+    reason: "Device operating system must be at most 64 UTF-8 bytes.",
     status: "unavailable",
   });
   expect(result.calls).toEqual([]);

@@ -22,7 +22,7 @@ import type { JsonSchema } from "./openApiDocument";
 import type { RichText, TextRenderer } from "./richText";
 
 /**
- * Turns a JSON Schema from docs/openapi.json into a nested field list for
+ * Turns a JSON Schema from generated/openapi.json into a nested field list for
  * people: a readable type ("list of ContainerManifest", "map of string to
  * X"), nullability, constraints in words, the description, and the fields of
  * inline objects. A `$ref` stays a link to its schema page.

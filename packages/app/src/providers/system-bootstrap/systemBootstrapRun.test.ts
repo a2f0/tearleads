@@ -87,6 +87,8 @@ function storeWithEnsureCounter(input: {
       nodes: [],
       ready: true,
     }),
+    // The signed-in run lists the account, which holds no Contacts.
+    refreshRootLane: async () => true,
   } as unknown as ContainerContentsStore;
 }
 
@@ -120,6 +122,34 @@ test("system bootstrap still attempts Contacts when contact bootstrap is enabled
     }),
   ).resolves.toBe(false);
   expect(calls).toEqual([CONTACTS_SLOT]);
+});
+
+test("system bootstrap creates no Contacts when the session changed during the account listing", async () => {
+  const current = {
+    containerId: "root-container-id",
+    organizationId: "organization-id",
+    userId: "user-id",
+  };
+  for (const session of [
+    { ...current, userId: null },
+    { ...current, organizationId: "another-organization" },
+    // The listing is read against the root's children.
+    { ...current, containerId: "adopted-root-id" },
+  ]) {
+    const calls: string[] = [];
+
+    await expect(
+      runSystemBootstrap({
+        appData: appData(),
+        bootstrapContacts: true,
+        containerContentsStore: storeWithEnsureCounter({ calls }),
+        systemContainers: [contactsSystemContainer],
+        targetKey: "target",
+        tearleads: { session } as Tearleads,
+      }),
+    ).resolves.toBe(false);
+    expect(calls).toEqual([]);
+  }
 });
 
 test("system bootstrap target does not re-key while Contacts create is pending", () => {
@@ -190,6 +220,7 @@ test("system bootstrap does not promote an existing local-only system container"
     ensureSystemBootstrapContainer({
       currentOrganizationId: "organization-id",
       currentRootContainerId: "root-container-id",
+      isAuthenticated: true,
       store,
       systemContainer: contactsSystemContainer,
     }),

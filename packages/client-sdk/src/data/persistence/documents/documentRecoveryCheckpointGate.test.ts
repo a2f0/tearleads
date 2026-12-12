@@ -1,15 +1,19 @@
 import { expect, test } from "bun:test";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
-  encodeVersionVector,
   exportAllUpdates,
-  exportFullHistorySnapshot,
   exportUpdatesSince,
   getUpdateVersionVectors,
   importSnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
+import {
+  commitRecoveryCheckpoint,
+  historyCheckpointOf,
+  loadStoredDocument,
+  storeCheckpointedDocument,
+} from "../../../../test/helpers/data/storedDocumentCheckpoints";
 import { sqlDocumentsPersistence } from "./documentsPersistence";
 
 test("a rejected recovery checkpoint rolls back its whole document mutation", async () => {
@@ -20,68 +24,35 @@ test("a rejected recovery checkpoint rolls back its whole document mutation", as
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const storedDocument = await createDocument("stored-checkpoint-writer");
     storedDocument.getText("text").update("stored winner");
-    const storedSnapshot = bytesToBase64(
-      exportFullHistorySnapshot(storedDocument),
-    );
-    const storedVersion = encodeVersionVector(storedDocument);
+    const stored = historyCheckpointOf(storedDocument);
     const candidateDocument = await createDocument(
       "recovery-checkpoint-writer",
     );
     candidateDocument.getText("text").update("recovery candidate");
-    const candidateSnapshot = bytesToBase64(
-      exportFullHistorySnapshot(candidateDocument),
-    );
+    const candidate = historyCheckpointOf(candidateDocument);
     // A tail row the candidate covers, which its install would prune.
     const candidateTail = bytesToBase64(exportAllUpdates(candidateDocument));
-    const candidateVersion = encodeVersionVector(candidateDocument);
-    const initialRecord = {
-      accessEpoch: 1,
-      containerId: "container-1",
-      documentId: "document-1",
-      id: "local-document",
-      snapshotEndVersion: storedVersion,
+    const initialRecord = await storeCheckpointedDocument(execSql, {
+      checkpoint: stored,
       text: "stored winner",
-    };
-
-    await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      initialRecord,
-      { endVersionVector: storedVersion, snapshot: storedSnapshot },
-      undefined,
-      async () => undefined,
-    );
+    });
     await sqlDocumentsPersistence.appendHistoryUpdates(execSql, {
       localId: initialRecord.id,
       origin: "remote",
       updates: [candidateTail],
     });
-    const expectedRecord = await sqlDocumentsPersistence.loadDocument(
-      execSql,
-      initialRecord.id,
-    );
-    if (!expectedRecord) throw new Error("Expected the stored document");
+    const expectedRecord = await loadStoredDocument(execSql, initialRecord.id);
 
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
-        execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          document: {
-            ...expectedRecord,
-            snapshotEndVersion: candidateVersion,
-            text: "recovery candidate",
-          },
-          expectedRecord,
-          historyCheckpoint: {
-            coveredTailIds: [],
-            endVersionVector: candidateVersion,
-            pruneCoveredLocalState: true,
-            snapshot: candidateSnapshot,
-          },
-          settleAcceptedPendingOnConflict: false,
+      commitRecoveryCheckpoint(execSql, {
+        checkpoint: candidate,
+        document: {
+          ...expectedRecord,
+          snapshotEndVersion: candidate.endVersionVector,
+          text: "recovery candidate",
         },
-        async () => undefined,
-      ),
+        expectedRecord,
+      }),
     ).rejects.toThrow("recovery checkpoint was superseded");
     expect(
       await sqlDocumentsPersistence.loadDocument(execSql, initialRecord.id),
@@ -92,7 +63,7 @@ test("a rejected recovery checkpoint rolls back its whole document mutation", as
         initialRecord.id,
       ),
     ).toEqual({
-      snapshot: storedSnapshot,
+      snapshot: stored.snapshot,
       tailUpdates: [{ origin: "remote", updateData: candidateTail }],
     });
   } finally {
@@ -108,80 +79,47 @@ test("stale-pane compaction cannot replace recovered operation history", async (
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const baseDocument = await createDocument("checkpoint-base-writer");
     baseDocument.getText("text").update("base");
-    const baseSnapshotBytes = exportFullHistorySnapshot(baseDocument);
-    const baseSnapshot = bytesToBase64(baseSnapshotBytes);
-    const baseVersion = encodeVersionVector(baseDocument);
+    const base = historyCheckpointOf(baseDocument);
+    const baseSnapshotBytes = base64ToBytes(base.snapshot);
     const recoveredDocument = await createDocument("checkpoint-fork-writer");
     const staleDocument = await createDocument("checkpoint-fork-writer");
     importSnapshot(recoveredDocument, baseSnapshotBytes);
     importSnapshot(staleDocument, baseSnapshotBytes);
     recoveredDocument.getText("text").update("verified");
     staleDocument.getText("text").update("tampered");
-    const recoveredSnapshot = bytesToBase64(
-      exportFullHistorySnapshot(recoveredDocument),
-    );
-    const staleSnapshot = bytesToBase64(
-      exportFullHistorySnapshot(staleDocument),
-    );
-    const recoveredVersion = encodeVersionVector(recoveredDocument);
-    const staleVersion = encodeVersionVector(staleDocument);
-    expect(staleVersion).toBe(recoveredVersion);
+    const recovered = historyCheckpointOf(recoveredDocument);
+    const stale = historyCheckpointOf(staleDocument);
+    expect(stale.endVersionVector).toBe(recovered.endVersionVector);
 
-    const initialRecord = {
-      accessEpoch: 1,
-      containerId: "container-1",
-      documentId: "document-1",
-      id: "local-document",
-      snapshotEndVersion: baseVersion,
+    const initialRecord = await storeCheckpointedDocument(execSql, {
+      checkpoint: base,
       text: "base",
-    };
-    await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      initialRecord,
-      { endVersionVector: baseVersion, snapshot: baseSnapshot },
-      undefined,
-      async () => undefined,
-    );
-    const expectedRecord = await sqlDocumentsPersistence.loadDocument(
-      execSql,
-      initialRecord.id,
-    );
-    if (!expectedRecord) throw new Error("Expected the stored document");
+    });
+    const expectedRecord = await loadStoredDocument(execSql, initialRecord.id);
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
-        execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          document: {
-            ...expectedRecord,
-            snapshotEndVersion: recoveredVersion,
-            text: "verified",
-          },
-          expectedRecord,
-          historyCheckpoint: {
-            coveredTailIds: [],
-            endVersionVector: recoveredVersion,
-            pruneCoveredLocalState: true,
-            snapshot: recoveredSnapshot,
-          },
-          settleAcceptedPendingOnConflict: false,
+      commitRecoveryCheckpoint(execSql, {
+        checkpoint: recovered,
+        document: {
+          ...expectedRecord,
+          snapshotEndVersion: recovered.endVersionVector,
+          text: "verified",
         },
-        async () => undefined,
-      ),
+        expectedRecord,
+      }),
     ).resolves.toMatchObject({ committed: true });
 
     await sqlDocumentsPersistence.replaceHistoryCheckpoint(execSql, {
       coveredTailIds: [],
-      endVersionVector: staleVersion,
+      endVersionVector: stale.endVersionVector,
       localId: initialRecord.id,
-      snapshot: staleSnapshot,
+      snapshot: stale.snapshot,
     });
     expect(
       await sqlDocumentsPersistence.loadHistoryRestoreState(
         execSql,
         initialRecord.id,
       ),
-    ).toEqual({ snapshot: recoveredSnapshot, tailUpdates: [] });
+    ).toEqual({ snapshot: recovered.snapshot, tailUpdates: [] });
   } finally {
     close();
   }
@@ -195,30 +133,17 @@ test("recovery install rejects an ordinary row appended after settlement", async
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const storedDocument = await createDocument("pending-gate-base-writer");
     storedDocument.getText("text").update("base");
-    const storedSnapshotBytes = exportFullHistorySnapshot(storedDocument);
-    const storedSnapshot = bytesToBase64(storedSnapshotBytes);
-    const storedVersion = encodeVersionVector(storedDocument);
-    const initialRecord = {
-      accessEpoch: 1,
-      containerId: "container-1",
-      documentId: "document-1",
-      id: "local-document",
-      snapshotEndVersion: storedVersion,
+    const stored = historyCheckpointOf(storedDocument);
+    const initialRecord = await storeCheckpointedDocument(execSql, {
+      checkpoint: stored,
       text: "base",
-    };
-    await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      initialRecord,
-      { endVersionVector: storedVersion, snapshot: storedSnapshot },
-      undefined,
-      async () => undefined,
-    );
+    });
     const siblingDocument = await createDocument("pending-gate-sibling-writer");
-    importSnapshot(siblingDocument, storedSnapshotBytes);
+    importSnapshot(siblingDocument, base64ToBytes(stored.snapshot));
     siblingDocument.getText("text").update("base plus sibling edit");
     const siblingUpdateBytes = exportUpdatesSince(
       siblingDocument,
-      storedVersion,
+      stored.endVersionVector,
     );
     const siblingVectors = getUpdateVersionVectors(siblingUpdateBytes);
     const siblingUpdate = bytesToBase64(siblingUpdateBytes);
@@ -228,29 +153,14 @@ test("recovery install rejects an ordinary row appended after settlement", async
       partialStartVersionVector: siblingVectors.partialStartVersionVector,
       updateData: siblingUpdate,
     });
-    const expectedRecord = await sqlDocumentsPersistence.loadDocument(
-      execSql,
-      initialRecord.id,
-    );
-    if (!expectedRecord) throw new Error("Expected the stored document");
+    const expectedRecord = await loadStoredDocument(execSql, initialRecord.id);
 
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
-        execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          document: expectedRecord,
-          expectedRecord,
-          historyCheckpoint: {
-            coveredTailIds: [],
-            endVersionVector: storedVersion,
-            pruneCoveredLocalState: true,
-            snapshot: storedSnapshot,
-          },
-          settleAcceptedPendingOnConflict: false,
-        },
-        async () => undefined,
-      ),
+      commitRecoveryCheckpoint(execSql, {
+        checkpoint: stored,
+        document: expectedRecord,
+        expectedRecord,
+      }),
     ).rejects.toThrow("unproven pending updates");
     expect(
       await sqlDocumentsPersistence.listPendingUpdates(
@@ -264,7 +174,7 @@ test("recovery install rejects an ordinary row appended after settlement", async
         initialRecord.id,
       ),
     ).toEqual({
-      snapshot: storedSnapshot,
+      snapshot: stored.snapshot,
       tailUpdates: [{ origin: "local", updateData: siblingUpdate }],
     });
   } finally {
@@ -283,65 +193,37 @@ test("recovery install rolls back when its generation changes during projection"
     );
     recoveredDocument.getText("text").update("verified base");
     recoveredDocument.commit();
-    const baseSnapshot = bytesToBase64(
-      exportFullHistorySnapshot(recoveredDocument),
-    );
-    const baseVersion = encodeVersionVector(recoveredDocument);
+    const base = historyCheckpointOf(recoveredDocument);
     recoveredDocument.getText("text").update("verified recovery");
     recoveredDocument.commit();
-    const recoveredSnapshot = bytesToBase64(
-      exportFullHistorySnapshot(recoveredDocument),
-    );
-    const recoveredVersion = encodeVersionVector(recoveredDocument);
+    const recovered = historyCheckpointOf(recoveredDocument);
     // A tail row the recovery covers, which its install would prune.
     const recoveredTail = bytesToBase64(
-      exportUpdatesSince(recoveredDocument, baseVersion),
+      exportUpdatesSince(recoveredDocument, base.endVersionVector),
     );
-    const initialRecord = {
-      accessEpoch: 1,
-      containerId: "container-1",
-      documentId: "document-1",
-      id: "local-document",
-      snapshotEndVersion: baseVersion,
+    const initialRecord = await storeCheckpointedDocument(execSql, {
+      checkpoint: base,
       text: "verified base",
-    };
-    await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      initialRecord,
-      { endVersionVector: baseVersion, snapshot: baseSnapshot },
-      undefined,
-      async () => undefined,
-    );
+    });
     await sqlDocumentsPersistence.appendHistoryUpdates(execSql, {
       localId: initialRecord.id,
       origin: "remote",
       updates: [recoveredTail],
     });
-    const expectedRecord = await sqlDocumentsPersistence.loadDocument(
-      execSql,
-      initialRecord.id,
-    );
-    if (!expectedRecord) throw new Error("Expected the stored document");
+    const expectedRecord = await loadStoredDocument(execSql, initialRecord.id);
     let generationCurrent = true;
 
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
+      commitRecoveryCheckpoint(
         execSql,
         {
-          acceptedPendingUpdateIds: [],
+          checkpoint: recovered,
           document: {
             ...expectedRecord,
-            snapshotEndVersion: recoveredVersion,
+            snapshotEndVersion: recovered.endVersionVector,
             text: "verified recovery",
           },
           expectedRecord,
-          historyCheckpoint: {
-            coveredTailIds: [],
-            endVersionVector: recoveredVersion,
-            pruneCoveredLocalState: true,
-            snapshot: recoveredSnapshot,
-          },
-          settleAcceptedPendingOnConflict: false,
           stillCurrent: () => generationCurrent,
         },
         async () => {
@@ -355,7 +237,7 @@ test("recovery install rolls back when its generation changes during projection"
         initialRecord.id,
       ),
     ).toEqual({
-      snapshot: baseSnapshot,
+      snapshot: base.snapshot,
       tailUpdates: [{ origin: "remote", updateData: recoveredTail }],
     });
     expect(

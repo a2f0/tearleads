@@ -42,7 +42,7 @@ function isContainerOrDocumentMutation(
   );
 }
 
-test("runBrowserSyncRefusalsSeed (includeRemote: true and false) keeps all 16 local refusal fixtures inert after online sync resumes", async () => {
+test("runBrowserSyncRefusalsSeed (includeRemote: true and false) keeps all 17 local refusal fixtures inert after online sync resumes", async () => {
   useTestApiAppHandlers();
   const { db, sdk } = await createOnlineSeedClient(
     "browser-sync-refusals-online",
@@ -61,7 +61,7 @@ test("runBrowserSyncRefusalsSeed (includeRemote: true and false) keeps all 16 lo
       signal: new AbortController().signal,
     });
 
-    expect(remoteOutcome.summary).toContain("16 local fixtures");
+    expect(remoteOutcome.summary).toContain("17 local fixtures");
     expect(remoteOutcome.details).toContain(
       "Seeded remote Sync Refusals folder, guide note, and Trash fixtures.",
     );
@@ -80,7 +80,7 @@ test("runBrowserSyncRefusalsSeed (includeRemote: true and false) keeps all 16 lo
     await tree.refresh();
     expect(await coordinator.waitForIdle({ timeoutMs: 15_000 })).toBe(true);
 
-    // Once sync is back online, none of the 16 local blocked/refusal/recovery
+    // Once sync is back online, none of the 17 local blocked/refusal/recovery
     // fixtures may issue container or document mutation requests.
     const postSeedWrites = listProxiedApiRequests()
       .slice(requestsBeforeOnlineSettle)
@@ -96,7 +96,10 @@ test("runBrowserSyncRefusalsSeed (includeRemote: true and false) keeps all 16 lo
     const refusalDocs = await db.execSql(
       `SELECT sync_failure_code FROM documents WHERE sync_failure_code IS NOT NULL`,
     );
-    expect(refusalDocs.length).toBe(6);
+    expect(refusalDocs.length).toBe(7);
+    expect(refusalDocs).toContainEqual({
+      sync_failure_code: "peer_ownership_terminal",
+    });
     const noticeRows = await db.execSql(
       `SELECT kind, refusal_code FROM local_sync_notices`,
     );
@@ -113,7 +116,7 @@ test("runBrowserSyncRefusalsSeed (includeRemote: true and false) keeps all 16 lo
       sdk,
       signal: new AbortController().signal,
     });
-    expect(localOnlyOutcome.summary).toContain("16 local fixtures");
+    expect(localOnlyOutcome.summary).toContain("17 local fixtures");
     expect(localOnlyOutcome.details).toContain(
       "Skipped remote fixtures; placed local refusal fixtures under existing Sync Refusals folder.",
     );
@@ -172,7 +175,7 @@ test("runBrowserSyncRefusalsSeed with a derived collaborator gets Read-Only Shar
       "seed run=1 kind=sync-refusals phase=collaborator-done",
     );
     expect(traceLines).toContain(
-      "seed run=1 kind=sync-refusals summary remote=true collaborator=true fixtures=16",
+      "seed run=1 kind=sync-refusals summary remote=true collaborator=true fixtures=17",
     );
     // The collaborator registered, then signed in to share: each over a
     // database of its own.

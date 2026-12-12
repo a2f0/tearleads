@@ -1,6 +1,4 @@
-# Glossary: Keys And Rotation
-
-Part of the [glossary](../glossary.md).
+# Keys And Rotation
 
 ## Blob Content-Key Bundle
 

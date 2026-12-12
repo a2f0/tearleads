@@ -7,7 +7,7 @@
  * Each pending day is checked out in one temporary detached worktree under
  * os.tmpdir(), installed with its own lockfile (skipped while the lockfile is
  * unchanged), and probed by `probeApiRoutes.ts`, so every era is counted the
- * same way whether or not `docs/openapi.json` existed or covered every route.
+ * same way whether or not `generated/openapi.json` existed or covered every route.
  * `bun run metrics:lines` runs this after the line counts; `bun run
  * metrics:api` runs it alone.
  */

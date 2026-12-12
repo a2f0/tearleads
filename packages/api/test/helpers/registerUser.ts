@@ -1,7 +1,7 @@
 import { db } from "@tearleads/api-shared/postgres";
 import { users } from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
-import type { TestUser } from "@tearleads/test-utils";
+import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { isRegistrationResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
@@ -40,6 +40,13 @@ export async function registerUser(user: TestUser): Promise<string> {
 export async function registerAndAuthenticate(user: TestUser): Promise<void> {
   await registerUser(user);
   await authenticate(user);
+}
+
+/** A fresh test user, registered and signed in. */
+export async function registeredUser(): Promise<TestUser> {
+  const user = createTestUser();
+  await registerAndAuthenticate(user);
+  return user;
 }
 
 /** Registers and signs in `user`, returning its default organization's id. */

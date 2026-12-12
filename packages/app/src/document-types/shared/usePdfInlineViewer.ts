@@ -1,9 +1,7 @@
 import {
   AnnotationMode,
-  GlobalWorkerOptions,
   getDocument,
   PasswordResponses,
-  version,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
   EventBus,
@@ -12,6 +10,7 @@ import {
   PDFViewer,
 } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { preparePdfjs } from "../../utils/pdfjs/pdfjsAssets";
 import {
   type PdfFindEventBus,
   type PdfFindMatchesUpdate,
@@ -174,8 +173,7 @@ function attachPdfViewerListeners(params: {
 }
 
 function createPdfViewerRuntime(setup: ViewerSetup) {
-  const assetBase = new URL(`/pdfjs/${version}/`, window.location.href);
-  GlobalWorkerOptions.workerSrc = new URL("pdf.worker.js", assetBase).href;
+  const assets = preparePdfjs();
   const eventBus = new EventBus();
   const linkService = new PDFLinkService({ eventBus });
   const findController = new PDFFindController({ eventBus, linkService });
@@ -195,12 +193,12 @@ function createPdfViewerRuntime(setup: ViewerSetup) {
     on: (eventName, listener) => eventBus.on(eventName, listener),
   };
   linkService.setViewer(viewer);
-  return { assetBase, eventBus, findController, linkService, viewer };
+  return { assets, eventBus, findController, linkService, viewer };
 }
 
 function startPdfViewer(setup: ViewerSetup) {
   let active = true;
-  const { assetBase, eventBus, findController, linkService, viewer } =
+  const { assets, eventBus, findController, linkService, viewer } =
     createPdfViewerRuntime(setup);
   const detachListeners = attachPdfViewerListeners({
     container: setup.container,
@@ -213,13 +211,7 @@ function startPdfViewer(setup: ViewerSetup) {
   });
 
   // PDF.js transfers its input buffer; preserve the BlobStore copy.
-  const task = getDocument({
-    cMapPacked: true,
-    cMapUrl: new URL("cmaps/", assetBase).href,
-    data: setup.bytes.slice(),
-    standardFontDataUrl: new URL("standard_fonts/", assetBase).href,
-    wasmUrl: new URL("wasm/", assetBase).href,
-  });
+  const task = getDocument({ ...assets, data: setup.bytes.slice() });
   task.onPassword = (submit: (value: string) => void, reason: number) => {
     if (!active) return;
     setup.setPassword("");

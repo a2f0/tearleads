@@ -30,8 +30,10 @@ run_fast_checks() {
   step_timings_run architecture-tests bun run test:architecture
   step_timings_run file-names bun run lint:files
   step_timings_run skill-placeholders bun run lint:skill-placeholders
+  step_timings_run python-usage bun run lint:python-usage
   step_timings_run agent-skills bun run agents:check
   step_timings_run source-shape-worktree bun run lint:source-shape
+  step_timings_run duplication bun run lint:duplication
   step_timings_run openapi bun run lint:openapi
   step_timings_run openapi-compatibility bun run lint:openapi:compatibility
   step_timings_run api-migrations bun run lint:api-migrations
@@ -59,4 +61,5 @@ run_fast_checks() {
   step_timings_run npm-publish-tests bun run test:npm-publish
   step_timings_run markdown bun run lint:markdown
   step_timings_run doc-links bun run lint:doc-links
+  step_timings_run docs-diagrams bun run lint:diagrams
 }

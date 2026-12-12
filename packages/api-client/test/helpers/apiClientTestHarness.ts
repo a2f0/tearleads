@@ -1,4 +1,5 @@
 import { test } from "bun:test";
+import { http, type PathParams } from "msw";
 import { setupServer } from "msw/node";
 
 export const apiBaseUrl = "http://api.test";
@@ -51,6 +52,31 @@ export async function captureHttpCall(
     method: request.method,
     url: request.url,
   };
+}
+
+/**
+ * A route under the test API that records each request into `calls` before
+ * `reply` answers it.
+ */
+export function recordedRoute(
+  method: "get" | "post",
+  path: string,
+  calls: CapturedHttpCall[],
+  reply: (params: PathParams) => Response | Promise<Response>,
+) {
+  return http[method](`${apiBaseUrl}${path}`, async ({ params, request }) => {
+    calls.push(await captureHttpCall(request));
+    return reply(params);
+  });
+}
+
+/** The request line and body of each call, for asserting a call sequence. */
+export function summarizeHttpCalls(calls: readonly CapturedHttpCall[]) {
+  return calls.map((call) => ({
+    body: call.body,
+    input: call.url,
+    method: call.method,
+  }));
 }
 
 export function textStream(value: string): ReadableStream<Uint8Array> {

@@ -3,6 +3,7 @@ export type SystemMonitorTabId =
   | "feature-flags"
   | "logs"
   | "requests"
+  | "security"
   | "seed"
   | "status";
 
@@ -15,6 +16,7 @@ export function parseSystemMonitorRouteSegments(
   return firstSegment === "environment" ||
     firstSegment === "requests" ||
     firstSegment === "feature-flags" ||
+    firstSegment === "security" ||
     firstSegment === "seed" ||
     firstSegment === "status" ||
     firstSegment === "logs"

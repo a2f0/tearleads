@@ -1,12 +1,13 @@
 import {
   requestContainerRefresh,
+  requestFullRefresh,
   type SweepPlan,
   withOpenContainer,
 } from "./containerRefresh";
 import { isCurrentReconciliationLifecycle } from "./knownContainerSweep";
 import type { ReconcilePriority } from "./queue";
 import { canReconcile, type ReconciliationState } from "./serviceState";
-import type { ReconciliationHost } from "./serviceTypes";
+import type { ReconciliationHost, RefreshRequestOptions } from "./serviceTypes";
 import {
   DEFAULT_UNACKNOWLEDGED_CATCH_UP_INTERVAL_MS,
   transitionUnacknowledgedCatchUp,
@@ -127,6 +128,43 @@ function launchUnacknowledgedCatchUpSweep(
       });
     })
     .catch(() => undefined);
+}
+
+/**
+ * The on-demand catch-up behind `catchUpNow`: the unacknowledged catch-up's
+ * watermarked crawl and plan, for a caller that waits on it. Unlike the
+ * periodic one, a crawl that could not list a lane rejects the request once
+ * the sweep has listed what it could, so a caller does not report a stale
+ * tree as current.
+ */
+export function requestCatchUpRefresh(
+  host: ReconciliationHost,
+  state: ReconciliationState,
+  options: RefreshRequestOptions | undefined,
+): Promise<void> {
+  const crawlTree = host.crawlTreeForCatchUp;
+  if (!crawlTree)
+    return requestFullRefresh(host, state, { ...options, freshListing: true });
+  let crawlVouches = false;
+  return requestContainerRefresh({
+    freshListing: true,
+    host,
+    planSweep: () => planUnacknowledgedCatchUp(host, state, crawlVouches),
+    refreshTree: async () => {
+      let unavailable = false;
+      crawlVouches = await crawlTree({
+        onListingUnavailable: () => {
+          unavailable = true;
+        },
+      });
+      if (unavailable) {
+        throw new Error("Container tree listing was unavailable");
+      }
+    },
+    scope: "unacknowledged",
+    signal: options?.signal,
+    state,
+  });
 }
 
 function scheduleUnacknowledgedCatchUpTimer(

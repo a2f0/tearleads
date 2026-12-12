@@ -121,9 +121,11 @@ Explorer Recovery exposes retained folder copies for explicit user discard.
 Discard recomputes a revision fingerprint over the dormant, metadata, create,
 move, link, and target rows and asserts the container has not been rehydrated
 inside an immediate serialized transaction, refusing the discard if concurrent
-work or rehydration occurred. An explicit Explorer refresh resets every
-container-parent discovery lane watermark to retry discovery and forces document
-content revalidation across registered document stores.
+work or rehydration occurred. Rebuild Sync State (a toolbar action while
+Explorer's Sync Lanes view is open) resets every container-parent discovery lane
+watermark to retry discovery and forces document content revalidation across
+registered document stores. Explorer's Refresh runs a reconnect's catch-up
+instead, which lists only the lanes that moved or are owed.
 
 ## Deletion resurrect races and orphan cleanup
 

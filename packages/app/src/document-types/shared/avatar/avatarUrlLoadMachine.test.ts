@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { BlobStore } from "@tearleads/client-sdk";
 import {
+  type AvatarUrlLoadState,
   INITIAL_AVATAR_URL_LOAD_STATE,
   transitionAvatarUrlLoad,
 } from "./avatarUrlLoadMachine";
@@ -134,4 +135,146 @@ test("avatarUrlLoadMachine isolates store switches and clears failed loads for r
   const unmounted = transitionAvatarUrlLoad(t7.state, { type: "unmount" });
   expect(unmounted.toRevoke).toEqual(["blob:fresh-b"]);
   expect(unmounted.state).toBe(INITIAL_AVATAR_URL_LOAD_STATE);
+});
+
+// Two avatars listed: c1 shown, c2 (an image too large to preview, so its
+// read gave nothing) with no slot.
+function shownAndMissing() {
+  const request = {};
+  const synced = transitionAvatarUrlLoad(INITIAL_AVATAR_URL_LOAD_STATE, {
+    blobStore: STORE_A,
+    request,
+    targets: new Map([
+      ["c1", "k1"],
+      ["c2", "k2"],
+    ]),
+    type: "sync",
+  });
+  const shown = transitionAvatarUrlLoad(synced.state, {
+    blobStore: STORE_A,
+    id: "c1",
+    request,
+    storageKey: "k1",
+    type: "resolved",
+    url: "blob:original",
+  });
+  return transitionAvatarUrlLoad(shown.state, {
+    blobStore: STORE_A,
+    id: "c2",
+    request,
+    storageKey: "k2",
+    type: "resolved",
+    url: null,
+  }).state;
+}
+
+test("a drawn thumbnail reloads a shown avatar without dropping its URL", () => {
+  const state = shownAndMissing();
+  const reload = {};
+  const changed = transitionAvatarUrlLoad(state, {
+    request: reload,
+    storageKey: "k1",
+    type: "thumbnailChanged",
+  });
+  expect(changed.toLoad).toEqual([
+    { id: "c1", request: reload, storageKey: "k1" },
+  ]);
+  expect(changed.state.urls).toBe(state.urls);
+
+  const replaced = transitionAvatarUrlLoad(changed.state, {
+    blobStore: STORE_A,
+    id: "c1",
+    request: reload,
+    storageKey: "k1",
+    type: "resolved",
+    url: "blob:thumbnail",
+  });
+  expect(replaced.state.urls).toEqual({ c1: "blob:thumbnail" });
+  expect(replaced.toRevoke).toEqual(["blob:original"]);
+
+  // A reload that finds nothing keeps what is shown.
+  const again = {};
+  const failed = transitionAvatarUrlLoad(
+    transitionAvatarUrlLoad(replaced.state, {
+      request: again,
+      storageKey: "k1",
+      type: "thumbnailChanged",
+    }).state,
+    {
+      blobStore: STORE_A,
+      id: "c1",
+      request: again,
+      storageKey: "k1",
+      type: "resolved",
+      url: null,
+    },
+  );
+  expect(failed.state.urls).toEqual({ c1: "blob:thumbnail" });
+  expect(failed.toRevoke).toEqual([]);
+});
+
+test("a drawn thumbnail loads an avatar that had nothing to show", () => {
+  const reload = {};
+  const changed = transitionAvatarUrlLoad(shownAndMissing(), {
+    request: reload,
+    storageKey: "k2",
+    type: "thumbnailChanged",
+  });
+  expect(changed.toLoad).toEqual([
+    { id: "c2", request: reload, storageKey: "k2" },
+  ]);
+  const shown = transitionAvatarUrlLoad(changed.state, {
+    blobStore: STORE_A,
+    id: "c2",
+    request: reload,
+    storageKey: "k2",
+    type: "resolved",
+    url: "blob:large-thumbnail",
+  });
+  expect(shown.state.urls).toEqual({
+    c1: "blob:original",
+    c2: "blob:large-thumbnail",
+  });
+});
+
+test("a database change reloads every avatar; another blob's change none", () => {
+  const state = shownAndMissing();
+  const unrelated = transitionAvatarUrlLoad(state, {
+    request: {},
+    storageKey: "k9",
+    type: "thumbnailChanged",
+  });
+  expect(unrelated.state).toBe(state);
+  expect(unrelated.toLoad).toEqual([]);
+
+  const all = transitionAvatarUrlLoad(state, {
+    request: {},
+    storageKey: null,
+    type: "thumbnailChanged",
+  });
+  expect(all.toLoad.map((item) => item.id)).toEqual(["c1", "c2"]);
+});
+
+test("only the latest reload may replace a shown avatar", () => {
+  const first = {};
+  const second = {};
+  const reloading = [first, second].reduce<AvatarUrlLoadState>(
+    (state, request) =>
+      transitionAvatarUrlLoad(state, {
+        request,
+        storageKey: "k1",
+        type: "thumbnailChanged",
+      }).state,
+    shownAndMissing(),
+  );
+  const stale = transitionAvatarUrlLoad(reloading, {
+    blobStore: STORE_A,
+    id: "c1",
+    request: first,
+    storageKey: "k1",
+    type: "resolved",
+    url: "blob:stale",
+  });
+  expect(stale.state).toBe(reloading);
+  expect(stale.toRevoke).toEqual(["blob:stale"]);
 });

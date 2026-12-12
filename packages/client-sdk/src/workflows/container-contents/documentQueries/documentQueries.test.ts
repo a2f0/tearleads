@@ -100,6 +100,7 @@ test("listContainerItemWindow pages and sorts container rows from SQLite", async
       totalCount: 3,
       rows: [
         {
+          avatar: null,
           containerId: "root-container",
           createdAt: "2026-05-04T00:00:00.000Z",
           documentId: "remote-song-2",
@@ -112,6 +113,7 @@ test("listContainerItemWindow pages and sorts container rows from SQLite", async
           updatedAt: "2026-05-04T00:00:00.000Z",
         },
         {
+          avatar: null,
           containerId: "root-container",
           createdAt: "2026-05-03T00:00:00.000Z",
           documentId: "remote-song-1",
@@ -142,11 +144,13 @@ test("listContainerItemWindow pages and sorts container rows from SQLite", async
           name: "Archive",
         },
         {
+          avatar: null,
           itemKind: "document",
           localId: "song-1",
           name: "Older song",
         },
         {
+          avatar: null,
           itemKind: "document",
           localId: "song-2",
           name: "Newest song",
@@ -165,6 +169,7 @@ test("listContainerItemWindow pages and sorts container rows from SQLite", async
       totalCount: 3,
       rows: [
         {
+          avatar: null,
           documentKind: "credit_card",
           itemKind: "document",
           localId: "song-2",
@@ -231,6 +236,7 @@ test("listContainerItemWindow includes documents linked to the selected containe
       totalCount: 1,
       rows: [
         {
+          avatar: null,
           containerId: "shared-container",
           itemKind: "document",
           localId: "shared-song",
@@ -250,6 +256,7 @@ test("listContainerItemWindow includes documents linked to the selected containe
       totalCount: 1,
       rows: [
         {
+          avatar: null,
           containerId: "private-container",
           itemKind: "document",
           localId: "shared-song",

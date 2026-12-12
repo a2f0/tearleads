@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
+import { blobThumbnailNamespace, type Tearleads } from "@tearleads/client-sdk";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/databaseRuntimeFactories";
@@ -168,7 +168,9 @@ for (const failure of ["sqlite", "blobs"] as const) {
         expect(opfs.databases).toEqual(
           new Set([`app-identity-${"b".repeat(64)}.db`]),
         );
-        expect(opfs.blobs).toEqual(new Set(["b".repeat(64)]));
+        expect(opfs.blobs).toEqual(
+          new Set(["b".repeat(64), blobThumbnailNamespace("b".repeat(64))]),
+        );
         expect(sdk.identity.signingFingerprint).toBeNull();
         expect(sdk.database.status).toBe("idle");
         expect(view.getByText("No key pair")).toBeTruthy();

@@ -53,7 +53,6 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     "curl",
     "dig",
     "jq",
-    "python3",
   ]) {
     writeFileSync(join(bin, tool), stub, { mode: 0o755 });
   }

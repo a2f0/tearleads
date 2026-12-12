@@ -30,7 +30,7 @@ import {
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import { createPeerIdentityLink } from "../../../../test/helpers/identityLinkFixtures";
-import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventRouter";
+import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,

@@ -5,17 +5,19 @@ import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/provisionedSystemContainers";
 import {
-  createMemoryBlobStore,
   LEGAL_DOCUMENT_URLS,
   LEGAL_TERMS_VERSION,
-  Tearleads,
 } from "@tearleads/client-sdk";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import { runCli } from "./cli";
-import { serveCliTestApi, testContext } from "./cli.testUtils";
+import {
+  serveCliTestApi,
+  signInTestDevice,
+  testContext,
+} from "./cli.testUtils";
+import { cliDeviceDescriptor } from "./cliDeviceDescriptor";
 import { loadFolderTree } from "./folderTree";
 import { LEGAL_TERMS_REQUIRED_MESSAGE } from "./legalTerms";
-import { openLocalDatabase } from "./localDatabase";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { withSession } from "./session";
 
@@ -28,24 +30,12 @@ beforeAll(async () => {
 });
 
 /** The sessions the key's account holds, counted from one more sign-in. */
-async function openSessions(seedPhrase: string): Promise<number> {
-  const database = await openLocalDatabase();
-  const sdk = new Tearleads({
+function openSessions(seedPhrase: string): Promise<number> {
+  return signInTestDevice(
     apiBaseUrl,
-    blobStoreFactory: () => createMemoryBlobStore(),
-    database: { client: database.client, id: crypto.randomUUID() },
-    identityProvisioning: "manual",
-    logger: { log: () => undefined, logError: () => undefined },
-  });
-  try {
-    await sdk.identity.importSeedPhrase(seedPhrase);
-    expect(await sdk.session.login()).toBe(true);
-    return (await sdk.session.listSessions()).length - 1;
-  } finally {
-    await sdk.session.logoutRemote();
-    sdk.dispose();
-    database.close();
-  }
+    seedPhrase,
+    async (sdk) => (await sdk.session.listSessions()).length - 1,
+  );
 }
 
 const LEGAL_TERMS_NOTICE = [
@@ -148,6 +138,28 @@ test("register --api-url uses that API and keeps the key out of the Keychain", a
   expect(output.stdout[0]).toEndWith(` on ${apiBaseUrl}.`);
   expect(keyStore.items.size).toBe(0);
   expect(await openSessions(seedPhrase)).toBe(0);
+}, 60_000);
+
+// A command run with --key-stdin starts from an empty database, so each one
+// joins the device chain as a new install. Each says it is the command line,
+// so the app's Devices list does not show it as an unknown device.
+test("every install the command line adds to the device chain says what it is", async () => {
+  const seedPhrase = createIdentitySeedPhrase();
+  const keyStdin = ["--key-stdin", "--api-url", apiBaseUrl];
+  for (const command of [["register", "--accept-terms"], ["whoami"]]) {
+    const { context } = testContext({ recoveryKey: seedPhrase });
+    expect(await runCli([...command, ...keyStdin], context)).toBe(0);
+  }
+
+  const devices = await signInTestDevice(apiBaseUrl, seedPhrase, (sdk) =>
+    sdk.devices.list(),
+  );
+  const added = devices.filter((device) => !device.isThisInstall);
+  // Registration's install, the sign-in that reads its account, and whoami's.
+  expect(added).toHaveLength(3);
+  for (const device of added) {
+    expect(device.descriptor).toEqual(cliDeviceDescriptor());
+  }
 }, 60_000);
 
 test("register creates no account without agreement to the legal terms", async () => {

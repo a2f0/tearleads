@@ -7,14 +7,12 @@ import {
   createSQLiteRuntime,
 } from "@tearleads/client-sdk/sqlite";
 import type { AppDiagnostics } from "../../src/host/AppDiagnostics";
-import {
-  type AppHostConfig,
-  createAppHostConfig,
-} from "../../src/host/AppHostConfig";
+import type { AppHostConfig } from "../../src/host/AppHostConfig";
 import { resolveTestHostProfile } from "./manualIdentityProfile";
 import { MockMessageChannel, MockWorker } from "./mockWorker";
 import { wsUrl } from "./msw/server";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
+import { createHostConfigForTest } from "./testHostConfig";
 
 const testMessageChannelConstructor =
   MockMessageChannel as unknown as NonNullable<
@@ -40,7 +38,7 @@ export function createTestHostConfig(
     options.createLocalKeyring === null
       ? undefined
       : (options.createLocalKeyring ?? createSharedMemoryLocalKeyringFactory());
-  return createAppHostConfig({
+  return createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createBlobStore: () => createMemoryBlobStore(),
     createLocalKeyring,

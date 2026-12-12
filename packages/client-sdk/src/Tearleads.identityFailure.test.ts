@@ -180,7 +180,8 @@ test("a root bootstrap failure does not activate the prepared identity blob stor
     const before = sdk.identity.snapshot;
     const store = sdk.blobs.store;
     await expect(sdk.identity.generate()).rejects.toThrow("locked database");
-    expect(factoryCalls).toBe(1);
+    // The identity store and its thumbnail store, prepared but never used.
+    expect(factoryCalls).toBe(2);
     expect(messages.join()).toContain("locked database");
     expect(sdk.identity.snapshot === before).toBe(true);
     expect(sdk.identity.signingKeyPair).toBeNull();

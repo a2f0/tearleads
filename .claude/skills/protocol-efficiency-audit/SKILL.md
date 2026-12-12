@@ -37,7 +37,7 @@ Three rules frame every proposal:
   A proposal that adds, retires, or reshapes a table or column names the
   [schema reference](../../../docs/developer/static-analysis.md#database-schema-reference)
   entries it changes; its implementation updates the doc comments and
-  regenerates `docs/database/*.json` in the same PR.
+  regenerates `generated/database/*.json` in the same PR.
 
 Waste is measured in five units: requests per operation, bytes per operation,
 SQL statements per request, tables, and mechanisms (distinct ways of doing one
@@ -150,8 +150,8 @@ inspect bounded excerpts with `bun run agent:logs <path>`.
    regression cannot hide under it.
 5. Build the inventories from `references/measurement.md`: routes, API tables,
    SDK tables, and the mechanism list. Record counts; the issue reports them.
-   The schema reference (`docs/database/postgres.json` and
-   `docs/database/sqlite.json`) summarizes each table's purpose and free-form
+   The schema reference (`generated/database/postgres.json` and
+   `generated/database/sqlite.json`) summarizes each table's purpose and free-form
    column notes; use it as orientation when mapping tables to mechanisms, then
    trace actual writers and readers in source.
 6. Build a compact known-dispositions index from project memory, the design

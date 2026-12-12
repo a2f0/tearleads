@@ -25,7 +25,6 @@ import {
   CreateOrganizationGroupResponseSchema,
   CreateOrganizationResponseSchema,
   DeleteOrganizationGroupResponseSchema,
-  ErrorResponseSchema,
   isCreateOrganizationGroupResponse,
   isCreateOrganizationResponse,
   isDeleteOrganizationGroupResponse,
@@ -39,8 +38,6 @@ import {
   OrganizationProfileResponseSchema,
   OrganizationReadModelFailureResponseSchema,
   OrganizationReadModelResponseSchema,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
   USER_KEY_EPOCH_STALE_ERROR_CODE,
 } from "../response";
 import {
@@ -49,7 +46,7 @@ import {
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
 import { loosePlainObject, uuidV4StringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const CreateOrganizationPathParamsSchema = z.strictObject({});
 export const OrganizationPathParamsSchema = z.strictObject({
@@ -77,11 +74,7 @@ export type OrganizationRosterPathParams = z.infer<
 export const createOrganizationOperation = defineJsonOperation({
   auth: "session",
   body: CreateOrganizationRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
+  ...operationFailures([400, 401, 403, 404, 409, 410, 500, 503], {
     409: loosePlainObject({
       code: z.literal(USER_KEY_EPOCH_STALE_ERROR_CODE).optional(),
       error: z.string(),
@@ -90,10 +83,7 @@ export const createOrganizationOperation = defineJsonOperation({
       code: z.literal("organization_creation_purged"),
       error: z.string(),
     }),
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 410, 500, 503],
+  }),
   id: "organizations.create",
   summary: "Create an organization",
   description:
@@ -112,14 +102,10 @@ export const createOrganizationOperation = defineJsonOperation({
 
 export const getOrganizationDataUsageOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
+  ...operationFailures([400, 401, 403, 404, 500], {
     403: OrganizationPresentationFailureResponseSchema,
     404: OrganizationPresentationFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 500],
+  }),
   id: "organizations.dataUsage.get",
   summary: "Get organization data usage",
   description:
@@ -135,14 +121,11 @@ export const getOrganizationDataUsageOperation = defineJsonOperation({
 
 export const getOrganizationReadModelOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
+  ...operationFailures([400, 401, 403, 404, 500], {
     400: OrganizationReadModelFailureResponseSchema,
-    401: SessionFailureResponseSchema,
     403: OrganizationPresentationFailureResponseSchema,
     404: OrganizationPresentationFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 500],
+  }),
   id: "organizations.readModel.get",
   summary: "Reconcile the organization read model",
   description:
@@ -160,17 +143,9 @@ export const getOrganizationReadModelOperation = defineJsonOperation({
 export const createOrganizationGroupOperation = defineJsonOperation({
   auth: "session",
   body: CreateOrganizationGroupWithPolicyRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
+  ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
     503: PrincipalHistoryPreparationFailureResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
+  }),
   id: "organizations.groups.create",
   summary: "Create an organization group and advance its signed directory",
   description:
@@ -196,17 +171,9 @@ export const createOrganizationGroupOperation = defineJsonOperation({
 export const deleteOrganizationGroupOperation = defineJsonOperation({
   auth: "session",
   body: DeleteOrganizationGroupRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
+  ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
     503: PrincipalHistoryPreparationFailureResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
+  }),
   id: "organizations.groups.delete",
   summary: "Delete an organization group",
   description:
@@ -230,15 +197,7 @@ export const deleteOrganizationGroupOperation = defineJsonOperation({
 export const updateOrganizationProfileOperation = defineJsonOperation({
   auth: "session",
   body: UpdateOrganizationProfileRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 500],
+  ...operationFailures([400, 401, 402, 403, 404, 500]),
   id: "organizations.profile.update",
   summary: "Update the organization profile",
   description:
@@ -254,15 +213,7 @@ export const updateOrganizationProfileOperation = defineJsonOperation({
 export const updateOrganizationRosterEntryOperation = defineJsonOperation({
   auth: "session",
   body: UpdateOrganizationRosterEntryRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 500],
+  ...operationFailures([400, 401, 402, 403, 404, 500]),
   id: "organizations.roster.update",
   summary: "Bind an encrypted roster profile document",
   description:
@@ -278,14 +229,7 @@ export const updateOrganizationRosterEntryOperation = defineJsonOperation({
 export const updateOrganizationRosterTwoFactorOperation = defineJsonOperation({
   auth: "session",
   body: UpdateOrganizationRosterTwoFactorRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "organizations.roster.twoFactor.update",
   summary: "Require two-factor authentication of a member",
   description:

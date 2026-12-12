@@ -8,7 +8,7 @@ import {
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   LocalKeyringLockProvider,
@@ -78,7 +78,7 @@ test("host-injected WrappingKeyKeystore keeps PIN locking enabled without touchi
 
     render(
       <AppHostConfigProvider
-        value={createAppHostConfig({
+        value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
           createWrappingKeyKeystore,
           wsUrl: "ws://events.example.test",
@@ -179,7 +179,7 @@ test("host-injected keystore and manifest store support PIN locking even without
 
     render(
       <AppHostConfigProvider
-        value={createAppHostConfig({
+        value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
           createLocalKeyringManifestStore,
           createWrappingKeyKeystore,
@@ -250,7 +250,7 @@ test("LocalKeyringLockProvider survives React StrictMode double-mount with brows
     render(
       <StrictMode>
         <AppHostConfigProvider
-          value={createAppHostConfig({
+          value={createHostConfigForTest({
             apiBaseUrl: "http://api.example.test",
             createWrappingKeyKeystore,
             wsUrl: "ws://events.example.test",

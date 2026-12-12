@@ -139,7 +139,7 @@ test(
     await waitFor(
       () => {
         expect(
-          view.getByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
+          view.getByText(/Seeded sync-refusal fixtures \(17 local fixtures\)/),
         ).toBeTruthy();
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
@@ -147,7 +147,7 @@ test(
 
     fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
     expect(
-      view.queryByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
+      view.queryByText(/Seeded sync-refusal fixtures \(17 local fixtures\)/),
     ).toBeNull();
 
     view.unmount();
@@ -195,7 +195,7 @@ test(
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
     expect(
-      view.queryByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
+      view.queryByText(/Seeded sync-refusal fixtures \(17 local fixtures\)/),
     ).toBeNull();
 
     view.unmount();

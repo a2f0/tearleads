@@ -20,15 +20,12 @@ import {
   ContainerReciteResponseSchema,
   ContainerRotationResponseSchema,
   ContainerShareResponseSchema,
-  ErrorResponseSchema,
   isContainerCreateWithMetadataDocumentResponse,
   isContainerDeleteResponse,
   isContainerRotationResponse,
   isContainerShareResponse,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const EmptyContainerMutationPathParamsSchema = z.strictObject({});
 
@@ -40,19 +37,10 @@ export type ContainerMutationPathParams = z.infer<
   typeof ContainerMutationPathParamsSchema
 >;
 
-const containerMutationFailureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  402: PaymentRequiredErrorResponseSchema,
-  403: ErrorResponseSchema,
-  404: ErrorResponseSchema,
-  409: ContainerMutationFailureResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
-
-const containerMutationFailureStatuses = [
-  400, 401, 402, 403, 404, 409, 500,
-] as const;
+const containerMutationFailures = operationFailures(
+  [400, 401, 402, 403, 404, 409, 500],
+  { 409: ContainerMutationFailureResponseSchema },
+);
 
 const containerMutationRuntimeRefinements = [
   organizationProvisioningContainerKeyringRefinement,
@@ -62,11 +50,9 @@ export const createContainerWithMetadataDocumentOperation = defineJsonOperation(
   {
     auth: "session",
     body: ContainerCreateWithMetadataDocumentRequestSchema,
-    failureResponses: {
-      ...containerMutationFailureResponses,
-      503: ErrorResponseSchema,
-    },
-    failureStatuses: [...containerMutationFailureStatuses, 503],
+    ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
+      409: ContainerMutationFailureResponseSchema,
+    }),
     id: "containers.withMetadataDocument.create",
     summary: "Create a container with its metadata document",
     description:
@@ -98,8 +84,7 @@ function defineContainerRotationOperation<
   return defineJsonOperation({
     auth: "session",
     body: ContainerRotationRequestSchema,
-    failureResponses: containerMutationFailureResponses,
-    failureStatuses: containerMutationFailureStatuses,
+    ...containerMutationFailures,
     id: input.id,
     summary: input.summary,
     description: input.description,
@@ -114,8 +99,7 @@ function defineContainerRotationOperation<
 export const shareContainerOperation = defineJsonOperation({
   auth: "session",
   body: ContainerMutationRequestSchema,
-  failureResponses: containerMutationFailureResponses,
-  failureStatuses: containerMutationFailureStatuses,
+  ...containerMutationFailures,
   id: "containers.share",
   summary: "Share a container",
   description:
@@ -134,8 +118,7 @@ export const shareContainerOperation = defineJsonOperation({
 export const reciteContainerOperation = defineJsonOperation({
   auth: "session",
   body: ContainerReciteRequestSchema,
-  failureResponses: containerMutationFailureResponses,
-  failureStatuses: containerMutationFailureStatuses,
+  ...containerMutationFailures,
   id: "containers.recite",
   summary: "Re-cite a held container's current ancestor path",
   description:
@@ -172,11 +155,10 @@ export const moveContainerOperation = defineContainerRotationOperation({
 
 export const deleteContainerOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    ...containerMutationFailureResponses,
+  ...operationFailures([400, 401, 402, 403, 404, 409, 500], {
     404: ContainerNotFoundErrorResponseSchema,
-  },
-  failureStatuses: containerMutationFailureStatuses,
+    409: ContainerMutationFailureResponseSchema,
+  }),
   id: "containers.delete",
   summary: "Delete a container",
   description:

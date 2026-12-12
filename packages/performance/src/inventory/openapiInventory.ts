@@ -170,7 +170,7 @@ export function extractOpenApiOperations(document: unknown): {
 export async function auditOpenApi(
   repoRoot: string,
 ): Promise<OpenApiInventory> {
-  const openApiPath = join(repoRoot, "docs/openapi.json");
+  const openApiPath = join(repoRoot, "generated/openapi.json");
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(await readFile(openApiPath, "utf8"));

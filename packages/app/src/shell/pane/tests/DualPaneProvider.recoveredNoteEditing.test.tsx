@@ -31,7 +31,7 @@ import {
   capturePostShareSyncBaseline,
   waitForNoPostShareSyncFailures,
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
-import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventRouter";
+import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,

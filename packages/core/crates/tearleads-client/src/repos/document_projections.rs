@@ -206,6 +206,11 @@ pub fn delete_document_projection<S: StoragePort + ?Sized>(
         )?;
         let _ = exec_sql(
             tx,
+            r#"DELETE FROM "document_avatar_projection" WHERE local_id = ?1"#,
+            vec![SqlValue::Text(local_id.to_owned())],
+        )?;
+        let _ = exec_sql(
+            tx,
             r#"DELETE FROM "document_projection" WHERE local_id = ?1"#,
             vec![SqlValue::Text(local_id.to_owned())],
         )?;

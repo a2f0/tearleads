@@ -93,6 +93,7 @@ const folderRow: ContainerItemRow = {
 };
 
 const documentRow: ContainerItemRow = {
+  avatar: null,
   containerId: "root-container",
   createdAt: null,
   documentId: "doc-1",

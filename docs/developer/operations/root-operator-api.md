@@ -12,7 +12,7 @@ the client.
 | Capability | Route |
 | --- | --- |
 | List platform identities (newest first, cursor paged; optional filters: `fingerprint`, the first 8–64 lowercase hex characters of a signing key fingerprint, exact `userId`, and `rootOnly`) | `GET /root/identities` |
-| Get one identity with its last activity and live sessions | `GET /root/identities/:userId` |
+| Get one identity with its last activity, live sessions, and device chain size (states, compact JSON bytes, active and removed devices, key epoch) | `GET /root/identities/:userId` |
 | List an identity's organizations with roster status, sync pause, seat holding, and billing standing | `GET /root/identities/:userId/organizations` |
 | Page platform organizations newest first, optionally narrowed to one exact organization ID (names are encrypted, so there is no name search) | `GET /root/organizations` |
 | Read an organization's group bindings, roster and open-seat counts, persisted billing (including purge progress), Stripe binding and latest 50 billing events | `GET /root/organizations/:organizationId` |

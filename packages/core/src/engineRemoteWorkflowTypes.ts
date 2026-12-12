@@ -192,6 +192,17 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly nowIso?: string;
     }
   | {
+      readonly operation: "updateDeviceDescriptor";
+      readonly userId: string;
+      readonly rootSigningPublicKeyBase64: string;
+      readonly rootRecoveryPublicKeyBase64: string;
+      readonly actor: EngineRemoteDeviceActorInput;
+      readonly targetDeviceId: string;
+      /** The corrected descriptor, or null to clear it. */
+      readonly descriptor: EngineRemoteDeviceDescriptorInput | null;
+      readonly nowIso?: string;
+    }
+  | {
       readonly operation: "removeDevice";
       readonly userId: string;
       readonly rootSigningPublicKeyBase64: string;

@@ -10,7 +10,7 @@ const source = {
   id: "postgres",
   title: "API Postgres",
   sources: ["schema/*.ts"],
-  output: "docs/database/postgres.json",
+  output: "generated/database/postgres.json",
 } as const;
 
 function column(key: string, name: string) {
@@ -145,7 +145,7 @@ describe("buildReference", () => {
       ]),
     ).toThrow(
       [
-        "docs/database/postgres.json cannot be generated:",
+        "generated/database/postgres.json cannot be generated:",
         "schema/blobs.ts: blobs needs a doc comment",
         "schema/blobs.ts: blobs comments name no index or constraint: blobs_gone_idx",
         "schema/stages.ts: stages documents unknown columns: missing",

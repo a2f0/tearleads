@@ -1,9 +1,8 @@
 import { z } from "zod";
-import { ErrorResponseSchema, SessionFailureResponseSchema } from "../response";
 import { PrincipalHistoryPreparationResponseSchema } from "../response/principalHistoryPreparation";
 import { PrincipalPolicySnapshotPageResponseSchema } from "../response/principalPolicySnapshotPage";
 import { boundedNonEmptyStringSchema, sha256HexStringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { PrincipalPolicyPageQuerySchema } from "./principalPolicyPageQuery";
 
 /**
@@ -23,16 +22,7 @@ export type ProjectionPolicyHistoryQuery = z.infer<
 
 export const getProjectionPolicyHistoryOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500, 503],
+  ...operationFailures([400, 401, 403, 404, 409, 500, 503]),
   id: "principals.history.get",
   summary: "Page projection policy history",
   description:

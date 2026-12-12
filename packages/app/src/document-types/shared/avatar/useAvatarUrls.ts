@@ -2,13 +2,16 @@ import {
   isAutomaticBlobPreviewAllowed,
   readAutomaticPreviewBlobBytes,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
-import type { BlobStore } from "@tearleads/client-sdk";
+import type { BlobStore, Thumbnails } from "@tearleads/client-sdk";
 import { useEffect, useRef, useState } from "react";
+import { useOptionalTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
+  type AvatarLoadRequest,
   type AvatarUrlById,
   type AvatarUrlLoadEvent,
   type AvatarUrlLoadState,
   INITIAL_AVATAR_URL_LOAD_STATE,
+  isCurrentAvatarLoad,
   transitionAvatarUrlLoad,
 } from "./avatarUrlLoadMachine";
 import type { DocumentAvatarRef } from "./documentAvatarRef";
@@ -21,15 +24,17 @@ export interface AvatarEntry {
 
 export type { AvatarUrlById };
 
+/** Where avatars' cached thumbnails come from. */
+export type AvatarThumbnailReader = Pick<
+  Thumbnails,
+  "read" | "subscribeChanges"
+>;
+
 type LoadableAvatar = DocumentAvatarRef & { storageKey: string };
 
 function getLoadableAvatar(entry: AvatarEntry): LoadableAvatar | null {
   const avatar = entry.avatar;
-  if (
-    !avatar?.storageKey ||
-    avatar.mimeType?.startsWith("image/") !== true ||
-    !isAutomaticBlobPreviewAllowed(avatar)
-  ) {
+  if (!avatar?.storageKey || avatar.mimeType?.startsWith("image/") !== true) {
     return null;
   }
 
@@ -58,41 +63,54 @@ function collectAvatarTargets(
   return { avatarsById, storageKeysById };
 }
 
+function objectUrl(bytes: Uint8Array<ArrayBuffer>, mimeType: string): string {
+  return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+}
+
+// The avatar's small cached thumbnail when this device drew one, else the
+// image itself when it is small enough to preview automatically.
 async function loadAvatarObjectUrl(
   avatar: LoadableAvatar,
   blobStore: BlobStore,
+  thumbnails: AvatarThumbnailReader | null,
 ): Promise<string | null> {
   try {
+    // Without a reader, the original's read starts at once.
+    const thumbnail = thumbnails
+      ? await thumbnails.read(avatar.storageKey, "small").catch(() => null)
+      : null;
+    if (thumbnail) return objectUrl(thumbnail.bytes, thumbnail.mimeType);
+    if (!isAutomaticBlobPreviewAllowed(avatar)) return null;
     const blobBytes = await readAutomaticPreviewBlobBytes(
       blobStore,
       avatar.storageKey,
     );
-    if (!blobBytes) {
-      return null;
-    }
-
-    return URL.createObjectURL(
-      new Blob([blobBytes], {
-        type: avatar.mimeType ?? "application/octet-stream",
-      }),
-    );
+    return blobBytes
+      ? objectUrl(blobBytes, avatar.mimeType ?? "application/octet-stream")
+      : null;
   } catch {
     return null;
   }
 }
 
-// Map each document's avatar blob to an object URL, reusing URLs while the
-// storage key is unchanged, preserving in-flight reads across sync-driven entry
-// refreshes so already-decrypted avatars are never discarded or re-read, and
-// keeping the same map reference when nothing changed.
-export function useAvatarUrls(
+/**
+ * Map each document's avatar to an object URL: its cached thumbnail, else the
+ * image itself. Reuses URLs while the storage key is unchanged, preserves
+ * in-flight reads across sync-driven entry refreshes so already-decrypted
+ * avatars are never discarded or re-read, keeps the same map reference when
+ * nothing changed, and reads an avatar again when its thumbnail is drawn or
+ * a database opens, showing the old URL until the new one is ready.
+ */
+export function useAvatarUrlsFrom(
   entries: ReadonlyArray<AvatarEntry>,
   blobStore: BlobStore | null,
+  thumbnails: AvatarThumbnailReader | null,
 ): AvatarUrlById {
   const [urlById, setUrlById] = useState<AvatarUrlById>(
     INITIAL_AVATAR_URL_LOAD_STATE.urls,
   );
   const stateRef = useRef<AvatarUrlLoadState>(INITIAL_AVATAR_URL_LOAD_STATE);
+  const avatarsRef = useRef(new Map<string, LoadableAvatar>());
 
   const send = useRef((event: AvatarUrlLoadEvent) => {
     const previous = stateRef.current;
@@ -107,6 +125,27 @@ export function useAvatarUrls(
     return transition;
   }).current;
 
+  // Reads each requested avatar in turn, skipping any no longer awaited.
+  const load = useRef(
+    (
+      toLoad: ReadonlyArray<AvatarLoadRequest>,
+      store: BlobStore,
+      reader: AvatarThumbnailReader | null,
+    ) => {
+      void (async () => {
+        for (const item of toLoad) {
+          if (!isCurrentAvatarLoad(stateRef.current, store, item)) continue;
+          const avatar = avatarsRef.current.get(item.id);
+          const url =
+            avatar?.storageKey === item.storageKey
+              ? await loadAvatarObjectUrl(avatar, store, reader)
+              : null;
+          send({ ...item, blobStore: store, type: "resolved", url });
+        }
+      })();
+    },
+  ).current;
+
   useEffect(() => {
     return () => {
       send({ type: "unmount" });
@@ -118,42 +157,36 @@ export function useAvatarUrls(
       entries,
       blobStore,
     );
+    avatarsRef.current = avatarsById;
     const { toLoad } = send({
       blobStore,
       request: {},
       targets: storageKeysById,
       type: "sync",
     });
+    if (blobStore && toLoad.length > 0) load(toLoad, blobStore, thumbnails);
+  }, [blobStore, entries, load, send, thumbnails]);
 
-    if (!blobStore || toLoad.length === 0) {
-      return;
-    }
-
-    void (async () => {
-      for (const item of toLoad) {
-        const currentSlot = stateRef.current.slots.get(item.id);
-        if (
-          stateRef.current.blobStore !== blobStore ||
-          currentSlot?.status !== "loading" ||
-          currentSlot.request !== item.request
-        ) {
-          continue;
-        }
-        const avatar = avatarsById.get(item.id);
-        const url = avatar
-          ? await loadAvatarObjectUrl(avatar, blobStore)
-          : null;
-        send({
-          blobStore,
-          id: item.id,
-          request: item.request,
-          storageKey: item.storageKey,
-          type: "resolved",
-          url,
-        });
-      }
-    })();
-  }, [blobStore, entries, send]);
+  useEffect(() => {
+    if (!blobStore || !thumbnails) return;
+    return thumbnails.subscribeChanges((storageKey) => {
+      const { toLoad } = send({
+        request: {},
+        storageKey,
+        type: "thumbnailChanged",
+      });
+      load(toLoad, blobStore, thumbnails);
+    });
+  }, [blobStore, load, send, thumbnails]);
 
   return urlById;
+}
+
+/** {@link useAvatarUrlsFrom} with the running client's thumbnails. */
+export function useAvatarUrls(
+  entries: ReadonlyArray<AvatarEntry>,
+  blobStore: BlobStore | null,
+): AvatarUrlById {
+  const thumbnails = useOptionalTearleads()?.thumbnails ?? null;
+  return useAvatarUrlsFrom(entries, blobStore, thumbnails);
 }

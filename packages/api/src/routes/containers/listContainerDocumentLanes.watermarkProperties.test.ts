@@ -3,103 +3,28 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   accessManifestDocumentLinkProjection,
   containerDocumentSyncTombstones,
-  containers,
   documents,
 } from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { eq, inArray } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { readContainerDocumentLaneResults } from "../../../test/helpers/containerDocumentLaneQuery";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
 import {
   discoveryTimestampValue,
-  expectedDiscoveryId,
   fixtureDiscoveryOrder,
 } from "../../../test/helpers/discoveryTimestamp";
+import {
+  expectWatermarksExhaustChanges,
+  mixedDiscoveryChanges,
+} from "../../../test/helpers/discoveryWatermarkProperties";
 import { observeDatabaseSelects } from "../../../test/helpers/observeDatabaseQueries";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 
-type DocumentChangeFixture = {
-  readonly id: string;
-  readonly kind: "document" | "tombstone";
-  readonly updatedAt: string;
-};
-
-const CHANGES: readonly DocumentChangeFixture[] = [
-  {
-    id: "00000000-0000-4000-8000-000000000001",
-    kind: "document",
-    updatedAt: "2026-08-31T12:00:00.000900Z",
-  },
-  {
-    id: "00000000-0000-4000-8000-000000000002",
-    kind: "tombstone",
-    updatedAt: "2026-08-31T12:00:00.000100Z",
-  },
-  {
-    id: "00000000-0000-4000-8000-000000000003",
-    kind: "document",
-    updatedAt: "2026-08-31T12:00:00.000100Z",
-  },
-  {
-    id: "00000000-0000-4000-8000-000000000004",
-    kind: "tombstone",
-    updatedAt: "2026-08-31T12:00:00.000500Z",
-  },
-  {
-    id: "00000000-0000-4000-8000-000000000005",
-    kind: "tombstone",
-    updatedAt: "2026-08-31T12:00:00.001900Z",
-  },
-  {
-    id: "00000000-0000-4000-8000-000000000006",
-    kind: "document",
-    updatedAt: "2026-08-31T12:00:00.001100Z",
-  },
-  {
-    id: "00000000-0000-4000-8000-000000000007",
-    kind: "tombstone",
-    updatedAt: "2026-08-31T12:00:00.001100Z",
-  },
-  {
-    id: "00000000-0000-4000-8000-000000000008",
-    kind: "document",
-    updatedAt: "2026-08-31T12:00:00.001500Z",
-  },
-];
-
-type DocumentPage = {
-  readonly hasMore: boolean;
-  readonly items: ReadonlyArray<{
-    readonly id: string;
-    readonly updatedAt: string;
-  }>;
-  readonly nextWatermark: SyncWatermark | null;
-  readonly tombstones: ReadonlyArray<{
-    readonly documentId: string;
-    readonly updatedAt: string;
-  }>;
-};
-
-function changeKey(change: {
-  readonly id: string;
-  readonly updatedAt: string;
-}) {
-  return `${change.updatedAt}/${change.id}`;
-}
-
-function pageChangeKeys(page: DocumentPage): string[] {
-  return [
-    ...page.items.map((item) => changeKey(item)),
-    ...page.tombstones.map((tombstone) =>
-      changeKey({ id: tombstone.documentId, updatedAt: tombstone.updatedAt }),
-    ),
-  ].sort();
-}
+const CHANGES = mixedDiscoveryChanges("00000000");
 
 async function requestPage(input: {
   readonly app?: typeof routeApp;
@@ -107,7 +32,7 @@ async function requestPage(input: {
   readonly limit: number;
   readonly token: string;
   readonly watermark: SyncWatermark | null;
-}): Promise<DocumentPage> {
+}) {
   const response = await (input.app ?? routeApp).request(
     "/containers/documents/query",
     {
@@ -136,14 +61,7 @@ async function requestPage(input: {
 
 test("document discovery watermarks exhaust every mixed change exactly once", async () => {
   const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const [root] = await db
-    .select({ organizationId: containers.organizationId })
-    .from(containers)
-    .where(eq(containers.id, owner.rootContainerId))
-    .limit(1);
-  if (!root) throw new Error("Expected registered root container");
+  const organizationId = await registerAndAuthenticateWithOrganization(owner);
 
   const createdByFingerprint = await toFingerprint(
     owner.signing.signingPublicKey,
@@ -154,7 +72,7 @@ test("document discovery watermarks exhaust every mixed change exactly once", as
       containerIds: [owner.rootContainerId],
       createdByFingerprint,
       documentId: change.id,
-      organizationId: root.organizationId,
+      organizationId,
     });
     await db
       .update(documents)
@@ -235,52 +153,26 @@ test("document discovery watermarks exhaust every mixed change exactly once", as
   if (!nativeRow) throw new Error("Expected the stored live document");
   expect(item.updatedAt).toBe(nativeRow.updatedAt.toISOString());
 
-  const expectedChanges = CHANGES.toSorted((left, right) =>
-    changeKey(left).localeCompare(changeKey(right)),
-  );
-  // Entity timestamps remain milliseconds across all API endpoints; only
-  // ordering/cursors retain database precision. This prevents false stale
-  // mutation results when the same row is later returned by another endpoint.
-  const expectedKeys = expectedChanges.map((change) =>
-    changeKey({
-      ...change,
-      updatedAt: new Date(change.updatedAt).toISOString(),
-    }),
-  );
-  for (let limit = 1; limit <= CHANGES.length; limit += 1) {
-    const receivedKeys: string[] = [];
-    let watermark: SyncWatermark | null = null;
-
-    for (let pageIndex = 0; pageIndex <= CHANGES.length; pageIndex += 1) {
+  await expectWatermarksExhaustChanges({
+    changes: CHANGES,
+    requestPage: async (limit, watermark) => {
       const page = await requestPage({
         containerId: owner.rootContainerId,
         limit,
         token: owner.token,
         watermark,
       });
-      const pageKeys = pageChangeKeys(page);
-      const nextOffset = receivedKeys.length + pageKeys.length;
-
-      expect(pageKeys).toEqual(
-        expectedKeys.slice(receivedKeys.length, nextOffset).toSorted(),
-      );
-      expect(page.hasMore).toBe(nextOffset < expectedKeys.length);
-      const expectedLastChange = expectedChanges[nextOffset - 1];
-      expect(page.nextWatermark).toEqual(
-        expectedLastChange
-          ? {
-              id: expectedDiscoveryId(),
-              updatedAt: expectedLastChange.updatedAt,
-            }
-          : watermark,
-      );
-      receivedKeys.push(...pageKeys);
-      if (!page.hasMore) break;
-      if (!page.nextWatermark) throw new Error("Expected advancing watermark");
-      watermark = page.nextWatermark;
-    }
-
-    expect(receivedKeys.toSorted()).toEqual(expectedKeys.toSorted());
-    expect(new Set(receivedKeys).size).toBe(expectedKeys.length);
-  }
+      return {
+        changes: [
+          ...page.items,
+          ...page.tombstones.map((tombstone) => ({
+            id: tombstone.documentId,
+            updatedAt: tombstone.updatedAt,
+          })),
+        ],
+        hasMore: page.hasMore,
+        nextWatermark: page.nextWatermark,
+      };
+    },
+  });
 });

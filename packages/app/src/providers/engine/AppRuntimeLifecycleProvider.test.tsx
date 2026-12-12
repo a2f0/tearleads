@@ -6,10 +6,8 @@ import {
   type EngineSliceView,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import {
-  type CreateEngineClientOptions,
-  createAppHostConfig,
-} from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import {
@@ -87,7 +85,7 @@ test("AppRuntimeProvider in rust-engine mode disables legacy SQLite worker, open
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createBlobStore: () => createMemoryBlobStore(),
     createEngineClient: async (options) => {

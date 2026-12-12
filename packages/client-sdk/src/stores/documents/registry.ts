@@ -249,8 +249,9 @@ export function requestRegisteredDocumentRemoteSync(
     return false;
   }
 
-  // Explicit refresh uses this path to recover missed websocket invalidations
-  // without instantiating every unopened document discovered in the container.
+  // Forced content pulls, such as Rebuild Sync State's, use this path to
+  // recover missed websocket invalidations without instantiating every
+  // unopened document discovered in the container.
   store.requestRemoteSync();
   return true;
 }

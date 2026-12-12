@@ -3,14 +3,12 @@ import { documentAttributionResponseRuntimeRefinements } from "../documentAttrib
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   DocumentEditAttributionResponseSchema,
-  ErrorResponseSchema,
   isDocumentEditAttributionResponse,
   isListDocumentEditAttributionRangesResponse,
   ListDocumentEditAttributionRangesResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { loosePlainObject, nonEmptyStringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const MAX_ATTRIBUTION_RANGE_LIMIT = 500;
 const DIGITS_PATTERN = /^\d+$/u;
@@ -142,22 +140,10 @@ const DocumentAttributionRangesResponseHeadersSchema = z.strictObject({
   [documentAttributionWireHeaderKeys.vary]: attributionVaryHeaderSchema,
 });
 
-const attributionFailureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  404: ErrorResponseSchema,
-  409: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
-
-const attributionFailureStatuses = [400, 401, 403, 404, 409, 500] as const;
-
 export const getDocumentAttributionOperation = defineJsonOperation({
   auth: "session",
   emptyResponseStatuses: [304],
-  failureResponses: attributionFailureResponses,
-  failureStatuses: attributionFailureStatuses,
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   headers: DocumentAttributionRequestHeadersSchema,
   id: "documents.attribution.get",
   summary: "Get document edit attribution",
@@ -176,8 +162,7 @@ export const getDocumentAttributionOperation = defineJsonOperation({
 
 export const listDocumentAttributionRangesOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: attributionFailureResponses,
-  failureStatuses: attributionFailureStatuses,
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   headers: DocumentAttributionCompressionRequestHeadersSchema,
   id: "documents.attribution.ranges.list",
   summary: "List document attribution ranges",

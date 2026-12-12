@@ -1,4 +1,5 @@
 import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
+import type { DocumentListAvatar } from "../../../data/documents/documentSummary";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
 
 export type DocumentSearchItemKind = "container" | "document";
@@ -72,6 +73,8 @@ export interface DocumentSearchSnippet {
 }
 
 export interface DocumentSearchDocumentRow {
+  /** The document's avatar once its bytes are on this device; absent without one. */
+  readonly avatar?: DocumentListAvatar;
   readonly containerId: string;
   readonly documentId: string | null;
   readonly documentKind: StoredDocumentKind;

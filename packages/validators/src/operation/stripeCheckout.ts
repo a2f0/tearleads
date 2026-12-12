@@ -9,13 +9,11 @@ import {
 } from "../request";
 import {
   BillingErrorResponseSchema,
-  ErrorResponseSchema,
   isStripeCancelResponse,
   isStripeCheckoutIntentResponse,
   isStripeCheckoutOptionsResponse,
   isStripeCheckoutSessionResponse,
   isStripePlanChangeResponse,
-  SessionFailureResponseSchema,
   StripeCancelResponseSchema,
   StripeCheckoutErrorResponseSchema,
   StripeCheckoutIntentResponseSchema,
@@ -25,7 +23,7 @@ import {
   StripePlanChangeResponseSchema,
 } from "../response";
 import { stripeReturnUrlOriginRefinement } from "../stripeCheckoutRefinements";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { OrganizationPathParamsSchema } from "./organizations";
 
 export const StripeCheckoutPathParamsSchema = OrganizationPathParamsSchema;
@@ -34,22 +32,11 @@ export type StripeCheckoutPathParams = z.infer<
   typeof StripeCheckoutPathParamsSchema
 >;
 
-const baseFailureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  404: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-  502: ErrorResponseSchema,
-} as const;
-
 export const getStripeCheckoutOptionsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    ...baseFailureResponses,
+  ...operationFailures([400, 401, 403, 404, 409, 500, 502], {
     409: BillingErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500, 502],
+  }),
   id: "organizations.billing.stripe.options.get",
   summary: "Get Stripe checkout options",
   description:
@@ -63,12 +50,9 @@ export const getStripeCheckoutOptionsOperation = defineJsonOperation({
 export const createStripeCheckoutOperation = defineJsonOperation({
   auth: "session",
   body: StripeCheckoutRequestSchema,
-  failureResponses: {
-    ...baseFailureResponses,
+  ...operationFailures([400, 401, 403, 404, 409, 500, 502, 503], {
     409: StripeCheckoutErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500, 502, 503],
+  }),
   id: "organizations.billing.stripe.checkout.create",
   summary: "Start a Stripe subscription at Pay",
   description:
@@ -82,11 +66,9 @@ export const createStripeCheckoutOperation = defineJsonOperation({
 export const createStripeCheckoutSessionOperation = defineJsonOperation({
   auth: "session",
   body: StripeCheckoutSessionRequestSchema,
-  failureResponses: {
-    ...baseFailureResponses,
+  ...operationFailures([400, 401, 403, 404, 409, 500, 502], {
     409: StripeCheckoutErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500, 502],
+  }),
   id: "organizations.billing.stripe.checkoutSession.create",
   summary: "Create a hosted Stripe checkout session",
   description:
@@ -100,8 +82,7 @@ export const createStripeCheckoutSessionOperation = defineJsonOperation({
 
 export const cancelStripeSubscriptionOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: baseFailureResponses,
-  failureStatuses: [400, 401, 403, 404, 500, 502],
+  ...operationFailures([400, 401, 403, 404, 500, 502]),
   id: "organizations.billing.stripe.cancel",
   summary: "Cancel the Stripe subscription",
   description:
@@ -115,12 +96,9 @@ export const cancelStripeSubscriptionOperation = defineJsonOperation({
 export const changeStripePlanOperation = defineJsonOperation({
   auth: "session",
   body: StripePlanChangeRequestSchema,
-  failureResponses: {
-    ...baseFailureResponses,
+  ...operationFailures([400, 401, 403, 404, 409, 500, 502, 503], {
     409: StripePlanChangeErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500, 502, 503],
+  }),
   id: "organizations.billing.stripe.plan.change",
   summary: "Change the Stripe plan",
   description:

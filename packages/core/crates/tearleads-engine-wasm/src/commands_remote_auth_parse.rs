@@ -5,7 +5,7 @@ use std::fmt;
 use serde_json::Value;
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
-use tearleads_engine::auth::device_management::DeviceMutationActor;
+use tearleads_engine::auth::device_management::{DeviceFieldUpdate, DeviceMutationActor};
 use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
 use tearleads_engine::auth::two_factor::TwoFactorMethod;
 use zeroize::Zeroizing;
@@ -72,13 +72,14 @@ pub(crate) enum AuthWorkflowSpec {
         unwrap_secret_key: Zeroizing<Vec<u8>>,
         current_device_id: Option<String>,
     },
-    RenameDevice {
+    /// `renameDevice` (a label) or `updateDeviceDescriptor`.
+    UpdateDeviceField {
         user_id: String,
         root_signing_public_key: Vec<u8>,
         root_recovery_public_key: Vec<u8>,
         actor: OwnedDeviceActor,
         target_device_id: String,
-        new_label: Option<String>,
+        update: DeviceFieldUpdate,
     },
     RemoveDevice {
         user_id: String,
@@ -126,7 +127,14 @@ impl AuthWorkflowSpec {
             Self::DeviceStateRead { .. } => "deviceStateRead",
             Self::EnrollDevice { .. } => "enrollDevice",
             Self::ListDevices { .. } => "listDevices",
-            Self::RenameDevice { .. } => "renameDevice",
+            Self::UpdateDeviceField {
+                update: DeviceFieldUpdate::Label(_),
+                ..
+            } => "renameDevice",
+            Self::UpdateDeviceField {
+                update: DeviceFieldUpdate::Descriptor(_),
+                ..
+            } => "updateDeviceDescriptor",
             Self::RemoveDevice { .. } => "removeDevice",
             Self::RotateDeviceKeyEpoch { .. } => "rotateDeviceKeyEpoch",
             Self::TwoFactorStatus => "twoFactorStatus",
@@ -197,6 +205,20 @@ fn parse_device_actor(params: &Value) -> Result<OwnedDeviceActor, (&'static str,
         }),
         other => Err(("invalid_params", format!("unknown actor kind '{other}'"))),
     }
+}
+
+fn parse_device_field_update(
+    params: &Value,
+    update: DeviceFieldUpdate,
+) -> Result<AuthWorkflowSpec, (&'static str, String)> {
+    Ok(AuthWorkflowSpec::UpdateDeviceField {
+        user_id: req_str(params, "userId")?.to_owned(),
+        root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
+        root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
+        actor: parse_device_actor(params)?,
+        target_device_id: req_str(params, "targetDeviceId")?.to_owned(),
+        update,
+    })
 }
 
 fn parse_two_factor_method(params: &Value) -> Result<TwoFactorMethod, (&'static str, String)> {
@@ -272,14 +294,20 @@ pub(crate) fn parse_auth_workflow_spec(
             unwrap_secret_key: req_b64_secret(params, "unwrapSecretKeyBase64")?,
             current_device_id: opt_str(params, "currentDeviceId")?.map(str::to_owned),
         }),
-        "renameDevice" => Ok(AuthWorkflowSpec::RenameDevice {
-            user_id: req_str(params, "userId")?.to_owned(),
-            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-            actor: parse_device_actor(params)?,
-            target_device_id: req_str(params, "targetDeviceId")?.to_owned(),
-            new_label: opt_str(params, "newLabel")?.map(str::to_owned),
-        }),
+        "renameDevice" => parse_device_field_update(
+            params,
+            DeviceFieldUpdate::Label(opt_str(params, "newLabel")?.map(str::to_owned)),
+        ),
+        "updateDeviceDescriptor" => {
+            // Present and null clears; absent is refused, so a dropped field never clears.
+            if params.get("descriptor").is_none() {
+                return Err(("invalid_params", "missing 'descriptor'".to_owned()));
+            }
+            parse_device_field_update(
+                params,
+                DeviceFieldUpdate::Descriptor(parse_descriptor(params, "descriptor")?),
+            )
+        }
         "removeDevice" => Ok(AuthWorkflowSpec::RemoveDevice {
             user_id: req_str(params, "userId")?.to_owned(),
             root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,

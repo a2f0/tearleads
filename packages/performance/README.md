@@ -14,9 +14,10 @@ suite a snapshot holds.
 The [database experiment](database-experiment.md) (`bun run perf:database`)
 measures Hyperdrive round trips; the
 [realtime hub probe](#realtime-hub-interest-authorization) (`perf:realtime`),
-[contention probe](#realtime-hub-contention) (`perf:realtime-contention`), and
-[document reload probe](#document-reload) (`perf:reload`) measure local
-PostgreSQL scaling.
+[contention probe](#realtime-hub-contention) (`perf:realtime-contention`),
+[document reload probe](#document-reload) (`perf:reload`), and
+[refresh probe](explorer-refresh.md) (`perf:refresh`) measure local PostgreSQL
+scaling.
 
 The [request-volume canaries](#request-volume-canaries) record app canary traffic,
 payload audit (`--payload-audit`, `--stacks`), API SQL (`--statements`), and
@@ -47,7 +48,7 @@ as this README describes, and record a run that supports a shipped change in
 | --- | --- |
 | `full-optimization` | Auto-discovers open optimization/bug issues, runs combined `database-efficiency-audit` + `protocol-efficiency-audit`, consults `rust-core-optimization` when `@tearleads/core` is in scope, records architectural choices in [`decisions/`](decisions/README.md), and tracks multi-epoch `perf:sweep` and `perf:epoch record` / `analyze` checkpoints across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, `perf:reload`, `perf:realtime`, `perf:rotations`, `perf:baselines`, and `perf:hydration` |
 | `rust-core-optimization` | `perf:wasm-size` (`--symbols --diff`) for WASM section/crate/function size attribution under the 600 KB gzip ceiling; `perf:rust-native` (`bench:rust`, `profile:rust -- --duration-ms`) for native Rust latency, heap/peak-memory churn, and symbolicated CPU profiling; `perf:rust-core` (`--ffi-profile`, `--native`, `--record`) for WASM cold-init timing, JS vs Rust FFI breakdown, native AES-256-GCM/SQLite comparisons, and ledger checkpoints |
-| `protocol-efficiency-audit` | `perf:canaries --payload-audit [--stacks]` for app canary requests, wire bytes, WS hints, ceiling drift, and pane/field/echo attribution; `perf:scenarios --payload-audit` for multi-party `bob-and-alice` HTTP/409/payload traces; `perf:reload` (`--ack-delay-ms`, `--peer-edits`), `perf:hydration` (`--latency-ms`), `perf:rotations`, and `perf:baselines` (`--race`) for scaled reload, new-device folder pull, rotation/revocation, and unlink-rotation costs; `perf:inventory` for static route/table/field census; `perf:realtime` and `perf:realtime-contention` for the hub; `perf:provision`, `perf:seed --cloudflare`, and `perf:database` results for deployed costs |
+| `protocol-efficiency-audit` | `perf:canaries --payload-audit [--stacks]` for app canary requests, wire bytes, WS hints, ceiling drift, and pane/field/echo attribution; `perf:scenarios --payload-audit` for multi-party `bob-and-alice` HTTP/409/payload traces; `perf:reload` (`--ack-delay-ms`, `--peer-edits`), `perf:refresh` (`--modes`, `--peer-edits`), `perf:hydration` (`--latency-ms`), `perf:rotations`, and `perf:baselines` (`--race`) for scaled reload, Explorer Refresh and Rebuild, new-device folder pull, rotation/revocation, and unlink-rotation costs; `perf:inventory` for static route/table/field census; `perf:realtime` and `perf:realtime-contention` for the hub; `perf:provision`, `perf:seed --cloudflare`, and `perf:database` results for deployed costs |
 | `database-efficiency-audit` | `perf:canaries --statements --param-hash --client-statements`, `perf:scenarios --statements --param-hash --client-statements`, and `perf:statements` for API route/tx/lock-hold/pure-repeat and client SQLite baselines; `perf:plans` for Postgres generic-plan screening; `perf:inventory` for schema/index/unread-column census; `perf:realtime` and `perf:realtime-contention` for hub statements and stalls; `perf:reload`, `perf:hydration`, `perf:rotations`, and `perf:baselines` for scaled API and client SQLite statements/plans; `perf:rust-native -- --filter sqlite` and `perf:rust-core -- --native` for native `tearleads-sqlite` costs; `perf:database`, `perf:provision --cloudflare`, and `perf:seed --cloudflare` results for deployed costs |
 
 The audits run local tasks themselves. A task that touches a deployed tier

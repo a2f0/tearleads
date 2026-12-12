@@ -5,15 +5,15 @@ import {
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { ContactEntry } from "../../../document-types/contact/contactDocumentModel";
-import { createAppHostConfig } from "../../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import { getSelfContactLocalId } from "../../../stores/contacts/selfContact";
 import { CONTACTS_LABELS } from "../labels";
 import type { ContactsRoute } from "../routes";
 import { ContactsDetailPanel } from "./ContactsDetailPanel";
 
-const hostConfig = createAppHostConfig({
+const hostConfig = createHostConfigForTest({
   apiBaseUrl: "http://api.example.test",
   wsUrl: "ws://api.example.test/events",
 });

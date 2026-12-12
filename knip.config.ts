@@ -221,7 +221,7 @@ const baseConfig = {
     },
     "packages/website": {
       entry: ["src/pages/**/*.{astro,ts}"],
-      project: ["src/**/*.{astro,ts,tsx}"],
+      project: ["src/**/*.{astro,ts,tsx}", "scripts/**/*.ts"],
     },
     "packages/windowing": {
       entry: ["src/**/*.test.{ts,tsx}"],
@@ -236,11 +236,13 @@ const baseConfig = {
       project: ["src/**/*.ts", "tests/**/*.ts"],
     },
     "packages/core": {
-      // scripts/emitInlineWasm.ts is invoked by scripts/buildWasm.sh.
+      // scripts/emitInlineWasm.ts is invoked by scripts/buildWasm.sh, and
+      // scripts/libfuzzerCorpus.ts by scripts/runLibfuzzer.sh.
       entry: [
         "src/**/*.test.ts",
         "scripts/**/*.test.ts",
         "scripts/emitInlineWasm.ts",
+        "scripts/libfuzzerCorpus.ts",
       ],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
       ignore: ["src/generated/**"],
@@ -387,6 +389,7 @@ const productionConfig = {
         "src/realtime/contention/index.ts!",
         "src/realtime/routingBurst.ts!",
         "src/reload/index.ts!",
+        "src/refresh/index.ts!",
         "src/hydration/index.ts!",
         "src/rotations/index.ts!",
         "src/baselines/index.ts!",

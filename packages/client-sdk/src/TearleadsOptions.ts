@@ -1,4 +1,5 @@
 import type { ApiRequestMetrics } from "@tearleads/api-client";
+import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import type { BlobStoreFactory } from "./client/blobs";
 import type { Logger } from "./client/host/logger";
 import type { IdentityOptions } from "./client/identity";
@@ -6,6 +7,7 @@ import type { DatabaseOptions } from "./client/runtime/database";
 import type { PrincipalHistoryKeyProvider } from "./client/runtime/principalHistoryProtection";
 import type { SecurityIncidentListener } from "./client/securityIncidents";
 import type { BlobStore } from "./data/blobs/blobContracts";
+import type { BlobThumbnailRenderer } from "./data/blobs/blobThumbnails";
 import type { DocumentProjectorRegistryInput } from "./data/documents/documentKinds";
 import type { ProvisionedSystemContainerSpec } from "./workflows/registration";
 
@@ -29,6 +31,14 @@ export interface TearleadsOptions {
   blobStore?: BlobStore | undefined;
   blobStoreFactory?: BlobStoreFactory | undefined;
   database?: TearleadsDatabaseOptions | undefined;
+  /**
+   * What this install is: its platform and, when known, its operating system.
+   * A sign-in that adds the install to its user's device chain seals it into
+   * the new entry, so the Devices list can tell the install apart; omitted,
+   * the entry has none. The constructor throws a `RangeError` for one that
+   * cannot be sealed. Registration takes its own `deviceDescriptor`.
+   */
+  deviceDescriptor?: UserDeviceDescriptor | null | undefined;
   documentProjectors?: DocumentProjectorRegistryInput | undefined;
   events?: ReadonlyArray<unknown> | undefined;
   identity?: IdentityOptions | undefined;
@@ -66,4 +76,16 @@ export interface TearleadsOptions {
   provisionedSystemContainers?:
     | ReadonlyArray<ProvisionedSystemContainerSpec>
     | undefined;
+  /**
+   * Draws thumbnails for image and PDF attachments as they are written or
+   * downloaded. Hosts without one (the CLI) draw none, though thumbnails
+   * already stored are still read. `tearleads.thumbnails.setEnabled` turns
+   * drawing off.
+   */
+  thumbnailRenderer?: BlobThumbnailRenderer | undefined;
+  /**
+   * The device's saved thumbnail setting, applied before any database opens so
+   * nothing is drawn while it loads. Defaults to on.
+   */
+  thumbnailsEnabled?: boolean | undefined;
 }

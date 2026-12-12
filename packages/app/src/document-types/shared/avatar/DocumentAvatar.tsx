@@ -76,6 +76,7 @@ export function DocumentAvatar({
       photos={photos}
       photoUrls={imageUrlBySlotId}
       selectedSlotId={selected?.slotId}
+      zoomUrl={selected && imageUrlBySlotId[selected.slotId]}
       onChoosePhoto={async (photo) => {
         if (findAvatarCrop(snapshot.attachments, photo)) {
           await apply({ slotId: photo.slotId });

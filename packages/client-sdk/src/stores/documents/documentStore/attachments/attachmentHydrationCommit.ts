@@ -24,7 +24,7 @@ export async function commitHydratedAttachment(input: {
   };
   expectedStorageKey: string | null;
   generationIsCurrent: () => boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   const {
     state,
     currentDoc,
@@ -42,11 +42,11 @@ export async function commitHydratedAttachment(input: {
         attachment.slotId === hydratedBlob.attachment.slotId &&
         attachment.contentSha256 === hydratedBlob.attachment.contentSha256,
     );
-  await runSerializedDocumentBlobMutation(
+  return runSerializedDocumentBlobMutation(
     runtime.infra.execSql,
     hydratedBlob.storageKey,
     async () => {
-      if (!stillCurrent()) return;
+      if (!stillCurrent()) return false;
       await runtime.infra.blobStore.writeBytes(
         hydratedBlob.storageKey,
         hydratedBlob.bytes,
@@ -88,8 +88,11 @@ export async function commitHydratedAttachment(input: {
             fileName: hydratedBlob.attachment.name,
             state,
           });
-      } else if (!committed && stillCurrent())
+        return true;
+      }
+      if (!committed && stillCurrent())
         await refreshRefusedAttachmentSlot(input, stillCurrent);
+      return false;
     },
   );
 }

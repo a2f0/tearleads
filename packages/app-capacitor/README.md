@@ -236,7 +236,14 @@ merged PR. The iOS app version comes from the Xcode target's
 ### iOS releases
 
 `ios build_release` builds and verifies `packages/core`'s
-`TearleadsNative.xcframework` (`build:mobile:ios`), runs a release Capacitor
+`TearleadsNative.xcframework` (`build:mobile:ios`, whose device and simulator
+Rust targets the `scripts/release` wrappers add first through
+[`mobileRustToolchain.sh`](../../scripts/lib/mobileRustToolchain.sh)). It builds
+the library with `IPHONEOS_DEPLOYMENT_TARGET` set to the App target's own, then
+reads every object's minimum iOS with `otool -l` and fails if one is newer:
+without the setting, cc-rs builds the SQLite C sources for the SDK's iOS
+version. The lane then runs a
+release Capacitor
 sync, verifies that the generated native config is fully bundled, renders the
 icon and splash images, archives with `TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK=1`
 (linking the staticlib via
@@ -296,17 +303,32 @@ run that enabled a capability but failed before the profile was made.
 
 `android build_release` requires `tearleads-upload.keystore` and both keystore
 passwords, builds and verifies `packages/core`'s Android native Rust `.so`
-libraries (`build:mobile:android`, auto-discovering `ANDROID_NDK_HOME` from
-`ANDROID_HOME/ndk` when unset), runs a release Capacitor sync, and builds
+libraries (`build:mobile:android`; the `scripts/release` wrappers first
+provision `cargo-ndk` and the Rust Android targets through
+[`mobileRustToolchain.sh`](../../scripts/lib/mobileRustToolchain.sh)), runs a
+release Capacitor sync, and builds
 `android/app/build/outputs/bundle/release/app-release.aab` (staging:
 `bundle/staging/app-staging.aab`) with `jniLibs` packaged from
 `packages/core/pkg/mobile/android/jniLibs`, `abiFilters` pinned to `arm64-v8a`
 and `x86_64`, and R8/ProGuard keep rules for the JNI bridge classes. After the
 Gradle bundle task, the lane inspects the AAB and fails closed unless both
 `libtearleads_native.so` and `libtearleads_native_jni.so` are packaged for
-`arm64-v8a` and `x86_64` (and every packaged ABI). It prints any generated
-upload companion assets, such as `mapping/release/mapping.txt` and
-`native-debug-symbols/release/native-debug-symbols.zip`.
+`arm64-v8a` and `x86_64` (and every packaged ABI), no other `libtearleads_*.so`
+is packaged, every 64-bit library aligns its loadable segments to the 16 KB
+pages Google Play requires of apps targeting Android 15 or later, and the
+bundle carries each Tearleads library's debug symbols under
+`BUNDLE-METADATA/com.android.tools.build.debugsymbols`, where Play reads them.
+It prints any generated upload companion assets, such as
+`mapping/release/mapping.txt`.
+
+The Rust libraries and Gradle use the NDK pinned as `ndkVersion` in
+`android/variables.gradle`, kept at the Android Gradle plugin's default. The
+lane finds the SDK through `sdk.dir` in `android/local.properties`,
+`ANDROID_HOME`, or `ANDROID_SDK_ROOT` and installs that NDK with the SDK's
+`cmdline-tools/latest/bin/sdkmanager` when it is missing; an unaccepted license
+stops the release with the `sdkmanager --licenses` command to run. Without the
+pinned NDK, Gradle only warns "Unable to strip", then packages the libraries
+unstripped and adds no debug symbols.
 
 `android upload_release` uploads the AAB and those companion files with
 `google-play-service-account-admin.json` (or `GOOGLE_PLAY_JSON_KEY_FILE` /

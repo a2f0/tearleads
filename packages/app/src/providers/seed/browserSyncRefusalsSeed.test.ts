@@ -102,7 +102,7 @@ test("createLiveSeedSession ignores handled retries and diffs reported failures 
   }
 });
 
-test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently, refreshes tree, and restores sync", async () => {
+test("runBrowserSyncRefusalsSeed writes 17 local fixtures idempotently, refreshes tree, and restores sync", async () => {
   const { db, sdk } = await createInMemorySdk("browser-sync-refusals-local");
   try {
     sdk.session.setOrganizationId("org-personal");
@@ -121,12 +121,12 @@ test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently, refreshe
       }),
     });
 
-    expect(first.summary).toContain("16 local fixtures");
+    expect(first.summary).toContain("17 local fixtures");
     expect(traceLines).toEqual([
       "seed run=1 kind=sync-refusals phase=account-ready",
       "seed run=1 kind=sync-refusals phase=local-fixtures-done",
       "seed run=1 kind=sync-refusals phase=refreshing",
-      "seed run=1 kind=sync-refusals summary remote=false collaborator=false fixtures=16",
+      "seed run=1 kind=sync-refusals summary remote=false collaborator=false fixtures=17",
     ]);
     for (const line of traceLines) {
       expect(line).toMatch(SEED_RUN_TRACE_PATTERN);
@@ -148,14 +148,14 @@ test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently, refreshe
     const refusalDocs = await db.execSql(
       `SELECT sync_failure_code FROM documents WHERE sync_failure_code IS NOT NULL`,
     );
-    expect(refusalDocs.length).toBe(6);
+    expect(refusalDocs.length).toBe(7);
 
     const second = await runBrowserSyncRefusalsSeed({
       includeRemote: false,
       sdk,
       signal: controller.signal,
     });
-    expect(second.summary).toContain("16 local fixtures");
+    expect(second.summary).toContain("17 local fixtures");
     expect(sdk.session.syncEnabled).toBe(true);
   } finally {
     sdk.dispose();

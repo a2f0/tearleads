@@ -14,7 +14,7 @@ import {
 
 const document = parseApiDocument(
   readFileSync(
-    resolve(import.meta.dir, "../../../../docs/openapi.json"),
+    resolve(import.meta.dir, "../../../../generated/openapi.json"),
     "utf8",
   ),
 );

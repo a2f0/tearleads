@@ -1,6 +1,7 @@
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import { useMemo } from "react";
 import { MagnifyingGlassIcon } from "../../../components/icons/themedIcons";
+import { useDocumentFindHeaderSlot } from "./DocumentFindScope";
 import { DOCUMENT_FIND_LABELS } from "./documentFindLabels";
 
 const DOCUMENT_FIND_TOOLBAR_ICON = (
@@ -14,7 +15,7 @@ const DOCUMENT_FIND_TOOLBAR_PRIORITY = 95;
 /**
  * Registers the pane toolbar's Find toggle action while a searchable document
  * is mounted, giving routed/touch hosts an explicit entry point alongside
- * Cmd+F / Ctrl+F.
+ * Cmd+F / Ctrl+F. A host that draws Find in its header needs no toggle.
  */
 export function useDocumentFindToolbarAction(params: {
   readonly disabled?: boolean | undefined;
@@ -30,10 +31,11 @@ export function useDocumentFindToolbarAction(params: {
     isOpen,
     onToggle,
   } = params;
+  const inHeader = useDocumentFindHeaderSlot() !== null;
 
   const action = useMemo(
     () =>
-      enabled
+      enabled && !inHeader
         ? {
             disabled,
             icon: DOCUMENT_FIND_TOOLBAR_ICON,
@@ -44,7 +46,7 @@ export function useDocumentFindToolbarAction(params: {
             priority: DOCUMENT_FIND_TOOLBAR_PRIORITY,
           }
         : null,
-    [disabled, enabled, id, isOpen, onToggle],
+    [disabled, enabled, id, inHeader, isOpen, onToggle],
   );
 
   useWindowTitleBarAction(action);

@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import type { ListContainerParentLanesRequest } from "@tearleads/validators/request";
 import {
   isListContainerParentLanesResponse,
@@ -82,6 +83,15 @@ export async function readContainerParentLanePage(
     );
   }
   return result.page;
+}
+
+/** One lane's page for the caller, expecting the listing to succeed. */
+export async function readSingleContainerParentLane(
+  input: Parameters<typeof requestSingleContainerParentLane>[0],
+): Promise<ListContainersResponse> {
+  const response = await requestSingleContainerParentLane(input);
+  expect(response.status).toBe(200);
+  return readContainerParentLanePage(response);
 }
 
 export function firstContainerTombstone(page: ListContainersResponse) {

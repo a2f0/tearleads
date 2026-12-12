@@ -10,7 +10,7 @@ type Reconciler = ExplorerModelExplorer["reconciler"];
 
 interface PendingSweep {
   readonly fail: (error: Error) => void;
-  readonly scope: "full" | "root";
+  readonly scope: "catch-up" | "full" | "root";
   readonly signal: AbortSignal;
 }
 
@@ -31,6 +31,7 @@ function pendingReconciler() {
         });
       });
   const reconciler = {
+    catchUpNow: sweep("catch-up"),
     reconcileNow: sweep("full"),
     reconcileRootContainersNow: sweep("root"),
   } as unknown as Reconciler;
@@ -112,8 +113,8 @@ test("a reopened Explorer shows and cancels the run a closed one began", async (
 });
 
 // Two Explorer windows share one scope. A catch-up one starts shows in both;
-// a full refresh asked for in the other replaces the root-only catch-up
-// rather than joining it; and either window's Cancel stops it for both.
+// a Refresh asked for in the other replaces the root-only catch-up rather
+// than joining it; and either window's Cancel stops it for both.
 test("Explorer windows of one scope share the refresh", async () => {
   const { reconciler, sweeps } = pendingReconciler();
   const left = renderExplorer(reconciler);
@@ -127,7 +128,7 @@ test("Explorer windows of one scope share the refresh", async () => {
   act(() => {
     void right.result.current.handleRefresh();
   });
-  expect(sweeps.map(({ scope }) => scope)).toEqual(["root", "full"]);
+  expect(sweeps.map(({ scope }) => scope)).toEqual(["root", "catch-up"]);
   expect(sweeps[0]?.signal.aborted).toBe(true);
   expect(left.result.current.isRefreshing).toBe(true);
 
@@ -137,4 +138,37 @@ test("Explorer windows of one scope share the refresh", async () => {
   expect(sweeps[1]?.signal.aborted).toBe(true);
   expect(left.result.current.isRefreshing).toBe(false);
   expect(right.result.current.isRefreshing).toBe(false);
+});
+
+// Refresh is the reconnect's catch-up; Rebuild lists everything. A Rebuild
+// asked for during a Refresh replaces it, and a Refresh or an open catch-up
+// asked for during a Rebuild joins it, so only one sweep ever runs.
+test("Rebuild replaces a running Refresh, which joins a running Rebuild", async () => {
+  const { reconciler, sweeps } = pendingReconciler();
+  const explorer = renderExplorer(reconciler);
+
+  act(() => {
+    void explorer.result.current.handleRefresh();
+  });
+  act(() => {
+    void explorer.result.current.handleRebuild();
+  });
+  expect(sweeps.map(({ scope }) => scope)).toEqual(["catch-up", "full"]);
+  expect(sweeps[0]?.signal.aborted).toBe(true);
+  expect(explorer.result.current.isRefreshing).toBe(true);
+
+  act(() => {
+    void explorer.result.current.handleRefresh();
+    void explorer.result.current.handleOpenCatchup();
+  });
+  expect(sweeps).toHaveLength(2);
+  expect(sweeps[1]?.signal.aborted).toBe(false);
+
+  await act(async () => {
+    sweeps[1]?.fail(new Error("listing unavailable"));
+  });
+  expect(explorer.result.current.isRefreshing).toBe(false);
+  expect(explorer.result.current.refreshError).toBe(
+    "Failed to refresh explorer.",
+  );
 });

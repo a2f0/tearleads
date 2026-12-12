@@ -1,7 +1,7 @@
 //! Canonical client SQLite schema catalog, migrations runner, and table ensure
 //! primitives over [`StoragePort`].
 //!
-//! Owns the 74 canonical client SQLite table definitions (66 regular client-SDK
+//! Owns the 76 canonical client SQLite table definitions (68 regular client-SDK
 //! tables, 6 external-content FTS5 virtual tables, `local_schema_migrations`,
 //! and `contact_projection`) and the append-only v1–v25 local schema migration
 //! runner. All operations execute synchronously over [`StoragePort`] inside
@@ -32,7 +32,7 @@ pub use migrations_registry::{
 use migrations_registry::{exec_plain, table_columns};
 use tables::TABLE_GROUPS;
 
-/// SQLite object kind matching `docs/database/sqlite.json`.
+/// SQLite object kind matching `generated/database/sqlite.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TableKind {
     /// Standard SQLite table (`CREATE TABLE ...`).
@@ -42,7 +42,7 @@ pub enum TableKind {
 }
 
 impl TableKind {
-    /// Lowercase string tag used by `docs/database/sqlite.json`.
+    /// Lowercase string tag used by `generated/database/sqlite.json`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -85,8 +85,8 @@ pub struct TableDefinition {
 
 const ENSURE_TABLES_SAVEPOINT: &str = "ensure_sql_tables";
 
-/// Returns every canonical SQLite table definition (all 74 tables in
-/// `docs/database/sqlite.json`), sorted canonically by table name.
+/// Returns every canonical SQLite table definition (all 76 tables in
+/// `generated/database/sqlite.json`), sorted canonically by table name.
 #[must_use]
 pub fn all_tables() -> Vec<&'static TableDefinition> {
     let mut tables: Vec<&'static TableDefinition> =
@@ -95,7 +95,7 @@ pub fn all_tables() -> Vec<&'static TableDefinition> {
     tables
 }
 
-/// Returns all 66 regular client-SDK tables (`TableCategory::ClientSdk`),
+/// Returns all 68 regular client-SDK tables (`TableCategory::ClientSdk`),
 /// sorted canonically by table name.
 #[must_use]
 pub fn client_sdk_tables() -> Vec<&'static TableDefinition> {
@@ -221,7 +221,7 @@ pub fn ensure_tables<S: StoragePort + ?Sized>(
     })
 }
 
-/// Migrates the local database and ensures all 66 regular client-SDK tables and
+/// Migrates the local database and ensures all 68 regular client-SDK tables and
 /// their 44 secondary indexes exist.
 ///
 /// # Errors
@@ -235,7 +235,7 @@ pub fn ensure_all_client_tables<S: StoragePort + ?Sized>(
     ensure_tables(storage, &tables, now_ms)
 }
 
-/// Migrates the local database and ensures every canonical table (all 66
+/// Migrates the local database and ensures every canonical table (all 68
 /// client-SDK tables, 6 external-content FTS5 virtual tables, and host
 /// projections) and index exists.
 ///
