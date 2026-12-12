@@ -9,6 +9,7 @@ import {
   documentPlacementIntentTables,
 } from "../../../sqlite/schema";
 import {
+  documentAvatarProjection,
   documentProjection,
   documentProjectionText,
 } from "../../../sqlite/schema/documentProjectionSchema";
@@ -55,6 +56,10 @@ export async function deleteStoredDocumentRows(input: {
   await tx
     .delete(documentProjectionText)
     .where(eq(documentProjectionText.localId, localId))
+    .run();
+  await tx
+    .delete(documentAvatarProjection)
+    .where(eq(documentAvatarProjection.localId, localId))
     .run();
   await deleteDocumentCalendarIndexInTransaction(lockedExecSql, localId);
   await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);

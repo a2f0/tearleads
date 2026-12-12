@@ -1,5 +1,6 @@
 import type { LoroList, LoroMap } from "@tearleads/loro";
 import type { ExecSql, SqlTableSchema } from "../sqlite/sqlSchema";
+import type { DocumentAttachment } from "./documentAttachment";
 import type {
   DocumentCalendarProjection,
   DocumentCalendarProjectionInput,
@@ -26,6 +27,12 @@ export interface ValidatedDocumentFields<TFields> {
 }
 
 export interface StoredDocumentState {
+  /**
+   * The attachment slot a list shows as the document's avatar, or null when
+   * it has none. Undefined for a kind whose projector records no avatars, so
+   * saving it writes nothing. Stored in `document_avatar_projection`.
+   */
+  avatarSlotId: string | null | undefined;
   documentKind: StoredDocumentKind;
   fieldValidationIssues: DocumentFieldValidationIssue[];
   structuredFields: Record<string, string>;
@@ -61,9 +68,16 @@ export interface DocumentProjectorInput {
   // The document's repeated rows (variables, readings, …), so a projector can
   // derive a count-based title. Absent for kinds that carry no row list.
   rows?: ReadonlyArray<DocumentRowSummary> | undefined;
+  // The document's attachments, so a projector can resolve its avatar.
+  attachments?: ReadonlyArray<DocumentAttachment> | undefined;
 }
 
 export interface DocumentProjection {
+  /**
+   * The attachment slot a list shows as the document's avatar, or null for
+   * none. Leave it undefined for a kind that has no avatars.
+   */
+  avatarSlotId?: string | null | undefined;
   fieldValidationIssues: ReadonlyArray<DocumentFieldValidationIssue>;
   structuredFields: Readonly<Record<string, string>>;
   title: string;

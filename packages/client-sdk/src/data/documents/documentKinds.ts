@@ -4,6 +4,7 @@ import {
   DEFAULT_DOCUMENT_KIND,
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
 } from "./documentConstants";
+import { getDocumentAttachments } from "./documentContent";
 import type {
   DocumentClientProjectionDefinition,
   DocumentClientProjectionDeleteInput,
@@ -148,6 +149,7 @@ function projectDefaultDocumentState(
 ): StoredDocumentState {
   if (input.documentKind === DEFAULT_DOCUMENT_KIND) {
     return {
+      avatarSlotId: undefined,
       documentKind: DEFAULT_DOCUMENT_KIND,
       fieldValidationIssues: [],
       structuredFields: {},
@@ -160,6 +162,7 @@ function projectDefaultDocumentState(
     input.structuredFields,
   );
   return {
+    avatarSlotId: undefined,
     documentKind: input.documentKind,
     fieldValidationIssues: validated.issues,
     structuredFields: { ...validated.fields },
@@ -173,6 +176,7 @@ function createStoredDocumentState(
   projection: DocumentProjection,
 ): StoredDocumentState {
   return {
+    avatarSlotId: projection.avatarSlotId,
     documentKind: input.documentKind,
     fieldValidationIssues: [...projection.fieldValidationIssues],
     structuredFields: { ...projection.structuredFields },
@@ -411,6 +415,7 @@ export function readStoredDocumentState(
     : [];
 
   return resolvedRegistry.projectStoredDocumentState({
+    attachments: getDocumentAttachments(doc),
     documentKind,
     structuredFields,
     text,

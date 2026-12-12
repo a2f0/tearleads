@@ -69,15 +69,11 @@ const archiveNode: ContainerNode = {
 
 function makeNoteRow(localId: string, name: string): ContainerItemRow {
   return {
+    ...noteRow,
     containerId: "archive-container",
-    createdAt: null,
     documentId: `${localId}-doc`,
-    documentKind: "note",
-    itemKind: "document",
     localId,
     name,
-    syncState: syncedContainerDocumentObjectSyncState,
-    updatedAt: null,
   };
 }
 const alphaDocRow = makeNoteRow("alpha-local", "Alpha Note");

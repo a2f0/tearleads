@@ -102,6 +102,8 @@ mod editing_sessions_tests;
 #[cfg(test)]
 mod keyring_tests;
 #[cfg(test)]
+mod materializer_avatar_tests;
+#[cfg(test)]
 mod materializer_tests;
 #[cfg(test)]
 mod projector_parity_tests;

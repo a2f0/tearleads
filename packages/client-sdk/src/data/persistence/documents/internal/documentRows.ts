@@ -15,7 +15,10 @@ import {
   documentProjectionText,
 } from "../../../sqlite/schema/documentProjectionSchema";
 import { documents } from "../../../sqlite/schema/documentRecordSchema";
-import { sqliteInsertBatchSize } from "../../../sqlite/sqliteBindBudget";
+import {
+  sqliteBatches as chunks,
+  sqliteInsertBatchSize,
+} from "../../../sqlite/sqliteBindBudget";
 import {
   type ClientSQLiteTransactionScope,
   getClientSQLitePersistenceRuntime,
@@ -25,6 +28,7 @@ import type { ExecSql } from "../../../sqlite/sqlSchema";
 import type { DocumentScope } from "../records";
 import { CLEARED_DOCUMENT_SYNC_FAILURE } from "../records/documentSyncFailurePersistence";
 import type { StoredDocumentRecord } from "../types";
+import { saveDocumentAvatarProjections } from "./documentAvatarProjectionRows";
 import {
   getProjectionDocumentKind,
   getProjectionIcon,
@@ -138,6 +142,7 @@ async function saveDocumentProjectionRows(input: {
       set: projectionTextRow,
     })
     .run();
+  await saveDocumentAvatarProjections(tx, [document]);
 }
 
 export async function createDocumentRowsIfAbsent(input: {
@@ -238,14 +243,6 @@ function excludedSet(
     set[key] = excludedValue(column);
   }
   return set;
-}
-
-function chunks<T>(values: ReadonlyArray<T>, size: number): T[][] {
-  const result: T[][] = [];
-  for (let offset = 0; offset < values.length; offset += size) {
-    result.push(values.slice(offset, offset + size));
-  }
-  return result;
 }
 
 // A row that omits an optional column leaves it untouched on update, so
@@ -360,6 +357,10 @@ export async function saveDocumentRowsBatch(input: {
         .run();
     }
   }
+  await saveDocumentAvatarProjections(
+    tx,
+    savedEntries.map(({ document }) => document),
+  );
   return saved;
 }
 

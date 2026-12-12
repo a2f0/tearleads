@@ -32,6 +32,7 @@ export const containerB: ContainerNode = {
 // initializer gives, and the tests spread it into orphaned and paged rows.
 export const alphaNoteRow: Extract<ContainerItemRow, { itemKind: "document" }> =
   {
+    avatar: null,
     containerId: containerA.id,
     createdAt: null,
     documentId: "alpha-doc",

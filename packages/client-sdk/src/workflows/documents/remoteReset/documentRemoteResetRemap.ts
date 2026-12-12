@@ -9,6 +9,7 @@ import {
   type DocumentProjectorRegistryInput,
   readStoredDocumentState,
 } from "../../../data/documents/documentKinds";
+import { saveDocumentAvatarProjections } from "../../../data/persistence/documents/internal/documentAvatarProjectionRows";
 import { deleteDocumentCalendarIndexInTransaction } from "../../../data/persistence/documents/internal/documentCalendarIndexPersistence";
 import { deleteDocumentSearchIndexInTransaction } from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
 import { CLEARED_DOCUMENT_SYNC_FAILURE } from "../../../data/persistence/documents/records/documentSyncFailurePersistence";
@@ -377,6 +378,9 @@ async function refreshMergedDocumentProjection(input: {
       set: { text: projected.text },
     })
     .run();
+  await saveDocumentAvatarProjections(tx, [
+    { avatarSlotId: projected.avatarSlotId, id: existingLocalId },
+  ]);
   // Deleting the search and calendar index rows marks the merged document for
   // re-indexing on the next backfill pass (which uses the host's projectors).
   await deleteDocumentSearchIndexInTransaction(lockedExecSql, existingLocalId);

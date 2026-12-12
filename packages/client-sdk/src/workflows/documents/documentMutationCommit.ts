@@ -169,6 +169,7 @@ function buildStoredDocumentRecord(input: {
   const documentState = readStoredDocumentState(currentDoc, documentProjectors);
   const record: StoredDocumentRecord = {
     id: currentRecord?.id ?? localId,
+    avatarSlotId: documentState.avatarSlotId,
     accessEpoch: nextAccessEpoch,
     accessStateHash: resolveNullableDocumentRuntimeField(
       patch,
