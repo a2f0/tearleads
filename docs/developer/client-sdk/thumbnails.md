@@ -85,9 +85,9 @@ after `image/` a sharer writes what they like, so any type not on it reads
 queued by uploads and downloads until that queue empties or the open
 database or setting changes.
 
-- A drawn source logs its time to draw, its time to store (which includes
-  creating the thumbnail table on first use and waiting for the source's
-  lock), and the size and type of its thumbnails:
+- A drawn source logs its total time (from opening its source), its time to
+  draw, its time to store (waiting for the source's lock included), and the
+  size and type of its thumbnails:
   `Thumbnails: drew image/png (2.4 MB) in 210 ms: render 205 ms, store 5 ms;
   39 KB of image/webp.`
 - A refused one logs why, with the decoder's error name where one refused it:
@@ -107,10 +107,10 @@ database or setting changes.
   refused, and failed, and each type's median and slowest time.
 
 The System Monitor keeps the last thousand lines, so a run logs only its
-first five drawn sources and first ten others one by one; the summary counts
-the rest. A cancelled draw is not a draw and logs nothing. Each draw is also
-timed on the DevTools Performance panel's **Thumbnails** track, which never
-leaves the device.
+first five drawn, first ten refused, and first ten failed sources one by one,
+so refusals never hide a failure; the summary counts the rest. A cancelled
+draw is not a draw and logs nothing. Each draw is also timed on the DevTools
+Performance panel's **Thumbnails** track, which never leaves the device.
 
 `subscribeDraws(listener)` announces every draw as a `ThumbnailDraw`, with
 its `trigger` (`ThumbnailDrawTrigger`: `commit` or `backfill`), a refusal's

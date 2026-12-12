@@ -255,3 +255,23 @@ test("a logger that rejects loses its line, never the draw", async () => {
     process.off("unhandledRejection", onRejection);
   }
 });
+
+test("refusals never use up the lines a failure would log", () => {
+  const { errors, logs, sink } = createSink();
+  const run = createThumbnailDrawRun("backfill", sink, () => 0);
+  for (let index = 0; index < 12; index += 1)
+    run.record({
+      elapsedMs: 1,
+      errorName: null,
+      outcome: "refused",
+      reason: "password-pdf",
+      sourceBytes: 1,
+      sourceType: "application/pdf",
+    });
+  run.record(failed(new Error("late failure")));
+  run.finish();
+  expect(errors).toHaveLength(1);
+  // Ten refusals, then the summary, which counts the two left out.
+  expect(logs).toHaveLength(11);
+  expect(logs.at(-1)).toContain("2 of their lines were left out.");
+});

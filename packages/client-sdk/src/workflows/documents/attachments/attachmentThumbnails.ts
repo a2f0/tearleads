@@ -126,7 +126,10 @@ async function renderSource(
 function storedDraw(
   rendering: Rendering,
   facts: ThumbnailDrawFacts,
-  renderMs: number,
+  {
+    renderMs,
+    storeMs,
+  }: { readonly renderMs: number; readonly storeMs: number },
 ): ThumbnailDrawMeasurement {
   if (rendering.status === "refused")
     return {
@@ -140,7 +143,7 @@ function storedDraw(
     ...facts,
     outcome: "drawn",
     renderMs,
-    storeMs: facts.elapsedMs - renderMs,
+    storeMs,
     thumbnailBytes: images.reduce((sum, image) => sum + image.byteLength, 0),
     // The renderer chooses its encoding: only well-known types keep their name.
     thumbnailType: reportedThumbnailSourceType(mimeType),
@@ -194,6 +197,8 @@ interface GenerateInput {
   readonly onDraw?: ((draw: ThumbnailDrawMeasurement) => void) | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly source: AttachmentThumbnailSource;
+  /** When the draw began, if before this call (opening its source, say). */
+  readonly startedAt?: number | undefined;
   readonly thumbnails: BlobThumbnailRuntime | undefined;
 }
 
@@ -205,9 +210,9 @@ interface DrawProgress {
 type DrawInput = GenerateInput & { readonly thumbnails: BlobThumbnailRuntime };
 
 // Draws and stores one source. Null when the work stopped, or the source was
-// reclaimed meanwhile: that was not a draw. Render time starts once the table
-// is ready; store time covers the rest: creating the table on first use, and
-// waiting for the source's lock.
+// reclaimed meanwhile: that was not a draw. Render time is the renderer's, and
+// store time is writing the files and record, waiting for the source's lock
+// included; the total also covers opening the source and creating the table.
 async function renderAndStore(
   input: DrawInput,
   renderer: BlobThumbnailRenderer,
@@ -231,6 +236,7 @@ async function renderAndStore(
   });
   const renderMs = readUserTimingClock() - renderStartedAt;
   progress.stage = "store";
+  const storeStartedAt = readUserTimingClock();
   const outcome = await storeThumbnails({
     blobStore,
     execSql,
@@ -240,7 +246,11 @@ async function renderAndStore(
     thumbnails,
   });
   if (outcome === "skipped") return null;
-  return { draw: storedDraw(rendering, facts(), renderMs), outcome };
+  const storeMs = readUserTimingClock() - storeStartedAt;
+  return {
+    draw: storedDraw(rendering, facts(), { renderMs, storeMs }),
+    outcome,
+  };
 }
 
 // Draws, stores, and reports one source. Reporting happens outside the
@@ -251,7 +261,7 @@ async function drawAndStore(
   mimeType: string,
 ): Promise<AttachmentThumbnailOutcome> {
   const { onDraw, signal, thumbnails } = input;
-  const startedAt = readUserTimingClock();
+  const startedAt = input.startedAt ?? readUserTimingClock();
   const facts = (): ThumbnailDrawFacts => ({
     elapsedMs: readUserTimingClock() - startedAt,
     sourceBytes: input.source.source.byteLength,
@@ -333,9 +343,11 @@ export async function drawHeldAttachmentThumbnails(
     return "failed";
   }
   if (!source) return "skipped";
+  // A drawn source's time includes opening it, as a failure to open does.
   return generateAttachmentThumbnails({
     ...input,
     source: { mimeType, source, storageKey },
+    startedAt,
   });
 }
 

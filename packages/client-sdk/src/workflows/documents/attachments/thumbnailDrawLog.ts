@@ -24,8 +24,12 @@ export interface ThumbnailDrawSink {
 // A backfill can visit thousands of sources, and the System Monitor keeps the
 // last thousand lines: a run logs only its first few draws one by one, and
 // its summary counts the rest.
-const DRAWN_LINES_PER_RUN = 5;
-const NOT_DRAWN_LINES_PER_RUN = 10;
+// Each outcome has its own budget, so refusals never hide a failure.
+const LINES_PER_RUN: Record<ThumbnailDrawMeasurement["outcome"], number> = {
+  drawn: 5,
+  failed: 10,
+  refused: 10,
+};
 const RUN_LABELS: Record<ThumbnailDrawTrigger, string> = {
   backfill: "A backfill pass",
   commit: "Uploads and downloads",
@@ -187,16 +191,13 @@ export function createThumbnailDrawRun(
       if (finished) return;
       quietly(() => sink.notify({ ...draw, trigger }));
       recordTiming(trigger, draw, clock());
+      tally[draw.outcome] += 1;
       if (draw.outcome === "drawn") {
-        tally.drawn += 1;
         const times = tally.drawnMs.get(draw.sourceType) ?? [];
         times.push(draw.elapsedMs);
         tally.drawnMs.set(draw.sourceType, times);
-      } else tally[draw.outcome === "failed" ? "failed" : "refused"] += 1;
-      const logged =
-        draw.outcome === "drawn"
-          ? tally.drawn <= DRAWN_LINES_PER_RUN
-          : tally.refused + tally.failed <= NOT_DRAWN_LINES_PER_RUN;
+      }
+      const logged = tally[draw.outcome] <= LINES_PER_RUN[draw.outcome];
       if (!logged) {
         tally.omitted += 1;
         return;
