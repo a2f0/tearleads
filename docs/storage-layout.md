@@ -146,9 +146,10 @@ any other, so thumbnails get their own `<sha256(namespace)>` directory.
 
 The device-local `blob_thumbnails` table records, per source key, whether its
 thumbnails are `ready` (with their encoding) or the source is `unrenderable`
-(too large, or the host could not draw it), so neither is drawn again. Backups
-skip the table and the namespace. The SDK queues thumbnails when it commits an
-upload or a download and draws them in the background. A backfill pass draws
+(too large, of a type that gets none, or the host could not draw it), so
+neither is drawn again. Backups skip the table and the namespace. The SDK
+queues thumbnails when it commits an upload or a download and draws them in
+the background. A backfill pass draws
 every held source without a row when a database opens or the setting is turned
 on. Turning the setting off stops drawing and keeps what was drawn. Reclaiming
 an orphaned source deletes its thumbnails and row under the same per-blob lock

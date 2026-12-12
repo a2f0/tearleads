@@ -9,8 +9,8 @@ import {
   BLOB_THUMBNAIL_SIZES,
   type BlobThumbnailRuntime,
   type BlobThumbnailSize,
+  blobThumbnailSourceType,
   blobThumbnailStorageKey,
-  isBlobThumbnailSourceType,
   type RenderedBlobThumbnails,
 } from "../../../data/blobs/blobThumbnails";
 import {
@@ -49,13 +49,17 @@ async function storeThumbnails(input: {
   readonly blobStore: BlobStore;
   readonly execSql: ExecSql;
   readonly rendered: RenderedBlobThumbnails | null;
+  readonly signal?: AbortSignal | undefined;
   readonly storageKey: string;
   readonly thumbnails: BlobThumbnailRuntime;
 }): Promise<AttachmentThumbnailOutcome> {
-  const { blobStore, execSql, rendered, storageKey, thumbnails } = input;
+  const { blobStore, execSql, rendered, signal, storageKey, thumbnails } =
+    input;
   // Under the source's lock, as orphan reclaim deletes it: a source already
   // reclaimed gets no thumbnails, and one reclaimed later loses them with it.
   return runSerializedDocumentBlobMutation(execSql, storageKey, async () => {
+    // Work stopped while it waited for the lock writes nothing.
+    if (signal?.aborted) return "skipped";
     if (!(await blobStore.openByteSource(storageKey))) return "skipped";
     if (rendered) {
       for (const [index, size] of BLOB_THUMBNAIL_SIZES.entries()) {
@@ -95,14 +99,15 @@ export async function generateAttachmentThumbnails(input: {
   readonly thumbnails: BlobThumbnailRuntime | undefined;
 }): Promise<AttachmentThumbnailOutcome> {
   const { blobStore, execSql, signal, thumbnails } = input;
-  const { mimeType, source, storageKey } = input.source;
+  const { source, storageKey } = input.source;
+  const mimeType = blobThumbnailSourceType(input.source.mimeType);
   const renderer = thumbnails?.renderer;
   if (
     !thumbnails ||
     !renderer ||
     !thumbnails.isEnabled() ||
     mimeType === null ||
-    !isBlobThumbnailSourceType(mimeType)
+    signal?.aborted
   )
     return "skipped";
   await ensureBlobThumbnailTables(execSql);
@@ -112,16 +117,30 @@ export async function generateAttachmentThumbnails(input: {
       : usableRendering(
           await renderer.render({ edges: EDGES, mimeType, signal, source }),
         );
-  if (signal?.aborted) return "skipped";
   const outcome = await storeThumbnails({
     blobStore,
     execSql,
     rendered,
+    signal,
     storageKey,
     thumbnails,
   });
   if (outcome === "ready") thumbnails.notifyChanged(storageKey);
   return outcome;
+}
+
+/**
+ * Records a held source whose type gets no thumbnail as unrenderable, so the
+ * backfill, which lists candidates by a looser type match, passes it over.
+ */
+export async function recordUndrawnAttachment(input: {
+  readonly blobStore: BlobStore;
+  readonly execSql: ExecSql;
+  readonly storageKey: string;
+  readonly thumbnails: BlobThumbnailRuntime;
+}): Promise<void> {
+  await ensureBlobThumbnailTables(input.execSql);
+  await storeThumbnails({ ...input, rendered: null });
 }
 
 /**
@@ -172,8 +191,17 @@ export async function readAttachmentThumbnail(input: {
     blobThumbnailStorageKey(storageKey, size),
   );
   if (bytes) return { bytes, mimeType };
-  await runSerializedSqlMutation(execSql, (lockedExecSql) =>
-    deleteBlobThumbnailRow(lockedExecSql, storageKey),
-  );
+  // Under the source's lock, so a redraw that lands meanwhile keeps its row.
+  await runSerializedDocumentBlobMutation(execSql, storageKey, async () => {
+    if (
+      await thumbnails.store.readBytes(
+        blobThumbnailStorageKey(storageKey, size),
+      )
+    )
+      return;
+    await runSerializedSqlMutation(execSql, (lockedExecSql) =>
+      deleteBlobThumbnailRow(lockedExecSql, storageKey),
+    );
+  });
   return null;
 }

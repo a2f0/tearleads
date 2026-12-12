@@ -1,5 +1,8 @@
 import type { BlobStore } from "../../../data/blobs/blobContracts";
-import type { BlobThumbnailRuntime } from "../../../data/blobs/blobThumbnails";
+import {
+  type BlobThumbnailRuntime,
+  isBlobThumbnailSourceType,
+} from "../../../data/blobs/blobThumbnails";
 import {
   type BlobThumbnailCandidate,
   countBlobThumbnailCandidates,
@@ -8,7 +11,10 @@ import {
 } from "../../../data/persistence/documents/attachmentThumbnailRows";
 import { errorMessage } from "../../../data/shared/errorMessage";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { generateAttachmentThumbnails } from "./attachmentThumbnails";
+import {
+  generateAttachmentThumbnails,
+  recordUndrawnAttachment,
+} from "./attachmentThumbnails";
 
 const THUMBNAIL_BACKFILL_BATCH_SIZE = 16;
 
@@ -48,6 +54,15 @@ async function drawCandidate(
   const { blobStore, execSql, thumbnails } = input;
   const { mimeType, storageKey } = candidate;
   try {
+    if (!isBlobThumbnailSourceType(mimeType)) {
+      await recordUndrawnAttachment({
+        blobStore,
+        execSql,
+        storageKey,
+        thumbnails,
+      });
+      return;
+    }
     const source = await blobStore.openByteSource(storageKey);
     if (source)
       await generateAttachmentThumbnails({

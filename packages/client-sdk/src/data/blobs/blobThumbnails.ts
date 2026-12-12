@@ -18,15 +18,25 @@ export const BLOB_THUMBNAIL_SIZES: ReadonlyArray<BlobThumbnailSize> = [
 export const BLOB_THUMBNAIL_MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 
 /**
- * Images and PDFs get thumbnails: an image itself, a PDF its first page. SVG
- * is left out: it is a document that can carry scripts and references, not
- * pixels, and a sharer chooses the type.
+ * The type a source is drawn as, or null when it gets no thumbnail. Images get
+ * one (the image itself) and PDFs (their first page). SVG does not: it is a
+ * document that can carry scripts and references, not pixels. A sharer
+ * chooses the type, so it is read as MIME types are compared: without case,
+ * parameters, or surrounding space.
  */
+export function blobThumbnailSourceType(
+  mimeType: string | null,
+): string | null {
+  const essence = mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (essence === "application/pdf") return essence;
+  return essence.startsWith("image/") && essence !== "image/svg+xml"
+    ? essence
+    : null;
+}
+
+/** Whether a source of this type gets thumbnails. */
 export function isBlobThumbnailSourceType(mimeType: string | null): boolean {
-  if (mimeType === "application/pdf") return true;
-  return (
-    mimeType?.startsWith("image/") === true && mimeType !== "image/svg+xml"
-  );
+  return blobThumbnailSourceType(mimeType) !== null;
 }
 
 /**
@@ -89,6 +99,11 @@ export interface BlobThumbnailRuntime {
   readonly notifyChanged: (storageKey: string) => void;
   /** Null when the host draws no thumbnails. */
   readonly renderer: BlobThumbnailRenderer | null;
+  /**
+   * Aborted when the open database or the setting changes, or the client is
+   * disposed. Work queued before then reads it to stop.
+   */
+  readonly scopeSignal: () => AbortSignal;
   /** The identity's thumbnail namespace, bound to the current session. */
   readonly store: BlobStore;
 }

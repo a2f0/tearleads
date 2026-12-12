@@ -38,6 +38,9 @@ export class Thumbnails {
   private state: ThumbnailBackfillState;
   private access: ThumbnailRuntimeAccess | null = null;
   private disposed = false;
+  // Aborted when the setting or the open database changes, or on dispose, so
+  // draws queued before then stop.
+  private scope = new AbortController();
   private readonly controllers = new Map<number, AbortController>();
   private readonly backfillListeners = createListenerSet();
   private readonly changeListeners = createListenerSet<[string]>();
@@ -64,6 +67,7 @@ export class Thumbnails {
   setEnabled(enabled: boolean): void {
     if (enabled === this.setting) return;
     this.setting = enabled;
+    this.resetScope();
     const phase = this.state.phase;
     this.send({ enabled: this.drawing, type: "settingChanged" });
     // The setting changed even when the backfill phase did not.
@@ -110,6 +114,7 @@ export class Thumbnails {
         isEnabled: () => this.drawing,
         notifyChanged: (storageKey) => this.changeListeners.notify(storageKey),
         renderer: this.renderer,
+        scopeSignal: () => this.scope.signal,
         store,
       };
       this.runtimes.set(store, runtime);
@@ -124,14 +129,22 @@ export class Thumbnails {
 
   /** @internal The open database and identity, or null while none is ready. */
   databaseChanged(databaseKey: string | null): void {
+    if (databaseKey !== this.state.databaseKey) this.resetScope();
     this.send({ databaseKey, type: "databaseChanged" });
   }
 
   /** @internal Ends any pass and ignores later events; the client is going away. */
   dispose(): void {
     this.disposed = true;
+    this.scope.abort();
     for (const controller of this.controllers.values()) controller.abort();
     this.controllers.clear();
+  }
+
+  private resetScope(): void {
+    if (this.disposed) return;
+    this.scope.abort();
+    this.scope = new AbortController();
   }
 
   private get drawing(): boolean {

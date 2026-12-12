@@ -10,7 +10,7 @@ import { ensureBlobThumbnailTables } from "../../../src/data/persistence/documen
 import { sqlDocumentsPersistence } from "../../../src/data/persistence/documents/documentsPersistence";
 import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
 
-export const NOW = "2026-12-11T00:00:00.000Z";
+const NOW = "2026-12-11T00:00:00.000Z";
 
 export function bytes(...values: number[]): BlobBytes {
   return new Uint8Array(values);
@@ -47,6 +47,7 @@ export function createThumbnails(
     isEnabled: () => enabled,
     notifyChanged: (storageKey) => changed.push(storageKey),
     renderer,
+    scopeSignal: () => new AbortController().signal,
     store: createMemoryBlobStore(),
   };
   return { changed, thumbnails };

@@ -41,7 +41,7 @@ test("backfill draws held committed and pending sources without a record", async
       mimeType: "text/plain",
       storageKey: "c-text",
     });
-    // An SVG is a document, not pixels: it gets no thumbnail.
+    // An SVG is a document, not pixels: recorded as unrenderable, never drawn.
     await insertProjectedAttachment(execSql, {
       mimeType: "image/svg+xml",
       storageKey: "c-vector",
@@ -85,8 +85,8 @@ test("backfill draws held committed and pending sources without a record", async
       "application/pdf",
       "image/heic",
     ]);
-    expect(result).toEqual({ done: 4, total: 4 });
-    expect(progress.at(0)).toEqual({ done: 0, total: 4 });
+    expect(result).toEqual({ done: 5, total: 5 });
+    expect(progress.at(0)).toEqual({ done: 0, total: 5 });
     expect(
       (await thumbnailRows(execSql)).map(({ status, storage_key }) => [
         storage_key,
@@ -95,6 +95,7 @@ test("backfill draws held committed and pending sources without a record", async
     ).toEqual([
       ["a-photo", "ready"],
       ["b-pdf", "ready"],
+      ["c-vector", "unrenderable"],
       ["d-pending", "ready"],
       ["f-done", "unrenderable"],
     ]);
@@ -223,5 +224,53 @@ test("a render the pass no longer wants is handed the signal and discarded", asy
         blobThumbnailStorageKey("photo", "small"),
       ),
     ).toBeNull();
+  });
+});
+
+test("backfill draws by the normalized type and records rejected types once", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    for (const key of ["shouty", "vector", "pdf-params"])
+      await blobStore.writeBytes(key, bytes(1));
+    await insertProjectedAttachment(execSql, {
+      mimeType: "IMAGE/PNG",
+      storageKey: "shouty",
+    });
+    await insertProjectedAttachment(execSql, {
+      mimeType: "image/SVG+XML; charset=utf-8",
+      storageKey: "vector",
+    });
+    await insertProjectedAttachment(execSql, {
+      mimeType: "application/pdf; version=1.7",
+      storageKey: "pdf-params",
+    });
+    const { renderer, requests } = createRenderer();
+    const { thumbnails } = createThumbnails(renderer);
+    const pass = () =>
+      backfillAttachmentThumbnails({
+        blobStore,
+        execSql,
+        log: () => undefined,
+        signal: new AbortController().signal,
+        thumbnails,
+      });
+
+    expect(await pass()).toEqual({ done: 3, total: 3 });
+    expect(requests.map((request) => request.mimeType)).toEqual([
+      "application/pdf",
+      "image/png",
+    ]);
+    expect(
+      (await thumbnailRows(execSql)).map(({ status, storage_key }) => [
+        storage_key,
+        status,
+      ]),
+    ).toEqual([
+      ["pdf-params", "ready"],
+      ["shouty", "ready"],
+      ["vector", "unrenderable"],
+    ]);
+    // Nothing is listed again.
+    expect(await pass()).toEqual({ done: 0, total: 0 });
   });
 });

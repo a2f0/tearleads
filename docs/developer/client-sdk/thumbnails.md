@@ -21,8 +21,10 @@ It returns one encoded image per edge, with their shared `mimeType`
 (`RenderedBlobThumbnails`), or `null` when it cannot draw the source. The SDK
 asks it to draw only the types `isBlobThumbnailSourceType` accepts, `image/*`
 other than SVG and `application/pdf`, and only sources up to 64 MiB. An SVG is
-a document that can carry scripts, not pixels, so it gets none. A host without a
-renderer, such as the CLI, draws nothing.
+a document that can carry scripts, not pixels, so it gets none. The sharer
+chooses the type, so the SDK compares it without case, parameters, or
+surrounding space, and hands the renderer that normalized type. A host without
+a renderer, such as the CLI, draws nothing.
 
 The SDK hands the renderer attachments other people shared, before anyone
 opens them, so treat every source as untrusted. Draw off the main thread where
@@ -44,7 +46,9 @@ renderer is present:
 
 - Committing an upload or a download queues its thumbnails. Queued draws run
   one at a time in the background and read each source back from the blob
-  store. The upload or sync does not wait for them.
+  store. The upload or sync does not wait for them. Draws still queued when
+  the setting or the open database changes, or the client is disposed, write
+  nothing.
 - A backfill pass draws every held attachment that has no thumbnail record.
   It runs when a database opens or the setting is turned on.
   `requestBackfill()` starts a pass, or one more after the pass under way.
@@ -52,10 +56,10 @@ renderer is present:
   loses its record when read, so the next pass draws it again.
 
 Turning the setting off stops drawing and aborts a running pass. Thumbnails
-already drawn are kept and still read. A source the renderer cannot draw is
-recorded as unrenderable and not tried again; a renderer that throws leaves no
-record, so the next pass tries again. Reclaiming an orphaned attachment
-deletes its thumbnails with it.
+already drawn are kept and still read. A source the renderer cannot draw, or
+whose type gets no thumbnail, is recorded as unrenderable and not tried again;
+a renderer that throws leaves no record, so the next pass tries again.
+Reclaiming an orphaned attachment deletes its thumbnails with it.
 
 ## Reading and watching
 

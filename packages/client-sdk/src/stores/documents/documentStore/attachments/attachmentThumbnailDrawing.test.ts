@@ -25,8 +25,14 @@ import { createDocumentStoreState } from "../state";
 import { hydrateAttachmentBlobs } from "./attachmentHydration";
 import { settledAttachmentThumbnails } from "./attachmentThumbnailDrawing";
 
-/** A renderer that records each draw, held until `gate` resolves. */
-function createThumbnails(gate: Promise<void> = Promise.resolve()): {
+/**
+ * A renderer that records each draw, held until `gate` resolves, in a scope
+ * that `scope` aborts.
+ */
+function createThumbnails(
+  gate: Promise<void> = Promise.resolve(),
+  scope = new AbortController(),
+): {
   drawn: string[];
   thumbnails: BlobThumbnailRuntime;
 } {
@@ -47,6 +53,7 @@ function createThumbnails(gate: Promise<void> = Promise.resolve()): {
       isEnabled: () => true,
       notifyChanged: () => undefined,
       renderer,
+      scopeSignal: () => scope.signal,
       store: createMemoryBlobStore(),
     },
   };
@@ -241,6 +248,44 @@ test("a downloaded attachment is drawn once its copy is committed", async () => 
 
     expect(drawn).toEqual(["image/jpeg"]);
     expect(await readyThumbnailKeys(execSql)).toEqual(["served-copy"]);
+  } finally {
+    close();
+  }
+});
+
+test("draws queued before the scope ends write nothing", async () => {
+  const { close, execSql } = await createTestExecSql("thumbnail-scope-end");
+  try {
+    await ensureDeferredBirthSchema(execSql);
+    const gate = Promise.withResolvers<void>();
+    const scope = new AbortController();
+    const { drawn, thumbnails } = createThumbnails(gate.promise, scope);
+    const runtime = offlineAttachRuntime({
+      blobStore: createMemoryBlobStore(),
+      canAttach: true,
+      execSql,
+    });
+    const store = createDocumentStore(
+      "thumbnail-scoped-note",
+      { ...runtime, infra: { ...runtime.infra, thumbnails } },
+      defaultDocumentsPersistence,
+      null,
+      "",
+      "note",
+    );
+    expect(await store.ensureInitialized()).toBe(true);
+
+    await store.attachFiles([
+      file("first.png", "image/png", new Uint8Array([1])),
+      file("second.png", "image/png", new Uint8Array([2])),
+    ]);
+    // The setting or the database changes while the first is being drawn.
+    scope.abort();
+    gate.resolve();
+    await settledAttachmentThumbnails(thumbnails);
+
+    expect(drawn).toEqual(["image/png"]);
+    expect(await readyThumbnailKeys(execSql)).toEqual([]);
   } finally {
     close();
   }

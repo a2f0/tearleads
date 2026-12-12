@@ -70,8 +70,10 @@ export async function deleteBlobThumbnailRow(
   return deleted.length > 0;
 }
 
-// Held attachments, committed or still uploading, whose type gets a thumbnail
-// (the SQL twin of `isBlobThumbnailSourceType`) and that have no row yet.
+// Held attachments, committed or still uploading, that have no row yet and
+// whose type may get a thumbnail. The match is looser than
+// `isBlobThumbnailSourceType`, which decides: the backfill records a type it
+// rejects as unrenderable, so the source is not listed again.
 const CANDIDATES_FROM = `
   FROM (
     SELECT storage_key, mime_type
@@ -81,9 +83,8 @@ const CANDIDATES_FROM = `
     SELECT storage_key, mime_type
     FROM document_pending_attachments
   ) AS source
-  WHERE ((source.mime_type LIKE 'image/%'
-          AND source.mime_type <> 'image/svg+xml')
-         OR source.mime_type = 'application/pdf')
+  WHERE (lower(trim(source.mime_type)) LIKE 'image/%'
+         OR lower(trim(source.mime_type)) LIKE 'application/pdf%')
     AND NOT EXISTS (
       SELECT 1 FROM blob_thumbnails AS thumbnail
       WHERE thumbnail.storage_key = source.storage_key

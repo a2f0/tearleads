@@ -65,6 +65,6 @@ test("the client backfills an identity's held attachments into its thumbnail nam
     expect(await sdk.thumbnails.read("photo", "large")).not.toBeNull();
   } finally {
     sdk.dispose();
-    close();
+    await close();
   }
 });

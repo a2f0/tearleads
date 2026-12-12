@@ -20,15 +20,18 @@ const drawQueues = new WeakMap<BlobThumbnailRuntime, Promise<void>>();
 async function drawSource(
   state: DocumentStoreState,
   thumbnails: BlobThumbnailRuntime,
+  signal: AbortSignal,
   { mimeType, storageKey }: CommittedAttachmentSource,
 ): Promise<void> {
   const { blobStore, execSql } = state.runtime.infra;
   try {
+    if (signal.aborted) return;
     const source = await blobStore.openByteSource(storageKey);
     if (!source) return;
     await generateAttachmentThumbnails({
       blobStore,
       execSql,
+      signal,
       source: { mimeType, source, storageKey },
       thumbnails,
     });
@@ -56,12 +59,14 @@ export function queueCommittedAttachmentThumbnails(
     ({ mimeType }) => mimeType !== null && isBlobThumbnailSourceType(mimeType),
   );
   if (drawable.length === 0) return;
+  // Draws queued before the setting or the open database changes stop.
+  const signal = thumbnails.scopeSignal();
   const previous = drawQueues.get(thumbnails) ?? Promise.resolve();
   drawQueues.set(
     thumbnails,
     previous.then(async () => {
       for (const source of drawable)
-        await drawSource(state, thumbnails, source);
+        await drawSource(state, thumbnails, signal, source);
     }),
   );
 }

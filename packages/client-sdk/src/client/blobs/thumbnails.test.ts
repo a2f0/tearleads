@@ -152,3 +152,20 @@ test("after dispose no pass starts and listeners hear nothing", () => {
   expect(thumbnails.backfill).toEqual({ status: "waiting" });
   expect(notified).toBe(0);
 });
+
+test("a setting or database change, or dispose, ends the drawing scope", () => {
+  const thumbnails = new Thumbnails(renderer);
+  const runtime = thumbnails.runtimeFor(createMemoryBlobStore());
+  const scopes = [runtime.scopeSignal()];
+  thumbnails.databaseChanged("db-1");
+  const opened = runtime.scopeSignal();
+  scopes.push(opened);
+  // The same database again keeps the scope.
+  thumbnails.databaseChanged("db-1");
+  expect(runtime.scopeSignal()).toBe(opened);
+  thumbnails.setEnabled(false);
+  scopes.push(runtime.scopeSignal());
+  thumbnails.dispose();
+  expect(scopes.map((scope) => scope.aborted)).toEqual([true, true, true]);
+  expect(runtime.scopeSignal().aborted).toBe(true);
+});
