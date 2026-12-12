@@ -27,6 +27,8 @@ import { useLog } from "../logging/LogProvider";
 import { useSyncMode } from "../sync-mode/SyncModeProvider";
 import { createPrincipalHistoryKeyProvider } from "./principalHistoryKeyProvider";
 import { useServerEventsBinding } from "./serverEventsBinding";
+import { appThumbnailOptions } from "./thumbnails/appThumbnailOptions";
+import { useThumbnailPreferenceSync } from "./thumbnails/thumbnailPreference";
 import { useApiNetworkFailureDiagnostics } from "./useApiNetworkFailureDiagnostics";
 import { useApiVersionDiagnostics } from "./useApiVersionDiagnostics";
 import { useTearleadsExternalValue } from "./useTearleadsSubscription";
@@ -263,6 +265,7 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
       // Every new organization is born with the Explorer Trash bin in the same
       // provisioning transaction as the org itself.
       provisionedSystemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS,
+      ...appThumbnailOptions(),
     });
     // Apply the persisted preference before the first runtime.input() (read
     // below), so the initial render and every child provider mount consistent
@@ -312,6 +315,7 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
   }, [syncEnabled, tearleads]);
 
   useNetworkStatusBinding(tearleads, hostConfig.createNetworkStatus, log);
+  useThumbnailPreferenceSync(tearleads.thumbnails);
   useNetworkTransitionLog(tearleads);
   useApiVersionDiagnostics(tearleads.apiVersion, hostConfig.diagnostics);
   useApiNetworkFailureDiagnostics(tearleads, hostConfig.diagnostics);
