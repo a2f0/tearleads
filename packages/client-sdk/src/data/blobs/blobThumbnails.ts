@@ -121,6 +121,18 @@ export function isBareErrorName(name: unknown): name is string {
 }
 
 /**
+ * What a thumbnail log line says was thrown: its name, never its message (a
+ * decoder's or pdf.js's text can quote the file, and SQLite's or the blob
+ * store's can name a storage key). A name that is not a bare identifier, or a
+ * thrown value that is not an `Error`, reads `Error`.
+ */
+export function reportedErrorName(error: unknown): string {
+  return error instanceof Error && isBareErrorName(error.name)
+    ? error.name
+    : "Error";
+}
+
+/**
  * A renderer's refusal as a draw reports it. An unknown reason reads
  * `unspecified`, and an error name that is not a bare identifier is dropped,
  * so a host cannot put its own text in a line.

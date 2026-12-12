@@ -1,6 +1,6 @@
 import {
-  isBareErrorName,
   isBlobThumbnailSourceType,
+  reportedErrorName,
   type ThumbnailDrawRun,
 } from "../../../../workflows/blobs";
 import { drawHeldAttachmentThumbnails } from "../../../../workflows/documents";
@@ -125,11 +125,7 @@ export function queueCommittedAttachmentThumbnails(
       await drawSource(state, thumbnails, queue, signal, source).catch(
         (error: unknown) =>
           state.runtime.util.log(
-            `Thumbnails: a queued draw stopped unexpectedly: ${
-              error instanceof Error && isBareErrorName(error.name)
-                ? error.name
-                : "Error"
-            }`,
+            `Thumbnails: a queued draw stopped unexpectedly: ${reportedErrorName(error)}`,
           ),
       );
       settleDraw(queue);

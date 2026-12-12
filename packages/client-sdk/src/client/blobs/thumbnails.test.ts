@@ -233,3 +233,30 @@ test("each draw is announced and logged through the host's log", async () => {
     expect(lines).toEqual([expect.stringMatching(line)]);
   }
 });
+
+test("a backfill that stops logs only the error's name", async () => {
+  const thumbnails = new Thumbnails(renderer);
+  const lines: string[] = [];
+  thumbnails.bindRuntime({
+    log: (message) => lines.push(message),
+    logError: (message) => lines.push(message),
+    workflowInput: () => ({
+      infra: {
+        blobStore: createMemoryBlobStore(),
+        dbStatus: "ready",
+        documentProjectors: defaultDocumentProjectorRegistry,
+        execSql: async () => {
+          throw new Error("no such table near storage key photo-key-42");
+        },
+        thumbnails: thumbnails.runtimeFor(createMemoryBlobStore()),
+      },
+    }),
+  });
+  try {
+    thumbnails.databaseChanged("db-1");
+    await untilIdle(thumbnails);
+    expect(lines).toEqual(["Thumbnails: backfill stopped: Error"]);
+  } finally {
+    thumbnails.dispose();
+  }
+});

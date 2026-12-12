@@ -3,7 +3,7 @@ import {
   type BlobThumbnailRenderer,
   type BlobThumbnailRuntime,
   type BlobThumbnailSize,
-  isBareErrorName,
+  reportedErrorName,
   type ThumbnailDraw,
 } from "../../data/blobs/blobThumbnails";
 import { createListenerSet } from "../../data/shared/listenerSet";
@@ -232,15 +232,8 @@ export class Thumbnails {
       });
     } catch (error) {
       // A database that closed mid-pass ends it; the next one starts afresh.
-      // Only the name: SQLite's or the blob store's text can name a key.
       if (!signal.aborted)
-        access.log(
-          `Thumbnails: backfill stopped: ${
-            error instanceof Error && isBareErrorName(error.name)
-              ? error.name
-              : "Error"
-          }`,
-        );
+        access.log(`Thumbnails: backfill stopped: ${reportedErrorName(error)}`);
     }
   }
 }

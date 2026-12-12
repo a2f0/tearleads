@@ -1,6 +1,6 @@
 import {
   BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
-  isBareErrorName,
+  reportedErrorName,
   type ThumbnailDraw,
   type ThumbnailDrawMeasurement,
   type ThumbnailDrawRun,
@@ -78,14 +78,6 @@ function describeSource(draw: ThumbnailDrawMeasurement): string {
   return `${draw.sourceType} (${size})`;
 }
 
-// Only the name of what was thrown, never its message: a decoder's or pdf.js's
-// text can quote the file, and the blob store's or SQLite's can name a key.
-function describeError(error: unknown): string {
-  return error instanceof Error && isBareErrorName(error.name)
-    ? error.name
-    : "Error";
-}
-
 /** The line one draw logs. */
 export function describeThumbnailDraw(draw: ThumbnailDrawMeasurement): string {
   const source = describeSource(draw);
@@ -98,7 +90,7 @@ export function describeThumbnailDraw(draw: ThumbnailDrawMeasurement): string {
       return `Thumbnails: did not draw ${source} after ${elapsed}: ${REASON_LABELS[draw.reason]}${cause}.`;
     }
     case "failed":
-      return `Thumbnails: could not draw ${source} while ${STAGE_LABELS[draw.stage]}, after ${elapsed}; a later pass tries again: ${describeError(draw.error)}`;
+      return `Thumbnails: could not draw ${source} while ${STAGE_LABELS[draw.stage]}, after ${elapsed}; a later pass tries again: ${reportedErrorName(draw.error)}`;
   }
 }
 
