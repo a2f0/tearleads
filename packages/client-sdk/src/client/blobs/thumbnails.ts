@@ -143,14 +143,14 @@ export class Thumbnails {
   }
 
   /**
-   * @internal Ends the drawing for the current database: queued draws and any
-   * pass stop, and the backfill waits for the next database. Like
-   * `Tearleads.dispose()`, which the app calls at every identity change, it
-   * leaves the facade usable, so the next identity's database draws again.
+   * @internal Ends the current scope's drawing: queued draws and any pass
+   * stop. Like `Tearleads.dispose()`, which the app calls at every identity
+   * change, it leaves the facade usable: the next identity's database starts
+   * a pass, and should the change fail, a request still runs one here.
    */
   dispose(): void {
     this.resetScope();
-    this.send({ databaseKey: null, type: "databaseChanged" });
+    this.send({ type: "stopped" });
   }
 
   private resetScope(): void {

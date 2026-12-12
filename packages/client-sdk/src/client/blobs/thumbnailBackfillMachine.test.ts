@@ -138,4 +138,33 @@ describe("thumbnail backfill machine", () => {
     expect(waiting.effects).toEqual([{ run: 1, type: "start" }]);
     expect(waiting.state.phase).toEqual({ status: "idle" });
   });
+  test("stopping ends the pass but keeps the database, so a request runs another", () => {
+    const { effects, state } = play(initialThumbnailBackfillState(true), [
+      { databaseKey: "db-1", type: "databaseChanged" },
+      { type: "requested" },
+      { type: "stopped" },
+      // The stopped pass finishing late changes nothing.
+      { run: 1, type: "finished" },
+    ]);
+    expect(effects).toEqual([
+      { run: 1, type: "start" },
+      { run: 1, type: "abort" },
+    ]);
+    expect(state).toMatchObject({
+      databaseKey: "db-1",
+      phase: { status: "idle" },
+      rerunRequested: false,
+    });
+    const requested = transitionThumbnailBackfill(state, { type: "requested" });
+    expect(requested.effects).toEqual([{ run: 2, type: "start" }]);
+  });
+
+  test("stopping while off or waiting changes no phase", () => {
+    for (const enabled of [false, true]) {
+      const initial = initialThumbnailBackfillState(enabled);
+      const { effects, state } = play(initial, [{ type: "stopped" }]);
+      expect(effects).toEqual([]);
+      expect(state.phase).toBe(initial.phase);
+    }
+  });
 });

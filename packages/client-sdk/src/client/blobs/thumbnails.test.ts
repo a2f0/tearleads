@@ -153,14 +153,17 @@ test("dispose stops the pass under way, and the next database draws again", asyn
     thumbnails.databaseChanged("db-1");
     expect(thumbnails.backfill.status).toBe("running");
     thumbnails.dispose();
-    expect(thumbnails.backfill).toEqual({ status: "waiting" });
+    expect(thumbnails.backfill).toEqual({ status: "idle" });
     release();
 
     const statuses: string[] = [];
     thumbnails.subscribe(() => statuses.push(thumbnails.backfill.status));
     thumbnails.setEnabled(false);
+    expect(statuses).toEqual(["off"]);
+    thumbnails.dispose();
+    expect(thumbnails.backfill).toEqual({ status: "off" });
     thumbnails.setEnabled(true);
-    expect(statuses).toEqual(["off", "waiting"]);
+    expect(statuses.slice(0, 2)).toEqual(["off", "running"]);
     thumbnails.databaseChanged("db-2");
     await waitFor(
       () => thumbnails.backfill.status === "idle",
