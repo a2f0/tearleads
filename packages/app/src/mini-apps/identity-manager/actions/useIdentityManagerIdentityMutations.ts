@@ -22,7 +22,10 @@ export function useIdentityManagerIdentityMutations({
   clearSessionError: () => void;
   clearSessions: () => void;
   destroyKey: IdentityContextValue["destroyKey"];
-  /** The session names a user: it has signed in, or was signed out, since. */
+  /**
+   * The session names a user whose first sign-in is not still owed: it has
+   * signed in, or was signed out, since.
+   */
   hasAccountSession: boolean;
   logError: LogContextValue["logError"];
   signingFingerprint: string | null;
@@ -92,7 +95,7 @@ export function useIdentityManagerIdentityMutations({
         : null;
   // A sign-in or registration the autopilot gave up on leaves the person at
   // these controls, so its reason shows beside them until they act. Once the
-  // session names a user the reason is stale: a sign-in has landed since.
+  // session has an account the reason is stale: a sign-in has landed since.
   const { registration } = useAutoProvisioningStatus();
   const autoFailure =
     !hasAccountSession && registration.status === "failed"

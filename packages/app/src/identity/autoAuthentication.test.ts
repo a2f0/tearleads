@@ -193,6 +193,22 @@ describe("runAutoAuthentication", () => {
     expect(ready.calls).toEqual(["bootstrap", "register"]);
   });
 
+  test("a registration that fails once nothing is left to run still reports as one", async () => {
+    const { currentRef, logged, run } = autoAuthenticationRun({
+      authentication: "register",
+      registerCurrentIdentity: async () => {
+        // The database goes away under the request, so nothing can run next.
+        currentRef.current = { ...currentRef.current, authentication: null };
+        throw new Error("registration refused");
+      },
+    });
+    expect(await run()).toEqual({
+      message: "Failed to auto-register identity",
+      status: "failed",
+    });
+    expect(logged).toEqual(["Failed to auto-register identity"]);
+  });
+
   test("a first sign-in, or a recovered key, only logs in after bootstrap", async () => {
     for (const overrides of [
       { authentication: "initial-sign-in" },

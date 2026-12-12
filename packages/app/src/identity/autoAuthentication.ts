@@ -120,8 +120,13 @@ export interface AutoAuthenticationState {
   readonly recovered: boolean;
 }
 
+/** Whether what the autopilot can run now, if anything, is a login alone. */
 function signsInOnly(state: AutoAuthenticationState): boolean {
-  return state.recovered || state.authentication !== "register";
+  return (
+    state.recovered ||
+    state.authentication === "initial-sign-in" ||
+    state.authentication === "device-sign-in"
+  );
 }
 
 /** Why a login that was refused, rather than one that threw, was. */
