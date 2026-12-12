@@ -1,5 +1,5 @@
 import { spyOn } from "bun:test";
-import type { SentryPrivacyConfig } from "../combined/privacy";
+import type { SentryPrivacyConfig } from "../core/privacyCore";
 import { createBrowserDiagnostics, type WebDiagnostics } from "./browser";
 
 /** A production web config whose one admitted script is `/chunk-abc123.js`. */
