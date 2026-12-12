@@ -133,6 +133,13 @@ export interface RefreshRootContainerLike {
 function resolveActiveRootChildLaneParentId(
   state: RemoteHydrationRefreshState,
 ): string | null | undefined {
+  return resolveReconciledRootId(state) ?? state.runtime.state.containerId;
+}
+
+/** The viewer's own server root, once the tree holds it. */
+function resolveReconciledRootId(
+  state: RemoteHydrationRefreshState,
+): string | null {
   const organizationId = state.runtime.auth.organizationId ?? null;
   if (organizationId !== null) {
     for (const { container } of state.containersById.values()) {
@@ -147,7 +154,42 @@ function resolveActiveRootChildLaneParentId(
     }
   }
 
-  return state.runtime.state.containerId;
+  return null;
+}
+
+// One pass can return before the lane is listed: it joined a crawl already
+// in flight, which queues the lane for the next one, or the crawl it started
+// only reconciled the root. A third covers both in a row.
+const ROOT_CHILD_LISTING_ATTEMPTS = 3;
+
+/** When a container's child lane was last listed to its end, if ever. */
+export type RootChildLaneCheckReader = (
+  rootContainerId: string,
+) => Promise<string | null>;
+
+/**
+ * Lists the account root's child lane until its check marker, which a
+ * listing writes only once the server reports the lane drained, is newer
+ * than this call. A failed request, a root still missing from the tree, and a
+ * crawl that listed other lanes all leave the marker behind, so each reads as
+ * "not listed" and never as "the root has no such child".
+ */
+async function confirmRootChildListing(input: {
+  list: () => Promise<void>;
+  readCheckedAt: RootChildLaneCheckReader;
+  state: RemoteHydrationRefreshState;
+}): Promise<boolean> {
+  const { state } = input;
+  const startedAt = Date.now();
+  for (let attempt = 0; attempt < ROOT_CHILD_LISTING_ATTEMPTS; attempt += 1) {
+    await input.list();
+    if (!canRefreshRemoteHydration(state)) return false;
+    const rootContainerId = resolveReconciledRootId(state);
+    if (!rootContainerId) continue;
+    const checkedAt = await input.readCheckedAt(rootContainerId);
+    if (checkedAt !== null && Date.parse(checkedAt) >= startedAt) return true;
+  }
+  return false;
 }
 
 function queueAllRemoteHydrationParentIds(state: RemoteHydrationRefreshState) {
@@ -210,7 +252,10 @@ export function refreshAllRemoteHydration(input: {
 }
 
 export function refreshRootRemoteHydration(input: {
+  confirmRootChildListing?: boolean | undefined;
   includeActiveRootChildLane?: boolean | undefined;
+  /** Reads the root child lane's check marker; confirmation needs it. */
+  readRootChildLaneCheckedAt?: RootChildLaneCheckReader | undefined;
   parentIds?: ReadonlyArray<string | null> | undefined;
   requestHydration: RemoteHydrationRequester;
   state: RemoteHydrationRefreshState;
@@ -233,14 +278,20 @@ export function refreshRootRemoteHydration(input: {
     // sync badges for the whole poll window — the sidebar "You"/Trash flicker. The
     // stored watermark still surfaces Trash (a cold cache lists in full; a later
     // arrival advances the child lane past it).
-    const activeRootChildLaneParentId =
-      resolveActiveRootChildLaneParentId(state);
-    return requestHydration({
-      followDiscoveredParentLanes: false,
-      parentIds: activeRootChildLaneParentId
-        ? [null, activeRootChildLaneParentId]
-        : [null],
-    }).then(() => true);
+    const list = () => {
+      const activeRootChildLaneParentId =
+        resolveActiveRootChildLaneParentId(state);
+      return requestHydration({
+        followDiscoveredParentLanes: false,
+        parentIds: activeRootChildLaneParentId
+          ? [null, activeRootChildLaneParentId]
+          : [null],
+      });
+    };
+    if (!input.confirmRootChildListing) return list().then(() => true);
+    const readCheckedAt = input.readRootChildLaneCheckedAt;
+    if (!readCheckedAt) return Promise.resolve(false);
+    return confirmRootChildListing({ list, readCheckedAt, state });
   }
 
   // Automatic catch-up and the shared_with_you discovery event only need the
