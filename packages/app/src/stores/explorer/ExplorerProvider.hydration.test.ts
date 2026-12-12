@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import {
   createContainerDocumentObjectSyncState,
   createContainerContentsStore as createExplorerStore,
-  createInitializedContainerMetadataDocument,
   defaultDocumentsPersistence,
   defaultContainerContentsPersistence as defaultExplorerPersistence,
   type DocumentRecord as StoredDocumentRecord,
@@ -12,25 +11,25 @@ import {
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
-  createContainerParentLaneBatchMock,
   createContainerWriterProjectionFixture,
   createMockApiClient,
 } from "@tearleads/test-utils";
 import {
   ensureContainerTables,
   ensureDocumentTables,
-  listContainersResponse,
   listedContainer,
   loadContainers,
-  saveContainer,
-  saveDocumentRecord,
 } from "../../../test/helpers/explorer-provider/explorerProviderFixtures";
 import {
   createSqlRuntime,
   runtimeWithPatch,
 } from "../../../test/helpers/explorer-provider/explorerProviderHarness";
+import {
+  closeExplorerRuntime,
+  createContainerTreeLanes,
+  saveListedContainer,
+} from "../../../test/helpers/explorer-provider/explorerSessionFixtures";
 import { createSignedExplorerDirectory } from "../../../test/helpers/explorer-provider/signedExplorerDirectory";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
 
@@ -59,148 +58,58 @@ test("explorer hydration repairs stale local timestamps for remote containers wi
     },
   };
 
-  async function saveStaleRemoteContainer(input: {
-    id: string;
-    metadataAccessStateHash: string;
-    metadataDocumentId: string;
-    name: string;
-    parentId: string | null;
-  }) {
-    const { initialUpdate } = await createInitializedContainerMetadataDocument(
-      input.id,
-      {
-        icon: null,
-        name: input.name,
-      },
-    );
-    await saveContainer(
-      runtime.infra.execSql,
-      {
-        id: input.id,
-        icon: null,
-        metadataDocumentId: input.metadataDocumentId,
-        name: input.name,
-        organizationId: "org-2",
-        parentId: input.parentId,
-      },
-      {
-        localUpdatedAt: staleLocalUpdatedAt,
-        serverTimestamps: {
-          createdAt: remoteUpdatedAt,
-          updatedAt: remoteUpdatedAt,
-        },
-      },
-    );
-    await saveDocumentRecord(
-      runtime.infra.execSql,
-      {
-        appKind: "container-metadata",
-        localId: input.id,
-      },
-      {
-        accessEpoch: 1,
-        accessStateHash: input.metadataAccessStateHash,
-        documentId: input.metadataDocumentId,
-        id: input.id,
-        lastCommitLsn: null,
-        metadataUpdates: bytesToBase64(initialUpdate),
-        snapshotEndVersion: "",
-      },
-      staleLocalUpdatedAt,
-    );
-  }
+  const sharedRoot = listedContainer({
+    id: "shared-root-container",
+    metadataAccessEpoch: 1,
+    metadataAccessStateHash: "shared-root-access-state-hash-1",
+    metadataDocumentId: "shared-root-metadata-document",
+    organizationId: "org-2",
+    parentId: null,
+    updatedAt: remoteUpdatedAt,
+  });
+  const sharedChild = listedContainer({
+    id: "shared-child-container",
+    metadataAccessEpoch: 1,
+    metadataAccessStateHash: "shared-child-access-state-hash-1",
+    metadataDocumentId: "shared-child-metadata-document",
+    organizationId: "org-2",
+    parentId: "shared-root-container",
+    updatedAt: remoteUpdatedAt,
+  });
+  const sharedChildB = listedContainer({
+    id: "shared-child-container-b",
+    metadataAccessEpoch: 1,
+    metadataAccessStateHash: "shared-child-b-access-state-hash-1",
+    metadataDocumentId: "shared-child-b-metadata-document",
+    organizationId: "org-2",
+    parentId: "shared-root-container",
+    updatedAt: remoteUpdatedAt,
+  });
+  const remoteContainers = [sharedRoot, sharedChild, sharedChildB];
 
   runtime = runtimeWithPatch(runtime, {
     apiClient: createMockApiClient({
       ...runtime.apiClient,
-      ...(await createSignedExplorerDirectory([
-        {
-          id: "shared-root-container",
-          organizationId: "org-2",
-          metadataDocumentId: "shared-root-metadata-document",
-        },
-        {
-          id: "shared-child-container",
-          metadataDocumentId: "shared-child-metadata-document",
-          organizationId: "org-2",
-          parentId: "shared-root-container",
-        },
-        {
-          id: "shared-child-container-b",
-          metadataDocumentId: "shared-child-b-metadata-document",
-          organizationId: "org-2",
-          parentId: "shared-root-container",
-        },
-      ])),
-      listContainerParentLanes: createContainerParentLaneBatchMock(
-        async (options) =>
-          options.parentId === null || options.parentId === undefined
-            ? listContainersResponse([
-                listedContainer({
-                  id: "shared-root-container",
-                  metadataAccessEpoch: 1,
-                  metadataAccessStateHash: "shared-root-access-state-hash-1",
-                  metadataDocumentId: "shared-root-metadata-document",
-                  organizationId: "org-2",
-                  parentId: null,
-                  updatedAt: remoteUpdatedAt,
-                }),
-              ])
-            : listContainersResponse(
-                options.parentId === "shared-root-container"
-                  ? [
-                      listedContainer({
-                        id: "shared-child-container",
-                        metadataAccessEpoch: 1,
-                        metadataAccessStateHash:
-                          "shared-child-access-state-hash-1",
-                        metadataDocumentId: "shared-child-metadata-document",
-                        organizationId: "org-2",
-                        parentId: "shared-root-container",
-                        updatedAt: remoteUpdatedAt,
-                      }),
-                      listedContainer({
-                        id: "shared-child-container-b",
-                        metadataAccessEpoch: 1,
-                        metadataAccessStateHash:
-                          "shared-child-b-access-state-hash-1",
-                        metadataDocumentId: "shared-child-b-metadata-document",
-                        organizationId: "org-2",
-                        parentId: "shared-root-container",
-                        updatedAt: remoteUpdatedAt,
-                      }),
-                    ]
-                  : [],
-              ),
-      ),
+      ...(await createSignedExplorerDirectory(remoteContainers)),
+      listContainerParentLanes: createContainerTreeLanes(remoteContainers),
     }),
     isAuthenticated: true,
     online: true,
   });
 
   try {
-    await ensureContainerTables(runtime.infra.execSql);
-    await ensureDocumentTables(runtime.infra.execSql);
-    await saveStaleRemoteContainer({
-      id: "shared-root-container",
-      metadataAccessStateHash: "shared-root-access-state-hash-1",
-      metadataDocumentId: "shared-root-metadata-document",
-      name: "/",
-      parentId: null,
-    });
-    await saveStaleRemoteContainer({
-      id: "shared-child-container",
-      metadataAccessStateHash: "shared-child-access-state-hash-1",
-      metadataDocumentId: "shared-child-metadata-document",
+    const { execSql } = runtime.infra;
+    const stale = { localUpdatedAt: staleLocalUpdatedAt };
+    await ensureContainerTables(execSql);
+    await ensureDocumentTables(execSql);
+    await saveListedContainer(execSql, sharedRoot, { ...stale, name: "/" });
+    await saveListedContainer(execSql, sharedChild, {
+      ...stale,
       name: "Shared child",
-      parentId: "shared-root-container",
     });
-    await saveStaleRemoteContainer({
-      id: "shared-child-container-b",
-      metadataAccessStateHash: "shared-child-b-access-state-hash-1",
-      metadataDocumentId: "shared-child-b-metadata-document",
+    await saveListedContainer(execSql, sharedChildB, {
+      ...stale,
       name: "Shared child B",
-      parentId: "shared-root-container",
     });
 
     const createdStore = createExplorerStore(runtime, persistence);
@@ -263,12 +172,7 @@ test("explorer hydration repairs stale local timestamps for remote containers wi
       "shared-child-container-b",
     ]);
   } finally {
-    if (store) {
-      store.updateRuntime(
-        runtimeWithPatch(runtime, { dbStatus: "terminated" }),
-      );
-    }
-    runtime.close();
+    closeExplorerRuntime(runtime, store);
   }
 });
 
@@ -294,21 +198,16 @@ test("explorer hydration reconciles a restored local-only root into the authenti
     apiClient: createMockApiClient({
       ...runtime.apiClient,
       getContainerWriterProjection: async () => rootProjection,
-      listContainerParentLanes: createContainerParentLaneBatchMock(
-        async (options) =>
-          options.parentId === null || options.parentId === undefined
-            ? listContainersResponse([
-                listedContainer({
-                  id: "remote-root",
-                  metadataAccessEpoch: 1,
-                  metadataAccessStateHash: "remote-root-access-state-hash-1",
-                  metadataDocumentId: "remote-root-metadata-document",
-                  organizationId: "org-remote",
-                  parentId: null,
-                }),
-              ])
-            : listContainersResponse(),
-      ),
+      listContainerParentLanes: createContainerTreeLanes([
+        listedContainer({
+          id: "remote-root",
+          metadataAccessEpoch: 1,
+          metadataAccessStateHash: "remote-root-access-state-hash-1",
+          metadataDocumentId: "remote-root-metadata-document",
+          organizationId: "org-remote",
+          parentId: null,
+        }),
+      ]),
     }),
     encapsulationKeyPair: localKeyPair,
     isAuthenticated: true,
@@ -409,11 +308,6 @@ test("explorer hydration reconciles a restored local-only root into the authenti
       id: "local-note",
     });
   } finally {
-    if (store) {
-      store.updateRuntime(
-        runtimeWithPatch(runtime, { dbStatus: "terminated" }),
-      );
-    }
-    runtime.close();
+    closeExplorerRuntime(runtime, store);
   }
 });

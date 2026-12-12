@@ -3,113 +3,57 @@ import {
   createContainerDocumentObjectSyncState,
   createContainerContentsDocumentsRuntime as createExplorerDocumentsRuntime,
   createContainerContentsStore as createExplorerStore,
-  createInitializedContainerMetadataDocument,
   defaultDocumentsPersistence,
   defaultContainerContentsPersistence as defaultExplorerPersistence,
   openDocumentStore,
   waitForDomainSyncCoordinatorToSettle,
 } from "@tearleads/client-sdk";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  createContainerParentLaneBatchMock as batchParentLanes,
-  createMockApiClient,
-} from "@tearleads/test-utils";
+import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
+import { createMockApiClient } from "@tearleads/test-utils";
 import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
 import {
-  createExplorerMetadataContainerProjection,
   ensureContainerTables,
   ensureDocumentTables,
-  listContainersResponse,
   listedContainer,
   loadContainers,
   readSqlRowValue,
   saveContainer,
-  saveDocumentRecord,
 } from "../../../test/helpers/explorer-provider/explorerProviderFixtures";
 import {
   createExplorerContainerApiHarness,
   createSqlRuntime,
   runtimeWithPatch,
 } from "../../../test/helpers/explorer-provider/explorerProviderHarness";
+import {
+  closeExplorerRuntime,
+  createContainerTreeLanes,
+  createExplorerSession,
+  saveLocalRootContainer,
+} from "../../../test/helpers/explorer-provider/explorerSessionFixtures";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
 
 test("explorer store flushes an offline child-container write after network reconnect", async () => {
   let runtime = await createSqlRuntime();
-  const localKeyPair = generateKemSeedAndKeyPair();
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
+  const session = await createExplorerSession("org-1");
   const harness = createExplorerContainerApiHarness([
-    await createExplorerMetadataContainerProjection({
-      containerId: "root-container",
-      encapsulationPublicKey: localKeyPair.publicKey,
-      organizationId: "org-1",
-      signerKeyFingerprint: signingFingerprint,
-      signerPrivateKey: signingKeyPair.signingPrivateKey,
-      userId: "user-1",
-    }),
+    await session.projection("root-container"),
   ]);
 
   runtime = runtimeWithPatch(runtime, {
+    ...session.runtimePatch,
     apiClient: createMockApiClient({
       ...runtime.apiClient,
       ...harness.apiClient,
-      getUserIdentity: async (requestedUserId: string) => ({
-        encapsulationKeyFingerprint: await toFingerprint(
-          localKeyPair.publicKey,
-        ),
-        encapsulationPublicKey: bytesToBase64(localKeyPair.publicKey),
-        signingKeyFingerprint: signingFingerprint,
-        signingPublicKey: bytesToBase64(signingKeyPair.signingPublicKey),
-        userId: requestedUserId,
-      }),
+      getUserIdentity: session.getUserIdentity,
     }),
-    encapsulationKeyPair: localKeyPair,
-    isAuthenticated: true,
     online: false,
-    organizationId: "org-1",
-    signingFingerprint,
-    signingKeyPair,
-    userId: "user-1",
   });
   try {
     await ensureContainerTables(runtime.infra.execSql);
     await ensureDocumentTables(runtime.infra.execSql);
-    const { initialUpdate: rootInitialUpdate } =
-      await createInitializedContainerMetadataDocument("root-container", {
-        icon: null,
-        name: "/",
-      });
-    await saveContainer(runtime.infra.execSql, {
-      id: "root-container",
-      organizationId: "org-1",
-      parentId: null,
-      metadataDocumentId: "root-metadata-document",
-      name: "/",
-      icon: null,
-    });
-    await saveDocumentRecord(
+    await saveLocalRootContainer(
       runtime.infra.execSql,
-      {
-        appKind: "container-metadata",
-        localId: "root-container",
-      },
-      {
-        accessEpoch: 1,
-        accessStateHash: "root-access-state-hash-1",
-        documentId: "root-metadata-document",
-        id: "root-container",
-        lastCommitLsn: null,
-        metadataUpdates: bytesToBase64(rootInitialUpdate),
-        snapshotEndVersion: "",
-      },
-      new Date("2026-04-25T00:00:00.000Z").toISOString(),
+      "root-access-state-hash-1",
     );
 
     const store = createExplorerStore(runtime);
@@ -280,32 +224,18 @@ test("explorer store queues authenticated child create when parent has no remote
       1,
     );
   } finally {
-    if (store) {
-      store.updateRuntime(
-        runtimeWithPatch(runtime, { dbStatus: "terminated" }),
-      );
-    }
-    runtime.close();
+    closeExplorerRuntime(runtime, store);
   }
 });
 
 test("explorer sync primes local document stores after login", async () => {
   let runtime = await createSqlRuntime();
-  const localKeyPair = generateKemSeedAndKeyPair();
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
-  const rootProjection = await createExplorerMetadataContainerProjection({
-    containerId: "root-container",
-    metadataDocumentId: "root-metadata-document",
-    encapsulationPublicKey: localKeyPair.publicKey,
-    organizationId: "org-1",
-    signerKeyFingerprint: signingFingerprint,
-    signerPrivateKey: signingKeyPair.signingPrivateKey,
-    userId: "user-1",
-  });
-  const harness = createExplorerContainerApiHarness([rootProjection]);
+  const session = await createExplorerSession("org-1");
+  const harness = createExplorerContainerApiHarness([
+    await session.projection("root-container", {
+      metadataDocumentId: "root-metadata-document",
+    }),
+  ]);
   const firstPrime = createDeferred();
   const rootProof = createDeferred();
   let store: ReturnType<typeof createExplorerStore> | null = null;
@@ -345,6 +275,7 @@ test("explorer sync primes local document stores after login", async () => {
     expect(importedDocumentStore.getSnapshot().documentId).toBeNull();
 
     runtime = runtimeWithPatch(runtime, {
+      ...session.runtimePatch,
       apiClient: createMockApiClient({
         ...runtime.apiClient,
         ...harness.apiClient,
@@ -352,29 +283,17 @@ test("explorer sync primes local document stores after login", async () => {
           await rootProof.promise;
           return harness.apiClient.getContainerWriterProjection(id);
         },
-        getUserIdentity: async (requestedUserId: string) => ({
-          encapsulationKeyFingerprint: await toFingerprint(
-            localKeyPair.publicKey,
-          ),
-          encapsulationPublicKey: bytesToBase64(localKeyPair.publicKey),
-          signingKeyFingerprint: signingFingerprint,
-          signingPublicKey: bytesToBase64(signingKeyPair.signingPublicKey),
-          userId: requestedUserId,
-        }),
-        listContainerParentLanes: batchParentLanes(async (options) =>
-          options.parentId === null || options.parentId === undefined
-            ? listContainersResponse([
-                listedContainer({
-                  id: "root-container",
-                  metadataAccessEpoch: 1,
-                  metadataAccessStateHash: "root-access-state-hash-1",
-                  metadataDocumentId: "root-metadata-document",
-                  organizationId: "org-1",
-                  parentId: null,
-                }),
-              ])
-            : listContainersResponse(),
-        ),
+        getUserIdentity: session.getUserIdentity,
+        listContainerParentLanes: createContainerTreeLanes([
+          listedContainer({
+            id: "root-container",
+            metadataAccessEpoch: 1,
+            metadataAccessStateHash: "root-access-state-hash-1",
+            metadataDocumentId: "root-metadata-document",
+            organizationId: "org-1",
+            parentId: null,
+          }),
+        ]),
       }),
       util: {
         ...runtime.util,
@@ -384,13 +303,6 @@ test("explorer sync primes local document stores after login", async () => {
         },
       },
       auth: { ...runtime.auth, rootContainerId: "root-container" },
-      encapsulationKeyPair: localKeyPair,
-      isAuthenticated: true,
-      online: true,
-      organizationId: "org-1",
-      signingFingerprint,
-      signingKeyPair,
-      userId: "user-1",
     });
 
     store.updateRuntime(runtime);
@@ -429,11 +341,6 @@ test("explorer sync primes local document stores after login", async () => {
       }),
     ]);
   } finally {
-    if (store) {
-      store.updateRuntime(
-        runtimeWithPatch(runtime, { dbStatus: "terminated" }),
-      );
-    }
-    runtime.close();
+    closeExplorerRuntime(runtime, store);
   }
 });

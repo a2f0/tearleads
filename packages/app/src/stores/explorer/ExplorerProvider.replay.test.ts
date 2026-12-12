@@ -1,88 +1,48 @@
 import { expect, test } from "bun:test";
 import {
   createContainerContentsStore as createExplorerStore,
-  createInitializedContainerMetadataDocument,
   defaultContainerContentsPersistence as defaultExplorerPersistence,
 } from "@tearleads/client-sdk";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createContainerParentLaneBatchMock,
   createMockApiClient,
 } from "@tearleads/test-utils";
 import {
-  createExplorerMetadataContainerProjection,
   ensureContainerTables,
   ensureDocumentTables,
   type ListedContainer,
   listContainersResponse,
   listedContainer,
   loadContainers,
-  saveContainer,
-  saveDocumentRecord,
 } from "../../../test/helpers/explorer-provider/explorerProviderFixtures";
 import {
   createExplorerContainerApiHarness,
   createSqlRuntime,
   runtimeWithPatch,
 } from "../../../test/helpers/explorer-provider/explorerProviderHarness";
+import {
+  closeExplorerRuntime,
+  createContainerTreeLanes,
+  createExplorerSession,
+  saveLocalRootContainer,
+} from "../../../test/helpers/explorer-provider/explorerSessionFixtures";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
 
 test("explorer sync replays moved local containers from disk after restart and login", async () => {
   let runtime = await createSqlRuntime();
-  const localKeyPair = generateKemSeedAndKeyPair();
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
-  const rootProjection = await createExplorerMetadataContainerProjection({
-    containerId: "root-container",
-    encapsulationPublicKey: localKeyPair.publicKey,
-    organizationId: "org-1",
-    signerKeyFingerprint: signingFingerprint,
-    signerPrivateKey: signingKeyPair.signingPrivateKey,
-    userId: "user-1",
-  });
-  const harness = createExplorerContainerApiHarness([rootProjection]);
+  const session = await createExplorerSession("org-1");
+  const harness = createExplorerContainerApiHarness([
+    await session.projection("root-container"),
+  ]);
   let firstStore: ReturnType<typeof createExplorerStore> | null = null;
   let secondStore: ReturnType<typeof createExplorerStore> | null = null;
 
   try {
     await ensureContainerTables(runtime.infra.execSql);
     await ensureDocumentTables(runtime.infra.execSql);
-    const { initialUpdate: rootInitialUpdate } =
-      await createInitializedContainerMetadataDocument("root-container", {
-        icon: null,
-        name: "/",
-      });
-    await saveContainer(runtime.infra.execSql, {
-      id: "root-container",
-      organizationId: "org-1",
-      parentId: null,
-      metadataDocumentId: "root-metadata-document",
-      name: "/",
-      icon: null,
-    });
-    await saveDocumentRecord(
+    await saveLocalRootContainer(
       runtime.infra.execSql,
-      {
-        appKind: "container-metadata",
-        localId: "root-container",
-      },
-      {
-        accessEpoch: 1,
-        accessStateHash: "root-access-state-hash-1",
-        documentId: "root-metadata-document",
-        id: "root-container",
-        lastCommitLsn: null,
-        metadataUpdates: bytesToBase64(rootInitialUpdate),
-        snapshotEndVersion: "",
-      },
-      new Date("2026-04-25T00:00:00.000Z").toISOString(),
+      "root-access-state-hash-1",
     );
 
     const offlineRuntime = runtimeWithPatch(runtime, {
@@ -151,41 +111,22 @@ test("explorer sync replays moved local containers from disk after restart and l
     );
 
     runtime = runtimeWithPatch(runtime, {
+      ...session.runtimePatch,
       apiClient: createMockApiClient({
         ...runtime.apiClient,
         ...harness.apiClient,
-        getUserIdentity: async (requestedUserId: string) => ({
-          encapsulationKeyFingerprint: await toFingerprint(
-            localKeyPair.publicKey,
-          ),
-          encapsulationPublicKey: bytesToBase64(localKeyPair.publicKey),
-          signingKeyFingerprint: signingFingerprint,
-          signingPublicKey: bytesToBase64(signingKeyPair.signingPublicKey),
-          userId: requestedUserId,
-        }),
-        listContainerParentLanes: createContainerParentLaneBatchMock(
-          async (options) =>
-            options.parentId === null || options.parentId === undefined
-              ? listContainersResponse([
-                  listedContainer({
-                    id: "root-container",
-                    metadataAccessEpoch: 1,
-                    metadataAccessStateHash: "root-access-state-hash-1",
-                    metadataDocumentId: "root-metadata-document",
-                    organizationId: "org-1",
-                    parentId: null,
-                  }),
-                ])
-              : listContainersResponse(),
-        ),
+        getUserIdentity: session.getUserIdentity,
+        listContainerParentLanes: createContainerTreeLanes([
+          listedContainer({
+            id: "root-container",
+            metadataAccessEpoch: 1,
+            metadataAccessStateHash: "root-access-state-hash-1",
+            metadataDocumentId: "root-metadata-document",
+            organizationId: "org-1",
+            parentId: null,
+          }),
+        ]),
       }),
-      encapsulationKeyPair: localKeyPair,
-      isAuthenticated: true,
-      online: true,
-      organizationId: "org-1",
-      signingFingerprint,
-      signingKeyPair,
-      userId: "user-1",
     });
 
     secondStore = createExplorerStore(runtime);
@@ -231,57 +172,21 @@ test("explorer sync replays moved local containers from disk after restart and l
       )?.parentId,
     ).toBe(targetB.id);
   } finally {
-    if (firstStore) {
-      firstStore.updateRuntime(
-        runtimeWithPatch(runtime, { dbStatus: "terminated" }),
-      );
-    }
-    if (secondStore) {
-      secondStore.updateRuntime(
-        runtimeWithPatch(runtime, { dbStatus: "terminated" }),
-      );
-    }
-    runtime.close();
+    closeExplorerRuntime(runtime, firstStore, secondStore);
   }
 });
 
 test("explorer sync creates queued local containers parent before child", async () => {
   const runtime = await createSqlRuntime();
-  const localKeyPair = generateKemSeedAndKeyPair();
+  const session = await createExplorerSession("org-1");
   let store: ReturnType<typeof createExplorerStore> | null = null;
 
   try {
     await ensureContainerTables(runtime.infra.execSql);
     await ensureDocumentTables(runtime.infra.execSql);
-    const { initialUpdate: rootInitialUpdate } =
-      await createInitializedContainerMetadataDocument("root-container", {
-        icon: null,
-        name: "/",
-      });
-    await saveContainer(runtime.infra.execSql, {
-      id: "root-container",
-      organizationId: "org-1",
-      parentId: null,
-      metadataDocumentId: "root-metadata-document",
-      name: "/",
-      icon: null,
-    });
-    await saveDocumentRecord(
+    await saveLocalRootContainer(
       runtime.infra.execSql,
-      {
-        appKind: "container-metadata",
-        localId: "root-container",
-      },
-      {
-        accessEpoch: 1,
-        accessStateHash: "stale-root-access-state-hash",
-        documentId: "root-metadata-document",
-        id: "root-container",
-        lastCommitLsn: null,
-        metadataUpdates: bytesToBase64(rootInitialUpdate),
-        snapshotEndVersion: "",
-      },
-      new Date("2026-04-25T00:00:00.000Z").toISOString(),
+      "stale-root-access-state-hash",
     );
 
     const createdStore = createExplorerStore(runtime);
@@ -307,19 +212,8 @@ test("explorer sync creates queued local containers parent before child", async 
       throw new Error("Expected local container create chain.");
     }
 
-    const signingKeyPair = generateSigningSeedAndKeyPair();
-    const signingFingerprint = await toFingerprint(
-      signingKeyPair.signingPublicKey,
-    );
     const harness = createExplorerContainerApiHarness([
-      await createExplorerMetadataContainerProjection({
-        containerId: "root-container",
-        encapsulationPublicKey: localKeyPair.publicKey,
-        organizationId: "org-1",
-        signerKeyFingerprint: signingFingerprint,
-        signerPrivateKey: signingKeyPair.signingPrivateKey,
-        userId: "user-1",
-      }),
+      await session.projection("root-container"),
     ]);
     const remoteContainers = new Map<string, ListedContainer>([
       [
@@ -335,29 +229,15 @@ test("explorer sync creates queued local containers parent before child", async 
       ],
     ]);
     const authenticatedRuntime = runtimeWithPatch(runtime, {
+      ...session.runtimePatch,
       apiClient: createMockApiClient({
         ...runtime.apiClient,
         ...harness.apiClient,
-        getUserIdentity: async (requestedUserId: string) => ({
-          encapsulationKeyFingerprint: await toFingerprint(
-            localKeyPair.publicKey,
-          ),
-          encapsulationPublicKey: bytesToBase64(localKeyPair.publicKey),
-          signingKeyFingerprint: signingFingerprint,
-          signingPublicKey: bytesToBase64(signingKeyPair.signingPublicKey),
-          userId: requestedUserId,
-        }),
+        getUserIdentity: session.getUserIdentity,
         listContainerParentLanes: createContainerParentLaneBatchMock(async () =>
           listContainersResponse(Array.from(remoteContainers.values())),
         ),
       }),
-      encapsulationKeyPair: localKeyPair,
-      isAuthenticated: true,
-      online: true,
-      organizationId: "org-1",
-      signingFingerprint,
-      signingKeyPair,
-      userId: "user-1",
     });
 
     createdStore.updateRuntime(authenticatedRuntime);
@@ -431,11 +311,6 @@ test("explorer sync creates queued local containers parent before child", async 
       )?.metadataDocumentId,
     ).toBe(grandchildNode.id);
   } finally {
-    if (store) {
-      store.updateRuntime(
-        runtimeWithPatch(runtime, { dbStatus: "terminated" }),
-      );
-    }
-    runtime.close();
+    closeExplorerRuntime(runtime, store);
   }
 });
