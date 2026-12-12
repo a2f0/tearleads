@@ -27,3 +27,17 @@ export function bucketLabel(
 export function elapsedLabel(ms: number): string {
   return bucketLabel(ms, ELAPSED_BUCKETS, "gte-30s");
 }
+
+/** Fixed phrasings, each with the label it is reported as. */
+export type Phrasings = ReadonlyArray<readonly [string, string]>;
+
+/**
+ * The label of the phrasing `message` starts with, else `other`. Nothing
+ * after the prefix is kept.
+ */
+export function phrasingLabel(message: string, phrasings: Phrasings): string {
+  const trimmed = message.trim();
+  return (
+    phrasings.find(([prefix]) => trimmed.startsWith(prefix))?.[1] ?? "other"
+  );
+}

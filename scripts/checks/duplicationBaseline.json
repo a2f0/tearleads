@@ -323,7 +323,7 @@
     "packages/crypto/src/keying/userDeviceState": 387,
     "packages/crypto/src/keying/writeHeader": 350,
     "packages/crypto/src/principalState": 285,
-    "packages/diagnostics/src/client": 152,
+    "packages/diagnostics/src/client": 150,
     "packages/loro/src": 182,
     "packages/metrics/scripts": 157,
     "packages/metrics/src": 795,

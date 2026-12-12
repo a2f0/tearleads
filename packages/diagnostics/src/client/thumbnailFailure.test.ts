@@ -264,3 +264,21 @@ test("the browser client sends thumbnail events only with consent", async () => 
     { consented: () => consented },
   );
 });
+
+test("an error thrown outside the app's bundle is sent without a stack", async () => {
+  // As when pdf.js's worker or the browser's decoder throws.
+  const foreign = new Error(`Worker was destroyed ${secret}`);
+  foreign.stack = `Error: ${foreign.message}\n    at terminate (https://cdn.example/pdf.worker.mjs:4:2)`;
+  await withBrowserDiagnostics(async (diagnostics, bodies) => {
+    diagnostics.reportThumbnailFailure?.(failure({ error: foreign }));
+    await diagnostics.dispose();
+
+    const [event] = sentEvents(bodies);
+    expect(sentEvents(bodies)).toHaveLength(1);
+    expect(event.exception.values[0].type).toBe("ThumbnailError");
+    expect(event.exception.values[0].stacktrace).toBeUndefined();
+    expect(event.tags.thumbnail_message).toBe("pdf-worker-destroyed");
+    expect(bodies.join("\n")).not.toContain(secret);
+    expect(bodies.join("\n")).not.toContain("cdn.example");
+  });
+});

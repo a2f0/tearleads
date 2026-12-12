@@ -4,6 +4,8 @@ import {
   type CoarseBuckets,
   ELAPSED_LABELS,
   elapsedLabel,
+  type Phrasings,
+  phrasingLabel,
 } from "./coarseTags";
 
 /**
@@ -75,7 +77,7 @@ const ERROR_NAMES = [
 ];
 // Fixed phrasings from the app's renderer and pdf.js. A message is reduced to
 // one of these labels by its prefix; nothing after the prefix is kept.
-const MESSAGES: ReadonlyArray<readonly [string, string]> = [
+const MESSAGES: Phrasings = [
   ["No 2D canvas for a thumbnail.", "no-canvas"],
   ["A thumbnail canvas could not be encoded.", "canvas-not-encoded"],
   ["Thumbnail sizes were encoded differently.", "mixed-encodings"],
@@ -112,10 +114,9 @@ function thrownName(error: unknown): string {
 }
 
 function thrownMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message.trim() : "";
-  return (
-    MESSAGES.find(([prefix]) => message.startsWith(prefix))?.[1] ?? "other"
-  );
+  return error instanceof Error
+    ? phrasingLabel(error.message, MESSAGES)
+    : "other";
 }
 
 /**

@@ -1,5 +1,10 @@
 import type { Breadcrumb, Event } from "@sentry/core";
-import { ELAPSED_LABELS, elapsedLabel } from "./coarseTags";
+import {
+  ELAPSED_LABELS,
+  elapsedLabel,
+  type Phrasings,
+  phrasingLabel,
+} from "./coarseTags";
 
 /**
  * The facts api-client's `ApiNetworkError` carries about a request that got no
@@ -43,7 +48,7 @@ const ERROR_NAMES = new Set([
 ]);
 // Fixed runtime phrasings (Chromium, Firefox, WebKit). A message is reduced to
 // one of these labels by its prefix; nothing after the prefix is kept.
-const MESSAGES: ReadonlyArray<readonly [string, string]> = [
+const MESSAGES: Phrasings = [
   ["Failed to fetch", "failed-to-fetch"],
   ["NetworkError when attempting to fetch resource", "network-error"],
   ["Load failed", "load-failed"],
@@ -138,13 +143,6 @@ function errorNameLabel(name: string | null): string {
   return ERROR_NAMES.has(name) ? name : "other";
 }
 
-function messageLabel(message: string): string {
-  const trimmed = message.trim();
-  return (
-    MESSAGES.find(([prefix]) => trimmed.startsWith(prefix))?.[1] ?? "other"
-  );
-}
-
 /**
  * The reviewed, coarse tags for one failure, or null when it is not reported
  * (a cancellation or an unknown class). `pageOrigin` is the app's own origin
@@ -183,7 +181,7 @@ export function apiNetworkFailureTags(
       : "not-run",
     api_network_error: errorNameLabel(failure.errorName),
     api_network_cause: errorNameLabel(failure.causeName),
-    api_network_message: messageLabel(failure.errorMessage),
+    api_network_message: phrasingLabel(failure.errorMessage, MESSAGES),
   };
 }
 
