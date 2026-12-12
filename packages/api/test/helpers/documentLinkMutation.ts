@@ -14,7 +14,10 @@ import type {
   AccessManifestBundleWire,
   DocumentLinkSetMutationRequest,
 } from "@tearleads/validators/request";
-import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
+import {
+  type DocumentLinkSetMutationResponse,
+  isDocumentLinkSetMutationResponse,
+} from "@tearleads/validators/response";
 import { postJson } from "./containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
 import {
@@ -35,6 +38,28 @@ import {
 import { rememberRequestManifest } from "./requestManifests";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 import type { StoredContainerMutation } from "./storedContainerMutation";
+
+/** Posts a signed link or unlink as `owner`, expecting the committed link set. */
+export async function commitDocumentLinkSet(input: {
+  readonly documentId: string;
+  readonly operation: "link" | "unlink";
+  readonly owner: TestUser;
+  readonly request: DocumentLinkSetMutationRequest;
+}): Promise<DocumentLinkSetMutationResponse> {
+  const response = await postJson({
+    path: `/documents/${input.documentId}/${input.operation}`,
+    request: input.request,
+    token: input.owner.token,
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const body: unknown = await response.json();
+  if (!isDocumentLinkSetMutationResponse(body)) {
+    throw new Error(
+      `Expected a document link set response: ${JSON.stringify(body)}`,
+    );
+  }
+  return body;
+}
 
 interface ChildLinkFixture {
   readonly child: StoredContainerMutation;
@@ -57,14 +82,12 @@ export async function linkDocumentToChild(input: ChildLinkFixture): Promise<{
   readonly linkedDocument: LinkedDocumentFixture;
 }> {
   const linkRequest = await buildDocumentLinkRequest(input);
-  const response = await postJson({
-    path: `/documents/${input.createdDocument.id}/link`,
+  const linked = await commitDocumentLinkSet({
+    documentId: input.createdDocument.id,
+    operation: "link",
+    owner: input.owner,
     request: linkRequest,
-    token: input.owner.token,
   });
-  expect(response.status).toBe(200);
-  const linked = await response.json();
-  expect(isDocumentLinkSetMutationResponse(linked)).toBe(true);
   return {
     linkRequest,
     linkedDocument: withDocumentMutationArtifacts(linkRequest, linked),
