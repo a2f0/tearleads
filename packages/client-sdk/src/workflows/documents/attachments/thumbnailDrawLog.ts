@@ -80,8 +80,15 @@ function describeSource(draw: ThumbnailDrawMeasurement): string {
 // The first line of what was thrown, bounded. Renderers see only bytes, never
 // a name, so their errors carry none.
 function describeError(error: unknown): string {
-  const text =
-    error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  let text: string;
+  try {
+    text =
+      error instanceof Error
+        ? `${error.name}: ${error.message}`
+        : String(error);
+  } catch {
+    text = "a value that could not be printed";
+  }
   const line = text.split("\n", 1)[0] ?? "";
   return line.length > ERROR_TEXT_LIMIT
     ? `${line.slice(0, ERROR_TEXT_LIMIT)}…`
@@ -161,6 +168,16 @@ function recordTiming(
   });
 }
 
+// A host's logger or listener that throws loses its line, never the draw, and
+// never stops the queue or pass that recorded it.
+function quietly(call: () => void): void {
+  try {
+    call();
+  } catch {
+    // Diagnostics must never change a draw's outcome.
+  }
+}
+
 /**
  * A run of draws: each is announced and timed on the DevTools "Thumbnails"
  * track; the first few are logged one by one, and a run of more than one ends
@@ -182,7 +199,7 @@ export function createThumbnailDrawRun(
   let finished = false;
   return {
     record(draw) {
-      sink.notify({ ...draw, trigger });
+      quietly(() => sink.notify({ ...draw, trigger }));
       recordTiming(trigger, draw, clock());
       if (draw.outcome === "drawn") {
         tally.drawn += 1;
@@ -194,16 +211,20 @@ export function createThumbnailDrawRun(
         draw.outcome === "drawn"
           ? tally.drawn <= DRAWN_LINES_PER_RUN
           : tally.refused + tally.failed <= NOT_DRAWN_LINES_PER_RUN;
-      if (!logged) tally.omitted += 1;
-      else if (draw.outcome === "failed")
-        sink.logError(describeThumbnailDraw(draw));
-      else sink.log(describeThumbnailDraw(draw));
+      if (!logged) {
+        tally.omitted += 1;
+        return;
+      }
+      const line = describeThumbnailDraw(draw);
+      const write = draw.outcome === "failed" ? sink.logError : sink.log;
+      quietly(() => write(line));
     },
     finish() {
       if (finished) return;
       finished = true;
-      if (tally.drawn + tally.refused + tally.failed > 1)
-        sink.log(describeRun(trigger, tally, clock() - startedAt));
+      if (tally.drawn + tally.refused + tally.failed < 2) return;
+      const summary = describeRun(trigger, tally, clock() - startedAt);
+      quietly(() => sink.log(summary));
     },
   };
 }

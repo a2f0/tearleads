@@ -159,52 +159,80 @@ interface GenerateInput {
   readonly thumbnails: BlobThumbnailRuntime | undefined;
 }
 
-// Draws, stores, and reports one source; `stage` follows the work, so a
-// failure reports where it stopped.
+interface DrawProgress {
+  /** Where the work is, so a failure reports where it stopped. */
+  stage: ThumbnailDrawStage;
+}
+
+type DrawInput = GenerateInput & { readonly thumbnails: BlobThumbnailRuntime };
+
+// Draws and stores one source. Null when the work stopped, or the source was
+// reclaimed meanwhile: that was not a draw. Render time starts once the table
+// is ready; store time covers the rest, waiting for the source's lock included.
+async function renderAndStore(
+  input: DrawInput,
+  renderer: BlobThumbnailRenderer,
+  mimeType: string,
+  progress: DrawProgress,
+  facts: () => ThumbnailDrawFacts,
+): Promise<{
+  readonly draw: ThumbnailDrawMeasurement;
+  readonly outcome: AttachmentThumbnailOutcome;
+} | null> {
+  const { blobStore, execSql, signal, thumbnails } = input;
+  const { source, storageKey } = input.source;
+  await ensureBlobThumbnailTables(execSql);
+  progress.stage = "render";
+  const renderStartedAt = readUserTimingClock();
+  const rendering = await renderSource(renderer, {
+    edges: EDGES,
+    mimeType,
+    signal,
+    source,
+  });
+  const renderMs = readUserTimingClock() - renderStartedAt;
+  progress.stage = "store";
+  const outcome = await storeThumbnails({
+    blobStore,
+    execSql,
+    rendered: rendering.status === "drawn" ? rendering.rendered : null,
+    signal,
+    storageKey,
+    thumbnails,
+  });
+  if (outcome === "skipped") return null;
+  return { draw: storedDraw(rendering, facts(), renderMs), outcome };
+}
+
+// Draws, stores, and reports one source. Reporting happens outside the
+// failure handling, so a stored draw is never also reported as failed.
 async function drawAndStore(
-  input: GenerateInput & { readonly thumbnails: BlobThumbnailRuntime },
+  input: DrawInput,
   renderer: BlobThumbnailRenderer,
   mimeType: string,
 ): Promise<AttachmentThumbnailOutcome> {
-  const { blobStore, execSql, onDraw, signal, thumbnails } = input;
-  const { source, storageKey } = input.source;
+  const { onDraw, signal, thumbnails } = input;
   const startedAt = readUserTimingClock();
   const facts = (): ThumbnailDrawFacts => ({
     elapsedMs: readUserTimingClock() - startedAt,
-    sourceBytes: source.byteLength,
+    sourceBytes: input.source.source.byteLength,
     sourceType: reportedThumbnailSourceType(mimeType),
   });
-  let stage: ThumbnailDrawStage = "store";
+  const progress: DrawProgress = { stage: "store" };
+  let stored: Awaited<ReturnType<typeof renderAndStore>>;
   try {
-    await ensureBlobThumbnailTables(execSql);
-    stage = "render";
-    const rendering = await renderSource(renderer, {
-      edges: EDGES,
-      mimeType,
-      signal,
-      source,
-    });
-    const renderMs = readUserTimingClock() - startedAt;
-    stage = "store";
-    const outcome = await storeThumbnails({
-      blobStore,
-      execSql,
-      rendered: rendering.status === "drawn" ? rendering.rendered : null,
-      signal,
-      storageKey,
-      thumbnails,
-    });
-    // Work stopped, or a source reclaimed meanwhile, was not a draw.
-    if (outcome === "skipped") return outcome;
-    onDraw?.(storedDraw(rendering, facts(), renderMs));
-    if (outcome === "ready") thumbnails.notifyChanged(storageKey);
-    return outcome;
+    stored = await renderAndStore(input, renderer, mimeType, progress, facts);
   } catch (error) {
     // A draw stopped because its work was no longer wanted did not fail.
     if (signal?.aborted) return "skipped";
-    onDraw?.({ ...facts(), error, outcome: "failed", stage });
+    onDraw?.({ ...facts(), error, outcome: "failed", stage: progress.stage });
     return "failed";
   }
+  if (!stored) return "skipped";
+  onDraw?.(stored.draw);
+  if (stored.outcome === "ready")
+    thumbnails.notifyChanged(input.source.storageKey);
+  return stored.outcome;
 }
 
 /**

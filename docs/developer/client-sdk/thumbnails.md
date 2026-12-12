@@ -80,10 +80,11 @@ the attachment or its storage key, and the type comes from a fixed list
 ([`reportedThumbnailSourceType`](../../../packages/client-sdk/src/data/blobs/blobThumbnails.ts)):
 after `image/` a sharer writes what they like, so any type not on it reads
 `image/other`. Draws are grouped in runs: a backfill pass, or the draws
-queued by uploads and downloads until that queue empties.
+queued by uploads and downloads until that queue empties or the open
+database or setting changes.
 
-- A drawn source logs its time to draw and to store, and the size and type of
-  its thumbnails:
+- A drawn source logs its time to draw, its time to store (which includes
+  waiting for the source's lock), and the size and type of its thumbnails:
   `Thumbnails: drew image/png (2.4 MB) in 210 ms: render 205 ms, store 5 ms;
   39 KB of image/webp.`
 - A refused one logs why, with the decoder's error name where one refused it:
@@ -105,8 +106,12 @@ timed on the DevTools Performance panel's **Thumbnails** track, which never
 leaves the device.
 
 `subscribeDraws(listener)` announces every draw as a `ThumbnailDraw`, with
-its `trigger` (`commit` or `backfill`) and, for a failure, its `stage` and
-the `error` thrown, so a host can pass failures to its own diagnostics.
+its `trigger` (`ThumbnailDrawTrigger`: `commit` or `backfill`), a refusal's
+`reason` (`ThumbnailNotDrawnReason`), and a failure's `stage`
+(`ThumbnailDrawStage`) and the `error` thrown, so a host can pass failures to
+its own diagnostics; narrow it on `outcome`. A host's logger or listener that
+throws loses that line, never the draw. A renderer's refusal is a
+`BlobThumbnailRefusal` whose `refused` is a `BlobThumbnailRefusalReason`.
 
 ## Reading and watching
 

@@ -16,15 +16,27 @@ export interface CommittedAttachmentSource {
 }
 
 /**
+ * The run a queue's draws belong to: none while idle, or the run of the
+ * scope (the open database and setting) whose draws it is drawing. A run ends
+ * when the queue empties or a draw from another scope starts.
+ */
+type DrawQueueRun =
+  | { readonly status: "idle" }
+  | {
+      readonly status: "drawing";
+      readonly run: ThumbnailDrawRun;
+      readonly signal: AbortSignal;
+    };
+
+/**
  * One thumbnail store's queue: draws run one at a time, so a burst of uploads
  * or a large sync queues its renders instead of running them all at once.
- * The draws from the queue's first until it empties are one run, which ends
- * with a summary.
  */
 interface DrawQueue {
   tail: Promise<void>;
+  /** Sources queued and not yet settled. */
   pending: number;
-  run: ThumbnailDrawRun | null;
+  state: DrawQueueRun;
 }
 
 const drawQueues = new WeakMap<BlobThumbnailRuntime, DrawQueue>();
@@ -32,26 +44,50 @@ const drawQueues = new WeakMap<BlobThumbnailRuntime, DrawQueue>();
 function queueFor(thumbnails: BlobThumbnailRuntime): DrawQueue {
   let queue = drawQueues.get(thumbnails);
   if (!queue) {
-    queue = { pending: 0, run: null, tail: Promise.resolve() };
+    queue = { pending: 0, state: { status: "idle" }, tail: Promise.resolve() };
     drawQueues.set(thumbnails, queue);
   }
   return queue;
 }
 
+// The run a draw in `signal`'s scope joins: the current one, or a new one,
+// after the summary of a run from an earlier scope.
+function runFor(
+  queue: DrawQueue,
+  thumbnails: BlobThumbnailRuntime,
+  signal: AbortSignal,
+): ThumbnailDrawRun {
+  const { state } = queue;
+  if (state.status === "drawing" && state.signal === signal) return state.run;
+  if (state.status === "drawing") state.run.finish();
+  const run = thumbnails.startDraws("commit");
+  queue.state = { run, signal, status: "drawing" };
+  return run;
+}
+
+// One source settled; the last ends the run with its summary.
+function settleDraw(queue: DrawQueue): void {
+  queue.pending -= 1;
+  if (queue.pending > 0 || queue.state.status === "idle") return;
+  queue.state.run.finish();
+  queue.state = { status: "idle" };
+}
+
 async function drawSource(
   state: DocumentStoreState,
   thumbnails: BlobThumbnailRuntime,
+  queue: DrawQueue,
   signal: AbortSignal,
-  run: ThumbnailDrawRun,
   { mimeType, storageKey }: CommittedAttachmentSource,
 ): Promise<void> {
+  // Draws queued before the setting or the open database changed stop.
   if (signal.aborted) return;
   const { blobStore, execSql } = state.runtime.infra;
   await drawHeldAttachmentThumbnails({
     blobStore,
     execSql,
     mimeType,
-    onDraw: run.record,
+    onDraw: runFor(queue, thumbnails, signal).record,
     signal,
     storageKey,
     thumbnails,
@@ -75,21 +111,17 @@ export function queueCommittedAttachmentThumbnails(
     ({ mimeType }) => mimeType !== null && isBlobThumbnailSourceType(mimeType),
   );
   if (drawable.length === 0) return;
-  // Draws queued before the setting or the open database changes stop.
   const signal = thumbnails.scopeSignal();
   const queue = queueFor(thumbnails);
   queue.pending += drawable.length;
   queue.tail = queue.tail.then(async () => {
     for (const source of drawable) {
-      const run = queue.run ?? thumbnails.startDraws("commit");
-      queue.run = run;
-      // Never rejects, so one source cannot stop the queue.
-      await drawSource(state, thumbnails, signal, run, source);
-      queue.pending -= 1;
-      if (queue.pending === 0) {
-        run.finish();
-        queue.run = null;
-      }
+      // Drawing resolves even when a draw fails. Should it reject, only that
+      // source's thumbnail is lost: every source settles and the queue goes on.
+      await drawSource(state, thumbnails, queue, signal, source).catch(
+        () => undefined,
+      );
+      settleDraw(queue);
     }
   });
 }
