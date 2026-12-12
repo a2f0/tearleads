@@ -211,8 +211,10 @@ increase **wave throughput** rather than PR size:
    slice records its lower counts (`agent-tool deslop --baseline <file> --apply`);
    where it keeps none, propose one before the second wave. Parallel slices
    all rewrite that one file: when integrating the base conflicts there, take
-   either side (`git checkout --theirs -- <file>`) and run `--apply` again
-   instead of merging its entries by hand.
+   the base's side (`git checkout --theirs -- <file>` when merging the base,
+   `--ours` during a rebase) and run `--apply` again instead of merging its
+   entries by hand. Starting from the base's entries, the recording reports
+   the slice's own rises, each of which needs a reason.
 5. **Track cumulative progress**: keep per-PR accepted/deferred records in each
    PR body and record remaining campaign slices in a tracking issue (when
    authorized) or summary report. Report hotspot counts before and after, not
