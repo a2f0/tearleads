@@ -89,6 +89,11 @@ export function findLegacyPersonalContactsNode<
  * Contacts folder only by its name, and a listed folder has no name until its
  * metadata downloads. Until then nothing may decide that the account has no
  * Contacts folder: creating one would give the account a second.
+ *
+ * A system slot exists only on a child of a root, so the folder's
+ * organization places it as well as its parent does. The root id this
+ * install holds can still be its own pre-sign-in root while the listing is of
+ * the account's, and matching the parent alone would then miss the folder.
  */
 export function awaitsRootSystemFolderNames(
   nodes: ReadonlyArray<
@@ -103,12 +108,11 @@ export function awaitsRootSystemFolderNames(
   organizationId: string | null | undefined,
   rootContainerId: string | null | undefined,
 ): boolean {
-  if (contactsContainer.legacySystemSlots?.length || !rootContainerId) {
-    return false;
-  }
+  if (contactsContainer.legacySystemSlots?.length) return false;
   return nodes.some(
     (node) =>
-      node.parentId === rootContainerId &&
+      ((rootContainerId != null && node.parentId === rootContainerId) ||
+        (organizationId != null && node.organizationId === organizationId)) &&
       node.metadataReady === false &&
       node.systemSlot != null &&
       node.systemSlot !== contactsContainer.systemSlot &&

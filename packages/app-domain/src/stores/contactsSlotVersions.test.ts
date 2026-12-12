@@ -50,8 +50,29 @@ test("folders an install can tell apart without a name do not hold it", () => {
   );
   // An install that derives the earlier slot finds that folder by its slot.
   expect(awaits([child(EARLIER, false)], seedBacked)).toBe(false);
-  // A folder elsewhere in the tree is not a root system folder.
-  expect(awaits([{ ...child(EARLIER, false), parentId: "folder-9" }])).toBe(
-    false,
-  );
+  // Another organization's system folder, reached through a share.
+  expect(
+    awaits([
+      {
+        ...child(EARLIER, false),
+        organizationId: "another-organization",
+        parentId: "their-root",
+      },
+    ]),
+  ).toBe(false);
+});
+
+test("an unnamed folder under the account's root holds a paired install whose own root id is stale", () => {
+  // After a cold sign-in the install can still hold its pre-sign-in root id
+  // while the listing is of the account's root.
+  const underAccountRoot = {
+    ...child(EARLIER, false),
+    parentId: "server-root",
+  };
+  expect(
+    awaitsRootSystemFolderNames([underAccountRoot], paired, ORG, "local-root"),
+  ).toBe(true);
+  expect(
+    awaitsRootSystemFolderNames([underAccountRoot], paired, ORG, null),
+  ).toBe(true);
 });

@@ -111,6 +111,7 @@ async function ensureSelfContact(input: {
  * outlives its input all the time; only a sign-out or a change of account,
  * organization or root makes what it then learns belong to another session.
  * The root matters because the run's listing is read against its children.
+ * A host with no session object is a test double, and counts as unchanged.
  */
 function sameSession(input: SystemBootstrapRunInput): boolean {
   const session = input.tearleads.session;

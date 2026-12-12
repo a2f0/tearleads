@@ -16,6 +16,7 @@ import {
   createContext,
   type PropsWithChildren,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from "react";
@@ -44,6 +45,24 @@ import {
 
 const SystemBootstrapContext =
   createContext<SystemBootstrapContextValue | null>(null);
+
+/**
+ * The hold on a pending folder name has no bound: a folder whose metadata
+ * never downloads keeps it. This says so once per hold, where a report of a
+ * device without Contacts can find it.
+ */
+function useLogFolderNameHold(
+  awaitingFolderNames: boolean,
+  log: (message: string) => void,
+): void {
+  useEffect(() => {
+    if (awaitingFolderNames) {
+      log(
+        "System bootstrap: waiting for a listed system folder's name before creating Contacts",
+      );
+    }
+  }, [awaitingFolderNames, log]);
+}
 
 function useSystemBootstrapInput(input: {
   readonly bootstrapContacts: boolean | null;
@@ -88,6 +107,7 @@ function useSystemBootstrapInput(input: {
       appData.auth.organizationId,
       appData.state.containerId,
     );
+  useLogFolderNameHold(awaitingFolderNames, input.tearleads.log);
   const canProvisionSystemContainers = canProvisionExplorerSystemContainers({
     isAuthenticated: appData.auth.isAuthenticated,
     nodes: input.storeNodes,
