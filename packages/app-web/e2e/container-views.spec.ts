@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { clearStaleLocalState, restoreBackupArtifact } from "./backupRestore";
+import { openHeaderGetInfo } from "./explorerGetInfo";
 
 let artifactPath: string;
 let folderId: string;
@@ -31,9 +32,17 @@ async function assertNoPrimaryManagement(page: Page) {
   ).toHaveCount(0);
 }
 
-async function openPrimaryDocumentSettings(page: Page) {
+async function openPrimaryDocumentSettings(
+  page: Page,
+  from: "contents" | "primary-view" = "contents",
+) {
   await assertNoPrimaryManagement(page);
-  await page.getByRole("button", { name: "Get Info", exact: true }).click();
+  if (from === "primary-view") {
+    // The primary document's view has no folder header, so the folder's menu,
+    // and Get Info with it, is under Contents.
+    await page.getByRole("button", { name: "Contents", exact: true }).click();
+  }
+  await openHeaderGetInfo(page, "folder");
   await expect(page).toHaveURL(
     new RegExp(`/app/explorer/containers/${folderId}/info$`, "u"),
   );
@@ -56,8 +65,12 @@ async function choosePrimaryDocument(page: Page, title: string) {
   await expect(primary).toBeEnabled();
   // Use the public folder route, including a fresh load of persisted metadata.
   await page.goto(`/app/explorer/containers/${folderId}`);
+  // The folder opens on its primary document's view, or on its listing (with
+  // the folder's own menu) when it has none.
   await expect(
-    page.getByRole("button", { name: "Get Info", exact: true }),
+    title === "None"
+      ? page.getByRole("button", { name: /^Folder actions: /u })
+      : page.getByRole("navigation", { name: "Container view", exact: true }),
   ).toBeVisible();
   await assertNoPrimaryManagement(page);
 }
@@ -194,7 +207,7 @@ async function assertDefaultNotesView(page: Page) {
   ).toBeVisible();
   await page.getByRole("button", { name: "Notes view", exact: true }).click();
   await expect(notes).toContainText("Existing note content 3.");
-  await openPrimaryDocumentSettings(page);
+  await openPrimaryDocumentSettings(page, "primary-view");
   await choosePrimaryDocument(page, "None");
   await expect(view).toHaveCount(0);
   await expect(
@@ -303,7 +316,7 @@ for (const viewport of [
         .getByText("Ada Lovelace", { exact: true }),
     ).toBeVisible();
     await assertNoPrimaryManagement(page);
-    await openPrimaryDocumentSettings(page);
+    await openPrimaryDocumentSettings(page, "primary-view");
     await expect(
       page.getByRole("combobox", { name: "Primary document", exact: true }),
     ).toContainText("Ada Lovelace");
@@ -313,7 +326,7 @@ for (const viewport of [
         .locator(".container-document-view")
         .getByText("Grace Hopper", { exact: true }),
     ).toBeVisible();
-    await openPrimaryDocumentSettings(page);
+    await openPrimaryDocumentSettings(page, "primary-view");
     await expect(
       page.getByRole("combobox", { name: "Primary document", exact: true }),
     ).toContainText("Grace Hopper");
