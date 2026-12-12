@@ -235,8 +235,10 @@ test("the browser client sends thumbnail events only with consent", async () => 
       expect(bodies).toEqual([]);
 
       consented = true;
+      // A real Error whose message holds the secret takes Sentry's own
+      // exception path; the boundary keeps none of its text.
       for (let index = 0; index < 5; index += 1)
-        diagnostics.reportThumbnailFailure?.(failure());
+        diagnostics.reportThumbnailFailure?.(failure({ error: thrown() }));
       diagnostics.reportThumbnailFailure?.(
         failure({ error: secret, stage: "store" }),
       );

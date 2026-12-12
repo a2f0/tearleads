@@ -237,6 +237,9 @@ export interface ThumbnailDrawRun {
 }
 
 // The types a draw reports by name; any other image type is `image/other`.
+// Diagnostics keeps the same list (packages/diagnostics/src/client/
+// thumbnailFailure.ts): a type added here is reported as `image/other` there
+// until it is added too.
 const REPORTED_SOURCE_TYPES = new Set([
   "application/pdf",
   "image/apng",

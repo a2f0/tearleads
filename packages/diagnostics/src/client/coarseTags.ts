@@ -27,15 +27,3 @@ export function bucketLabel(
 export function elapsedLabel(ms: number): string {
   return bucketLabel(ms, ELAPSED_BUCKETS, "gte-30s");
 }
-
-/**
- * A tag vocabulary's names, in its declared order, typed as its keys, so a
- * sanitizer walks every tag without restating the list.
- */
-export function tagNames<T extends Record<string, unknown>>(
-  values: T,
-): ReadonlyArray<keyof T & string> {
-  return Object.keys(values).filter((name): name is keyof T & string =>
-    Object.hasOwn(values, name),
-  );
-}

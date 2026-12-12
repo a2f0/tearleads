@@ -4,7 +4,6 @@ import {
   type CoarseBuckets,
   ELAPSED_LABELS,
   elapsedLabel,
-  tagNames,
 } from "./coarseTags";
 
 /**
@@ -26,7 +25,9 @@ export interface ThumbnailFailureInput {
   readonly error: unknown;
 }
 
-// The SDK's reported types (`reportedThumbnailSourceType`).
+// The SDK's reported types: keep in step with `REPORTED_SOURCE_TYPES` in
+// packages/client-sdk/src/data/blobs/blobThumbnails.ts. A type missing here
+// is sent as `image/other`, never as itself.
 const SOURCE_TYPES = [
   "application/pdf",
   "image/apng",
@@ -102,8 +103,6 @@ const TAG_VALUES = {
 
 export type ThumbnailTagName = keyof typeof TAG_VALUES;
 export type ThumbnailTags = Readonly<Record<ThumbnailTagName, string>>;
-const TAG_NAMES = tagNames(TAG_VALUES);
-
 function thrownName(error: unknown): string {
   const name = error instanceof Error ? error.name : null;
   return name !== null && ERROR_NAMES.includes(name) ? name : "other";
@@ -148,23 +147,45 @@ export function thumbnailFailureTags(
  * Re-validates thumbnail tags at the event boundary: every tag must hold a
  * reviewed value, or the whole set is dropped (and with it the event).
  */
+// A tag's value, if it is one of the reviewed values for its name.
+function reviewedTag(
+  tags: Event["tags"],
+  name: ThumbnailTagName,
+): string | null {
+  const value: unknown = tags?.[name];
+  return typeof value === "string" && TAG_VALUES[name].has(value)
+    ? value
+    : null;
+}
+
 export function sanitizeThumbnailTags(
   tags: Event["tags"],
 ): ThumbnailTags | null {
-  const result: Partial<Record<ThumbnailTagName, string>> = {};
-  for (const name of TAG_NAMES) {
-    const value: unknown = tags?.[name];
-    if (typeof value !== "string" || !TAG_VALUES[name].has(value)) return null;
-    result[name] = value;
-  }
+  const bytes = reviewedTag(tags, "thumbnail_bytes");
+  const elapsed = reviewedTag(tags, "thumbnail_elapsed");
+  const error = reviewedTag(tags, "thumbnail_error");
+  const message = reviewedTag(tags, "thumbnail_message");
+  const source = reviewedTag(tags, "thumbnail_source");
+  const stage = reviewedTag(tags, "thumbnail_stage");
+  const trigger = reviewedTag(tags, "thumbnail_trigger");
+  if (
+    bytes === null ||
+    elapsed === null ||
+    error === null ||
+    message === null ||
+    source === null ||
+    stage === null ||
+    trigger === null
+  )
+    return null;
   return {
-    thumbnail_bytes: result.thumbnail_bytes ?? "unknown",
-    thumbnail_elapsed: result.thumbnail_elapsed ?? "gte-30s",
-    thumbnail_error: result.thumbnail_error ?? "other",
-    thumbnail_message: result.thumbnail_message ?? "other",
-    thumbnail_source: result.thumbnail_source ?? "image/other",
-    thumbnail_stage: result.thumbnail_stage ?? "render",
-    thumbnail_trigger: result.thumbnail_trigger ?? "backfill",
+    thumbnail_bytes: bytes,
+    thumbnail_elapsed: elapsed,
+    thumbnail_error: error,
+    thumbnail_message: message,
+    thumbnail_source: source,
+    thumbnail_stage: stage,
+    thumbnail_trigger: trigger,
   };
 }
 

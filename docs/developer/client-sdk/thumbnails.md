@@ -154,7 +154,8 @@ first failure of each kind in a page load (its stage, whether the source is a
 PDF, and the error's name and message label) becomes a `warning` event; later
 ones send nothing, so a backfill that fails on every source sends one event.
 The [client event budget](../operations/sentry.md#collection-policy) still
-applies.
+applies: should it drop a kind's first event, that kind sends nothing more
+that page load.
 
 Drawn and refused sources, and every timing beyond a failure's coarse elapsed
 bucket, stay on the device. A refusal describes the user's file rather than a
