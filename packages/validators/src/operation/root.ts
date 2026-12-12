@@ -1,18 +1,16 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
-  ErrorResponseSchema,
   isRootIdentitiesResponse,
   isRootIdentityDetailResponse,
   isRootIdentityOrganizationsResponse,
   RootIdentitiesResponseSchema,
   RootIdentityDetailResponseSchema,
   RootIdentityOrganizationsResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { loosePlainObject, uuidV4StringSchema } from "../schema";
 import { SHA256_HEX_LENGTH } from "../util/protocol";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 export const MAX_ROOT_IDENTITY_PAGE_SIZE = 200;
 /** Shortest signing key fingerprint prefix the identity listing accepts. */
@@ -87,17 +85,9 @@ export const RootIdentitiesQuerySchema = loosePlainObject({
 });
 export type RootIdentitiesQuery = z.infer<typeof RootIdentitiesQuerySchema>;
 
-const rootFailureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
-
 export const listRootIdentitiesOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: rootFailureResponses,
-  failureStatuses: [400, 401, 403, 500],
+  ...operationFailures([400, 401, 403, 500]),
   id: "root.identities.list",
   summary: "List identities",
   description:
@@ -113,8 +103,7 @@ export const listRootIdentitiesOperation = defineJsonOperation({
 
 export const getRootIdentityOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: { ...rootFailureResponses, 404: ErrorResponseSchema },
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.identities.get",
   summary: "Get an identity",
   description:
@@ -129,8 +118,7 @@ export const getRootIdentityOperation = defineJsonOperation({
 
 export const listRootIdentityOrganizationsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: { ...rootFailureResponses, 404: ErrorResponseSchema },
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.identities.organizations.list",
   summary: "List an identity's organizations",
   description:

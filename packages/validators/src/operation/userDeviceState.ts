@@ -6,17 +6,15 @@ import {
 } from "../request";
 import {
   CommitUserDeviceStateResponseSchema,
-  ErrorResponseSchema,
   isCommitUserDeviceStateResponse,
   isUserDeviceChainResponse,
   isUserDeviceKeysResponse,
-  SessionFailureResponseSchema,
   UserDeviceChainResponseSchema,
   UserDeviceKeysResponseSchema,
   UserDeviceStateErrorResponseSchema,
 } from "../response";
 import { uuidV4StringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const NoPathParamsSchema = z.strictObject({});
 const UserDeviceChainPathParamsSchema = z.strictObject({
@@ -52,16 +50,11 @@ export type UserDeviceChainQuery = z.infer<typeof UserDeviceChainQuerySchema>;
 export const commitUserDeviceStateOperation = defineJsonOperation({
   auth: "session",
   body: CommitUserDeviceStateRequestSchema,
-  failureResponses: {
+  ...operationFailures([400, 401, 403, 404, 409, 429, 500], {
     400: UserDeviceStateErrorResponseSchema,
-    401: SessionFailureResponseSchema,
     403: UserDeviceStateErrorResponseSchema,
-    404: ErrorResponseSchema,
     409: UserDeviceStateErrorResponseSchema,
-    429: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 429, 500],
+  }),
   id: "auth.deviceState.commit",
   summary: "Commit the next user device state",
   description:
@@ -76,13 +69,7 @@ export const commitUserDeviceStateOperation = defineJsonOperation({
 
 export const getUserDeviceChainOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 404, 500],
+  ...operationFailures([400, 401, 404, 500]),
   id: "auth.deviceState.chain",
   summary: "Read a user's device chain",
   description:
@@ -98,12 +85,7 @@ export const getUserDeviceChainOperation = defineJsonOperation({
 
 export const getUserDeviceKeysOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    401: SessionFailureResponseSchema,
-    404: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [401, 404, 500],
+  ...operationFailures([401, 404, 500]),
   id: "auth.deviceState.keys",
   summary: "Read the caller's key envelopes",
   description:

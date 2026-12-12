@@ -11,14 +11,11 @@ import {
   CommitOrganizationGroupPolicyResponseSchema,
   type CurrentPrincipalMemberEnvelopesResponse,
   CurrentPrincipalMemberEnvelopesResponseSchema,
-  ErrorResponseSchema,
   isCommitOrganizationGroupPolicyResponse,
   isCurrentPrincipalMemberEnvelopesResponse,
-  PaymentRequiredErrorResponseSchema,
   PrincipalPolicyErrorResponseSchema,
   type PrincipalPolicyReadResponse,
   PrincipalPolicyReadResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import {
   PrincipalHistoryPreparationFailureResponseSchema,
@@ -26,7 +23,7 @@ import {
   principalHistoryRollbackRefinement,
 } from "../response/principalHistoryPreparation";
 import { sha256HexStringSchema, uuidV4StringSchema } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { PrincipalPolicyPageQuerySchema } from "./principalPolicyPageQuery";
 
 export const PrincipalPolicyPathParamsSchema = z.strictObject({
@@ -53,14 +50,7 @@ const preparationResponseDescriptions = {
 
 export const getPrincipalPolicyOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 409, 500],
+  ...operationFailures([400, 401, 403, 409, 500]),
   id: "principals.policy.get",
   summary: "Get a principal policy bundle",
   description:
@@ -86,15 +76,7 @@ export type PrincipalMemberEnvelopesQuery = z.infer<
 
 export const getPrincipalMemberEnvelopesOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "principals.policy.memberEnvelopes.get",
   summary: "Get the member envelopes of one principal state",
   description:
@@ -113,17 +95,13 @@ export const getPrincipalMemberEnvelopesOperation = defineJsonOperation({
 export const commitOrganizationGroupPolicyOperation = defineJsonOperation({
   auth: "session",
   body: CommitOrganizationGroupPolicyRequestSchema,
-  failureResponses: {
+  ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
     400: PrincipalPolicyErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
     403: PrincipalPolicyErrorResponseSchema,
     404: PrincipalPolicyErrorResponseSchema,
     409: CommitOrganizationGroupPolicyConflictResponseSchema,
-    500: ErrorResponseSchema,
     503: PrincipalHistoryPreparationFailureResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
+  }),
   id: "organizations.groups.policy.commit",
   summary: "Advance a group policy and its signed directory head",
   description:

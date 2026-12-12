@@ -1,20 +1,18 @@
 import { z } from "zod";
 import { organizationDataUsageResponseRuntimeRefinements } from "../organizationDataUsageRefinements";
 import {
-  ErrorResponseSchema,
   OrganizationDataUsageResponseSchema,
   RootDataUsageReportResponseSchema,
   RootOrganizationDetailResponseSchema,
   RootOrganizationIdentitiesResponseSchema,
   RootOrganizationsResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import {
   boundedStringSchema,
   loosePlainObject,
   uuidV4StringSchema,
 } from "../schema";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { rootIdentityPageLimitSchema } from "./root";
 
 const pageShape = {
@@ -35,18 +33,10 @@ export type RootOrganizationsQuery = z.infer<
 const RootOrganizationParamsSchema = z.strictObject({
   organizationId: uuidV4StringSchema,
 });
-const failureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  404: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
 
 export const listRootOrganizationsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses,
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.organizations.list",
   summary: "List organizations",
   description:
@@ -59,8 +49,7 @@ export const listRootOrganizationsOperation = defineJsonOperation({
 });
 export const getRootOrganizationOperation = defineJsonOperation({
   auth: "session",
-  failureResponses,
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.organizations.get",
   summary: "Get an organization",
   description:
@@ -72,8 +61,7 @@ export const getRootOrganizationOperation = defineJsonOperation({
 });
 export const listRootOrganizationIdentitiesOperation = defineJsonOperation({
   auth: "session",
-  failureResponses,
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.organizations.identities.list",
   summary: "List an organization's identities",
   description:
@@ -87,8 +75,7 @@ export const listRootOrganizationIdentitiesOperation = defineJsonOperation({
 
 export const getRootOrganizationDataUsageOperation = defineJsonOperation({
   auth: "session",
-  failureResponses,
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.organizations.dataUsage.get",
   summary: "Get an organization's data usage",
   description:
@@ -101,13 +88,7 @@ export const getRootOrganizationDataUsageOperation = defineJsonOperation({
 });
 export const listRootDataUsageReportOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 500],
+  ...operationFailures([400, 401, 403, 500]),
   id: "root.reports.dataUsage.list",
   summary: "Page data usage by organization",
   description:
