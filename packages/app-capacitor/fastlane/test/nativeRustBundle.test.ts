@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { requireRubyBundle } from "./support/requireRubyBundle";
+import { runBundleRubyJson } from "./support/runBundleRuby";
 
 const packageRoot = resolve(import.meta.dir, "../..");
 const scratch = await mkdtemp(join(tmpdir(), "tearleads-native-rust-bundle-"));
@@ -15,7 +15,6 @@ const baseEnv = Object.fromEntries(
 );
 
 async function runBundleRuby(body: string, env: Record<string, string> = {}) {
-  await requireRubyBundle();
   const script = [
     'require "json"',
     'require "zip"',
@@ -24,8 +23,7 @@ async function runBundleRuby(body: string, env: Record<string, string> = {}) {
     'fastfile = Fastlane::FastFile.new("fastlane/Fastfile")',
     body,
   ].join("\n");
-  const child = Bun.spawn(["bundle", "exec", "ruby", "-e", script], {
-    cwd: packageRoot,
+  return runBundleRubyJson(script, {
     env: {
       ...baseEnv,
       FASTLANE_OPT_OUT_USAGE: "1",
@@ -34,16 +32,7 @@ async function runBundleRuby(body: string, env: Record<string, string> = {}) {
       NATIVE_RELEASE_TIER: "staging",
       ...env,
     },
-    stderr: "pipe",
-    stdout: "pipe",
   });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expect(exitCode, stderr).toBe(0);
-  return JSON.parse(stdout.trim().split("\n").at(-1) ?? "null");
 }
 
 describe("NativeRustBundle iOS verification", () => {

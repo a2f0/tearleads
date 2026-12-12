@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { requireRubyBundle } from "./support/requireRubyBundle";
+import { runBundleRubyJson } from "./support/runBundleRuby";
 
 const packageRoot = resolve(import.meta.dir, "../..");
 const libDir = resolve(import.meta.dir, "../lib");
@@ -39,25 +39,13 @@ Load command 1
 }
 
 /** Runs body with the fastlane lib loaded; it prints one JSON value. */
-async function runRuby(body: string, args: string[] = []) {
-  await requireRubyBundle();
+function runRuby(body: string, args: string[] = []) {
   const script = [
     'require "json"',
     `require ${JSON.stringify(join(libDir, "native_rust_bundle.rb"))}`,
     body,
   ].join("\n");
-  const child = Bun.spawn(["bundle", "exec", "ruby", "-e", script, ...args], {
-    cwd: packageRoot,
-    stderr: "pipe",
-    stdout: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expect(exitCode, stderr).toBe(0);
-  return JSON.parse(stdout);
+  return runBundleRubyJson(script, { args });
 }
 
 const verifyLibraryScript = `
