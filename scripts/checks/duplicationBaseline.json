@@ -153,7 +153,7 @@
     "packages/bob-and-alice/src/scenarios": 1569,
     "packages/chaos-monkey/src/harness": 116,
     "packages/chaos-monkey/src/scenarios": 219,
-    "packages/cli/src": 665,
+    "packages/cli/src": 649,
     "packages/client-sdk/src": 271,
     "packages/client-sdk/src/client/billing": 333,
     "packages/client-sdk/src/client/containerContents": 236,

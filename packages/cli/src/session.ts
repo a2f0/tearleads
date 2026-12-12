@@ -6,6 +6,7 @@ import {
   Tearleads,
   type TearleadsOptions,
 } from "@tearleads/client-sdk";
+import { cliDeviceDescriptor } from "./cliDeviceDescriptor";
 import { openLocalDatabase } from "./localDatabase";
 import { TracingApiRequestMetrics, traceSyncLanes } from "./sdkTracing";
 import type { RegisterSeedShutdown } from "./seedCommandLifetime";
@@ -314,6 +315,8 @@ async function runWithLocalData<T>(
     automaticSessionRenewal:
       automaticSessionRenewal ?? !(registerShutdown || verificationDeadline),
     ...localData.options,
+    // A sign-in that adds this install to the chain says what it is.
+    deviceDescriptor: cliDeviceDescriptor(),
     documentProjectors,
     identityProvisioning: "manual",
     logger: {

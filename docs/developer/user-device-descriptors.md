@@ -21,7 +21,14 @@ it is carried, re-sealed, and dropped to null like a label. It is the word of
 whoever last wrote it, not an attestation: nothing proves the device is what it
 claims, and a device that can rewrite it can already rename or remove devices.
 
-An install describes itself at registration and recovery. A paired device is
+An install describes itself at registration and recovery, and when a sign-in
+adds it to the chain, from the `deviceDescriptor` its host passes to the
+[`Tearleads`](../../packages/client-sdk/src/Tearleads.ts) constructor.
+The CLI passes `cli` and its operating system's name
+([`cliDeviceDescriptor.ts`](../../packages/cli/src/cliDeviceDescriptor.ts)),
+so each command run with `--key-stdin`, which signs in from an empty database
+and so joins the chain as a new install, appears as the command line rather
+than as an unknown device. A paired device is
 described by its approver: the new device seals what it detected into the
 pairing rendezvous under a key derived from the pairing nonce
 ([`devicePairingDescriptor.ts`](../../packages/crypto/src/keying/userDeviceState/devicePairingDescriptor.ts)),
