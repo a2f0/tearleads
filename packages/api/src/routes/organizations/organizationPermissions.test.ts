@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
 import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
+import {
+  createOrganizationWithMember,
+  putRosterProfile,
+} from "../../../test/helpers/organizationRosterProfile";
 import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
@@ -25,15 +28,8 @@ test("org manager routes reject users outside the organization", async () => {
 });
 
 test("org manager routes allow organization members to read but reserve mutations for Admins members", async () => {
-  const actor = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(actor);
-  const member = createTestUser();
-  await registerAndAuthenticateWithOrganization(member);
-  await addMemberGroupUser({
-    actor,
-    memberUserId: member.userId,
-    organizationId,
-  });
+  const { actor, member, organizationId } =
+    await createOrganizationWithMember();
 
   const memberSnapshot = await loadOrganizationReadModelSnapshot(
     member,
@@ -65,30 +61,20 @@ test("org manager routes allow organization members to read but reserve mutation
 
   expect(createResponse.status).toBe(403);
 
-  const selfRosterResponse = await routeApp.request(
-    `/organizations/${organizationId}/roster/${member.userId}`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${member.token}`,
-      },
-      body: JSON.stringify({ profileDocumentId: null }),
-    },
-  );
+  const selfRosterResponse = await putRosterProfile({
+    organizationId,
+    profileDocumentId: null,
+    token: member.token,
+    userId: member.userId,
+  });
   expect(selfRosterResponse.status).toBe(200);
 
-  const otherRosterResponse = await routeApp.request(
-    `/organizations/${organizationId}/roster/${actor.userId}`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${member.token}`,
-      },
-      body: JSON.stringify({ profileDocumentId: null }),
-    },
-  );
+  const otherRosterResponse = await putRosterProfile({
+    organizationId,
+    profileDocumentId: null,
+    token: member.token,
+    userId: actor.userId,
+  });
   expect(otherRosterResponse.status).toBe(403);
 
   const organizationProfileResponse = await routeApp.request(
