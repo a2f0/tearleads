@@ -79,15 +79,7 @@ export function createTearleadsDeviceSupport(input: {
       });
     },
   });
-  const restoredSigner = createRestoredDeviceSigner({
-    boundUserId: input.boundUserId,
-    database: input.database,
-    deviceKeys: input.deviceKeys,
-    getIdentity: input.getIdentity,
-    identityTrustDomain: input.identityTrustDomain,
-    logError: input.logError,
-    session: input.session,
-  });
+  const restoredSigner = createRestoredDeviceSigner(input);
   return {
     bindRuntime(runtime: InternalRuntime, network?: Network) {
       internalRuntime = runtime;
