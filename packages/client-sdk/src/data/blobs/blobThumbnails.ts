@@ -113,7 +113,12 @@ const REFUSAL_REASONS: Record<BlobThumbnailRefusalReason, true> = {
   undecodable: true,
   "unreadable-pdf": true,
 };
-const ERROR_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
+const BARE_ERROR_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
+
+/** Whether an error name is a bare identifier, safe to repeat in a log line. */
+export function isBareErrorName(name: unknown): name is string {
+  return typeof name === "string" && BARE_ERROR_NAME.test(name);
+}
 
 /**
  * A renderer's refusal as a draw reports it. An unknown reason reads
@@ -127,10 +132,7 @@ export function reportedThumbnailRefusal(refusal: BlobThumbnailRefusal): {
   const reason: unknown = refusal.refused;
   const { errorName } = refusal;
   return {
-    errorName:
-      typeof errorName === "string" && ERROR_NAME.test(errorName)
-        ? errorName
-        : null,
+    errorName: isBareErrorName(errorName) ? errorName : null,
     reason:
       typeof reason === "string" && Object.hasOwn(REFUSAL_REASONS, reason)
         ? refusal.refused

@@ -1,5 +1,6 @@
 import {
   BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
+  isBareErrorName,
   type ThumbnailDraw,
   type ThumbnailDrawMeasurement,
   type ThumbnailDrawRun,
@@ -26,7 +27,6 @@ export interface ThumbnailDrawSink {
 const DRAWN_LINES_PER_RUN = 5;
 const NOT_DRAWN_LINES_PER_RUN = 10;
 const ERROR_TEXT_LIMIT = 200;
-const BARE_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
 
 const RUN_LABELS: Record<ThumbnailDrawTrigger, string> = {
   backfill: "A backfill pass",
@@ -86,7 +86,7 @@ function describeSource(draw: ThumbnailDrawMeasurement): string {
 // their failures give only the error's name.
 function describeError(error: unknown, stage: ThumbnailDrawStage): string {
   if (stage !== "render")
-    return error instanceof Error && BARE_NAME.test(error.name)
+    return error instanceof Error && isBareErrorName(error.name)
       ? error.name
       : "Error";
   let text: string;

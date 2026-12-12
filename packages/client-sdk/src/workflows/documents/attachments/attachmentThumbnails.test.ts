@@ -415,3 +415,54 @@ test("a held source that cannot be opened is a failure to read it", async () => 
     ]);
   });
 });
+
+test("a source read that fails while the renderer draws is a read failure", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    await blobStore.writeBytes("source", bytes(1));
+    const readFailure = new Error("chunk for source-key-123 is corrupt");
+    const reading: BlobThumbnailRenderer = {
+      render: async ({ source }) => {
+        await source.read(0, source.byteLength);
+        return null;
+      },
+    };
+    const { errors, thumbnails } = createThumbnails(reading);
+    const run = thumbnails.startDraws("commit");
+
+    const outcome = await generateAttachmentThumbnails({
+      blobStore,
+      execSql,
+      onDraw: run.record,
+      source: {
+        mimeType: "image/png",
+        source: {
+          byteLength: 1,
+          read: async () => {
+            throw readFailure;
+          },
+        },
+        storageKey: "source",
+      },
+      thumbnails,
+    });
+
+    expect(outcome).toBe("failed");
+    expect(await thumbnailRows(execSql)).toEqual([]);
+    expect(errors).toEqual([
+      expect.stringMatching(
+        /while reading it, .*a later pass tries again: Error$/,
+      ),
+    ]);
+  });
+});
+
+test("a host that resolves something other than a rendering gives no reason", async () => {
+  const outcome = await drawReporting({
+    renderer: { render: async () => JSON.parse('"drawn"') },
+  });
+  expect(outcome.outcome).toBe("unrenderable");
+  expect(outcome.draws).toEqual([
+    expect.objectContaining({ outcome: "refused", reason: "unspecified" }),
+  ]);
+});

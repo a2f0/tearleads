@@ -71,14 +71,43 @@ function isUsable(rendered: RenderedBlobThumbnails): boolean {
   );
 }
 
+/** A read of the source that failed while the renderer was drawing it. */
+class SourceReadError extends Error {
+  constructor(readonly failure: unknown) {
+    super("The thumbnail source could not be read.");
+    this.name = "SourceReadError";
+  }
+}
+
+// The source as the renderer reads it. A failed read is told apart from the
+// renderer's own failures, so it reports the read stage, and the blob store's
+// text is never logged as if a decoder had written it.
+function trackedSource(source: BlobByteSource): BlobByteSource {
+  return {
+    byteLength: source.byteLength,
+    read: async (offset, byteLength) => {
+      try {
+        return await source.read(offset, byteLength);
+      } catch (error) {
+        throw new SourceReadError(error);
+      }
+    },
+  };
+}
+
 async function renderSource(
   renderer: BlobThumbnailRenderer,
   request: BlobThumbnailRenderRequest,
 ): Promise<Rendering> {
   if (request.source.byteLength > BLOB_THUMBNAIL_MAX_SOURCE_BYTES)
     return refused("too-large");
-  const result = await renderer.render(request);
-  if (result === null) return refused("unspecified");
+  const result = await renderer.render({
+    ...request,
+    source: trackedSource(request.source),
+  });
+  // A host the compiler did not check may resolve anything.
+  if (result === null || typeof result !== "object")
+    return refused("unspecified");
   if ("refused" in result) {
     const { errorName, reason } = reportedThumbnailRefusal(result);
     return refused(reason, errorName);
@@ -230,7 +259,13 @@ async function drawAndStore(
   } catch (error) {
     // A draw stopped because its work was no longer wanted did not fail.
     if (signal?.aborted) return "skipped";
-    onDraw?.({ ...facts(), error, outcome: "failed", stage: progress.stage });
+    const unreadable = error instanceof SourceReadError;
+    onDraw?.({
+      ...facts(),
+      error: unreadable ? error.failure : error,
+      outcome: "failed",
+      stage: unreadable ? "read" : progress.stage,
+    });
     return "failed";
   }
   if (!stored) return "skipped";
