@@ -15,10 +15,10 @@ import {
 
 /** Where a run's lines and draws go. */
 export interface ThumbnailDrawSink {
-  readonly log: (message: string) => void;
+  readonly log: (message: string) => unknown;
   /** A failed draw's line: shown as an error, with no `Error` attached. */
-  readonly logError: (message: string) => void;
-  readonly notify: (draw: ThumbnailDraw) => void;
+  readonly logError: (message: string) => unknown;
+  readonly notify: (draw: ThumbnailDraw) => unknown;
 }
 
 // A backfill can visit thousands of sources, and the System Monitor keeps the
@@ -177,11 +177,12 @@ function recordTiming(
   });
 }
 
-// A host's logger or listener that throws loses its line, never the draw, and
-// never stops the queue or pass that recorded it.
-function quietly(call: () => void): void {
+// A host's logger or listener that throws, or returns a promise that rejects,
+// loses its line, never the draw, and never stops the queue or pass that
+// recorded it.
+function quietly(call: () => unknown): void {
   try {
-    call();
+    void Promise.resolve(call()).catch(() => undefined);
   } catch {
     // Diagnostics must never change a draw's outcome.
   }

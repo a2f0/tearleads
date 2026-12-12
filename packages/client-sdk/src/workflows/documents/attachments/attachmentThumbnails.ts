@@ -64,10 +64,15 @@ function refused(
   return { errorName, reason, status: "refused" };
 }
 
+// Checked as it runs too: a host the compiler did not check may resolve any
+// object, which is then unusable rather than a failure retried every pass.
 function isUsable(rendered: RenderedBlobThumbnails): boolean {
+  const { images, mimeType } = rendered;
   return (
-    rendered.images.length === EDGES.length &&
-    rendered.images.every((image) => image.byteLength > 0)
+    typeof mimeType === "string" &&
+    Array.isArray(images) &&
+    images.length === EDGES.length &&
+    images.every((image) => image instanceof Uint8Array && image.byteLength > 0)
   );
 }
 
@@ -137,7 +142,8 @@ function storedDraw(
     renderMs,
     storeMs: facts.elapsedMs - renderMs,
     thumbnailBytes: images.reduce((sum, image) => sum + image.byteLength, 0),
-    thumbnailType: mimeType,
+    // The renderer chooses its encoding: only well-known types keep their name.
+    thumbnailType: reportedThumbnailSourceType(mimeType),
   };
 }
 

@@ -112,11 +112,15 @@ leaves the device.
 its `trigger` (`ThumbnailDrawTrigger`: `commit` or `backfill`), a refusal's
 `reason` (`ThumbnailNotDrawnReason`), and a failure's `stage`
 (`ThumbnailDrawStage`) and the `error` thrown, so a host can pass failures to
-its own diagnostics; narrow it on `outcome`. A host's logger or listener that
+its own diagnostics; narrow it on `outcome`. The `error` is the raw thrown
+value, whose text can name a storage key, so a host reduces it before it
+leaves the device. A host's logger or listener that
 throws loses that line, never the draw. A renderer's refusal is a
 `BlobThumbnailRefusal` whose `refused` is a `BlobThumbnailRefusalReason`; an
 unknown reason reads `unspecified`, and an error name that is not a bare
-identifier is dropped.
+identifier is dropped. A drawn line names its thumbnails' type from the same
+fixed list as sources, and a rendering that is not one image per size reads
+`unusable`.
 
 ## Reading and watching
 

@@ -121,7 +121,9 @@ export class Thumbnails {
    * type and size, its timings, and whether it was drawn, refused (with the
    * reason), or failed (with the stage and what was thrown). Draws that were
    * cancelled are not announced. The SDK already logs them; hosts forward
-   * them to their own diagnostics.
+   * them to their own diagnostics. A failure's `error` is the raw thrown
+   * value, whose text can name a storage key: reduce it before it leaves the
+   * device.
    */
   subscribeDraws = (listener: (draw: ThumbnailDraw) => void): (() => void) =>
     this.drawListeners.subscribe(listener);

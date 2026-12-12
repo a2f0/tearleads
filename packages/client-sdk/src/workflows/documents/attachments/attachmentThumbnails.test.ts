@@ -457,12 +457,19 @@ test("a source read that fails while the renderer draws is a read failure", asyn
   });
 });
 
-test("a host that resolves something other than a rendering gives no reason", async () => {
-  const outcome = await drawReporting({
-    renderer: { render: async () => JSON.parse('"drawn"') },
-  });
-  expect(outcome.outcome).toBe("unrenderable");
-  expect(outcome.draws).toEqual([
-    expect.objectContaining({ outcome: "refused", reason: "unspecified" }),
-  ]);
+test("a host that resolves something other than a rendering is refused", async () => {
+  for (const [value, reason] of [
+    ['"drawn"', "unspecified"],
+    ["{}", "unusable"],
+    ['{"images":null,"mimeType":"image/webp"}', "unusable"],
+    ['{"images":[[1],[2]],"mimeType":"image/webp"}', "unusable"],
+  ] as const) {
+    const outcome = await drawReporting({
+      renderer: { render: async () => JSON.parse(value) },
+    });
+    expect(outcome.outcome).toBe("unrenderable");
+    expect(outcome.draws).toEqual([
+      expect.objectContaining({ outcome: "refused", reason }),
+    ]);
+  }
 });

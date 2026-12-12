@@ -214,3 +214,26 @@ test("a failure to read or store gives only the error's name", () => {
     describeThumbnailDraw(failed(renamed, "store")).endsWith(": Error"),
   ).toBe(true);
 });
+
+test("a logger that rejects loses its line, never the draw", async () => {
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown) => rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  try {
+    const draws: ThumbnailDraw[] = [];
+    const reject = () => Promise.reject(new Error("logger failed"));
+    const run = createThumbnailDrawRun(
+      "backfill",
+      { log: reject, logError: reject, notify: (draw) => draws.push(draw) },
+      () => 0,
+    );
+    run.record(drawn("image/png", 10));
+    run.record(failed(new Error("No 2D canvas for a thumbnail.")));
+    run.finish();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(draws).toHaveLength(2);
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+});
