@@ -33,7 +33,7 @@ seeds complete signed group and organization chains through 16,384, submits the
 membership revocation through the real compound endpoint, loses durable
 verification markers, and recovers an older encrypted document with a fresh SDK
 database.
-[`principalStateVersion.test.ts`](../../../packages/crypto/src/principalState/principalStateVersion.test.ts)
+[`principalStateCounters.test.ts`](../../../packages/crypto/src/principalState/principalStateCounters.test.ts)
 and
 [`principalVersionStorage.test.ts`](../../../packages/api-shared/src/principalVersionStorage.test.ts)
 cover the wire/crypto and PostgreSQL representation boundaries. Principal key

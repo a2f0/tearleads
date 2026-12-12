@@ -322,7 +322,7 @@
     "packages/crypto/src/keying/transparency": 322,
     "packages/crypto/src/keying/userDeviceState": 387,
     "packages/crypto/src/keying/writeHeader": 350,
-    "packages/crypto/src/principalState": 481,
+    "packages/crypto/src/principalState": 285,
     "packages/loro/src": 182,
     "packages/metrics/scripts": 157,
     "packages/metrics/src": 795,
