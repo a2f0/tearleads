@@ -4,25 +4,50 @@ import { preparePdfjs } from "../../../utils/pdfjs/pdfjsAssets";
 import { encodeThumbnails, releaseCanvas } from "./thumbnailCanvas";
 import { MAX_THUMBNAIL_SOURCE_PIXELS } from "./thumbnailImageSize";
 
-// The errors pdf.js 6 raises for a file it cannot open. Anything else while
-// opening (a worker or asset that failed to load) may pass on a later try.
-const UNOPENABLE_PDF_ERRORS = new Set([
+// What pdf.js 6 raises for a file it cannot read. Its worker passes these
+// names on and wraps any other parsing failure (such as a FormatError from a
+// broken page tree) as UnknownErrorException.
+const UNREADABLE_PDF_ERRORS = new Set([
   "InvalidPDFException",
   "PasswordException",
+  "UnknownErrorException",
 ]);
+// What `getPage(1)` rejects with when the document has no pages.
+const NO_PAGE = "Invalid page request.";
 
-/** Whether a pdf.js error opening a file is the file's own fault. */
-export function isUndrawablePdfError(error: unknown): boolean {
-  return error instanceof Error && UNOPENABLE_PDF_ERRORS.has(error.name);
+/**
+ * Whether a pdf.js error is the file's own fault, so retrying cannot help.
+ * Anything else (a worker that failed to load, a canvas the browser would not
+ * give, running short of memory while drawing) may pass on a later try.
+ */
+export function isUnreadablePdfError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (UNREADABLE_PDF_ERRORS.has(error.name) || error.message === NO_PAGE)
+  );
 }
 
-type PdfLoadingTask = ReturnType<typeof getDocument>;
-type PdfDocument = Awaited<PdfLoadingTask["promise"]>;
+interface PdfViewport {
+  readonly height: number;
+  readonly width: number;
+}
+
+/**
+ * The parts of a pdf.js page the drawer uses. `render` is only ever given
+ * the viewport this page's `getViewport` returned; its parameters are a
+ * supertype of pdf.js's `RenderParameters`, so a real page fits.
+ */
+interface PdfPage {
+  getViewport(params: { scale: number }): PdfViewport;
+  render(params: { canvas: HTMLCanvasElement | null; viewport: PdfViewport }): {
+    readonly promise: Promise<unknown>;
+  };
+}
 
 /** Opens a PDF for drawing; tests pass a stand-in for pdf.js. */
 export type OpenPdf = (bytes: Uint8Array<ArrayBuffer>) => {
   readonly destroy: () => Promise<void>;
-  readonly promise: Promise<Pick<PdfDocument, "getPage">>;
+  readonly promise: Promise<{ getPage(pageNumber: number): Promise<PdfPage> }>;
 };
 
 const openWithPdfjs: OpenPdf = (bytes) =>
@@ -40,39 +65,29 @@ function destroyQuietly(task: ReturnType<OpenPdf>): Promise<void> {
   return task.destroy().catch(() => undefined);
 }
 
-/**
- * Draws the first page at `edge` onto `canvas`. A file that opened but has no
- * first page, or whose page cannot be drawn, is the file's fault: it resolves
- * false. A cancelled draw rejects.
- */
+// Opens the file and draws its first page at `edge` onto `canvas`.
 async function drawFirstPage(
-  document: Pick<PdfDocument, "getPage">,
+  task: ReturnType<OpenPdf>,
   canvas: HTMLCanvasElement,
   edge: number,
-  signal: AbortSignal | undefined,
-): Promise<boolean> {
-  try {
-    const page = await document.getPage(1);
-    const natural = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({
-      scale: edge / Math.max(natural.width, natural.height, 1),
-    });
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvas, viewport }).promise;
-    return true;
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return false;
-  }
+): Promise<void> {
+  const document = await task.promise;
+  const page = await document.getPage(1);
+  const natural = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({
+    scale: edge / Math.max(natural.width, natural.height, 1),
+  });
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  await page.render({ canvas, viewport }).promise;
 }
 
 /**
  * Draws a PDF's first page, once at the largest edge, then scales that for
  * each thumbnail. pdf.js parses in its worker and runs no document scripts or
- * XFA forms. Resolves null for a damaged, empty, or password-protected file.
- * Rejects when aborted, when pdf.js itself failed to open, or when the browser
- * would not encode the canvas, so a later pass tries again.
+ * XFA forms. Resolves null for a file pdf.js cannot read: damaged, empty, or
+ * password-protected. Rejects when aborted, and for any other failure, so a
+ * later pass tries again.
  */
 export async function renderPdfThumbnails(
   input: {
@@ -87,15 +102,10 @@ export async function renderPdfThumbnails(
   const stop = () => void destroyQuietly(task);
   input.signal?.addEventListener("abort", stop, { once: true });
   try {
-    let document: Pick<PdfDocument, "getPage">;
     try {
-      document = await task.promise;
+      await drawFirstPage(task, canvas, Math.max(...input.edges));
     } catch (error) {
-      if (input.signal?.aborted || !isUndrawablePdfError(error)) throw error;
-      return null;
-    }
-    const edge = Math.max(...input.edges);
-    if (!(await drawFirstPage(document, canvas, edge, input.signal))) {
+      if (input.signal?.aborted || !isUnreadablePdfError(error)) throw error;
       return null;
     }
     return await encodeThumbnails({

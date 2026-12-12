@@ -100,11 +100,12 @@ the bytes were sniffed as, never the declared type.
 - **PDFs** load pdf.js on first use, parse in its worker with XFA off, and draw
   the first page once at the largest edge. Embedded images over the same pixel
   limit are skipped (`maxImageSize`). pdf.js 6 runs no document scripts and
-  compiles no fonts with `eval`. A file pdf.js cannot open
-  (`InvalidPDFException`, `PasswordException`), and one that opens without
-  a drawable first page (no pages, a broken page tree), gets `null`; any
-  other failure to open, such as a worker that failed to load, throws, so the
-  next pass tries again.
+  compiles no fonts with `eval`. A file pdf.js cannot read gets `null`:
+  `InvalidPDFException`, `PasswordException`, `UnknownErrorException`
+  (the worker's wrapper for any other parse failure, such as a broken page
+  tree), or no first page (`Invalid page request.`). Any other failure, such
+  as a worker that failed to load or a canvas the browser would not give
+  while drawing, throws, so the next pass tries again.
 
 Each size is encoded as WebP, or PNG where the browser cannot encode WebP.
 Only data a decoder rejects as undecodable (`InvalidStateError`, or the
