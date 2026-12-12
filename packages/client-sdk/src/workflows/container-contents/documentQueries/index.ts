@@ -40,6 +40,7 @@ import {
   type RecoverySummary,
 } from "../recovery/recoverySummary";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
+import { documentAvatarColumnSql } from "./documentAvatarColumn";
 import { hydratedProjectionSql } from "./hydrationSql";
 import {
   getOrphanedDocumentQueryBind,
@@ -243,6 +244,7 @@ async function queryContainerContentsDocumentSummary(
         d.container_id AS container_id,
         d.document_kind AS document_kind,
         d.icon AS icon,
+        ${documentAvatarColumnSql("d.local_id")},
         d.title AS title,
         d.updated_at AS updated_at,
         stored.access_state_hash AS access_state_hash,

@@ -13,6 +13,7 @@ test("a projector sees the document's attachments and names its avatar slot", as
     {
       kind: "badge",
       label: "badge",
+      readsAttachments: true,
       project({ attachments }) {
         const slots = (attachments ?? []).map(
           (attachment) => attachment.slotId,
@@ -43,6 +44,36 @@ test("a projector sees the document's attachments and names its avatar slot", as
   ]);
   expect(readStoredDocumentState(doc, registry).avatarSlotId).toBe("photo");
   expect(seen).toEqual([[], ["photo"]]);
+});
+
+test("a projector that does not read attachments is not given them", async () => {
+  let given: unknown = "unset";
+  const registry = createDocumentProjectorRegistry([
+    {
+      kind: "plain",
+      project({ attachments }) {
+        given = attachments;
+        return {
+          fieldValidationIssues: [],
+          structuredFields: {},
+          title: "Plain",
+        };
+      },
+    },
+  ]);
+  const doc = await createDocument("plain-attachments");
+  initializeStoredDocumentKind(doc, "plain", registry);
+  addDocumentAttachments(doc, [
+    {
+      byteLength: 3,
+      contentSha256: "a".repeat(64),
+      mimeType: "image/png",
+      name: "face.png",
+      slotId: "photo",
+    },
+  ]);
+  readStoredDocumentState(doc, registry);
+  expect(given).toBeUndefined();
 });
 
 test("a kind whose projector records no avatars leaves the avatar unset", async () => {

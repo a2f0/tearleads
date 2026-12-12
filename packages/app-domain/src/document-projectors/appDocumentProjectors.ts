@@ -28,6 +28,15 @@ import { weightDocumentProjectorDefinition } from "../document-types/weight/weig
 import { contactClientProjection } from "./contactClientProjection";
 import { organizationProfileDocumentProjectorDefinition } from "./organizationProfileDocumentProjector";
 
+// A kind with a photo gallery reads its attachments to resolve its avatar.
+function withAvatarInput(
+  definition: AppDocumentProjectorDefinition,
+): AppDocumentProjectorDefinition {
+  return definition.photos
+    ? { ...definition, readsAttachments: true }
+    : definition;
+}
+
 // Projectors whose kinds also have registered React document apps.
 export const APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS: ReadonlyArray<AppDocumentProjectorDefinition> =
   [
@@ -59,7 +68,7 @@ export const APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS: ReadonlyArray<AppDocumentP
     videoDocumentProjectorDefinition,
     pdfDocumentProjectorDefinition,
     genericFileDocumentProjectorDefinition,
-  ];
+  ].map(withAvatarInput);
 
 // Every app-side projector, including system-only projection kinds.
 export const APP_DOCUMENT_PROJECTOR_DEFINITIONS: ReadonlyArray<DocumentProjectorDefinition> =

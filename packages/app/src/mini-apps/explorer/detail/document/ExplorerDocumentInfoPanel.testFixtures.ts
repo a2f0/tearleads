@@ -1,4 +1,5 @@
 import type {
+  BlobStore,
   ContainerNode,
   DocumentAttributionRangesPage,
   DocumentInfo,
@@ -7,7 +8,6 @@ import type {
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { type RenderResult, render } from "@testing-library/react";
 import { createElement } from "react";
-import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
@@ -121,7 +121,7 @@ export interface DocumentInfoPanelTestInput {
     targetContainerId: string,
   ) => Promise<DocumentSummary | null>;
   canActivateLinkedContainer?: boolean | undefined;
-  documentAvatarSource?: DocumentAvatarSource | null | undefined;
+  avatarBlobStore?: BlobStore | null | undefined;
   fallbackDocumentSummary: DocumentSummary | null;
   isContainerReadOnly?: ((containerId: string | null) => boolean) | undefined;
   loadDocumentAttributionRanges?: () => Promise<DocumentAttributionRangesPage>;
@@ -155,7 +155,7 @@ export function panelProps(input: DocumentInfoPanelTestInput) {
     canActivateLinkedContainer: input.canActivateLinkedContainer ?? true,
     canMutateDocumentLinks: true,
     containerId: "container-1",
-    documentAvatarSource: input.documentAvatarSource,
+    avatarBlobStore: input.avatarBlobStore,
     documentTitle: undefined,
     fallbackDocumentSummary: input.fallbackDocumentSummary,
     isContainerReadOnly: input.isContainerReadOnly,

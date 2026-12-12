@@ -14,6 +14,7 @@ import {
   type SqlRow,
 } from "../../../data/sqlite/sqlSchema";
 import { ensureDocumentSearchSchema } from "../../documents";
+import { readDocumentListAvatar } from "../documentQueries/documentAvatarColumn";
 import {
   mapContainerContentsContainerSyncStateRow,
   mapContainerContentsDocumentSyncStateRow,
@@ -99,7 +100,9 @@ function mapSearchResultRow(
     };
   }
 
+  const avatar = readDocumentListAvatar(row);
   return {
+    ...(avatar ? { avatar } : {}),
     containerId: readRowString(row, "container_id"),
     documentId: readRowNonEmptyString(row, "document_id"),
     documentKind: readRowString(row, "document_kind"),

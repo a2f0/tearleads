@@ -8,6 +8,7 @@ import {
   DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
   DOCUMENT_SEARCH_FTS_WORD_TABLE,
 } from "../../../data/sqlite/schema/documentSearchSchema";
+import { documentAvatarColumnSql } from "../documentQueries/documentAvatarColumn";
 import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
 import {
   CONTAINER_SYNC_STATE_COLUMNS_SQL,
@@ -365,6 +366,7 @@ export function buildMatchedItemsDetailSelectSql(params: {
         m.document_kind AS document_kind,
         m.type_sort AS type_sort,
         m.icon AS icon,
+        ${documentAvatarColumnSql("m.item_id")},
         m.title AS title,
         m.updated_at AS updated_at,
         ${structuredTextSql} AS structured_text,
@@ -398,6 +400,7 @@ export function buildMatchedItemsDetailSelectSql(params: {
         NULL AS document_kind,
         m.type_sort AS type_sort,
         m.icon AS icon,
+        NULL AS avatar,
         m.title AS title,
         m.updated_at AS updated_at,
         '' AS structured_text,

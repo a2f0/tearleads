@@ -1,5 +1,5 @@
 import { getContainerDisplayNameSql } from "../../../data/persistence/container-contents/containerPersistence";
-import { DOCUMENT_AVATAR_COLUMN_SQL } from "./documentAvatarColumn";
+import { documentAvatarColumnSql } from "./documentAvatarColumn";
 import {
   CONTAINER_SYNC_STATE_COLUMNS_SQL,
   DOCUMENT_PENDING_STATE_JOINS_SQL,
@@ -122,7 +122,7 @@ const DOCUMENT_ITEM_SELECT_SQL = `
     NULL AS server_created_at,
     NULL AS server_updated_at,
     d.icon AS icon,
-    ${DOCUMENT_AVATAR_COLUMN_SQL},
+    ${documentAvatarColumnSql("d.local_id")},
     ${DOCUMENT_SYNC_STATE_COLUMNS_SQL},
     d.title AS name,
     d.document_kind AS type_sort,

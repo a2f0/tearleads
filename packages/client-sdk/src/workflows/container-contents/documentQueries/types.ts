@@ -1,5 +1,8 @@
 import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
-import type { DocumentSummary } from "../../../data/documents/documentSummary";
+import type {
+  DocumentListAvatar,
+  DocumentSummary,
+} from "../../../data/documents/documentSummary";
 import type { ContainerDocumentTombstoneInput } from "../../../data/persistence/documents/documentsPersistence";
 import type { ContainerContentsWorkflowSqlRuntime } from "../runtime";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
@@ -17,13 +20,6 @@ export type ContainerItemSortDirection = "asc" | "desc";
 export interface ContainerItemSort {
   direction: ContainerItemSortDirection;
   key: ContainerItemSortKey;
-}
-
-/** The attachment a listed document shows as its avatar, held on this device. */
-export interface DocumentListAvatar {
-  readonly byteLength: number;
-  readonly mimeType: string | null;
-  readonly storageKey: string;
 }
 
 export type ContainerItemRow =

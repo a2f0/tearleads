@@ -68,7 +68,7 @@ export interface DocumentProjectorInput {
   // The document's repeated rows (variables, readings, …), so a projector can
   // derive a count-based title. Absent for kinds that carry no row list.
   rows?: ReadonlyArray<DocumentRowSummary> | undefined;
-  // The document's attachments, so a projector can resolve its avatar.
+  // The document's attachments, for a definition that `readsAttachments`.
   attachments?: ReadonlyArray<DocumentAttachment> | undefined;
 }
 
@@ -127,6 +127,11 @@ export interface DocumentProjectorDefinition {
     | undefined;
   initialize?: ((doc: StructuredDocumentShape) => void) | undefined;
   project?: ((input: DocumentProjectorInput) => DocumentProjection) | undefined;
+  /**
+   * Whether `project` reads the document's attachments (to resolve its
+   * avatar). Only then does a projection read and pass them.
+   */
+  readsAttachments?: boolean | undefined;
 }
 
 export interface DocumentProjectorRegistry {

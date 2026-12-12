@@ -1,4 +1,5 @@
 import {
+  type BlobStore,
   type ContainerNode,
   DEFAULT_DOCUMENT_KIND,
   type DocumentInfo,
@@ -13,7 +14,6 @@ import {
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
-import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../../stores/explorer/documentInfo";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
@@ -72,9 +72,10 @@ interface Props {
     targetContainerId: string,
   ) => Promise<DocumentSummary | null>;
   canActivateLinkedContainer: boolean;
+  /** Where the avatar loads from; the running client's store when absent. */
+  avatarBlobStore?: BlobStore | null | undefined;
   canMutateDocumentLinks: boolean;
   containerId: string;
-  documentAvatarSource?: DocumentAvatarSource | null | undefined;
   documentTitle: string | undefined;
   attributionUserLabelResolver?:
     | ExplorerAttributionUserLabelResolver
@@ -376,8 +377,8 @@ function useExplorerDocumentInfoPanelState(params: Props) {
     documentSummary?.containerId ?? documentInfo?.local.containerId ?? null;
   const iconState = useExplorerDocumentInfoIcon({
     activeContainerId,
+    avatarBlobStore: params.avatarBlobStore,
     containerId: params.containerId,
-    documentAvatarSource: params.documentAvatarSource,
     documentInfo,
     documentKind,
     documentSummary,

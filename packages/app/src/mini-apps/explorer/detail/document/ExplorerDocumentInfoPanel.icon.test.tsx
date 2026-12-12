@@ -1,13 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import type {
-  BlobStore,
-  DocumentAttachment,
-  DocumentSnapshot,
-  DocumentStore,
-} from "@tearleads/client-sdk";
+import type { BlobStore } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { createElement } from "react";
-import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import type { SetExplorerDocumentIconResult } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import {
   INITIAL_SAVED_ICON_OVERRIDE_STATE,
@@ -51,42 +45,9 @@ async function pickBundledIcon(
   fireEvent.click(tile);
 }
 
-function createLoadedAvatarSource(
-  localId: string,
-  storageKey: string,
-): DocumentAvatarSource {
-  const photo: DocumentAttachment = {
-    byteLength: 4,
-    contentSha256: "1".repeat(64),
-    mimeType: "image/png",
-    name: "drill.png",
-    slotId: "equipment-photos:one",
-  };
-  const snapshot: DocumentSnapshot = {
-    attachments: [photo],
-    attachmentStatusBySlotId: {},
-    attachmentStorageKeyBySlotId: { [photo.slotId]: storageKey },
-    canAttach: true,
-    canWrite: true,
-    currentAuthorId: "user-1",
-    documentId: "document-1",
-    documentKind: "tool",
-    effectiveAccessLevel: "admin",
-    fieldValidationIssues: [],
-    icon: "phosphor:star",
-    ready: true,
-    rows: [],
-    structuredFields: { avatarPhotoSlotId: photo.slotId },
-    syncing: false,
-    text: "",
-    title: "Drill",
-  };
-  const store = {
-    ensureInitialized: async () => true,
-    getSnapshot: () => snapshot,
-    subscribe: () => () => undefined,
-  } as unknown as DocumentStore;
-  const blobStore = {
+// A blob store holding the avatar a summary names, as a list row carries it.
+function avatarBlobStore(storageKey: string): BlobStore {
+  return {
     openByteSource: async (key: string) => {
       if (key !== storageKey) {
         return null;
@@ -98,11 +59,6 @@ function createLoadedAvatarSource(
       };
     },
   } as unknown as BlobStore;
-  return {
-    blobStore,
-    openDocument: async (doc) => (doc.localId === localId ? store : null),
-    openedDocument: (id) => (id === localId ? store : null),
-  };
 }
 
 test("document info icon tab updates custom icon and clears storage when reset to default", async () => {
@@ -238,14 +194,16 @@ test("read-only and trashed documents show a read-only icon tab", async () => {
 });
 
 test("document avatar takes precedence over custom icon in info header and displays notice on icon tab", async () => {
-  const avatarSource = createLoadedAvatarSource(
-    "local-document-1",
-    "blob-avatar-1",
-  );
+  const avatar = {
+    byteLength: 4,
+    mimeType: "image/png",
+    storageKey: "blob-avatar-1",
+  };
   const view = renderDocumentInfoPanel({
-    documentAvatarSource: avatarSource,
+    avatarBlobStore: avatarBlobStore("blob-avatar-1"),
     fallbackDocumentSummary: {
       ...documentSummary,
+      avatar,
       documentKind: "tool",
       icon: "phosphor:star",
     },
@@ -259,6 +217,7 @@ test("document avatar takes precedence over custom icon in info header and displ
     }),
     loadDocumentSummary: async () => ({
       ...documentSummary,
+      avatar,
       documentKind: "tool",
       icon: "phosphor:star",
     }),
@@ -267,6 +226,7 @@ test("document avatar takes precedence over custom icon in info header and displ
       saved: true,
       summary: {
         ...documentSummary,
+        avatar,
         documentKind: "tool",
         icon: input.icon,
       },
@@ -291,7 +251,7 @@ test("document avatar takes precedence over custom icon in info header and displ
 
 test("photo-capable document without an avatar renders its custom icon in the info header", async () => {
   const view = renderDocumentInfoPanel({
-    documentAvatarSource: null,
+    avatarBlobStore: null,
     fallbackDocumentSummary: {
       ...documentSummary,
       documentKind: "tool",

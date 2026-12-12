@@ -414,8 +414,10 @@ export function readStoredDocumentState(
     ? listDocumentRows(doc).map((row) => ({ id: row.id, fields: row.fields }))
     : [];
 
+  const readsAttachments =
+    resolvedRegistry.getDefinition(documentKind)?.readsAttachments === true;
   return resolvedRegistry.projectStoredDocumentState({
-    attachments: getDocumentAttachments(doc),
+    attachments: readsAttachments ? getDocumentAttachments(doc) : undefined,
     documentKind,
     structuredFields,
     text,

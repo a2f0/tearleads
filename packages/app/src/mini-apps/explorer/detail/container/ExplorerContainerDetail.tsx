@@ -26,7 +26,6 @@ import {
 } from "../../../../components/mini-app/MiniAppTable";
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import { FolderSecurityIncidentBanner } from "../../../../components/security-incidents/ObjectSecurityIncidentBanner";
-import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import { isExplorerOrphanedDocumentsId } from "../../../../stores/explorer/orphanedDocuments";
 import { isAttentionSyncStatus } from "../../../shared/explorer-items/ObjectSyncStateBadge";
 import { SearchQueryInput } from "../../../shared/search/SearchQueryInput";
@@ -161,7 +160,6 @@ interface ExplorerContainerDetailProps {
   currentUserId: string | null | undefined;
   // Reads listed documents' avatars; with none, avatar kinds show only their
   // fallback glyph.
-  documentAvatarSource: DocumentAvatarSource | null;
   documentListRevision: number;
   onRecoveryChanged: () => void;
   documentQueries: ContainerDocumentQueries;
@@ -332,10 +330,7 @@ function ExplorerContainerItemList(props: {
   recoveryCollection: boolean;
 }) {
   const { fileDropTarget, items, params, recoveryCollection } = props;
-  const avatarUrlByLocalId = useExplorerItemAvatarUrls(
-    params.documentAvatarSource,
-    items.itemWindow.rows,
-  );
+  const avatarUrlByLocalId = useExplorerItemAvatarUrls(items.itemWindow.rows);
   const listProps = {
     avatarUrlByLocalId,
     contextTarget: params.contextTarget,
@@ -462,7 +457,6 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
         >
           <ExplorerFolderSearchResults
             containerId={selectedNode.id}
-            documentAvatarSource={params.documentAvatarSource}
             onFocusSearch={search.focusSearch}
             online={online}
             openContainer={openMatchFolder}

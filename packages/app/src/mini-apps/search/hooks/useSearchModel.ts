@@ -6,13 +6,8 @@ import type {
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 import { useCallback } from "react";
-import {
-  type DocumentAvatarSource,
-  useDocumentAvatarSource,
-} from "../../../document-types/shared/avatar/documentAvatarSource";
 import { normalizeSearchQueryForDocumentFind } from "../../../document-types/shared/find/DocumentFindInitialQuery";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
-import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import type { SearchQueryState } from "../../shared/search/searchQueryMachine";
@@ -27,7 +22,6 @@ export interface SearchModel {
   readonly canClear: boolean;
   readonly clearQuery: () => void;
   readonly currentFolderName: string | null;
-  readonly documentAvatarSource: DocumentAvatarSource;
   readonly documentKindFilter: string;
   readonly effectiveQuery: string;
   readonly folderOptions: ReadonlyArray<ContainerSelectOption>;
@@ -110,11 +104,6 @@ export function useSearchModel(params: {
 }): SearchModel {
   const { scope } = params;
   const appData = useTearleadsRuntime();
-  const documentQueries = useDomainDocumentQueries(appData);
-  const documentAvatarSource = useDocumentAvatarSource(
-    appData,
-    documentQueries,
-  );
   const { backfillState, progressRefreshRevision, refreshRevision } =
     useSearchIndexBackfill();
   const queryState = useDocumentSearchQuery({
@@ -152,7 +141,6 @@ export function useSearchModel(params: {
     canClear: scope.canClear,
     clearQuery: scope.clearQuery,
     currentFolderName: scope.currentFolderName,
-    documentAvatarSource,
     documentKindFilter: scope.documentKindFilter,
     effectiveQuery: scope.effectiveQuery,
     folderOptions: scope.folderOptions,

@@ -9,8 +9,8 @@ import {
   MiniAppRoot,
   MiniAppStatePanel,
 } from "../../components/mini-app/MiniAppLayout";
+import { useListedDocumentAvatarUrls } from "../../document-types/shared/avatar/useListedDocumentAvatarUrls";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
-import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { focusFirstResultRow } from "../shared/search/focusFirstResultRow";
 import { focusSearchQueryInput } from "../shared/search/focusSearchQueryInput";
@@ -122,11 +122,10 @@ function SearchToolbarFromModel(props: {
 }
 
 function useSearchContentAvatarUrls(
-  model: SearchModel,
   rows: ReadonlyArray<DocumentSearchResultRow>,
 ) {
   const documentRows = useMemo(() => rows.filter(isDocumentSearchRow), [rows]);
-  return useDocumentRowAvatarUrls(model.documentAvatarSource, documentRows);
+  return useListedDocumentAvatarUrls(documentRows);
 }
 
 function SearchContextMenuFromModel(props: {
@@ -183,7 +182,7 @@ function SearchContent() {
     () => focusSearchQueryInput(escapeClear.queryInputRef.current),
     [escapeClear.queryInputRef],
   );
-  const avatarUrlByLocalId = useSearchContentAvatarUrls(model, rows);
+  const avatarUrlByLocalId = useSearchContentAvatarUrls(rows);
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<DocumentSearchResultRow>();
   const contextRow = contextMenu?.id ?? null;

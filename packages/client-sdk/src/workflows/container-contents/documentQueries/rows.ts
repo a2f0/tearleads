@@ -151,8 +151,10 @@ export function mapContainerContentsDocumentSummaryRow(
     return null;
   }
 
+  const avatar = readDocumentListAvatar(row);
   return {
     accessStateHash: readRowNonEmptyString(row, "access_state_hash"),
+    ...(avatar ? { avatar } : {}),
     effectiveAccessLevel: normalizeEffectiveAccessLevel(
       readRowNonEmptyString(row, "effective_access_level"),
     ),
