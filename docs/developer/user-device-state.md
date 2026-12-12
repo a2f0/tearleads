@@ -301,7 +301,7 @@ sign-in fails closed without falling back to the root key. A removed device or
 failed enrollment lookup also never falls back to the root key; recovering a
 removed install requires explicit recovery or re-pairing (#3580).
 `tearleads.session.listSessions()` reports each session's `deviceId`, null for
-a root sign-in.
+a root sign-in. See [staying signed in](user-device-pairing.md#staying-signed-in).
 
 ## Device signers
 

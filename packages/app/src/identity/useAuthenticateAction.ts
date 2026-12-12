@@ -11,6 +11,11 @@ import {
   transitionAuthenticateAction,
 } from "./authenticateActionMachine";
 import {
+  DEVICE_KEY_RECOVERY_HINT,
+  DEVICE_REMOVED_MESSAGE,
+  holdsDeviceKeyOnly,
+} from "./autoAuthentication";
+import {
   IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE,
   isIdentityAcknowledgmentMismatch,
 } from "./identityAcknowledgmentMismatch";
@@ -48,11 +53,14 @@ function isAccountSuspended(error: unknown): boolean {
 }
 
 /**
- * Human-facing reason for a failed authentication attempt. Three causes are
+ * Human-facing reason for a failed authentication attempt. Four causes are
  * worth calling out on their own. A suspended account cannot sign in until the
  * suspension is lifted, so retrying will not help. A server that answered this
  * identity with a different account is an integrity refusal, never a
- * connectivity problem. A lost connection: browser and native shells bind a
+ * connectivity problem. A device removed from the account's device chain
+ * cannot sign in until it is paired again or recovered, and a paired install
+ * whose device key no longer signs in is told the same way out. A lost
+ * connection: browser and native shells bind a
  * live connectivity source, so an offline store means that source observed a
  * device connectivity loss. A backend request failure alone keeps the store
  * online and reports the generic reason — an unreachable backend is a server
@@ -60,6 +68,9 @@ function isAccountSuspended(error: unknown): boolean {
  */
 export function describeAuthenticationFailure(input: {
   readonly accountSuspended?: boolean | undefined;
+  /** The install holds no root signing key, so only its device key signs in. */
+  readonly deviceKeyOnly?: boolean | undefined;
+  readonly deviceRemoved?: boolean | undefined;
   readonly identityMismatch?: boolean | undefined;
   readonly online: boolean;
 }): string {
@@ -69,9 +80,15 @@ export function describeAuthenticationFailure(input: {
   if (input.identityMismatch) {
     return IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE;
   }
-  return input.online
-    ? "Authentication failed."
-    : "Authentication failed: no network connection.";
+  if (input.deviceRemoved) {
+    return DEVICE_REMOVED_MESSAGE;
+  }
+  if (!input.online) {
+    return "Authentication failed: no network connection.";
+  }
+  return input.deviceKeyOnly
+    ? `Authentication failed. ${DEVICE_KEY_RECOVERY_HINT}`
+    : "Authentication failed.";
 }
 
 export interface AuthenticateAction {
@@ -127,6 +144,8 @@ export function useAuthenticateAction(): AuthenticateAction {
           // event that arrived during the authentication attempt is reflected.
           finish({
             message: describeAuthenticationFailure({
+              deviceKeyOnly: holdsDeviceKeyOnly(tearleads.identity),
+              deviceRemoved: tearleads.session.deviceSignInRemoved,
               online: tearleads.network.online,
             }),
             type: "failed",

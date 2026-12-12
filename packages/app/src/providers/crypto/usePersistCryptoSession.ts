@@ -19,6 +19,14 @@ export interface PersistableCryptoSessionState
 
 export function usePersistCryptoSession(input: {
   readonly checkedFingerprint: string | null;
+  /**
+   * Whether this device has stored the current identity. Storing it creates
+   * the keyring session the record is sealed under, and pairing and recovery
+   * sign in before they store it: a write attempted earlier finds no session,
+   * writes nothing, and nothing asks again, so the write waits for the
+   * identity instead.
+   */
+  readonly identityStored: boolean;
   readonly localPersistence: LocalCryptoSessionPersistence | null;
   readonly logError: (message: string, error: unknown) => void;
   readonly sessionState: PersistableCryptoSessionState;
@@ -26,6 +34,7 @@ export function usePersistCryptoSession(input: {
 }) {
   const {
     checkedFingerprint,
+    identityStored,
     localPersistence,
     logError,
     sessionState: {
@@ -49,6 +58,7 @@ export function usePersistCryptoSession(input: {
     if (
       !localPersistence ||
       !signingFingerprint ||
+      !identityStored ||
       checkedFingerprint !== signingFingerprint
     ) {
       return;
@@ -90,6 +100,7 @@ export function usePersistCryptoSession(input: {
     checkedFingerprint,
     containerId,
     defaultOrganizationId,
+    identityStored,
     isAuthenticated,
     isRoot,
     localPersistence,

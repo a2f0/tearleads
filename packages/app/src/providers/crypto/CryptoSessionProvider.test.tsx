@@ -3,6 +3,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import * as DatabaseProvider from "../db/DatabaseProvider";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
 import * as IdentityProvider from "../identity/IdentityProvider";
+import type { LocalIdentitySummary } from "../identity/localIdentityRegistry";
 import * as LocalKeyringLockProvider from "../local-keyring/LocalKeyringLockProvider";
 import * as LogProvider from "../logging/LogProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
@@ -69,6 +70,7 @@ test("crypto session context changes only with its exposed state", async () => {
       status: "idle",
     } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
+      localIdentities: [] as readonly LocalIdentitySummary[],
       signingFingerprint: null,
       signingKeyPair: {},
     } as ReturnType<typeof IdentityProvider.useIdentity>),
