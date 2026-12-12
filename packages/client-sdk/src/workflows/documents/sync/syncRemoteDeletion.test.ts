@@ -21,43 +21,46 @@ test("syncRemoteDocument notifies when submit returns coded document 404", async
   const reportedErrors: string[] = [];
   const message = "Document not found";
   const { close, execSql } = await createTestExecSql("deleted-document-sync");
-  const purgeProof = await createDocumentPurgeProof(author, writerProjection);
+  try {
+    const purgeProof = await createDocumentPurgeProof(author, writerProjection);
 
-  const synced = await syncAfterDocumentNotFound(
-    fixture,
-    execSql,
-    {
-      code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-      endpoint: "submit",
-      getDocumentPurgeProof: async () => purgeProof,
-      message,
-      report: () => {
-        reportedErrors.push(message);
-      },
-    },
-    {
-      onRemoteDocumentDeleted: async ({ commitPurgeProof, documentId }) => {
-        if (!commitPurgeProof) {
-          throw new Error("Expected a verified purge-proof commit");
-        }
-        await commitPurgeProof(execSql);
-        deletedDocumentIds.push(documentId);
-      },
-    },
-  );
-
-  expect(synced).toBeNull();
-  expect(deletedDocumentIds).toEqual([writerProjection.documentId]);
-  expect(reportedErrors).toEqual([]);
-  await expect(
-    verifyDocumentWriterProjection({
+    const synced = await syncAfterDocumentNotFound(
+      fixture,
       execSql,
-      openPrincipalPolicyBundleReader,
-      projection: writerProjection,
-      resolveUserKey: resolveProjectionUserKey,
-    }),
-  ).rejects.toMatchObject({ code: "rollback" });
-  close();
+      {
+        code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+        endpoint: "submit",
+        getDocumentPurgeProof: async () => purgeProof,
+        message,
+        report: () => {
+          reportedErrors.push(message);
+        },
+      },
+      {
+        onRemoteDocumentDeleted: async ({ commitPurgeProof, documentId }) => {
+          if (!commitPurgeProof) {
+            throw new Error("Expected a verified purge-proof commit");
+          }
+          await commitPurgeProof(execSql);
+          deletedDocumentIds.push(documentId);
+        },
+      },
+    );
+
+    expect(synced).toBeNull();
+    expect(deletedDocumentIds).toEqual([writerProjection.documentId]);
+    expect(reportedErrors).toEqual([]);
+    await expect(
+      verifyDocumentWriterProjection({
+        execSql,
+        openPrincipalPolicyBundleReader,
+        projection: writerProjection,
+        resolveUserKey: resolveProjectionUserKey,
+      }),
+    ).rejects.toMatchObject({ code: "rollback" });
+  } finally {
+    close();
+  }
 });
 
 test("purge citing a pre-revocation head withholds deletion without an integrity claim", async () => {
@@ -278,32 +281,35 @@ test("syncRemoteDocument notifies when writer projection returns coded document 
   const { close, execSql } = await createTestExecSql(
     "deleted-document-projection-sync",
   );
-  const purgeProof = await createDocumentPurgeProof(
-    fixture.author,
-    fixture.writerProjection,
-  );
+  try {
+    const purgeProof = await createDocumentPurgeProof(
+      fixture.author,
+      fixture.writerProjection,
+    );
 
-  const synced = await syncAfterDocumentNotFound(
-    fixture,
-    execSql,
-    {
-      code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-      endpoint: "projection",
-      getDocumentPurgeProof: async () => purgeProof,
-      message,
-      report: () => {
-        reportedErrors.push(message);
+    const synced = await syncAfterDocumentNotFound(
+      fixture,
+      execSql,
+      {
+        code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+        endpoint: "projection",
+        getDocumentPurgeProof: async () => purgeProof,
+        message,
+        report: () => {
+          reportedErrors.push(message);
+        },
       },
-    },
-    {
-      onRemoteDocumentDeleted: ({ documentId }) => {
-        deletedDocumentIds.push(documentId);
+      {
+        onRemoteDocumentDeleted: ({ documentId }) => {
+          deletedDocumentIds.push(documentId);
+        },
       },
-    },
-  );
+    );
 
-  expect(synced).toBeNull();
-  expect(deletedDocumentIds).toEqual([fixture.writerProjection.documentId]);
-  expect(reportedErrors).toEqual([]);
-  close();
+    expect(synced).toBeNull();
+    expect(deletedDocumentIds).toEqual([fixture.writerProjection.documentId]);
+    expect(reportedErrors).toEqual([]);
+  } finally {
+    close();
+  }
 });
