@@ -34,7 +34,7 @@ test("raster images are recognized by their signatures", () => {
   }
 });
 
-const PDF = { kind: "pdf", mimeType: "application/pdf" };
+const PDF = { kind: "pdf", mimeType: "application/pdf" } as const;
 
 test("a PDF header counts anywhere in the first kilobyte", () => {
   expect(sniffThumbnailSource(bytes("%PDF-1.7\n"))).toEqual(PDF);

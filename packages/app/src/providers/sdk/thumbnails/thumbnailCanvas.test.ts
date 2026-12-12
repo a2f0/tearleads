@@ -49,7 +49,7 @@ test("sizes the browser encoded differently throw rather than record the file", 
     imageSmoothingQuality: "low",
   })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.toBlob = (callback) => {
-    callback(new Blob([new Uint8Array([1])], { type: types.shift() }));
+    callback(new Blob([new Uint8Array([1])], { type: types.shift() ?? "" }));
   };
   try {
     await expect(
