@@ -133,7 +133,7 @@
     "packages/app/src/providers/sdk": 983,
     "packages/app/src/providers/seed": 256,
     "packages/app/src/providers/system-bootstrap": 284,
-    "packages/app/src/shell/pane/tests": 2176,
+    "packages/app/src/shell/pane/tests": 1693,
     "packages/app/src/stores": 124,
     "packages/app/src/stores/contacts": 1302,
     "packages/app/src/stores/device-first": 158,

@@ -66,9 +66,6 @@ afterEach(async () => {
   await resetMockServer();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-const peerEditSyncFailure = (start: number) => () =>
-  `Peer edit did not complete a successful document sync.\nrequests=\n${summarizeProxiedApiRequests(listProxiedApiRequests().slice(start))}`;
-
 async function waitForGroupTestRuntimeToSettle() {
   await act(async () => {
     expect(
@@ -80,16 +77,90 @@ async function waitForGroupTestRuntimeToSettle() {
   });
 }
 
+async function renderBootstrappedDualPane() {
+  useTestApiAppHandlers();
+  const view = renderDualPane();
+  const leftPane = getPaneRoot(view, "left");
+  const rightPane = getPaneRoot(view, "right");
+  await waitForDualPaneProvisioning(leftPane, rightPane);
+  await waitForPersonalBootstrap(2);
+  return { leftPane, rightPane };
+}
+
+async function expectPeerDiscoversAdminsRoot(
+  leftPane: HTMLElement,
+  rightPane: HTMLElement,
+  baseline: ReturnType<typeof capturePostShareSyncBaseline>,
+) {
+  await openExplorer(rightPane);
+  await refreshUntil(
+    rightPane,
+    () => listExplorerContainerItems(rightPane).length > 1,
+    "Peer did not discover the Admins-granted root container.",
+  );
+  await waitForNoPostShareSyncFailures([leftPane, rightPane], baseline);
+}
+
+/** The owner writes a note in the Admins-granted root; the peer opens it. */
+async function openAdminsGrantedNote(
+  leftPane: HTMLElement,
+  rightPane: HTMLElement,
+  noteText: string,
+) {
+  await addPeerToAdminsGroup(leftPane, getPaneUserId(rightPane));
+  await openExplorer(leftPane);
+  await createNoteInContainer(leftPane, "/", noteText);
+  await waitForSelectedNoteText(
+    leftPane,
+    noteText,
+    "Owner note editor did not show the created note.",
+  );
+
+  await openExplorer(rightPane);
+  await selectSharedRoot(rightPane);
+  await selectExplorerNoteByName(rightPane, noteText);
+  await waitForSelectedNoteText(
+    rightPane,
+    noteText,
+    "Peer note editor did not open the Admins-granted note.",
+  );
+}
+
+async function waitForPeerEditSync(requestStartIndex: number) {
+  await waitForCondition(
+    () =>
+      listProxiedApiRequests()
+        .slice(requestStartIndex)
+        .some(
+          (request) =>
+            request.method === "POST" &&
+            request.status === 200 &&
+            /^\/documents\/[^/]+\/sync$/u.test(requestPath(request.url)),
+        ),
+    () =>
+      `Peer edit did not complete a successful document sync.\nrequests=\n${summarizeProxiedApiRequests(listProxiedApiRequests().slice(requestStartIndex))}`,
+    15_000,
+  );
+}
+
+async function refreshUntilPeerHydratesGroupRoot(rightPane: HTMLElement) {
+  await clickExplorerRefresh(rightPane);
+  await refreshUntil(
+    rightPane,
+    () => {
+      const containerNames = listExplorerContainerItems(rightPane).map(
+        (button) => button.textContent?.trim() ?? "",
+      );
+      return containerNames.length > 1 && !containerNames.includes("Untitled");
+    },
+    "Peer did not hydrate the root container shared to the new group.",
+  );
+}
+
 test(
   "dual pane explorer opens after org manager imports peer into Admins",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await waitForPersonalBootstrap(2);
+    const { leftPane, rightPane } = await renderBootstrappedDualPane();
     await addPeerToAdminsGroup(leftPane, getPaneUserId(rightPane));
     const postAdminAddBaseline = capturePostShareSyncBaseline();
     await openExplorer(leftPane);
@@ -98,15 +169,9 @@ test(
       [leftPane, rightPane],
       postAdminAddBaseline,
     );
-
-    await openExplorer(rightPane);
-    await refreshUntil(
+    await expectPeerDiscoversAdminsRoot(
+      leftPane,
       rightPane,
-      () => listExplorerContainerItems(rightPane).length > 1,
-      "Peer did not discover the Admins-granted root container.",
-    );
-    await waitForNoPostShareSyncFailures(
-      [leftPane, rightPane],
       postAdminAddBaseline,
     );
   },
@@ -116,25 +181,12 @@ test(
 test(
   "peer explorer opens directly after org manager imports peer into Admins",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await waitForPersonalBootstrap(2);
+    const { leftPane, rightPane } = await renderBootstrappedDualPane();
     await addPeerToAdminsGroup(leftPane, getPaneUserId(rightPane));
-    const postAdminAddBaseline = capturePostShareSyncBaseline();
-
-    await openExplorer(rightPane);
-    await refreshUntil(
+    await expectPeerDiscoversAdminsRoot(
+      leftPane,
       rightPane,
-      () => listExplorerContainerItems(rightPane).length > 1,
-      "Peer did not discover the Admins-granted root container.",
-    );
-    await waitForNoPostShareSyncFailures(
-      [leftPane, rightPane],
-      postAdminAddBaseline,
+      capturePostShareSyncBaseline(),
     );
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
@@ -143,13 +195,7 @@ test(
 test(
   "peer explorer auto-surfaces an Admins-granted root without a manual refresh",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await waitForPersonalBootstrap(2);
+    const { leftPane, rightPane } = await renderBootstrappedDualPane();
     // Open the peer explorer BEFORE the membership change so the only thing that
     // can surface the Admins-granted root is the incoming shared_with_you event
     // driving an automatic root re-list. Opening it after the add would mask the
@@ -186,48 +232,14 @@ test(
 test(
   "dual panes replicate a peer edit to an Admins-granted note",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
+    const { leftPane, rightPane } = await renderBootstrappedDualPane();
     const initialNoteText = "Owner admin-shared note";
     const editedNoteText = "Peer two edited admin-shared note";
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await waitForPersonalBootstrap(2);
-    await addPeerToAdminsGroup(leftPane, getPaneUserId(rightPane));
-    await openExplorer(leftPane);
-    await createNoteInContainer(leftPane, "/", initialNoteText);
-    await waitForSelectedNoteText(
-      leftPane,
-      initialNoteText,
-      "Owner note editor did not show the created note.",
-    );
-
-    await openExplorer(rightPane);
-    await selectSharedRoot(rightPane);
-    await selectExplorerNoteByName(rightPane, initialNoteText);
-    await waitForSelectedNoteText(
-      rightPane,
-      initialNoteText,
-      "Peer note editor did not open the Admins-granted note.",
-    );
+    await openAdminsGrantedNote(leftPane, rightPane, initialNoteText);
 
     const peerEditBaseline = capturePostShareSyncBaseline();
     await editSelectedNoteText(rightPane, editedNoteText);
-    await waitForCondition(
-      () =>
-        listProxiedApiRequests()
-          .slice(peerEditBaseline.requestStartIndex)
-          .some(
-            (request) =>
-              request.method === "POST" &&
-              request.status === 200 &&
-              /^\/documents\/[^/]+\/sync$/u.test(requestPath(request.url)),
-          ),
-      peerEditSyncFailure(peerEditBaseline.requestStartIndex),
-      15_000,
-    );
+    await waitForPeerEditSync(peerEditBaseline.requestStartIndex);
 
     await waitForSelectedNoteText(
       leftPane,
@@ -246,32 +258,10 @@ test(
 test(
   "manual explorer refresh pulls a missed Admins-granted peer document update",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
+    const { leftPane, rightPane } = await renderBootstrappedDualPane();
     const initialNoteText = "Owner admin-shared note";
     const editedNoteText = "Peer two edited admin-shared note without event";
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await waitForPersonalBootstrap(2);
-    await addPeerToAdminsGroup(leftPane, getPaneUserId(rightPane));
-    await openExplorer(leftPane);
-    await createNoteInContainer(leftPane, "/", initialNoteText);
-    await waitForSelectedNoteText(
-      leftPane,
-      initialNoteText,
-      "Owner note editor did not show the created note.",
-    );
-
-    await openExplorer(rightPane);
-    await selectSharedRoot(rightPane);
-    await selectExplorerNoteByName(rightPane, initialNoteText);
-    await waitForSelectedNoteText(
-      rightPane,
-      initialNoteText,
-      "Peer note editor did not open the Admins-granted note.",
-    );
+    await openAdminsGrantedNote(leftPane, rightPane, initialNoteText);
 
     // Simulate the owner missing the websocket invalidation for the peer's
     // committed edit. Manual refresh should still be able to pull the document
@@ -281,19 +271,7 @@ test(
     );
     const peerEditBaseline = capturePostShareSyncBaseline();
     await editSelectedNoteText(rightPane, editedNoteText);
-    await waitForCondition(
-      () =>
-        listProxiedApiRequests()
-          .slice(peerEditBaseline.requestStartIndex)
-          .some(
-            (request) =>
-              request.method === "POST" &&
-              request.status === 200 &&
-              /^\/documents\/[^/]+\/sync$/u.test(requestPath(request.url)),
-          ),
-      peerEditSyncFailure(peerEditBaseline.requestStartIndex),
-      15_000,
-    );
+    await waitForPeerEditSync(peerEditBaseline.requestStartIndex);
     await waitForCondition(
       () => droppedDocumentUpdates() === 1,
       "Peer edit did not publish a dropped document_update_created event.",
@@ -318,15 +296,9 @@ test(
 test(
   "peer opens note content shared through a newly created group",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
+    const { leftPane, rightPane } = await renderBootstrappedDualPane();
     const groupName = "Pane 2 Readers";
     const noteText = "Exact note content shared through a custom group";
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await waitForPersonalBootstrap(2);
     await createGroupAndAddPeer(leftPane, groupName, getPaneUserId(rightPane));
     await openExplorer(leftPane);
     await createNoteInContainer(leftPane, "/", noteText);
@@ -334,19 +306,7 @@ test(
     const postShareBaseline = capturePostShareSyncBaseline();
     await shareContainerWithGroup(leftPane, "/", groupName, "read");
 
-    await clickExplorerRefresh(rightPane);
-    await refreshUntil(
-      rightPane,
-      () => {
-        const containerNames = listExplorerContainerItems(rightPane).map(
-          (button) => button.textContent?.trim() ?? "",
-        );
-        return (
-          containerNames.length > 1 && !containerNames.includes("Untitled")
-        );
-      },
-      "Peer did not hydrate the root container shared to the new group.",
-    );
+    await refreshUntilPeerHydratesGroupRoot(rightPane);
     await waitForNoPostShareSyncFailures(
       [leftPane, rightPane],
       postShareBaseline,
@@ -380,14 +340,8 @@ test(
 test(
   "explorer creates a child under root right after group-sharing root read-only",
   async () => {
-    useTestApiAppHandlers();
-    const view = renderDualPane();
-    const leftPane = getPaneRoot(view, "left");
-    const rightPane = getPaneRoot(view, "right");
+    const { leftPane, rightPane } = await renderBootstrappedDualPane();
     const groupName = "Pane 2 Readers";
-
-    await waitForDualPaneProvisioning(leftPane, rightPane);
-    await waitForPersonalBootstrap(2);
     await createGroupAndAddPeer(leftPane, groupName, getPaneUserId(rightPane));
     await openExplorer(rightPane);
     await openExplorer(leftPane);
@@ -395,19 +349,7 @@ test(
     const postShareBaseline = capturePostShareSyncBaseline();
     await shareContainerWithGroup(leftPane, "/", groupName, "read");
 
-    await clickExplorerRefresh(rightPane);
-    await refreshUntil(
-      rightPane,
-      () => {
-        const containerNames = listExplorerContainerItems(rightPane).map(
-          (button) => button.textContent?.trim() ?? "",
-        );
-        return (
-          containerNames.length > 1 && !containerNames.includes("Untitled")
-        );
-      },
-      "Peer did not hydrate the root container shared to the new group.",
-    );
+    await refreshUntilPeerHydratesGroupRoot(rightPane);
 
     // The previously-failing operation: peer1 creates a sub-container under root
     // after the group rekey. createChildContainer asserts the child appears.
