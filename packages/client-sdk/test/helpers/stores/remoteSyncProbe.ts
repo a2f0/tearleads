@@ -31,12 +31,18 @@ export async function openProbeDatabase(
 ) {
   const database = await createTestExecSql(label);
   const runtime = createProbeRuntime({ ...input, execSql: database.execSql });
-  await defaultDocumentsPersistence.ensureSchema(database.execSql);
+  const close = () => {
+    disposeDomainSyncCoordinator(runtime.state.domainScope);
+    database.close();
+  };
+  try {
+    await defaultDocumentsPersistence.ensureSchema(database.execSql);
+  } catch (error) {
+    close();
+    throw error;
+  }
   return {
-    close: () => {
-      disposeDomainSyncCoordinator(runtime.state.domainScope);
-      database.close();
-    },
+    close,
     createStore: (
       localId: string,
       persistence: DocumentsPersistence = defaultDocumentsPersistence,
