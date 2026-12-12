@@ -5,6 +5,25 @@ PR to `a2f0/agent-tool` when a pass discovers a trap, false positive, or scanner
 improvement that future repositories need; keep repository-specific conventions
 in that repository's `AGENTS.md`.
 
+## Ratchet cleaned hotspots, because removals cannot outpace growth
+
+In `tearleads`, one week of late 2026 added about 128k source and 133k test
+lines, about 1,500 lines an hour, while a wave of four de-slop PRs removed 268
+lines net: about ten minutes of that growth. What a campaign delivers is less
+duplication in the densest directories, and that lasts only while nothing
+copies the code back. Rank slices by duplicated lines removed, record each
+slice's lower counts in a duplication ratchet (`agent-tool deslop --baseline`),
+and judge a campaign by hotspot counts rather than total size.
+
+## A passing suite does not prove a consolidation kept coverage
+
+A deleted test fails by not running, so the suite passes before and after
+whether or not coverage was lost. The heaviest test duplication in `tearleads`
+guarded keying and access (rotation, rekey, revoke, policy authority), where a
+silently dropped case is a security regression. Map every removed case to its
+covering test, compare lcov line coverage of the production files, and break
+each merged security guard to watch the consolidated test fail.
+
 ## Scale reduction with multi-wave campaigns and test-suite consolidation, not mega-PRs
 
 In `tearleads`, keeping single PRs focused avoided regressions, but stopping

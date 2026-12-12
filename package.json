@@ -71,6 +71,7 @@
     "lint:database-reference": "bun scripts/docs/generateDatabaseReference.ts --check",
     "lint:diagrams": "bun run --cwd packages/website lint:diagrams",
     "lint:doc-links": "bun scripts/checks/lintDocLinks.ts",
+    "lint:duplication": "agent-tool deslop --baseline scripts/checks/duplicationBaseline.json",
     "lint:files": "ls-lint",
     "lint:infrastructure-parity": "bash scripts/checks/checkInfrastructureParity.sh",
     "lint:knip:all": "knip",
@@ -186,7 +187,7 @@
     "*.md": "bun --bun x markdownlint-cli2 --fix"
   },
   "devDependencies": {
-    "@a2f0/agent-tool": "0.1.94",
+    "@a2f0/agent-tool": "0.1.97",
     "@biomejs/biome": "2.5.15",
     "@commitlint/cli": "21.2.4",
     "@commitlint/config-conventional": "21.2.4",

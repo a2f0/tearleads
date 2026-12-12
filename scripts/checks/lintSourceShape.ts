@@ -136,6 +136,8 @@ const ignoredPathPatterns = [
   /^scripts\/checks\/lintSourceShape\.ts$/,
   /^scripts\/checks\/sourceShapeBaseline\.json$/,
   /^scripts\/architecture\/subsystemSurfaceBaseline\.json$/,
+  // `bun run lint:duplication -- --apply` records per-directory duplicated lines.
+  /^scripts\/checks\/duplicationBaseline\.json$/,
   /^test-results\//,
   /\.min\.js$/,
   /\.map$/,

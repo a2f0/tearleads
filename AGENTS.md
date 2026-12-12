@@ -29,8 +29,8 @@ Run the smallest command that matches the handoff risk:
 - `bun run check:fast`: formatting, OpenAPI generation and compatibility, API
   migration history, the database schema reference, docs diagram styles,
   bounded protocol models, package assertions, canonical ordering, Knip,
-  architecture, file names, source shape, binary-file, Python usage, ShellCheck,
-  and Markdown checks.
+  architecture, file names, source shape, the duplication ratchet,
+  binary-file, Python usage, ShellCheck, and Markdown checks.
 - `bun run check:protocol-models`: all bounded TLC checks registered in
   `formal/tla/protocol-models.txt`, using the Java and TLA+ tools pinned in
   `.mise.toml`. It and `bun run check:protocol-negative-controls` run two TLC
@@ -261,6 +261,14 @@ Do not edit generated or build output directly:
   baseline intentionally.
 - Do not add `biome-ignore`, `ts-ignore`, `ts-expect-error`, or TODO
   suppressions casually. The source-shape check tracks baseline growth.
+- Reuse code before copying it. `bun run lint:duplication` fails when a
+  directory's duplicated lines grow past
+  `scripts/checks/duplicationBaseline.json`; record a justified rise, or a
+  cleanup's drop, with `bun run lint:duplication -- --apply`; when the
+  recording lowers any entry, check the branch merged with fresh `main`
+  before merging, as the
+  [duplication ratchet](docs/developer/static-analysis.md#duplication-ratchet)
+  describes.
 - When changing public SDK exports, update `packages/client-sdk/package.json`,
   `packages/client-sdk/src/index.ts`,
   `packages/client-sdk/src/workflows/README.md`, and
@@ -332,9 +340,11 @@ Shipping rules on top of the shared skills:
 
 - **Reviewer**: prefer the other agent's CLI (Codex from Claude Code, Claude
   from Codex), then the remaining CLIs, and report any fallback.
-- **Base integration**: only when GitHub reports a conflict, merge the pinned
-  base OID; never rebase or force-push. Without a PR, integrate and repair
-  locally so the branch is pushed once.
+- **Base integration**: only when GitHub reports a conflict, or when the
+  [duplication ratchet](docs/developer/static-analysis.md#duplication-ratchet)
+  fails on the branch merged with `main` (counts can only be recorded from
+  that tree), merge the pinned base OID; never rebase or force-push. Without a
+  PR, integrate and repair locally so the branch is pushed once.
 - **Versions**: pull requests do not bump package versions. To release
   `@tearleads/client-sdk` or `@tearleads/windowing`, which publish when their
   version passes npm's `latest`, bump that `version` by hand and refresh
@@ -374,5 +384,6 @@ Shipping rules on top of the shared skills:
   pass's PRs have merged, record and publish them with
   `bun run metrics:lines --pr <number> --agent "<agent>" --effort "<effort>"`
   as [cleanup passes](packages/metrics/README.md#cleanup-passes) describes;
-  `greenfield-reset` does the same for its scrub. `metrics:lines` also records
-  the API surface, so ship every changed `packages/metrics/data/` file.
+  `greenfield-reset` does the same for its scrub, and `deslop-campaign` does
+  it once, after its last wave. `metrics:lines` also records the API surface,
+  so ship every changed `packages/metrics/data/` file.
