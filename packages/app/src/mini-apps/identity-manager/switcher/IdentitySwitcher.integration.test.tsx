@@ -1,5 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { createMemoryBlobStore } from "@tearleads/client-sdk";
+import {
+  blobThumbnailNamespace,
+  createMemoryBlobStore,
+} from "@tearleads/client-sdk";
 import type { WorkerRequest } from "@tearleads/sqlite-worker/types";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
@@ -182,10 +185,14 @@ test(
       `/app-identity-${identityB}.db`,
       `/app-identity-${identityA}.db`,
     ]);
+    // Each identity opens its attachment namespace and its thumbnail one.
     expect(collapseConsecutiveDuplicates(initializedBlobNamespaces)).toEqual([
       identityA,
+      blobThumbnailNamespace(identityA),
       identityB,
+      blobThumbnailNamespace(identityB),
       identityA,
+      blobThumbnailNamespace(identityA),
     ]);
     view.unmount();
   },
