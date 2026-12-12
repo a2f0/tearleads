@@ -34,6 +34,7 @@ test("search rows and document summaries carry a held avatar", async () => {
       await createPersistedDocument({
         containerId: "root",
         doc,
+        documentId: `doc-${localId}`,
         execSql,
         localId,
         title,
@@ -80,6 +81,12 @@ test("search rows and document summaries carry a held avatar", async () => {
     const plain = await queries.loadDocumentSummary("plain");
     expect(held?.avatar).toEqual(AVATAR);
     expect(plain && "avatar" in plain).toBe(false);
+    // The summary a container's placed row uses (Favorites' path) too.
+    const linked = await queries.loadContainerDocumentSummary({
+      containerId: "root",
+      documentId: "doc-held",
+    });
+    expect(linked?.avatar).toEqual(AVATAR);
   } finally {
     close();
   }

@@ -1,5 +1,6 @@
 import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
 import { syncContainerSearchIndex } from "../../../data/persistence/container-contents/containerSearchIndexPersistence";
+import { readDocumentListAvatar } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import {
   readRowNonEmptyString,
@@ -14,7 +15,6 @@ import {
   type SqlRow,
 } from "../../../data/sqlite/sqlSchema";
 import { ensureDocumentSearchSchema } from "../../documents";
-import { readDocumentListAvatar } from "../documentQueries/documentAvatarColumn";
 import {
   mapContainerContentsContainerSyncStateRow,
   mapContainerContentsDocumentSyncStateRow,

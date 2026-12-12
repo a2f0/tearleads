@@ -225,7 +225,7 @@
     "packages/client-sdk/src/workflows/container-contents/documentMove": 316,
     "packages/client-sdk/src/workflows/container-contents/documentPriming": 292,
     "packages/client-sdk/src/workflows/container-contents/documentQueries": 480,
-    "packages/client-sdk/src/workflows/container-contents/info": 595,
+    "packages/client-sdk/src/workflows/container-contents/info": 605,
     "packages/client-sdk/src/workflows/container-contents/metadata": 990,
     "packages/client-sdk/src/workflows/container-contents/pendingWrites": 302,
     "packages/client-sdk/src/workflows/container-contents/recovery": 196,

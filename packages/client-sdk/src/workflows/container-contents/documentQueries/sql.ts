@@ -1,5 +1,5 @@
 import { getContainerDisplayNameSql } from "../../../data/persistence/container-contents/containerPersistence";
-import { documentAvatarColumnSql } from "./documentAvatarColumn";
+import { documentAvatarColumnSql } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import {
   CONTAINER_SYNC_STATE_COLUMNS_SQL,
   DOCUMENT_PENDING_STATE_JOINS_SQL,

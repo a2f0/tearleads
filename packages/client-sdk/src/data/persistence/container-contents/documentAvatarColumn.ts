@@ -1,14 +1,13 @@
-import type { DocumentListAvatar } from "../../../data/documents/documentSummary";
-import { readRowNonEmptyString } from "../../../data/sqlite/rows/sqlRowReaders";
+import type { DocumentListAvatar } from "../../documents/documentSummary";
+import { readRowNonEmptyString } from "../../sqlite/rows/sqlRowReaders";
 
 /**
- * A listed document's avatar as one JSON column named `avatar`: the
- * attachment its projection chose (`document_avatar_projection`) and that
- * attachment's bytes on this device. Null for a document without an avatar,
- * and until the avatar's bytes are local. `localIdSql` names the listed
- * document's local id in the surrounding query.
+ * A document's avatar as a JSON object: the attachment its projection chose
+ * (`document_avatar_projection`) and that attachment's bytes on this device.
+ * Null for a document without an avatar, and until the avatar's bytes are
+ * local. `localIdSql` names the document's local id in the surrounding query.
  */
-export function documentAvatarColumnSql(localIdSql: string): string {
+export function documentAvatarSql(localIdSql: string): string {
   return `(
       SELECT json_object(
         'byteLength', ab.byte_length,
@@ -21,7 +20,12 @@ export function documentAvatarColumnSql(localIdSql: string): string {
         AND ab.slot_id = av.slot_id
         AND ab.detached_at IS NULL
       WHERE av.local_id = ${localIdSql}
-    ) AS avatar`;
+    )`;
+}
+
+/** {@link documentAvatarSql} as a column named `avatar`. */
+export function documentAvatarColumnSql(localIdSql: string): string {
+  return `${documentAvatarSql(localIdSql)} AS avatar`;
 }
 
 // The column's JSON object, read without trusting its shape.

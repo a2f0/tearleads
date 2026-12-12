@@ -6,6 +6,7 @@ import {
   writeStoredDocumentFields,
 } from "@tearleads/client-sdk";
 import { createDocument } from "@tearleads/loro";
+import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "../document-projectors/appDocumentProjectors";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "./projectors";
 
 async function documentWithChosenPhoto(kind: string, photoSlotId: string) {
@@ -29,12 +30,29 @@ async function documentWithChosenPhoto(kind: string, photoSlotId: string) {
   return doc;
 }
 
-test("saving a gallery kind through the app's projectors records its avatar", async () => {
-  const contact = await documentWithChosenPhoto("contact", "contact-photos:1");
-  expect(
-    readStoredDocumentState(contact, APP_DOCUMENT_PROJECTOR_DEFINITIONS)
-      .avatarSlotId,
-  ).toBe("contact-photos:1");
+test("every gallery kind reads attachments and records its avatar", async () => {
+  const galleries = APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS.flatMap(
+    (definition) =>
+      definition.photos
+        ? [[definition, definition.photos.slotId] as const]
+        : [],
+  );
+  expect(galleries.map(([definition]) => definition.kind).sort()).toEqual([
+    "appliance",
+    "contact",
+    "tool",
+    "vehicle",
+  ]);
+  for (const [definition, gallery] of galleries) {
+    const slot = `${gallery}:1`;
+    const doc = await documentWithChosenPhoto(definition.kind, slot);
+    expect([
+      definition.kind,
+      definition.readsAttachments,
+      readStoredDocumentState(doc, APP_DOCUMENT_PROJECTOR_DEFINITIONS)
+        .avatarSlotId,
+    ]).toEqual([definition.kind, true, slot]);
+  }
 });
 
 test("a kind without a gallery records no avatar", async () => {

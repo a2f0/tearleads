@@ -158,8 +158,6 @@ interface ExplorerContainerDetailProps {
   currentSigningFingerprint: string | null | undefined;
   currentSelfContactLocalId: string | null | undefined;
   currentUserId: string | null | undefined;
-  // Reads listed documents' avatars; with none, avatar kinds show only their
-  // fallback glyph.
   documentListRevision: number;
   onRecoveryChanged: () => void;
   documentQueries: ContainerDocumentQueries;

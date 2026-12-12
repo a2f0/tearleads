@@ -94,7 +94,8 @@ export function useExplorerDocumentInfoIcon(params: {
     localId,
     setDocumentIcon,
   } = params;
-  const summaryAvatar = documentSummary?.avatar;
+  // A list's summary may carry the avatar; the panel's own info always does.
+  const summaryAvatar = documentSummary?.avatar ?? documentInfo?.local.avatar;
   const avatarRows = useMemo(
     () => [{ avatar: summaryAvatar, localId }],
     [summaryAvatar, localId],

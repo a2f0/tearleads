@@ -45,7 +45,7 @@ async function pickBundledIcon(
   fireEvent.click(tile);
 }
 
-// A blob store holding the avatar a summary names, as a list row carries it.
+// A blob store holding the avatar the document info names.
 function avatarBlobStore(storageKey: string): BlobStore {
   return {
     openByteSource: async (key: string) => {
@@ -203,7 +203,6 @@ test("document avatar takes precedence over custom icon in info header and displ
     avatarBlobStore: avatarBlobStore("blob-avatar-1"),
     fallbackDocumentSummary: {
       ...documentSummary,
-      avatar,
       documentKind: "tool",
       icon: "phosphor:star",
     },
@@ -211,13 +210,13 @@ test("document avatar takes precedence over custom icon in info header and displ
       ...documentInfo,
       local: {
         ...documentInfo.local,
+        avatar,
         documentKind: "tool",
         icon: "phosphor:star",
       },
     }),
     loadDocumentSummary: async () => ({
       ...documentSummary,
-      avatar,
       documentKind: "tool",
       icon: "phosphor:star",
     }),
@@ -226,7 +225,6 @@ test("document avatar takes precedence over custom icon in info header and displ
       saved: true,
       summary: {
         ...documentSummary,
-        avatar,
         documentKind: "tool",
         icon: input.icon,
       },

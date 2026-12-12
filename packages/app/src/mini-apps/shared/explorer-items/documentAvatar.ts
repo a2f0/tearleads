@@ -8,7 +8,7 @@ export interface DocumentAvatarVisual {
   imageUrl: string | undefined;
 }
 
-export interface DocumentAvatarCandidate {
+interface DocumentAvatarCandidate {
   readonly documentKind: StoredDocumentKind;
   readonly localId: string;
 }

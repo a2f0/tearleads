@@ -9,6 +9,7 @@ import {
   ContainerSyncWatermarkRepository,
   containerContentsSyncLane,
 } from "../../../data/persistence/container-contents/containerSyncWatermarkPersistence";
+import { documentAvatarColumnSql } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import {
   DocumentContainerProjectionRepository,
   deleteContainerDocumentTombstonePlacementRows,
@@ -40,7 +41,6 @@ import {
   type RecoverySummary,
 } from "../recovery/recoverySummary";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
-import { documentAvatarColumnSql } from "./documentAvatarColumn";
 import { hydratedProjectionSql } from "./hydrationSql";
 import {
   getOrphanedDocumentQueryBind,

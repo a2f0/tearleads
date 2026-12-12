@@ -1,3 +1,4 @@
+import { documentAvatarColumnSql } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import {
   CONTAINER_SEARCH_CONTENT_TABLE,
   CONTAINER_SEARCH_FTS_TRIGRAM_TABLE,
@@ -8,7 +9,6 @@ import {
   DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
   DOCUMENT_SEARCH_FTS_WORD_TABLE,
 } from "../../../data/sqlite/schema/documentSearchSchema";
-import { documentAvatarColumnSql } from "../documentQueries/documentAvatarColumn";
 import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
 import {
   CONTAINER_SYNC_STATE_COLUMNS_SQL,

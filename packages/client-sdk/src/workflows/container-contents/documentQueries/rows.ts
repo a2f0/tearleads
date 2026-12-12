@@ -2,6 +2,7 @@ import { DEFAULT_DOCUMENT_KIND } from "../../../data/documents/documentConstants
 import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
 import type { DocumentSummary } from "../../../data/documents/documentSummary";
 import { normalizeEffectiveAccessLevel } from "../../../data/keying/accessLevel";
+import { readDocumentListAvatar } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import {
   readRowNonEmptyString,
   readRowNumber,
@@ -12,7 +13,6 @@ import {
   type ContainerDocumentObjectSyncState,
   createContainerDocumentObjectSyncState,
 } from "../syncState";
-import { readDocumentListAvatar } from "./documentAvatarColumn";
 import type { ContainerDocumentSidebarRow, ContainerItemRow } from "./types";
 
 export function compareContainerContentsDocumentSummaries(
