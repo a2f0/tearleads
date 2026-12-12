@@ -1,25 +1,26 @@
 import { expect, test } from "bun:test";
-import type { VerifiedContainerKekState } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import type { AccessManifestBundleWire } from "@tearleads/validators/request";
-import { isContainerMutationResponse } from "@tearleads/validators/response";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import { buildRevokeRequest } from "../../../test/helpers/containerMutationRotations";
-import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+import {
+  expectMutationSuccess,
+  grantUserAccess,
+  postMutation,
+  storedContainerFixture,
+} from "../../../test/helpers/containerMutationRoutes";
+import {
+  postDocumentPurge,
+  requestDocumentPurgeProof,
+} from "../../../test/helpers/documentPurge";
 import { assertPurgePolicyPages } from "../../../test/helpers/documentPurgePolicyPages";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
   bootstrapRoot,
   createDocument,
-  kekStateFromContainerResponse,
-  type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
 import { deleteGroupRequest } from "../../../test/helpers/organizationGroup";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import {
   grantRootThroughRotatedReadGroup,
   revokeRootRotatedReadGroup,
@@ -29,27 +30,10 @@ import {
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
-import { routeApp } from "../../routeApp";
-
-function storedChildFixture(input: {
-  readonly child: {
-    readonly accessManifest: unknown;
-    readonly containerKek: unknown;
-  };
-  readonly root: StoredRootFixture;
-}): StoredRootFixture {
-  return {
-    bundle: input.child.accessManifest as AccessManifestBundleWire,
-    kekState: input.child.containerKek as VerifiedContainerKekState,
-    principalPolicies: input.root.principalPolicies,
-  };
-}
 
 test("purge proof access uses the exact historical group membership", async () => {
-  const owner = createTestUser();
-  const laterAdmin = createTestUser();
-  await registerAndAuthenticate(owner);
-  await registerAndAuthenticate(laterAdmin);
+  const owner = await registeredUser();
+  const laterAdmin = await registeredUser();
   const root = await bootstrapRoot(owner);
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
@@ -68,61 +52,38 @@ test("purge proof access uses the exact historical group membership", async () =
     organizationId,
   });
 
-  const formerAdminProof = await routeApp.request(
-    `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
+  const formerAdminProof = await requestDocumentPurgeProof(
+    created.id,
+    owner.token,
   );
   expect(formerAdminProof.status).toBe(200);
   const initialProof = await assertPurgePolicyPages(purgeResponse, owner);
   const retainedProof = await assertPurgePolicyPages(formerAdminProof, owner);
   expect(retainedProof.policyEvidence).toEqual(initialProof.policyEvidence);
 
-  const laterAdminProof = await routeApp.request(
-    `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${laterAdmin.token}` } },
+  const laterAdminProof = await requestDocumentPurgeProof(
+    created.id,
+    laterAdmin.token,
   );
   expect(laterAdminProof.status).toBe(403);
 });
 
 test("purge proof remains available to a later-revoked replica", async () => {
-  const owner = createTestUser();
-  const replicaOwner = createTestUser();
-  await registerAndAuthenticate(owner);
-  await registerAndAuthenticate(replicaOwner);
+  const owner = await registeredUser();
+  const replicaOwner = await registeredUser();
   const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const childFixture = storedChildFixture({ child, root });
-  const childPath = [root.bundle, childFixture.bundle];
-  const grantRequest = await buildContainerGrantRequest({
+  const child = storedContainerFixture(
+    await createChildContainer({ parent: root, signer: owner }),
+    root,
+  );
+  const sharedChild = await grantUserAccess({
     accessLevel: "write",
+    ancestors: [root.bundle],
+    container: child,
     parentKekState: root.kekState,
-    previous: childFixture.bundle,
-    previousContainerPath: childPath,
-    previousKekState: childFixture.kekState,
     recipient: replicaOwner,
     signer: owner,
   });
-  const shareResponse = await routeApp.request(
-    `/containers/${child.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(grantRequest),
-    },
-  );
-  expect(shareResponse.status).toBe(200);
-  const shared = await shareResponse.json();
-  if (!isContainerMutationResponse(shared)) {
-    throw new Error("Expected shared container response");
-  }
-  const sharedChild: StoredRootFixture = {
-    bundle: await accessManifestFromContainerResponse(shared),
-    kekState: await kekStateFromContainerResponse(shared),
-    principalPolicies: root.principalPolicies,
-  };
   const sharedPath = [root.bundle, sharedChild.bundle];
   const created = await createDocument({
     containerPath: sharedPath,
@@ -137,38 +98,27 @@ test("purge proof remains available to a later-revoked replica", async () => {
     root: sharedChild,
   });
   expect(purgeResponse.status).toBe(200);
-  const revokeRequest = await buildRevokeRequest({
-    parentKekState: root.kekState,
-    previous: sharedChild.bundle,
-    previousContainerPath: sharedPath,
-    previousKekState: sharedChild.kekState,
-    revokedUser: replicaOwner,
-    signer: owner,
-  });
-  const revokeResponse = await routeApp.request(
-    `/containers/${child.containerId}/revoke`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(revokeRequest),
-    },
+  const revoked = await expectMutationSuccess(
+    await postMutation({
+      path: `/containers/${child.kekState.containerId}/revoke`,
+      request: await buildRevokeRequest({
+        parentKekState: root.kekState,
+        previous: sharedChild.bundle,
+        previousContainerPath: sharedPath,
+        previousKekState: sharedChild.kekState,
+        revokedUser: replicaOwner,
+        signer: owner,
+      }),
+      token: owner.token,
+    }),
   );
-  expect(revokeResponse.status).toBe(200);
-  const revoked = await revokeResponse.json();
-  if (!isContainerMutationResponse(revoked)) {
-    throw new Error("Expected revoked container response");
-  }
-  const proofResponse = await routeApp.request(
-    `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${replicaOwner.token}` } },
+  const proofResponse = await requestDocumentPurgeProof(
+    created.id,
+    replicaOwner.token,
   );
   expect(proofResponse.status).toBe(200);
   const proof = await assertPurgePolicyPages(proofResponse, replicaOwner);
-  const revokedHash = (await accessManifestFromContainerResponse(revoked))
-    .manifestHash;
+  const revokedHash = revoked.accessManifest.manifestHash;
   expect(
     proof.documentContainerManifestHistory.some(
       (bundle) => bundle.manifestHash === revokedHash,
@@ -177,10 +127,8 @@ test("purge proof remains available to a later-revoked replica", async () => {
 });
 
 test("purge proof preserves historical signer membership after group deletion", async () => {
-  const owner = createTestUser();
-  const writer = createTestUser();
-  await registerAndAuthenticate(owner);
-  await registerAndAuthenticate(writer);
+  const owner = await registeredUser();
+  const writer = await registeredUser();
   const root = await recoverRegisteredRootKek({
     owner,
     root: await bootstrapRoot(owner),
@@ -228,9 +176,9 @@ test("purge proof preserves historical signer membership after group deletion", 
   ).toBe(200);
   decodeServedContainerProjection(await freshProjectionResponse.json());
 
-  const proofResponse = await routeApp.request(
-    `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${writer.token}` } },
+  const proofResponse = await requestDocumentPurgeProof(
+    created.id,
+    writer.token,
   );
   expect(proofResponse.status).toBe(200);
   await assertPurgePolicyPages(proofResponse, writer);

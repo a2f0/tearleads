@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'shellwords'
+require_relative '../lib/android_ndk'
 require_relative '../lib/lane_options'
 require_relative '../lib/merged_release_pr'
 require_relative '../lib/native_release_target'
@@ -110,14 +111,19 @@ def ensure_release_capacitor_sync!
   )
 end
 
+# The NDK pinned in variables.gradle, installed when missing: Gradle strips the
+# native libraries and extracts their symbols with it, so the Rust libraries
+# are built with it too.
+def android_ndk_home!
+  sdk_root = AndroidNdk.sdk_root(ENV, File.join(ANDROID_DIR, 'local.properties'))
+  AndroidNdk.ensure_installed!(sdk_root, AndroidNdk.pinned_version(File.join(ANDROID_DIR, 'variables.gradle')))
+rescue AndroidNdk::Error => e
+  UI.user_error!(e.message)
+end
+
 def android_native_rust_build_command
-  command = "bun run --cwd #{Shellwords.escape(CORE_PACKAGE_DIR)} build:mobile:android"
-  return command unless ENV['ANDROID_NDK_HOME'].to_s.strip.empty? && ENV['ANDROID_NDK_ROOT'].to_s.strip.empty?
-
-  ndk_home = NativeRustBundle.resolve_android_ndk_home(ENV)
-  return command if ndk_home.nil?
-
-  "ANDROID_NDK_HOME=#{Shellwords.escape(ndk_home)} #{command}"
+  "ANDROID_NDK_HOME=#{Shellwords.escape(android_ndk_home!)} " \
+    "bun run --cwd #{Shellwords.escape(CORE_PACKAGE_DIR)} build:mobile:android"
 end
 
 def build_android_native_rust_libraries!

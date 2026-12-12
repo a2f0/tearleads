@@ -3,6 +3,7 @@ apply plugin: 'com.android.application'
 android {
     namespace = "com.tearleads.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    ndkVersion = rootProject.ext.ndkVersion
     buildFeatures {
         buildConfig = true
     }
