@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { openHeaderGetInfo } from "./explorerGetInfo";
 import { switchToWindowedDesktop } from "./windowedDesktop";
 
 /*
@@ -36,7 +37,7 @@ type Opener = (scope: Page | Locator) => Promise<void>;
 const openDocumentIcon: Opener = async (scope) => {
   await scope.getByRole("button", { name: "New Document" }).first().click();
   await scope.getByRole("button", { name: "Blood Pressure" }).click();
-  await scope.getByRole("button", { name: "Get Info" }).first().click();
+  await openHeaderGetInfo(scope, "document");
   await scope.getByRole("tab", { name: "Icon", exact: true }).click();
 };
 

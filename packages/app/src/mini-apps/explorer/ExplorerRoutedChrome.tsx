@@ -1,39 +1,27 @@
-import { useWindowTitleBarAction } from "@tearleads/windowing";
-import { useMemo } from "react";
-import {
-  ArrowsOutCardinalIcon,
-  ClockCounterClockwiseIcon,
-  FilePlusIcon,
-  FolderPlusIcon,
-  InfoIcon,
-  LinkSimpleIcon,
-  UploadSimpleIcon,
-} from "../../components/icons/themedIcons";
+import { type ReactNode, useMemo } from "react";
 import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniAppDetailBackAction";
 import { chromeOwnsRouteBackedDetailBack } from "../../navigation/routeBackedDetailBack";
 import { isExplorerOrphanedDocumentsId } from "../../stores/explorer/orphanedDocuments";
-import { NewContactIcon } from "../shared/newContactIcon";
 import type { useExplorerModel } from "./hooks/useExplorerModel";
 import { EXPLORER_LABELS } from "./labels";
+import { getExplorerContainerActions } from "./model/explorerContainerActions";
+import {
+  getExplorerDocumentActions,
+  getExplorerDocumentKind,
+} from "./model/explorerDocumentActions";
+import { ExplorerActionToolbar } from "./toolbar/ExplorerActionToolbar";
 import { useExplorerHubToolbarActions } from "./toolbar/ExplorerHubToolbarActions";
-import { getExplorerContainerToolbarVisibility } from "./toolbar/explorerContainerToolbarVisibility";
 import { useExplorerItemViewToolbarAction } from "./toolbar/useExplorerItemViewToolbarAction";
 
 type ExplorerModel = ReturnType<typeof useExplorerModel>;
 
-// Module-level icon elements: the title-bar registry compares registered
-// actions structurally (Object.is per field), so a stable icon element keeps an
-// unchanged action from re-registering every render — no per-action useMemo
-// wrappers needed.
-const CREATE_FOLDER_ICON = <FolderPlusIcon aria-hidden size={18} />;
-const HISTORY_ICON = <ClockCounterClockwiseIcon aria-hidden size={18} />;
-const INFO_ICON = <InfoIcon aria-hidden size={18} />;
-const LINK_DOCUMENT_ICON = <LinkSimpleIcon aria-hidden size={18} />;
-const MOVE_DOCUMENT_ICON = <ArrowsOutCardinalIcon aria-hidden size={18} />;
-const NEW_CONTACT_ICON = <NewContactIcon aria-hidden size={18} />;
-const NEW_DOCUMENT_ICON = <FilePlusIcon aria-hidden size={18} />;
-const UPLOAD_ICON = <UploadSimpleIcon aria-hidden size={18} />;
-
+/**
+ * Registers Explorer's Back override and toolbar actions for the current
+ * route. The selected folder's and document's actions come from their action
+ * layouts (see EXPLORER_CONTAINER_ACTION_LAYOUTS and
+ * EXPLORER_DOCUMENT_ACTION_LAYOUTS) and register through the returned
+ * element, which the caller renders.
+ */
 export function useExplorerRoutedChromeActions({
   historyCanGoBack,
   itemView,
@@ -49,7 +37,7 @@ export function useExplorerRoutedChromeActions({
   model: ExplorerModel;
   openStructuredDocumentGrid: () => void;
   triggerUpload: (containerId: string) => void;
-}) {
+}): ReactNode {
   const route = model.routeState.route;
   const activeContainerId = model.selection.activeContainerId;
   const selectedDocument = model.selection.selectedDocument;
@@ -70,24 +58,13 @@ export function useExplorerRoutedChromeActions({
     route.view === "selection" &&
     activeContainerId !== null &&
     selectedDocument === undefined;
-  const showContainerToolbar =
-    showItemList && !isExplorerOrphanedDocumentsId(activeContainerId);
-  const showContactsContainerToolbar =
-    showContainerToolbar && model.isActiveContactsContainer;
-  const showStandardContainerToolbar =
-    showContainerToolbar && !model.isActiveContactsContainer;
-  const containerToolbarVisibility = getExplorerContainerToolbarVisibility({
-    activeContainerHasRules: model.activeContainerHasRules,
-    canCreateChild: model.canCreateChildInActiveContainer,
-    canCreateContact: model.canCreateContactInActiveContainer,
-    canCreateDocument: model.canCreateStructuredDocumentInActiveContainer,
-    canUpload: model.canUploadToActiveContainer,
-    showContactsToolbar: showContactsContainerToolbar,
-    showStandardToolbar: showStandardContainerToolbar,
-  });
-  // A selected document shows its toolbar (Get Info, plus link/move once their
-  // targets load) — including the pending window before its summary loads, so the
-  // bar never empties between a container selection and the document resolving.
+  const containerToolbarId =
+    showItemList && !isExplorerOrphanedDocumentsId(activeContainerId)
+      ? activeContainerId
+      : null;
+  // A selected document shows its toolbar — including the pending window
+  // before its summary loads, so the bar never empties between a container
+  // selection and the document resolving.
   const showDocumentToolbar =
     (selectedDocument !== undefined || route.view === "document-selection") &&
     route.view !== "document-info" &&
@@ -96,181 +73,111 @@ export function useExplorerRoutedChromeActions({
   useExplorerRoutedBackAction({ historyCanGoBack, model, route });
   useExplorerHubToolbarActions({ model, route });
   useExplorerItemViewToolbarAction({ ...itemView, show: showItemList });
-  useExplorerContainerToolbarActions({
-    containerId: activeContainerId,
-    model,
-    openStructuredDocumentGrid,
-    show: {
-      ...containerToolbarVisibility,
-      containerInfo: showContainerToolbar,
-    },
-    triggerUpload,
-  });
-  useExplorerDocumentToolbarActions({
-    containerId: selectedDocumentContainerId,
-    documentId: selectedDocumentId,
-    model,
-    show: showDocumentToolbar,
-  });
+
+  return (
+    <>
+      {containerToolbarId === null ? null : (
+        <ExplorerContainerToolbar
+          containerId={containerToolbarId}
+          model={model}
+          openStructuredDocumentGrid={openStructuredDocumentGrid}
+          triggerUpload={triggerUpload}
+        />
+      )}
+      {showDocumentToolbar ? (
+        <ExplorerDocumentToolbar
+          containerId={selectedDocumentContainerId}
+          documentId={selectedDocumentId}
+          model={model}
+        />
+      ) : null}
+    </>
+  );
 }
 
-type TitleBarActionInput = Parameters<typeof useWindowTitleBarAction>[0];
-
-// A container toolbar action, registered only while it is visible and the
-// active container id is known.
-function containerAction(
-  visible: boolean,
-  containerId: string | null,
-  build: (containerId: string) => TitleBarActionInput,
-): TitleBarActionInput {
-  return visible && containerId ? build(containerId) : null;
-}
-
-// The container-selection toolbar: creation/upload actions plus Get Info. Every
-// visibility flag implies a non-null active container id; the id checks below
-// only narrow the type.
-function useExplorerContainerToolbarActions(params: {
-  containerId: string | null;
+// The open folder's toolbar actions. System folders hide what their rules
+// forbid; ordinary folders grey theirs while permissions load.
+function ExplorerContainerToolbar(params: {
+  containerId: string;
   model: ExplorerModel;
   openStructuredDocumentGrid: () => void;
-  show: {
-    containerInfo: boolean;
-    createChild: boolean;
-    createContact: boolean;
-    createDocument: boolean;
-    upload: boolean;
-  };
   triggerUpload: (containerId: string) => void;
 }) {
-  const { containerId, model, show, triggerUpload } = params;
-  const ready = model.explorer.ready;
-  useWindowTitleBarAction(
-    containerAction(show.createChild, containerId, (id) => ({
-      disabled: !ready || !model.canCreateChildInActiveContainer,
-      icon: CREATE_FOLDER_ICON,
-      id: "explorer-create-child-folder",
-      label: EXPLORER_LABELS.createChildFolderAction,
-      onClick: () => model.modalState.openCreateChildModal(id),
-      priority: 200,
-    })),
+  const { model } = params;
+  const actions = getExplorerContainerActions(
+    model.isActiveContactsContainer ? "contacts" : "standard",
+    "toolbar",
+    {
+      capabilities: {
+        createChild: model.canCreateChildInActiveContainer,
+        createContact: model.canCreateContactInActiveContainer,
+        createDocument: model.canCreateStructuredDocumentInActiveContainer,
+        upload: model.canUploadToActiveContainer,
+      },
+      run: {
+        createChild: (id) => model.modalState.openCreateChildModal(id),
+        newContact: (id) => model.openInlineDocument(id, "contact"),
+        newDocument: () => params.openStructuredDocumentGrid(),
+        upload: (id) => params.triggerUpload(id),
+      },
+    },
   );
-  useWindowTitleBarAction(
-    containerAction(show.upload, containerId, (id) => ({
-      disabled: !ready || !model.canUploadToActiveContainer,
-      icon: UPLOAD_ICON,
-      id: "explorer-upload",
-      label: EXPLORER_LABELS.uploadAction,
-      onClick: () => triggerUpload(id),
-      priority: 300,
-    })),
-  );
-  useWindowTitleBarAction(
-    show.createDocument
-      ? {
-          disabled:
-            !ready || !model.canCreateStructuredDocumentInActiveContainer,
-          icon: NEW_DOCUMENT_ICON,
-          id: "explorer-new-structured-document-toolbar",
-          label: EXPLORER_LABELS.newStructuredDocumentAction,
-          onClick: params.openStructuredDocumentGrid,
-          priority: 400,
-        }
-      : null,
-  );
-  useWindowTitleBarAction(
-    containerAction(show.createContact, containerId, (id) => ({
-      disabled: !ready || !model.canCreateContactInActiveContainer,
-      icon: NEW_CONTACT_ICON,
-      id: "explorer-new-contact",
-      label: EXPLORER_LABELS.newContactAction,
-      onClick: () => model.openInlineDocument(id, "contact"),
-      priority: 400,
-    })),
-  );
-  useWindowTitleBarAction(
-    containerAction(show.containerInfo, containerId, (id) => ({
-      icon: INFO_ICON,
-      id: "explorer-container-info",
-      label: EXPLORER_LABELS.documentInfoGetInfoAction,
-      onClick: () => model.routeState.openContainerInfoRoute(id),
-      priority: 100,
-    })),
+  return (
+    <ExplorerActionToolbar
+      actions={actions}
+      disabled={!model.explorer.ready}
+      hideUnavailable={model.activeContainerHasRules}
+      idPrefix="explorer-container"
+      target={params.containerId}
+    />
   );
 }
 
-// The selected-document toolbar. Get Info stays visible (disabled) while the
-// selection's container is still unresolved; Link and Move hide (rather than
-// grey) when not performable — "if you can't do it, you can't see it". Their
-// can-flags already require at least one target, so Link (remote-only) simply
-// stays absent until a brand-new note syncs, while Move remains available for
-// offline/unsynced notes because it only relocates the local containerId.
-function useExplorerDocumentToolbarActions(params: {
+// The selected document's toolbar actions. Those that need no capability
+// (History) stay visible, greyed, while the selection resolves, so the bar
+// does not shift when the document loads; the rest hide until performable —
+// "if you can't do it, you can't see it". Link's capability needs a target, so
+// it stays absent until a brand-new note syncs, while Move remains available
+// for offline notes because it only relocates the local containerId.
+function ExplorerDocumentToolbar(params: {
   containerId: string | null;
   documentId: string | null;
   model: ExplorerModel;
-  show: boolean;
 }) {
-  const { containerId, documentId, model, show } = params;
-  useWindowTitleBarAction(
-    show
-      ? {
-          disabled: !containerId || !documentId,
-          icon: INFO_ICON,
-          id: "explorer-document-info",
-          label: EXPLORER_LABELS.documentInfoGetInfoAction,
-          onClick: () => {
-            if (containerId && documentId) {
-              model.routeState.openDocumentInfoRoute(documentId, containerId);
-            }
-          },
-          placement: "penultimate",
-          priority: 300,
-        }
-      : null,
+  const { containerId, documentId, model } = params;
+  const actions = getExplorerDocumentActions(
+    getExplorerDocumentKind(containerId),
+    "toolbar",
+    {
+      capabilities: {
+        link: model.canLinkSelectedDocument,
+        move: model.canMoveSelectedDocument,
+      },
+      run: {
+        history: (target) =>
+          model.routeState.openDocumentHistoryRoute(
+            target.localId,
+            target.containerId,
+          ),
+        link: (target) =>
+          model.modalState.openLinkDocumentModal(target.localId),
+        move: (target) =>
+          model.modalState.openMoveDocumentModal(target.localId),
+      },
+    },
   );
-  // Like Get Info, History stays visible (disabled) while the selection is
-  // unresolved, so the bar does not shift when the document loads.
-  useWindowTitleBarAction(
-    show
-      ? {
-          disabled: !containerId || !documentId,
-          icon: HISTORY_ICON,
-          id: "explorer-document-history",
-          label: EXPLORER_LABELS.documentHistoryAction,
-          onClick: () => {
-            if (containerId && documentId) {
-              model.routeState.openDocumentHistoryRoute(
-                documentId,
-                containerId,
-              );
-            }
-          },
-          // Below the document type's own actions, beside Get Info.
-          priority: 90,
-        }
-      : null,
-  );
-  useWindowTitleBarAction(
-    show && documentId && model.canLinkSelectedDocument
-      ? {
-          icon: LINK_DOCUMENT_ICON,
-          id: "explorer-link-document",
-          label: EXPLORER_LABELS.documentLinkAction,
-          onClick: () => model.modalState.openLinkDocumentModal(documentId),
-          priority: 200,
-        }
-      : null,
-  );
-  useWindowTitleBarAction(
-    show && documentId && model.canMoveSelectedDocument
-      ? {
-          icon: MOVE_DOCUMENT_ICON,
-          id: "explorer-move-document",
-          label: EXPLORER_LABELS.documentMoveAction,
-          onClick: () => model.modalState.openMoveDocumentModal(documentId),
-          priority: 110,
-        }
-      : null,
+  return (
+    <ExplorerActionToolbar
+      actions={actions}
+      disabled={false}
+      hideUnavailable
+      idPrefix="explorer-document"
+      target={
+        containerId !== null && documentId !== null
+          ? { containerId, localId: documentId }
+          : null
+      }
+    />
   );
 }
 

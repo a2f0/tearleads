@@ -26,6 +26,7 @@ export const rootNode: ContainerNode = {
 
 export function ExplorerContextMenuLayerHarness(params: {
   canCreateChildContextMenuNode?: boolean;
+  canCreateContactContextMenuNode?: boolean;
   canCreateStructuredDocumentContextMenuNode?: boolean;
   canDeleteSelectedDocument?: boolean;
   canDownloadSelectedDocument?: boolean;
@@ -66,7 +67,8 @@ export function ExplorerContextMenuLayerHarness(params: {
   }));
   const contextMenuState: ExplorerContextMenuModel = {
     canCreateChildContextMenuNode: params.canCreateChildContextMenuNode ?? true,
-    canCreateContactContextMenuNode: true,
+    canCreateContactContextMenuNode:
+      params.canCreateContactContextMenuNode ?? true,
     canCreateStructuredDocumentContextMenuNode:
       params.canCreateStructuredDocumentContextMenuNode ?? true,
     canEmptyTrashContextMenuNode: params.canEmptyTrashContextMenuNode ?? false,

@@ -1,7 +1,10 @@
 import {
   useWindowBackActionValue,
   useWindowTitleBarActions,
+  WindowMenuProvider,
 } from "@tearleads/windowing";
+import { type RenderResult, render } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { useExplorerItemViewState } from "../../src/mini-apps/explorer/detail/item-views/explorerItemViewContext";
 import { useExplorerRoutedChromeActions } from "../../src/mini-apps/explorer/ExplorerRoutedChrome";
 import type { useExplorerModel } from "../../src/mini-apps/explorer/hooks/useExplorerModel";
@@ -99,7 +102,7 @@ export function ExplorerRoutedChromeHarness({
 }) {
   // The real view state, so a test can cycle the switch and read its label.
   const itemView = useExplorerItemViewState();
-  useExplorerRoutedChromeActions({
+  const selectionToolbar = useExplorerRoutedChromeActions({
     historyCanGoBack,
     itemView,
     model,
@@ -109,8 +112,25 @@ export function ExplorerRoutedChromeHarness({
 
   return (
     <>
+      {selectionToolbar}
       <ToolbarProbe />
       <BackProbe />
     </>
+  );
+}
+
+/**
+ * Renders the chrome for `model` inside a window menu, as Explorer is, with
+ * any `siblings` (such as a document type's own toolbar actions) beside it.
+ */
+export function renderExplorerRoutedChrome(
+  model: ExplorerModel = createExplorerModel(),
+  siblings?: ReactNode,
+): RenderResult {
+  return render(
+    <WindowMenuProvider>
+      <ExplorerRoutedChromeHarness model={model} />
+      {siblings}
+    </WindowMenuProvider>,
   );
 }
