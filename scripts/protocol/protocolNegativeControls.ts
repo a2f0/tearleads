@@ -37,6 +37,7 @@ import { STAGE_PROMOTION_NEGATIVE_CONTROLS } from "./protocolStagePromotionNegat
 import { SYNC_LANE_NEGATIVE_CONTROLS } from "./protocolSyncLaneNegativeControls";
 import { SYSTEM_DESTINATION_NEGATIVE_CONTROLS } from "./protocolSystemDestinationNegativeControls";
 import { SYSTEM_SLOT_FOLD_NEGATIVE_CONTROLS } from "./protocolSystemSlotFoldNegativeControls";
+import { SYSTEM_SLOT_VERSIONS_NEGATIVE_CONTROLS } from "./protocolSystemSlotVersionsNegativeControls";
 import { TERMINAL_ANCHOR_NEGATIVE_CONTROLS } from "./protocolTerminalAnchorNegativeControls";
 import { TOMBSTONE_NEGATIVE_CONTROLS } from "./protocolTombstoneNegativeControls";
 import { TRANSACTION_LEASE_NEGATIVE_CONTROLS } from "./protocolTransactionLeaseNegativeControls";
@@ -220,6 +221,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   },
   ...SYSTEM_DESTINATION_NEGATIVE_CONTROLS,
   ...SYSTEM_SLOT_FOLD_NEGATIVE_CONTROLS,
+  ...SYSTEM_SLOT_VERSIONS_NEGATIVE_CONTROLS,
   ...TERMINAL_ANCHOR_NEGATIVE_CONTROLS,
   {
     id: "container-delete-without-live-row-check",

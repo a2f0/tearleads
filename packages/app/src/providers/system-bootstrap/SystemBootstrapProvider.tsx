@@ -1,3 +1,4 @@
+import { awaitsRootSystemFolderNames } from "@tearleads/app-domain/stores/contactsSlotVersions";
 import {
   canProvisionExplorerSystemContainers,
   findUserSystemContainerNode,
@@ -15,7 +16,9 @@ import {
   createContext,
   type PropsWithChildren,
   useContext,
+  useEffect,
   useMemo,
+  useState,
 } from "react";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
@@ -33,6 +36,7 @@ import {
 } from "./systemBootstrapRun";
 import { useProvisionedSystemContainerPull } from "./systemContainerSyncEffects";
 import { useUserSystemContainers } from "./UserSystemContainersProvider";
+import { useRetryAccountContacts } from "./useRetryAccountContacts";
 import { isAwaitingUserEncryptionKeys } from "./userEncryptionKeyReadiness";
 import {
   type SystemBootstrapContextValue,
@@ -42,8 +46,28 @@ import {
 const SystemBootstrapContext =
   createContext<SystemBootstrapContextValue | null>(null);
 
+/**
+ * The hold on a pending folder name has no bound: a folder whose metadata
+ * never downloads keeps it. This says so once per hold, where a report of a
+ * device without Contacts can find it.
+ */
+function useLogFolderNameHold(
+  awaitingFolderNames: boolean,
+  log: (message: string) => void,
+): void {
+  useEffect(() => {
+    if (awaitingFolderNames) {
+      log(
+        "System bootstrap: waiting for a listed system folder's name before creating Contacts",
+      );
+    }
+  }, [awaitingFolderNames, log]);
+}
+
 function useSystemBootstrapInput(input: {
   readonly bootstrapContacts: boolean | null;
+  /** Changes to run again after the account could not say what it holds. */
+  readonly contactsRetry: number;
   readonly enabled: boolean;
   readonly store: ContainerContentsStore;
   readonly storeReady: boolean;
@@ -70,6 +94,20 @@ function useSystemBootstrapInput(input: {
         { allowLegacyPersonalContacts: input.bootstrapContacts === true },
       )
     : null;
+  // A run that meets a listed folder it cannot name yet creates nothing. Hold
+  // the input until the name arrives, so that arrival starts the next run.
+  const awaitingFolderNames =
+    appData.auth.isAuthenticated &&
+    input.bootstrapContacts === true &&
+    contactsSystemContainer !== null &&
+    contactsContainer === null &&
+    awaitsRootSystemFolderNames(
+      input.storeNodes,
+      contactsSystemContainer,
+      appData.auth.organizationId,
+      appData.state.containerId,
+    );
+  useLogFolderNameHold(awaitingFolderNames, input.tearleads.log);
   const canProvisionSystemContainers = canProvisionExplorerSystemContainers({
     isAuthenticated: appData.auth.isAuthenticated,
     nodes: input.storeNodes,
@@ -77,6 +115,8 @@ function useSystemBootstrapInput(input: {
     rootContainerId: appData.state.containerId,
   });
 
+  // contactsRetry is a dependency so that a new value makes a new input,
+  // which starts a run.
   const bootstrapInput = useMemo(() => {
     if (
       !input.enabled ||
@@ -87,7 +127,8 @@ function useSystemBootstrapInput(input: {
       !input.storeReady ||
       (input.bootstrapContacts && !hasContactsSystemContainer) ||
       input.systemContainers.length === 0 ||
-      !canProvisionSystemContainers
+      !canProvisionSystemContainers ||
+      awaitingFolderNames
     ) {
       return null;
     }
@@ -107,11 +148,13 @@ function useSystemBootstrapInput(input: {
     };
   }, [
     appData,
+    awaitingFolderNames,
     canProvisionSystemContainers,
     contactsContainer,
     hasContactsSystemContainer,
     hasIdentity,
     input.bootstrapContacts,
+    input.contactsRetry,
     input.enabled,
     input.store,
     input.storeReady,
@@ -142,8 +185,10 @@ export function SystemBootstrapProvider({
     isAuthenticated: appData.auth.isAuthenticated,
     primaryLocalOrganization,
   });
+  const [contactsRetry, setContactsRetry] = useState(0);
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
     bootstrapContacts,
+    contactsRetry,
     enabled,
     store,
     storeNodes: snapshot.nodes,
@@ -159,49 +204,46 @@ export function SystemBootstrapProvider({
     runBootstrap: runSystemBootstrap,
   });
 
+  useRetryAccountContacts(
+    bootstrapInput?.bootstrapContacts === true &&
+      appData.auth.isAuthenticated &&
+      appData.state.online &&
+      contactsContainerId === null &&
+      contextValue.status === "waiting",
+    contactsRetry,
+    setContactsRetry,
+  );
+
   const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
   const online = appData.state.online && appData.infra.dbStatus === "ready";
 
-  usePromoteLocalSystemContainers({
-    allowLegacyPersonalContacts: bootstrapContacts === true,
-    awaitingUserEncryptionKeys,
+  // What the three passes that keep system folders in step all read.
+  const scope = {
     currentOrganizationId: appData.auth.organizationId,
     currentRootContainerId: appData.state.containerId,
     enabled,
     isAuthenticated: appData.auth.isAuthenticated,
     logError: tearleads.logError,
-    online,
-    snapshotNodes: snapshot.nodes,
     snapshotReady: snapshot.ready,
     store,
     systemContainers,
+  };
+  const allowLegacyPersonalContacts = bootstrapContacts === true;
+  usePromoteLocalSystemContainers({
+    ...scope,
+    allowLegacyPersonalContacts,
+    awaitingUserEncryptionKeys,
+    online,
+    snapshotNodes: snapshot.nodes,
   });
   useMigrateLocalLegacyContacts({
-    allowLegacyPersonalContacts: bootstrapContacts === true,
-    currentOrganizationId: appData.auth.organizationId,
-    currentRootContainerId: appData.state.containerId,
-    enabled,
-    isAuthenticated: appData.auth.isAuthenticated,
-    logError: tearleads.logError,
+    ...scope,
+    allowLegacyPersonalContacts,
     signingFingerprint: appData.crypto.signingFingerprint,
     snapshotNodes: snapshot.nodes,
-    snapshotReady: snapshot.ready,
-    store,
-    systemContainers,
     tearleads,
   });
-  useProvisionedSystemContainerPull({
-    currentOrganizationId: appData.auth.organizationId,
-    currentRootContainerId: appData.state.containerId,
-    enabled,
-    isAuthenticated: appData.auth.isAuthenticated,
-    log: tearleads.log,
-    logError: tearleads.logError,
-    online,
-    snapshotReady: snapshot.ready,
-    store,
-    systemContainers,
-  });
+  useProvisionedSystemContainerPull({ ...scope, log: tearleads.log, online });
 
   return (
     <SystemBootstrapContext.Provider value={contextValue}>

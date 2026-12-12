@@ -6,7 +6,7 @@ Part of the [protocol specification](../protocol-specification.md)
 
 ## Container Access And KEK Protocol
 
-### System Slots And Destination Adoption (`TLP-03-R01` – `TLP-03-R02`)
+### System Slots And Destination Adoption (`TLP-03-R01` – `TLP-03-R02`, `TLP-03-R14`)
 
 - **`TLP-03-R01` (Immutable `systemSlot`):** [Container](../glossary/access.md#container)
   create bodies and manifest structural state **MUST** carry a nullable
@@ -27,6 +27,27 @@ Part of the [protocol specification](../protocol-specification.md)
   Projection `GET`s require read access while signed mutations enforce their
   own write/admin authority; destination classification verifies signed history
   without advancing write checkpoints.
+- **`TLP-03-R14` (One folder per system role):** A system folder's slot is a
+  keyed derivation, and an account's installs do not all hold the same key: a
+  first launch keys the Contacts slot with the root signing key, and every
+  enrolled install keys it with the epoch-1 user encryption key, which a paired
+  install holds without the root key. The API indexes folders by slot and
+  **MUST NOT** be relied on to refuse a second folder on the other slot. A
+  signed-in client **MUST** therefore list the session root's children before it
+  creates a system folder locally and again before it uploads one, and **MUST**
+  use a listed folder on any slot it derives for that role instead. Only a
+  listing of that root's child lane that the client recorded as drained after
+  the decision began counts: a request that failed, or a crawl of other lanes
+  that was already running, says nothing about what the root holds. A client
+  that cannot derive an earlier slot recognises that folder by its name, and
+  **MUST NOT** create or upload while a listed system folder's metadata, and so
+  its name, has not downloaded. A local-only copy on another slot than the
+  account's folder **MUST NOT** be uploaded; its documents move into the
+  account's folder. A listing that did not complete leaves the answer unknown:
+  the client creates nothing and asks again after a pause, and no other
+  device's write is needed for the listing to succeed. Two installs that list
+  an account with no such folder at the same moment can still upload different
+  slots ([model](../../formal/tla/local-trust/SystemSlotVersions.md)).
 
 ### Signed Container Mutation Routes (`TLP-03-R03` – `TLP-03-R04`)
 

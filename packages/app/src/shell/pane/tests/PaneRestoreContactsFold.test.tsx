@@ -54,13 +54,20 @@ function contactsNodes(sdk: Tearleads) {
   );
 }
 
-async function persistedContactsParents(sdk: Tearleads): Promise<unknown[]> {
+async function persistedRootIds(sdk: Tearleads): Promise<unknown[]> {
+  const rows = await sdk.runtime
+    .input()
+    .infra.execSql("SELECT id FROM containers WHERE parent_id IS NULL");
+  return rows.map(({ id }) => id);
+}
+
+async function persistedContactsCount(sdk: Tearleads): Promise<number> {
   const rows = await sdk.runtime
     .input()
     .infra.execSql(
-      "SELECT parent_id FROM containers WHERE system_slot IS NOT NULL AND display_name = 'Contacts'",
+      "SELECT id FROM containers WHERE system_slot IS NOT NULL AND display_name = 'Contacts'",
     );
-  return rows.map(({ parent_id: parentId }) => parentId);
+  return rows.length;
 }
 
 function listsChildrenOf(body: string, parentId: string): boolean {
@@ -69,7 +76,7 @@ function listsChildrenOf(body: string, parentId: string): boolean {
 }
 
 test(
-  "a device reloaded after its restore folded the root folds its Contacts without posting it",
+  "a device reloaded after its restore folded the root uses the account's Contacts without posting one",
   async () => {
     // While set, every listing of the account root's children waits, as a
     // reload right after the restore boot's root fold leaves that listing.
@@ -138,12 +145,14 @@ test(
     await restorePaneRecoveryKey(restoring.pane, recoveryKey);
     // The fold commits before the held listing, which the tree view waits on.
     await waitForCondition(
-      async () =>
-        (await persistedContactsParents(restoring.sdk())).includes(rootId),
+      async () => (await persistedRootIds(restoring.sdk())).includes(rootId),
       "The restore boot did not fold its own root into the account root.",
       CONTACTS_FOLD_TIMEOUT_MS,
     );
     await waitForPersistedPaneLocalIdentity(namespace);
+    // Signed in, the device makes no Contacts of its own before that listing
+    // can show the account's.
+    expect(await persistedContactsCount(restoring.sdk())).toBe(0);
 
     // Reload before the held listing reaches the restore boot.
     restoring.view.unmount();
@@ -159,7 +168,7 @@ test(
         const contacts = contactsNodes(reloaded.sdk());
         return contacts.length === 1 && contacts[0]?.id === accountContacts.id;
       },
-      "The reloaded device did not fold its Contacts into the account's.",
+      "The reloaded device did not end on the account's Contacts.",
       CONTACTS_FOLD_TIMEOUT_MS,
     );
     await waitForLifecycleQuiet();

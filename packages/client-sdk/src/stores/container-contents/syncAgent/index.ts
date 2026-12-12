@@ -1,3 +1,7 @@
+import {
+  ContainerSyncWatermarkRepository,
+  createContainerParentSyncLane,
+} from "../../../workflows/container-contents/containerPersistence";
 import { loadLocalContainerStates } from "../../../workflows/container-contents/localState";
 import type {
   ContainerState,
@@ -316,6 +320,17 @@ interface AgentInput {
   state: ContainerContentsStoreSyncState;
 }
 
+/** When a container's child lane was last listed to its end, if ever. */
+async function readChildLaneCheckedAt(
+  state: ContainerContentsStoreSyncState,
+  containerId: string,
+): Promise<string | null> {
+  const [check] = await new ContainerSyncWatermarkRepository(
+    state.runtime.infra.execSql,
+  ).loadCheckRecords([createContainerParentSyncLane(containerId)]);
+  return check?.checkedAt ?? null;
+}
+
 export function prepareContainerContentsStoreSyncAgent(input: AgentInput): {
   agent: ContainerContentsStoreSyncAgent;
   registerLane: () => void;
@@ -399,7 +414,10 @@ export function prepareContainerContentsStoreSyncAgent(input: AgentInput): {
     refresh,
     refreshRootLane: (options) =>
       refreshRootRemoteHydration({
+        confirmRootChildListing: options?.confirmRootChildListing,
         includeActiveRootChildLane: options?.includeActiveRootChildLane,
+        readRootChildLaneCheckedAt: (rootContainerId) =>
+          readChildLaneCheckedAt(state, rootContainerId),
         parentIds: options?.parentIds,
         requestHydration: requestRefreshHydration,
         state,

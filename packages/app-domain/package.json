@@ -79,6 +79,7 @@
     "./providers/seed/seedSyncRefusalsRemote": "./src/providers/seed/seedSyncRefusalsRemote.ts",
     "./provisionedSystemContainers": "./src/host/provisionedSystemContainers.ts",
     "./seed": "./src/providers/seed/index.ts",
+    "./stores/contactsSlotVersions": "./src/stores/contactsSlotVersions.ts",
     "./stores/documents/documentIdentityCandidates": "./src/stores/documents/documentIdentityCandidates.ts",
     "./stores/documents/documentsAuthority": "./src/stores/documents/documentsAuthority.ts",
     "./stores/explorer/ExplorerSystemContainers": "./src/stores/explorer/ExplorerSystemContainers.ts",

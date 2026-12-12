@@ -75,27 +75,58 @@ test("discovery preserves pending-create links while discovering unrelated docum
   }
 });
 
+const MOVED_HEAD = {
+  organizationId: "org",
+  accessEpoch: 3,
+  accessStateHash: "moved-head",
+  linkedContainerIds: ["moved-container"],
+};
+
+/**
+ * A create still pending on this device, whose committed document a peer
+ * moved to `moved-container`, with the evidence store that stages listings.
+ */
+async function pendingMovedCreate(name: string) {
+  const { execSql, close } = await createTestExecSql(name);
+  await documents.ensureSchema(execSql);
+  const localId = `${name}-note`;
+  const record = {
+    id: localId,
+    accessEpoch: 1,
+    containerId: "birth-container",
+    documentId: null,
+    text: "unsent",
+    snapshotEndVersion: "",
+  };
+  await documents.saveDocument(execSql, record);
+  const store = new DocumentDiscoveryEvidenceRepository(execSql, () => 0);
+  const documentId = await deriveStableDocumentId(localId);
+  return {
+    close,
+    documentId,
+    execSql,
+    localId,
+    store,
+    /** The create's retry adopts the document: the record takes its id. */
+    takeId: async () => {
+      await documents.saveDocument(execSql, { ...record, documentId });
+      return releaseDeferredDocumentDiscoveries(execSql, documentId);
+    },
+    verify: createDiscoveredDocumentVerifier(
+      "org",
+      async () => MOVED_HEAD,
+      async () => 1,
+      store,
+    ),
+  };
+}
+
 // A peer moved the document to another folder before this device's create,
 // whose response was lost, was retried. The device lists that folder first.
 test("a listing deferred for a pending create stays staged until the record takes its id", async () => {
-  const { execSql, close } = await createTestExecSql(
-    "pending-create-listing-deferral",
-  );
+  const { close, documentId, execSql, localId, store, takeId, verify } =
+    await pendingMovedCreate("pending-create-listing-deferral");
   try {
-    await documents.ensureSchema(execSql);
-    const localId = "pending-moved-note";
-    const documentId = await deriveStableDocumentId(localId);
-    const pendingRecord = {
-      id: localId,
-      accessEpoch: 1,
-      containerId: "birth-container",
-      documentId: null,
-      text: "unsent",
-      snapshotEndVersion: "",
-    };
-    await documents.saveDocument(execSql, pendingRecord);
-    const now = 0;
-    const store = new DocumentDiscoveryEvidenceRepository(execSql, () => now);
     let listed = true;
     const options: DiscoverContainerDocumentsOptions = {
       ...nullContainerDocumentWatermarks,
@@ -125,17 +156,7 @@ test("a listing deferred for a pending create stays staged until the record take
         new Links(execSql).replaceDocumentLinksBatch(inputs),
       upsertDiscoveredDocuments: (inputs) =>
         upsertDiscoveredDocumentsWithDeferredIds(execSql, inputs),
-      verifyDiscoveredDocuments: createDiscoveredDocumentVerifier(
-        "org",
-        async () => ({
-          organizationId: "org",
-          accessEpoch: 3,
-          accessStateHash: "moved-head",
-          linkedContainerIds: ["moved-container"],
-        }),
-        async () => 1,
-        store,
-      ),
+      verifyDiscoveredDocuments: verify,
     };
     const placement = async () => ({
       containerId: (await documents.loadDocument(execSql, localId))
@@ -158,8 +179,7 @@ test("a listing deferred for a pending create stays staged until the record take
     expect(await placement()).toEqual(untouched);
 
     // The create's retry adopts the document, and the record takes its id.
-    await documents.saveDocument(execSql, { ...pendingRecord, documentId });
-    await releaseDeferredDocumentDiscoveries(execSql, documentId);
+    await takeId();
     await discoverContainerDocuments(options);
     expect(await placement()).toEqual({
       containerId: "moved-container",
@@ -174,35 +194,10 @@ test("a listing deferred for a pending create stays staged until the record take
 // The pass deferred the document while its create was pending, and commits
 // after the record took its id and released the listing.
 test("a pass that deferred a document before its create settled does not back the released listing off", async () => {
-  const { execSql, close } = await createTestExecSql(
-    "pending-create-stale-deferral",
-  );
+  const { close, documentId, execSql, store, takeId, verify } =
+    await pendingMovedCreate("pending-create-stale-deferral");
   try {
-    await documents.ensureSchema(execSql);
-    const localId = "pending-raced-note";
-    const documentId = await deriveStableDocumentId(localId);
-    const pendingRecord = {
-      id: localId,
-      accessEpoch: 1,
-      containerId: "birth-container",
-      documentId: null,
-      text: "unsent",
-      snapshotEndVersion: "",
-    };
-    await documents.saveDocument(execSql, pendingRecord);
-    const store = new DocumentDiscoveryEvidenceRepository(execSql, () => 0);
-    const head = {
-      organizationId: "org",
-      accessEpoch: 3,
-      accessStateHash: "moved-head",
-      linkedContainerIds: ["moved-container"],
-    };
-    const verification = await createDiscoveredDocumentVerifier(
-      "org",
-      async () => head,
-      async () => 1,
-      store,
-    )(
+    const verification = await verify(
       [
         {
           accessEpoch: 3,
@@ -224,10 +219,7 @@ test("a pass that deferred a document before its create settled does not back th
       );
     expect([...deferredDocumentIds]).toEqual([documentId]);
 
-    await documents.saveDocument(execSql, { ...pendingRecord, documentId });
-    expect(
-      await releaseDeferredDocumentDiscoveries(execSql, documentId),
-    ).toEqual(["moved-container"]);
+    expect(await takeId()).toEqual(["moved-container"]);
     expect(await verification.commit(deferredDocumentIds)).toBe(false);
 
     // Still due: the stale verdict did not put it back behind a backoff.
