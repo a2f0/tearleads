@@ -139,7 +139,7 @@ of whose tags leaves this vocabulary:
 | --- | --- | --- |
 | trigger | send | `commit` or `backfill` |
 | stage | send | `read`, `render`, or `store` |
-| source type | send | the SDK's reported type, else `image/other` |
+| source type | send | the SDK's reported type (`other` when missing or not an image), else `image/other` |
 | source size | coarsen | `lt-100kib`, `lt-1mib`, `lt-10mib`, `lt-64mib`, `gte-64mib`, `unknown` |
 | elapsed time | coarsen | `lt-100ms`, `lt-1s`, `lt-3s`, `lt-10s`, `lt-30s`, `gte-30s` |
 | error name | coarsen | a fixed list of runtime, DOM, pdf.js, and app renderer error names, else `other` |

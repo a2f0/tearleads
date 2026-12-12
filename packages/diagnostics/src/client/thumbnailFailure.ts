@@ -26,10 +26,12 @@ export interface ThumbnailFailureInput {
 }
 
 // The SDK's reported types: keep in step with `REPORTED_SOURCE_TYPES` in
-// packages/client-sdk/src/data/blobs/blobThumbnails.ts. A type missing here
-// is sent as `image/other`, never as itself.
+// packages/client-sdk/src/data/blobs/blobThumbnails.ts, plus `other` for a
+// missing or non-image type. A type missing here is sent as `image/other`,
+// never as itself.
 const SOURCE_TYPES = [
   "application/pdf",
+  "other",
   "image/apng",
   "image/avif",
   "image/bmp",
@@ -103,6 +105,7 @@ const TAG_VALUES = {
 
 export type ThumbnailTagName = keyof typeof TAG_VALUES;
 export type ThumbnailTags = Readonly<Record<ThumbnailTagName, string>>;
+
 function thrownName(error: unknown): string {
   const name = error instanceof Error ? error.name : null;
   return name !== null && ERROR_NAMES.includes(name) ? name : "other";
@@ -143,10 +146,6 @@ export function thumbnailFailureTags(
   };
 }
 
-/**
- * Re-validates thumbnail tags at the event boundary: every tag must hold a
- * reviewed value, or the whole set is dropped (and with it the event).
- */
 // A tag's value, if it is one of the reviewed values for its name.
 function reviewedTag(
   tags: Event["tags"],
@@ -158,6 +157,10 @@ function reviewedTag(
     : null;
 }
 
+/**
+ * Re-validates thumbnail tags at the event boundary: every tag must hold a
+ * reviewed value, or the whole set is dropped (and with it the event).
+ */
 export function sanitizeThumbnailTags(
   tags: Event["tags"],
 ): ThumbnailTags | null {

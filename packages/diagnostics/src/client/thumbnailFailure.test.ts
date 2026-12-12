@@ -156,6 +156,10 @@ test("sizes, times, and unknown types, names, and text are coarsened", () => {
     "lt-64mib",
     "gte-64mib",
   ]);
+  // A source with no type, or one that is not an image, stays `other`.
+  expect(tagsOf(failure({ sourceType: "other" })).thumbnail_source).toBe(
+    "other",
+  );
   // A thrown value that is not an Error has no name or message to keep.
   expect(tagsOf(failure({ error: secret }))).toMatchObject({
     thumbnail_error: "other",
