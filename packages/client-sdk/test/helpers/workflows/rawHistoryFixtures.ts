@@ -11,21 +11,34 @@ import {
   getUpdateVersionVectors,
 } from "@tearleads/loro";
 import { asContainerMutationFixture } from "@tearleads/test-utils";
-import type { DocumentContentKeyBundleResponse } from "@tearleads/validators/response";
+import type {
+  DocumentContentKeyBundleResponse,
+  DocumentSyncResponse,
+} from "@tearleads/validators/response";
 import { sealRotatedDocumentContentKeyBundleArtifacts } from "../../../src/data/documents/shared/documentDek";
 import { buildRotatedDocumentContentKeyBundle } from "../../../src/data/documents/shared/projection";
+import { targetEnvelopeReference } from "../../../src/data/documents/shared/readers";
 import { deriveDocumentContentKeyCommitment } from "../../../src/data/documents/shared/sync/contentKeyCommitment";
+import { isDocumentSyncUpdateIsolationError } from "../../../src/data/documents/shared/sync/documentSyncUpdateIsolation";
 import type { DocumentCreateAuthor } from "../../../src/data/documents/shared/types";
 import { sqlDocumentsPersistence } from "../../../src/data/persistence/documents/documentsPersistence";
 import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
 import type { createRemoteHistoryFixture } from "../../../src/stores/documents/documentStore/documentStore.testFixtures";
+import { validateDecryptableRawHistorySiblings } from "../../../src/workflows/documents/sync/syncResponseResult";
+import {
+  DocumentRawHistoryUnavailableError,
+  unwrapDocumentSyncResponseContentKeys,
+} from "../../../src/workflows/documents/syncPlan/syncContentKeys";
 import { buildMaterializedDocumentSyncPlan } from "../../../src/workflows/documents/syncPlan/syncPlanMaterial";
 import { createMutationResponseFromRequest } from "../data/containerFixtures";
+import { sealContentKeyBundle } from "../data/contentKeyBundleSealing";
 import {
   createPendingUpdateRecord,
+  createSignedSyncResponseUpdate,
   createSyncResponse,
 } from "../data/documentFixtures";
 import { createContainerMutationServiceFixture } from "./containerMutationServiceFixture";
+import { createMaterializedSyncFixture } from "./materializedSyncFixture";
 import { persistFullHistoryDocument } from "./remoteHistoryRuntime";
 
 type RemoteHistoryFixture = Awaited<
@@ -285,4 +298,145 @@ export async function createUnreachableEpochFixture(input: {
       contentKeyBundle: currentContentKeyBundle,
     },
   };
+}
+
+type MaterializedSyncFixture = Awaited<
+  ReturnType<typeof createMaterializedSyncFixture>
+>;
+
+/**
+ * The materialized fixture with its content key sealed again at epoch 3, so
+ * a served epoch-1 bundle is history this reader may be unable to open.
+ */
+export async function createEpochThreeHistoryFixture() {
+  const fixture = await createMaterializedSyncFixture();
+  const currentBundle = await sealContentKeyBundle({
+    ...fixture,
+    bundle: fixture.writerProjection.contentKeyBundle,
+    contentKeyEpoch: 3,
+  });
+  const historicalTarget = currentBundle.targets[0];
+  if (!historicalTarget) {
+    throw new Error("Expected a historical content-key target");
+  }
+  return {
+    ...fixture,
+    currentBundle,
+    currentWriterProjection: {
+      ...fixture.writerProjection,
+      contentKeyBundle: currentBundle,
+    },
+    historicalTarget,
+  };
+}
+
+/**
+ * That fixture with a history-verifying plan and nothing pending. Given
+ * `execSql`, the plan verifies the projection there instead of trusting it.
+ */
+export async function createEpochThreeHistoryPlan(execSql?: ExecSql) {
+  const fixture = await createEpochThreeHistoryFixture();
+  const materializedPlan = await buildMaterializedDocumentSyncPlan({
+    author: fixture.author,
+    historyVerification: true,
+    localVersionVector: null,
+    pendingUpdates: [],
+    targetSecretKey: fixture.secretKey,
+    writerProjection: fixture.currentWriterProjection,
+    ...(execSql
+      ? { execSql, resolveProjectionUserKey: fixture.resolveProjectionUserKey }
+      : { trustedLocalProjection: true }),
+  });
+  return { ...fixture, materializedPlan };
+}
+
+type EpochThreeHistoryPlan = Pick<
+  Awaited<ReturnType<typeof createEpochThreeHistoryPlan>>,
+  "currentWriterProjection" | "materializedPlan" | "secretKey"
+>;
+
+/** An update the fixture's author signed against its plan's link set. */
+export function signHistoryUpdate(
+  fixture: Pick<MaterializedSyncFixture, "author"> &
+    Pick<EpochThreeHistoryPlan, "materializedPlan">,
+  update: { contentKeyEpoch: number; id: string; targetHash: string },
+) {
+  return createSignedSyncResponseUpdate({
+    accessManifestHash:
+      fixture.materializedPlan.plan.expectedLinkSetManifestHash,
+    author: fixture.author,
+    plan: fixture.materializedPlan.plan,
+    ...update,
+  });
+}
+
+/**
+ * `bundle` served as epoch 1 with one target moved to a container key epoch
+ * this reader never held, under that target list's own hash.
+ */
+export async function unavailableEpochOneBundle(
+  bundle: DocumentContentKeyBundleResponse,
+  historicalTarget: DocumentContentKeyBundleResponse["targets"][number],
+  containerKeyEpochId: string,
+) {
+  const target = { ...historicalTarget, containerKeyEpochId };
+  return {
+    bundle: {
+      ...bundle,
+      contentKeyEpoch: 1,
+      targetHash: await computeDocumentContentKeyTargetHash([
+        targetEnvelopeReference(target),
+      ]),
+      targets: [target],
+    },
+    target,
+  };
+}
+
+/**
+ * Unwraps `response`'s content keys while allowing unavailable epochs and
+ * settles to what it threw, or null. Given `execSql`, decryptable siblings
+ * are validated there before raw-history availability can win.
+ */
+export function unwrapAllowingUnavailableEpochs(
+  fixture: EpochThreeHistoryPlan,
+  response: DocumentSyncResponse,
+  execSql?: ExecSql,
+): Promise<unknown> {
+  const { plan } = fixture.materializedPlan;
+  return unwrapDocumentSyncResponseContentKeys({
+    allowUnavailableEpochKeys: true,
+    currentContentKey: fixture.materializedPlan.contentKey,
+    currentContentKeyBundle: plan.sourceContentKeyBundle,
+    ...(execSql
+      ? {
+          execSql,
+          onRawHistoryUnavailable: ({ contentKeysByEpoch, updates }) =>
+            validateDecryptableRawHistorySiblings({
+              contentKeysByEpoch,
+              documentId: plan.documentId,
+              organizationId: plan.organizationId,
+              response,
+              updates,
+            }),
+        }
+      : {}),
+    response,
+    targetSecretKey: fixture.secretKey,
+    trustedLocalProjection: true,
+    writerProjection: fixture.currentWriterProjection,
+  }).then(
+    () => null,
+    (thrown: unknown) => thrown,
+  );
+}
+
+/** Asserts poison isolation rather than raw-history unavailability. */
+export function expectPoisonIsolation(error: unknown) {
+  expect(isDocumentSyncUpdateIsolationError(error)).toBe(true);
+  expect(error).not.toBeInstanceOf(DocumentRawHistoryUnavailableError);
+  if (!isDocumentSyncUpdateIsolationError(error)) {
+    throw new Error("Expected a poison-isolation error");
+  }
+  return error;
 }
