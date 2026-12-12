@@ -1,6 +1,9 @@
-import { errorMessage } from "../../../../data/shared/errorMessage";
-import { isBlobThumbnailSourceType } from "../../../../workflows/blobs";
-import { generateAttachmentThumbnails } from "../../../../workflows/documents";
+import {
+  isBlobThumbnailSourceType,
+  reportedErrorName,
+  type ThumbnailDrawRun,
+} from "../../../../workflows/blobs";
+import { drawHeldAttachmentThumbnails } from "../../../../workflows/documents";
 import type { DocumentStoreState } from "../state";
 
 type BlobThumbnailRuntime = NonNullable<
@@ -13,33 +16,86 @@ export interface CommittedAttachmentSource {
   readonly storageKey: string;
 }
 
-// One draw at a time per thumbnail store, so a burst of uploads or a large
-// sync queues its renders instead of running them all at once.
-const drawQueues = new WeakMap<BlobThumbnailRuntime, Promise<void>>();
+/**
+ * The run a queue's draws belong to: none while idle, or the run of the
+ * scope (the open database and setting) whose draws it is drawing. A run ends
+ * when the queue empties or a draw from another scope starts.
+ */
+type DrawQueueRun =
+  | { readonly status: "idle" }
+  | {
+      readonly status: "drawing";
+      readonly run: ThumbnailDrawRun;
+      readonly signal: AbortSignal;
+    };
+
+/**
+ * One thumbnail store's queue: draws run one at a time, so a burst of uploads
+ * or a large sync queues its renders instead of running them all at once.
+ */
+interface DrawQueue {
+  tail: Promise<void>;
+  /**
+   * Sources queued and not yet settled. Above zero while `idle` between a
+   * queueing and its first draw, which starts the run.
+   */
+  pending: number;
+  state: DrawQueueRun;
+}
+
+const drawQueues = new WeakMap<BlobThumbnailRuntime, DrawQueue>();
+
+function queueFor(thumbnails: BlobThumbnailRuntime): DrawQueue {
+  let queue = drawQueues.get(thumbnails);
+  if (!queue) {
+    queue = { pending: 0, state: { status: "idle" }, tail: Promise.resolve() };
+    drawQueues.set(thumbnails, queue);
+  }
+  return queue;
+}
+
+// The run a draw in `signal`'s scope joins: the current one, or a new one,
+// after the summary of a run from an earlier scope.
+function runFor(
+  queue: DrawQueue,
+  thumbnails: BlobThumbnailRuntime,
+  signal: AbortSignal,
+): ThumbnailDrawRun {
+  const { state } = queue;
+  if (state.status === "drawing" && state.signal === signal) return state.run;
+  if (state.status === "drawing") state.run.finish();
+  const run = thumbnails.startDraws("commit");
+  queue.state = { run, signal, status: "drawing" };
+  return run;
+}
+
+// One source settled; the last ends the run with its summary.
+function settleDraw(queue: DrawQueue): void {
+  queue.pending -= 1;
+  if (queue.pending > 0 || queue.state.status === "idle") return;
+  queue.state.run.finish();
+  queue.state = { status: "idle" };
+}
 
 async function drawSource(
   state: DocumentStoreState,
   thumbnails: BlobThumbnailRuntime,
+  queue: DrawQueue,
   signal: AbortSignal,
   { mimeType, storageKey }: CommittedAttachmentSource,
 ): Promise<void> {
+  // Draws queued before the setting or the open database changed stop.
+  if (signal.aborted) return;
   const { blobStore, execSql } = state.runtime.infra;
-  try {
-    if (signal.aborted) return;
-    const source = await blobStore.openByteSource(storageKey);
-    if (!source) return;
-    await generateAttachmentThumbnails({
-      blobStore,
-      execSql,
-      signal,
-      source: { mimeType, source, storageKey },
-      thumbnails,
-    });
-  } catch (error) {
-    state.runtime.util.log(
-      `Thumbnails: could not draw ${storageKey}: ${errorMessage(error)}`,
-    );
-  }
+  await drawHeldAttachmentThumbnails({
+    blobStore,
+    execSql,
+    mimeType,
+    onDraw: runFor(queue, thumbnails, signal).record,
+    signal,
+    storageKey,
+    thumbnails,
+  });
 }
 
 /**
@@ -59,21 +115,27 @@ export function queueCommittedAttachmentThumbnails(
     ({ mimeType }) => mimeType !== null && isBlobThumbnailSourceType(mimeType),
   );
   if (drawable.length === 0) return;
-  // Draws queued before the setting or the open database changes stop.
   const signal = thumbnails.scopeSignal();
-  const previous = drawQueues.get(thumbnails) ?? Promise.resolve();
-  drawQueues.set(
-    thumbnails,
-    previous.then(async () => {
-      for (const source of drawable)
-        await drawSource(state, thumbnails, signal, source);
-    }),
-  );
+  const queue = queueFor(thumbnails);
+  queue.pending += drawable.length;
+  queue.tail = queue.tail.then(async () => {
+    for (const source of drawable) {
+      // Drawing resolves even when a draw fails. Should it reject, only that
+      // source's thumbnail is lost: every source settles and the queue goes on.
+      await drawSource(state, thumbnails, queue, signal, source).catch(
+        (error: unknown) =>
+          state.runtime.util.log(
+            `Thumbnails: a queued draw stopped unexpectedly: ${reportedErrorName(error)}`,
+          ),
+      );
+      settleDraw(queue);
+    }
+  });
 }
 
 /** Resolves once every draw queued so far for this thumbnail store has run. */
 export function settledAttachmentThumbnails(
   thumbnails: BlobThumbnailRuntime,
 ): Promise<void> {
-  return drawQueues.get(thumbnails) ?? Promise.resolve();
+  return drawQueues.get(thumbnails)?.tail ?? Promise.resolve();
 }

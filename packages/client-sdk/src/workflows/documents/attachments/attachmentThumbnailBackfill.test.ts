@@ -51,7 +51,6 @@ test("backfill draws held committed and pending sources without a record", async
     const result = await backfillAttachmentThumbnails({
       blobStore,
       execSql,
-      log: () => undefined,
       onProgress: (update) => progress.push(update),
       signal: new AbortController().signal,
       thumbnails,
@@ -89,13 +88,11 @@ test("backfill passes over a renderer failure and stops when aborted", async () 
     });
     const controller = new AbortController();
     const { renderer } = createRenderer(() => "throw");
-    const { thumbnails } = createThumbnails(renderer);
-    const logs: string[] = [];
+    const { draws, errors, logs, thumbnails } = createThumbnails(renderer);
 
     const result = await backfillAttachmentThumbnails({
       blobStore,
       execSql,
-      log: (message) => logs.push(message),
       onProgress: ({ done }) => {
         if (done === 2) controller.abort();
       },
@@ -106,9 +103,22 @@ test("backfill passes over a renderer failure and stops when aborted", async () 
     expect(result).toEqual({ done: 2, total: 3 });
     // Failures leave no record, so a later pass tries them again.
     expect(await thumbnailRows(execSql)).toEqual([]);
+    expect(
+      draws.map((draw) => [draw.trigger, draw.outcome, draw.sourceType]),
+    ).toEqual([
+      ["backfill", "failed", "image/png"],
+      ["backfill", "failed", "image/png"],
+    ]);
+    // Each failure is an error line naming the type and size, never the key.
+    expect(errors).toHaveLength(2);
+    for (const line of errors)
+      expect(line).toMatch(
+        /^Thumbnails: could not draw image\/png \(1 B\) while drawing it, after \d+ ms; a later pass tries again: Error$/,
+      );
     expect(logs).toEqual([
-      "Thumbnails: could not draw a: renderer crashed",
-      "Thumbnails: 2 sources could not be drawn this pass.",
+      expect.stringMatching(
+        /^Thumbnails: A backfill pass drew 0 of 2 sources in \d+ ms; 0 not drawn, 2 failed\.$/,
+      ),
     ]);
   });
 });
@@ -145,7 +155,6 @@ test("a ready row whose file is gone is dropped, so a backfill draws it again", 
     await backfillAttachmentThumbnails({
       blobStore,
       execSql,
-      log: () => undefined,
       signal: new AbortController().signal,
       thumbnails,
     });
@@ -176,7 +185,6 @@ test("a render the pass no longer wants is handed the signal and discarded", asy
     await backfillAttachmentThumbnails({
       blobStore,
       execSql,
-      log: () => undefined,
       signal: controller.signal,
       thumbnails,
     });
@@ -207,7 +215,6 @@ test("backfill draws by the normalized type and records rejected types once", as
       backfillAttachmentThumbnails({
         blobStore,
         execSql,
-        log: () => undefined,
         signal: new AbortController().signal,
         thumbnails,
       });
@@ -241,17 +248,15 @@ test("a renderer that stops for an aborted pass is not a failure", async () => {
       controller.abort();
       return "throw";
     });
-    const { thumbnails } = createThumbnails(renderer);
-    const logs: string[] = [];
+    const { draws, errors, logs, thumbnails } = createThumbnails(renderer);
 
     await backfillAttachmentThumbnails({
       blobStore,
       execSql,
-      log: (message) => logs.push(message),
       signal: controller.signal,
       thumbnails,
     });
 
-    expect(logs).toEqual([]);
+    expect([...draws, ...errors, ...logs]).toEqual([]);
   });
 });

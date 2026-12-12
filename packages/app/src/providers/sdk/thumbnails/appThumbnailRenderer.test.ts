@@ -53,9 +53,14 @@ test("a source is drawn only when its bytes match its declared type", async () =
     RENDERED,
   );
   // Each mismatch is a sharer's claim the bytes do not back.
-  expect(await renderer.render(request(SVG, "image/png"))).toBeNull();
-  expect(await renderer.render(request(PDF, "image/png"))).toBeNull();
-  expect(await renderer.render(request(PNG, "application/pdf"))).toBeNull();
+  for (const [bytes, declared] of [
+    [SVG, "image/png"],
+    [PDF, "image/png"],
+    [PNG, "application/pdf"],
+  ] as const)
+    expect(await renderer.render(request(bytes, declared))).toEqual({
+      refused: "mismatched-type",
+    });
 
   expect(calls).toEqual([
     { bytes: [...PNG], kind: "image", mimeType: "image/png" },

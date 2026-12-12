@@ -1,4 +1,7 @@
-import type { RenderedBlobThumbnails } from "@tearleads/client-sdk";
+import type {
+  BlobThumbnailRefusal,
+  RenderedBlobThumbnails,
+} from "@tearleads/client-sdk";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { preparePdfjs } from "../../../utils/pdfjs/pdfjsAssets";
 import { encodeThumbnails, releaseCanvas } from "./thumbnailCanvas";
@@ -16,15 +19,21 @@ const UNREADABLE_PDF_ERRORS = new Set([
 const NO_PAGE = "Invalid page request.";
 
 /**
- * Whether a pdf.js error is the file's own fault, so retrying cannot help.
- * Anything else (a worker that failed to load, a canvas the browser would not
- * give, running short of memory while drawing) may pass on a later try.
+ * Why a pdf.js error is the file's own fault, so retrying cannot help, or
+ * null for anything else (a worker that failed to load, a canvas the browser
+ * would not give, running short of memory while drawing), which may pass on a
+ * later try.
  */
-export function isUnreadablePdfError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    (UNREADABLE_PDF_ERRORS.has(error.name) || error.message === NO_PAGE)
-  );
+export function unreadablePdfRefusal(
+  error: unknown,
+): BlobThumbnailRefusal | null {
+  if (!(error instanceof Error)) return null;
+  if (error.message === NO_PAGE) return { refused: "no-pages" };
+  if (error.name === "PasswordException")
+    return { errorName: error.name, refused: "password-pdf" };
+  return UNREADABLE_PDF_ERRORS.has(error.name)
+    ? { errorName: error.name, refused: "unreadable-pdf" }
+    : null;
 }
 
 interface PdfViewport {
@@ -85,7 +94,7 @@ async function drawFirstPage(
 /**
  * Draws a PDF's first page, once at the largest edge, then scales that for
  * each thumbnail. pdf.js parses in its worker and runs no document scripts or
- * XFA forms. Resolves null for a file pdf.js cannot read: damaged, empty, or
+ * XFA forms. Refuses a file pdf.js cannot read: damaged, empty, or
  * password-protected. Rejects when aborted, and for any other failure, so a
  * later pass tries again.
  */
@@ -96,7 +105,7 @@ export async function renderPdfThumbnails(
     readonly signal?: AbortSignal | undefined;
   },
   open: OpenPdf = openWithPdfjs,
-): Promise<RenderedBlobThumbnails | null> {
+): Promise<RenderedBlobThumbnails | BlobThumbnailRefusal | null> {
   const task = open(input.bytes);
   const canvas = window.document.createElement("canvas");
   const stop = () => void destroyQuietly(task);
@@ -105,8 +114,11 @@ export async function renderPdfThumbnails(
     try {
       await drawFirstPage(task, canvas, Math.max(...input.edges));
     } catch (error) {
-      if (input.signal?.aborted || !isUnreadablePdfError(error)) throw error;
-      return null;
+      const refusal = input.signal?.aborted
+        ? null
+        : unreadablePdfRefusal(error);
+      if (!refusal) throw error;
+      return refusal;
     }
     return await encodeThumbnails({
       edges: input.edges,

@@ -16,13 +16,14 @@ const renderer: BlobThumbnailRenderer = {
   }),
 };
 
-async function createHarness(thumbnails: Thumbnails) {
+async function createHarness(thumbnails: Thumbnails, lines: string[] = []) {
   const { close, execSql } = await createTestExecSql("thumbnails-facade");
   await sqlDocumentsPersistence.ensureSchema(execSql);
   const blobStore = createMemoryBlobStore();
   const thumbnailStore = createMemoryBlobStore();
   thumbnails.bindRuntime({
-    log: () => undefined,
+    log: (message) => lines.push(message),
+    logError: (message) => lines.push(`error: ${message}`),
     workflowInput: () => ({
       infra: {
         blobStore,
@@ -47,8 +48,9 @@ async function createHarness(thumbnails: Thumbnails) {
 async function withHarness(
   thumbnails: Thumbnails,
   run: () => Promise<void>,
+  lines: string[] = [],
 ): Promise<void> {
-  const { close } = await createHarness(thumbnails);
+  const { close } = await createHarness(thumbnails, lines);
   try {
     await run();
   } finally {
@@ -197,4 +199,64 @@ test("a setting or database change, or dispose, ends the drawing scope", () => {
   expect(scopes.map((scope) => scope.aborted)).toEqual([true, true, true]);
   // Draws queued from now on belong to the next database.
   expect(runtime.scopeSignal().aborted).toBe(false);
+});
+
+test("each draw is announced and logged through the host's log", async () => {
+  const failing: BlobThumbnailRenderer = {
+    render: async () => {
+      throw new Error("No 2D canvas for a thumbnail.");
+    },
+  };
+  for (const [drawer, outcome, line] of [
+    [renderer, "drawn", /^Thumbnails: drew image\/png \(3 B\) in \d+ ms/],
+    [
+      failing,
+      "failed",
+      /^error: Thumbnails: could not draw image\/png \(3 B\) while drawing it, .*: Error$/,
+    ],
+  ] as const) {
+    const thumbnails = new Thumbnails(drawer);
+    const lines: string[] = [];
+    const draws: Array<[string, string]> = [];
+    thumbnails.subscribeDraws((draw) =>
+      draws.push([draw.trigger, draw.outcome]),
+    );
+    await withHarness(
+      thumbnails,
+      async () => {
+        thumbnails.databaseChanged("db-1");
+        await untilIdle(thumbnails);
+      },
+      lines,
+    );
+    expect(draws).toEqual([["backfill", outcome]]);
+    expect(lines).toEqual([expect.stringMatching(line)]);
+  }
+});
+
+test("a backfill that stops logs only the error's name", async () => {
+  const thumbnails = new Thumbnails(renderer);
+  const lines: string[] = [];
+  thumbnails.bindRuntime({
+    log: (message) => lines.push(message),
+    logError: (message) => lines.push(`error: ${message}`),
+    workflowInput: () => ({
+      infra: {
+        blobStore: createMemoryBlobStore(),
+        dbStatus: "ready",
+        documentProjectors: defaultDocumentProjectorRegistry,
+        execSql: async () => {
+          throw new Error("no such table near storage key photo-key-42");
+        },
+        thumbnails: thumbnails.runtimeFor(createMemoryBlobStore()),
+      },
+    }),
+  });
+  try {
+    thumbnails.databaseChanged("db-1");
+    await untilIdle(thumbnails);
+    expect(lines).toEqual(["error: Thumbnails: backfill stopped: Error"]);
+  } finally {
+    thumbnails.dispose();
+  }
 });

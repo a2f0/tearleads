@@ -2,6 +2,8 @@ import type { BlobStore } from "../../../data/blobs/blobContracts";
 import {
   type BlobThumbnailRuntime,
   isBlobThumbnailSourceType,
+  reportedThumbnailSourceType,
+  type ThumbnailDrawRun,
 } from "../../../data/blobs/blobThumbnails";
 import {
   type BlobThumbnailCandidate,
@@ -9,10 +11,10 @@ import {
   ensureBlobThumbnailTables,
   listBlobThumbnailCandidates,
 } from "../../../data/persistence/documents/attachmentThumbnailRows";
-import { errorMessage } from "../../../data/shared/errorMessage";
+import { readUserTimingClock } from "../../../data/shared/userTiming";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
-  generateAttachmentThumbnails,
+  drawHeldAttachmentThumbnails,
   recordUndrawnAttachment,
 } from "./attachmentThumbnails";
 
@@ -28,7 +30,6 @@ export interface AttachmentThumbnailBackfillProgress {
 interface BackfillInput {
   readonly blobStore: BlobStore;
   readonly execSql: ExecSql;
-  readonly log: (message: string) => void;
   readonly onProgress?:
     | ((progress: AttachmentThumbnailBackfillProgress) => void)
     | undefined;
@@ -38,49 +39,62 @@ interface BackfillInput {
 
 interface BackfillTally {
   done: number;
-  failed: number;
   readonly total: number;
 }
 
+// A held source whose type gets no thumbnail is only recorded, so the next
+// pass passes it over; a failure to record it is a failure to store.
+async function recordUndrawn(
+  input: BackfillInput,
+  candidate: BlobThumbnailCandidate,
+  run: ThumbnailDrawRun,
+): Promise<void> {
+  const { blobStore, execSql, signal, thumbnails } = input;
+  const startedAt = readUserTimingClock();
+  try {
+    await recordUndrawnAttachment({
+      blobStore,
+      execSql,
+      storageKey: candidate.storageKey,
+      thumbnails,
+    });
+  } catch (error) {
+    if (signal.aborted) return;
+    run.record({
+      elapsedMs: readUserTimingClock() - startedAt,
+      error,
+      outcome: "failed",
+      sourceBytes: null,
+      sourceType: reportedThumbnailSourceType(candidate.mimeType),
+      stage: "store",
+    });
+  }
+}
+
 /**
- * Draws one candidate if its bytes are held. A failure is counted, and only
- * the pass's first is logged.
+ * Draws one candidate if its bytes are held; the run logs the outcome. Needs
+ * no catch: drawing reports its failures and resolves, and a run's logging and
+ * listeners are guarded.
  */
 async function drawCandidate(
   input: BackfillInput,
   candidate: BlobThumbnailCandidate,
-  tally: BackfillTally,
+  run: ThumbnailDrawRun,
 ): Promise<void> {
-  const { blobStore, execSql, thumbnails } = input;
   const { mimeType, storageKey } = candidate;
-  try {
-    if (!isBlobThumbnailSourceType(mimeType)) {
-      await recordUndrawnAttachment({
-        blobStore,
-        execSql,
-        storageKey,
-        thumbnails,
-      });
-      return;
-    }
-    const source = await blobStore.openByteSource(storageKey);
-    if (source)
-      await generateAttachmentThumbnails({
-        blobStore,
-        execSql,
-        source: { mimeType, source, storageKey },
-        signal: input.signal,
-        thumbnails,
-      });
-  } catch (error) {
-    // A renderer that stopped because the pass was aborted did not fail.
-    if (input.signal.aborted) return;
-    tally.failed += 1;
-    if (tally.failed === 1)
-      input.log(
-        `Thumbnails: could not draw ${storageKey}: ${errorMessage(error)}`,
-      );
+  if (!isBlobThumbnailSourceType(mimeType)) {
+    await recordUndrawn(input, candidate, run);
+    return;
   }
+  await drawHeldAttachmentThumbnails({
+    blobStore: input.blobStore,
+    execSql: input.execSql,
+    mimeType,
+    onDraw: run.record,
+    signal: input.signal,
+    storageKey,
+    thumbnails: input.thumbnails,
+  });
 }
 
 function shouldContinue(input: BackfillInput): boolean {
@@ -91,10 +105,11 @@ async function drawBatch(
   input: BackfillInput,
   candidates: ReadonlyArray<BlobThumbnailCandidate>,
   tally: BackfillTally,
+  run: ThumbnailDrawRun,
 ): Promise<void> {
   for (const candidate of candidates) {
     if (!shouldContinue(input)) return;
-    await drawCandidate(input, candidate, tally);
+    await drawCandidate(input, candidate, run);
     tally.done += 1;
     input.onProgress?.({ done: tally.done, total: tally.total });
   }
@@ -104,8 +119,9 @@ async function drawBatch(
  * Draws thumbnails for every held attachment that has no thumbnail record:
  * ones that arrived while the setting was off, ones restored from a backup,
  * and ones whose drawing was interrupted. A source whose bytes are not held
- * yet is passed over; hydrating it draws its thumbnails. A renderer failure
- * is logged and passed over, so a later pass tries it again.
+ * yet is passed over; hydrating it draws its thumbnails. A failure is logged
+ * and passed over, so a later pass tries it again; the pass ends with a
+ * summary of its draws.
  */
 export async function backfillAttachmentThumbnails(
   input: BackfillInput,
@@ -114,24 +130,24 @@ export async function backfillAttachmentThumbnails(
   await ensureBlobThumbnailTables(execSql);
   const tally: BackfillTally = {
     done: 0,
-    failed: 0,
     total: await countBlobThumbnailCandidates(execSql),
   };
   input.onProgress?.({ done: 0, total: tally.total });
-  let after: string | null = null;
-  while (shouldContinue(input)) {
-    const candidates = await listBlobThumbnailCandidates(execSql, {
-      after,
-      limit: THUMBNAIL_BACKFILL_BATCH_SIZE,
-    });
-    await drawBatch(input, candidates, tally);
-    const last = candidates.at(-1);
-    if (!last || candidates.length < THUMBNAIL_BACKFILL_BATCH_SIZE) break;
-    after = last.storageKey;
+  const run = input.thumbnails.startDraws("backfill");
+  try {
+    let after: string | null = null;
+    while (shouldContinue(input)) {
+      const candidates = await listBlobThumbnailCandidates(execSql, {
+        after,
+        limit: THUMBNAIL_BACKFILL_BATCH_SIZE,
+      });
+      await drawBatch(input, candidates, tally, run);
+      const last = candidates.at(-1);
+      if (!last || candidates.length < THUMBNAIL_BACKFILL_BATCH_SIZE) break;
+      after = last.storageKey;
+    }
+  } finally {
+    run.finish();
   }
-  if (tally.failed > 1)
-    input.log(
-      `Thumbnails: ${tally.failed} sources could not be drawn this pass.`,
-    );
   return { done: tally.done, total: tally.total };
 }

@@ -1,4 +1,7 @@
-import type { RenderedBlobThumbnails } from "@tearleads/client-sdk";
+import type {
+  BlobThumbnailRefusal,
+  RenderedBlobThumbnails,
+} from "@tearleads/client-sdk";
 import { encodeThumbnails } from "./thumbnailCanvas";
 import { isDecodableImageSize, readImageSize } from "./thumbnailImageSize";
 
@@ -12,7 +15,7 @@ const UNDECODABLE_IMAGE_ERRORS = new Set([
   "NotSupportedError",
 ]);
 
-function isUndecodable(error: unknown): boolean {
+function isUndecodable(error: unknown): error is DOMException {
   return (
     error instanceof DOMException && UNDECODABLE_IMAGE_ERRORS.has(error.name)
   );
@@ -20,20 +23,20 @@ function isUndecodable(error: unknown): boolean {
 
 /**
  * Decodes a raster image off the main thread and draws its thumbnails.
- * Resolves null, without decoding, for an image whose header is malformed or
- * declares more pixels than a thumbnail source may have, and for bytes the
- * browser cannot decode: the file is damaged, or its format is one this
- * browser does not read.
+ * Refuses, without decoding, an image whose header is malformed or declares
+ * more pixels than a thumbnail source may have, and refuses bytes the browser
+ * cannot decode (the file is damaged, or its format is one this browser does
+ * not read), naming the decoder's error.
  */
 export async function renderImageThumbnails(input: {
   readonly bytes: Uint8Array<ArrayBuffer>;
   readonly edges: ReadonlyArray<number>;
   readonly mimeType: string;
   readonly signal?: AbortSignal | undefined;
-}): Promise<RenderedBlobThumbnails | null> {
-  if (!isDecodableImageSize(readImageSize(input.bytes, input.mimeType))) {
-    return null;
-  }
+}): Promise<RenderedBlobThumbnails | BlobThumbnailRefusal | null> {
+  const size = readImageSize(input.bytes, input.mimeType);
+  if (!size) return { refused: "malformed" };
+  if (!isDecodableImageSize(size)) return { refused: "too-many-pixels" };
   // Decoding is the costly step: a cancelled draw stops before it.
   if (input.signal?.aborted) return null;
   let bitmap: ImageBitmap;
@@ -42,7 +45,8 @@ export async function renderImageThumbnails(input: {
       new Blob([input.bytes], { type: input.mimeType }),
     );
   } catch (error) {
-    if (isUndecodable(error)) return null;
+    if (isUndecodable(error))
+      return { errorName: error.name, refused: "undecodable" };
     throw error;
   }
   try {

@@ -385,7 +385,7 @@ closed-vocabulary trace lines matching
 [`BLOB_BIND_TRACE_PATTERN`](blobs/upload/bindTrace.ts) (composed via
 `BLOB_BIND_TRACE_FRAGMENT`) through `BlobAttachmentCollaborators.log`.
 
-The `blobs` facade exports the thumbnail renderer contracts, and the
+The `blobs` facade exports the thumbnail contracts, and the
 `documents` facade draws, reads, and backfills
 [attachment thumbnails](../../../../docs/developer/client-sdk/thumbnails.md).
 
