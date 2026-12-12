@@ -191,7 +191,7 @@ export function createChainServer(
   const { userId } = account;
   let latestBundle: UserDeviceStateBundle = latest.bundle;
   let latestProgress = latest.progress;
-  const state = { commits: 0, revocations: [] as string[] };
+  const state = { commits: 0, keyReads: 0, revocations: [] as string[] };
   const head = () => {
     const checkpoint = userDeviceStateCheckpoint(latestProgress);
     return {
@@ -221,15 +221,18 @@ export function createChainServer(
       ok: true as const,
       status: 200,
     }),
-    getUserDeviceKeysResult: async () => ({
-      data: {
-        head: head(),
-        keyEnvelopes: latestBundle.keyEnvelopes,
-        sealedUserKeyring: latestBundle.sealedUserKeyring,
-      },
-      ok: true as const,
-      status: 200,
-    }),
+    getUserDeviceKeysResult: async () => {
+      state.keyReads += 1;
+      return {
+        data: {
+          head: head(),
+          keyEnvelopes: latestBundle.keyEnvelopes,
+          sealedUserKeyring: latestBundle.sealedUserKeyring,
+        },
+        ok: true as const,
+        status: 200,
+      };
+    },
     logout: async (token?: string) => {
       if (token) state.revocations.push(token);
       return { message: "ok" };

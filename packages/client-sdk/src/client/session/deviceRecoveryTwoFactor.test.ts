@@ -222,6 +222,8 @@ describe("recoverUserDeviceWithSeedPhrase with 2FA", () => {
         ),
       ).rejects.toThrow(KeyingVerificationError);
       expect(server.state.commits).toBe(0);
+      // The rollback is refused before any key material is fetched.
+      expect(server.state.keyReads).toBe(0);
     } finally {
       close();
     }
