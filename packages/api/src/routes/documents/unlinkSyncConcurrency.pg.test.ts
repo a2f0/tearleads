@@ -4,13 +4,12 @@ import {
   accessManifestHeads,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
   isDocumentLinkSetMutationResponse,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
@@ -22,39 +21,15 @@ import {
   bootstrapRoot,
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import {
-  holdAccessManifestHeadForUpdate,
-  waitForPostgresLockWait,
-} from "../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
+import { queueBehindAccessManifestHead } from "../../../test/helpers/postgresConcurrency";
+import { registeredUser } from "../../../test/helpers/registerUser";
 
 const concurrencyTimeoutMs = 30_000;
-
-function postDocumentMutation(input: {
-  readonly documentId: string;
-  readonly operation: "link" | "sync" | "unlink";
-  readonly request: unknown;
-  readonly token: string;
-}): Promise<Response> {
-  return Promise.resolve(
-    routeApp.request(`/documents/${input.documentId}/${input.operation}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(input.request),
-    }),
-  );
-}
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a document write queued behind an unlink fails stale",
   async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
+    const owner = await registeredUser();
     const root = await bootstrapRoot(owner);
     const child = await createChildContainer({ parent: root, signer: owner });
     const created = await createDocument({ owner, root });
@@ -64,9 +39,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       owner,
       root,
     });
-    const linkResponse = await postDocumentMutation({
-      documentId: created.id,
-      operation: "link",
+    const linkResponse = await postJson({
+      path: `/documents/${created.id}/link`,
       request: linkRequest,
       token: owner.token,
     });
@@ -92,49 +66,26 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       root,
     });
 
-    const headLock = await holdAccessManifestHeadForUpdate({
-      objectId: created.id,
-      objectKind: "document",
-    });
-    const contenders: Promise<Response>[] = [];
-    let synchronizationError: unknown;
-    try {
-      contenders.push(
-        postDocumentMutation({
-          documentId: created.id,
-          operation: "unlink",
-          request: unlinkRequest,
-          token: owner.token,
-        }),
-      );
-      await waitForPostgresLockWait({
-        blockerPid: headLock.backendPid,
-        queryFragment: "access_manifest_heads",
-      });
-      contenders.push(
-        postDocumentMutation({
-          documentId: created.id,
-          operation: "sync",
-          request: writeRequest,
-          token: owner.token,
-        }),
-      );
-      await waitForPostgresLockWait({
-        blockerPid: headLock.backendPid,
-        minimumWaiters: 2,
-        queryFragment: "access_manifest_heads",
-      });
-    } catch (error) {
-      synchronizationError = error;
-    } finally {
-      await headLock.release();
-    }
-    const responses = await Promise.all(contenders);
-    if (synchronizationError) {
-      throw synchronizationError;
-    }
-
-    const [unlinkResponse, writeResponse] = responses;
+    const [unlinkResponse, writeResponse] = await queueBehindAccessManifestHead(
+      {
+        objectId: created.id,
+        objectKind: "document",
+        requests: [
+          () =>
+            postJson({
+              path: `/documents/${created.id}/unlink`,
+              request: unlinkRequest,
+              token: owner.token,
+            }),
+          () =>
+            postJson({
+              path: `/documents/${created.id}/sync`,
+              request: writeRequest,
+              token: owner.token,
+            }),
+        ],
+      },
+    );
     expect(unlinkResponse?.status).toBe(200);
     expect(writeResponse?.status).toBe(409);
     expect(await writeResponse?.json()).toEqual({

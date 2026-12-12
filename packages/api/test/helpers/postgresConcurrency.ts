@@ -107,3 +107,39 @@ export async function waitForPostgresLockWait(input: {
     `Timed out waiting for ${minimumWaiters} PostgreSQL lock waiter(s) behind backend ${input.blockerPid}: ${input.queryFragment}`,
   );
 }
+
+/**
+ * Holds an object's manifest head row locked while each request, in order,
+ * queues behind it, then releases the lock and resolves every response.
+ */
+export async function queueBehindAccessManifestHead(input: {
+  readonly objectId: string;
+  readonly objectKind: "blob" | "container" | "document";
+  readonly requests: readonly (() => Promise<Response>)[];
+}): Promise<Response[]> {
+  const headLock = await holdAccessManifestHeadForUpdate({
+    objectId: input.objectId,
+    objectKind: input.objectKind,
+  });
+  const contenders: Promise<Response>[] = [];
+  let synchronizationError: unknown;
+  try {
+    for (const request of input.requests) {
+      contenders.push(request());
+      await waitForPostgresLockWait({
+        blockerPid: headLock.backendPid,
+        minimumWaiters: contenders.length,
+        queryFragment: "access_manifest_heads",
+      });
+    }
+  } catch (error) {
+    synchronizationError = error;
+  } finally {
+    await headLock.release();
+  }
+  const responses = await Promise.all(contenders);
+  if (synchronizationError) {
+    throw synchronizationError;
+  }
+  return responses;
+}
