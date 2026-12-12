@@ -5,7 +5,7 @@
 //! so `i64` values never lose precision across ECMAScript `Number`, and SQLite
 //! blobs cross as canonical padded base64 (`{"t":"b","v":"..."}`). Whole-number
 //! SQLite `REAL` values returned by `oo1.DB.exec()` as ECMAScript numbers
-//! normalize to `"i"` (matching Tearleads' 74-table schema and `.tbu` JSON
+//! normalize to `"i"` (matching Tearleads' 75-table schema and `.tbu` JSON
 //! numeric semantics).
 
 use std::collections::BTreeMap;

@@ -8,6 +8,7 @@ import {
 } from "../../../data/sqlite/sqlSchema";
 import { defaultDocumentsPersistence } from "../persistence";
 import type { DocumentsWorkflowRuntimeGroups } from "../runtime";
+import { deleteAttachmentThumbnails } from "./attachmentThumbnails";
 import { runSerializedDocumentBlobMutation } from "./blobMutationLock";
 import {
   type OrphanBlobReclaimState,
@@ -123,6 +124,7 @@ async function reclaimQueuedBlobs(
         );
         if (!shouldDelete) return;
         try {
+          await deleteThumbnailsBestEffort(runtime, storageKey);
           await runtime.infra.blobStore.deleteBytes(storageKey);
           await runSerializedSqlMutation(execSql, (lockedExecSql) =>
             persistence.orphanBlobs.acknowledge(lockedExecSql, storageKey),
@@ -145,6 +147,27 @@ async function reclaimQueuedBlobs(
 
   logDeferredReclaims(runtime, failedStorageKeys);
   return false;
+}
+
+/**
+ * Thumbnails are a cache, so failing to delete them never holds up reclaiming
+ * the source. What is left has no source and is cleared with the cache.
+ */
+async function deleteThumbnailsBestEffort(
+  runtime: DocumentOrphanBlobReclaimRuntime,
+  storageKey: string,
+): Promise<void> {
+  try {
+    await deleteAttachmentThumbnails({
+      execSql: runtime.infra.execSql,
+      storageKey,
+      thumbnails: runtime.infra.thumbnails,
+    });
+  } catch (error) {
+    runtime.util.log(
+      `Thumbnails: could not delete ${storageKey}'s: ${errorMessage(error)}`,
+    );
+  }
 }
 
 function logDeferredReclaims(

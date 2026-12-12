@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { createDomainScope } from "@tearleads/client-sdk";
+import {
+  blobThumbnailNamespace,
+  createDomainScope,
+} from "@tearleads/client-sdk";
 import { act, renderHook } from "@testing-library/react";
+import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
 import { useOptionalPurchases } from "../../providers/purchases/PurchasesProvider";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {
@@ -179,4 +183,33 @@ test("runConfirmedLogout clears local favorites and incident dismissals only whe
   ).toBe(savedFavorites);
   expect(loadSecurityIncidentAcknowledgement("identity-a").size).toBe(0);
   expect(loadSecurityIncidentAcknowledgement("identity-b").size).toBe(1);
+});
+
+test("wiping local data removes the identity's attachments and thumbnails", async () => {
+  const fingerprints = ["a".repeat(64), "b".repeat(64)];
+  const [loggedOut, other] = fingerprints as [string, string];
+  const opfs = installIdentityDataTestStorage(fingerprints);
+  try {
+    await runConfirmedLogout({
+      getSigningFingerprint: () => loggedOut,
+      keepLocalData: false,
+      log: () => undefined,
+      logError: () => undefined,
+      purgeWorker: async () => undefined,
+      session: {
+        logoutRemote: async (onLocalLogout) => {
+          await onLocalLogout?.(() => true);
+          return true;
+        },
+      },
+      signingFingerprint: loggedOut,
+    });
+    expect(opfs.blobs).toEqual(new Set([other, blobThumbnailNamespace(other)]));
+    expect(opfs.removals).toEqual([
+      `blobs/${loggedOut}`,
+      `blobs/${blobThumbnailNamespace(loggedOut)}`,
+    ]);
+  } finally {
+    opfs.restore();
+  }
 });

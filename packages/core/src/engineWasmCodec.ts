@@ -129,7 +129,7 @@ function encodeWireCell(raw: unknown): WireSqlValue {
     }
     // `oo1.DB.exec()` surfaces both SQLite INTEGER and whole-number REAL cells
     // as JS `number`; normalizing safe integers to `"i"` matches Tearleads'
-    // 74-table schema (which has zero REAL/FLOAT/NUMERIC columns) and `.tbu`
+    // 75-table schema (which has zero REAL/FLOAT/NUMERIC columns) and `.tbu`
     // JSON semantics. Ad-hoc floating-point expressions (e.g. AVG/julianday)
     // returning whole numbers also normalize to `"i"` and are unsupported here.
     if (Number.isInteger(raw)) {

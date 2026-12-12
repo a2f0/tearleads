@@ -56,6 +56,7 @@ database and blobs in the origin private file system:
 | --- | --- | --- |
 | `/tearleads-sqlite/app-identity-<fingerprint>.db/` | The identity's SQLite database, in a pool of slot files | [`sahPoolStorage.ts`](../packages/sqlite-worker/src/sahPoolStorage.ts), [`sqliteDbName.ts`](../packages/app/src/providers/db/sqliteDbName.ts) |
 | `/tearleads/<fingerprint>/` | Default per-key blob namespace: one `.blob` file per storage key | [`opfsBlobStore.ts`](../packages/client-sdk/src/data/blobs/opfsBlobStore.ts) |
+| `/tearleads/<fingerprint>.thumbnails/` | Thumbnails this device drew for image and PDF attachments, in the same per-key format | [`blobThumbnails.ts`](../packages/client-sdk/src/data/blobs/blobThumbnails.ts), [`attachmentThumbnails.ts`](../packages/client-sdk/src/workflows/documents/attachments/attachmentThumbnails.ts) |
 | `/tearleads-blobs/scope-<sha256-40hex>/` | Opt-in co-located Rust engine worker's dual-pack SAHPool blob store | [`opfsSahPoolBlobStore.ts`](../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts) |
 
 ### The SQLite pool
@@ -124,6 +125,38 @@ data binds the namespace, the storage key, the chunk index, and the header, so
 a file moved to another key, or a chunk moved within a file, fails to decrypt.
 The key is derived from the local keyring for the purpose
 `blob-store:<fingerprint>`, one per namespace.
+
+### The thumbnail namespace
+
+While the device's **Generate thumbnails** setting is on (the default), the
+SDK draws two thumbnails of each image or PDF attachment (an image's pixels or
+a PDF's first page) and keeps them in a sibling namespace,
+`/tearleads/<fingerprint>.thumbnails/`. Thumbnails are never synced: every
+device draws its own from the bytes it holds.
+
+| Storage key | File | What it is |
+| --- | --- | --- |
+| `<source key>@small` | `<source key>%40small.blob` | Fits a 192-pixel square, for lists and avatars |
+| `<source key>@large` | `<source key>%40large.blob` | Fits a 640-pixel square, for tiles and previews |
+
+The source key is the attachment's storage key in the blob namespace. The files
+use the same encrypted format under the namespace's own key
+(`blob-store:<fingerprint>.thumbnails`). Native shells hash the namespace like
+any other, so thumbnails get their own `<sha256(namespace)>` directory.
+
+The device-local `blob_thumbnails` table records, per source key, whether its
+thumbnails are `ready` (with their encoding) or the source is `unrenderable`
+(too large, of a type that gets none, or the host could not draw it), so
+neither is drawn again. Backups skip the table and the namespace. The SDK
+queues thumbnails when it commits an upload or a download and draws them in
+the background. A backfill pass draws
+every held source without a row when a database opens or the setting is turned
+on. Turning the setting off stops drawing and keeps what was drawn. Reclaiming
+an orphaned source deletes its thumbnails and row under the same per-blob lock
+([`orphanBlobReclaims.ts`](../packages/client-sdk/src/workflows/documents/attachments/orphanBlobReclaims.ts)).
+Nothing else refers to them, so deleting the namespace and the table's rows
+clears the cache without losing data, and the next backfill draws it again.
+Hosts without a renderer, such as the CLI, draw none.
 
 ### Co-located Rust engine worker dual-pack blobs
 
@@ -227,7 +260,7 @@ while the IndexedDB keyring remains bound to the WebView origin.
 
 | Event | What goes |
 | --- | --- |
-| Log out | The identity's SQLite database (OPFS pool or native `.sqlite3` + sidecars) and its OPFS blob namespace (`purgeOpfsBlobStore`; on native Electrobun/Capacitor shells, per-identity native disk blobs are cleared on a full device reset rather than individual logout) |
+| Log out | The identity's SQLite database (OPFS pool or native `.sqlite3` + sidecars) and its OPFS blob and thumbnail namespaces ([`purgeIdentityBlobStores.ts`](../packages/app/src/providers/identity/purgeIdentityBlobStores.ts); on native Electrobun/Capacitor shells, per-identity native disk blobs are cleared on a full device reset rather than individual logout) |
 | Destroy an identity on this device | The same as logout, then the identity's saved keys |
 | Reset this device | Every entry in the OPFS root, IndexedDB databases, local/session storage, and — via `clearNativeCache` — native SQLite, native engine directories, and native disk blobs on Electrobun (`wipeStorage`) and Capacitor (`TearleadsEngine.storageWipe`, backend pin in [`index.tsx`](../packages/app-capacitor/src/index.tsx), staged files, and RevenueCat state in [`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts); [resetting this device](../packages/app/README.md#resetting-this-device)); Capacitor's `StorageBootRecovery` wipe performs the same native + WebView reset |
 | An unreadable database | That database's OPFS pool or native `<sha256(dbName)>.sqlite3` plus `-journal`/`-wal`/`-shm` sidecars, recreated empty ([`useUnreadableDatabaseRecovery.ts`](../packages/app/src/providers/db/useUnreadableDatabaseRecovery.ts)) |

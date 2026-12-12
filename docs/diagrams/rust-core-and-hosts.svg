@@ -49,7 +49,7 @@
 
   <rect x="368" y="48" width="154" height="68" rx="4" class="box"/>
   <text x="378" y="68" class="name">tearleads-client</text>
-  <text x="378" y="86" class="meta">74-table schema, ports,</text>
+  <text x="378" y="86" class="meta">75-table schema, ports,</text>
   <text x="378" y="102" class="meta">repos, state machines</text>
 
   <rect x="538" y="48" width="154" height="68" rx="4" class="box"/>
