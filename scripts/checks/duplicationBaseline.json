@@ -206,7 +206,7 @@
     "packages/client-sdk/src/stores/documents/documentStore/icon": 112,
     "packages/client-sdk/src/stores/documents/documentStore/initialization": 321,
     "packages/client-sdk/src/stores/documents/documentStore/localWriteQueue": 127,
-    "packages/client-sdk/src/stores/documents/documentStore/sync": 2166,
+    "packages/client-sdk/src/stores/documents/documentStore/sync": 1964,
     "packages/client-sdk/src/stores/local-projection": 245,
     "packages/client-sdk/src/sync/reconciliation": 702,
     "packages/client-sdk/src/workflows/backup": 654,
