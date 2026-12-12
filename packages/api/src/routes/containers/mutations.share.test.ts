@@ -11,32 +11,25 @@ import {
   documents,
 } from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
 import {
   accessManifestFromResponse,
-  createChild,
+  arrangeRootChild,
   expectMutationSuccess,
   kekStateFromResponse,
   postMutation,
+  shareWithUser,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
-import {
-  buildGrantRequest,
-  buildGroupGrantRequest,
-} from "../../../test/helpers/containerShareRequests";
+import { buildGrantRequest } from "../../../test/helpers/containerShareRequests";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import {
-  commitGroupGrant,
-  firstCompoundMutation,
-  putGroupPrincipalPolicy,
-} from "../../../test/helpers/groupPolicyContainerCommits";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { shareWithNewGroup } from "../../../test/helpers/groupPolicyContainerCommits";
 import * as grants from "../../../test/helpers/organizationGrantChanges";
 import { joinOrg } from "../../../test/helpers/organizationMembership";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 
 interface DownstreamContentKeyRowCounts {
   readonly blobContentKeyEpochs: number;
@@ -200,19 +193,8 @@ async function seedDownstreamContentKeyRows(input: {
 }
 
 test("POST /containers/:containerId/share rejects grants signed without admin access", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const intruder = createTestUser();
-  await registerAndAuthenticate(intruder);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
+  const intruder = await registeredUser();
   await joinOrg(created.organizationId, owner, recipient);
   const childBundle = accessManifestFromResponse(created);
   const childKek = kekStateFromResponse(created);
@@ -235,17 +217,7 @@ test("POST /containers/:containerId/share rejects grants signed without admin ac
 });
 
 test("POST /containers/:containerId/share stores signed grants", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
   const childBundle = accessManifestFromResponse(created);
   const childKek = kekStateFromResponse(created);
   const request = await buildGrantRequest({
@@ -292,17 +264,7 @@ test("POST /containers/:containerId/share stores signed grants", async () => {
 });
 
 test("POST /containers/:containerId/share avoids downstream content-key fanout for additive grants", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
   const createdBundle = accessManifestFromResponse(created);
   const createdKek = kekStateFromResponse(created);
   const seededContentKeyRows = await seedDownstreamContentKeyRows({
@@ -320,22 +282,13 @@ test("POST /containers/:containerId/share avoids downstream content-key fanout f
     documentContentKeyEpochs: 1,
     documentContentKeyTargets: 1,
   });
-  const userGrantRequest = await buildGrantRequest({
+  const sharedToUser = await shareWithUser({
+    ancestors: [root.bundle],
+    head: created,
     parentKekState: root.kekState,
-    previous: createdBundle,
-    previousContainerPath: [root.bundle, createdBundle],
-    previousKekState: createdKek,
     recipient,
     signer: owner,
   });
-
-  const sharedToUser = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${created.containerId}/share`,
-      request: userGrantRequest,
-      token: owner.token,
-    }),
-  );
 
   expect(await countDownstreamContentKeyRows(seededContentKeyRows)).toEqual(
     baselineCounts,
@@ -344,31 +297,17 @@ test("POST /containers/:containerId/share avoids downstream content-key fanout f
     createdKek.containerKeyEpochId,
   );
 
-  const userSharedBundle = accessManifestFromResponse(sharedToUser);
-  const recipientKey = await userRecipientKey(recipient);
-  const groupPrincipalId = crypto.randomUUID();
-  const group = await putGroupPrincipalPolicy({
-    actor: owner,
-    principalId: groupPrincipalId,
+  const { shared: sharedToGroup } = await shareWithNewGroup({
+    ancestors: [root.bundle],
+    containerManifestHistory: [
+      createdBundle,
+      accessManifestFromResponse(sharedToUser),
+    ],
+    head: sharedToUser,
+    parentKekState: root.kekState,
+    signer: owner,
+    userRecipientKeys: [await userRecipientKey(recipient)],
   });
-  const granted = await commitGroupGrant({
-    actor: owner,
-    buildMutation: ({ policy, reference }) =>
-      buildGroupGrantRequest({
-        containerManifestHistory: [createdBundle, userSharedBundle],
-        parentKekState: root.kekState,
-        previous: userSharedBundle,
-        previousContainerPath: [root.bundle, userSharedBundle],
-        previousKekState: kekStateFromResponse(sharedToUser),
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-        userRecipientKeys: [recipientKey],
-      }),
-    containerId: created.containerId,
-    current: group,
-  });
-  const sharedToGroup = await firstCompoundMutation(granted);
 
   expect(await countDownstreamContentKeyRows(seededContentKeyRows)).toEqual(
     baselineCounts,
@@ -379,19 +318,7 @@ test("POST /containers/:containerId/share avoids downstream content-key fanout f
 });
 
 test("POST /containers/:containerId/share prunes regained tombstones", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-  const childBundle = accessManifestFromResponse(created);
-  const childKek = kekStateFromResponse(created);
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
 
   // The post-revocation state: the recipient holds a stale access_revoked
   // tombstone for the child plus an undelivered one for a container they are
@@ -418,21 +345,13 @@ test("POST /containers/:containerId/share prunes regained tombstones", async () 
     },
   ]);
 
-  const request = await buildGrantRequest({
+  await shareWithUser({
+    ancestors: [root.bundle],
+    head: created,
     parentKekState: root.kekState,
-    previous: childBundle,
-    previousContainerPath: [root.bundle, childBundle],
-    previousKekState: childKek,
     recipient,
     signer: owner,
   });
-  await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${created.containerId}/share`,
-      request,
-      token: owner.token,
-    }),
-  );
 
   const remaining = await db
     .select({ containerId: containerSyncTombstones.containerId })

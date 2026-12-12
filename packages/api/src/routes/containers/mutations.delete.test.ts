@@ -6,7 +6,7 @@ import {
   containers,
   documents,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import { isContainerDeleteResponse } from "@tearleads/validators/response";
 import { eq, inArray } from "drizzle-orm";
 import {
@@ -17,43 +17,35 @@ import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
 import { asVerifiedContainerManifest } from "../../../test/helpers/containerMutationRotations";
 import {
   accessManifestFromResponse,
+  arrangeRootChild,
   createChild,
   deleteContainerForUser,
-  expectMutationSuccess,
   kekStateFromResponse,
-  listRootContainers,
   postJson,
-  postMutation,
+  shareWithUser,
   TEST_CONTACTS_SYSTEM_SLOT,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
-import { readContainerParentLanePage as readLanePage } from "../../../test/helpers/containerParentLaneQuery";
-import {
-  buildGrantRequest,
-  buildGroupGrantRequest,
-} from "../../../test/helpers/containerShareRequests";
+import { readSingleContainerParentLane as readLane } from "../../../test/helpers/containerParentLaneQuery";
 import {
   currentDocumentLinkRows,
   seedCurrentDocumentLink,
 } from "../../../test/helpers/currentDocumentLinks";
 import { expectDocumentAccessHistoryAbsent } from "../../../test/helpers/documentAccessHistory";
+import { shareWithNewGroup } from "../../../test/helpers/groupPolicyContainerCommits";
 import {
-  commitGroupGrant,
-  firstCompoundMutation,
-  putGroupPrincipalPolicy,
-} from "../../../test/helpers/groupPolicyContainerCommits";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+  bootstrapRoot,
+  type StoredRootFixture,
+} from "../../../test/helpers/keyingWriterProjectionKit";
 import * as grants from "../../../test/helpers/organizationGrantChanges";
 import {
   addOrganizationMember,
   getDefaultOrganizationId,
 } from "../../../test/helpers/organizationMembership";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 
-test("DELETE /containers/:id reserves the retired metadata ID", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
+/** A plain user folder (no systemSlot) under the root, with its metadata document. */
+async function createFolder(owner: TestUser, root: StoredRootFixture) {
   const containerId = crypto.randomUUID();
   const containerRequest = await buildCreateRequest({
     containerId,
@@ -67,7 +59,6 @@ test("DELETE /containers/:id reserves the retired metadata ID", async () => {
     parent: root.bundle,
     signer: owner,
   });
-  // A plain user folder (no systemSlot): system containers cannot be deleted.
   const created = await postJson({
     path: "/containers/with-metadata-document",
     request: {
@@ -80,6 +71,14 @@ test("DELETE /containers/:id reserves the retired metadata ID", async () => {
   const metadataDocumentId = (
     containerRequest.body as { readonly metadataDocumentId: string }
   ).metadataDocumentId;
+  return { containerId, metadataDocumentId };
+}
+
+test("DELETE /containers/:id reserves the retired metadata ID", async () => {
+  const owner = await registeredUser();
+  const root = await bootstrapRoot(owner);
+  // A plain user folder (no systemSlot): system containers cannot be deleted.
+  const { containerId, metadataDocumentId } = await createFolder(owner, root);
 
   // The folder's OWN metadata document must not block deletion of the
   // otherwise-empty folder. Regression: this returned 409 "Container has linked
@@ -117,31 +116,9 @@ test("DELETE /containers/:id reserves the retired metadata ID", async () => {
 });
 
 test("DELETE /containers/:id still rejects a metadata folder holding a user document", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
+  const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
-  const containerId = crypto.randomUUID();
-  const containerRequest = await buildCreateRequest({
-    containerId,
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
-  const metadataDocumentRequest = await buildMetadataDocumentCreateRequest({
-    containerId,
-    containerRequest,
-    parent: root.bundle,
-    signer: owner,
-  });
-  const created = await postJson({
-    path: "/containers/with-metadata-document",
-    request: {
-      container: containerRequest,
-      metadataDocument: metadataDocumentRequest,
-    },
-    token: owner.token,
-  });
-  expect(created.status).toBe(200);
+  const { containerId } = await createFolder(owner, root);
 
   // A real user document linked into the folder must still block deletion — the
   // metadata-document exclusion must not weaken the guard for actual content.
@@ -164,69 +141,34 @@ test("DELETE /containers/:id still rejects a metadata folder holding a user docu
 
 /** A root child shared with a user directly and with a group member. */
 async function arrangeLeafSharedWithUserAndGroup() {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-  const groupMember = createTestUser();
-  await registerAndAuthenticate(groupMember);
-
-  const root = await bootstrapRoot(owner);
-  const child = await createChild({
-    parent: root.bundle,
+  const { child, owner, recipient, root } = await arrangeRootChild();
+  const groupMember = await registeredUser();
+  const sharedChild = await shareWithUser({
+    ancestors: [root.bundle],
+    head: child,
     parentKekState: root.kekState,
-    signer: owner,
-  });
-  const childShareRequest = await buildGrantRequest({
-    parentKekState: root.kekState,
-    previous: accessManifestFromResponse(child),
-    previousContainerPath: [root.bundle, accessManifestFromResponse(child)],
-    previousKekState: kekStateFromResponse(child),
     recipient,
     signer: owner,
   });
-  const sharedChild = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${child.containerId}/share`,
-      request: childShareRequest,
-      token: owner.token,
-    }),
-  );
 
   const recipientKey = await userRecipientKey(recipient);
-  const groupPrincipalId = crypto.randomUUID();
   await addOrganizationMember({
     actor: owner,
     member: groupMember,
     organizationId: await getDefaultOrganizationId(owner.userId),
   });
-  const group = await putGroupPrincipalPolicy({
-    actor: owner,
+  const { shared: groupSharedChild } = await shareWithNewGroup({
+    ancestors: [root.bundle],
+    containerManifestHistory: [
+      accessManifestFromResponse(child),
+      accessManifestFromResponse(sharedChild),
+    ],
+    head: sharedChild,
     members: [{ userId: groupMember.userId }],
-    principalId: groupPrincipalId,
+    parentKekState: root.kekState,
+    signer: owner,
+    userRecipientKeys: [recipientKey],
   });
-  const sharedChildBundle = accessManifestFromResponse(sharedChild);
-  const grantedGroup = await commitGroupGrant({
-    actor: owner,
-    buildMutation: ({ policy, reference }) =>
-      buildGroupGrantRequest({
-        containerManifestHistory: [
-          accessManifestFromResponse(child),
-          sharedChildBundle,
-        ],
-        parentKekState: root.kekState,
-        previous: sharedChildBundle,
-        previousContainerPath: [root.bundle, sharedChildBundle],
-        previousKekState: kekStateFromResponse(sharedChild),
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-        userRecipientKeys: [recipientKey],
-      }),
-    containerId: child.containerId,
-    current: group,
-  });
-  const groupSharedChild = await firstCompoundMutation(grantedGroup);
   return { groupMember, groupSharedChild, owner, recipient, root };
 }
 
@@ -295,20 +237,12 @@ test("DELETE /containers/:containerId emits deleted tombstones to direct and gro
   const { groupMember, groupSharedChild, owner, recipient, root } =
     await arrangeLeafSharedWithUserAndGroup();
 
-  const recipientBaselineResponse = await listRootContainers({
-    token: recipient.token,
-  });
-  expect(recipientBaselineResponse.status).toBe(200);
-  const recipientBaseline = await readLanePage(recipientBaselineResponse);
+  const recipientBaseline = await readLane({ token: recipient.token });
   expect(
     recipientBaseline.items.map((container: { id: string }) => container.id),
   ).toContain(groupSharedChild.containerId);
 
-  const groupMemberBaselineResponse = await listRootContainers({
-    token: groupMember.token,
-  });
-  expect(groupMemberBaselineResponse.status).toBe(200);
-  const groupMemberBaseline = await readLanePage(groupMemberBaselineResponse);
+  const groupMemberBaseline = await readLane({ token: groupMember.token });
   expect(
     groupMemberBaseline.items.map((container: { id: string }) => container.id),
   ).toContain(groupSharedChild.containerId);
@@ -319,12 +253,10 @@ test("DELETE /containers/:containerId emits deleted tombstones to direct and gro
   });
   expect(deleteResponse.status).toBe(200);
 
-  const recipientDeltaResponse = await listRootContainers({
+  const recipientDelta = await readLane({
     token: recipient.token,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(recipientDeltaResponse.status).toBe(200);
-  const recipientDelta = await readLanePage(recipientDeltaResponse);
   expect(recipientDelta.items).toEqual([]);
   expect(recipientDelta.tombstones).toEqual([
     {
@@ -336,12 +268,10 @@ test("DELETE /containers/:containerId emits deleted tombstones to direct and gro
     },
   ]);
 
-  const groupMemberDeltaResponse = await listRootContainers({
+  const groupMemberDelta = await readLane({
     token: groupMember.token,
     watermark: groupMemberBaseline.nextWatermark,
   });
-  expect(groupMemberDeltaResponse.status).toBe(200);
-  const groupMemberDelta = await readLanePage(groupMemberDeltaResponse);
   expect(groupMemberDelta.items).toEqual([]);
   expect(groupMemberDelta.tombstones).toEqual([
     {
@@ -355,42 +285,20 @@ test("DELETE /containers/:containerId emits deleted tombstones to direct and gro
 });
 
 test("DELETE /containers/:containerId rejects system roots, child-bearing containers, and non-admin users", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const parent = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const { child: parent, owner, recipient, root } = await arrangeRootChild();
   const child = await createChild({
     parent: accessManifestFromResponse(parent),
     parentContainerPath: [root.bundle, accessManifestFromResponse(parent)],
     parentKekState: kekStateFromResponse(parent),
     signer: owner,
   });
-  const childShareRequest = await buildGrantRequest({
+  const sharedChild = await shareWithUser({
+    ancestors: [root.bundle, accessManifestFromResponse(parent)],
+    head: child,
     parentKekState: kekStateFromResponse(parent),
-    previous: accessManifestFromResponse(child),
-    previousContainerPath: [
-      root.bundle,
-      accessManifestFromResponse(parent),
-      accessManifestFromResponse(child),
-    ],
-    previousKekState: kekStateFromResponse(child),
     recipient,
     signer: owner,
   });
-  const sharedChild = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${child.containerId}/share`,
-      request: childShareRequest,
-      token: owner.token,
-    }),
-  );
 
   const rootContainerDelete = await deleteContainerForUser({
     containerId: root.kekState.containerId,
