@@ -2,6 +2,7 @@ import type { RenderedBlobThumbnails } from "@tearleads/client-sdk";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { preparePdfjs } from "../../../utils/pdfjs/pdfjsAssets";
 import { encodeThumbnails } from "./thumbnailCanvas";
+import { MAX_THUMBNAIL_SOURCE_PIXELS } from "./thumbnailImageSize";
 
 // pdf.js names the errors a file causes; anything else (a worker or asset
 // that failed to load) is worth trying again later.
@@ -12,25 +13,42 @@ const UNDRAWABLE_PDF_ERRORS = new Set([
   "UnexpectedResponseException",
 ]);
 
-function isUndrawablePdf(error: unknown): boolean {
+/** Whether a pdf.js error is the file's own fault, so retrying cannot help. */
+export function isUndrawablePdfError(error: unknown): boolean {
   return error instanceof Error && UNDRAWABLE_PDF_ERRORS.has(error.name);
 }
+
+type PdfLoadingTask = ReturnType<typeof getDocument>;
+
+/** Opens a PDF for drawing; tests pass a stand-in for pdf.js. */
+export type OpenPdf = (
+  bytes: Uint8Array<ArrayBuffer>,
+) => Pick<PdfLoadingTask, "destroy" | "promise">;
+
+const openWithPdfjs: OpenPdf = (bytes) =>
+  getDocument({
+    ...preparePdfjs(),
+    data: bytes,
+    enableXfa: false,
+    // An embedded image above this is skipped rather than decoded.
+    maxImageSize: MAX_THUMBNAIL_SOURCE_PIXELS,
+  });
 
 /**
  * Draws a PDF's first page, once at the largest edge, then scales that for
  * each thumbnail. pdf.js parses in its worker and runs no document scripts or
- * XFA forms. Resolves null for a damaged or password-protected file.
+ * XFA forms. Resolves null for a damaged or password-protected file; rejects
+ * when aborted or when pdf.js itself failed, so a later pass tries again.
  */
-export async function renderPdfThumbnails(input: {
-  readonly bytes: Uint8Array<ArrayBuffer>;
-  readonly edges: ReadonlyArray<number>;
-  readonly signal?: AbortSignal | undefined;
-}): Promise<RenderedBlobThumbnails | null> {
-  const task = getDocument({
-    ...preparePdfjs(),
-    data: input.bytes,
-    enableXfa: false,
-  });
+export async function renderPdfThumbnails(
+  input: {
+    readonly bytes: Uint8Array<ArrayBuffer>;
+    readonly edges: ReadonlyArray<number>;
+    readonly signal?: AbortSignal | undefined;
+  },
+  open: OpenPdf = openWithPdfjs,
+): Promise<RenderedBlobThumbnails | null> {
+  const task = open(input.bytes);
   const stop = () => void task.destroy();
   input.signal?.addEventListener("abort", stop, { once: true });
   try {
@@ -53,7 +71,7 @@ export async function renderPdfThumbnails(input: {
       width: canvas.width,
     });
   } catch (error) {
-    if (input.signal?.aborted || !isUndrawablePdf(error)) throw error;
+    if (input.signal?.aborted || !isUndrawablePdfError(error)) throw error;
     return null;
   } finally {
     input.signal?.removeEventListener("abort", stop);

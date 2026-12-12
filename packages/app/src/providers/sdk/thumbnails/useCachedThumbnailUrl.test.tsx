@@ -72,3 +72,23 @@ test("a read that finishes after its source changed is dropped", async () => {
   await waitFor(() => expect(cache.reads).toEqual(["a@small", "b@small"]));
   await waitFor(() => expect(view.result.current.status).toBe("absent"));
 });
+
+test("a changed source never shows the previous source's revoked URL", async () => {
+  const cache = new FakeThumbnailCache();
+  cache.stored.set("a", new Uint8Array([1]));
+  let storageKey = "a";
+  const seen: Array<string | null> = [];
+  const view = renderHook(() => {
+    const result = useCachedThumbnailUrlFrom(cache, storageKey, "small");
+    seen.push(result.url);
+    return result;
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  const first = view.result.current.url;
+  seen.length = 0;
+
+  storageKey = "b";
+  view.rerender();
+  await waitFor(() => expect(view.result.current.status).toBe("absent"));
+  expect(seen).not.toContain(first);
+});

@@ -20,25 +20,27 @@ function bytes(...parts: Array<string | number[]>): Uint8Array {
 }
 
 test("raster images are recognized by their signatures", () => {
-  const images = {
-    avif: bytes([0, 0, 0, 0x1c], "ftypavif"),
-    bmp: bytes("BM", [0, 0, 0, 0]),
-    gif87: bytes("GIF87a"),
-    gif89: bytes("GIF89a"),
-    jpeg: bytes([0xff, 0xd8, 0xff, 0xe0]),
-    png: bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    webp: bytes("RIFF", [0, 0, 0, 0], "WEBP"),
-  };
-  for (const [name, head] of Object.entries(images)) {
-    expect([name, sniffThumbnailSource(head)]).toEqual([name, "image"]);
+  const images: Array<[string, Uint8Array]> = [
+    ["image/avif", bytes([0, 0, 0, 0x1c], "ftypavif")],
+    ["image/bmp", bytes("BM", [0, 0, 0, 0])],
+    ["image/gif", bytes("GIF87a")],
+    ["image/gif", bytes("GIF89a")],
+    ["image/jpeg", bytes([0xff, 0xd8, 0xff, 0xe0])],
+    ["image/png", bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+    ["image/webp", bytes("RIFF", [0, 0, 0, 0], "WEBP")],
+  ];
+  for (const [mimeType, head] of images) {
+    expect(sniffThumbnailSource(head)).toEqual({ kind: "image", mimeType });
   }
 });
 
+const PDF = { kind: "pdf", mimeType: "application/pdf" };
+
 test("a PDF header counts anywhere in the first kilobyte", () => {
-  expect(sniffThumbnailSource(bytes("%PDF-1.7\n"))).toBe("pdf");
+  expect(sniffThumbnailSource(bytes("%PDF-1.7\n"))).toEqual(PDF);
   const late = new Uint8Array(1024);
   late.set(ascii("%PDF-1.4"), 1000);
-  expect(sniffThumbnailSource(late)).toBe("pdf");
+  expect(sniffThumbnailSource(late)).toEqual(PDF);
   const tooLate = new Uint8Array(2048);
   tooLate.set(ascii("%PDF-1.4"), 1500);
   expect(sniffThumbnailSource(tooLate)).toBeNull();

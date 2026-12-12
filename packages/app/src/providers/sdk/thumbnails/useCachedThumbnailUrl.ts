@@ -20,28 +20,29 @@ type ThumbnailReader = Pick<Thumbnails, "read" | "subscribeChanges">;
 /**
  * Reads a source's thumbnail at one size, and reads it again whenever this
  * device draws or drops that source's thumbnails. A later read replaces the
- * shown URL only when it finishes, so a redraw never flashes a fallback.
+ * shown URL only when it finishes, so a redraw never flashes a fallback. The
+ * result belongs to the source it was read for: once the source changes, the
+ * previous one's URL (already revoked) is never returned.
  */
 export function useCachedThumbnailUrlFrom(
   thumbnails: ThumbnailReader | null,
   storageKey: string | null,
   size: BlobThumbnailSize,
 ): CachedThumbnailUrl {
-  const [state, setState] = useState<CachedThumbnailUrl>(
-    thumbnails && storageKey ? LOADING : ABSENT,
-  );
+  const key = thumbnails && storageKey ? `${storageKey}@${size}` : null;
+  const [state, setState] = useState<{
+    readonly key: string | null;
+    readonly value: CachedThumbnailUrl;
+  }>({ key: null, value: ABSENT });
 
   useEffect(() => {
-    if (!thumbnails || !storageKey) {
-      setState(ABSENT);
-      return;
-    }
+    if (!thumbnails || !storageKey || key === null) return;
     let request = 0;
     let shown: string | null = null;
     const show = (next: CachedThumbnailUrl) => {
       if (shown) URL.revokeObjectURL(shown);
       shown = next.url;
-      setState(next);
+      setState({ key, value: next });
     };
     const read = () => {
       request += 1;
@@ -63,7 +64,6 @@ export function useCachedThumbnailUrlFrom(
           );
         });
     };
-    setState(LOADING);
     read();
     const unsubscribe = thumbnails.subscribeChanges((changed) => {
       if (changed === storageKey) read();
@@ -73,9 +73,10 @@ export function useCachedThumbnailUrlFrom(
       unsubscribe();
       if (shown) URL.revokeObjectURL(shown);
     };
-  }, [size, storageKey, thumbnails]);
+  }, [key, size, storageKey, thumbnails]);
 
-  return state;
+  if (key === null) return ABSENT;
+  return state.key === key ? state.value : LOADING;
 }
 
 /** {@link useCachedThumbnailUrlFrom} for the running client's thumbnails. */

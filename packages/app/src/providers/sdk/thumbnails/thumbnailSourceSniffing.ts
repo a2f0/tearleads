@@ -1,6 +1,12 @@
 /** What a source's leading bytes show it to be, when it is one the app draws. */
 export type ThumbnailSourceKind = "image" | "pdf";
 
+/** The format a source's bytes are, as the type its decoder is given. */
+export interface SniffedThumbnailSource {
+  readonly kind: ThumbnailSourceKind;
+  readonly mimeType: string;
+}
+
 /** Enough leading bytes to tell every accepted format apart. */
 export const THUMBNAIL_SNIFF_BYTES = 1024;
 
@@ -23,17 +29,19 @@ const FTYP = ascii("ftyp");
 const AVIF_BRANDS = [ascii("avif"), ascii("avis")];
 const PDF = ascii("%PDF-");
 
-function isRasterImage(head: Uint8Array): boolean {
-  return (
-    startsWith(head, PNG) ||
-    startsWith(head, JPEG) ||
-    startsWith(head, GIF87) ||
-    startsWith(head, GIF89) ||
-    (startsWith(head, RIFF) && startsWith(head, WEBP, 8)) ||
-    startsWith(head, BMP) ||
-    (startsWith(head, FTYP, 4) &&
-      AVIF_BRANDS.some((brand) => startsWith(head, brand, 8)))
-  );
+function rasterImageType(head: Uint8Array): string | null {
+  if (startsWith(head, PNG)) return "image/png";
+  if (startsWith(head, JPEG)) return "image/jpeg";
+  if (startsWith(head, GIF87) || startsWith(head, GIF89)) return "image/gif";
+  if (startsWith(head, RIFF) && startsWith(head, WEBP, 8)) return "image/webp";
+  if (startsWith(head, BMP)) return "image/bmp";
+  if (
+    startsWith(head, FTYP, 4) &&
+    AVIF_BRANDS.some((brand) => startsWith(head, brand, 8))
+  ) {
+    return "image/avif";
+  }
+  return null;
 }
 
 // Readers accept a PDF header anywhere in the first kilobyte.
@@ -46,17 +54,17 @@ function isPdf(head: Uint8Array): boolean {
 }
 
 /**
- * The kind a source is by its leading bytes, or null when it is not a raster
+ * What a source is by its leading bytes, or null when it is not a raster
  * image or a PDF the app draws. A sharer chooses the declared type, so this,
  * not the type, decides what reaches a decoder: SVG, HTML, and anything else
  * are never decoded, whatever they claim to be.
  */
 export function sniffThumbnailSource(
   head: Uint8Array,
-): ThumbnailSourceKind | null {
-  if (isRasterImage(head)) return "image";
-  if (isPdf(head)) return "pdf";
-  return null;
+): SniffedThumbnailSource | null {
+  const imageType = rasterImageType(head);
+  if (imageType) return { kind: "image", mimeType: imageType };
+  return isPdf(head) ? { kind: "pdf", mimeType: "application/pdf" } : null;
 }
 
 /** The kind a normalized declared type promises, or null for another type. */

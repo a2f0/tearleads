@@ -63,14 +63,37 @@ test("a source is drawn only when its bytes match its declared type", async () =
   ]);
 });
 
-test("a request aborted while reading draws nothing", async () => {
+test("the decoder is given the sniffed format, not the declared one", async () => {
+  const { calls, drawers } = recordingDrawers();
+  const renderer = createAppThumbnailRenderer(drawers);
+  await renderer?.render(request(PNG, "image/jpeg"));
+  expect(calls.map((call) => call.mimeType)).toEqual(["image/png"]);
+});
+
+test("a cancelled request stops before reading the whole source", async () => {
   const { calls, drawers } = recordingDrawers();
   const renderer = createAppThumbnailRenderer(drawers);
   const controller = new AbortController();
-  controller.abort();
+  const reads: Array<[number, number]> = [];
+  const inner = createBlobByteSource(Uint8Array.from(PNG));
+  const source = {
+    byteLength: inner.byteLength,
+    read: (offset: number, length: number) => {
+      reads.push([offset, length]);
+      // Cancelled while the head is read.
+      controller.abort();
+      return inner.read(offset, length);
+    },
+  };
   expect(
-    await renderer?.render(request(PNG, "image/png", controller.signal)),
+    await renderer?.render({
+      edges: [192],
+      mimeType: "image/png",
+      signal: controller.signal,
+      source,
+    }),
   ).toBeNull();
+  expect(reads).toEqual([[0, PNG.byteLength]]);
   expect(calls).toEqual([]);
 });
 

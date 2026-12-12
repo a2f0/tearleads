@@ -50,10 +50,11 @@ While it is on and a renderer is present:
   it, and read each source back from the blob store. The upload or sync does
   not wait for them. Draws still queued when the setting or the open database
   changes, or the client is disposed, write nothing.
-- Disposing the client ends only the current database's drawing, as
-  `Tearleads.dispose()` ends that scope's other background work. The app
-  disposes the client at every identity change, so the next identity's
-  database backfills as soon as it opens.
+- Disposing the client stops queued draws and any pass, as
+  `Tearleads.dispose()` ends that scope's other background work, but keeps
+  the open database. The app disposes the client at every identity change, so
+  the next identity's database starts a pass as it opens, and should the
+  change fail, a requested pass still runs.
 - A backfill pass draws every held attachment that has no thumbnail record.
   It runs when a database opens or the setting is turned on.
   `requestBackfill()` starts a pass, or one more after the pass under way.
@@ -86,12 +87,19 @@ The app passes
 which first reads a source's leading bytes. A raster image signature (PNG,
 JPEG, GIF, WebP, BMP, or AVIF) or a PDF header must agree with the declared
 type, or the renderer returns `null` without decoding anything, so SVG, HTML,
-or a mislabelled file never reaches a decoder.
+or a mislabelled file never reaches a decoder. The decoder is given the format
+the bytes were sniffed as, never the declared type.
 
-- **Images** decode with `createImageBitmap`, off the main thread.
+- **Images** first have their size read from the header, without decoding.
+  One that is malformed, or declares more than 64 megapixels
+  (`MAX_THUMBNAIL_SOURCE_PIXELS`, about 256 MB as RGBA), gets `null`: a
+  small file can claim an enormous image, and decoding it on every launch's
+  backfill would exhaust the tab's memory. The rest decode with
+  `createImageBitmap`, off the main thread.
 - **PDFs** load pdf.js on first use, parse in its worker with XFA off, and draw
-  the first page once at the largest edge. pdf.js 6 runs no document scripts
-  and compiles no fonts with `eval`. Damaged and password-protected files get
+  the first page once at the largest edge. Embedded images over the same pixel
+  limit are skipped (`maxImageSize`). pdf.js 6 runs no document scripts and
+  compiles no fonts with `eval`. Damaged and password-protected files get
   `null`; a worker that failed to load throws, so the next pass tries again.
 
 Each size is encoded as WebP, or PNG where the browser cannot encode WebP.

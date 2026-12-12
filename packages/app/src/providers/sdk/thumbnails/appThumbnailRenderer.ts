@@ -15,6 +15,7 @@ import {
 interface ThumbnailDrawInput {
   readonly bytes: Uint8Array<ArrayBuffer>;
   readonly edges: ReadonlyArray<number>;
+  /** The format the bytes were sniffed as, never the sharer's declared type. */
   readonly mimeType: string;
   readonly signal?: AbortSignal | undefined;
 }
@@ -41,13 +42,20 @@ async function render(
     0,
     Math.min(source.byteLength, THUMBNAIL_SNIFF_BYTES),
   );
-  const kind = sniffThumbnailSource(head);
-  if (kind === null || kind !== declaredThumbnailSourceKind(mimeType)) {
+  const sniffed = sniffThumbnailSource(head);
+  if (!sniffed || sniffed.kind !== declaredThumbnailSourceKind(mimeType)) {
     return null;
   }
+  // The whole source can be large: a cancelled request stops before reading it.
+  if (signal?.aborted) return null;
   const bytes = await readBlobByteSource(source);
   if (signal?.aborted) return null;
-  return drawers[kind]({ bytes, edges, mimeType, signal });
+  return drawers[sniffed.kind]({
+    bytes,
+    edges,
+    mimeType: sniffed.mimeType,
+    signal,
+  });
 }
 
 /**
