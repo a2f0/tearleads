@@ -67,6 +67,8 @@ square crop, else the photo. The SDK stores it in
 `document_avatar_projection`, and Explorer's item rows carry it as
 `avatar` (its storage key, MIME type, and size) once its bytes are on this
 device. Rows read it with one indexed lookup, without opening the document.
+A document projected before the table existed has no row until it is next
+saved or synced; there is no backfill.
 
 ## Cost
 

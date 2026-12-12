@@ -12,8 +12,8 @@ import type { StoredDocumentRecord } from "../types";
  * Records each saved document's avatar slot in `document_avatar_projection`,
  * removing the row of one that has none. A record whose `avatarSlotId` is
  * undefined (a kind without avatars, or a save that did not project) writes
- * nothing, so its save costs no statement here. A row left by a kind change is
- * never shown: lists draw avatars only for kinds with a photo gallery.
+ * nothing, so its save costs no statement here. A document that turns into a
+ * kind without avatars records null, so the row its old kind left is removed.
  */
 export async function saveDocumentAvatarProjections(
   tx: ClientSQLiteTransactionScope,

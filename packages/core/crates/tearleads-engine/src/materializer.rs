@@ -24,10 +24,9 @@ use crate::crdt::document_shape::{
 };
 use crate::crdt::encode_version_vector;
 use crate::projectors::{
-    AvatarAttachment, DocumentFieldValidationIssue, avatar_gallery_slot,
-    extract_contact_projection, extract_document_calendar_projection,
-    extract_document_search_projection, project_loro_document_with_projector_rows,
-    resolve_avatar_slot_id,
+    AvatarAttachment, DocumentFieldValidationIssue, extract_contact_projection,
+    extract_document_calendar_projection, extract_document_search_projection,
+    project_loro_document_with_projector_rows, resolve_avatar_slot_id,
 };
 
 /// Current document search index schema version (`DOCUMENT_SEARCH_INDEX_VERSION`).
@@ -195,10 +194,9 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
             &state.text,
             Some(attachment_names_json.as_str()),
         )?;
-        // Only a kind with a photo gallery has an avatar to record.
-        if avatar_gallery_slot(&state.document_kind).is_some() {
-            save_document_avatar_projection(tx, input.local_id, avatar_slot_id.as_deref())?;
-        }
+        // Removes the row of a document with no avatar, including one whose
+        // kind no longer has a photo gallery.
+        save_document_avatar_projection(tx, input.local_id, avatar_slot_id.as_deref())?;
 
         let search_indexed = if let Some(proj) = &search_projection {
             let _ = upsert_document_search_entry(

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
+import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "../document-projectors/appDocumentProjectors";
 import { projectDocumentWithRust } from "./rustDocumentProjector";
 
 const photoSha = "a".repeat(64);
@@ -40,4 +41,15 @@ test("the projector resolves the attachment a list shows as the avatar", () => {
   expect(avatarOf("contact", undefined)).toBeNull();
   // A kind without a photo gallery has no avatar to record at all.
   expect(avatarOf("note", [photo, crop])).toBeUndefined();
+});
+
+test("the Rust projector knows every app kind's photo gallery, and no other", () => {
+  for (const definition of APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS) {
+    const slotId = definition.photos ? `${definition.photos.slotId}:1` : "x:1";
+    const avatar = avatarOf(definition.kind, [{ ...photo, slotId }], slotId);
+    expect([definition.kind, avatar]).toEqual([
+      definition.kind,
+      definition.photos ? slotId : undefined,
+    ]);
+  }
 });
