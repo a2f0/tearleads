@@ -143,22 +143,28 @@ test("an NDK sdkmanager cannot install stops the release with the fix", async ()
   expect(message).toContain("License not accepted");
 });
 
-test("packaged libraries must be 16 KB aligned and only the ones the app loads", async () => {
+test("packaged libraries must be 16 KB aligned, only the ones the app loads, and symbolized", async () => {
   const results = await runRuby(
     `
 scratch = ARGV.fetch(0)
 ours = %w[arm64-v8a x86_64].flat_map do |abi|
   %w[libtearleads_native.so libtearleads_native_jni.so].map { |lib| ["base/lib/#{abi}/#{lib}", elf(0x4000)] }
 end.to_h
+symbols = ours.keys.to_h do |name|
+  abi, lib = name.split("/").last(2)
+  ["BUNDLE-METADATA/com.android.tools.build.debugsymbols/#{abi}/#{lib}.dbg", "dbg"]
+end
+bundle = ours.merge(symbols)
 verify = ->(name, entries) { attempt { NativeRustBundle.verify_android_archive!(write_zip(File.join(scratch, name), entries)) } }
 puts JSON.generate(
-  valid: verify.call("valid.aab", ours.merge("base/lib/arm64-v8a/libcamera.so" => elf(0x10000))),
+  valid: verify.call("valid.aab", bundle.merge("base/lib/arm64-v8a/libcamera.so" => elf(0x10000))),
   validApk: verify.call("valid.apk", ours.transform_keys { |name| name.delete_prefix("base/") }),
-  pageSize: verify.call("page.aab", ours.merge("base/lib/x86_64/libtearleads_native_jni.so" => elf(0x1000))),
-  notElf: verify.call("text.aab", ours.merge("base/lib/arm64-v8a/libcamera.so" => "text")),
-  unused: verify.call("unused.aab", ours.merge("base/lib/arm64-v8a/libtearleads_engine_wasm.so" => elf(0x4000))),
-  missing: verify.call("missing.aab", ours.except("base/lib/arm64-v8a/libtearleads_native_jni.so")),
-  strayAbi: verify.call("stray.aab", ours.merge("base/lib/armeabi-v7a/libthirdparty.so" => "e"))
+  pageSize: verify.call("page.aab", bundle.merge("base/lib/x86_64/libtearleads_native_jni.so" => elf(0x1000))),
+  notElf: verify.call("text.aab", bundle.merge("base/lib/arm64-v8a/libcamera.so" => "text")),
+  unused: verify.call("unused.aab", bundle.merge("base/lib/arm64-v8a/libtearleads_engine_wasm.so" => elf(0x4000))),
+  unstripped: verify.call("unstripped.aab", ours),
+  missing: verify.call("missing.aab", bundle.except("base/lib/arm64-v8a/libtearleads_native_jni.so")),
+  strayAbi: verify.call("stray.aab", bundle.merge("base/lib/armeabi-v7a/libthirdparty.so" => "e"))
 )
 `,
     [scratch],
@@ -174,6 +180,17 @@ puts JSON.generate(
   );
   expect(results.unused).toEndWith(
     "packages unexpected Tearleads libraries: base/lib/arm64-v8a/libtearleads_engine_wasm.so",
+  );
+  expect(results.unstripped).toEndWith(
+    "lacks native debug symbols: " +
+      ["arm64-v8a", "x86_64"]
+        .flatMap((abi) =>
+          ["libtearleads_native.so", "libtearleads_native_jni.so"].map(
+            (lib) =>
+              `BUNDLE-METADATA/com.android.tools.build.debugsymbols/${abi}/${lib}.dbg`,
+          ),
+        )
+        .join(", "),
   );
   expect(results.missing).toContain(
     "missing bundled Tearleads native libraries: base/lib/arm64-v8a/libtearleads_native_jni.so",

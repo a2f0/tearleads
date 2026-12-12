@@ -85,7 +85,7 @@ Android release builds invoke \`packages/core\` \`build:mobile:android\` with th
 NDK pinned in android/variables.gradle (installed through the Android SDK's
 sdkmanager when missing) and verify the resulting AAB bundles
 libtearleads_native.so and libtearleads_native_jni.so for arm64-v8a and x86_64,
-aligned to 16 KB pages, with the R8 mapping and native debug symbols.
+aligned to 16 KB pages and with their debug symbols.
 EOF
   else
     cat <<'EOF'

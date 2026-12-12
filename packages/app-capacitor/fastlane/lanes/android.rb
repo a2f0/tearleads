@@ -263,12 +263,15 @@ def require_android_release_signing!
   )
 end
 
-# Play needs the R8 mapping and native debug symbols to read crash reports.
-def require_android_play_release_assets!
-  missing = RELEASE_PLAY_ASSET_PATHS.reject { |path| File.file?(path) }
-  UI.user_error!("Android release assets were not created: #{missing.join(', ')}") unless missing.empty?
+def android_play_release_asset_paths
+  RELEASE_PLAY_ASSET_PATHS.select { |path| File.file?(path) }
+end
 
-  RELEASE_PLAY_ASSET_PATHS
+def require_android_play_release_assets!
+  assets = android_play_release_asset_paths
+  UI.user_error!("Android App Bundle was not created: #{RELEASE_AAB_PATH}") unless assets.include?(RELEASE_AAB_PATH)
+
+  assets
 end
 
 def print_android_play_release_assets(assets)
