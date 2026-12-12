@@ -19,6 +19,7 @@ test("crypto session context changes only with its exposed state", async () => {
     signingFingerprint: null as string | null,
     signingKeyPair: {} as object | null,
   };
+  let signInCurrent = true;
   const ensureIdentityReady = mock((_signingFingerprint: string) =>
     Promise.resolve(),
   );
@@ -43,7 +44,7 @@ test("crypto session context changes only with its exposed state", async () => {
       get authToken() {
         return sessionSnapshot.authToken;
       },
-      captureSignIn: () => () => true,
+      captureSignIn: () => () => signInCurrent,
       bootstrapLocalRootContainer: () => Promise.resolve(),
       login,
       logout,
@@ -151,13 +152,28 @@ test("crypto session context changes only with its exposed state", async () => {
     });
     expect(login).toHaveBeenCalledTimes(4);
 
-    // An identity replaced while its database opened is not signed in.
-    ensureIdentityReady.mockImplementationOnce(async () => {
-      identity.signingFingerprint = "another-fingerprint";
-    });
+    // An identity replaced while its database opened is not signed in,
+    // whether the wait resolved or was superseded by the other's database.
+    for (const settle of [
+      () => Promise.resolve(),
+      () => Promise.reject(new Error("superseded")),
+    ]) {
+      identity.signingFingerprint = "fingerprint";
+      ensureIdentityReady.mockImplementationOnce(() => {
+        identity.signingFingerprint = "another-fingerprint";
+        return settle();
+      });
+      await act(async () => {
+        expect(await firstValue.login()).toBe(false);
+      });
+    }
+    // Neither is a login a sign-in or sign-out overtook while it waited.
+    identity.signingFingerprint = "fingerprint";
+    signInCurrent = false;
     await act(async () => {
       expect(await firstValue.login()).toBe(false);
     });
+    signInCurrent = true;
     // A database that will not open refuses the login by name.
     ensureIdentityReady.mockImplementationOnce(() =>
       Promise.reject(new Error("SQLite database failed to initialize.")),

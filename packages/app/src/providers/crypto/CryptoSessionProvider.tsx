@@ -83,11 +83,42 @@ const CryptoSessionContext = createContext<CryptoSessionContextValue | null>(
  * A sign-in could not start because this device's local database would not
  * open. The database holds the device key a sign-in uses.
  */
-class SignInDatabaseUnavailableError extends Error {
+export class SignInDatabaseUnavailableError extends Error {
   constructor(cause: unknown) {
     super("The local database is not available for sign-in", { cause });
     this.name = "SignInDatabaseUnavailableError";
   }
+}
+
+/**
+ * The SDK refuses a sign-in while the local database is not ready: the
+ * install's device key is stored there, and it never signs in with a root key
+ * instead. So a login waits for a database that is still opening, as one is
+ * after a log out that emptied it, and asks again for one that gave up,
+ * rather than fail without sending a request.
+ *
+ * Resolves false when the login is no longer wanted: the wait comes before
+ * the SDK knows of the attempt, so an identity change, a sign-in, or a
+ * sign-out meanwhile ends it here. Throws when the database will not open.
+ */
+async function signInDatabaseReady(
+  tearleads: ReturnType<typeof useTearleads>,
+  ensureIdentityDatabaseReady: (signingFingerprint: string) => Promise<void>,
+): Promise<boolean> {
+  const signingFingerprint = tearleads.identity.signingFingerprint;
+  if (!signingFingerprint) return true;
+  const sameSignIn = tearleads.session.captureSignIn();
+  const superseded = () =>
+    !sameSignIn() ||
+    tearleads.identity.signingFingerprint !== signingFingerprint;
+  try {
+    await ensureIdentityDatabaseReady(signingFingerprint);
+  } catch (error) {
+    // Another identity's database took this one's place.
+    if (superseded()) return false;
+    throw new SignInDatabaseUnavailableError(error);
+  }
+  return !superseded();
 }
 
 function useCryptoAuthActions(
@@ -110,24 +141,10 @@ function useCryptoAuthActions(
         return false;
       }
 
-      // The SDK refuses a sign-in while the local database is not ready: the
-      // install's device key is stored there, and it never signs in with a
-      // root key instead. So a login waits for a database that is still
-      // opening, as one is after a log out that emptied it, and asks again
-      // for one that gave up, rather than fail without sending a request.
-      const signingFingerprint = tearleads.identity.signingFingerprint;
-      if (signingFingerprint) {
-        try {
-          await ensureIdentityDatabaseReady(signingFingerprint);
-        } catch (error) {
-          throw new SignInDatabaseUnavailableError(error);
-        }
-        if (tearleads.identity.signingFingerprint !== signingFingerprint) {
-          return false;
-        }
-      }
-
-      return tearleads.session.login(challengeHex, twoFactor);
+      return (
+        (await signInDatabaseReady(tearleads, ensureIdentityDatabaseReady)) &&
+        tearleads.session.login(challengeHex, twoFactor)
+      );
     },
     [ensureIdentityDatabaseReady, tearleads],
   );

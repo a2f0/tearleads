@@ -3,7 +3,10 @@ import type {
   TwoFactorLoginErrorCode,
 } from "@tearleads/client-sdk";
 import { useCallback, useReducer, useRef } from "react";
-import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
+import {
+  SignInDatabaseUnavailableError,
+  useCryptoSession,
+} from "../providers/crypto/CryptoSessionProvider";
 import { useLog } from "../providers/logging/LogProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import {
@@ -41,13 +44,6 @@ export function twoFactorRefusal(
 
 export const SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE =
   "This device's local database could not start, so it cannot sign in. Log in to try again, or reload.";
-
-/** The provider's refusal when the database a sign-in needs would not open. */
-function isSignInDatabaseUnavailable(error: unknown): boolean {
-  return (
-    error instanceof Error && error.name === "SignInDatabaseUnavailableError"
-  );
-}
 
 export const ACCOUNT_SUSPENDED_MESSAGE =
   "This account is suspended. Contact support to restore access.";
@@ -153,7 +149,7 @@ export function useAuthenticateAction(): AuthenticateAction {
           });
           return false;
         }
-        if (isSignInDatabaseUnavailable(caught)) {
+        if (caught instanceof SignInDatabaseUnavailableError) {
           logError("Sign-in could not open the local database", caught);
           finish({
             message: SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE,

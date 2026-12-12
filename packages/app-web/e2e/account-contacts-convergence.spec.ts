@@ -90,10 +90,17 @@ async function createSyncedAccount(page: Page): Promise<InstallActivity> {
   return activity;
 }
 
-async function logOutDestroyingLocalData(page: Page): Promise<void> {
+/** Identity Manager, signed in. */
+async function openIdentityManager(page: Page): Promise<void> {
   await page.goto("/app/identity-manager");
+  await expect(
+    page.getByRole("button", { name: "Log Out" }).first(),
+  ).toBeVisible({ timeout: 30_000 });
+}
+
+/** From Identity Manager, with no navigation of its own. */
+async function logOutDestroyingLocalData(page: Page): Promise<void> {
   const logOut = page.getByRole("button", { name: "Log Out" }).first();
-  await expect(logOut).toBeVisible({ timeout: 30_000 });
   const dialog = page.getByRole("dialog");
   // The dialog can close under the first click while the database scope
   // settles, so open it until it stays.
@@ -140,8 +147,11 @@ test("a login pressed while the emptied database reopens waits for it", async ({
       challenges.push(url.pathname);
     }
   });
+  await openIdentityManager(page);
+  await expectSynced(page);
   // The reopening starts a worker that fetches SQLite again; holding that
-  // fetch holds the database closed.
+  // fetch holds the database closed. It is held only from here, once the
+  // page's own database is open.
   const reopening = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await context.route("**/sqlite3.wasm", async (route) => {
@@ -162,6 +172,8 @@ test("a login pressed while the emptied database reopens waits for it", async ({
     expect(challenges).toEqual([]);
   } finally {
     release.resolve();
+    // Once the held fetch has gone on its way.
+    await context.unrouteAll({ behavior: "wait" });
   }
   await expect(
     page.getByRole("button", { name: "Log Out" }).first(),
@@ -175,6 +187,7 @@ test("signing in again after destroying local data keeps the account's one Conta
   test.setTimeout(420_000);
   const activity = await createSyncedAccount(page);
 
+  await openIdentityManager(page);
   await logOutDestroyingLocalData(page);
   await logIn(page);
   await page.goto("/");
