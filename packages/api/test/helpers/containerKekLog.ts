@@ -1,6 +1,9 @@
 import { expect } from "bun:test";
 import type { TestUser } from "@tearleads/test-utils";
-import type { ContainerKekLogResponse } from "@tearleads/validators/response";
+import {
+  type ContainerKekLogResponse,
+  isContainerKekLogResponse,
+} from "@tearleads/validators/response";
 import { routeApp } from "../../src/routeApp";
 import { postJson } from "./containerMutationRoutes";
 import { buildRootContainerRekeyMutation } from "./containerRekey";
@@ -26,14 +29,19 @@ export async function getKekLog(
   );
 }
 
-/** The kek-log page body, for reads whose status the test does not check. */
+/** A kek-log page that must be served: fails on any other status or shape. */
 export async function readKekLog(
   containerId: string,
   token: string,
   query = "",
 ): Promise<ContainerKekLogResponse> {
   const response = await getKekLog(containerId, token, query);
-  return (await response.json()) as ContainerKekLogResponse;
+  expect(response.status, await response.clone().text()).toBe(200);
+  const body: unknown = await response.json();
+  if (!isContainerKekLogResponse(body)) {
+    throw new Error(`Expected a kek-log page: ${JSON.stringify(body)}`);
+  }
+  return body;
 }
 
 /** Whether any epoch of the log serves an envelope addressed to `recipientId`. */
