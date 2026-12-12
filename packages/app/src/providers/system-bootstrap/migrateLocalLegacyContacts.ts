@@ -34,7 +34,7 @@ function isUneditedAutoSelfContact(snapshot: DocumentSnapshot): boolean {
  * slot of the folder in use. A copy on that same slot is the folder's twin,
  * which the SDK folds itself.
  */
-export function findSupersededLocalContactsNodes(input: {
+function findSupersededLocalContactsNodes(input: {
   readonly activeNode: ContainerNode;
   readonly contactsContainer: UserSystemContainer;
   readonly currentOrganizationId: string | null | undefined;
@@ -193,6 +193,47 @@ interface UseMigrateLocalLegacyContactsInput {
   readonly tearleads: Tearleads;
 }
 
+/**
+ * The account's Contacts folder in use and the local-only copies to drain
+ * into it, or null while the device has no account folder to drain into.
+ * Whichever slot the account's folder is on, and however this install found
+ * it (by a slot it derives, or by name), it is the one in use.
+ */
+export function planLocalContactsMigrations(input: {
+  readonly allowLegacyPersonalContacts?: boolean | undefined;
+  readonly currentOrganizationId: string | null | undefined;
+  readonly currentRootContainerId: string | null | undefined;
+  readonly snapshotNodes: ReadonlyArray<ContainerNode>;
+  readonly systemContainers: ReadonlyArray<UserSystemContainer>;
+}): {
+  readonly activeNode: ContainerNode;
+  readonly supersededNodes: ReadonlyArray<ContainerNode>;
+} | null {
+  const contactsContainer = findUserSystemContainer(
+    input.systemContainers,
+    "contacts",
+  );
+  if (!contactsContainer) return null;
+  const activeNode = findUserSystemContainerNode(
+    input.snapshotNodes,
+    contactsContainer,
+    input.currentOrganizationId,
+    input.currentRootContainerId,
+    { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
+  );
+  if (!activeNode || activeNode.syncState.status === "local-only") return null;
+  return {
+    activeNode,
+    supersededNodes: findSupersededLocalContactsNodes({
+      activeNode,
+      contactsContainer,
+      currentOrganizationId: input.currentOrganizationId,
+      currentRootContainerId: input.currentRootContainerId,
+      nodes: input.snapshotNodes,
+    }),
+  };
+}
+
 function startLegacyContactsMigrations(input: {
   readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly currentOrganizationId: string | null | undefined;
@@ -206,29 +247,10 @@ function startLegacyContactsMigrations(input: {
   readonly systemContainers: ReadonlyArray<UserSystemContainer>;
   readonly tearleads: Tearleads;
 }): void {
-  const contactsContainer = findUserSystemContainer(
-    input.systemContainers,
-    "contacts",
-  );
-  if (!contactsContainer) return;
-  const activeNode = findUserSystemContainerNode(
-    input.snapshotNodes,
-    contactsContainer,
-    input.currentOrganizationId,
-    input.currentRootContainerId,
-    { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
-  );
-  // Whichever slot the account's folder is on, it is the one in use.
-  if (!activeNode || activeNode.syncState.status === "local-only") return;
-
-  const legacyNodes = findSupersededLocalContactsNodes({
-    activeNode,
-    contactsContainer,
-    currentOrganizationId: input.currentOrganizationId,
-    currentRootContainerId: input.currentRootContainerId,
-    nodes: input.snapshotNodes,
-  });
-  for (const legacyNode of legacyNodes) {
+  const plan = planLocalContactsMigrations(input);
+  if (!plan) return;
+  const { activeNode } = plan;
+  for (const legacyNode of plan.supersededNodes) {
     const migrationKey = `${legacyNode.id}\u0000${activeNode.id}`;
     if (
       input.migratingKeys.has(migrationKey) ||

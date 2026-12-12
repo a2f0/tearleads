@@ -13,7 +13,7 @@ import {
   V1_SLOT,
   V2_SLOT,
 } from "./contactsSlot.testUtils";
-import { findSupersededLocalContactsNodes } from "./migrateLocalLegacyContacts";
+import { planLocalContactsMigrations } from "./migrateLocalLegacyContacts";
 import { usePromoteLocalSystemContainers } from "./promoteLocalSystemContainers";
 
 afterEach(cleanup);
@@ -26,6 +26,8 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
  */
 function renderPromotion(input: {
   readonly awaitingUserEncryptionKeys?: boolean;
+  /** What the first listing resolves to, when a test holds it open. */
+  readonly firstListing?: Promise<boolean>;
   readonly listedNodes: ContainerNode[] | "unavailable";
   readonly localNodes: ContainerNode[];
   readonly online?: boolean;
@@ -38,6 +40,9 @@ function renderPromotion(input: {
   );
   const refreshRootLane = mock(
     async (..._args: Parameters<ContainerContentsStore["refreshRootLane"]>) => {
+      if (input.firstListing && refreshRootLane.mock.calls.length === 1) {
+        return input.firstListing;
+      }
       if (input.listedNodes === "unavailable") return false;
       nodes = input.listedNodes;
       return true;
@@ -49,13 +54,13 @@ function renderPromotion(input: {
     refreshRootLane,
   } as unknown as ContainerContentsStore;
   const { rerender } = renderHook(
-    ({ online }: { online: boolean }) =>
+    ({ online, rootId = "root-1" }: { online: boolean; rootId?: string }) =>
       usePromoteLocalSystemContainers({
         accountListingRetryMs: 30,
         allowLegacyPersonalContacts: true,
         awaitingUserEncryptionKeys: input.awaitingUserEncryptionKeys ?? false,
         currentOrganizationId: "org-1",
-        currentRootContainerId: "root-1",
+        currentRootContainerId: rootId,
         enabled: true,
         isAuthenticated: true,
         logError: () => {},
@@ -65,7 +70,12 @@ function renderPromotion(input: {
         store,
         systemContainers: [input.spec],
       }),
-    { initialProps: { online: input.online ?? true } },
+    {
+      initialProps: { online: input.online ?? true } as {
+        online: boolean;
+        rootId?: string;
+      },
+    },
   );
   return { ensureSystemContainer, refreshRootLane, rerender };
 }
@@ -215,40 +225,83 @@ test("asks the account again after a listing that could not answer, and uploads 
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
 });
 
-test("a paired install's copy is superseded by an account folder it knows only by name", () => {
-  // The paired install derives v2 alone and finds the v1 folder by its name.
-  const accountV1 = accountNode("account-v1", V1_SLOT);
-  expect(
-    findSupersededLocalContactsNodes({
-      activeNode: accountV1,
-      contactsContainer: contactsSpec("paired"),
-      currentOrganizationId: "org-1",
-      currentRootContainerId: "root-1",
-      nodes: [accountV1, localNode("local-v2", V2_SLOT)],
-    }).map((node) => node.id),
-  ).toEqual(["local-v2"]);
+test("asks again when the session's root changed while the listing was in flight", async () => {
+  // Root adoption at sign-in: the run for the new scope finds this slot in
+  // flight and skips it, so the pause is all that promotes it afterwards.
+  const localV2 = localNode("local-v2", V2_SLOT);
+  const listing = Promise.withResolvers<boolean>();
+  const promotion = renderPromotion({
+    firstListing: listing.promise,
+    listedNodes: [localV2],
+    localNodes: [localV2],
+    spec: contactsSpec(),
+  });
+  await waitFor(() =>
+    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
+  );
+
+  promotion.rerender({ online: true, rootId: "adopted-root" });
+  listing.resolve(true);
+
+  await waitFor(() =>
+    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
+  );
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
 });
 
-test("a local-only Contacts copy on another slot than the account's folder is superseded, in either direction", () => {
-  const superseded = (activeNode: ContainerNode, copy: ContainerNode) =>
-    findSupersededLocalContactsNodes({
-      activeNode,
-      contactsContainer: contactsSpec(),
-      currentOrganizationId: "org-1",
-      currentRootContainerId: "root-1",
-      nodes: [activeNode, copy],
-    }).map((node) => node.id);
+function plannedDrain(
+  spec: UserSystemContainer,
+  nodes: ContainerNode[],
+): string[] | null {
+  const plan = planLocalContactsMigrations({
+    allowLegacyPersonalContacts: true,
+    currentOrganizationId: "org-1",
+    currentRootContainerId: "root-1",
+    snapshotNodes: nodes,
+    systemContainers: [spec],
+  });
+  return (
+    plan && [plan.activeNode.id, ...plan.supersededNodes.map((node) => node.id)]
+  );
+}
+
+test("a local-only Contacts copy on another slot than the account's folder drains into it", () => {
+  const localV1 = localNode("local-v1", V1_SLOT);
+  const localV2 = localNode("local-v2", V2_SLOT);
   const accountV1 = accountNode("account-v1", V1_SLOT);
   const accountV2 = accountNode("account-v2", V2_SLOT);
 
   // A first launch's earlier-slot copy beside the account's current folder.
-  expect(superseded(accountV2, localNode("local-v1", V1_SLOT))).toEqual([
+  expect(plannedDrain(contactsSpec(), [accountV2, localV1])).toEqual([
+    "account-v2",
     "local-v1",
   ]);
   // A fresh sign-in's current-slot copy beside the account's earlier folder.
-  expect(superseded(accountV1, localNode("local-v2", V2_SLOT))).toEqual([
+  expect(plannedDrain(contactsSpec(), [accountV1, localV2])).toEqual([
+    "account-v1",
+    "local-v2",
+  ]);
+  // A paired install derives v2 alone and knows the v1 folder by its name.
+  expect(plannedDrain(contactsSpec("paired"), [accountV1, localV2])).toEqual([
+    "account-v1",
     "local-v2",
   ]);
   // A copy on the folder's own slot is its twin, which the SDK folds.
-  expect(superseded(accountV2, localNode("twin-v2", V2_SLOT))).toEqual([]);
+  expect(
+    plannedDrain(contactsSpec(), [accountV2, localNode("twin", V2_SLOT)]),
+  ).toEqual(["account-v2"]);
+});
+
+test("nothing drains until the device holds the account's Contacts folder", () => {
+  const localV1 = localNode("local-v1", V1_SLOT);
+  const localV2 = localNode("local-v2", V2_SLOT);
+
+  expect(plannedDrain(contactsSpec(), [localV1, localV2])).toBeNull();
+  // A paired install cannot yet tell a listed, unnamed folder from Contacts.
+  expect(
+    plannedDrain(contactsSpec("paired"), [
+      unnamedAccountNode("account-v1", V1_SLOT),
+      localV2,
+    ]),
+  ).toBeNull();
 });

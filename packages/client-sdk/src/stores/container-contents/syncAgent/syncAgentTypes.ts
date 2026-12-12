@@ -17,8 +17,9 @@ export type ContainerContentsStoreRuntime =
 export interface RefreshRootLaneOptions {
   readonly includeActiveRootChildLane?: boolean | undefined;
   /**
-   * With `includeActiveRootChildLane`: resolve `true` only once the account
-   * root's child lane was listed to its end after this call began. Without
+   * With `includeActiveRootChildLane`: resolve `true` only once a listing
+   * of the account root's child lane reached its end after this call began
+   * (a crawl in flight that was already listing that lane counts). Without
    * it, `true` says only that a crawl could start. Its request may have
    * failed, the call may have joined a crawl already in flight that lists
    * other lanes, or the account root may not be in the tree yet. A caller

@@ -15,7 +15,7 @@ wait for the name of a listed folder whose slot it cannot derive.
 | `List` / `Clear` / `ShowsNone` | [`resolveAccountSystemContainer`](../../../packages/app/src/providers/system-bootstrap/systemContainerBootstrap.ts) lists the account root's children and answers "unknown" when the listing did not complete or [`awaitsRootSystemFolderNames`](../../../packages/app-domain/src/stores/contactsSlotVersions.ts) finds a listed system folder with no name yet |
 | `Create` | [`ensureSystemBootstrapContainer`](../../../packages/app/src/providers/system-bootstrap/systemContainerBootstrap.ts) creates a signed-in install's local copy only after that listing shows none; the provider holds its run while a name is pending |
 | `Upload` | [`usePromoteLocalSystemContainers`](../../../packages/app/src/providers/system-bootstrap/promoteLocalSystemContainers.ts) uploads a local-only copy only when the listing still resolves to that copy |
-| `Adopt` / `Drain` | the account's folder becomes the one in use, and [`findSupersededLocalContactsNodes`](../../../packages/app/src/providers/system-bootstrap/migrateLocalLegacyContacts.ts) selects the copies on another slot whose contacts [`migrateLocalLegacyContactsContainer`](../../../packages/app/src/providers/system-bootstrap/migrateLocalLegacyContacts.ts) moves into it; a copy on the folder's own slot folds as in the [system slot fold model](./SystemSlotFold.md) |
+| `Adopt` / `Drain` | the account's folder becomes the one in use, and [`planLocalContactsMigrations`](../../../packages/app/src/providers/system-bootstrap/migrateLocalLegacyContacts.ts) selects the copies on another slot whose contacts [`migrateLocalLegacyContactsContainer`](../../../packages/app/src/providers/system-bootstrap/migrateLocalLegacyContacts.ts) moves into it; a copy on the folder's own slot folds as in the [system slot fold model](./SystemSlotFold.md) |
 | `ConfirmListing` / `Unconfirmed` | `refreshRootLane` with `confirmRootChildListing` resolves true only when [`confirmRootChildListing`](../../../packages/client-sdk/src/stores/container-contents/hydration/remoteHydrationRefresh.ts) finds the root child lane's check marker newer than the call: a failed request, a crawl of other lanes the call joined, and a root not yet in the tree all leave it behind. An unanswered listing is asked again after [`ACCOUNT_LISTING_RETRY_MS`](../../../packages/app/src/providers/system-bootstrap/systemContainerBootstrap.ts) |
 | `Name` | the folder's metadata document downloads, which sets `ContainerNode.metadataReady` |
 
@@ -25,6 +25,10 @@ ending in that folder with no copy of its own. Negative controls upload without
 the listing (`ListBeforeUpload`), decide before a listed folder has a name
 (`WaitForNames`), and take a listing call's return for a completed listing
 (`ConfirmListing`); each gives the account a second folder.
+
+An account that already holds a folder on both slots, which the defect this
+models produced, is outside the model: every install then uses the folder its
+lookup prefers and no rule here merges the two.
 
 The model assumes two installs do not race the account's first folder
 (`RaceFirstFolder = FALSE`): no install lists while another is between its own

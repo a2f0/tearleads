@@ -36,9 +36,10 @@ Part of the [protocol specification](../protocol-specification.md)
   signed-in client **MUST** therefore list the session root's children before it
   creates a system folder locally and again before it uploads one, and **MUST**
   use a listed folder on any slot it derives for that role instead. Only a
-  listing of that root's child lane that the server reported drained, after the
-  decision began, counts: a request that failed, or a crawl of other lanes that
-  was already running, says nothing about what the root holds. A client
+  listing of that root's child lane whose end the server reported, and the
+  client recorded, after the decision began counts: a request that failed, or
+  a crawl of other lanes that was already running, says nothing about what the
+  root holds. A client
   that cannot derive an earlier slot recognises that folder by its name, and
   **MUST NOT** create or upload while a listed system folder's metadata, and so
   its name, has not downloaded. A local-only copy on another slot than the

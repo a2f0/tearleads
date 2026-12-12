@@ -125,9 +125,16 @@ test("system bootstrap still attempts Contacts when contact bootstrap is enabled
 });
 
 test("system bootstrap creates no Contacts when the session changed during the account listing", async () => {
+  const current = {
+    containerId: "root-container-id",
+    organizationId: "organization-id",
+    userId: "user-id",
+  };
   for (const session of [
-    { organizationId: "organization-id", userId: null },
-    { organizationId: "another-organization", userId: "user-id" },
+    { ...current, userId: null },
+    { ...current, organizationId: "another-organization" },
+    // The listing is read against the root's children.
+    { ...current, containerId: "adopted-root-id" },
   ]) {
     const calls: string[] = [];
 

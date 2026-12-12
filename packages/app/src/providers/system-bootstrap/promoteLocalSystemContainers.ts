@@ -26,7 +26,8 @@ import {
 //
 // Loop-safety: it only acts on slots still reporting local-only (so it stops once
 // a slot converges and retries if a promotion no-ops during the auth handoff),
-// guards against duplicate in-flight calls per slot, and never calls setState — a
+// guards against duplicate in-flight calls per slot, and sets state only to ask
+// the account again, once per pause, after a listing that could not answer — a
 // no-op ensureSystemContainer does not mutate the snapshot. It does NOT pass
 // skipAdvancedManagedRoot: the create-intent replay keys the child for the managed
 // principal exactly like a normal child create, so promotion under an org-managed
@@ -148,9 +149,10 @@ function startPendingSystemContainerPromotions(input: {
       systemContainer,
     })
       .then((outcome) => {
-        if (outcome === "unknown" && input.isScopeCurrent()) {
-          input.onAccountUnknown();
-        }
+        // Also when the scope moved on meanwhile: the effect's run for the new
+        // scope found this slot in flight and skipped it, so nothing else
+        // would promote it.
+        if (outcome === "unknown") input.onAccountUnknown();
       })
       .catch((error: unknown) => {
         input.logError(
@@ -182,8 +184,15 @@ function useListingRetry(delayMs: number): {
     },
     [],
   );
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const askAgain = useCallback(() => {
-    if (timerRef.current) return;
+    if (timerRef.current || !mountedRef.current) return;
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       setListingRetry((count) => count + 1);

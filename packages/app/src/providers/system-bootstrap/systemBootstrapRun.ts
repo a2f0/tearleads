@@ -108,8 +108,9 @@ async function ensureSelfContact(input: {
 /**
  * Whether the session a run started in is still the SDK's. The run's input
  * is replaced on every runtime publication, so a listing awaited mid-run
- * outlives its input all the time; only a sign-out or a change of account or
- * organization makes what it then learns belong to another session.
+ * outlives its input all the time; only a sign-out or a change of account,
+ * organization or root makes what it then learns belong to another session.
+ * The root matters because the run's listing is read against its children.
  */
 function sameSession(input: SystemBootstrapRunInput): boolean {
   const session = input.tearleads.session;
@@ -117,7 +118,8 @@ function sameSession(input: SystemBootstrapRunInput): boolean {
   return (
     session === undefined ||
     (session.userId === (auth.userId ?? null) &&
-      session.organizationId === (auth.organizationId ?? null))
+      session.organizationId === (auth.organizationId ?? null) &&
+      session.containerId === (input.appData.state.containerId ?? null))
   );
 }
 

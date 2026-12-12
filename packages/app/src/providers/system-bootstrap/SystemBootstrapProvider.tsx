@@ -14,11 +14,8 @@ import type {
 } from "@tearleads/client-sdk";
 import {
   createContext,
-  type Dispatch,
   type PropsWithChildren,
-  type SetStateAction,
   useContext,
-  useEffect,
   useMemo,
   useState,
 } from "react";
@@ -36,9 +33,9 @@ import {
   runSystemBootstrap,
   type SystemBootstrapRunInput,
 } from "./systemBootstrapRun";
-import { ACCOUNT_LISTING_RETRY_MS } from "./systemContainerBootstrap";
 import { useProvisionedSystemContainerPull } from "./systemContainerSyncEffects";
 import { useUserSystemContainers } from "./UserSystemContainersProvider";
+import { useRetryAccountContacts } from "./useRetryAccountContacts";
 import { isAwaitingUserEncryptionKeys } from "./userEncryptionKeyReadiness";
 import {
   type SystemBootstrapContextValue,
@@ -147,28 +144,6 @@ function useSystemBootstrapInput(input: {
   return { bootstrapInput, contactsContainerId: contactsContainer?.id ?? null };
 }
 
-/**
- * A signed-in run that ends without Contacts could not learn what the
- * account holds: its listing failed or did not finish. The tree does not
- * change when that happens, so nothing else reruns the question. This asks
- * again after a pause, for as long as the run keeps ending that way.
- */
-function useRetryAccountContacts(
-  awaitingAccountContacts: boolean,
-  contactsRetry: number,
-  setContactsRetry: Dispatch<SetStateAction<number>>,
-): void {
-  // contactsRetry is a dependency so that each run arms the next pause.
-  useEffect(() => {
-    if (!awaitingAccountContacts) return;
-    const timer = setTimeout(
-      () => setContactsRetry(contactsRetry + 1),
-      ACCOUNT_LISTING_RETRY_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [awaitingAccountContacts, contactsRetry, setContactsRetry]);
-}
-
 export function SystemBootstrapProvider({
   children,
   enabled = true,
@@ -212,6 +187,7 @@ export function SystemBootstrapProvider({
   useRetryAccountContacts(
     bootstrapInput?.bootstrapContacts === true &&
       appData.auth.isAuthenticated &&
+      appData.state.online &&
       contactsContainerId === null &&
       contextValue.status === "waiting",
     contactsRetry,
