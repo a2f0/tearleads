@@ -28,6 +28,19 @@ export interface SystemBootstrapResult {
   readonly skipped?: boolean;
 }
 
+/**
+ * How a provisioning run ended. "account-unknown" is a signed-in run that
+ * made no Contacts because the account could not say whether it has one: its
+ * listing failed, or a listed folder has no name yet. Nothing in the tree
+ * changes when a listing fails, so the caller asks again after a pause;
+ * "incomplete" waits for the device instead (a store not ready, or a self
+ * contact still to be written).
+ */
+export type SystemBootstrapRunOutcome =
+  | "complete"
+  | "incomplete"
+  | "account-unknown";
+
 export interface SystemBootstrapRunInput {
   readonly appData: RuntimeSnapshot;
   readonly bootstrapContacts: boolean;
@@ -124,10 +137,19 @@ function sameSession(input: SystemBootstrapRunInput): boolean {
   );
 }
 
-export async function runSystemBootstrap(
+/**
+ * Makes sure the device holds each system folder it creates device-first,
+ * and reports the Contacts folder among them. `accountUnknown` says a
+ * signed-in device made none because the account could not answer.
+ */
+async function ensureDeviceFirstContainers(
   input: SystemBootstrapRunInput,
-): Promise<boolean> {
+): Promise<{
+  readonly accountUnknown: boolean;
+  readonly contactsContainer: ContainerNode | null;
+}> {
   let contactsContainer: ContainerNode | null = null;
+  let accountUnknown = false;
 
   for (const systemContainer of input.systemContainers) {
     if (systemContainer.kind === "contacts" && !input.bootstrapContacts) {
@@ -146,23 +168,36 @@ export async function runSystemBootstrap(
       currentRootContainerId: input.appData.state.containerId,
       isAuthenticated: input.appData.auth.isAuthenticated,
       isCurrent: () => sameSession(input),
+      logError: input.tearleads.logError,
       store: input.containerContentsStore,
       systemContainer,
     });
-    if (systemContainer.kind === "contacts") {
+    if (ensuredContainer === "unknown") {
+      accountUnknown = true;
+    } else if (systemContainer.kind === "contacts") {
       contactsContainer = ensuredContainer;
     }
   }
+  return { accountUnknown, contactsContainer };
+}
 
+export async function runSystemBootstrap(
+  input: SystemBootstrapRunInput,
+): Promise<SystemBootstrapRunOutcome> {
+  const { accountUnknown, contactsContainer } =
+    await ensureDeviceFirstContainers(input);
   if (!contactsContainer) {
-    return !input.bootstrapContacts;
+    if (accountUnknown) return "account-unknown";
+    return input.bootstrapContacts ? "incomplete" : "complete";
   }
 
-  return ensureSelfContact({
+  const hasSelfContact = await ensureSelfContact({
     appData: input.appData,
     contactsContainer,
     tearleads: input.tearleads,
   });
+  if (accountUnknown) return "account-unknown";
+  return hasSelfContact ? "complete" : "incomplete";
 }
 
 export function createSystemBootstrapTargetKey(input: {

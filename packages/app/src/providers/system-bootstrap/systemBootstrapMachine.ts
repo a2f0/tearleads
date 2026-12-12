@@ -17,7 +17,8 @@ export type SystemBootstrapStatus =
   | "waiting"
   | "running"
   | "ready"
-  | "error";
+  | "error"
+  | "awaiting-account";
 
 /** Identity of one provisioning invocation, not its reusable input. */
 export type SystemBootstrapRunTag = object;
@@ -52,6 +53,17 @@ export type SystemBootstrapState =
       readonly status: "error";
       readonly error: unknown;
       readonly hasCompleted: boolean;
+    }
+  /**
+   * A signed-in run could not learn what the account holds, so it made no
+   * Contacts. Entering this state starts a pause of `pauseMs`; only that
+   * pause, tagged with the run that could not ask, ends it into a new run.
+   */
+  | {
+      readonly status: "awaiting-account";
+      readonly hasCompleted: boolean;
+      readonly pauseMs: number;
+      readonly run: SystemBootstrapRunTag;
     };
 
 export type SystemBootstrapEvent =
@@ -68,6 +80,16 @@ export type SystemBootstrapEvent =
   /** SQLite stayed busy behind another tab's transaction: pause, then retry. */
   | { readonly type: "run-busy"; readonly run: SystemBootstrapRunTag }
   | { readonly type: "busy-pause-ended"; readonly run: SystemBootstrapRunTag }
+  /** The account could not say what it holds: pause `pauseMs`, then ask again. */
+  | {
+      readonly type: "run-account-unknown";
+      readonly run: SystemBootstrapRunTag;
+      readonly pauseMs: number;
+    }
+  | {
+      readonly type: "account-pause-ended";
+      readonly run: SystemBootstrapRunTag;
+    }
   | { readonly type: "contacts-persisted"; readonly run: SystemBootstrapRunTag }
   | { readonly type: "wake-consumed"; readonly run: SystemBootstrapRunTag }
   | {
@@ -107,6 +129,7 @@ export function hasSystemBootstrapCompleted(
     case "waiting":
     case "running":
     case "error":
+    case "awaiting-account":
       return state.hasCompleted;
     default:
       return assertNever(state);
@@ -125,6 +148,8 @@ function toProtoStatus(state: SystemBootstrapState): CoreSystemBootstrapStatus {
       return CoreSystemBootstrapStatus.READY;
     case "error":
       return CoreSystemBootstrapStatus.ERROR;
+    case "awaiting-account":
+      return CoreSystemBootstrapStatus.AWAITING_ACCOUNT;
   }
 }
 
@@ -150,6 +175,10 @@ function toProtoEvent(event: SystemBootstrapEvent): SystemBootstrapEventKind {
       return SystemBootstrapEventKind.CONTACTS_PERSISTED;
     case "wake-consumed":
       return SystemBootstrapEventKind.WAKE_CONSUMED;
+    case "run-account-unknown":
+      return SystemBootstrapEventKind.RUN_ACCOUNT_UNKNOWN;
+    case "account-pause-ended":
+      return SystemBootstrapEventKind.ACCOUNT_PAUSE_ENDED;
     case "run-failed":
       return SystemBootstrapEventKind.RUN_FAILED;
     case "run-superseded":
@@ -162,7 +191,9 @@ function toProtoEvent(event: SystemBootstrapEvent): SystemBootstrapEventKind {
 function currentRunTag(
   state: SystemBootstrapState,
 ): SystemBootstrapRunTag | null {
-  if (state.status === "running") return state.run;
+  if (state.status === "running" || state.status === "awaiting-account") {
+    return state.run;
+  }
   if (state.status === "waiting") return state.attempt?.run ?? null;
   return null;
 }
@@ -245,6 +276,16 @@ function decodeSystemBootstrapState(
               : undefined,
         hasCompleted: response.hasCompleted,
         status: "error",
+      };
+    case CoreSystemBootstrapStatus.AWAITING_ACCOUNT:
+      if (!run || event.type !== "run-account-unknown") {
+        throw new Error("Missing run or pause for awaiting-account");
+      }
+      return {
+        hasCompleted: response.hasCompleted,
+        pauseMs: event.pauseMs,
+        run,
+        status: "awaiting-account",
       };
     default:
       throw new Error(

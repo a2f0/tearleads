@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
-import { openReadyContainerTree } from "./contactsContainer";
+import type {
+  ContainerContentsStore,
+  ContainerNode,
+  Tearleads,
+} from "@tearleads/client-sdk";
+import type { UserSystemContainer } from "../../stores/systemContainers";
+import {
+  openReadyContainerTree,
+  resolveContinuityContactsSlot,
+} from "./contactsContainer";
 
 function createFakeSdk(liveHydrationStatus: () => "retired" | "ready") {
   let snapshotCalls = 0;
@@ -86,4 +94,94 @@ test("openReadyContainerTree rejects immediately when the abort signal fires whi
   const callsAfterReject = getSnapshotCalls();
   await new Promise((resolve) => setTimeout(resolve, 40));
   expect(getSnapshotCalls()).toBe(callsAfterReject);
+});
+
+const EARLIER = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as const;
+const CURRENT = "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as const;
+const SEED_BACKED: UserSystemContainer = {
+  icon: "theme:address-book",
+  kind: "contacts",
+  legacySystemSlots: [EARLIER],
+  name: "Contacts",
+  provisionedAtOrganizationCreation: false,
+  systemSlot: CURRENT,
+};
+
+function contactsNode(
+  systemSlot: UserSystemContainer["systemSlot"],
+  status: ContainerNode["syncState"]["status"],
+): ContainerNode {
+  return {
+    id: `contacts-${status}`,
+    kind: "container",
+    name: "Contacts",
+    organizationId: "org-1",
+    parentId: "root-1",
+    syncState: {
+      category: null,
+      lastError: null,
+      pendingAttachmentBytes: 0,
+      pendingAttachmentCount: 0,
+      pendingUpdateCount: 0,
+      refusalCode: null,
+      status,
+    },
+    systemSlot,
+  };
+}
+
+/** The slot Continuity ensures Contacts on, and the copies it moved. */
+async function continuitySlot(
+  nodes: ContainerNode[],
+  options: { readonly createQueued?: boolean } = {},
+) {
+  const moves: Array<[string, string]> = [];
+  const tree: Pick<
+    ContainerContentsStore,
+    "getSnapshot" | "reslotLocalSystemContainer"
+  > = {
+    getSnapshot: () => ({ nodes, ready: true }),
+    reslotLocalSystemContainer: async (id, slot) => {
+      moves.push([id, slot]);
+      const copy = nodes.find((node) => node.id === id);
+      return copy && !options.createQueued
+        ? { ...copy, systemSlot: slot }
+        : null;
+    },
+  };
+  const slot = await resolveContinuityContactsSlot({
+    allowLegacyPersonalContacts: true,
+    contactsSystemContainer: SEED_BACKED,
+    organizationId: "org-1",
+    rootContainerId: "root-1",
+    tree,
+  });
+  return { moves, slot };
+}
+
+test("Continuity moves a Contacts copy the device holds on its own to the current slot before ensuring it", async () => {
+  // Ensuring it queues its upload, and no install uploads the earlier slot.
+  expect(await continuitySlot([contactsNode(EARLIER, "local-only")])).toEqual({
+    moves: [["contacts-local-only", CURRENT]],
+    slot: CURRENT,
+  });
+});
+
+test("Continuity uses the folder the tree holds, and the current slot when it holds none", async () => {
+  // The account's folder on the earlier slot stays where it is.
+  expect(await continuitySlot([contactsNode(EARLIER, "synced")])).toEqual({
+    moves: [],
+    slot: EARLIER,
+  });
+  expect(await continuitySlot([contactsNode(CURRENT, "local-only")])).toEqual({
+    moves: [],
+    slot: CURRENT,
+  });
+  expect(await continuitySlot([])).toEqual({ moves: [], slot: CURRENT });
+  // A copy whose create is already queued cannot move.
+  expect(
+    await continuitySlot([contactsNode(EARLIER, "local-only")], {
+      createQueued: true,
+    }),
+  ).toEqual({ moves: [["contacts-local-only", CURRENT]], slot: EARLIER });
 });

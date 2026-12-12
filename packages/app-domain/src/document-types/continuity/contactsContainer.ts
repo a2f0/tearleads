@@ -1,9 +1,11 @@
-import type { Tearleads } from "@tearleads/client-sdk";
-import { resolveActiveUserSystemContainerSlot } from "../../stores/explorer/ExplorerSystemContainers";
+import type { ContainerContentsStore, Tearleads } from "@tearleads/client-sdk";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { findUserSystemContainerNode } from "../../stores/explorer/ExplorerSystemContainers";
 import {
   CONTACTS_CONTAINER_NAME,
   deriveUserSystemContainers,
   findUserSystemContainer,
+  type UserSystemContainer,
 } from "../../stores/systemContainers";
 
 import { sleepWithAbort, throwIfAborted } from "../../utils/abortable";
@@ -46,6 +48,14 @@ export async function continuityContactsDefinition(sdk: Tearleads) {
       "create Contacts requires an enrolled user encryption key or signing key pair.",
     );
   }
+  // Signed in, Contacts is uploaded, and an install uploads it only on the
+  // slot the epoch-1 key gives. The signing key alone gives the earlier slot,
+  // which is for a copy made before the account exists.
+  if (!epoch1UserEncryptionSecretKey && sdk.session.isAuthenticated) {
+    throw new Error(
+      "create Contacts requires the enrolled user encryption key once signed in.",
+    );
+  }
   const systemContainers = await deriveUserSystemContainers({
     epoch1UserEncryptionSecretKey,
     signingPrivateKey,
@@ -84,6 +94,44 @@ export async function openReadyContainerTree(
   return tree;
 }
 
+/**
+ * The slot to ensure Contacts on: the slot of the folder the tree holds, or
+ * the current slot when it holds none.
+ *
+ * A copy the device holds on its own on an earlier slot is moved to the
+ * current one first. Ensuring it queues its upload, and an install uploads
+ * Contacts only on the current slot: the API keeps one folder per slot, so a
+ * folder uploaded on the earlier one sits beside the folder another install
+ * uploads. The copy keeps its id and documents. One whose create is already
+ * queued cannot move, and keeps its slot.
+ */
+export async function resolveContinuityContactsSlot(input: {
+  readonly allowLegacyPersonalContacts: boolean;
+  readonly contactsSystemContainer: UserSystemContainer;
+  readonly organizationId: string | null | undefined;
+  readonly rootContainerId: string | null | undefined;
+  readonly tree: Pick<
+    ContainerContentsStore,
+    "getSnapshot" | "reslotLocalSystemContainer"
+  >;
+}): Promise<ContainerSystemSlot> {
+  const { contactsSystemContainer, tree } = input;
+  const current = contactsSystemContainer.systemSlot;
+  const held = findUserSystemContainerNode(
+    tree.getSnapshot().nodes,
+    contactsSystemContainer,
+    input.organizationId,
+    input.rootContainerId,
+    { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
+  );
+  const heldSlot = held?.systemSlot ?? current;
+  if (!held || heldSlot === current || held.syncState.status !== "local-only") {
+    return heldSlot;
+  }
+  const moved = await tree.reslotLocalSystemContainer(held.id, current);
+  return moved ? current : heldSlot;
+}
+
 // Use the same identity-scoped Contacts folder as the Contacts mini-app.
 export async function ensureContactsContainer(sdk: Tearleads): Promise<string> {
   const scope = captureContinuityScope(sdk);
@@ -95,14 +143,14 @@ export async function ensureContactsContainer(sdk: Tearleads): Promise<string> {
     ? auth.organizationId !== null &&
       auth.organizationId === auth.defaultOrganizationId
     : true;
-  const contactsSlot =
-    resolveActiveUserSystemContainerSlot(
-      tree.getSnapshot().nodes,
-      contactsSystemContainer,
-      sdk.session.organizationId,
-      sdk.session.containerId,
-      { allowLegacyPersonalContacts: isPersonalOrganization },
-    ) ?? contactsSystemContainer.systemSlot;
+  const contactsSlot = await resolveContinuityContactsSlot({
+    allowLegacyPersonalContacts: isPersonalOrganization,
+    contactsSystemContainer,
+    organizationId: sdk.session.organizationId,
+    rootContainerId: sdk.session.containerId,
+    tree,
+  });
+  scope.assertCurrent();
   const contactsNode = await tree.ensureSystemContainer(
     contactsSlot,
     CONTACTS_CONTAINER_NAME,

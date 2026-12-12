@@ -13,6 +13,9 @@ pub enum SystemBootstrapStatus {
     Ready,
     /// Current provisioning run failed.
     Error,
+    /// A signed-in run could not learn what the account holds; paused
+    /// before asking again.
+    AwaitingAccount,
 }
 
 /// Event for [`SystemBootstrapStatus`].
@@ -40,6 +43,10 @@ pub enum SystemBootstrapEvent {
     WakeConsumed,
     /// Current run failed with an error.
     RunFailed,
+    /// Current run could not learn what the account holds.
+    RunAccountUnknown,
+    /// The pause before asking the account again ended.
+    AccountPauseEnded,
     /// Current run superseded by newer inputs.
     RunSuperseded {
         /// Whether no newer input is available to start immediately.
@@ -126,7 +133,8 @@ const fn bootstrap_completed(snap: SystemBootstrapSnapshot) -> bool {
         SystemBootstrapStatus::Ready => true,
         SystemBootstrapStatus::Waiting
         | SystemBootstrapStatus::Running
-        | SystemBootstrapStatus::Error => snap.has_completed,
+        | SystemBootstrapStatus::Error
+        | SystemBootstrapStatus::AwaitingAccount => snap.has_completed,
     }
 }
 
@@ -281,6 +289,24 @@ pub const fn transition_system_bootstrap(
             use_event_error: false,
             changed: true,
         },
+        SystemBootstrapEvent::RunAccountUnknown if is_current_run => simple_transition(
+            SystemBootstrapStatus::AwaitingAccount,
+            snap.has_completed,
+            true,
+            false,
+        ),
+        // Only the pause the state is in may end it: a timer left over from
+        // an earlier pause carries another run.
+        SystemBootstrapEvent::AccountPauseEnded
+            if matches!(snap.status, SystemBootstrapStatus::AwaitingAccount) && same_run =>
+        {
+            simple_transition(
+                SystemBootstrapStatus::Waiting,
+                snap.has_completed,
+                false,
+                false,
+            )
+        }
         SystemBootstrapEvent::RunFailed if is_current_run => simple_transition(
             SystemBootstrapStatus::Error,
             snap.has_completed,
