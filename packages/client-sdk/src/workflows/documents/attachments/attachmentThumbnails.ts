@@ -90,10 +90,11 @@ async function storeThumbnails(input: {
 export async function generateAttachmentThumbnails(input: {
   readonly blobStore: BlobStore;
   readonly execSql: ExecSql;
+  readonly signal?: AbortSignal | undefined;
   readonly source: AttachmentThumbnailSource;
   readonly thumbnails: BlobThumbnailRuntime | undefined;
 }): Promise<AttachmentThumbnailOutcome> {
-  const { blobStore, execSql, thumbnails } = input;
+  const { blobStore, execSql, signal, thumbnails } = input;
   const { mimeType, source, storageKey } = input.source;
   const renderer = thumbnails?.renderer;
   if (
@@ -109,8 +110,9 @@ export async function generateAttachmentThumbnails(input: {
     source.byteLength > BLOB_THUMBNAIL_MAX_SOURCE_BYTES
       ? null
       : usableRendering(
-          await renderer.render({ edges: EDGES, mimeType, source }),
+          await renderer.render({ edges: EDGES, mimeType, signal, source }),
         );
+  if (signal?.aborted) return "skipped";
   const outcome = await storeThumbnails({
     blobStore,
     execSql,

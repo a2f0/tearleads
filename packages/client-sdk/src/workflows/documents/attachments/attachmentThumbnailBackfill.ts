@@ -54,6 +54,7 @@ async function drawCandidate(
         blobStore,
         execSql,
         source: { mimeType, source, storageKey },
+        signal: input.signal,
         thumbnails,
       });
   } catch (error) {

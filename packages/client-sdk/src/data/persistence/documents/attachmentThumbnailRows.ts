@@ -81,7 +81,8 @@ const CANDIDATES_FROM = `
     SELECT storage_key, mime_type
     FROM document_pending_attachments
   ) AS source
-  WHERE (source.mime_type LIKE 'image/%'
+  WHERE ((source.mime_type LIKE 'image/%'
+          AND source.mime_type <> 'image/svg+xml')
          OR source.mime_type = 'application/pdf')
     AND NOT EXISTS (
       SELECT 1 FROM blob_thumbnails AS thumbnail

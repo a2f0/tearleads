@@ -88,6 +88,10 @@ test("draws nothing while the setting is off, without a renderer, or for other t
         mimeType: "text/plain",
         thumbnails: createThumbnails(renderer).thumbnails,
       },
+      {
+        mimeType: "image/svg+xml",
+        thumbnails: createThumbnails(renderer).thumbnails,
+      },
       { mimeType: null, thumbnails: createThumbnails(renderer).thumbnails },
     ];
 
@@ -223,64 +227,77 @@ test("deleting a source's thumbnails removes the row and every size", async () =
   });
 });
 
-test("orphan reclaim deletes a source's thumbnails with its bytes", async () => {
-  await withDatabase(async (execSql) => {
-    const blobStore = createMemoryBlobStore();
-    await blobStore.writeBytes("orphan", bytes(1));
-    const { renderer } = createRenderer();
-    const { thumbnails } = createThumbnails(renderer);
-    await generateAttachmentThumbnails({
-      blobStore,
-      execSql,
-      source: {
-        mimeType: "image/png",
-        source: createBlobByteSource(bytes(1)),
-        storageKey: "orphan",
-      },
-      thumbnails,
-    });
-    await execSql(
-      "INSERT INTO document_orphan_blob_reclaims (storage_key) VALUES ('orphan')",
-    );
-    const runtime: DocumentsWorkflowRuntimeGroups = {
-      auth: {
-        defaultOrganizationId: null,
-        isAuthenticated: false,
-        organizationId: null,
-        userId: null,
-      },
-      crypto: {
-        encapsulationKeyPair: null,
-        signingFingerprint: null,
-        signingKeyPair: null,
-      },
-      infra: {
+for (const thumbnailStoreFails of [false, true])
+  test(`orphan reclaim deletes a source's thumbnails with its bytes (thumbnail store fails: ${thumbnailStoreFails})`, async () => {
+    await withDatabase(async (execSql) => {
+      const blobStore = createMemoryBlobStore();
+      await blobStore.writeBytes("orphan", bytes(1));
+      const { renderer } = createRenderer();
+      const { thumbnails } = createThumbnails(renderer);
+      const logs: string[] = [];
+      await generateAttachmentThumbnails({
         blobStore,
-        dbStatus: "ready",
-        documentProjectors: defaultDocumentProjectorRegistry,
         execSql,
+        source: {
+          mimeType: "image/png",
+          source: createBlobByteSource(bytes(1)),
+          storageKey: "orphan",
+        },
         thumbnails,
-      },
-      state: {
-        containerId: null,
-        domainScope: createDomainScope(),
-        events: [],
-        online: false,
-      },
-      util: {
-        log: () => undefined,
-        reportSecurityIncident: async () => undefined,
-      },
-    };
+      });
+      await execSql(
+        "INSERT INTO document_orphan_blob_reclaims (storage_key) VALUES ('orphan')",
+      );
+      const runtime: DocumentsWorkflowRuntimeGroups = {
+        auth: {
+          defaultOrganizationId: null,
+          isAuthenticated: false,
+          organizationId: null,
+          userId: null,
+        },
+        crypto: {
+          encapsulationKeyPair: null,
+          signingFingerprint: null,
+          signingKeyPair: null,
+        },
+        infra: {
+          blobStore,
+          dbStatus: "ready",
+          documentProjectors: defaultDocumentProjectorRegistry,
+          execSql,
+          thumbnails,
+        },
+        state: {
+          containerId: null,
+          domainScope: createDomainScope(),
+          events: [],
+          online: false,
+        },
+        util: {
+          log: (message) => logs.push(message),
+          reportSecurityIncident: async () => undefined,
+        },
+      };
+      if (thumbnailStoreFails)
+        thumbnails.store.deleteBytes = async () => {
+          throw new Error("thumbnail store unavailable");
+        };
 
-    await reclaimDocumentOrphanBlobs(runtime);
+      await reclaimDocumentOrphanBlobs(runtime);
 
-    expect(await blobStore.readBytes("orphan")).toBeNull();
-    expect(await thumbnailRows(execSql)).toEqual([]);
-    expect(
-      await thumbnails.store.readBytes(
-        blobThumbnailStorageKey("orphan", "small"),
-      ),
-    ).toBeNull();
+      // The cache never holds up reclaiming its source.
+      expect(await blobStore.readBytes("orphan")).toBeNull();
+      expect(
+        await execSql("SELECT storage_key FROM document_orphan_blob_reclaims"),
+      ).toEqual([]);
+      expect(await thumbnailRows(execSql)).toEqual([]);
+      expect(
+        (await thumbnails.store.readBytes(
+          blobThumbnailStorageKey("orphan", "small"),
+        )) === null,
+      ).toBe(!thumbnailStoreFails);
+      expect(logs.some((message) => message.startsWith("Thumbnails:"))).toBe(
+        thumbnailStoreFails,
+      );
+    });
   });
-});

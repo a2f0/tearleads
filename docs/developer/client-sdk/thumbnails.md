@@ -20,13 +20,16 @@ as `TearleadsOptions.thumbnailRenderer`. Its `render(request)` receives:
 It returns one encoded image per edge, with their shared `mimeType`
 (`RenderedBlobThumbnails`), or `null` when it cannot draw the source. The SDK
 asks it to draw only the types `isBlobThumbnailSourceType` accepts, `image/*`
-and `application/pdf`, and only sources up to 64 MiB. A host without a
+other than SVG and `application/pdf`, and only sources up to 64 MiB. An SVG is
+a document that can carry scripts, not pixels, so it gets none. A host without a
 renderer, such as the CLI, draws nothing.
 
 The SDK hands the renderer attachments other people shared, before anyone
 opens them, so treat every source as untrusted. Draw off the main thread where
 the platform allows, and turn active content off: for PDFs, no script
-evaluation.
+evaluation. Each request carries an optional `signal`, aborted once the drawing
+is no longer wanted (the setting turned off, the database changed, or the
+client disposed); a renderer may stop then, and the SDK discards its result.
 
 A host that passes its own `blobStore` keeps thumbnails in that store under
 their own keys, so they last as long as the attachments beside them.

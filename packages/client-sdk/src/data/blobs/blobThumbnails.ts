@@ -17,10 +17,15 @@ export const BLOB_THUMBNAIL_SIZES: ReadonlyArray<BlobThumbnailSize> = [
 /** A renderer reads its whole source into memory, so larger ones are skipped. */
 export const BLOB_THUMBNAIL_MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 
-/** Images and PDFs get thumbnails: an image itself, a PDF its first page. */
+/**
+ * Images and PDFs get thumbnails: an image itself, a PDF its first page. SVG
+ * is left out: it is a document that can carry scripts and references, not
+ * pixels, and a sharer chooses the type.
+ */
 export function isBlobThumbnailSourceType(mimeType: string | null): boolean {
+  if (mimeType === "application/pdf") return true;
   return (
-    mimeType?.startsWith("image/") === true || mimeType === "application/pdf"
+    mimeType?.startsWith("image/") === true && mimeType !== "image/svg+xml"
   );
 }
 
@@ -46,6 +51,12 @@ export interface BlobThumbnailRenderRequest {
   readonly mimeType: string;
   /** The source's plaintext. */
   readonly source: BlobByteSource;
+  /**
+   * Aborted once the drawing is no longer wanted: the setting was turned off,
+   * the database changed, or the client was disposed. A renderer may stop and
+   * reject; what it returns after that is discarded.
+   */
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface RenderedBlobThumbnails {

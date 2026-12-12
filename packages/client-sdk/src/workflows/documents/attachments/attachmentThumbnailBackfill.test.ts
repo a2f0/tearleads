@@ -20,7 +20,14 @@ import {
 test("backfill draws held committed and pending sources without a record", async () => {
   await withDatabase(async (execSql) => {
     const blobStore = createMemoryBlobStore();
-    for (const key of ["a-photo", "b-pdf", "c-text", "d-pending", "f-done"])
+    for (const key of [
+      "a-photo",
+      "b-pdf",
+      "c-text",
+      "c-vector",
+      "d-pending",
+      "f-done",
+    ])
       await blobStore.writeBytes(key, bytes(1));
     await insertProjectedAttachment(execSql, {
       mimeType: "image/png",
@@ -33,6 +40,11 @@ test("backfill draws held committed and pending sources without a record", async
     await insertProjectedAttachment(execSql, {
       mimeType: "text/plain",
       storageKey: "c-text",
+    });
+    // An SVG is a document, not pixels: it gets no thumbnail.
+    await insertProjectedAttachment(execSql, {
+      mimeType: "image/svg+xml",
+      storageKey: "c-vector",
     });
     await insertPendingAttachment(execSql, {
       mimeType: "image/heic",
@@ -175,5 +187,41 @@ test("a ready row whose file is gone is dropped, so a backfill draws it again", 
         thumbnails,
       }),
     ).not.toBeNull();
+  });
+});
+
+test("a render the pass no longer wants is handed the signal and discarded", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    await blobStore.writeBytes("photo", bytes(1));
+    await insertProjectedAttachment(execSql, {
+      mimeType: "image/png",
+      storageKey: "photo",
+    });
+    const controller = new AbortController();
+    // The setting is turned off, or the database changes, mid-render.
+    const { renderer, requests } = createRenderer(() => {
+      controller.abort();
+      return "draw";
+    });
+    const { thumbnails } = createThumbnails(renderer);
+
+    await backfillAttachmentThumbnails({
+      blobStore,
+      execSql,
+      log: () => undefined,
+      signal: controller.signal,
+      thumbnails,
+    });
+
+    expect(requests.map((request) => request.signal)).toEqual([
+      controller.signal,
+    ]);
+    expect(await thumbnailRows(execSql)).toEqual([]);
+    expect(
+      await thumbnails.store.readBytes(
+        blobThumbnailStorageKey("photo", "small"),
+      ),
+    ).toBeNull();
   });
 });
