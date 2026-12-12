@@ -1,74 +1,50 @@
 import { expect, test } from "bun:test";
 import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
-import {
-  createMockApiClient,
-  createMockRequestFailure,
-  createTestExecSql,
-} from "@tearleads/test-utils";
+import { createTestExecSql } from "@tearleads/test-utils";
 import { DOCUMENT_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
 import { createContainerRevokeManifestFixture } from "../../../../test/helpers/data/containerFixtures";
+import { fixtureHash } from "../../../../test/helpers/data/documentFixtures";
 import {
-  createPendingUpdateRecord,
-  fixtureHash,
-} from "../../../../test/helpers/data/documentFixtures";
-import { createDocumentPurgeProof } from "../../../../test/helpers/workflows/documentPurge";
-import { syncRemoteDocumentWithoutImportValidationForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/documentSync";
+  createDocumentPurgeProof,
+  syncAfterDocumentNotFound,
+} from "../../../../test/helpers/workflows/documentPurge";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
-import type { DocumentSyncApi } from "../../../data/documents/shared/sync/documentSyncTypes";
 import { verifyDocumentWriterProjection } from "../../../data/keyingProjectionVerification";
 import { enforceAccessManifestCheckpoints } from "../../../data/keyingProjectionVerification/checkpoints/accessManifestCheckpointEnforcement";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import { openPrincipalPolicyBundleReader } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 
 test("syncRemoteDocument notifies when submit returns coded document 404", async () => {
-  const { author, resolveProjectionUserKey, secretKey, writerProjection } =
-    await createMaterializedSyncFixture();
+  const fixture = await createMaterializedSyncFixture();
+  const { author, resolveProjectionUserKey, writerProjection } = fixture;
   const deletedDocumentIds: string[] = [];
   const reportedErrors: string[] = [];
   const message = "Document not found";
   const { close, execSql } = await createTestExecSql("deleted-document-sync");
   const purgeProof = await createDocumentPurgeProof(author, writerProjection);
 
-  const synced = await syncRemoteDocument({
-    apiClient: createMockApiClient({
-      getDocumentPurgeProof: async () => purgeProof,
-      getDocumentWriterProjection: async () => {
-        throw new Error("Unexpected writer projection fetch");
-      },
-      syncDocument: async () => {
-        throw new Error("Expected syncDocumentResult to return the failure");
-      },
-      syncDocumentResult: async () => ({
-        kind: "http",
-        method: "POST",
-        path: "mock-request",
-        statusText: "",
-        code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-        message,
-        ok: false,
-        report: () => {
-          reportedErrors.push(message);
-        },
-        status: 404,
-      }),
-    }),
-    author,
-    documentId: writerProjection.documentId,
+  const synced = await syncAfterDocumentNotFound(
+    fixture,
     execSql,
-    localVersionVector: null,
-    onRemoteDocumentDeleted: async ({ commitPurgeProof, documentId }) => {
-      if (!commitPurgeProof) {
-        throw new Error("Expected a verified purge-proof commit");
-      }
-      await commitPurgeProof(execSql);
-      deletedDocumentIds.push(documentId);
+    {
+      code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+      endpoint: "submit",
+      getDocumentPurgeProof: async () => purgeProof,
+      message,
+      report: () => {
+        reportedErrors.push(message);
+      },
     },
-    pendingUpdates: [createPendingUpdateRecord()],
-    resolveProjectionUserKey,
-    resolveWriterPublicKey: async () => null,
-    targetSecretKey: secretKey,
-    writerProjection,
-  });
+    {
+      onRemoteDocumentDeleted: async ({ commitPurgeProof, documentId }) => {
+        if (!commitPurgeProof) {
+          throw new Error("Expected a verified purge-proof commit");
+        }
+        await commitPurgeProof(execSql);
+        deletedDocumentIds.push(documentId);
+      },
+    },
+  );
 
   expect(synced).toBeNull();
   expect(deletedDocumentIds).toEqual([writerProjection.documentId]);
@@ -85,14 +61,8 @@ test("syncRemoteDocument notifies when submit returns coded document 404", async
 });
 
 test("purge citing a pre-revocation head withholds deletion without an integrity claim", async () => {
-  const {
-    author,
-    projection,
-    resolveProjectionUserKey,
-    secretKey,
-    signingPublicKey,
-    writerProjection,
-  } = await createMaterializedSyncFixture();
+  const fixture = await createMaterializedSyncFixture();
+  const { author, projection, signingPublicKey, writerProjection } = fixture;
   const purgeContainerManifest = projection.path.at(-1);
   if (!purgeContainerManifest) {
     throw new Error("Expected purge container projection");
@@ -120,40 +90,6 @@ test("purge citing a pre-revocation head withholds deletion without an integrity
   const { close, execSql } = await createTestExecSql(
     "purge-proof-newer-container-checkpoint",
   );
-  const syncWithProof = (
-    getDocumentPurgeProof: NonNullable<
-      DocumentSyncApi["getDocumentPurgeProof"]
-    >,
-  ) =>
-    syncRemoteDocument({
-      apiClient: createMockApiClient({
-        getDocumentPurgeProof,
-        getDocumentWriterProjection: async () => {
-          throw new Error("Expected getDocumentWriterProjectionResult");
-        },
-        getDocumentWriterProjectionResult: async () =>
-          createMockRequestFailure({
-            method: "GET",
-            code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-            message: "Document not found",
-            status: 404,
-          }),
-        syncDocument: async () => {
-          throw new Error("Unexpected syncDocument call");
-        },
-      }),
-      author,
-      documentId: writerProjection.documentId,
-      execSql,
-      localVersionVector: null,
-      onRemoteDocumentDeleted: ({ documentId }) => {
-        deletedDocumentIds.push(documentId);
-      },
-      pendingUpdates: [createPendingUpdateRecord()],
-      resolveProjectionUserKey,
-      resolveWriterPublicKey: async () => null,
-      targetSecretKey: secretKey,
-    });
 
   try {
     await enforceAccessManifestCheckpoints({
@@ -165,11 +101,25 @@ test("purge citing a pre-revocation head withholds deletion without an integrity
 
     let proofFetches = 0;
     await expect(
-      syncWithProof(async (_documentId, options) => {
-        proofFetches += 1;
-        expect(options).toBeUndefined();
-        return purgeProof;
-      }),
+      syncAfterDocumentNotFound(
+        fixture,
+        execSql,
+        {
+          code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+          endpoint: "projection",
+          getDocumentPurgeProof: async (_documentId, options) => {
+            proofFetches += 1;
+            expect(options).toBeUndefined();
+            return purgeProof;
+          },
+          message: "Document not found",
+        },
+        {
+          onRemoteDocumentDeleted: ({ documentId }) => {
+            deletedDocumentIds.push(documentId);
+          },
+        },
+      ),
     ).rejects.toMatchObject({ name: "ProjectionDependencyUnavailableError" });
 
     expect(proofFetches).toBe(1);
@@ -190,13 +140,15 @@ test("purge citing a pre-revocation head withholds deletion without an integrity
 });
 
 test("syncRemoteDocument authenticates an initial purge proof before disclosing checkpoints", async () => {
-  const { author, resolveProjectionUserKey, secretKey, writerProjection } =
-    await createMaterializedSyncFixture();
+  const fixture = await createMaterializedSyncFixture();
   const deletedDocumentIds: string[] = [];
   const { close, execSql } = await createTestExecSql(
     "invalid-purge-proof-sync",
   );
-  const purgeProof = await createDocumentPurgeProof(author, writerProjection);
+  const purgeProof = await createDocumentPurgeProof(
+    fixture.author,
+    fixture.writerProjection,
+  );
   const missingPolicyReference = {
     keyEpoch: 1,
     keyFingerprint: await fixtureHash("missing-purge-policy-key"),
@@ -227,8 +179,12 @@ test("syncRemoteDocument authenticates an initial purge proof before disclosing 
 
   try {
     await expect(
-      syncRemoteDocument({
-        apiClient: createMockApiClient({
+      syncAfterDocumentNotFound(
+        fixture,
+        execSql,
+        {
+          code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+          endpoint: "submit",
           getDocumentPurgeProof: async (_documentId, options) => {
             proofRequests.push(options);
             return {
@@ -236,35 +192,17 @@ test("syncRemoteDocument authenticates an initial purge proof before disclosing 
               authorizingContainerPath: substitutedContainerPath,
             };
           },
-          getDocumentWriterProjection: async () => {
-            throw new Error("Unexpected writer projection fetch");
-          },
-          syncDocument: async () => {
-            throw new Error("Expected syncDocumentResult failure");
-          },
-          syncDocumentResult: async () =>
-            createMockRequestFailure({
-              code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-              message: "Document not found",
-              status: 404,
-            }),
-        }),
-        author,
-        documentId: writerProjection.documentId,
-        execSql,
-        localVersionVector: null,
-        onRemoteDocumentDeleted: ({ documentId }) => {
-          deletedDocumentIds.push(documentId);
+          message: "Document not found",
         },
-        pendingUpdates: [createPendingUpdateRecord()],
-        resolveProjectionUserKey,
-        resolveWriterPublicKey: async () => null,
-        targetSecretKey: secretKey,
-        warmReferencedPrincipalPolicies: async () => {
-          policyWarmerCalls += 1;
+        {
+          onRemoteDocumentDeleted: ({ documentId }) => {
+            deletedDocumentIds.push(documentId);
+          },
+          warmReferencedPrincipalPolicies: async () => {
+            policyWarmerCalls += 1;
+          },
         },
-        writerProjection,
-      }),
+      ),
     ).rejects.toMatchObject({ name: "KeyingVerificationError" });
     expect(deletedDocumentIds).toEqual([]);
     expect(policyWarmerCalls).toBe(0);
@@ -274,207 +212,98 @@ test("syncRemoteDocument authenticates an initial purge proof before disclosing 
   }
 });
 
-test("syncRemoteDocument fails closed on a bare 404 without the deletion code", async () => {
-  // The destructive local teardown must never key off a bare HTTP 404:
-  // proxy/tunnel error pages, deploy-skew route misses, and container-level
-  // lookups all produce one without the document being deleted.
-  const { author, resolveProjectionUserKey, secretKey, writerProjection } =
-    await createMaterializedSyncFixture();
-  const deletedDocumentIds: string[] = [];
-  const reportedErrors: string[] = [];
-  const message = "Document not found";
-  const { close, execSql } = await createTestExecSql("bare-404-sync");
+// The destructive local teardown must never key off a bare HTTP 404:
+// proxy/tunnel error pages, deploy-skew route misses, and container-level
+// lookups all produce one without the document being deleted.
+const failClosedNotFoundCases = [
+  {
+    name: "syncRemoteDocument fails closed on a bare 404 without the deletion code",
+    database: "bare-404-sync",
+    endpoint: "submit",
+    message: "Document not found",
+  },
+  {
+    name: "syncRemoteDocument fails closed on a 404 with an unknown code",
+    code: "some_future_code",
+    database: "unknown-code-404-sync",
+    endpoint: "submit",
+    message: "Not found",
+  },
+  {
+    name: "syncRemoteDocument fails closed on a bare writer-projection 404",
+    database: "bare-404-projection-sync",
+    endpoint: "projection",
+    message: "Document manifest head missing",
+  },
+] as const;
 
-  const synced = await syncRemoteDocument({
-    apiClient: createMockApiClient({
-      getDocumentWriterProjection: async () => {
-        throw new Error("Unexpected writer projection fetch");
-      },
-      syncDocument: async () => {
-        throw new Error("Expected syncDocumentResult to return the failure");
-      },
-      syncDocumentResult: async () => ({
-        kind: "http",
-        method: "POST",
-        path: "mock-request",
-        statusText: "",
-        message,
-        ok: false,
-        report: () => {
-          reportedErrors.push(message);
+for (const { database, name, ...notFound } of failClosedNotFoundCases) {
+  test(name, async () => {
+    const fixture = await createMaterializedSyncFixture();
+    const deletedDocumentIds: string[] = [];
+    const reportedErrors: string[] = [];
+    const { close, execSql } = await createTestExecSql(database);
+
+    try {
+      const synced = await syncAfterDocumentNotFound(
+        fixture,
+        execSql,
+        {
+          ...notFound,
+          report: () => {
+            reportedErrors.push(notFound.message);
+          },
         },
-        status: 404,
-      }),
-    }),
-    author,
-    documentId: writerProjection.documentId,
-    execSql,
-    localVersionVector: null,
-    onRemoteDocumentDeleted: ({ documentId }) => {
-      deletedDocumentIds.push(documentId);
-    },
-    pendingUpdates: [createPendingUpdateRecord()],
-    resolveProjectionUserKey,
-    resolveWriterPublicKey: async () => null,
-    targetSecretKey: secretKey,
-    writerProjection,
-  });
-  close();
-
-  expect(synced).toBeNull();
-  expect(deletedDocumentIds).toEqual([]);
-  expect(reportedErrors).toEqual([message]);
-});
-
-test("syncRemoteDocument fails closed on a 404 with an unknown code", async () => {
-  const { author, resolveProjectionUserKey, secretKey, writerProjection } =
-    await createMaterializedSyncFixture();
-  const deletedDocumentIds: string[] = [];
-  const reportedErrors: string[] = [];
-  const message = "Not found";
-  const { close, execSql } = await createTestExecSql("unknown-code-404-sync");
-
-  const synced = await syncRemoteDocument({
-    apiClient: createMockApiClient({
-      getDocumentWriterProjection: async () => {
-        throw new Error("Unexpected writer projection fetch");
-      },
-      syncDocument: async () => {
-        throw new Error("Expected syncDocumentResult to return the failure");
-      },
-      syncDocumentResult: async () => ({
-        kind: "http",
-        method: "POST",
-        path: "mock-request",
-        statusText: "",
-        code: "some_future_code",
-        message,
-        ok: false,
-        report: () => {
-          reportedErrors.push(message);
+        {
+          onRemoteDocumentDeleted: ({ documentId }) => {
+            deletedDocumentIds.push(documentId);
+          },
         },
-        status: 404,
-      }),
-    }),
-    author,
-    documentId: writerProjection.documentId,
-    execSql,
-    localVersionVector: null,
-    onRemoteDocumentDeleted: ({ documentId }) => {
-      deletedDocumentIds.push(documentId);
-    },
-    pendingUpdates: [createPendingUpdateRecord()],
-    resolveProjectionUserKey,
-    resolveWriterPublicKey: async () => null,
-    targetSecretKey: secretKey,
-    writerProjection,
-  });
-  close();
+      );
 
-  expect(synced).toBeNull();
-  expect(deletedDocumentIds).toEqual([]);
-  expect(reportedErrors).toEqual([message]);
-});
+      expect(synced).toBeNull();
+      expect(deletedDocumentIds).toEqual([]);
+      expect(reportedErrors).toEqual([notFound.message]);
+    } finally {
+      close();
+    }
+  });
+}
 
 test("syncRemoteDocument notifies when writer projection returns coded document 404", async () => {
-  const { author, resolveProjectionUserKey, secretKey, writerProjection } =
-    await createMaterializedSyncFixture();
+  const fixture = await createMaterializedSyncFixture();
   const deletedDocumentIds: string[] = [];
   const reportedErrors: string[] = [];
   const message = "Document not found";
   const { close, execSql } = await createTestExecSql(
     "deleted-document-projection-sync",
   );
-  const purgeProof = await createDocumentPurgeProof(author, writerProjection);
-
-  const synced = await syncRemoteDocument({
-    apiClient: createMockApiClient({
-      getDocumentPurgeProof: async () => purgeProof,
-      getDocumentWriterProjection: async () => {
-        throw new Error("Expected getDocumentWriterProjectionResult");
-      },
-      getDocumentWriterProjectionResult: async () => ({
-        kind: "http",
-        method: "GET",
-        path: "mock-request",
-        statusText: "",
-        code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-        message,
-        ok: false,
-        report: () => {
-          reportedErrors.push(message);
-        },
-        status: 404,
-      }),
-      syncDocument: async () => {
-        throw new Error("Unexpected syncDocument call");
-      },
-    }),
-    author,
-    documentId: writerProjection.documentId,
-    execSql,
-    localVersionVector: null,
-    onRemoteDocumentDeleted: ({ documentId }) => {
-      deletedDocumentIds.push(documentId);
-    },
-    pendingUpdates: [createPendingUpdateRecord()],
-    resolveProjectionUserKey,
-    resolveWriterPublicKey: async () => null,
-    targetSecretKey: secretKey,
-  });
-
-  expect(synced).toBeNull();
-  expect(deletedDocumentIds).toEqual([writerProjection.documentId]);
-  expect(reportedErrors).toEqual([]);
-  close();
-});
-
-test("syncRemoteDocument fails closed on a bare writer-projection 404", async () => {
-  const { author, resolveProjectionUserKey, secretKey, writerProjection } =
-    await createMaterializedSyncFixture();
-  const deletedDocumentIds: string[] = [];
-  const reportedErrors: string[] = [];
-  const message = "Document manifest head missing";
-  const { close, execSql } = await createTestExecSql(
-    "bare-404-projection-sync",
+  const purgeProof = await createDocumentPurgeProof(
+    fixture.author,
+    fixture.writerProjection,
   );
 
-  const synced = await syncRemoteDocument({
-    apiClient: createMockApiClient({
-      getDocumentWriterProjection: async () => {
-        throw new Error("Expected getDocumentWriterProjectionResult");
-      },
-      getDocumentWriterProjectionResult: async () => ({
-        kind: "http",
-        method: "GET",
-        path: "mock-request",
-        statusText: "",
-        message,
-        ok: false,
-        report: () => {
-          reportedErrors.push(message);
-        },
-        status: 404,
-      }),
-      syncDocument: async () => {
-        throw new Error("Unexpected syncDocument call");
-      },
-    }),
-    author,
-    documentId: writerProjection.documentId,
+  const synced = await syncAfterDocumentNotFound(
+    fixture,
     execSql,
-    localVersionVector: null,
-    onRemoteDocumentDeleted: ({ documentId }) => {
-      deletedDocumentIds.push(documentId);
+    {
+      code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+      endpoint: "projection",
+      getDocumentPurgeProof: async () => purgeProof,
+      message,
+      report: () => {
+        reportedErrors.push(message);
+      },
     },
-    pendingUpdates: [createPendingUpdateRecord()],
-    resolveProjectionUserKey,
-    resolveWriterPublicKey: async () => null,
-    targetSecretKey: secretKey,
-  });
+    {
+      onRemoteDocumentDeleted: ({ documentId }) => {
+        deletedDocumentIds.push(documentId);
+      },
+    },
+  );
 
   expect(synced).toBeNull();
-  expect(deletedDocumentIds).toEqual([]);
-  expect(reportedErrors).toEqual([message]);
+  expect(deletedDocumentIds).toEqual([fixture.writerProjection.documentId]);
+  expect(reportedErrors).toEqual([]);
   close();
 });
