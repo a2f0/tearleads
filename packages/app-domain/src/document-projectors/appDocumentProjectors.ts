@@ -29,6 +29,8 @@ import { contactClientProjection } from "./contactClientProjection";
 import { organizationProfileDocumentProjectorDefinition } from "./organizationProfileDocumentProjector";
 
 // A kind with a photo gallery reads its attachments to resolve its avatar.
+// These kinds must match the Rust projector's `avatar_gallery_slot`;
+// `projectorsAvatar.test.ts` lists them.
 function withAvatarInput(
   definition: AppDocumentProjectorDefinition,
 ): AppDocumentProjectorDefinition {

@@ -248,10 +248,16 @@ test("document avatar takes precedence over custom icon in info header and displ
 });
 
 test("photo-capable document without an avatar renders its custom icon in the info header", async () => {
+  // A list summary may still name a removed avatar; the loaded info decides.
   const view = renderDocumentInfoPanel({
-    avatarBlobStore: null,
+    avatarBlobStore: avatarBlobStore("blob-stale"),
     fallbackDocumentSummary: {
       ...documentSummary,
+      avatar: {
+        byteLength: 4,
+        mimeType: "image/png",
+        storageKey: "blob-stale",
+      },
       documentKind: "tool",
       icon: "phosphor:star",
     },
@@ -280,8 +286,8 @@ test("photo-capable document without an avatar renders its custom icon in the in
   });
 
   await view.findByText("General Details");
+  await waitFor(() => expect(getHeaderIcon(view)).toBe("phosphor:star"));
   expect(view.container.querySelector(".mini-app-header img")).toBeNull();
-  expect(getHeaderIcon(view)).toBe("phosphor:star");
 
   openIconTab(view);
   expect(
