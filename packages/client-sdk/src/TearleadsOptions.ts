@@ -74,4 +74,9 @@ export interface TearleadsOptions {
    * drawing off.
    */
   thumbnailRenderer?: BlobThumbnailRenderer | undefined;
+  /**
+   * The device's saved thumbnail setting, applied before any database opens so
+   * nothing is drawn while it loads. Defaults to on.
+   */
+  thumbnailsEnabled?: boolean | undefined;
 }

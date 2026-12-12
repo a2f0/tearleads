@@ -54,6 +54,17 @@ export class Thumbnails {
     this.state = initialThumbnailBackfillState(this.drawing);
   }
 
+  /** @internal The client's thumbnails, from its construction options. */
+  static fromOptions(options: {
+    readonly thumbnailRenderer?: BlobThumbnailRenderer | undefined;
+    readonly thumbnailsEnabled?: boolean | undefined;
+  }): Thumbnails {
+    return new Thumbnails(
+      options.thumbnailRenderer ?? null,
+      options.thumbnailsEnabled ?? true,
+    );
+  }
+
   /** The device setting, whether or not this host can draw. */
   get enabled(): boolean {
     return this.setting;

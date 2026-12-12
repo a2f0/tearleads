@@ -40,15 +40,16 @@ their own keys, so they last as long as the attachments beside them.
 
 `tearleads.thumbnails`
 ([`Thumbnails`](../../../packages/client-sdk/src/client/blobs/thumbnails.ts))
-holds the per-device setting. It starts on; the host persists the user's
-choice and applies it with `setEnabled(enabled)`. While it is on and a
-renderer is present:
+holds the per-device setting. The host persists the user's choice, passes it
+as `thumbnailsEnabled` (on by default) when it creates the client, so nothing
+is drawn before it is applied, and applies changes with `setEnabled(enabled)`.
+While it is on and a renderer is present:
 
 - Committing an upload or a download queues its thumbnails. Queued draws run
-  one at a time in the background and read each source back from the blob
-  store. The upload or sync does not wait for them. Draws still queued when
-  the setting or the open database changes, or the client is disposed, write
-  nothing.
+  one at a time in the background, beside any backfill pass rather than after
+  it, and read each source back from the blob store. The upload or sync does
+  not wait for them. Draws still queued when the setting or the open database
+  changes, or the client is disposed, write nothing.
 - A backfill pass draws every held attachment that has no thumbnail record.
   It runs when a database opens or the setting is turned on.
   `requestBackfill()` starts a pass, or one more after the pass under way.

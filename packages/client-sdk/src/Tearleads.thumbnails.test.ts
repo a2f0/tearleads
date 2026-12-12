@@ -68,3 +68,49 @@ test("the client backfills an identity's held attachments into its thumbnail nam
     await close();
   }
 });
+
+test("a client started with the setting off draws nothing when its database opens", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "tearleads-thumbnails-off",
+  );
+  let renders = 0;
+  const sdk = new Tearleads({
+    blobStoreFactory: () => createMemoryBlobStore(),
+    database: { execSql, id: "tearleads-thumbnails-off" },
+    logger: quietLogger,
+    thumbnailRenderer: {
+      render: async (request) => {
+        renders += 1;
+        return renderer.render(request);
+      },
+    },
+    thumbnailsEnabled: false,
+  });
+  try {
+    await sqlDocumentsPersistence.ensureSchema(execSql);
+    await execSql(
+      `INSERT INTO document_attachment_blob_projection (
+        local_id, slot_id, storage_key, mime_type, byte_length, content_sha256,
+        updated_at
+      ) VALUES ('doc', 'slot', 'photo', 'image/png', 1, hex(zeroblob(32)), '')`,
+    );
+    expect(sdk.thumbnails.enabled).toBe(false);
+    await sdk.identity.importSeedPhrase(
+      createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(8)),
+    );
+    await sdk.blobs.store.writeBytes("photo", new Uint8Array([7]));
+    sdk.thumbnails.requestBackfill();
+    expect(sdk.thumbnails.backfill).toEqual({ status: "off" });
+
+    // Turning it on later backfills what was missed.
+    sdk.thumbnails.setEnabled(true);
+    await waitFor(
+      async () => (await sdk.thumbnails.read("photo", "small")) !== null,
+      "Expected turning the setting on to draw the held attachment.",
+    );
+    expect(renders).toBe(1);
+  } finally {
+    sdk.dispose();
+    await close();
+  }
+});

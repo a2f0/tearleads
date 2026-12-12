@@ -141,7 +141,7 @@ export class Tearleads {
     this.apiRequests = options.apiRequestMetrics ?? new ApiRequestMetrics();
     this.apiClient = this.createApiClient(apiBaseUrl, options);
     this.blobs = new Blobs(options.blobStore, options.blobStoreFactory);
-    this.thumbnails = new Thumbnails(options.thumbnailRenderer ?? null);
+    this.thumbnails = Thumbnails.fromOptions(options);
     this.database = new Database(options.database);
     this.documentProjectors = resolveDocumentProjectorRegistry(
       options.documentProjectors,
