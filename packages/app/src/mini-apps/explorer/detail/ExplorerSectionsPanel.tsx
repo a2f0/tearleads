@@ -20,6 +20,10 @@ import { ExplorerBlobBrowserPanel } from "./blob/ExplorerBlobBrowserPanel";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
 import { ExplorerSyncLanesPanel } from "./sync/ExplorerSyncLanesPanel";
 import {
+  type ExplorerRefreshRunStatus,
+  ExplorerSyncRefreshStatus,
+} from "./sync/ExplorerSyncRefreshStatus";
+import {
   type ExplorerDownloadDestinations,
   ExplorerDownloadsPanel,
 } from "./transfers/ExplorerDownloadsPanel";
@@ -70,6 +74,8 @@ interface ExplorerSectionsPanelProps {
   onCancelBlobPick: () => void;
   onPickBlob: (blob: BlobInfo) => void;
   uploadManager: ExplorerUploadManager;
+  /** Explorer's refresh run, shown in the Sync tab beside Rebuild. */
+  refreshRun?: ExplorerRefreshRunStatus | undefined;
 }
 
 // Renders the panel the current route selects; the hub component below owns
@@ -225,6 +231,9 @@ export function ExplorerSectionsPanel(params: ExplorerSectionsPanelProps) {
         className="explorer-sections-tab-panel"
         idPrefix={idPrefix}
       >
+        {activeTab === "sync" && params.refreshRun ? (
+          <ExplorerSyncRefreshStatus run={params.refreshRun} />
+        ) : null}
         <ExplorerSectionsActivePanel {...params} />
       </MiniAppTabPanel>
     </div>

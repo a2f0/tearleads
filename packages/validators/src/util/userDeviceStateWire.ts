@@ -57,7 +57,8 @@ export function sealedUserKeyringBytes(keyEpoch: number): number {
 
 /** A device label's UTF-8 bytes before sealing. */
 export const MAX_USER_DEVICE_LABEL_BYTES = 128;
-export const SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES = 12 + 16;
+/** What sealing adds to a device label or descriptor: nonce and AEAD tag. */
+export const SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES = 12 + 16;
 
 /**
  * A device descriptor (platform and operating system) is canonical JSON of at

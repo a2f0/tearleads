@@ -5,7 +5,7 @@ use tearleads_proto::client::v1::DocumentSearchStringField;
 use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
 use tearleads_proto::viewmodels::v1::{
     DocumentProjectionMode, DocumentValueKind, ProjectDocumentRequest, ProjectDocumentResponse,
-    ProjectorRawFieldEntry, ProjectorRawFieldKind, ProjectorRowMessage,
+    ProjectorAttachmentMessage, ProjectorRawFieldEntry, ProjectorRawFieldKind, ProjectorRowMessage,
     ValidateDocumentValueRequest, ValidateDocumentValueResponse,
 };
 
@@ -291,4 +291,45 @@ fn validate_document_value_covers_all_kinds_and_rejects_unspecified() {
         ),
         ErrorCode::InvalidArgument
     );
+}
+
+#[test]
+fn project_document_state_mode_resolves_the_avatar_a_list_shows() {
+    let photo = ProjectorAttachmentMessage {
+        slot_id: "contact-photos:1".to_owned(),
+        name: "face.jpg".to_owned(),
+        mime_type: Some("image/jpeg".to_owned()),
+        content_sha256: "aa".to_owned(),
+    };
+    let crop = ProjectorAttachmentMessage {
+        slot_id: "avatar-crop:contact-photos:1".to_owned(),
+        name: "aa.png".to_owned(),
+        mime_type: Some("image/png".to_owned()),
+        content_sha256: "cc".to_owned(),
+    };
+    let project = |document_kind: &str, attachments: Vec<ProjectorAttachmentMessage>| {
+        call::<_, ProjectDocumentResponse>(
+            "ProjectDocument",
+            &ProjectDocumentRequest {
+                mode: DocumentProjectionMode::State.into(),
+                document_kind: document_kind.to_owned(),
+                raw_fields: vec![raw_str("avatarPhotoSlotId", "contact-photos:1")],
+                attachments,
+                ..Default::default()
+            },
+        )
+        .avatar_slot_id
+    };
+
+    assert_eq!(
+        project("contact", vec![photo.clone(), crop]).as_deref(),
+        Some("avatar-crop:contact-photos:1")
+    );
+    assert_eq!(
+        project("contact", vec![photo.clone()]).as_deref(),
+        Some("contact-photos:1")
+    );
+    // A gallery kind without an avatar says so; a kind without one says nothing.
+    assert_eq!(project("contact", Vec::new()).as_deref(), Some(""));
+    assert_eq!(project("note", vec![photo]), None);
 }

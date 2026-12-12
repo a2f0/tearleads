@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { WindowMenuProvider } from "@tearleads/windowing";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import {
   createExplorerModel,
-  ExplorerRoutedChromeHarness,
+  renderExplorerRoutedChrome as renderChrome,
 } from "../../../../test/helpers/explorerRoutedChromeTestUtils";
 import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../labels";
@@ -14,14 +13,6 @@ afterEach(() => {
   cleanup();
   localStorage.removeItem(STORAGE_KEY);
 });
-
-function renderChrome(model = createExplorerModel()) {
-  return render(
-    <WindowMenuProvider>
-      <ExplorerRoutedChromeHarness model={model} />
-    </WindowMenuProvider>,
-  );
-}
 
 test("the view switch cycles small rows, large rows, and grid, naming the next view", async () => {
   const view = renderChrome();
@@ -85,7 +76,7 @@ test("the Recovery collection can switch views though it has no container toolba
   );
   expect(
     view.queryByRole("button", {
-      name: EXPLORER_LABELS.documentInfoGetInfoAction,
+      name: EXPLORER_LABELS.createChildFolderAction,
     }),
   ).toBeNull();
 });
@@ -112,7 +103,7 @@ test("an open document hides the view switch", async () => {
   await waitFor(() =>
     expect(
       view.getByRole("button", {
-        name: EXPLORER_LABELS.documentInfoGetInfoAction,
+        name: EXPLORER_LABELS.documentHistoryAction,
       }),
     ).toBeTruthy(),
   );

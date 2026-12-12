@@ -25,6 +25,32 @@ const AES_GCM_IV_BYTES: usize = 12;
 const AES_GCM_TAG_BYTES: usize = 16;
 const SEALED_OVERHEAD_BYTES: usize = AES_GCM_IV_BYTES + AES_GCM_TAG_BYTES;
 const MAX_DESCRIPTOR_OS_BYTES: usize = 64;
+/// Format characters, general category `Cf` as of Unicode 16.0, listed so this
+/// and `userDeviceDescriptor.ts` refuse the same characters whatever Unicode
+/// version their runtime ships.
+const FORMAT_CHAR_RANGES: &[(char, char)] = &[
+    ('\u{ad}', '\u{ad}'),
+    ('\u{600}', '\u{605}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{6dd}', '\u{6dd}'),
+    ('\u{70f}', '\u{70f}'),
+    ('\u{890}', '\u{891}'),
+    ('\u{8e2}', '\u{8e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
 const PAIRING_DESCRIPTOR_HKDF_SALT: &[u8] = b"tearleads.device-pairing.descriptor.hkdf-salt.v1";
 const PAIRING_DESCRIPTOR_HKDF_INFO: &[u8] = b"tearleads.device-pairing.descriptor.aes-256-gcm.v1";
 
@@ -129,7 +155,8 @@ impl UserDevicePlatform {
 pub struct UserDeviceDescriptor {
     /// Client runtime platform.
     pub platform: UserDevicePlatform,
-    /// Optional trimmed operating-system string (`1..=64` UTF-8 bytes, no control chars).
+    /// Optional trimmed operating-system string (`1..=64` UTF-8 bytes, no
+    /// control or format characters).
     pub os: Option<String>,
 }
 
@@ -143,10 +170,10 @@ impl UserDeviceDescriptor {
             && (os.is_empty()
                 || os.trim() != os
                 || os.len() > MAX_DESCRIPTOR_OS_BYTES
-                || os.bytes().any(|b| b < 0x20 || b == 0x7f))
+                || os.chars().any(is_refused_os_char))
         {
             return Err(SyncError::Protocol(
-                "user device descriptor os must be 1..=64 UTF-8 bytes of trimmed text without control chars".to_owned(),
+                "user device descriptor os must be 1..=64 UTF-8 bytes of trimmed text without control or format chars".to_owned(),
             ));
         }
         let os_val = match &self.os {
@@ -186,6 +213,17 @@ impl UserDeviceDescriptor {
         let canonical = candidate.encode_canonical().ok()?;
         (canonical.as_slice() == bytes).then_some(candidate)
     }
+}
+
+/// A control (`Cc`: C0, DEL, and C1) or format (`Cf`) character. The new
+/// device chooses its operating system name, and approvers and the Devices
+/// list show it, so it may hold neither.
+#[must_use]
+pub(crate) fn is_refused_os_char(ch: char) -> bool {
+    ch.is_control()
+        || FORMAT_CHAR_RANGES
+            .iter()
+            .any(|&(low, high)| (low..=high).contains(&ch))
 }
 
 /// Seals a device display label (`1..=128` UTF-8 bytes) under the user key epoch.

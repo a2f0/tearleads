@@ -16,7 +16,6 @@ import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemS
 import type { MouseEvent } from "react";
 import { ContainerDocumentView } from "../../../document-types/container-views/ContainerDocumentView";
 import { ContainerPrimaryDocumentField } from "../../../document-types/container-views/ContainerPrimaryDocumentField";
-import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../stores/explorer/documentInfo";
 import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
@@ -43,6 +42,7 @@ import {
   type ExplorerDocumentBannerControls,
   ExplorerDocumentDetail,
 } from "./document/ExplorerDocumentDetail";
+import type { ExplorerDocumentMenuOpener } from "./document/ExplorerDocumentHeader";
 import { ExplorerNewStructuredDocumentRoutePanel } from "./document/ExplorerNewStructuredDocumentPanel";
 import {
   ExplorerDocumentRouteDetail,
@@ -51,6 +51,7 @@ import {
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
 import type { ExplorerRecoveryActions } from "./recovery/useExplorerRecoveryDocumentActions";
+import type { ExplorerRefreshRunStatus } from "./sync/ExplorerSyncRefreshStatus";
 import { useExplorerDetailAutoFocus } from "./useExplorerDetailAutoFocus";
 
 interface ExplorerDetailPanelProps {
@@ -69,7 +70,6 @@ interface ExplorerDetailPanelProps {
   canActivateLinkedContainer: boolean;
   canMutateDocumentLinks: boolean;
   canShareWithPeer: boolean;
-  documentAvatarSource: DocumentAvatarSource | null;
   // The open row context menu's target, so the container listing can keep the
   // right-clicked row highlighted while the menu is open (it does not select).
   contextTarget: ExplorerContextMenuTarget | null;
@@ -112,6 +112,7 @@ interface ExplorerDetailPanelProps {
     event: MouseEvent<HTMLElement>,
     containerId: string,
   ) => void;
+  onDocumentContextMenu: ExplorerDocumentMenuOpener;
   onItemContextMenu: (
     event: MouseEvent<HTMLElement>,
     row: ContainerItemRow,
@@ -143,6 +144,8 @@ interface ExplorerDetailPanelProps {
   recoveryActions?: ExplorerRecoveryActions | undefined;
   recoveryCount?: number | undefined;
   refreshError: string | null;
+  /** Explorer's refresh run, for the diagnostics hub's Sync tab. */
+  refreshRun?: ExplorerRefreshRunStatus | undefined;
   route: ExplorerRoute;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   selectedDocument: DocumentSummary | undefined;
@@ -256,6 +259,7 @@ function renderExplorerRouteDetail(
         openWriteQueueEntryRoute={params.openWriteQueueEntryRoute}
         recoveryActions={params.recoveryActions}
         recoveryCount={params.recoveryCount}
+        refreshRun={params.refreshRun}
         route={route}
         selectDocumentProjection={params.selectDocumentProjection}
         uploadManager={params.uploadManager}
@@ -322,7 +326,6 @@ function renderExplorerRouteDetail(
         attributionUserLabelResolver={params.attributionUserLabelResolver}
         canActivateLinkedContainer={params.canActivateLinkedContainer}
         canMutateDocumentLinks={params.canMutateDocumentLinks}
-        documentAvatarSource={params.documentAvatarSource}
         documentSummaries={params.documentSummaries}
         linkedContainerIdsByDocumentId={params.linkedContainerIdsByDocumentId}
         loadDocumentAttributionRanges={params.loadDocumentAttributionRanges}
@@ -383,6 +386,7 @@ function renderExplorerRouteDetail(
         inTrash={selectedDocumentInTrash}
         logError={params.logError}
         nodes={params.nodes}
+        onOpenMenu={params.onDocumentContextMenu}
         online={params.online}
         initialEditing={params.initialEditingSelectedDocument}
         initialFindQuery={params.initialFindQuery}
@@ -411,7 +415,6 @@ function renderExplorerRouteDetail(
           accessibleOrganizationIds={params.accessibleOrganizationIds}
           onRecoveryChanged={params.onRecoveryChanged}
           containerNodes={params.nodes}
-          documentAvatarSource={params.documentAvatarSource}
           contextTarget={params.contextTarget}
           currentOrganizationId={params.currentOrganizationId}
           currentSigningFingerprint={params.currentSigningFingerprint}

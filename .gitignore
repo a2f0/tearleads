@@ -36,6 +36,8 @@ pkg/
 
 # Terraform
 **/.terraform/
+# Only root stacks commit provider locks; Terraform ignores a child module's.
+terraform/modules/**/.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 *.tfvars

@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { openHeaderGetInfo } from "./explorerGetInfo";
 
 /*
  * Explorer Get Info on a phone. The key/value lists (MiniAppKeyValueList) set
@@ -125,7 +126,7 @@ async function openDocumentInfo(page: Page): Promise<void> {
   await page.goto("/app/explorer");
   await page.getByRole("button", { name: "New Document" }).first().click();
   await page.getByRole("button", { name: "Blood Pressure" }).click();
-  await page.getByRole("button", { name: "Get Info" }).first().click();
+  await openHeaderGetInfo(page, "document");
 }
 
 async function openContainerInfo(page: Page): Promise<void> {

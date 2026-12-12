@@ -4,10 +4,10 @@ import type {
 } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { findLegacyPersonalContactsNode } from "../contactsSlotVersions";
 import {
   allUserSystemContainerSlots,
   CONTACTS_CONTAINER_NAME,
-  findLegacyPersonalContactsNode,
   findUserSystemContainer,
   isTrashSystemContainerNode,
   isUnderForeignSharedRoot,

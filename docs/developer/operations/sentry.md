@@ -166,6 +166,11 @@ Allowed:
 - On clients, API requests that got no response, as coarse warning events and
   breadcrumbs from the reviewed vocabulary in
   [API network failures](../api/api-network-failures.md#reporting-to-sentry).
+- On clients, thumbnails the device failed to draw, as coarse warning events
+  from the reviewed vocabulary in
+  [Attachment thumbnails](../client-sdk/thumbnails.md#anonymous-telemetry),
+  once per kind of failure in a page load. Their timings, and sources drawn or
+  refused, stay on the device.
 - Up to 30 breadcrumbs containing an approved mini-app name and action, plus
   timestamps. These describe attempts/navigation, not successful server commits.
   The trail is cleared when the active identity changes or is locked.
@@ -348,8 +353,11 @@ never enter Bun builds.
 
 Mobile events use `tearleads-android@<git-sha>` or `tearleads-ios@<git-sha>` and
 `staging-app` / `production-app`. Vite emits hidden maps; uploads use
-`app:///assets/` URLs matching the packaged JavaScript frames. Maps are removed
-from `dist` after the upload attempt, including failures. The pinned CLI
+`app:///assets/` URLs matching the packaged JavaScript frames. Rolldown maps no
+chunk that holds only its runtime helpers, so the Sentry assets plugin gives
+that chunk a map onto its own code and fails the build if any other chunk lacks
+one. Maps are removed from `dist` after the upload attempt, including failures.
+The pinned CLI
 [associates matching JavaScript and hidden map filenames](https://github.com/getsentry/sentry-cli/blob/3.8.2/src/utils/sourcemaps.rs#L105)
 and adds references to uploaded artifacts; matching release, dist, and canonical
 URLs provide symbolication without transmitting debug metadata.

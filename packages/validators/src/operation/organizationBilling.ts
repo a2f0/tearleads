@@ -2,7 +2,6 @@ import { z } from "zod";
 import { NativeSubscriptionStoreSchema } from "../billing";
 import { organizationBillingAssignedSeatsRefinement } from "../organizationBillingRefinements";
 import {
-  ErrorResponseSchema,
   isOrganizationBillingHistoryResponse,
   isOrganizationBillingManagementUrlResponse,
   isOrganizationBillingResponse,
@@ -11,9 +10,12 @@ import {
   OrganizationBillingManagementUrlResponseSchema,
   OrganizationBillingResponseSchema,
   OrganizationNativePurchaseEligibilityResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
-import { defineJsonOperation, type RuntimeRefinement } from "./definition";
+import {
+  defineJsonOperation,
+  operationFailures,
+  type RuntimeRefinement,
+} from "./definition";
 import { OrganizationPathParamsSchema } from "./organizations";
 
 export const OrganizationBillingPathParamsSchema = OrganizationPathParamsSchema;
@@ -36,18 +38,6 @@ export type OrganizationBillingNativeEligibilityQuery = z.infer<
   typeof OrganizationBillingNativeEligibilityQuerySchema
 >;
 
-const organizationBillingReadFailureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  404: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
-
-const organizationBillingReadFailureStatuses = [
-  400, 401, 403, 404, 500,
-] as const;
-
 function defineOrganizationBillingReadOperation<
   const Id extends string,
   const Path extends `/${string}`,
@@ -62,8 +52,7 @@ function defineOrganizationBillingReadOperation<
 }) {
   return defineJsonOperation({
     auth: "session",
-    failureResponses: organizationBillingReadFailureResponses,
-    failureStatuses: organizationBillingReadFailureStatuses,
+    ...operationFailures([400, 401, 403, 404, 500]),
     id: input.id,
     method: "GET",
     params: OrganizationBillingPathParamsSchema,
@@ -111,11 +100,7 @@ export const getOrganizationBillingManagementUrlOperation =
 export const getOrganizationNativePurchaseEligibilityOperation =
   defineJsonOperation({
     auth: "session",
-    failureResponses: {
-      ...organizationBillingReadFailureResponses,
-      409: ErrorResponseSchema,
-    },
-    failureStatuses: [400, 401, 403, 404, 409, 500],
+    ...operationFailures([400, 401, 403, 404, 409, 500]),
     id: "organizations.billing.native.eligibility.get",
     summary: "Get native store purchase eligibility",
     description:
@@ -129,11 +114,7 @@ export const getOrganizationNativePurchaseEligibilityOperation =
 
 export const startOrganizationTrialOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    ...organizationBillingReadFailureResponses,
-    409: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "organizations.billing.trial.start",
   summary: "Start an organization trial",
   description:
@@ -148,12 +129,7 @@ export const startOrganizationTrialOperation = defineJsonOperation({
 export const claimNativeOrganizationSubscriptionOperation = defineJsonOperation(
   {
     auth: "session",
-    failureResponses: {
-      ...organizationBillingReadFailureResponses,
-      409: ErrorResponseSchema,
-      503: ErrorResponseSchema,
-    },
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
+    ...operationFailures([400, 401, 403, 404, 409, 500, 503]),
     id: "organizations.billing.native.claim",
     summary: "Claim a native store subscription",
     description:

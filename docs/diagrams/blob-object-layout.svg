@@ -1,24 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="436" viewBox="0 0 600 436" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="436" viewBox="0 0 600 436" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>One blob in the object store</title>
   <desc>A blob is one object, keyed organizations, organization id, blob-stages, stage id; the key is set when the stage is created and kept when a bind promotes it. The object is a 23-byte magic, a 4-byte header length, a canonical JSON header of at most 64 KiB, and AES-256-GCM chunks of 5 MiB plus a 16-byte tag. Every multipart part but the last is the size of the header plus one encrypted chunk, so part 1 is exactly the header and chunk 0 and later parts are equal slices of the rest, crossing chunk boundaries. Each chunk is encrypted under a record key derived from the blob's content key, with an IV derived from the header's base IV and the chunk index, and additional data that binds the organization, blob, record, key epoch, the chunk's index and length, the chunk size and count, the plaintext length, and the header's metadata and nonce-domain hashes.</desc>
   <defs>
     <style>
-      .canvas,.box,.kbox { fill: #ffffff; }
-      .box { stroke: #4b5563; stroke-width: 1.25; }
-      .kbox { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
-      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; }
-      .name { font-size: 14px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 12px; fill: #4b5563; }
-      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .elabel { font-size: 12px; fill: #374151; }
+      .canvas { fill: #ffffff; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .elabel { fill: #555555; font-size: 12px; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box,.kbox { fill: #18181b; }
-        .box,.edge { stroke: #d4d4d8; }
-        .kbox { stroke: #fbbf24; }
-        .colhead,.name { fill: #fafafa; }
-        .meta,.elabel { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
+        .canvas { fill: #242424; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .edge { stroke: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .elabel { fill: #b0b0b0; }
       }
     </style>
   </defs>

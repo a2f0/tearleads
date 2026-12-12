@@ -48,7 +48,7 @@ resource "restapi_object" "main_protection" {
 }
 
 data "external" "database_ready" {
-  program = ["python3", "${path.module}/../../../scripts/waitForPlanetScaleDatabase.py"]
+  program = ["bun", "${path.module}/../../../scripts/waitForPlanetScaleDatabase.ts"]
   query = {
     organization = var.planetscale_organization
     database     = restapi_object.database.id

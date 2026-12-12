@@ -7,7 +7,7 @@ import type {
   DocumentWriterProjectionResponse,
   ListDocumentAttachmentsResponse,
 } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { DEFAULT_DOCUMENT_KIND } from "../../../data/documents/documentConstants";
 import {
   type DocumentBlameRange,
@@ -16,6 +16,10 @@ import {
   type DocumentFieldBlame,
   summarizeDocumentContributors,
 } from "../../../data/documents/editAttribution";
+import {
+  documentAvatarSql,
+  readDocumentListAvatar,
+} from "../../../data/persistence/container-contents/documentAvatarColumn";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import {
   reportAndRethrowKeyingVerificationError,
@@ -45,6 +49,12 @@ import type {
   DocumentInfoRemoteDetails,
   DocumentInfoRemoteMode,
 } from "./documentInfoTypes";
+
+// The avatar the info header shows; absent without one.
+function avatarOf(json: string | null | undefined) {
+  const avatar = readDocumentListAvatar({ avatar: json });
+  return avatar ? { avatar } : {};
+}
 
 export type {
   DocumentInfo,
@@ -167,7 +177,12 @@ async function loadLocalDocumentInfo(input: {
         localId: input.localId,
       }),
       db
-        .select({ updatedAt: documentProjection.updatedAt })
+        .select({
+          avatar: sql<string | null>`${sql.raw(
+            documentAvatarSql('"document_projection"."local_id"'),
+          )}`,
+          updatedAt: documentProjection.updatedAt,
+        })
         .from(documentProjection)
         .where(eq(documentProjection.localId, input.localId))
         .limit(1),
@@ -227,6 +242,7 @@ async function loadLocalDocumentInfo(input: {
       pendingUpdateCount: pendingUpdates.length,
       title: document.title ?? null,
       updatedAt: projectionRows[0]?.updatedAt ?? null,
+      ...avatarOf(projectionRows[0]?.avatar),
     },
   };
 }

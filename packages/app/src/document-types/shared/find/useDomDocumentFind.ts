@@ -14,6 +14,7 @@ import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
   type DocumentFindEvent,
+  type DocumentFindOpenOptions,
   type DocumentFindState,
   INITIAL_DOCUMENT_FIND_STATE,
   transitionDocumentFind,
@@ -32,13 +33,17 @@ import { useDocumentFindToolbarAction } from "./useDocumentFindToolbarAction";
 
 export interface DomDocumentFindModel {
   readonly activeIndex: number;
+  readonly available: boolean;
   readonly close: (reason?: DocumentFindCloseReason) => void;
   readonly focusRevision: number;
   readonly isOpen: boolean;
   readonly matchCase: boolean;
   readonly matchCount: number;
   readonly next: () => void;
-  readonly open: (initialQuery?: string) => void;
+  readonly open: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
   readonly previous: () => void;
   readonly query: string;
   readonly setQuery: (query: string) => void;
@@ -69,8 +74,8 @@ function useDomFindActions(params: {
   const { dispatch, onCloseRestoreFocus, stateRef } = params;
 
   const open = useCallback(
-    (initialQuery?: string) => {
-      dispatch({ initialQuery, type: "opened" });
+    (initialQuery?: string, options?: DocumentFindOpenOptions) => {
+      dispatch({ focus: options?.focus, initialQuery, type: "opened" });
     },
     [dispatch],
   );
@@ -440,6 +445,7 @@ export function useDomDocumentFind(params: {
   return {
     ...actions,
     activeIndex,
+    available: findActive,
     focusRevision: isOpen ? state.focusRevision : 0,
     isOpen,
     matchCase: state.matchCase,

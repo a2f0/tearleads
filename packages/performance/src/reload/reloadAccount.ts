@@ -8,11 +8,11 @@ import {
 import type { ExecSqlClientLike } from "@tearleads/client-sdk/sqlite";
 import { openLocalDatabase } from "../localDatabase";
 import { createSdkHost } from "../sdkHost";
+import { createNote, growNotes } from "./growAccount";
 import { type RequestCount, requestCounts } from "./requestCounts";
 import { requestTotals, settle } from "./settle";
 
 /** Folders or notes created between waits for queued writes to settle. */
-const CREATE_BATCH = 25;
 const SETTLE_TIMEOUT_MS = 300_000;
 const POLL_MS = 25;
 
@@ -91,18 +91,6 @@ async function idle(
   const coordinator = getOrCreateDomainSyncCoordinator(sdk.domainScope);
   if (!(await coordinator.waitForIdle({ timeoutMs })))
     throw new Error("Queued writes did not settle.");
-}
-
-/**
- * Waits for every create in a batch, then fails with the first failure, so
- * none is still writing when the account closes.
- */
-async function allSettled<T>(work: readonly Promise<T>[]): Promise<T[]> {
-  const results = await Promise.allSettled(work);
-  return results.map((result) => {
-    if (result.status === "rejected") throw result.reason;
-    return result.value;
-  });
 }
 
 type DeviceFirstView = ReturnType<Tearleads["deviceFirst"]["open"]>["view"];
@@ -252,75 +240,6 @@ async function start(
   };
 }
 
-/** Creates folders under the root, as the explorer does, until there are `count`. */
-async function createFolders(
-  sdk: Tearleads,
-  rootId: string,
-  folders: string[],
-  count: number,
-  waitIdle: NonNullable<ReloadAccountServices["waitIdle"]>,
-): Promise<void> {
-  const tree = sdk.deviceFirst.open().containerStore;
-  while (folders.length < count) {
-    const first = folders.length;
-    const batch = Math.min(CREATE_BATCH, count - first);
-    const created = await allSettled(
-      Array.from({ length: batch }, (_, offset) =>
-        tree.createChild(rootId, `Folder ${first + offset + 1}`),
-      ),
-    );
-    for (const folder of created) {
-      if (!folder) throw new Error("Folder creation failed.");
-      folders.push(folder.id);
-    }
-    await waitIdle(sdk);
-  }
-}
-
-/** Creates one note as the app does, and syncs it. */
-async function createNote(
-  sdk: Tearleads,
-  containerId: string,
-  position: number,
-): Promise<void> {
-  const note = sdk.containerContents.documentLinks().openDocument({
-    containerId,
-    localId: crypto.randomUUID(),
-    initialText: `Note ${position + 1}`,
-  });
-  if (
-    !(await note.ensureInitialized()) ||
-    !(await note.requestRemoteSyncAndWait())
-  )
-    throw new Error(`Note ${position + 1} did not sync.`);
-}
-
-async function createNotesRange(input: {
-  readonly sdk: Tearleads;
-  readonly folders: readonly string[];
-  readonly start: number;
-  readonly target: number;
-  readonly perFolder: number;
-  readonly waitIdle: NonNullable<ReloadAccountServices["waitIdle"]>;
-}): Promise<number> {
-  let created = input.start;
-  while (created < input.target) {
-    const first = created;
-    const batch = Math.min(CREATE_BATCH, input.target - first);
-    await allSettled(
-      Array.from({ length: batch }, async (_, offset) => {
-        const position = first + offset;
-        const folder = input.folders[Math.floor(position / input.perFolder)];
-        if (!folder) throw new Error("The note's folder is missing.");
-        await createNote(input.sdk, folder, position);
-      }),
-    );
-    created += batch;
-    await input.waitIdle(input.sdk);
-  }
-  return created;
-}
-
 async function runPeerEdits(input: {
   readonly origin: string;
   readonly trustOrigin: string;
@@ -405,6 +324,12 @@ export async function openReloadAccount(
 
   return {
     folders: () => folders.length,
+    /** The running SDK, for work a probe measures without a reload. */
+    running: (): OpenedReloadSdk => current(),
+    /** Waits until the running SDK is idle and its requests have gone quiet. */
+    quiet: (started: number) => waitQuiet(current(), quietMs, started),
+    /** The folder `peerEdit` adds its notes to. */
+    peerFolder: () => folders[0] ?? restored.rootId,
     /** Local SQLite statements so far, across every SDK instance. */
     localSql: () => ({ ...local.measurements }),
     /** Captures normalized local SQLite queries, EXPLAIN flags, and mutation holds. */
@@ -414,19 +339,9 @@ export async function openReloadAccount(
      * until the account holds `count`.
      */
     async grow(count: number, perFolder: number): Promise<void> {
-      const { sdk } = current();
-      await createFolders(
-        sdk,
-        restored.rootId,
-        folders,
-        Math.ceil(count / perFolder),
-        waitIdle,
-      );
-      documents = await createNotesRange({
-        sdk,
-        folders,
-        start: documents,
-        target: count,
+      documents = await growNotes(current().sdk, restored.rootId, folders, {
+        count,
+        documents,
         perFolder,
         waitIdle,
       });

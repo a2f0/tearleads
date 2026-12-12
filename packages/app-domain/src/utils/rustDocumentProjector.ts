@@ -1,4 +1,5 @@
 import type {
+  DocumentAttachment,
   DocumentCalendarCategory,
   DocumentCalendarProjection,
   DocumentCalendarProjectionInput,
@@ -115,6 +116,22 @@ function encodeRows(
   }));
 }
 
+// A null MIME type crosses as an absent optional field.
+function encodeAttachments(
+  attachments: ReadonlyArray<DocumentAttachment> | undefined,
+): Array<{
+  contentSha256: string;
+  mimeType?: string;
+  name: string;
+  slotId: string;
+}> {
+  return (attachments ?? []).map(({ contentSha256, mimeType, name, slotId }) =>
+    mimeType === null
+      ? { contentSha256, name, slotId }
+      : { contentSha256, mimeType, name, slotId },
+  );
+}
+
 function mapValidationIssues(
   issues: ReadonlyArray<{
     readonly field: string;
@@ -145,12 +162,15 @@ function projectRawDocumentState(
   source: Readonly<Record<string, unknown>>,
   rows: ReadonlyArray<DocumentRowSummary> | undefined,
   skipAvatarPhotoField: boolean,
+  attachments?: ReadonlyArray<DocumentAttachment> | undefined,
 ): {
+  readonly avatarSlotId: string | null | undefined;
   readonly fieldValidationIssues: DocumentFieldValidationIssue[];
   readonly structuredFields: Record<string, string>;
   readonly title: string;
 } {
   const response = getRustDocumentProjectorClient().projectDocument({
+    attachments: encodeAttachments(attachments),
     documentKind,
     mode: DocumentProjectionMode.STATE,
     rawFields: encodeRawFields(source, skipAvatarPhotoField),
@@ -162,6 +182,11 @@ function projectRawDocumentState(
     structuredFields[entry.key] = entry.value;
   }
   return {
+    // Absent for a kind without a photo gallery; empty for no avatar.
+    avatarSlotId:
+      response.avatarSlotId === undefined
+        ? undefined
+        : response.avatarSlotId || null,
     fieldValidationIssues: mapValidationIssues(
       response.fieldValidationIssues,
       source,
@@ -184,6 +209,7 @@ export function projectDocumentWithRust(
     input.structuredFields,
     input.rows,
     false,
+    input.attachments,
   );
 }
 

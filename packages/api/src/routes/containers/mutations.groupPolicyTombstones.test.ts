@@ -1,78 +1,37 @@
 import { expect } from "bun:test";
 import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
 import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
 import {
   accessManifestFromResponse,
-  createChild,
-  expectMutationSuccess,
+  arrangeRootChild,
   kekStateFromResponse,
-  listRootContainers,
-  postMutation,
+  shareWithUser,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
 import {
   firstContainerTombstone as firstTombstone,
-  requestSingleContainerParentLane as listContainersForUser,
-  readContainerParentLanePage as readLanePage,
+  readSingleContainerParentLane as readLane,
 } from "../../../test/helpers/containerParentLaneQuery";
-import {
-  buildGrantRequest,
-  buildGroupGrantRequest,
-} from "../../../test/helpers/containerShareRequests";
 import { expectedDiscoveryId } from "../../../test/helpers/discoveryTimestamp";
 import {
-  commitGroupGrant,
-  firstCompoundMutation,
   putGroupPrincipalPolicy,
+  shareWithNewGroup,
 } from "../../../test/helpers/groupPolicyContainerCommits";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { joinOrg } from "../../../test/helpers/organizationMembership";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
 test("PUT /principals/group/:principalId/policy emits tombstones for removed group members", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
+  await joinOrg(created.organizationId, owner, recipient);
+  const { grantedGroup, groupPrincipalId, shared } = await shareWithNewGroup({
+    ancestors: [root.bundle],
+    head: created,
+    members: [{ userId: recipient.userId }],
     parentKekState: root.kekState,
     signer: owner,
   });
-  const createdBundle = accessManifestFromResponse(created);
-  await joinOrg(created.organizationId, owner, recipient);
-  const groupPrincipalId = crypto.randomUUID();
-  const group = await putGroupPrincipalPolicy({
-    actor: owner,
-    members: [{ userId: recipient.userId }],
-    principalId: groupPrincipalId,
-  });
-  const grantedGroup = await commitGroupGrant({
-    actor: owner,
-    buildMutation: ({ policy, reference }) =>
-      buildGroupGrantRequest({
-        parentKekState: root.kekState,
-        previous: createdBundle,
-        previousContainerPath: [root.bundle, createdBundle],
-        previousKekState: kekStateFromResponse(created),
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-      }),
-    containerId: created.containerId,
-    current: group,
-  });
-  const shared = await firstCompoundMutation(grantedGroup);
 
-  const recipientBaselineResponse = await listRootContainers({
-    token: recipient.token,
-  });
-  expect(recipientBaselineResponse.status).toBe(200);
-  const recipientBaseline = await readLanePage(recipientBaselineResponse);
+  const recipientBaseline = await readLane({ token: recipient.token });
   expect(
     recipientBaseline.items.map((container: { id: string }) => container.id),
   ).toContain(created.containerId);
@@ -105,12 +64,10 @@ test("PUT /principals/group/:principalId/policy emits tombstones for removed gro
     version: grantedGroup.policy.version + 1,
   });
 
-  const recipientDeltaResponse = await listRootContainers({
+  const recipientDelta = await readLane({
     token: recipient.token,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(recipientDeltaResponse.status).toBe(200);
-  const recipientDelta = await readLanePage(recipientDeltaResponse);
   expect(
     recipientDelta.items.map((container: { id: string }) => container.id),
   ).not.toContain(created.containerId);
@@ -128,14 +85,11 @@ test("PUT /principals/group/:principalId/policy emits tombstones for removed gro
     updatedAt: firstTombstone(recipientDelta).updatedAt,
   });
 
-  const recipientParentLaneResponse = await listContainersForUser({
+  const recipientParentLane = await readLane({
     parentId: root.kekState.containerId,
     token: recipient.token,
   });
-  expect(recipientParentLaneResponse.status).toBe(200);
-  expect(
-    (await readLanePage(recipientParentLaneResponse)).tombstones,
-  ).toContainEqual({
+  expect(recipientParentLane.tombstones).toContainEqual({
     containerId: created.containerId,
     depth: 1,
     parentId: root.kekState.containerId,
@@ -145,65 +99,33 @@ test("PUT /principals/group/:principalId/policy emits tombstones for removed gro
 });
 
 test("PUT /principals/group/:principalId/policy skips tombstones while direct access remains", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
+  const directShared = await shareWithUser({
+    ancestors: [root.bundle],
+    head: created,
     parentKekState: root.kekState,
-    signer: owner,
-  });
-  const createdBundle = accessManifestFromResponse(created);
-  const directShareRequest = await buildGrantRequest({
-    parentKekState: root.kekState,
-    previous: createdBundle,
-    previousContainerPath: [root.bundle, createdBundle],
-    previousKekState: kekStateFromResponse(created),
     recipient,
     signer: owner,
   });
-  const directShared = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${created.containerId}/share`,
-      request: directShareRequest,
-      token: owner.token,
-    }),
-  );
   const recipientKey = await userRecipientKey(recipient);
-  const groupPrincipalId = crypto.randomUUID();
-  const group = await putGroupPrincipalPolicy({
-    actor: owner,
+  const {
+    grantedGroup,
+    groupPrincipalId,
+    shared: groupShared,
+  } = await shareWithNewGroup({
+    ancestors: [root.bundle],
+    containerManifestHistory: [
+      accessManifestFromResponse(created),
+      accessManifestFromResponse(directShared),
+    ],
+    head: directShared,
     members: [{ userId: recipient.userId }],
-    principalId: groupPrincipalId,
+    parentKekState: root.kekState,
+    signer: owner,
+    userRecipientKeys: [recipientKey],
   });
-  const directSharedBundle = accessManifestFromResponse(directShared);
-  const grantedGroup = await commitGroupGrant({
-    actor: owner,
-    buildMutation: ({ policy, reference }) =>
-      buildGroupGrantRequest({
-        containerManifestHistory: [createdBundle, directSharedBundle],
-        parentKekState: root.kekState,
-        previous: directSharedBundle,
-        previousContainerPath: [root.bundle, directSharedBundle],
-        previousKekState: kekStateFromResponse(directShared),
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-        userRecipientKeys: [recipientKey],
-      }),
-    containerId: created.containerId,
-    current: group,
-  });
-  const groupShared = await firstCompoundMutation(grantedGroup);
 
-  const recipientBaselineResponse = await listRootContainers({
-    token: recipient.token,
-  });
-  expect(recipientBaselineResponse.status).toBe(200);
-  const recipientBaseline = await readLanePage(recipientBaselineResponse);
+  const recipientBaseline = await readLane({ token: recipient.token });
   expect(
     recipientBaseline.items.map((container: { id: string }) => container.id),
   ).toContain(created.containerId);
@@ -236,12 +158,10 @@ test("PUT /principals/group/:principalId/policy skips tombstones while direct ac
     version: grantedGroup.policy.version + 1,
   });
 
-  const recipientDeltaResponse = await listRootContainers({
+  const recipientDelta = await readLane({
     token: recipient.token,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(recipientDeltaResponse.status).toBe(200);
-  const recipientDelta = await readLanePage(recipientDeltaResponse);
   expect(recipientDelta.tombstones).toEqual([]);
   expect(
     recipientDelta.items.map((container: { id: string }) => container.id),

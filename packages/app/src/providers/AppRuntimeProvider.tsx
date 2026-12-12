@@ -5,6 +5,7 @@ import type { AppHostConfig } from "../host/AppHostConfig";
 import { IdentityAutopilot } from "../identity/IdentityAutopilot";
 import { DeviceFirstProvider } from "../stores/device-first/DeviceFirstProvider";
 import { FavoritesProvider } from "../stores/favorites/FavoritesProvider";
+import { SecurityIncidentsProvider } from "../stores/security-incidents/SecurityIncidentsProvider";
 import { BillingProvider } from "./billing/BillingProvider";
 import { CryptoSessionProvider } from "./crypto/CryptoSessionProvider";
 import { DatabaseProvider } from "./db/DatabaseProvider";
@@ -60,36 +61,38 @@ export function AppRuntimeProvider({
                       <UserSystemContainersProvider>
                         <DeviceFirstProvider>
                           <FavoritesProvider>
-                            <SystemBootstrapProvider
-                              enabled={autoProvisionEnabled}
-                            >
-                              <AppRuntimeLifecycleProvider
-                                engineRuntimeMode={engineRuntimeMode}
+                            <SecurityIncidentsProvider>
+                              <SystemBootstrapProvider
+                                enabled={autoProvisionEnabled}
                               >
-                                <IdentityAutopilot
-                                  enabled={autoProvisionEnabled}
+                                <AppRuntimeLifecycleProvider
+                                  engineRuntimeMode={engineRuntimeMode}
                                 >
-                                  {hostConfig.profile.features
-                                    .seedPeerIdentities && (
-                                    <DemoPeerBootstrap
-                                      enabled={autoProvisionEnabled}
-                                    />
-                                  )}
-                                  <BillingProvider>
+                                  <IdentityAutopilot
+                                    enabled={autoProvisionEnabled}
+                                  >
                                     {hostConfig.profile.features
-                                      .panePeerUserIds ? (
-                                      <DemoSeedRunnerProvider>
-                                        {children}
-                                      </DemoSeedRunnerProvider>
-                                    ) : (
-                                      <SeedRunnerProvider>
-                                        {children}
-                                      </SeedRunnerProvider>
+                                      .seedPeerIdentities && (
+                                      <DemoPeerBootstrap
+                                        enabled={autoProvisionEnabled}
+                                      />
                                     )}
-                                  </BillingProvider>
-                                </IdentityAutopilot>
-                              </AppRuntimeLifecycleProvider>
-                            </SystemBootstrapProvider>
+                                    <BillingProvider>
+                                      {hostConfig.profile.features
+                                        .panePeerUserIds ? (
+                                        <DemoSeedRunnerProvider>
+                                          {children}
+                                        </DemoSeedRunnerProvider>
+                                      ) : (
+                                        <SeedRunnerProvider>
+                                          {children}
+                                        </SeedRunnerProvider>
+                                      )}
+                                    </BillingProvider>
+                                  </IdentityAutopilot>
+                                </AppRuntimeLifecycleProvider>
+                              </SystemBootstrapProvider>
+                            </SecurityIncidentsProvider>
                           </FavoritesProvider>
                         </DeviceFirstProvider>
                       </UserSystemContainersProvider>

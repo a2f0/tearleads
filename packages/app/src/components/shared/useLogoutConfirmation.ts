@@ -1,11 +1,9 @@
-import {
-  type DomainScope,
-  purgeOpfsBlobStore,
-  type Session,
-} from "@tearleads/client-sdk";
+import type { DomainScope, Session } from "@tearleads/client-sdk";
 import { useCallback, useReducer } from "react";
 
+import { purgeIdentityBlobStores } from "../../providers/identity/purgeIdentityBlobStores";
 import { clearLocalFavoritesForScope } from "../../stores/favorites/localFavoritesStorage";
+import { clearSecurityIncidentAcknowledgement } from "../../stores/security-incidents/securityIncidentAcknowledgement";
 import { transitionLogoutDialog } from "./logoutDialogMachine";
 
 export interface LogoutOptions {
@@ -54,12 +52,13 @@ async function destroyLocalSessionData(input: {
 
   if (input.current() && input.signingFingerprint) {
     try {
-      await purgeOpfsBlobStore(input.signingFingerprint, input.current);
+      await purgeIdentityBlobStores(input.signingFingerprint, input.current);
     } catch (error: unknown) {
       input.logError("Failed to wipe local blob store", error);
     }
     if (input.current()) {
       clearLocalFavoritesForScope(input.signingFingerprint);
+      clearSecurityIncidentAcknowledgement(input.signingFingerprint);
     }
   }
 }

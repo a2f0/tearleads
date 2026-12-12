@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { cleanup, render } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import * as Identity from "../identity/IdentityProvider";
 import { DiagnosticsIdentityReset } from "./DiagnosticsIdentityReset";
@@ -14,7 +14,7 @@ test("switching or locking identity clears the remote trail without passing iden
       ({ signingFingerprint: fingerprint }) as Identity.IdentityContextValue,
   );
   const clears: unknown[][] = [];
-  const config = createAppHostConfig({
+  const config = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     wsUrl: "ws://localhost",
     diagnostics: {

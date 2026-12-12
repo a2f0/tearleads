@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { render } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { FileViewer } from "../../host/FileViewer";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { FileViewerProvider, useFileViewer } from "./FileViewerProvider";
@@ -13,7 +13,7 @@ function Harness() {
 test("creates one native viewer for the app runtime", () => {
   let created = 0;
   const viewer: FileViewer = { viewFile: async () => undefined };
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost",
     createFileViewer: () => {
       created += 1;

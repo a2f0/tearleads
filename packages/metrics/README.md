@@ -33,7 +33,7 @@ The static engineering, performance, and API surface metrics site at
   [`scripts/checks/countLines.ts`](../../scripts/checks/countLines.ts) for
   test/module classification and Drizzle schema snapshot exclusion
   (`drizzle*/meta/*_snapshot.json`), and additionally tracks generated/data
-  JSON (`docs/openapi.json`, metrics/performance snapshots, formal vectors,
+  JSON (`generated/openapi.json`, metrics/performance snapshots, formal vectors,
   `test-timings.json`) separately in `generated` outside `source` so
   regenerating specs or snapshots does not move hand-authored source counts or
   cleanup-pass deltas.
@@ -50,7 +50,7 @@ The static engineering, performance, and API surface metrics site at
   `packages/api/src/index.ts` before April 2026) and prints its route table.
   An endpoint is one `METHOD /path` pair, with `:param` written as `{param}`
   and `ALL` middleware dropped. Reading the live route table counts every era
-  the same way: `docs/openapi.json` covers every route only from August 2026,
+  the same way: `generated/openapi.json` covers every route only from August 2026,
   and matches the probe on every day since except when an endpoint shipped
   before its spec entry. The file stores each day's endpoint count with the
   endpoints added and removed since the day before; loading it replays those
@@ -102,7 +102,13 @@ When a pass's pull requests have merged:
    and do not need backfilling.
 2. Ship `packages/metrics/data/codebaseLines.json`, and
    `packages/metrics/data/apiSurface.json` when the same run changed it,
-   through `ship-pr` as `chore(metrics): record cleanup passes`.
+   through `ship-pr` as `chore(metrics): record cleanup passes`. The
+   collectors walk `HEAD`'s first-parent history, which on a branch that
+   merged `main` runs through the branch's own commits. So when GitHub
+   reports a conflict in these files, merge the pinned base, rerun step 1
+   with the same `--pr`, `--agent`, and `--effort` flags in a clean
+   checkout detached at the newly fetched `origin/main`, and copy both files
+   over rather than resolving the data by hand.
 3. Once that merges, publish from the updated `main` with
    `scripts/deploy/deployProductionMetrics.sh --skip-terraform`, plus
    `scripts/deploy/deployStagingMetrics.sh --skip-terraform` while staging

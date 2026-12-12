@@ -208,11 +208,11 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
       { label: ENVIRONMENT_LABELS.os, value: formatIdentity(os) },
       {
         label: ENVIRONMENT_LABELS.platform,
-        value: buildInfo?.target ?? UNKNOWN_ENVIRONMENT_VALUE,
+        value: buildInfo.target,
       },
       {
         label: ENVIRONMENT_LABELS.appVersion,
-        value: buildInfo?.version ?? UNKNOWN_ENVIRONMENT_VALUE,
+        value: buildInfo.version,
       },
       // The native build number (Android versionCode / iOS CFBundleVersion),
       // distinct from App Version above: fastlane bumps it per store upload while
@@ -221,7 +221,7 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
       { label: ENVIRONMENT_LABELS.buildNumber, value: buildNumber },
       {
         label: ENVIRONMENT_LABELS.buildCommit,
-        value: buildInfo?.commit ?? UNKNOWN_ENVIRONMENT_VALUE,
+        value: buildInfo.commit,
       },
       // The backend endpoints the shell was built to reach. Both are inlined at
       // build time (VITE_API_BASE_URL and friends), so a release built without
@@ -267,9 +267,10 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
               value: rustEngineMonitorLabel,
             },
           ]),
-      ...Object.entries(buildInfo?.packageVersions ?? {}).map(
-        ([name, version]) => ({ label: `Package: ${name}`, value: version }),
-      ),
+      ...Object.entries(buildInfo.packageVersions).map(([name, version]) => ({
+        label: `Package: ${name}`,
+        value: version,
+      })),
       // Last, and always present: every field above it is a guess derived from
       // this string, so support needs it to check the guesses.
       { label: ENVIRONMENT_LABELS.userAgent, value: userAgent },

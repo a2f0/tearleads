@@ -47,9 +47,9 @@ export interface UserDeviceSummary {
   /** Optional display name sealed under the current key epoch, or null. */
   readonly label: string | null;
   /**
-   * The platform and operating system sealed for the device when it was
-   * added, or null. Whoever added the device vouched for it; it is not
-   * attested.
+   * The platform and operating system sealed for the device, or null. It is
+   * the word of whichever active device last wrote it, when the device was
+   * added or by `updateDescriptor` since; it is not attested.
    */
   readonly descriptor: UserDeviceDescriptor | null;
 }

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   type EngineHostContextValue,
@@ -95,7 +95,7 @@ test("EngineProvider consumes AppHostConfig.createEngineClient and closes on unm
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createEngineClient: async () => created.client,
     wsUrl: "ws://localhost:3001/events",
@@ -136,7 +136,7 @@ test("EngineProvider reports unavailable when hostConfig omits createEngineClien
     return null;
   }
 
-  const hostConfig = createAppHostConfig({
+  const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     wsUrl: "ws://localhost:3001/events",
   });

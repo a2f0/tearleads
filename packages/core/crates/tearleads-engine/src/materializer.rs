@@ -10,7 +10,8 @@ use tearleads_client::repos::calendar::{
 };
 use tearleads_client::repos::documents::{
     DocumentProjectionRecord, delete_contact_projection, delete_document_projection,
-    has_secondary_document_projections, upsert_contact_projection, upsert_document_projection,
+    has_secondary_document_projections, save_document_avatar_projection, upsert_contact_projection,
+    upsert_document_projection,
 };
 use tearleads_client::repos::search::{
     DocumentSearchEntry, delete_document_search_entry, upsert_document_search_entry,
@@ -23,8 +24,9 @@ use crate::crdt::document_shape::{
 };
 use crate::crdt::encode_version_vector;
 use crate::projectors::{
-    DocumentFieldValidationIssue, extract_contact_projection, extract_document_calendar_projection,
-    extract_document_search_projection, project_loro_document_with_projector_rows,
+    AvatarAttachment, DocumentFieldValidationIssue, extract_contact_projection,
+    extract_document_calendar_projection, extract_document_search_projection,
+    project_loro_document_with_projector_rows, resolve_avatar_slot_id,
 };
 
 /// Current document search index schema version (`DOCUMENT_SEARCH_INDEX_VERSION`).
@@ -161,6 +163,20 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
     let snapshot_end_version = encode_version_vector(doc);
     let search_projection = extract_document_search_projection(&state, &attachment_names, &rows);
     let calendar_projection = extract_document_calendar_projection(&state, &rows);
+    let avatar_attachments: Vec<AvatarAttachment<'_>> = attachments
+        .iter()
+        .map(|attachment| AvatarAttachment {
+            slot_id: &attachment.slot_id,
+            name: &attachment.name,
+            mime_type: attachment.mime_type.as_deref(),
+            content_sha256: &attachment.content_sha256,
+        })
+        .collect();
+    let avatar_slot_id = resolve_avatar_slot_id(
+        &state.document_kind,
+        &state.structured_fields,
+        &avatar_attachments,
+    );
 
     run_in_savepoint(storage, "materialize_doc_proj", |tx| {
         upsert_document_projection(
@@ -178,6 +194,9 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
             &state.text,
             Some(attachment_names_json.as_str()),
         )?;
+        // Removes the row of a document with no avatar, including one whose
+        // kind no longer has a photo gallery.
+        save_document_avatar_projection(tx, input.local_id, avatar_slot_id.as_deref())?;
 
         let search_indexed = if let Some(proj) = &search_projection {
             let _ = upsert_document_search_entry(

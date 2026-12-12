@@ -29,7 +29,7 @@ to trace or couples unrelated domains adds slop instead of removing it.
 
 ## Find candidates
 
-Start with `agent-tool deslop` (read-only):
+Start with `agent-tool deslop` (ranking is read-only):
 
 - `agent-tool deslop [path...] [--limit N] [--min-score N] [--include-tests] [--by-dir] [--json]`
   ranks tracked source files in the repository holding the working directory, or
@@ -45,6 +45,10 @@ Start with `agent-tool deslop` (read-only):
 - Pass `--include-tests` as a first-class phase, not an afterthought: test
   helpers, copy-pasted fixtures, and overlapping test files are often the
   largest, lowest-production-risk simplification targets in agent-built codebases.
+- When the repository commits a duplication ratchet
+  (`agent-tool deslop --baseline <file>`), its baseline lists every directory
+  over the threshold with its duplicated lines; lowering those counts is the
+  campaign's measurable result.
 - If the repository's pinned agent-tool lacks the command or flags, run
   `bunx --bun @a2f0/agent-tool@latest deslop`.
 
@@ -118,7 +122,9 @@ not re-propose it.
    the touched surface. Confirm no unexpected build-output, schema, snapshot, or
    warning changes appeared. Rebuild workspace packages (such as a client SDK's
    `dist`) before trusting downstream tests. If behavior changed unintentionally,
-   revert the candidate.
+   revert the candidate. When the repository keeps a duplication ratchet, record
+   the lower counts with `agent-tool deslop --baseline <file> --apply` in the
+   same PR so nothing can copy the removed code back without a reviewed change.
 
 ## Test-suite and fixture consolidation phase
 
@@ -137,9 +143,42 @@ large `test/helpers` directories:
      test cases that exercise the exact same path and assertions without adding
      unique coverage. Never drop security refusals, race/concurrency checks,
      boundary-value cases, or dialect/adapter integration tests.
-3. Prove coverage parity: run the affected test suite before and after, verify
-   the same edge cases and failure modes remain guarded, and ship cohesive test
-   cleanup slices through `ship-pr`.
+3. Prove coverage parity. Running the suite before and after cannot show lost
+   coverage, because a deleted test fails by not running. For every slice that
+   deletes or merges test cases:
+   - **Map each case**: in the PR body, list every deleted or merged case beside
+     the test that now covers its inputs and assertions. A case with no
+     covering test stays.
+   - **Compare coverage**: run the slice's tests with lcov output from the same
+     directory on the base and on the branch (such as
+     `bun test --coverage --coverage-reporter=lcov`,
+     `vitest run --coverage.reporter=lcov`, or `cargo llvm-cov --lcov`), save
+     them as `base.lcov` and `branch.lcov`, then list what stopped running:
+
+     ```sh
+     for side in base branch; do
+       while IFS= read -r record; do
+         case "$record" in
+           SF:*) file=${record#SF:} ;;
+           DA:*,0 | DA:*,0,* | BRDA:*,- | BRDA:*,0) ;;
+           DA:*) entry=${record#DA:}; echo "$file:${entry%%,*}" ;;
+           BRDA:*) entry=${record#BRDA:}; echo "$file:${entry%,*}" ;;
+         esac
+       done < "$side.lcov" | LC_ALL=C sort -u > "$side.lines"
+     done
+     LC_ALL=C comm -23 base.lines branch.lines   # covered on the base, not the branch
+     ```
+
+     Expect no production file in the output, and put the comparison in the PR
+     body. Line numbers stay comparable only while production files are
+     unchanged, so keep test consolidation out of slices that edit production
+     code. Branch records (`BRDA`) compare too when the tool writes them; when
+     it reports only lines and functions, as Bun does, say so.
+   - **Break each merged security assertion**: for a consolidated refusal,
+     access, keying, or signature check, remove or invert the guard it covers,
+     confirm the consolidated test fails, then restore the guard.
+
+   Ship cohesive test cleanup slices through `ship-pr`.
 
 ## Campaign and multi-wave mode
 
@@ -152,19 +191,34 @@ increase **wave throughput** rather than PR size:
    alongside dead-code (`knip`) and architecture checks, and group leads into
    disjoint directory or lens slices (test helpers, high-ratio test directories,
    sibling parametric clones, over-fragmented micro-files, dead surface area).
-   Order slices by `estimated net LOC removed x safety`.
+   Order slices by `duplicated lines removed x safety` (the `dup` column), not
+   by net lines: in a fast-growing repository, removals rarely outpace growth,
+   and what lasts is less duplication where it is densest. Survey again at the
+   start of every wave, because each merged slice reorders the hotspots, and
+   treat any list written down earlier as examples, not the plan.
 2. **Partition disjoint slices per wave**: assign non-overlapping directories or
    modules to parallel workers (or run consecutive waves in one session) so
-   branches do not conflict and each PR stays cohesive and fast to review.
+   branches do not conflict and each PR stays cohesive and fast to review. Ship
+   one slice end to end before fanning out, to measure what a review and a CI
+   run cost: merges stay serial however parallel the work is.
 3. **Ship every slice independently**: each slice gets its own baseline,
    equivalence claim, verification, independent `cross-agent-review`, and
    `ship-pr` merge. Do not stop after one tiny slice when the user requested a
    broad reduction — continue through planned waves until the target scope or
    high-yield backlog is exhausted.
-4. **Track cumulative progress**: keep per-PR accepted/deferred records in each
+4. **Lock in each slice**: cleaned directories fill back up within weeks unless
+   something stops it. Where the repository keeps a duplication ratchet, each
+   slice records its lower counts (`agent-tool deslop --baseline <file> --apply`);
+   where it keeps none, propose one before the second wave. Parallel slices
+   all rewrite that one file: when integrating the base conflicts there, take
+   the base's side (`git checkout --theirs -- <file>` when merging the base,
+   `--ours` during a rebase) and run `--apply` again instead of merging its
+   entries by hand. Starting from the base's entries, the recording reports
+   the slice's own rises, each of which needs a reason.
+5. **Track cumulative progress**: keep per-PR accepted/deferred records in each
    PR body and record remaining campaign slices in a tracking issue (when
-   authorized) or summary report. Do not commit a running ledger file into the
-   repository.
+   authorized) or summary report. Report hotspot counts before and after, not
+   only total lines. Do not commit a running ledger file into the repository.
 
 ## Ship and self-improve
 

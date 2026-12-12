@@ -228,6 +228,7 @@ export const ORG_MANAGER_LABELS = {
   newOrganizationAction: "New Organization",
   organization: "Organization",
   organizationDetailTabsLabel: "Organization detail sections",
+  organizationId: "Organization ID",
   organizations: "Organizations",
   organizationName: "Organization name",
   organizationProfileUnavailable:

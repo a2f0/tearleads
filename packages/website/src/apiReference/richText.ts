@@ -1,7 +1,7 @@
 import GithubSlugger from "github-slugger";
 
 /**
- * Descriptions in docs/openapi.json are plain text with optional backtick
+ * Descriptions in generated/openapi.json are plain text with optional backtick
  * code spans. They render as paragraphs of text, code, and glossary links.
  */
 

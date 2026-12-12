@@ -3,11 +3,16 @@ import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
   encodeVersionVector,
-  exportFullHistorySnapshot,
   exportUpdatesSince,
   importSnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
+import {
+  commitRecoveryCheckpoint,
+  historyCheckpointOf,
+  loadStoredDocument,
+  storeCheckpointedDocument,
+} from "../../../../test/helpers/data/storedDocumentCheckpoints";
 import { sqlDocumentsPersistence } from "./documentsPersistence";
 
 test("recovery aborts on an unrelated tail outside the verified rebuild", async () => {
@@ -18,58 +23,30 @@ test("recovery aborts on an unrelated tail outside the verified rebuild", async 
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const recoveredDocument = await createDocument("tail-gate-base-writer");
     recoveredDocument.getText("text").update("verified base");
-    const recoveredSnapshotBytes = exportFullHistorySnapshot(recoveredDocument);
-    const recoveredSnapshot = bytesToBase64(recoveredSnapshotBytes);
-    const recoveredVersion = encodeVersionVector(recoveredDocument);
-    const initialRecord = {
-      accessEpoch: 1,
-      containerId: "container-1",
-      documentId: "document-1",
-      id: "local-document",
-      snapshotEndVersion: recoveredVersion,
+    const recovered = historyCheckpointOf(recoveredDocument);
+    const initialRecord = await storeCheckpointedDocument(execSql, {
+      checkpoint: recovered,
       text: "verified base",
-    };
-    await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      initialRecord,
-      { endVersionVector: recoveredVersion, snapshot: recoveredSnapshot },
-      undefined,
-      async () => undefined,
-    );
+    });
     const racingDocument = await createDocument("unrelated-tail-writer");
-    importSnapshot(racingDocument, recoveredSnapshotBytes);
+    importSnapshot(racingDocument, base64ToBytes(recovered.snapshot));
     racingDocument.getText("text").update("unverified remote tail");
     const racingUpdate = bytesToBase64(
-      exportUpdatesSince(racingDocument, recoveredVersion),
+      exportUpdatesSince(racingDocument, recovered.endVersionVector),
     );
     await sqlDocumentsPersistence.appendHistoryUpdates(execSql, {
       localId: initialRecord.id,
       origin: "remote",
       updates: [racingUpdate],
     });
-    const expectedRecord = await sqlDocumentsPersistence.loadDocument(
-      execSql,
-      initialRecord.id,
-    );
-    if (!expectedRecord) throw new Error("Expected the stored document");
+    const expectedRecord = await loadStoredDocument(execSql, initialRecord.id);
 
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
-        execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          document: expectedRecord,
-          expectedRecord,
-          historyCheckpoint: {
-            coveredTailIds: [],
-            endVersionVector: recoveredVersion,
-            pruneCoveredLocalState: true,
-            snapshot: recoveredSnapshot,
-          },
-          settleAcceptedPendingOnConflict: false,
-        },
-        async () => undefined,
-      ),
+      commitRecoveryCheckpoint(execSql, {
+        checkpoint: recovered,
+        document: expectedRecord,
+        expectedRecord,
+      }),
     ).rejects.toThrow("unverified history tail");
     expect(
       await sqlDocumentsPersistence.loadHistoryRestoreState(
@@ -77,7 +54,7 @@ test("recovery aborts on an unrelated tail outside the verified rebuild", async 
         initialRecord.id,
       ),
     ).toEqual({
-      snapshot: recoveredSnapshot,
+      snapshot: recovered.snapshot,
       tailUpdates: [{ origin: "remote", updateData: racingUpdate }],
     });
     racingDocument.free();
@@ -96,71 +73,41 @@ test("recovery rejects a same-frontier forged history tail", async () => {
     const genuineDocument = await createDocument("same-frontier-tail-writer");
     genuineDocument.getText("text").update("verified base");
     genuineDocument.commit();
-    const baseVersion = encodeVersionVector(genuineDocument);
-    const baseSnapshot = bytesToBase64(
-      exportFullHistorySnapshot(genuineDocument),
-    );
+    const base = historyCheckpointOf(genuineDocument);
     const forgedDocument = await createDocument("same-frontier-tail-writer");
-    importSnapshot(forgedDocument, base64ToBytes(baseSnapshot));
+    importSnapshot(forgedDocument, base64ToBytes(base.snapshot));
     genuineDocument.getText("text").update("genuine suffix");
     genuineDocument.commit();
-    const recoveredVersion = encodeVersionVector(genuineDocument);
-    const recoveredSnapshot = bytesToBase64(
-      exportFullHistorySnapshot(genuineDocument),
-    );
+    const recovered = historyCheckpointOf(genuineDocument);
     forgedDocument.getText("text").update("forged! suffix");
     forgedDocument.commit();
-    expect(encodeVersionVector(forgedDocument)).toBe(recoveredVersion);
+    expect(encodeVersionVector(forgedDocument)).toBe(
+      recovered.endVersionVector,
+    );
     const forgedUpdate = bytesToBase64(
-      exportUpdatesSince(forgedDocument, baseVersion),
+      exportUpdatesSince(forgedDocument, base.endVersionVector),
     );
-    const initialRecord = {
-      accessEpoch: 1,
-      containerId: "container-1",
-      documentId: "document-1",
-      id: "local-document",
-      snapshotEndVersion: baseVersion,
+    const initialRecord = await storeCheckpointedDocument(execSql, {
+      checkpoint: base,
       text: "verified base",
-    };
-    await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      initialRecord,
-      { endVersionVector: baseVersion, snapshot: baseSnapshot },
-      undefined,
-      async () => undefined,
-    );
+    });
     await sqlDocumentsPersistence.appendHistoryUpdates(execSql, {
       localId: initialRecord.id,
       origin: "remote",
       updates: [forgedUpdate],
     });
-    const expectedRecord = await sqlDocumentsPersistence.loadDocument(
-      execSql,
-      initialRecord.id,
-    );
-    if (!expectedRecord) throw new Error("Expected the stored document");
+    const expectedRecord = await loadStoredDocument(execSql, initialRecord.id);
 
     await expect(
-      sqlDocumentsPersistence.commitDocumentMutation(
-        execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          document: {
-            ...expectedRecord,
-            snapshotEndVersion: recoveredVersion,
-            text: "verified basegenuine suffix",
-          },
-          expectedRecord,
-          historyCheckpoint: {
-            coveredTailIds: [],
-            endVersionVector: recoveredVersion,
-            pruneCoveredLocalState: true,
-            snapshot: recoveredSnapshot,
-          },
-          settleAcceptedPendingOnConflict: false,
+      commitRecoveryCheckpoint(execSql, {
+        checkpoint: recovered,
+        document: {
+          ...expectedRecord,
+          snapshotEndVersion: recovered.endVersionVector,
+          text: "verified basegenuine suffix",
         },
-        async () => undefined,
-      ),
+        expectedRecord,
+      }),
     ).rejects.toThrow("unverified history tail");
     expect(
       await sqlDocumentsPersistence.loadHistoryRestoreState(
@@ -168,7 +115,7 @@ test("recovery rejects a same-frontier forged history tail", async () => {
         initialRecord.id,
       ),
     ).toEqual({
-      snapshot: baseSnapshot,
+      snapshot: base.snapshot,
       tailUpdates: [{ origin: "remote", updateData: forgedUpdate }],
     });
     forgedDocument.free();
@@ -190,45 +137,22 @@ test("recovery fences writers already waiting on the mutation queue", async () =
     await sqlDocumentsPersistence.ensureSchema(execSql);
     const document = await createDocument("recovery-fence-writer");
     document.getText("text").update("recovered");
-    const snapshot = bytesToBase64(exportFullHistorySnapshot(document));
-    const version = encodeVersionVector(document);
-    const initialRecord = {
-      accessEpoch: 1,
-      containerId: "container-1",
-      documentId: "document-1",
-      id: "local-document",
-      snapshotEndVersion: version,
+    const checkpoint = historyCheckpointOf(document);
+    const initialRecord = await storeCheckpointedDocument(execSql, {
+      checkpoint,
       text: "recovered",
-    };
-    await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      initialRecord,
-      { endVersionVector: version, snapshot },
-      undefined,
-      async () => undefined,
-    );
-    const expectedRecord = await sqlDocumentsPersistence.loadDocument(
-      execSql,
-      initialRecord.id,
-    );
-    if (!expectedRecord) throw new Error("Expected the stored document");
+    });
+    const expectedRecord = await loadStoredDocument(execSql, initialRecord.id);
     let signalRecoveryLock = () => {};
     const recoveryLocked = new Promise<void>((resolve) => {
       signalRecoveryLock = resolve;
     });
-    const recovery = sqlDocumentsPersistence.commitDocumentMutation(
+    const recovery = commitRecoveryCheckpoint(
       execSql,
       {
-        acceptedPendingUpdateIds: [],
+        checkpoint,
         document: { ...expectedRecord, recoveryGeneration: 1 },
         expectedRecord,
-        historyCheckpoint: {
-          coveredTailIds: [],
-          endVersionVector: version,
-          pruneCoveredLocalState: true,
-          snapshot,
-        },
-        settleAcceptedPendingOnConflict: false,
       },
       async () => {
         signalRecoveryLock();
@@ -276,7 +200,7 @@ test("recovery fences writers already waiting on the mutation queue", async () =
         execSql,
         initialRecord.id,
       ),
-    ).resolves.toEqual({ snapshot, tailUpdates: [] });
+    ).resolves.toEqual({ snapshot: checkpoint.snapshot, tailUpdates: [] });
     document.free();
   } finally {
     releaseRecovery();

@@ -1,32 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="872" viewBox="0 0 600 872" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="872" viewBox="0 0 600 872" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Registration in one request</title>
   <desc>The device builds and signs the genesis user device state (with genesis device keys and epoch-1 user encryption key), the group and organization policies wrapped to that epoch-1 user encryption key, the root container with a KEK wrapped to Admins, the root metadata document with its content key ML-KEM-1024 wrapped to the root container's signed containerKeyPublicKey and a writer-signed content-key bundle, and the organization's metadata, profile, and system containers. One POST /auth/register commits all of it in a single transaction, and the device then pins the identity, persists the enrollment and epoch-1 key, saves local state, and signs in.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
-    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <marker id="registration-bootstrap-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="registration-bootstrap-key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
     <style>
-      .canvas,.box { fill: #fff; }
-      .band { fill: #f8fafc; }
-      .box,.edge { stroke: #4b5563; }
-      .kedge { stroke: #b45309; stroke-dasharray: 5 3; }
-      .box,.edge,.kedge { stroke-width: 1.25; }
-      .edge,.kedge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .arrowhead-key { fill: #b45309; }
-      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
-      .name { font-size: 15px; font-weight: 600; }
-      .colhead,.name { fill: #111827; }
-      .meta { fill: #4b5563; font-size: 13px; }
-      .mono { fill: #374151; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .kedge { fill: none; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .arrowhead { fill: #555555; }
+      .arrowhead-key { fill: #858581; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box { fill: #18181b; }
-        .band { fill: #242427; }
-        .colhead,.name { fill: #fafafa; }
-        .meta,.arrowhead { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .box,.edge { stroke: #d4d4d8; }
-        .kedge { stroke: #fbbf24; }
-        .arrowhead-key { fill: #fbbf24; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .edge { stroke: #b0b0b0; }
+        .kedge { stroke: #7a7a7a; }
+        .arrowhead { fill: #b0b0b0; }
+        .arrowhead-key { fill: #7a7a7a; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -39,8 +40,8 @@
   <text x="28" y="76" class="meta">Generates genesis device keys and epoch-1 user encryption key secret;</text>
   <text x="28" y="94" class="meta">wraps epoch 1 to genesis device &amp; root recovery key; root-signed v1</text>
 
-  <path d="M148 106 V132" class="kedge" marker-end="url(#key-arrow)"/>
-  <path d="M452 106 V132" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M148 106 V132" class="kedge" marker-end="url(#registration-bootstrap-key-arrow)"/>
+  <path d="M452 106 V132" class="kedge" marker-end="url(#registration-bootstrap-key-arrow)"/>
   <text x="300" y="123" text-anchor="middle" class="meta">epoch-1 user encryption key receives envelopes</text>
 
   <rect x="16" y="134" width="264" height="70" rx="4" class="box"/>
@@ -52,13 +53,13 @@
   <text x="332" y="174" class="meta">Binds both groups' IDs and initial</text>
   <text x="332" y="192" class="meta">heads; envelope for epoch-1 key</text>
 
-  <path d="M148 204 V242" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M148 204 V242" class="kedge" marker-end="url(#registration-bootstrap-key-arrow)"/>
   <text x="160" y="228" class="meta">Admins key wraps the first root KEK</text>
   <rect x="16" y="244" width="264" height="70" rx="4" class="box"/>
   <text x="28" y="265" class="name">Root container</text>
   <text x="28" y="284" class="meta">Signed create with first KEK epoch,</text>
   <text x="28" y="302" class="meta">containerKeyPublicKey, parent none</text>
-  <path d="M280 279 H318" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M280 279 H318" class="kedge" marker-end="url(#registration-bootstrap-key-arrow)"/>
   <rect x="320" y="244" width="264" height="70" rx="4" class="box"/>
   <text x="332" y="265" class="name">Root metadata document</text>
   <text x="332" y="284" class="meta">DEK ML-KEM wrapped to root pubkey;</text>
@@ -69,7 +70,7 @@
   <text x="28" y="370" class="meta">Each with its signed manifest and encrypted documents, such as the roster</text>
   <text x="28" y="388" class="meta">profile and organization profile</text>
 
-  <path d="M320 400 V508" class="edge" marker-end="url(#arrow)"/>
+  <path d="M320 400 V508" class="edge" marker-end="url(#registration-bootstrap-arrow)"/>
   <text x="334" y="426" class="mono">POST /auth/register</text>
   <text x="334" y="445" class="meta">all of the above, signed, with</text>
   <text x="334" y="463" class="meta">the accepted legal terms version</text>
@@ -83,7 +84,7 @@
   <text x="28" y="604" class="meta">policies &amp; roster; verify and store signed manifests,</text>
   <text x="28" y="622" class="meta">KEK state, signed content-key bundles, and encrypted</text>
   <text x="28" y="640" class="meta">initial updates</text>
-  <path d="M392 578 H410" class="edge" marker-end="url(#arrow)"/>
+  <path d="M392 578 H410" class="edge" marker-end="url(#registration-bootstrap-arrow)"/>
   <rect x="412" y="510" width="172" height="144" rx="4" class="box"/>
   <text x="424" y="531" class="name">Refusals</text>
   <text x="424" y="550" class="meta">Known fingerprint:</text>
@@ -93,7 +94,7 @@
   <text x="424" y="630" class="meta">Stale legal terms:</text>
   <text x="424" y="648" class="meta">409 before it starts</text>
 
-  <path d="M320 654 V744" class="edge" marker-end="url(#arrow)"/>
+  <path d="M320 654 V744" class="edge" marker-end="url(#registration-bootstrap-arrow)"/>
   <text x="334" y="680" class="meta">created ids, epochs, committed</text>
   <text x="334" y="698" class="meta">update ids, and a challenge</text>
 
@@ -109,8 +110,8 @@
   <text x="28" y="840" class="meta">4</text>
   <text x="44" y="840" class="meta">Authenticate with the challenge</text>
 
-  <path d="M412 782 H448" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M412 782 H448" class="kedge" marker-end="url(#registration-bootstrap-key-arrow)"/>
   <text x="458" y="787" class="meta">key wrap</text>
-  <path d="M412 812 H448" class="edge" marker-end="url(#arrow)"/>
+  <path d="M412 812 H448" class="edge" marker-end="url(#registration-bootstrap-arrow)"/>
   <text x="458" y="817" class="meta">request or step</text>
 </svg>

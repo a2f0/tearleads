@@ -11,15 +11,12 @@ import {
   BlobAttachmentBindResponseSchema,
   BlobAttachmentDetachResponseSchema,
   BlobMutationFailureResponseSchema,
-  ErrorResponseSchema,
   isBlobAttachmentBindResponse,
   isBlobAttachmentDetachResponse,
   isListDocumentAttachmentsResponse,
   ListDocumentAttachmentsResponseSchema,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 export const BlobAttachmentPathParamsSchema = z.strictObject({
   blobId: z.string(),
@@ -47,17 +44,9 @@ export type DocumentAttachmentsPathParams = z.infer<
 export const bindBlobAttachmentOperation = defineJsonOperation({
   auth: "session",
   body: BlobAttachmentBindRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
+  ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
     409: BlobMutationFailureResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
+  }),
   id: "blobs.attachmentBindings.bind",
   summary: "Bind or replace a blob attachment",
   description:
@@ -77,17 +66,9 @@ export const bindBlobAttachmentOperation = defineJsonOperation({
 export const detachBlobAttachmentOperation = defineJsonOperation({
   auth: "session",
   body: BlobAttachmentDetachRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
+  ...operationFailures([400, 401, 402, 403, 404, 409, 500, 503], {
     409: BlobMutationFailureResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
+  }),
   id: "blobs.attachmentBindings.detach",
   summary: "Detach a blob attachment",
   description:
@@ -102,15 +83,7 @@ export const detachBlobAttachmentOperation = defineJsonOperation({
 
 export const listDocumentAttachmentsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "documents.attachments.list",
   summary: "List active document attachments",
   description:

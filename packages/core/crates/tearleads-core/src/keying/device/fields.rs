@@ -6,7 +6,7 @@ use crate::hash::sha256_bytes;
 use crate::keying::base64::{decode_canonical_base64, decode_canonical_base64_of_length};
 use crate::keying::limits::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES,
-    SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES as SEALED_OVERHEAD_BYTES,
+    SEALED_USER_DEVICE_FIELD_OVERHEAD_BYTES as SEALED_OVERHEAD_BYTES,
 };
 use crate::keying::reader::read_string;
 use crate::keying::{JsRecord, JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode};

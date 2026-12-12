@@ -1,17 +1,12 @@
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { LoroMap } from "@tearleads/loro";
+import type { DocumentAttachment } from "./documentAttachment";
 import type {
   StructuredDocumentShape as FullStructuredDocumentShape,
   StructuredDocumentMap,
-} from "./documentKinds";
+} from "./documentKindTypes";
 
-export interface DocumentAttachment {
-  contentSha256: string;
-  slotId: string;
-  name: string;
-  byteLength: number;
-  mimeType: string | null;
-}
+export type { DocumentAttachment } from "./documentAttachment";
 
 // Attachment helpers only read/write maps, so callers may pass any shape that
 // provides `getMap` (a full structured document included).

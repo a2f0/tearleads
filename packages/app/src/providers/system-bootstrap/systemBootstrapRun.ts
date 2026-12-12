@@ -105,6 +105,25 @@ async function ensureSelfContact(input: {
   return (await contactsStore.ensureSelfContact(selfContact)) !== null;
 }
 
+/**
+ * Whether the session a run started in is still the SDK's. The run's input
+ * is replaced on every runtime publication, so a listing awaited mid-run
+ * outlives its input all the time; only a sign-out or a change of account,
+ * organization or root makes what it then learns belong to another session.
+ * The root matters because the run's listing is read against its children.
+ * A host with no session object is a test double, and counts as unchanged.
+ */
+function sameSession(input: SystemBootstrapRunInput): boolean {
+  const session = input.tearleads.session;
+  const { auth } = input.appData;
+  return (
+    session === undefined ||
+    (session.userId === (auth.userId ?? null) &&
+      session.organizationId === (auth.organizationId ?? null) &&
+      session.containerId === (input.appData.state.containerId ?? null))
+  );
+}
+
 export async function runSystemBootstrap(
   input: SystemBootstrapRunInput,
 ): Promise<boolean> {
@@ -125,6 +144,8 @@ export async function runSystemBootstrap(
     const ensuredContainer = await ensureSystemBootstrapContainer({
       currentOrganizationId: input.appData.auth.organizationId,
       currentRootContainerId: input.appData.state.containerId,
+      isAuthenticated: input.appData.auth.isAuthenticated,
+      isCurrent: () => sameSession(input),
       store: input.containerContentsStore,
       systemContainer,
     });

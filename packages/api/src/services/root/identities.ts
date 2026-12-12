@@ -6,6 +6,7 @@ import {
   findRootIdentityIdByFingerprint,
   getRootIdentity,
 } from "../../workflows/root/identityDetail";
+import { loadRootIdentityDeviceChain } from "../../workflows/root/identityDeviceChain";
 import {
   listRootIdentityOrganizations,
   type RootIdentityOrganization,
@@ -102,6 +103,11 @@ export async function getIdentity(
   }
   return identity;
 }
+
+/** An identity's device chain size, or null when it stores no chain state. */
+export const getIdentityDeviceChain = createDatabaseWorkflowService(
+  loadRootIdentityDeviceChain,
+);
 
 const loadIdentityOrganizations = createDatabaseWorkflowService(
   listRootIdentityOrganizations,

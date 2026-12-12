@@ -5,7 +5,7 @@ import {
   createApiReachabilityProbe,
   openServerEventsSocket,
 } from "@tearleads/api-client";
-import { Blobs } from "./client/blobs";
+import { Blobs, Thumbnails } from "./client/blobs";
 import {
   type ContainerContents,
   createContainerContents,
@@ -23,12 +23,12 @@ import {
   type Organizations,
 } from "./client/organizations";
 import { createRoot, type Root, rootRuntimeOf } from "./client/root";
+import { configureApiClientHooks } from "./client/runtime/apiClientHooks";
 import { ApiVersion } from "./client/runtime/apiVersion";
 import { Database } from "./client/runtime/database";
 import {
   createTearleadsDeviceSupport,
   createTearleadsIdentityFacade,
-  startAutomaticIdentityProvisioning,
   type UserEncryptionKeyHydrator,
 } from "./client/runtime/deviceKeyHydration";
 import { Events } from "./client/runtime/events";
@@ -45,7 +45,7 @@ import {
 } from "./client/securityIncidents";
 import { createSession, sessionLifetime } from "./client/session";
 import {
-  createInstallDeviceHooks,
+  type createInstallDeviceHooks,
   InstallDeviceKeyHolder,
   type UserDevices,
 } from "./client/session/installDevice";
@@ -55,8 +55,6 @@ import {
   type DocumentProjectorRegistry,
   resolveDocumentProjectorRegistry,
 } from "./data/documents/documentKinds";
-import { heldDirectoryCitations } from "./data/persistence/principalPolicy/heldOrganizationDirectories";
-import { createVerifiedManifestCitations } from "./data/persistence/verifiedManifestBundlePersistence";
 import { createDomainScope, type DomainScope } from "./data/shared/domainScope";
 import { createListenerSet } from "./data/shared/listenerSet";
 import type { SecurityIncidentReporter } from "./data/shared/securityIncidents";
@@ -95,6 +93,8 @@ export class Tearleads {
   readonly securityIncidents: SecurityIncidents;
   readonly session: Session;
   readonly syncBillingGate: SyncBillingGate;
+  /** Thumbnails drawn for image and PDF attachments, and the setting for them. */
+  readonly thumbnails: Thumbnails;
   /** The signed-in identity's two-factor authentication. */
   readonly twoFactor: TwoFactor;
   /** The signed-in user's devices: list them, and remove one. */
@@ -110,7 +110,7 @@ export class Tearleads {
   > = () => Promise.reject(new Error("Session is not initialized"));
   private readonly userEncryptionKeyHydrator: UserEncryptionKeyHydrator;
   private readonly documentProjectors: DocumentProjectorRegistry;
-  private readonly disposeSecurityIncidents: () => void;
+  private readonly retireSecurityIncidentScope: () => void;
   private readonly disposeDeviceSupport: () => void;
   private retirePrincipalHistoryProtection = () => {};
   // Tracks the storage/identity pair that owns domain-scoped runtime state.
@@ -141,6 +141,7 @@ export class Tearleads {
     this.apiRequests = options.apiRequestMetrics ?? new ApiRequestMetrics();
     this.apiClient = this.createApiClient(apiBaseUrl, options);
     this.blobs = new Blobs(options.blobStore, options.blobStoreFactory);
+    this.thumbnails = Thumbnails.fromOptions(options);
     this.database = new Database(options.database);
     this.documentProjectors = resolveDocumentProjectorRegistry(
       options.documentProjectors,
@@ -156,10 +157,11 @@ export class Tearleads {
     });
     const security = this.createSecurityIncidents(identityTrustDomain, options);
     this.securityIncidents = security.incidents;
-    this.disposeSecurityIncidents = security.dispose;
+    this.retireSecurityIncidentScope = security.retireScope;
     const deviceSupport = this.createDeviceSupport(
       identityTrustDomain,
       security.report,
+      options,
     );
     this.userEncryptionKeyHydrator = deviceSupport.hydrator;
     this.disposeDeviceSupport = deviceSupport.dispose;
@@ -177,9 +179,8 @@ export class Tearleads {
       options,
       security.report,
       identityTrustDomain,
+      deviceSupport.installHooks,
     );
-    this.commitDeviceSession = (commitInput) =>
-      session.commitDeviceAuthenticatedSession(commitInput);
     this.session = session;
     const runtime = this.createWorkflowRuntime(
       identityTrustDomain,
@@ -187,6 +188,11 @@ export class Tearleads {
       security.report,
     );
     deviceSupport.bindRuntime(runtime, this.network);
+    this.thumbnails.bindRuntime({
+      log: this.log,
+      logError: (message) => this.logError(message),
+      workflowInput: () => runtime.workflowInput(),
+    });
     this.bindTrustedIdentityRuntime(runtime);
     this.runtime = runtime.publicRuntime;
     this.documents = createDocuments({
@@ -220,16 +226,20 @@ export class Tearleads {
   private createDeviceSupport(
     identityTrustDomain: string | null,
     reportSecurityIncident: SecurityIncidentReporter,
+    options: TearleadsOptions,
   ) {
     return createTearleadsDeviceSupport({
       api: this.apiClient,
+      boundUserId: (fingerprint) => this.boundUserId(fingerprint),
       commitAuthenticatedSession: (commitInput) =>
         this.commitDeviceSession(commitInput),
       currentScope: () => this.currentEncryptionKeyScope(this.session),
       database: this.database,
+      deviceDescriptor: options.deviceDescriptor,
       deviceKeys: this.deviceKeys,
       getIdentity: () => this.identity,
       identityTrustDomain,
+      log: this.log,
       logError: this.logError,
       reportSecurityIncident,
       session: () => this.session,
@@ -254,6 +264,7 @@ export class Tearleads {
     options: TearleadsOptions,
     reportSecurityIncident: SecurityIncidentReporter,
     identityTrustDomain: string | null,
+    installHooks: ReturnType<typeof createInstallDeviceHooks>,
   ) {
     const session = createSession({
       identityTrustDomain,
@@ -265,25 +276,7 @@ export class Tearleads {
       logError: this.logError,
       boundUserIdForSigningKey: (signingKeyFingerprint) =>
         this.boundUserId(signingKeyFingerprint),
-      ...createInstallDeviceHooks({
-        api: this.apiClient,
-        boundUserId: (fingerprint) => this.boundUserId(fingerprint),
-        database: this.database,
-        identityTrustDomain,
-        log: this.log,
-        onEnrollmentDeferred: (scope) =>
-          this.userEncryptionKeyHydrator.scheduleDeferredEnrollmentRetry(scope),
-        onUserEncryptionKeysChanged: (scope, secretKeys) => {
-          this.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope);
-          if (secretKeys.length > 0) {
-            this.userEncryptionKeyHydrator.notifyEnrolledKeysReady(
-              scope,
-              secretKeys.length,
-            );
-          }
-        },
-        session: () => this.session,
-      }),
+      ...installHooks,
       deviceKeys: this.deviceKeys,
       onRemoteSyncReset: () => this.rotateDomainScope(),
       onUserDeviceChainSeeded: (seeded) => this.seedUserDeviceChain(seeded),
@@ -294,6 +287,8 @@ export class Tearleads {
     });
     if (options.automaticSessionRenewal !== false)
       this.apiClient.setOnSessionExpired(session.renewExpired);
+    this.commitDeviceSession = (commitInput) =>
+      session.commitDeviceAuthenticatedSession(commitInput);
     return session;
   }
 
@@ -327,40 +322,18 @@ export class Tearleads {
   }
 
   private configureRuntimeHooks(options: TearleadsOptions): void {
-    // Projection reads cite bundles this identity's database already
-    // verified, and the organization directories its policy bundles hold.
-    this.apiClient.setVerifiedManifestCitations(
-      createVerifiedManifestCitations(
-        () => this.database.execSql,
-        heldDirectoryCitations,
-      ),
-    );
-    this.apiClient.setOnError((message) => this.logError(message));
-    // Authoritative host sources own connectivity; callbacks stay reachability hints.
-    this.apiClient.setOnNetworkError(() =>
-      this.network.reportReachability(false),
-    );
-    this.apiClient.setOnNetworkSuccess(() =>
-      this.network.reportReachability(true),
-    );
-    this.apiClient.setOnApiVersion((version) =>
-      this.apiVersion.observe(version),
-    );
-    this.apiClient.setOnNetworkFailure((error) =>
-      this.apiNetworkFailures.notify(error.details),
-    );
-    this.apiClient.setOnPaymentRequired((organizationId) =>
-      this.syncBillingGate.notifyPaymentRequired(organizationId),
-    );
-    if (options.identityProvisioning === "auto") {
-      startAutomaticIdentityProvisioning({
-        database: this.database,
-        generateIdentity: () => this.identity.generate(),
-        hasSigningKeyPair: () =>
-          Boolean(this.identity.signingKeyPair || this.identity.rootIdentity),
-        logError: this.logError,
-      });
-    }
+    configureApiClientHooks({
+      apiClient: this.apiClient,
+      apiVersion: this.apiVersion,
+      database: this.database,
+      identity: this.identity,
+      identityProvisioning: options.identityProvisioning,
+      logError: this.logError,
+      network: this.network,
+      notifyNetworkFailure: (details) =>
+        this.apiNetworkFailures.notify(details),
+      syncBillingGate: this.syncBillingGate,
+    });
   }
 
   private createWorkflowRuntime(
@@ -378,6 +351,7 @@ export class Tearleads {
       getDomainScope: () => this.domainScope,
       identity: this.identity,
       identityTrustDomain,
+      thumbnails: this.thumbnails,
       log: this.log,
       logError: this.logError,
       network: this.network,
@@ -421,6 +395,7 @@ export class Tearleads {
     const syncScopeAndKeys = () => {
       this.syncDomainScope();
       this.keepDeviceKeyForSession(session);
+      this.thumbnails.databaseChanged(this.thumbnailDatabaseKey());
     };
     this.database.subscribe(syncScopeAndKeys);
     this.identity.subscribe(syncScopeAndKeys);
@@ -428,6 +403,7 @@ export class Tearleads {
     // session the host restored, and another identity each drop it.
     session.subscribe(() => this.keepDeviceKeyForSession(session));
     sessionLifetime(session).onBoundary = () => this.rotateDomainScope();
+    this.thumbnails.databaseChanged(this.thumbnailDatabaseKey());
   }
 
   private rotateDomainScope(): void {
@@ -437,6 +413,14 @@ export class Tearleads {
     this.deviceFirst.dispose();
     disposeDomainSyncCoordinator(previous);
     this.events.clear();
+    this.thumbnails.databaseChanged(this.thumbnailDatabaseKey());
+  }
+
+  /** The scope a thumbnail backfill pass belongs to; null without a database. */
+  private thumbnailDatabaseKey(): string | null {
+    return this.database.status === "ready"
+      ? this.currentDomainScopeKey()
+      : null;
   }
 
   private currentEncryptionKeyScope(session: Session) {
@@ -487,12 +471,17 @@ export class Tearleads {
     return this.syncDomainScope();
   }
 
-  /** Tears down background work for the active domain scope. */
+  /**
+   * Tears down background work for the active domain scope. It does not end
+   * the client: the app calls it before each identity change and keeps using
+   * the same client, whose next database or identity starts work again.
+   */
   dispose(): void {
     this.deviceKeys.dispose();
+    this.thumbnails.dispose();
     const coordinator = getOrCreateDomainSyncCoordinator(this.domainScope);
     this.disposeDeviceSupport();
-    this.disposeSecurityIncidents();
+    this.retireSecurityIncidentScope();
     this.retirePrincipalHistoryProtection();
     this.deviceFirst.dispose();
     coordinator.dispose();

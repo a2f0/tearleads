@@ -1,10 +1,8 @@
 import { z } from "zod";
 import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
-  ErrorResponseSchema,
   type ListRecoverableDocumentAttachmentsResponse,
   ListRecoverableDocumentAttachmentsResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import {
   loosePlainObject,
@@ -18,7 +16,11 @@ import {
   safeIntegerHeaderRuntimeRefinement,
 } from "./blobBytes";
 import { BlobDownloadResponseSchema } from "./blobDownloads";
-import { defineHttpOperation, defineJsonOperation } from "./definition";
+import {
+  defineHttpOperation,
+  defineJsonOperation,
+  operationFailures,
+} from "./definition";
 
 export const MAX_RECOVERABLE_DOCUMENT_ATTACHMENTS_PAGE_SIZE = 100;
 
@@ -83,15 +85,7 @@ const RecoverableDocumentAttachmentPathParamsSchema = z.strictObject({
 
 export const listRecoverableDocumentAttachmentsOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "documents.attachments.recoverable.list",
   summary: "List recoverable detached document attachments",
   description:
@@ -108,15 +102,7 @@ export const listRecoverableDocumentAttachmentsOperation = defineJsonOperation({
 export const getRecoverableDocumentAttachmentDownloadOperation =
   defineJsonOperation({
     auth: "session",
-    failureResponses: {
-      400: ErrorResponseSchema,
-      401: SessionFailureResponseSchema,
-      403: ErrorResponseSchema,
-      404: ErrorResponseSchema,
-      409: ErrorResponseSchema,
-      500: ErrorResponseSchema,
-    },
-    failureStatuses: [400, 401, 403, 404, 409, 500],
+    ...operationFailures([400, 401, 403, 404, 409, 500]),
     id: "documents.attachments.recoverable.download.get",
     summary: "Get a recoverable detached attachment download source",
     description:
@@ -130,15 +116,7 @@ export const getRecoverableDocumentAttachmentDownloadOperation =
 export const getRecoverableDocumentAttachmentBytesOperation =
   defineHttpOperation({
     auth: "session",
-    failureResponses: {
-      400: ErrorResponseSchema,
-      401: SessionFailureResponseSchema,
-      403: ErrorResponseSchema,
-      404: ErrorResponseSchema,
-      409: ErrorResponseSchema,
-      500: ErrorResponseSchema,
-    },
-    failureStatuses: [400, 401, 403, 404, 409, 500],
+    ...operationFailures([400, 401, 403, 404, 409, 500]),
     id: "documents.attachments.recoverable.bytes.get",
     summary: "Get recoverable detached attachment bytes",
     description:

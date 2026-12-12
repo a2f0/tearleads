@@ -1,6 +1,4 @@
-# Glossary: Documents And Attachments
-
-Part of the [glossary](../glossary.md).
+# Documents And Attachments
 
 ## Attachment Binding
 

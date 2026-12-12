@@ -16,7 +16,7 @@ What it creates:
      and a read-only shared folder owned by a persistent derived collaborator
      account (registered automatically with --accept-terms; no cleanup path).
   2. A .tbu backup archive holding your synced account state (without blobs)
-     plus 15 local SQLite refusal and recovery fixtures that stay inert when
+     plus 16 local SQLite refusal and recovery fixtures that stay inert when
      restored and synced online.
 
 Restore the exported .tbu archive in Identity Manager -> Local Data -> Restore

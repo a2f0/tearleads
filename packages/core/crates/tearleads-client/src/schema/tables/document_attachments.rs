@@ -1,4 +1,4 @@
-//! Canonical SQLite tables for document attachment projections, pending uploads, and recorded attachment slots.
+//! Canonical SQLite tables for document attachment projections, pending uploads, recorded attachment slots, and attachment thumbnails.
 
 use super::super::{TableCategory, TableDefinition, TableKind};
 
@@ -146,7 +146,34 @@ const DOCUMENT_RECORDED_ATTACHMENT_SLOTS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Which local blobs have thumbnails in the identity's thumbnail namespace.
+///
+/// A row is written after a source's thumbnails are, so a crash between the two
+/// leaves a source without a row, which the thumbnail backfill draws again. A
+/// row goes when orphan reclaim deletes its source's bytes. The thumbnails are
+/// this device's cache, so backups neither carry nor replace this table.
+///
+/// Columns:
+/// - `storage_key`: Local blob storage key of the source attachment.
+/// - `status`: `ready` when every size was written; `unrenderable` when the
+///   renderer could not draw the source, so the backfill does not try again.
+/// - `mime_type`: Encoding shared by the source's thumbnails; null when
+///   `unrenderable`.
+const BLOB_THUMBNAILS: TableDefinition = TableDefinition {
+    name: "blob_thumbnails",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "blob_thumbnails" (
+  "storage_key" TEXT NOT NULL PRIMARY KEY,
+  "status" TEXT NOT NULL,
+  "mime_type" TEXT
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
+    BLOB_THUMBNAILS,
     DOCUMENT_ATTACHMENT_BLOB_PROJECTION,
     DOCUMENT_PENDING_ATTACHMENTS,
     DOCUMENT_RECORDED_ATTACHMENT_SLOTS,

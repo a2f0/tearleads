@@ -30,6 +30,7 @@ export const archiveRow: ContainerItemRow = {
 // Typed as the document variant: importers lose the narrowing a local const
 // initializer gives, and the two-line tests read its document fields.
 export const noteRow: Extract<ContainerItemRow, { itemKind: "document" }> = {
+  avatar: null,
   containerId: "root-container",
   createdAt: null,
   documentId: "note-doc",

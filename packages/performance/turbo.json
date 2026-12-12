@@ -42,6 +42,9 @@
     "reload": {
       "cache": false
     },
+    "refresh": {
+      "cache": false
+    },
     "hydration": {
       "cache": false
     },

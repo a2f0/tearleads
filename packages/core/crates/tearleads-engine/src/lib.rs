@@ -52,7 +52,15 @@ mod admin_root_ops_tests;
 #[cfg(test)]
 mod admin_root_tests;
 #[cfg(test)]
+mod auth_device_descriptor_peer_tests;
+#[cfg(test)]
+mod auth_device_descriptor_tests;
+#[cfg(test)]
+mod auth_device_descriptor_vectors_tests;
+#[cfg(test)]
 mod auth_device_enrollment_tests;
+#[cfg(test)]
+mod auth_device_field_update_tests;
 #[cfg(test)]
 mod auth_device_pairing_tests;
 #[cfg(test)]
@@ -93,6 +101,8 @@ mod editing_session_sync_tests;
 mod editing_sessions_tests;
 #[cfg(test)]
 mod keyring_tests;
+#[cfg(test)]
+mod materializer_avatar_tests;
 #[cfg(test)]
 mod materializer_tests;
 #[cfg(test)]

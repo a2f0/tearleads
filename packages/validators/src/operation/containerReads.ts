@@ -13,11 +13,9 @@ import {
 } from "../request";
 import {
   ContainerKekLogResponseSchema,
-  ErrorResponseSchema,
   isContainerKekLogResponse,
   isListContainerParentLanesResponse,
   ListContainerParentLanesResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import {
   isListContainerDocumentLanesResponse,
@@ -25,7 +23,7 @@ import {
 } from "../response/containerDocumentLanes";
 import { loosePlainObject } from "../schema";
 import { MAX_CONTAINER_KEY_EPOCH } from "../util";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 const DIGITS_PATTERN = /^\d+$/u;
 
@@ -63,21 +61,9 @@ export type ContainerReadPathParams = z.infer<
 >;
 export type ContainerKekLogQuery = z.infer<typeof ContainerKekLogQuerySchema>;
 
-const containerReadFailureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  404: ErrorResponseSchema,
-  409: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
-
-const containerReadFailureStatuses = [400, 401, 403, 404, 409, 500] as const;
-
 export const getContainerKekLogOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: containerReadFailureResponses,
-  failureStatuses: containerReadFailureStatuses,
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "containers.kekLog.get",
   summary: "Page a container's KEK rotation log",
   description:
@@ -93,13 +79,7 @@ export const getContainerKekLogOperation = defineJsonOperation({
 export const listContainerDocumentLanesOperation = defineJsonOperation({
   auth: "session",
   body: ListContainerDocumentLanesRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 409, 500],
+  ...operationFailures([400, 401, 409, 500]),
   id: "containers.documentLanes.query",
   summary: "List container documents by lane",
   description:
@@ -114,12 +94,7 @@ export const listContainerDocumentLanesOperation = defineJsonOperation({
 export const listContainerParentLanesOperation = defineJsonOperation({
   auth: "session",
   body: ListContainerParentLanesRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 500],
+  ...operationFailures([400, 401, 500]),
   id: "containers.parentLanes.query",
   summary: "List containers by parent lane",
   description:

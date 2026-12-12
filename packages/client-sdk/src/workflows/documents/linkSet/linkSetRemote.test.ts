@@ -1,19 +1,13 @@
 import { expect, test } from "bun:test";
-import { type AccessEvent, generateKemSeedAndKeyPair } from "@tearleads/crypto";
-import {
-  createContainerWriterProjectionFixture,
-  createMockApiClient,
-  createTestExecSql,
-} from "@tearleads/test-utils";
+import type { AccessEvent } from "@tearleads/crypto";
+import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
 import type { DocumentLinkSetMutationRequest } from "@tearleads/validators/request";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
+import { createLinkSetResponseFromRequest } from "../../../../test/helpers/data/documentFixtures";
 import {
-  createAuthor,
-  createLinkSetResponseFromRequest,
-  createResponse,
-  writerProjectionEvidence,
-} from "../../../../test/helpers/data/documentFixtures";
-import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
+  linkedWriterProjection,
+  linkLegFixture,
+} from "../../../../test/helpers/workflows/linkSetLegFixture";
 import { createRemoteDocumentServiceFixture } from "../../../../test/helpers/workflows/remoteDocumentServiceFixture";
 import {
   acknowledgedDocumentLinkSetMutation,
@@ -21,57 +15,11 @@ import {
 } from "../../../data/documents/shared/responses";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { buildMaterializedDocumentCreatePlan } from "../create";
-import { buildMaterializedDocumentLinkSetMutationPlan } from "./index";
 
 test("relinkRemoteDocument submits a verified signed link-set mutation", async () => {
-  const { author, signingPublicKey } = await createAuthor();
   const resourceOrganizationId = "shared-organization";
-  const keyPair = generateKemSeedAndKeyPair();
-  const projection = await createContainerWriterProjectionFixture({
-    containerId: "remote-link-root-container",
-    encapsulationPublicKey: keyPair.publicKey,
-    organizationId: resourceOrganizationId,
-    signerKeyFingerprint: author.signerKeyFingerprint,
-    signerPrivateKey: author.signerPrivateKey,
-    userId: author.signerUserId,
-  });
-  const siblingProjection = await createContainerWriterProjectionFixture({
-    containerId: "remote-link-sibling-container",
-    encapsulationPublicKey: keyPair.publicKey,
-    organizationId: resourceOrganizationId,
-    parentProjection: projection,
-    signerKeyFingerprint: author.signerKeyFingerprint,
-    signerPrivateKey: author.signerPrivateKey,
-    userId: author.signerUserId,
-  });
-  const resolveProjectionUserKey = createTestTrustedUserIdentityResolver({
-    encapsulationPublicKey: keyPair.publicKey,
-    signingKeyFingerprint: author.signerKeyFingerprint,
-    signingPublicKey,
-    userId: author.signerUserId,
-  });
-  const created = await buildMaterializedDocumentCreatePlan({
-    author,
-    containerProjection: projection,
-    documentId: "document-remote-link",
-    targetSecretKey: keyPair.secretKey,
-    trustedLocalProjection: true,
-  });
-  const createdResponse = createResponse(created.plan);
-  const writerProjection: DocumentWriterProjectionResponse = {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
-    authorizingContainerPaths: [projection],
-    contentKeyBundle: createdResponse.contentKeyBundle,
-    ...writerProjectionEvidence([projection], []),
-    documentId: createdResponse.id,
-    documentKekTargets: createdResponse.documentKekTargets,
-    documentManifest: createdResponse.accessManifest,
-  };
+  const leg = await linkLegFixture("remote-link", resourceOrganizationId);
+  const { projection, sibling: siblingProjection, writerProjection } = leg;
   const submittedRequests: DocumentLinkSetMutationRequest[] = [];
   let requestedOrganizationId: string | undefined;
   const primedProjections: Array<{
@@ -106,13 +54,13 @@ test("relinkRemoteDocument submits a verified signed link-set mutation", async (
         throw new Error("Unexpected unlink call");
       },
     }),
-    encapsulationSecretKey: keyPair.secretKey,
+    encapsulationSecretKey: leg.keyPair.secretKey,
     execSql,
   }).relinkRemoteDocument({
-    author,
+    author: leg.author,
     documentId: writerProjection.documentId,
     operation: "link",
-    resolveProjectionUserKey,
+    resolveProjectionUserKey: leg.resolveProjectionUserKey,
     targetContainerId: siblingProjection.containerId,
   });
 
@@ -181,46 +129,8 @@ test("relinkRemoteDocument submits a verified signed link-set mutation", async (
 });
 
 test("link planning rolls back checkpoints after generation expiry", async () => {
-  const { author, signingPublicKey } = await createAuthor();
-  const keyPair = generateKemSeedAndKeyPair();
-  const projection = await createContainerWriterProjectionFixture({
-    containerId: "expired-link-root-container",
-    encapsulationPublicKey: keyPair.publicKey,
-    organizationId: author.organizationId,
-    signerKeyFingerprint: author.signerKeyFingerprint,
-    signerPrivateKey: author.signerPrivateKey,
-    userId: author.signerUserId,
-  });
-  const siblingProjection = await createContainerWriterProjectionFixture({
-    containerId: "expired-link-sibling-container",
-    encapsulationPublicKey: keyPair.publicKey,
-    organizationId: author.organizationId,
-    parentProjection: projection,
-    signerKeyFingerprint: author.signerKeyFingerprint,
-    signerPrivateKey: author.signerPrivateKey,
-    userId: author.signerUserId,
-  });
-  const created = await buildMaterializedDocumentCreatePlan({
-    author,
-    containerProjection: projection,
-    documentId: "expired-link-document",
-    targetSecretKey: keyPair.secretKey,
-    trustedLocalProjection: true,
-  });
-  const createdResponse = createResponse(created.plan);
-  const writerProjection: DocumentWriterProjectionResponse = {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
-    authorizingContainerPaths: [projection],
-    contentKeyBundle: createdResponse.contentKeyBundle,
-    ...writerProjectionEvidence([projection], []),
-    documentId: createdResponse.id,
-    documentKekTargets: createdResponse.documentKekTargets,
-    documentManifest: createdResponse.accessManifest,
-  };
+  const leg = await linkLegFixture("expired-link", "author");
+  const { sibling: siblingProjection, writerProjection } = leg;
   const database = await createTestExecSql("expired-link-generation");
   let submitted = false;
   let transactionStarted = false;
@@ -247,18 +157,13 @@ test("link planning rolls back checkpoints after generation expiry", async () =>
           throw new Error("unexpected unlink");
         },
       }),
-      encapsulationSecretKey: keyPair.secretKey,
+      encapsulationSecretKey: leg.keyPair.secretKey,
       execSql: guardedExecSql,
     }).relinkRemoteDocument({
-      author,
+      author: leg.author,
       documentId: writerProjection.documentId,
       operation: "link",
-      resolveProjectionUserKey: createTestTrustedUserIdentityResolver({
-        encapsulationPublicKey: keyPair.publicKey,
-        signingKeyFingerprint: author.signerKeyFingerprint,
-        signingPublicKey,
-        userId: author.signerUserId,
-      }),
+      resolveProjectionUserKey: leg.resolveProjectionUserKey,
       stillCurrent: () => !transactionStarted,
       targetContainerId: siblingProjection.containerId,
     });
@@ -266,21 +171,18 @@ test("link planning rolls back checkpoints after generation expiry", async () =>
     expect(linked).toBeNull();
     expect(transactionStarted).toBe(true);
     expect(submitted).toBe(false);
+    const checkpoints = new KeyingCheckpointRepository(database.execSql);
     await expect(
-      new KeyingCheckpointRepository(
-        database.execSql,
-      ).loadAccessManifestCheckpoint(
+      checkpoints.loadAccessManifestCheckpoint(
         "document",
-        author.organizationId,
+        siblingProjection.organizationId,
         writerProjection.documentId,
       ),
     ).resolves.toBeNull();
     await expect(
-      new KeyingCheckpointRepository(
-        database.execSql,
-      ).loadAccessManifestCheckpoint(
+      checkpoints.loadAccessManifestCheckpoint(
         "container",
-        author.organizationId,
+        siblingProjection.organizationId,
         siblingProjection.containerId,
       ),
     ).resolves.toBeNull();
@@ -290,82 +192,9 @@ test("link planning rolls back checkpoints after generation expiry", async () =>
 });
 
 test("relinkRemoteDocument rejects bad unlink target container signatures before sending", async () => {
-  const { author, signingPublicKey } = await createAuthor();
-  const keyPair = generateKemSeedAndKeyPair();
-  const projection = await createContainerWriterProjectionFixture({
-    containerId: "remote-unlink-root-container",
-    encapsulationPublicKey: keyPair.publicKey,
-    organizationId: author.organizationId,
-    signerKeyFingerprint: author.signerKeyFingerprint,
-    signerPrivateKey: author.signerPrivateKey,
-    userId: author.signerUserId,
-  });
-  const siblingProjection = await createContainerWriterProjectionFixture({
-    containerId: "remote-unlink-sibling-container",
-    encapsulationPublicKey: keyPair.publicKey,
-    organizationId: author.organizationId,
-    parentProjection: projection,
-    signerKeyFingerprint: author.signerKeyFingerprint,
-    signerPrivateKey: author.signerPrivateKey,
-    userId: author.signerUserId,
-  });
-  const resolveProjectionUserKey = createTestTrustedUserIdentityResolver({
-    encapsulationPublicKey: keyPair.publicKey,
-    signingKeyFingerprint: author.signerKeyFingerprint,
-    signingPublicKey,
-    userId: author.signerUserId,
-  });
-  const created = await buildMaterializedDocumentCreatePlan({
-    author,
-    containerProjection: projection,
-    documentId: "document-remote-unlink",
-    targetSecretKey: keyPair.secretKey,
-    trustedLocalProjection: true,
-  });
-  const createdResponse = createResponse(created.plan);
-  const initialWriterProjection: DocumentWriterProjectionResponse = {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
-    authorizingContainerPaths: [projection],
-    contentKeyBundle: createdResponse.contentKeyBundle,
-    ...writerProjectionEvidence([projection], []),
-    documentId: createdResponse.id,
-    documentKekTargets: createdResponse.documentKekTargets,
-    documentManifest: createdResponse.accessManifest,
-  };
-  const linked = await buildMaterializedDocumentLinkSetMutationPlan({
-    prepareBlobRewraps: async () => [],
-    author,
-    operation: "link",
-    targetContainerProjection: siblingProjection,
-    targetSecretKey: keyPair.secretKey,
-    trustedLocalProjection: true,
-    writerProjection: initialWriterProjection,
-  });
-  const linkResponse = await createLinkSetResponseFromRequest(
-    initialWriterProjection.documentId,
-    linked.plan.request,
-    initialWriterProjection.contentKeyBundle,
-  );
-  const linkedWriterProjection: DocumentWriterProjectionResponse = {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
-    authorizingContainerPaths: [projection, siblingProjection],
-    contentKeyBundle: linkResponse.contentKeyBundle,
-    ...writerProjectionEvidence(
-      [projection, siblingProjection],
-      [initialWriterProjection.documentManifest],
-    ),
-    documentId: linkResponse.id,
-    documentKekTargets: linkResponse.documentKekTargets,
-    documentManifest: linkResponse.accessManifest,
-  };
+  const leg = await linkLegFixture("remote-unlink", "author");
+  const { projection } = leg;
+  const linkedProjection = await linkedWriterProjection(leg);
   const tamperedTargetProjection = structuredClone(projection);
   const signedEvent = tamperedTargetProjection.path[0]?.event
     ?.event as unknown as AccessEvent | undefined;
@@ -390,9 +219,7 @@ test("relinkRemoteDocument rejects bad unlink target container signatures before
             ? tamperedTargetProjection
             : null,
         getDocumentWriterProjection: async (documentId) =>
-          documentId === linkedWriterProjection.documentId
-            ? linkedWriterProjection
-            : null,
+          documentId === linkedProjection.documentId ? linkedProjection : null,
         primeDocumentWriterProjection: () => {},
         linkDocument: async () => {
           throw new Error("Unexpected link call");
@@ -402,13 +229,13 @@ test("relinkRemoteDocument rejects bad unlink target container signatures before
           throw new Error("Unexpected unlink call");
         },
       }),
-      encapsulationSecretKey: keyPair.secretKey,
+      encapsulationSecretKey: leg.keyPair.secretKey,
       execSql,
     }).relinkRemoteDocument({
-      author,
-      documentId: linkedWriterProjection.documentId,
+      author: leg.author,
+      documentId: linkedProjection.documentId,
       operation: "unlink",
-      resolveProjectionUserKey,
+      resolveProjectionUserKey: leg.resolveProjectionUserKey,
       targetContainerId: projection.containerId,
     }),
   ).rejects.toMatchObject({ code: "signature_mismatch" });

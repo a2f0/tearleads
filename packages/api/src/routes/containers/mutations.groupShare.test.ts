@@ -5,7 +5,6 @@ import {
   derivePrincipalRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
 } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
 import {
@@ -14,28 +13,26 @@ import {
 } from "../../../test/helpers/containerMutationRotations";
 import {
   accessManifestFromResponse,
+  arrangeRootChild,
   createChild,
-  expectMutationSuccess,
   kekStateFromResponse,
   postMutation,
+  shareWithUser,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
-import {
-  buildGrantRequest,
-  buildGroupGrantRequest,
-} from "../../../test/helpers/containerShareRequests";
+import { buildGroupGrantRequest } from "../../../test/helpers/containerShareRequests";
 import {
   commitGroupGrant,
   firstCompoundMutation,
   putGroupPrincipalPolicy,
+  shareWithNewGroup,
 } from "../../../test/helpers/groupPolicyContainerCommits";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { joinOrg } from "../../../test/helpers/organizationMembership";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 
 test("POST /containers/:containerId/share rejects a group grant absent from its signed index", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
+  const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
   const rootManifest = asVerifiedContainerManifest(root.bundle);
   const group = await putGroupPrincipalPolicy({
@@ -66,9 +63,7 @@ test("POST /containers/:containerId/share rejects a group grant absent from its 
 });
 
 test("POST /containers/:containerId/share allows additional root group grants", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-
+  const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
   const rootManifest = asVerifiedContainerManifest(root.bundle);
   const groupPrincipalId = crypto.randomUUID();
@@ -114,59 +109,36 @@ test("POST /containers/:containerId/share allows additional root group grants", 
 
 /** A child shared with a user, then with a group, on one KEK epoch. */
 async function shareChildWithUserThenGroup() {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const directRecipient = createTestUser();
-  await registerAndAuthenticate(directRecipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const {
+    child: created,
+    owner,
+    recipient: directRecipient,
+    root,
+  } = await arrangeRootChild();
   const createdBundle = accessManifestFromResponse(created);
   const directRecipientKey = await userRecipientKey(directRecipient);
-  const userGrantRequest = await buildGrantRequest({
+  const userShared = await shareWithUser({
+    ancestors: [root.bundle],
+    head: created,
     parentKekState: root.kekState,
-    previous: createdBundle,
-    previousContainerPath: [root.bundle, createdBundle],
-    previousKekState: kekStateFromResponse(created),
     recipient: directRecipient,
     signer: owner,
   });
-  const userShared = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${created.containerId}/share`,
-      request: userGrantRequest,
-      token: owner.token,
-    }),
-  );
   const userSharedBundle = accessManifestFromResponse(userShared);
 
-  const groupPrincipalId = crypto.randomUUID();
-  const initialGroup = await putGroupPrincipalPolicy({
-    actor: owner,
-    principalId: groupPrincipalId,
+  const {
+    group: initialGroup,
+    grantedGroup,
+    groupPrincipalId,
+    shared,
+  } = await shareWithNewGroup({
+    ancestors: [root.bundle],
+    containerManifestHistory: [createdBundle, userSharedBundle],
+    head: userShared,
+    parentKekState: root.kekState,
+    signer: owner,
+    userRecipientKeys: [directRecipientKey],
   });
-  const grantedGroup = await commitGroupGrant({
-    actor: owner,
-    buildMutation: ({ policy, reference }) =>
-      buildGroupGrantRequest({
-        containerManifestHistory: [createdBundle, userSharedBundle],
-        parentKekState: root.kekState,
-        previous: userSharedBundle,
-        previousContainerPath: [root.bundle, userSharedBundle],
-        previousKekState: kekStateFromResponse(userShared),
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-        userRecipientKeys: [directRecipientKey],
-      }),
-    containerId: created.containerId,
-    current: initialGroup,
-  });
-  const shared = await firstCompoundMutation(grantedGroup);
   return {
     created,
     createdBundle,
@@ -363,17 +335,7 @@ test("POST /containers/:containerId/share rejects a group grant citing a stale g
 });
 
 test("POST share group grant prunes member tombstones", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const recipient = createTestUser();
-  await registerAndAuthenticate(recipient);
-
-  const root = await bootstrapRoot(owner);
-  const created = await createChild({
-    parent: root.bundle,
-    parentKekState: root.kekState,
-    signer: owner,
-  });
+  const { child: created, owner, recipient, root } = await arrangeRootChild();
   const childBundle = accessManifestFromResponse(created);
   const childKek = kekStateFromResponse(created);
   await joinOrg(created.organizationId, owner, recipient);

@@ -1,42 +1,20 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  revenuecatWebhookEvents,
-} from "@tearleads/api-shared/schema";
+import { revenuecatWebhookEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
-import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
+import {
+  expectUnclaimedRetry,
+  laterRevenueCatEvent,
+  nativePlayEvent,
+  readOrganizationBilling,
+} from "../../../test/helpers/revenuecatWebhook";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
-const PERIOD_MS = 30 * 24 * 60 * 60 * 1_000;
 const NATIVE_BINDING_CONFLICT_REASON =
   "Native event conflicts with an existing native subscription";
-
-function nativeEvent(input: {
-  readonly appUserId: string;
-  readonly eventTimestamp: number;
-  readonly organizationId: string;
-  readonly productId?: string;
-  readonly subscriptionId: string;
-  readonly type?: RevenueCatWebhookEvent["type"];
-}): RevenueCatWebhookEvent {
-  return {
-    app_user_id: input.appUserId,
-    entitlement_ids: ["sync"],
-    event_timestamp_ms: input.eventTimestamp,
-    expiration_at_ms: input.eventTimestamp + PERIOD_MS,
-    id: crypto.randomUUID(),
-    original_transaction_id: input.subscriptionId,
-    product_id: input.productId ?? "sync_solo_monthly",
-    purchased_at_ms: input.eventTimestamp,
-    store: "PLAY_STORE",
-    subscriber_attributes: { orgId: { value: input.organizationId } },
-    type: input.type ?? "INITIAL_PURCHASE",
-  };
-}
 
 test.each(["RENEWAL", "EXPIRATION"] as const)(
   "a stale Play replacement-token %s cannot mutate a newer binding",
@@ -47,7 +25,7 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
     const initialToken = `initial_${crypto.randomUUID()}`;
     const oldReplacementToken = `old_replacement_${crypto.randomUUID()}`;
     const currentToken = `current_${crypto.randomUUID()}`;
-    const initial = nativeEvent({
+    const initial = nativePlayEvent({
       appUserId: admin.userId,
       eventTimestamp: now,
       organizationId,
@@ -57,14 +35,11 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
       status: "applied",
     });
 
-    const productChange = {
-      ...initial,
-      event_timestamp_ms: now + 1,
-      id: crypto.randomUUID(),
+    const productChange = laterRevenueCatEvent(initial, now + 1, {
       new_product_id: "sync_team_5_monthly",
       original_transaction_id: initialToken,
-      type: "PRODUCT_CHANGE" as const,
-    };
+      type: "PRODUCT_CHANGE",
+    });
     expect(await runRevenueCatWebhookWorkflow(db, productChange)).toMatchObject(
       {
         status: "applied",
@@ -82,7 +57,7 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
     expect(
       await runRevenueCatWebhookWorkflow(
         db,
-        nativeEvent({
+        nativePlayEvent({
           appUserId: admin.userId,
           eventTimestamp: now + 2,
           organizationId,
@@ -104,7 +79,7 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
     expect(
       await runRevenueCatWebhookWorkflow(
         db,
-        nativeEvent({
+        nativePlayEvent({
           appUserId: admin.userId,
           eventTimestamp: now + 3,
           organizationId,
@@ -117,7 +92,7 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
     expect(
       await runRevenueCatWebhookWorkflow(
         db,
-        nativeEvent({
+        nativePlayEvent({
           appUserId: admin.userId,
           eventTimestamp: now + 4,
           organizationId,
@@ -126,7 +101,7 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
       ),
     ).toMatchObject({ status: "applied" });
 
-    const stale = nativeEvent({
+    const stale = nativePlayEvent({
       appUserId: admin.userId,
       eventTimestamp: now + 5,
       organizationId,
@@ -134,35 +109,11 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
       subscriptionId: oldReplacementToken,
       type,
     });
-    const errorSpy = spyOn(console, "error").mockImplementation(
-      () => undefined,
-    );
-    try {
-      expect(await runRevenueCatWebhookWorkflow(db, stale)).toEqual({
-        reason: NATIVE_BINDING_CONFLICT_REASON,
-        status: "retry",
-      });
-    } finally {
-      errorSpy.mockRestore();
-    }
-
-    const [billing] = await db
-      .select({
-        providerProductId: organizationBilling.providerProductId,
-        providerSubscriptionId: organizationBilling.providerSubscriptionId,
-        status: organizationBilling.status,
-      })
-      .from(organizationBilling)
-      .where(eq(organizationBilling.organizationId, organizationId));
-    expect(billing).toEqual({
+    await expectUnclaimedRetry(stale, NATIVE_BINDING_CONFLICT_REASON);
+    expect(await readOrganizationBilling(organizationId)).toMatchObject({
       providerProductId: "sync_solo_monthly",
       providerSubscriptionId: currentToken,
       status: "active",
     });
-    const [unclaimed] = await db
-      .select({ id: revenuecatWebhookEvents.id })
-      .from(revenuecatWebhookEvents)
-      .where(eq(revenuecatWebhookEvents.eventId, stale.id));
-    expect(unclaimed).toBeUndefined();
   },
 );

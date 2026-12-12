@@ -217,3 +217,36 @@ test("changing organizations starts a new profile document lookup", async () => 
 
   await waitFor(() => expect(ensureCount).toBe(2));
 });
+
+// The header shortens the ID, and a touch screen never shows the tooltip, so
+// tapping the shortened value is the one way to reach the full ID.
+test("the header copies the full organization ID behind the shortened value", async () => {
+  const copied: string[] = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (value: string) => {
+        copied.push(value);
+        return Promise.resolve();
+      },
+    },
+  });
+  try {
+    const organizationId = "5b0c1e2a-7d4f-4c8e-9a31-6f2d8e4b7c90";
+    const view = renderOrganizationView({ organizationId });
+    await act(async () => undefined);
+
+    const value = view.getByRole("button", {
+      name: `Copy ${ORG_MANAGER_LABELS.organizationId}`,
+    });
+    expect(value.textContent).toBe("5b0c1e2a-7...4b7c90");
+    fireEvent.click(value);
+
+    expect(copied).toEqual([organizationId]);
+    await waitFor(() => {
+      expect(value.getAttribute("title")).toBe("Copied to clipboard");
+    });
+  } finally {
+    Reflect.deleteProperty(navigator, "clipboard");
+  }
+});

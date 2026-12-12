@@ -138,12 +138,12 @@ export interface AppHostConfigOptions {
   readonly identityLinkWebUrl?: string | undefined;
   readonly diagnostics?: AppDiagnostics | undefined;
   /**
-   * Build identity for the running bundle. Omitted by tests and by any shell
-   * that does not stamp one; the Environment tab reports it as unknown rather
-   * than hiding the row, so a support report never looks like it was captured
-   * from a build that simply has no version.
+   * Build identity for the running bundle, which every shell stamps with
+   * {@link createAppBuildInfo}. Its target says which shell this is, so the
+   * device descriptor an install seals depends on it; a commit or version the
+   * bundler left out reads as unknown.
    */
-  readonly buildInfo?: AppBuildInfo | undefined;
+  readonly buildInfo: AppBuildInfo;
   /**
    * Device reset: removes files the shell staged outside WebView storage.
    * Capacitor supplies one for the decrypted share and preview copies it keeps

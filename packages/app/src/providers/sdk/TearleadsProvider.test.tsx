@@ -10,10 +10,8 @@ import type {
   Tearleads,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
-import {
-  type AppHostConfig,
-  createAppHostConfig,
-} from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import type { AppHostConfig } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { LocalKeyringLockProvider } from "../local-keyring/LocalKeyringLockProvider";
 import { LogProvider } from "../logging/LogProvider";
@@ -145,7 +143,7 @@ function TearleadsProbe({
 }
 
 const testHostConfig = (wsUrl: string): AppHostConfig =>
-  createAppHostConfig({ apiBaseUrl: "http://api.example.test", wsUrl });
+  createHostConfigForTest({ apiBaseUrl: "http://api.example.test", wsUrl });
 
 function Harness({
   hostConfig,

@@ -1,4 +1,5 @@
 import type {
+  BlobStore,
   DocumentInfo,
   DocumentSummary,
   StoredDocumentKind,
@@ -9,9 +10,8 @@ import {
   getDocumentPhotoCapability,
   getDocumentTypeIcon,
 } from "../../../../document-types/registry";
-import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
+import { useListedDocumentAvatarUrls } from "../../../../document-types/shared/avatar/useListedDocumentAvatarUrls";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
-import { useDocumentRowAvatarUrls } from "../../../shared/explorer-items/documentAvatar";
 import { canWriteDocumentSummary } from "../../model/containerRules";
 import {
   INITIAL_SAVED_ICON_OVERRIDE_STATE,
@@ -72,8 +72,9 @@ function useSavedIconOverrideState(localId: string, storedIcon: string | null) {
 
 export function useExplorerDocumentInfoIcon(params: {
   readonly activeContainerId: string | null;
+  /** Where the avatar loads from; the running client's store when absent. */
+  readonly avatarBlobStore?: BlobStore | null | undefined;
   readonly containerId: string;
-  readonly documentAvatarSource?: DocumentAvatarSource | null | undefined;
   readonly documentInfo: DocumentInfo | null;
   readonly documentKind: StoredDocumentKind;
   readonly documentSummary: DocumentSummary | null;
@@ -86,7 +87,6 @@ export function useExplorerDocumentInfoIcon(params: {
   const {
     activeContainerId,
     containerId,
-    documentAvatarSource = null,
     documentInfo,
     documentKind,
     documentSummary,
@@ -94,13 +94,18 @@ export function useExplorerDocumentInfoIcon(params: {
     localId,
     setDocumentIcon,
   } = params;
+  // The panel's own info, once loaded, is current; a list's summary may be
+  // older, or (from the documents facade) carry no avatar at all.
+  const summaryAvatar = documentInfo
+    ? documentInfo.local.avatar
+    : documentSummary?.avatar;
   const avatarRows = useMemo(
-    () => [{ documentKind, localId }],
-    [documentKind, localId],
+    () => [{ avatar: summaryAvatar, localId }],
+    [summaryAvatar, localId],
   );
-  const avatarUrlByLocalId = useDocumentRowAvatarUrls(
-    documentAvatarSource,
+  const avatarUrlByLocalId = useListedDocumentAvatarUrls(
     avatarRows,
+    params.avatarBlobStore,
   );
   const photoCapability = getDocumentPhotoCapability(documentKind);
   const avatarUrl = photoCapability ? avatarUrlByLocalId[localId] : undefined;

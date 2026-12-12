@@ -11,12 +11,12 @@ below. Invoke them by path from the checkout or its parent workspace, for exampl
 
 | Folder | Contents |
 | --- | --- |
-| [`admin/`](admin/) | Explicit operational utilities, including blob-bucket inspection and operator organization designation. |
+| [`admin/`](admin/) | Explicit operational utilities, including blob-bucket inspection, operator organization designation, and an SMTP STARTTLS and recipient check. |
 | [`architecture/`](architecture/) | Architecture checks and reports, dependency rules, workspace and subsystem registries. |
 | [`checks/`](checks/) | Check entry points, static analysis helpers, baselines, and regression fixtures. |
 | [`deploy/`](deploy/) | Tier and website deployments, teardown, and their shared helpers. |
 | [`dev/`](dev/) | Local launchers, the native Rust CLI runner (`runRustCli.sh`, backing `bun run tearleads`), local `.tbu` backup/restore wrappers (`backup.sh`, `restore.sh`), seed launchers (`seedFromContinuity.sh`, `seedSyncRefusals.sh`, shared `seedLauncherLib.sh`), KeePass and matrix-secrets restore, KeePass and matrix-secrets export (`exportKeepass.sh` and `exportMatrixSecrets.sh`, which share `seedLauncherLib.sh`), and cache maintenance. `bun run test:dev-scripts` tests the Rust CLI runner and backup, restore, export, and seed scripts' arguments with stub commands, and is part of `check:fast`. |
-| [`docs/`](docs/) | Generated documentation sources: `bun run generate:database-reference` writes the website's [database schema reference](../docs/database/) from API Postgres Drizzle definitions and the canonical Rust SQLite schema catalog with their doc comments, and `bun run lint:database-reference`, in `check:fast`, fails when it is stale. |
+| [`docs/`](docs/) | Generated documentation sources: `bun run generate:database-reference` writes the website's [database schema reference](../generated/database/) from API Postgres Drizzle definitions and the canonical Rust SQLite schema catalog with their doc comments, and `bun run lint:database-reference`, in `check:fast`, fails when it is stale. |
 | [`git/`](git/) | Hook installation and hook sources; the pre-push hook is agent-tool's push gate, and the root `postinstall` installs them after `bun install` in a checkout with none. |
 | [`keychain/`](keychain/) | Manual macOS keychain utilities. |
 | [`lib/`](lib/) | Helpers shared across script groups, including timings, build metadata, release environment guards, the retried CI dependency install, and the release workspace preparation. |
@@ -85,7 +85,11 @@ the shared `matrix-secrets/tearleads` folder when it exists, as
 [`lib/screenshotsStore.sh`](lib/screenshotsStore.sh) does for `.screenshots`,
 and [`lib/gradleWrapper.sh`](lib/gradleWrapper.sh) regenerates the
 gitignored Gradle wrapper jar in a scratch build, since the Android build
-cannot configure before `cap sync`. `bun run test:clone-setup` covers these,
+cannot configure before `cap sync`. Before the Android and iOS store releases,
+[`lib/mobileRustToolchain.sh`](lib/mobileRustToolchain.sh) adds the mobile
+Rust targets the pinned toolchain lacks and, for Android, installs the
+`.mise.toml` `cargo-ndk` pin when none is on PATH.
+`bun run test:clone-setup` covers these,
 the loader's link, and the hook-installing
 [`git/postinstall.ts`](git/postinstall.ts), and is part of `check:fast`.
 

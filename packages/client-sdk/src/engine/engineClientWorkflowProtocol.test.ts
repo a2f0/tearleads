@@ -42,7 +42,7 @@ describe("EngineClient workflow read-only classification and worker protocol val
     }
   });
 
-  test("validates worker protocol payloads for all 21 new workflow commands", () => {
+  test("validates worker protocol payloads for each workflow command", () => {
     const scope = {
       identityTrustDomain: "api.example",
       organizationId: "org-1",
@@ -151,6 +151,24 @@ describe("EngineClient workflow read-only classification and worker protocol val
       {
         id: 18,
         input: { operation: "listSessions" },
+        method: "remoteAuthWorkflow",
+      },
+      {
+        id: 23,
+        input: {
+          actor: {
+            deviceId: "dev-1",
+            encapsulationSecretKeyBase64: "AAAA",
+            kind: "device",
+            signingSecretKeyBase64: "BBBB",
+          },
+          descriptor: { os: "iPadOS 19", platform: "ios" },
+          operation: "updateDeviceDescriptor",
+          rootRecoveryPublicKeyBase64: "CCCC",
+          rootSigningPublicKeyBase64: "DDDD",
+          targetDeviceId: "dev-2",
+          userId: "u-1",
+        },
         method: "remoteAuthWorkflow",
       },
       {

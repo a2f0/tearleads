@@ -27,6 +27,7 @@ const FOLDER_ROW: ContainerItemRow = {
 };
 
 const NOTE_ROW: ContainerItemRow = {
+  avatar: null,
   containerId: "folder-work",
   createdAt: "2026-01-02T00:00:00.000Z",
   documentId: "remote-note-1",

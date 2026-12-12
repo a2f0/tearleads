@@ -28,7 +28,8 @@ const BLOB_DOWNLOAD_ICON = <DownloadSimpleIcon aria-hidden size={18} />;
  * Opening an image used to mean `window.open` on a blob: URL, which a phone
  * either blocks or dumps into a bare browser tab. Images now open in-app
  * instead; everything else (PDFs, video, text) keeps the new-tab behavior, which
- * is still the only sensible viewer this app has for them.
+ * is still the only full-size viewer this app has for them. The inline preview
+ * shows them in place.
  */
 export function useBlobDetailToolbarActions(params: {
   blob: BlobInfo | null;

@@ -28,16 +28,16 @@ export const technicalDocs: readonly TechnicalDoc[] = [
   {
     slug: "re-keying",
     source: "docs/re-keying.md",
-    title: "How re-keying works",
+    title: "Re-keying",
     summary:
       "Follow folder and document keys through sharing, revocation, and moves.",
   },
   {
     slug: "attribution-and-loro-updates",
     source: "docs/attribution-and-loro-updates.md",
-    title: "Attribution and Loro updates",
+    title: "Attribution and updates",
     summary:
-      "Follow encrypted Loro updates, version-vector spans, and signed headers to edit attribution and blame.",
+      "Follow encrypted updates, version-vector spans, and signed headers to edit attribution and blame.",
   },
   {
     slug: "security-guarantees",
@@ -74,7 +74,7 @@ export const technicalDocs: readonly TechnicalDoc[] = [
   {
     slug: "protocol-models",
     source: "formal/README.md",
-    title: "Formal verification (TLA+, Lean 4, Kani & Bolero)",
+    title: "Formal verification",
     summary:
       "Bounded TLA+ models, unbounded Lean 4 proofs, Kani Rust harnesses, and property/fuzz suites that complement, not replace, tests.",
   },
@@ -240,7 +240,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   {
     slug: "glossary/access",
     source: "docs/glossary/access.md",
-    title: "Glossary: access and authorization",
+    title: "Access and authorization",
     summary:
       "Terms for containers, grants, access manifests, and how access is derived.",
     parent: "glossary",
@@ -248,7 +248,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   {
     slug: "glossary/keys",
     source: "docs/glossary/keys.md",
-    title: "Glossary: keys and rotation",
+    title: "Keys and rotation",
     summary:
       "Terms for content keys, container KEKs, key targets, and key rotation.",
     parent: "glossary",
@@ -256,14 +256,14 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   {
     slug: "glossary/content",
     source: "docs/glossary/content.md",
-    title: "Glossary: documents and attachments",
+    title: "Documents and attachments",
     summary: "Terms for documents, Loro updates, blobs, and attachment slots.",
     parent: "glossary",
   },
   {
     slug: "glossary/principals",
     source: "docs/glossary/principals.md",
-    title: "Glossary: identity and organizations",
+    title: "Identity and organizations",
     summary:
       "Terms for users, identity links and pins, organizations, and principals.",
     parent: "glossary",
@@ -271,7 +271,7 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
   {
     slug: "glossary/sync",
     source: "docs/glossary/sync.md",
-    title: "Glossary: sync and server state",
+    title: "Sync and server state",
     summary:
       "Terms for checkpoints, heads, projections, and client sync scheduling.",
     parent: "glossary",
@@ -309,19 +309,19 @@ export const publishedDocs: readonly TechnicalDoc[] = [
 ];
 
 /**
- * The API reference is rendered from docs/openapi.json rather than Markdown
+ * The API reference is rendered from generated/openapi.json rather than Markdown
  * (src/apiReference/), so it is listed beside the documents, not among them.
  */
 export const apiReferenceListing = {
   path: "/docs/api/",
-  source: "docs/openapi.json",
+  source: "generated/openapi.json",
   title: "API reference",
   summary:
     "Every HTTP operation, the fields it accepts and returns, and the rules the server enforces.",
 } as const;
 
 /**
- * The database schema references, rendered from docs/database/*.json
+ * The database schema references, rendered from generated/database/*.json
  * (src/databaseReference/) and listed beside the documents like the API
  * reference. /docs/database/ introduces both.
  */
@@ -329,7 +329,7 @@ export const databaseReferenceListings = [
   {
     database: "postgres",
     path: "/docs/database/postgres/",
-    source: "docs/database/postgres.json",
+    source: "generated/database/postgres.json",
     title: "Postgres schema reference",
     summary:
       "Every table the API keeps in Postgres, with its columns, keys, indexes, and what each holds.",
@@ -337,7 +337,7 @@ export const databaseReferenceListings = [
   {
     database: "sqlite",
     path: "/docs/database/sqlite/",
-    source: "docs/database/sqlite.json",
+    source: "generated/database/sqlite.json",
     title: "SQLite schema reference",
     summary:
       "Every table the client SDK keeps in each device's encrypted SQLite database.",

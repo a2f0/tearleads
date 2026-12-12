@@ -196,7 +196,7 @@ Run `bun run perf:inventory [--canaries <canary-report.json>]` once per
 revision and copy its saved JSON and Markdown reports from
 `.test_files/performance/` into `measurements/`. It automates:
 
-- Routes: operations in `docs/openapi.json` by method and path, plus
+- Routes: operations in `generated/openapi.json` by method and path, plus
   unreferenced 2xx JSON response field leads in client/app/cli production
   source.
 - API tables, columns, and indexes: replayed in migration order across all

@@ -39,6 +39,18 @@ export function sqliteInsertBatchSize(table: SQLiteTable): number {
   return sqliteRowsPerStatement(Object.keys(getTableColumns(table)).length);
 }
 
+/** Splits `values` into consecutive batches of at most `size`. */
+export function sqliteBatches<T>(
+  values: ReadonlyArray<T>,
+  size: number,
+): T[][] {
+  const result: T[][] = [];
+  for (let offset = 0; offset < values.length; offset += size) {
+    result.push(values.slice(offset, offset + size));
+  }
+  return result;
+}
+
 // Keep bulk inserts, IN predicates, and expanded pair predicates comfortably
 // below SQLite's common 999-bind and expression-depth limits. Some queued rows
 // consume more than ten binds each, so one conservative size covers every

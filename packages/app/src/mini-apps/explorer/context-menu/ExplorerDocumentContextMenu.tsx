@@ -1,26 +1,13 @@
-import { Menu, MenuItem } from "@tearleads/windowing";
-import type { IconGlyph } from "../../../components/icons/iconGlyph";
+import { Menu } from "@tearleads/windowing";
 import {
-  ArrowSquareOutIcon,
-  ArrowsOutCardinalIcon,
-  DownloadSimpleIcon,
-  FilePlusIcon,
-  InfoIcon,
-  LinkSimpleIcon,
-  PencilSimpleIcon,
-  TrashIcon,
-  WarningCircleIcon,
-} from "../../../components/icons/themedIcons";
-import { CopyIdentityLinkMenuItem } from "../../../components/identity/CopyIdentityLinkMenuItem";
-import { DiagnosticMenuItem } from "../../../components/shared/DiagnosticMenuItem";
-import type { DiagnosticAction } from "../../../host/AppDiagnostics";
-import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
-import { EXPLORER_LABELS } from "../labels";
+  getExplorerDocumentActions,
+  getExplorerDocumentKind,
+} from "../model/explorerDocumentActions";
+import { ExplorerActionMenuItems } from "./ExplorerActionMenuItems";
 import type {
   ExplorerContextMenuState,
   ExplorerContextMenuTarget,
 } from "./ExplorerContextMenu";
-import { ExplorerFavoriteMenuItem } from "./ExplorerFavoriteMenuItem";
 
 export type ExplorerDocumentContextMenuState = ExplorerContextMenuState & {
   id: Extract<ExplorerContextMenuTarget, { kind: "document" }>;
@@ -52,173 +39,67 @@ export interface ExplorerDocumentContextMenuProps {
   purgeDocument: (localId: string, containerId: string) => Promise<unknown>;
 }
 
-export function ExplorerOptionalMenuItem(params: {
-  closeContextMenu: () => void;
-  disabled: boolean;
-  icon: IconGlyph;
-  label: string;
-  onSelect: () => void;
-  diagnosticAction: DiagnosticAction;
-}) {
-  const { closeContextMenu, disabled, icon, label, onSelect } = params;
-  if (disabled) {
-    return null;
-  }
-
-  return (
-    <DiagnosticMenuItem
-      icon={icon}
-      label={label}
-      diagnosticAction={params.diagnosticAction}
-      onClick={() => {
-        closeContextMenu();
-        onSelect();
-      }}
-    />
-  );
-}
-
-function ExplorerOrphanedDocumentContextMenu(
-  params: ExplorerDocumentContextMenuProps,
-) {
-  const { closeContextMenu, contextMenu } = params;
-  const { localId, containerId } = contextMenu.id;
-  return (
-    <Menu
-      position={contextMenu.position}
-      onClose={closeContextMenu}
-      direction="down"
-    >
-      {params.openDocument ? (
-        <MenuItem
-          icon={ArrowSquareOutIcon}
-          label={EXPLORER_LABELS.documentOpenAction}
-          onClick={() => {
-            closeContextMenu();
-            params.openDocument?.(localId, containerId);
-          }}
-        />
-      ) : null}
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={ArrowsOutCardinalIcon}
-        label={EXPLORER_LABELS.documentMoveToFolderAction}
-        diagnosticAction="move"
-        disabled={!params.canMoveSelectedDocument}
-        onSelect={() => params.openMoveDocumentModal(localId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={FilePlusIcon}
-        label={EXPLORER_LABELS.documentSaveCopyAction}
-        diagnosticAction="create"
-        disabled={
-          !params.canCopySelectedDocument || !params.openCopyDocumentModal
-        }
-        onSelect={() => params.openCopyDocumentModal?.(localId)}
-      />
-      <MenuItem
-        icon={InfoIcon}
-        label={EXPLORER_LABELS.documentInfoGetInfoAction}
-        onClick={() => {
-          closeContextMenu();
-          params.openDocumentInfoRoute(localId, containerId);
-        }}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={TrashIcon}
-        label={EXPLORER_LABELS.documentDiscardLocalCopyAction}
-        diagnosticAction="delete"
-        disabled={
-          !params.canDiscardSelectedDocument ||
-          !params.openDiscardLocalDocumentModal
-        }
-        onSelect={() =>
-          params.openDiscardLocalDocumentModal?.(localId, "local-copy")
-        }
-      />
-    </Menu>
-  );
-}
-
+/**
+ * A document's ⋮ and right-click menu: its kind's menu actions from
+ * EXPLORER_DOCUMENT_ACTION_LAYOUTS.
+ */
 export function ExplorerDocumentContextMenu(
   params: ExplorerDocumentContextMenuProps,
 ) {
   const { closeContextMenu, contextMenu } = params;
-  const { localId, containerId } = contextMenu.id;
-  if (isExplorerOrphanedDocumentsId(containerId)) {
-    return <ExplorerOrphanedDocumentContextMenu {...params} />;
-  }
+  const target = contextMenu.id;
+  const actions = getExplorerDocumentActions(
+    getExplorerDocumentKind(target.containerId),
+    "menu",
+    {
+      capabilities: {
+        copy:
+          params.canCopySelectedDocument === true &&
+          params.openCopyDocumentModal !== undefined,
+        delete: params.canDeleteSelectedDocument,
+        discard:
+          params.canDiscardSelectedDocument === true &&
+          params.openDiscardLocalDocumentModal !== undefined,
+        download: params.canDownloadSelectedDocument,
+        editContact: params.canEditContextMenuContact,
+        link: params.canLinkSelectedDocument,
+        move: params.canMoveSelectedDocument,
+        open: params.openDocument !== undefined,
+        purge: params.canPurgeSelectedDocument,
+      },
+      run: {
+        copy: ({ localId }) => params.openCopyDocumentModal?.(localId),
+        delete: ({ containerId, localId }) =>
+          void params.deleteDocument(localId, containerId),
+        discardLocalCopy: ({ localId }) =>
+          params.openDiscardLocalDocumentModal?.(localId, "local-copy"),
+        download: ({ localId }) => params.downloadDocument(localId),
+        editContact: ({ containerId, localId }) =>
+          params.editContact(localId, containerId),
+        getInfo: ({ containerId, localId }) =>
+          params.openDocumentInfoRoute(localId, containerId),
+        link: ({ localId }) => params.openLinkDocumentModal(localId),
+        move: ({ localId }) => params.openMoveDocumentModal(localId),
+        moveToFolder: ({ localId }) => params.openMoveDocumentModal(localId),
+        open: ({ containerId, localId }) =>
+          params.openDocument?.(localId, containerId),
+        purge: ({ containerId, localId }) =>
+          void params.purgeDocument(localId, containerId),
+      },
+    },
+  );
   return (
     <Menu
       position={contextMenu.position}
       onClose={closeContextMenu}
       direction="down"
     >
-      <MenuItem
-        icon={InfoIcon}
-        label={EXPLORER_LABELS.documentInfoGetInfoAction}
-        onClick={() => {
-          closeContextMenu();
-          params.openDocumentInfoRoute(localId, containerId);
-        }}
-      />
-      <ExplorerFavoriteMenuItem
+      <ExplorerActionMenuItems
+        actions={actions}
         closeContextMenu={closeContextMenu}
-        target={{ kind: "document", localId }}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={PencilSimpleIcon}
-        label="Edit"
-        diagnosticAction="edit"
-        disabled={!params.canEditContextMenuContact}
-        onSelect={() => params.editContact(localId, containerId)}
-      />
-      <CopyIdentityLinkMenuItem
-        onSelect={closeContextMenu}
-        userId={params.contextMenuContactUserId}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={DownloadSimpleIcon}
-        label={EXPLORER_LABELS.documentDownloadAction}
-        diagnosticAction="export"
-        disabled={!params.canDownloadSelectedDocument}
-        onSelect={() => params.downloadDocument(localId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={LinkSimpleIcon}
-        label={EXPLORER_LABELS.documentLinkAction}
-        diagnosticAction="share"
-        disabled={!params.canLinkSelectedDocument}
-        onSelect={() => params.openLinkDocumentModal(localId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={ArrowsOutCardinalIcon}
-        label={EXPLORER_LABELS.documentMoveAction}
-        diagnosticAction="move"
-        disabled={!params.canMoveSelectedDocument}
-        onSelect={() => params.openMoveDocumentModal(localId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={TrashIcon}
-        label={EXPLORER_LABELS.documentDeleteAction}
-        diagnosticAction="move-to-trash"
-        disabled={!params.canDeleteSelectedDocument}
-        onSelect={() => void params.deleteDocument(localId, containerId)}
-      />
-      <ExplorerOptionalMenuItem
-        closeContextMenu={closeContextMenu}
-        icon={WarningCircleIcon}
-        label={EXPLORER_LABELS.documentPurgeAction}
-        diagnosticAction="delete"
-        disabled={!params.canPurgeSelectedDocument}
-        onSelect={() => void params.purgeDocument(localId, containerId)}
+        favoriteTarget={{ kind: "document", localId: target.localId }}
+        identityLinkUserId={params.contextMenuContactUserId}
+        target={target}
       />
     </Menu>
   );

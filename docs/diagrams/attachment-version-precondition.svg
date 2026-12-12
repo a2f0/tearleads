@@ -1,34 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="552" viewBox="0 0 600 552" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="552" viewBox="0 0 600 552" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Attachment bind access-state and document-version preconditions</title>
   <desc>After staging encrypted blob bytes, the client submits POST /blobs/:blobId/attachment-bindings with its signed attachment.bind event, authorizingContainerPathRefs, blob content-key bundle, documentVersionVector, and optional processedThroughUpdateId. Under the document head lock, the API checks access-state currency (409 attachment_access_state_stale triggers a stage-reusing projection refresh and re-wrap, up to 3 times) and compares committed updates after processedThroughUpdateId against documentVersionVector (409 attachment_document_changed triggers a document pull and slot re-check, keeping the completed stage). Both checks passing promotes the staged object and commits the binding atomically.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
-    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <marker id="attachment-version-precondition-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="attachment-version-precondition-key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
     <style>
-      .canvas,.box,.kbox { fill: #fff; }
-      .band { fill: #f8fafc; }
-      .box,.edge { stroke: #4b5563; }
-      .kbox,.kedge { stroke: #b45309; stroke-dasharray: 5 3; }
-      .box,.kbox,.edge,.kedge { stroke-width: 1.25; }
-      .edge,.kedge { fill: none; }
-      .arrowhead { fill: #4b5563; }
-      .arrowhead-key { fill: #b45309; }
-      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
-      .name { font-size: 14px; font-weight: 600; }
-      .colhead,.name { fill: #111827; }
-      .meta { fill: #4b5563; font-size: 12px; }
-      .mono { fill: #374151; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .klabel { fill: #92400e; font-size: 12px; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .kedge { fill: none; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .arrowhead { fill: #555555; }
+      .arrowhead-key { fill: #858581; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .klabel { fill: #555555; font-size: 12px; font-style: italic; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box,.kbox { fill: #18181b; }
-        .band { fill: #242427; }
-        .colhead,.name { fill: #fafafa; }
-        .meta,.arrowhead { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .klabel { fill: #fbbf24; }
-        .box,.edge { stroke: #d4d4d8; }
-        .kbox,.kedge { stroke: #fbbf24; }
-        .arrowhead-key { fill: #fbbf24; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .edge { stroke: #b0b0b0; }
+        .kedge { stroke: #7a7a7a; }
+        .arrowhead { fill: #b0b0b0; }
+        .arrowhead-key { fill: #7a7a7a; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .klabel { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -42,7 +45,7 @@
   <text x="28" y="74" class="mono">event + pathRefs + contentKeyBundle + stageId + documentVersionVector</text>
   <text x="28" y="94" class="meta">Optional: processedThroughUpdateId (skips voided spans) and deferred first documentSync.</text>
 
-  <path d="M52 110 V146" class="edge" marker-end="url(#arrow)"/>
+  <path d="M52 110 V146" class="edge" marker-end="url(#attachment-version-precondition-arrow)"/>
   <text x="64" y="132" class="meta">API completes stage (parts 1..k, SHA-256), then locks document head</text>
 
   <rect x="16" y="148" width="568" height="84" rx="4" class="kbox"/>
@@ -51,7 +54,7 @@
   <text x="28" y="202" class="meta">blob KEK targets, and WriteHeader. Stage is NOT consumed on conflict.</text>
   <text x="28" y="220" class="klabel">Head advanced -&gt; 409 attachment_access_state_stale (re-wrap, keep stage; max 3)</text>
 
-  <path d="M52 232 V264" class="edge" marker-end="url(#arrow)"/>
+  <path d="M52 232 V264" class="edge" marker-end="url(#attachment-version-precondition-arrow)"/>
   <text x="64" y="252" class="meta">Only after write authority passes (no oracle for unauthorized callers)</text>
 
   <rect x="16" y="266" width="568" height="122" rx="4" class="kbox"/>
@@ -62,7 +65,7 @@
   <text x="28" y="354" class="klabel">On 409: client keeps stage &amp; wraps, pulls document, re-checks slot, retries/abandons.</text>
   <text x="28" y="374" class="meta">Detach runs the 409 op check plus rejects uncommitted bind_document_version ops.</text>
 
-  <path d="M52 388 V424" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M52 388 V424" class="kedge" marker-end="url(#attachment-version-precondition-key-arrow)"/>
   <text x="64" y="410" class="klabel">Both preconditions satisfied -&gt; atomic commit</text>
 
   <rect x="16" y="426" width="568" height="74" rx="4" class="box"/>

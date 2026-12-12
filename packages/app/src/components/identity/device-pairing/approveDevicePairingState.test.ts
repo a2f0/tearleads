@@ -44,12 +44,17 @@ test("transitions through inspect -> confirm -> approve and ignores stale reques
     candidate,
     descriptor: { os: "iOS 19", platform: "ios" },
     error: null,
+    label: "",
     status: "confirming",
   });
 
   state = transitionApproveDevicePairing(state, {
     descriptor: { os: "iPadOS 19", platform: "ios" },
     type: "edit-descriptor",
+  });
+  state = transitionApproveDevicePairing(state, {
+    label: "Kitchen iPad",
+    type: "edit-label",
   });
 
   const approveReq = Symbol("approve");
@@ -59,6 +64,7 @@ test("transitions through inspect -> confirm -> approve and ignores stale reques
   });
   expect(state).toMatchObject({
     descriptor: { os: "iPadOS 19", platform: "ios" },
+    label: "Kitchen iPad",
     status: "approving",
   });
   // An edit arriving mid-approval does not change what is being approved.
@@ -67,6 +73,9 @@ test("transitions through inspect -> confirm -> approve and ignores stale reques
       descriptor: { os: "", platform: null },
       type: "edit-descriptor",
     }),
+  ).toBe(state);
+  expect(
+    transitionApproveDevicePairing(state, { label: "", type: "edit-label" }),
   ).toBe(state);
 
   state = transitionApproveDevicePairing(state, {
@@ -107,6 +116,10 @@ test("failures return to retryable step with error message", () => {
     descriptor: { os: "", platform: null },
     type: "edit-descriptor",
   });
+  state = transitionApproveDevicePairing(state, {
+    label: "Spare phone",
+    type: "edit-label",
+  });
   const approveReq = Symbol("approve");
   state = transitionApproveDevicePairing(state, {
     request: approveReq,
@@ -117,11 +130,12 @@ test("failures return to retryable step with error message", () => {
     request: approveReq,
     type: "approve-failed",
   });
-  // A failed approval keeps the user's edit for the retry.
+  // A failed approval keeps the user's edits for the retry.
   expect(state).toEqual({
     candidate,
     descriptor: { os: "", platform: null },
     error: "Network offline",
+    label: "Spare phone",
     status: "confirming",
   });
 });

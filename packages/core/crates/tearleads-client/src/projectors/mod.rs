@@ -3,6 +3,7 @@
 //! `contact_projection` row derivation) — single source of truth shared by
 //! `tearleads-engine`, `tearleads-viewmodels`, Web, Mobile, Desktop, and CLI.
 
+mod avatar;
 mod calendar_extractors;
 mod equipment_files;
 /// Shared field readers, formatters, search helpers, and calendar builders.
@@ -16,6 +17,7 @@ mod validators;
 
 use std::collections::BTreeMap;
 
+pub use self::avatar::{AvatarAttachment, avatar_gallery_slot, resolve_avatar_slot_id};
 use crate::persistence::calendar::NormalizedCalendarProjection;
 use crate::persistence::projections::{
     DOCUMENT_SEARCH_MAX_TYPE_CHARS, NormalizedDocumentSearchProjection,

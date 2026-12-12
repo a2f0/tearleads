@@ -99,6 +99,9 @@ pub struct AuthorDeviceStateInput<'a> {
     pub remove_device_ids: &'a [&'a str],
     /// Optional label updates for kept active devices (`Some(label)` sets, `None` clears).
     pub update_device_labels: &'a BTreeMap<String, Option<String>>,
+    /// Optional descriptor updates for kept active devices, like
+    /// `update_device_labels`: any active device may rewrite or clear another's.
+    pub update_device_descriptors: &'a BTreeMap<String, Option<UserDeviceDescriptor>>,
     /// All key epoch secrets `1..=target_epoch` (oldest first); appending rotates epoch.
     pub key_epoch_secrets: &'a [[u8; 32]],
     /// Root or active device signing key.

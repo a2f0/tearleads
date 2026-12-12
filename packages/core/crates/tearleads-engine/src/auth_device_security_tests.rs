@@ -144,7 +144,7 @@ fn device_chain_read_refuses_rollback_equivocation_and_server_head_mismatch() {
     ));
 }
 
-fn chain_device_for(
+pub(crate) fn chain_device_for(
     bundle: &crate::auth::device_keys::AuthoredDeviceStateBundle,
     dev: &crate::auth::device_keys::GeneratedDeviceKeys,
 ) -> tearleads_core::keying::device::progress::ChainDevice {
@@ -197,6 +197,7 @@ fn build_forkable_two_step_chain(
             add_devices: &[spec1],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,
+            update_device_descriptors: &BTreeMap::new(),
             key_epoch_secrets: &[secret1],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root.signing_secret_key,
@@ -291,6 +292,7 @@ fn author_v2_link(
             add_devices: &[spec],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,
+            update_device_descriptors: &BTreeMap::new(),
             key_epoch_secrets: &[*secret1],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root.signing_secret_key,

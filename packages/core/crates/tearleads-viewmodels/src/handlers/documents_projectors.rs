@@ -11,9 +11,9 @@ use tearleads_client::projectors::helpers::{
     year_month_to_last_day_iso,
 };
 use tearleads_client::projectors::{
-    ProjectedDocumentState, ProjectorRow, RawFieldValue, extract_contact_projection,
-    extract_document_calendar_projection, extract_document_search_projection,
-    project_document_state_entries,
+    AvatarAttachment, ProjectedDocumentState, ProjectorRow, RawFieldValue, avatar_gallery_slot,
+    extract_contact_projection, extract_document_calendar_projection,
+    extract_document_search_projection, project_document_state_entries, resolve_avatar_slot_id,
 };
 use tearleads_proto::client::v1::{
     CalendarSourceMetadataMessage, DocumentSearchStringField, NormalizedCalendarItemMessage,
@@ -111,6 +111,25 @@ pub(super) fn handle_project_document(
             let rows = decode_rows(req.rows);
             let projected =
                 project_document_state_entries(&req.document_kind, &req.text, &raw_fields, &rows);
+            let attachments: Vec<AvatarAttachment<'_>> = req
+                .attachments
+                .iter()
+                .map(|attachment| AvatarAttachment {
+                    slot_id: &attachment.slot_id,
+                    name: &attachment.name,
+                    mime_type: attachment.mime_type.as_deref(),
+                    content_sha256: &attachment.content_sha256,
+                })
+                .collect();
+            // Empty for a gallery kind without an avatar, absent otherwise.
+            resp.avatar_slot_id = avatar_gallery_slot(&req.document_kind).map(|_| {
+                resolve_avatar_slot_id(
+                    &req.document_kind,
+                    &projected.structured_fields,
+                    &attachments,
+                )
+                .unwrap_or_default()
+            });
             resp.title = projected.title;
             resp.structured_fields = projected
                 .structured_fields

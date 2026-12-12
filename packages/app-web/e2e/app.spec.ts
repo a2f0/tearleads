@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
+import { openHeaderGetInfo } from "./explorerGetInfo";
 import {
   openWindowedDesktop,
   switchToWindowedDesktop,
@@ -225,7 +226,7 @@ test("mobile Back unwinds out of a document's Get Info", async ({ page }) => {
   await expect(page).toHaveURL(/\/app\/explorer\/items\/[0-9a-f-]+$/u);
   const documentUrl = page.url();
 
-  await page.getByRole("button", { name: "Get Info" }).click();
+  await openHeaderGetInfo(page, "document");
   await expect(page).toHaveURL(/\/documents\/[0-9a-f-]+\/info$/u);
 
   const back = page
@@ -273,7 +274,7 @@ test("windowed Back unwinds an Explorer window's route stack", async ({
   // Trackers name their explicit finish action Save in both body and toolbar.
   await expect(toolbar.getByRole("button", { name: "Save" })).toBeVisible();
 
-  await toolbar.getByRole("button", { name: "Get Info" }).click();
+  await openHeaderGetInfo(explorerWindow, "document");
   await expect(toolbar.getByRole("button", { name: "Save" })).toBeHidden();
   await expect(back).toBeEnabled();
 

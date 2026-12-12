@@ -1,25 +1,20 @@
 import { expect, test } from "bun:test";
-import {
-  createContainerContentsStore as createExplorerStore,
-  createInitializedContainerMetadataDocument,
-} from "@tearleads/client-sdk";
-import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  createContainerParentLaneBatchMock,
-  createMockApiClient,
-} from "@tearleads/test-utils";
+import { createContainerContentsStore as createExplorerStore } from "@tearleads/client-sdk";
+import { createMockApiClient } from "@tearleads/test-utils";
 import {
   ensureContainerTables,
   ensureDocumentTables,
-  listContainersResponse,
   listedContainer,
-  saveContainer,
-  saveDocumentRecord,
 } from "../../../test/helpers/explorer-provider/explorerProviderFixtures";
 import {
   createSqlRuntime,
   runtimeWithPatch,
 } from "../../../test/helpers/explorer-provider/explorerProviderHarness";
+import {
+  closeExplorerRuntime,
+  createContainerTreeLanes,
+  saveListedContainer,
+} from "../../../test/helpers/explorer-provider/explorerSessionFixtures";
 import { createSignedExplorerDirectory } from "../../../test/helpers/explorer-provider/signedExplorerDirectory";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
 
@@ -28,100 +23,43 @@ test("explorer hydration logs a fresh-bootstrap re-pull as reconciling already-l
   const updatedAt = "2026-05-05T00:00:00.000Z";
   const logs: string[] = [];
 
-  // Mirrors device-first bootstrap: the container already lives locally (system
-  // containers have deterministic ids), with timestamps that match what the
-  // server returns, so the server re-pull is a genuine no-op.
-  async function saveAlreadyLocalContainer(input: {
-    id: string;
-    metadataAccessStateHash: string;
-    metadataDocumentId: string;
-    name: string;
-    parentId: string | null;
-  }) {
-    const { initialUpdate } = await createInitializedContainerMetadataDocument(
-      input.id,
-      { icon: null, name: input.name },
-    );
-    await saveContainer(
-      runtime.infra.execSql,
-      {
-        id: input.id,
-        icon: null,
-        metadataDocumentId: input.metadataDocumentId,
-        name: input.name,
-        organizationId: "org-2",
-        parentId: input.parentId,
-      },
-      {
-        localUpdatedAt: updatedAt,
-        serverTimestamps: { createdAt: updatedAt, updatedAt },
-      },
-    );
-    await saveDocumentRecord(
-      runtime.infra.execSql,
-      { appKind: "container-metadata", localId: input.id },
-      {
-        accessEpoch: 1,
-        accessStateHash: input.metadataAccessStateHash,
-        documentId: input.metadataDocumentId,
-        id: input.id,
-        lastCommitLsn: null,
-        metadataUpdates: bytesToBase64(initialUpdate),
-        snapshotEndVersion: "",
-      },
-      updatedAt,
-    );
-  }
+  const root = listedContainer({
+    id: "root-container",
+    metadataAccessEpoch: 1,
+    metadataAccessStateHash: "root-access-state-hash-1",
+    metadataDocumentId: "root-metadata-document",
+    organizationId: "org-2",
+    parentId: null,
+    updatedAt,
+  });
+  const contacts = listedContainer({
+    id: "contacts-container",
+    metadataAccessEpoch: 1,
+    metadataAccessStateHash: "contacts-access-state-hash-1",
+    metadataDocumentId: "contacts-metadata-document",
+    organizationId: "org-2",
+    parentId: "root-container",
+    updatedAt,
+  });
+  const trash = listedContainer({
+    id: "trash-container",
+    metadataAccessEpoch: 1,
+    metadataAccessStateHash: "trash-access-state-hash-1",
+    metadataDocumentId: "trash-metadata-document",
+    organizationId: "org-2",
+    parentId: "root-container",
+    updatedAt,
+  });
 
   runtime = runtimeWithPatch(runtime, {
     apiClient: createMockApiClient({
       ...runtime.apiClient,
-      ...(await createSignedExplorerDirectory([
-        {
-          id: "root-container",
-          organizationId: "org-2",
-          metadataDocumentId: "root-metadata-document",
-        },
-      ])),
-      listContainerParentLanes: createContainerParentLaneBatchMock(
-        async (options) =>
-          options.parentId === null || options.parentId === undefined
-            ? listContainersResponse([
-                listedContainer({
-                  id: "root-container",
-                  metadataAccessEpoch: 1,
-                  metadataAccessStateHash: "root-access-state-hash-1",
-                  metadataDocumentId: "root-metadata-document",
-                  organizationId: "org-2",
-                  parentId: null,
-                  updatedAt,
-                }),
-              ])
-            : listContainersResponse(
-                options.parentId === "root-container"
-                  ? [
-                      listedContainer({
-                        id: "contacts-container",
-                        metadataAccessEpoch: 1,
-                        metadataAccessStateHash: "contacts-access-state-hash-1",
-                        metadataDocumentId: "contacts-metadata-document",
-                        organizationId: "org-2",
-                        parentId: "root-container",
-                        updatedAt,
-                      }),
-                      listedContainer({
-                        id: "trash-container",
-                        metadataAccessEpoch: 1,
-                        metadataAccessStateHash: "trash-access-state-hash-1",
-                        metadataDocumentId: "trash-metadata-document",
-                        organizationId: "org-2",
-                        parentId: "root-container",
-                        updatedAt,
-                      }),
-                    ]
-                  : [],
-              ),
-      ),
+      ...(await createSignedExplorerDirectory([root])),
+      listContainerParentLanes: createContainerTreeLanes([
+        root,
+        contacts,
+        trash,
+      ]),
     }),
     isAuthenticated: true,
     online: true,
@@ -135,29 +73,19 @@ test("explorer hydration logs a fresh-bootstrap re-pull as reconciling already-l
 
   let store: ReturnType<typeof createExplorerStore> | null = null;
   try {
-    await ensureContainerTables(runtime.infra.execSql);
-    await ensureDocumentTables(runtime.infra.execSql);
-    await saveAlreadyLocalContainer({
-      id: "root-container",
-      metadataAccessStateHash: "root-access-state-hash-1",
-      metadataDocumentId: "root-metadata-document",
-      name: "/",
-      parentId: null,
-    });
-    await saveAlreadyLocalContainer({
-      id: "contacts-container",
-      metadataAccessStateHash: "contacts-access-state-hash-1",
-      metadataDocumentId: "contacts-metadata-document",
+    const { execSql } = runtime.infra;
+    await ensureContainerTables(execSql);
+    await ensureDocumentTables(execSql);
+    // Mirrors device-first bootstrap: the containers already live locally
+    // (system containers have deterministic ids), with timestamps that match
+    // what the server returns, so the server re-pull is a genuine no-op.
+    const local = { localUpdatedAt: updatedAt };
+    await saveListedContainer(execSql, root, { ...local, name: "/" });
+    await saveListedContainer(execSql, contacts, {
+      ...local,
       name: "Contacts",
-      parentId: "root-container",
     });
-    await saveAlreadyLocalContainer({
-      id: "trash-container",
-      metadataAccessStateHash: "trash-access-state-hash-1",
-      metadataDocumentId: "trash-metadata-document",
-      name: "Trash",
-      parentId: "root-container",
-    });
+    await saveListedContainer(execSql, trash, { ...local, name: "Trash" });
 
     const createdStore = createExplorerStore(runtime);
     store = createdStore;
@@ -184,11 +112,6 @@ test("explorer hydration logs a fresh-bootstrap re-pull as reconciling already-l
       false,
     );
   } finally {
-    if (store) {
-      store.updateRuntime(
-        runtimeWithPatch(runtime, { dbStatus: "terminated" }),
-      );
-    }
-    runtime.close();
+    closeExplorerRuntime(runtime, store);
   }
 });

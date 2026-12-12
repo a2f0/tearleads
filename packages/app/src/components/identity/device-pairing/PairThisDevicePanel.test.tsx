@@ -4,10 +4,17 @@ import {
   TwoFactorLoginError,
 } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { AppHostConfigTestWrapper } from "../../../../test/helpers/appHostConfigWrapper";
 import * as Identity from "../../../providers/identity/IdentityProvider";
 import * as Sdk from "../../../providers/sdk/TearleadsProvider";
 import * as BackAction from "../../mini-app/useMiniAppDetailBackAction";
 import { PairThisDevicePanel } from "./PairThisDevicePanel";
+
+/** Renders where the app runtime would: under a (web) host config. */
+function renderWithHostConfig(ui: ReactElement) {
+  return render(ui, { wrapper: AppHostConfigTestWrapper });
+}
 
 const PAIRING = {
   expiresAt: "2026-12-04T12:00:00.000Z",
@@ -82,7 +89,7 @@ test("starts pairing, polls until approved, invokes completeDevicePairing once, 
 
   const onBack = mock(() => undefined);
   const onPaired = mock(() => undefined);
-  const view = render(
+  const view = renderWithHostConfig(
     <PairThisDevicePanel onBack={onBack} onPaired={onPaired} />,
   );
 
@@ -190,7 +197,7 @@ test("prompts for a two-factor code when finishPairing throws TwoFactorLoginErro
   );
 
   const onPaired = mock(() => undefined);
-  const view = render(
+  const view = renderWithHostConfig(
     <PairThisDevicePanel onBack={() => undefined} onPaired={onPaired} />,
   );
 
@@ -253,7 +260,7 @@ test("cancels active pairing on Back and unmount, and retries after a start fail
   );
 
   const onBack = mock(() => undefined);
-  const view = render(
+  const view = renderWithHostConfig(
     <PairThisDevicePanel onBack={onBack} onPaired={() => undefined} />,
   );
 
@@ -278,7 +285,7 @@ test("cancels active pairing on Back and unmount, and retries after a start fail
 
   // Unmounting while a pairing session is active also cancels it.
   cancelPairing.mockClear();
-  const second = render(
+  const second = renderWithHostConfig(
     <PairThisDevicePanel onBack={onBack} onPaired={() => undefined} />,
   );
   await act(async () => {
@@ -334,7 +341,7 @@ test("forwards allowIdentitySwitch, shows readable pairing code, and disables co
   );
 
   const onPaired = mock(() => undefined);
-  const view = render(
+  const view = renderWithHostConfig(
     <PairThisDevicePanel
       allowIdentitySwitch
       cancelLabel="Close"
@@ -387,7 +394,7 @@ test("forwards allowIdentitySwitch, shows readable pairing code, and disables co
     localIdentitySwitchingAvailable: true,
     signingFingerprint: "a".repeat(64),
   } as unknown as ReturnType<typeof Identity.useIdentity>);
-  const sameAccountView = render(
+  const sameAccountView = renderWithHostConfig(
     <PairThisDevicePanel
       allowIdentitySwitch
       cancelLabel="Close"

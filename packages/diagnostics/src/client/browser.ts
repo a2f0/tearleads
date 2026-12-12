@@ -14,6 +14,10 @@ import {
   createBrowserSentryTransport,
   sanitizeBrowserSentryEvent,
 } from "./browserPrivacy";
+import {
+  createThumbnailFailureReporter,
+  thumbnailFailureMessage,
+} from "./thumbnailFailure";
 
 export interface WebDiagnostics extends AppDiagnostics {
   flush: () => PromiseLike<boolean>;
@@ -58,6 +62,35 @@ function apiNetworkFailureReporter(scope: Scope, config: SentryConfig) {
   );
 }
 
+// The first failure of each kind is an event, keeping the thrown value's
+// stack (only admitted bundle frames survive the boundary); repeats are
+// dropped.
+function thumbnailFailureReporter(scope: Scope) {
+  return createThumbnailFailureReporter({
+    captureEvent: (tags, error) => {
+      const captureContext = {
+        level: "warning" as const,
+        tags: { area: "app", diagnostic_source: "thumbnail", ...tags },
+      };
+      if (error instanceof Error) {
+        scope.captureException(error, { captureContext });
+        return;
+      }
+      scope.captureEvent({
+        ...captureContext,
+        exception: {
+          values: [
+            {
+              type: "ThumbnailError",
+              value: thumbnailFailureMessage(tags.thumbnail_stage),
+            },
+          ],
+        },
+      });
+    },
+  });
+}
+
 export function createBrowserDiagnostics(
   hostConfig: SentryConfig,
   consent: CollectionConsent,
@@ -89,6 +122,7 @@ export function createBrowserDiagnostics(
   scope.setClient(client);
   client.init();
   const network = apiNetworkFailureReporter(scope, config);
+  const thumbnails = thumbnailFailureReporter(scope);
   const unsubscribe = consent.subscribe(() => {
     if (consent.enabled()) return;
     scope.clearBreadcrumbs();
@@ -99,6 +133,11 @@ export function createBrowserDiagnostics(
     // once-per-class event a consented failure of that class would send.
     reportApiNetworkFailure(failure) {
       if (consent.enabled()) network(failure);
+    },
+    // Unconsented failures stay out of the reporter too, so none uses up the
+    // once-per-kind event a consented failure would send.
+    reportThumbnailFailure(failure) {
+      if (consent.enabled()) thumbnails(failure);
     },
     setApiRouteTemplates: (routes) => {
       config.routeTemplates = new Set(routes);

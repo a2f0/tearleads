@@ -6,29 +6,22 @@ import {
   QueryDocumentWriterProjectionsRequestSchema,
 } from "../request";
 import {
-  ErrorResponseSchema,
   isQueryContainerWriterProjectionsWireResponse,
   isQueryDocumentWriterProjectionsWireResponse,
   QueryContainerWriterProjectionsWireResponseSchema,
   QueryDocumentWriterProjectionsWireResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { PrincipalHistoryPreparationResponseSchema } from "../response/principalHistoryPreparation";
 import {
   containerWriterProjectionQueryRuntimeRefinements,
   documentWriterProjectionQueryRuntimeRefinements,
 } from "../writerProjectionRefinements";
-import { defineJsonOperation } from "./definition";
+import { defineJsonOperation, operationFailures } from "./definition";
 
 export const queryContainerWriterProjectionsOperation = defineJsonOperation({
   auth: "session",
   body: QueryContainerWriterProjectionsRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 500],
+  ...operationFailures([400, 401, 500]),
   id: "containers.writerProjections.query",
   summary: "Query container writer projections in batch",
   description:
@@ -46,12 +39,7 @@ export const queryContainerWriterProjectionsOperation = defineJsonOperation({
 export const queryDocumentWriterProjectionsOperation = defineJsonOperation({
   auth: "session",
   body: QueryDocumentWriterProjectionsRequestSchema,
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 500],
+  ...operationFailures([400, 401, 500]),
   id: "documents.writerProjections.query",
   summary: "Query document writer projections in batch",
   description:

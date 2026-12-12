@@ -60,7 +60,9 @@ export function useExplorerDetailAutoFocus(params: {
   );
   const [openingFocus] = useState<Element | null>(readActiveElement);
   const noFolderToShow =
-    folderState === "empty" || folderState === "unavailable";
+    folderState === "empty" ||
+    folderState === "unavailable" ||
+    folderState === "offline";
   const effective = transitionExplorerAutoFocus(state, {
     hasPendingExternalFocus,
     inContainerView,

@@ -3,8 +3,10 @@
 // owner writes a table; see `subsystem-uses-own-tables` in subsystemTables.ts.
 
 export const documentStoreTables = [
+  "blobThumbnails",
   "containerDocumentTombstoneHolds",
   "documentAttachmentBlobProjection",
+  "documentAvatarProjection",
   "documentCalendarIndex",
   "documentCalendarItems",
   "documentDiscoveryHeads",
@@ -100,6 +102,7 @@ export const securityIncidentTables = ["securityIncidents"];
 export const documentStoreReadableTables = [
   "containerDocumentTombstoneHolds",
   "documentAttachmentBlobProjection",
+  "documentAvatarProjection",
   "documentCalendarIndex",
   "documentCalendarItems",
   "documentDiscoveryHeads",

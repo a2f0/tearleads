@@ -1,10 +1,7 @@
 import { spyOn } from "bun:test";
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
 import type { PropsWithChildren } from "react";
-import {
-  createAppHostConfig,
-  type OpenSubscriptionManagementFn,
-} from "../../src/host/AppHostConfig";
+import type { OpenSubscriptionManagementFn } from "../../src/host/AppHostConfig";
 import * as BillingProvider from "../../src/providers/billing/BillingProvider";
 import { DirectCheckoutProvider } from "../../src/providers/direct-checkout/DirectCheckoutProvider";
 import { AppHostConfigProvider } from "../../src/providers/host/AppHostConfigProvider";
@@ -13,6 +10,7 @@ import { LogProvider } from "../../src/providers/logging/LogProvider";
 import { PurchasesProvider } from "../../src/providers/purchases/PurchasesProvider";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import { billingFixture } from "./organizationBillingTestFixtures";
+import { createHostConfigForTest } from "./testHostConfig";
 
 /**
  * Shared harness for the billing panel tests: stubs the billing snapshot, the
@@ -155,7 +153,7 @@ export function wrapperWith(
   } = {},
 ) {
   return function Wrapper({ children }: PropsWithChildren) {
-    const hostConfig = createAppHostConfig({
+    const hostConfig = createHostConfigForTest({
       apiBaseUrl: "http://localhost",
       createDirectCheckout: () =>
         ({

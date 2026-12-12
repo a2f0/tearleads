@@ -402,7 +402,10 @@ test("approves another device from the tray dialog and supports pairing another 
     candidate,
     status: "ready",
   });
-  spyOn(tearleads.devices, "approvePairing").mockResolvedValue({
+  const approvePairing = spyOn(
+    tearleads.devices,
+    "approvePairing",
+  ).mockResolvedValue({
     deviceId: candidate.deviceId,
     status: "approved",
   });
@@ -419,6 +422,9 @@ test("approves another device from the tray dialog and supports pairing another 
     expect(within(dialog).getByText("MNOP-6789")).toBeTruthy();
   });
   expect(within(dialog).getByText(/Expires in/)).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText("Device name (optional)"), {
+    target: { value: "  Studio Mac " },
+  });
 
   await act(async () => {
     fireEvent.click(
@@ -427,6 +433,11 @@ test("approves another device from the tray dialog and supports pairing another 
   });
   await waitFor(() => {
     expect(within(dialog).getByText("Device paired")).toBeTruthy();
+  });
+  // The typed name, trimmed, and the reported descriptor reach the SDK.
+  expect(approvePairing.mock.calls[0]?.[1]).toEqual({
+    descriptor: { os: "macOS 15", platform: "desktop" },
+    label: "Studio Mac",
   });
   expect(getLogs()).toContain("Paired device 55555555");
 

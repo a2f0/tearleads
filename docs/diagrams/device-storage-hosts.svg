@@ -1,26 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="584" viewBox="0 0 720 584" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="584" viewBox="0 0 720 584" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Device storage topologies across browser, desktop, mobile, and CLI</title>
   <desc>Five local storage topologies in Tearleads. Browser default OPFS keeps SQLite in /tearleads-sqlite/ SAHPool slots and attachments as individual encrypted files under /tearleads/&lt;fingerprint&gt;/, with the local keyring in IndexedDB; shipped Capacitor mobile builds (which do not yet link the mobile native library) and Electrobun fallback builds also use this OPFS path. The SDK opt-in co-located Rust engine worker (not wired by shipped shells yet) runs tearleads_engine_wasm.wasm and sqlite3.wasm inside one Dedicated Worker and stores encrypted blobs in a dual-pack SAHPool under /tearleads-blobs/scope-&lt;sha256-40hex&gt;/. Electrobun desktop uses native Rust SQLite3MultipleCiphers and atomic disk blobs under &lt;userData&gt;/native-sqlite/ and native-blobs/ with WebView IndexedDB raw-bytes keyring. Capacitor mobile builds that link TearleadsNative.xcframework or Android jniLibs use the TearleadsEngine plugin over iOS Application Support or Android noBackupFilesDir, pinned fail-closed in localStorage, with WebView IndexedDB raw-bytes keyring. CLI hosts store encrypted state.db, a lock file, and HMAC-named blobs under &lt;dataDir&gt;/&lt;target&gt;/&lt;fingerprint&gt;/ with credentials in the native OS keychain.</desc>
   <defs>
     <style>
-      .canvas,.box,.kbox { fill: #ffffff; }
-      .band { fill: #f8fafc; }
-      .box { stroke: #4b5563; stroke-width: 1.25; }
-      .kbox { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
-      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
-      .name { font-size: 14px; font-weight: 600; fill: #111827; }
-      .meta { font-size: 12px; fill: #4b5563; }
-      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .klabel { font-size: 12px; fill: #92400e; }
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .klabel { fill: #555555; font-size: 12px; font-style: italic; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box,.kbox { fill: #18181b; }
-        .band { fill: #242427; }
-        .box { stroke: #d4d4d8; }
-        .kbox { stroke: #fbbf24; }
-        .colhead,.name { fill: #fafafa; }
-        .meta { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .klabel { fill: #fbbf24; }
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .klabel { fill: #b0b0b0; }
       }
     </style>
   </defs>

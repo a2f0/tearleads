@@ -5,6 +5,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { useEffect, useId, useState } from "react";
 import {
+  MiniAppCopyValue,
   MiniAppHeader,
   MiniAppHeaderCopy,
   type MiniAppTabDescriptor,
@@ -62,8 +63,12 @@ export function OrganizationView({
       <MiniAppHeader className="org-manager-detail-header">
         <MiniAppHeaderCopy>
           <strong>{organizationName ?? ORG_MANAGER_LABELS.organization}</strong>
-          <span title={organizationId}>
-            {compactFingerprint(organizationId)}
+          <span>
+            <MiniAppCopyValue
+              display={compactFingerprint(organizationId)}
+              label={ORG_MANAGER_LABELS.organizationId}
+              value={organizationId}
+            />
           </span>
         </MiniAppHeaderCopy>
       </MiniAppHeader>

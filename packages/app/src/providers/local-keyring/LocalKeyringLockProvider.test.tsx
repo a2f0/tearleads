@@ -10,7 +10,7 @@ import {
   createFakeIndexedDb,
   createTrackedFakeIndexedDb,
 } from "../../../test/helpers/fakeIndexedDb";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import {
   LocalKeyringLockProvider,
@@ -56,7 +56,7 @@ test("unlock fails when PIN config exists without a PIN-wrapped manifest", async
 
     render(
       <AppHostConfigProvider
-        value={createAppHostConfig({
+        value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
           wsUrl: "ws://events.example.test",
         })}
@@ -101,7 +101,7 @@ test("lock clears only the in-memory PIN unlock state", async () => {
 
     render(
       <AppHostConfigProvider
-        value={createAppHostConfig({
+        value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
           wsUrl: "ws://events.example.test",
         })}
@@ -193,7 +193,7 @@ test("initial mount refresh preserves the active keyring configuration when unch
 
     render(
       <AppHostConfigProvider
-        value={createAppHostConfig({
+        value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
           wsUrl: "ws://events.example.test",
         })}
@@ -245,7 +245,7 @@ test("a raw-bytes WebView shell can set, lock, and unlock a PIN", async () => {
 
     render(
       <AppHostConfigProvider
-        value={createAppHostConfig({
+        value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
           localKeyringKeyMaterialStorage: "raw-bytes",
           wsUrl: "ws://events.example.test",
@@ -320,7 +320,7 @@ test("a host-supplied keyring still disables PIN management", async () => {
 
     render(
       <AppHostConfigProvider
-        value={createAppHostConfig({
+        value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
           createLocalKeyring: () => createBrowserLocalKeyring(),
           wsUrl: "ws://events.example.test",
@@ -363,7 +363,7 @@ test("setPinCode refuses a PIN that fails the strength policy", async () => {
 
     render(
       <AppHostConfigProvider
-        value={createAppHostConfig({
+        value={createHostConfigForTest({
           apiBaseUrl: "http://api.example.test",
           wsUrl: "ws://events.example.test",
         })}

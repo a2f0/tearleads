@@ -5,7 +5,6 @@ import type {
 import {
   useMiniAppRouteSegments,
   useWindowFileMenuItem,
-  useWindowRefreshMenuItem,
   useWindowSidebar,
 } from "@tearleads/windowing";
 import { useCallback, useEffect } from "react";
@@ -46,6 +45,7 @@ import { usePeerShareAdmission } from "./hooks/usePeerShareAdmission";
 import { EXPLORER_LABELS } from "./labels";
 import { ExplorerModalLayer } from "./modal/view";
 import { ExplorerPurgeProgressModal } from "./purge-progress/ExplorerPurgeProgressModal";
+import { useExplorerRefreshMenuItems } from "./toolbar/useExplorerRefreshMenuItems";
 import { useExplorerSearchBridge } from "./toolbar/useExplorerSearchBridge";
 import { useExplorerToolbarUpload } from "./toolbar/useExplorerToolbarUpload";
 import type { MiniAppWindowPosition } from "./types";
@@ -105,8 +105,8 @@ interface BlobPickPanelProps {
   ) => void;
 }
 
-function explorerDetailRouteAndRecoveryProps(model: ExplorerModel) {
-  const { modalState, routeState } = model;
+function explorerDetailModelProps(model: ExplorerModel) {
+  const { contextMenuState, modalState, routeState } = model;
   return {
     accessibleOrganizationIds: model.accessibleOrganizationIds,
     bannerControls: {
@@ -119,6 +119,9 @@ function explorerDetailRouteAndRecoveryProps(model: ExplorerModel) {
       openWriteQueueEntryRoute: routeState.openWriteQueueEntryRoute,
       recoveryActions: model.recoveryActions,
     },
+    onContainerContextMenu: contextMenuState.handleContainerContextMenu,
+    onDocumentContextMenu: contextMenuState.handleDocumentContextMenu,
+    onItemContextMenu: contextMenuState.handleItemContextMenu,
     onOpenSyncLaneDetailRoute: routeState.openSyncLaneDetailRoute,
     openBlobBrowserRoute: routeState.openBlobBrowserRoute,
     openContainerInfoRoute: routeState.openContainerInfoRoute,
@@ -130,6 +133,11 @@ function explorerDetailRouteAndRecoveryProps(model: ExplorerModel) {
     hasDetachedRecoveryItems: model.hasDetachedRecoveryItems,
     recoveryActions: model.recoveryActions,
     recoveryCount: model.recoveryCount,
+    refreshRun: {
+      error: model.refreshError,
+      onCancel: model.handleCancelRefresh,
+      refreshing: model.isRefreshing,
+    },
     route: routeState.route,
     setSelectedId: routeState.selectExplorerItem,
   };
@@ -143,7 +151,7 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
 
   return (
     <ExplorerDetailPanel
-      {...explorerDetailRouteAndRecoveryProps(model)}
+      {...explorerDetailModelProps(model)}
       onRecoveryChanged={model.onRecoveryChanged}
       activateLinkedContainer={model.activateLinkedContainer}
       attributionUserLabelResolver={params.resolveAttributionUserLabel}
@@ -155,7 +163,6 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
       dbReady={dbReady}
       canMutateDocumentLinks={model.canMutateDocumentLinks}
       canShareWithPeer={model.canShareWithPeer}
-      documentAvatarSource={model.documentAvatarSource}
       contextTarget={model.contextMenuState.contextMenu?.id ?? null}
       currentOrganizationId={appData.auth.organizationId}
       currentSigningFingerprint={appData.crypto.signingFingerprint}
@@ -185,8 +192,6 @@ function ExplorerDetailPanelWithBlobPick(params: BlobPickPanelProps) {
         params.requestAttributionProfileHydration
       }
       onCancelBlobPick={blobPick.cancelBlobPick}
-      onContainerContextMenu={model.contextMenuState.handleContainerContextMenu}
-      onItemContextMenu={model.contextMenuState.handleItemContextMenu}
       onOpenGrant={params.onOpenGrant}
       onPickBlob={blobPick.resolveBlobPick}
       openInlineDocument={model.openInlineDocument}
@@ -331,7 +336,7 @@ function ExplorerContent() {
   );
   const toolbarUpload = useExplorerToolbarUpload(model.uploadManager);
   const itemView = useExplorerItemViewState();
-  useExplorerRoutedChromeActions({
+  const selectionToolbar = useExplorerRoutedChromeActions({
     historyCanGoBack,
     itemView,
     model,
@@ -371,12 +376,13 @@ function ExplorerContent() {
     onClick: routeState.openSyncLanesRoute,
     priority: 120,
   });
-  useWindowRefreshMenuItem({
-    disabled: !model.explorer.ready || model.isRefreshing,
+  useExplorerRefreshMenuItems({
     onCancel: model.handleCancelRefresh,
+    onRebuild: model.handleRebuild,
     onRefresh: model.handleRefresh,
-    priority: 100,
+    ready: model.explorer.ready,
     refreshing: model.isRefreshing,
+    showRebuild: routeState.route.view === "sync-lanes",
   });
 
   return (
@@ -392,6 +398,7 @@ function ExplorerContent() {
         </MiniAppStatus>
       )}
       {toolbarUpload.input}
+      {selectionToolbar}
       <BlobPickProvider
         loadBlobInfo={model.loadBlobInfo}
         openBlobBrowserRoute={routeState.openBlobBrowserRoute}

@@ -20,7 +20,7 @@ import {
   contactRow,
   documentFixture,
 } from "../../../test/helpers/contactDocumentFixture";
-import { createAppHostConfig } from "../../host/AppHostConfig";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../providers/logging/LogProvider";
 import * as Runtime from "../../providers/sdk/TearleadsProvider";
@@ -44,7 +44,7 @@ const values: ContactFieldValues = {
   nickname: "Countess",
 };
 
-const hostConfig = createAppHostConfig({
+const hostConfig = createHostConfigForTest({
   apiBaseUrl: "http://api.example.test",
   wsUrl: "ws://api.example.test/events",
 });

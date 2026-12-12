@@ -105,6 +105,7 @@ where
             add_devices: &[add_spec],
             remove_device_ids: &[],
             update_device_labels: &empty_labels,
+            update_device_descriptors: &BTreeMap::new(),
             key_epoch_secrets: &[*epoch1_secret],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &input.root_keys.signing_secret_key,

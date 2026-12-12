@@ -29,6 +29,7 @@ import {
   ROOT_SESSION_COLUMNS,
 } from "../tables/rootTableColumns";
 import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
+import { IdentityDeviceChain } from "./IdentityDeviceChain";
 import { IdentitySuspension } from "./IdentitySuspension";
 import { compactRootIdentifier, formatRootTimestamp } from "./rootDisplay";
 import { useRootIdentityDetail } from "./useRootIdentityDetail";
@@ -243,6 +244,7 @@ export function IdentityDetailView({
         <>
           <IdentitySummary identity={detail.identity} />
           <IdentitySuspension identity={detail.identity} onChanged={refresh} />
+          <IdentityDeviceChain deviceChain={detail.deviceChain} />
           <MiniAppInfoHeading>Live Sessions</MiniAppInfoHeading>
           <SessionsTable sessions={detail.sessions} />
         </>

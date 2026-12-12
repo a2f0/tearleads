@@ -1,18 +1,6 @@
-import {
-  ErrorResponseSchema,
-  RootIdentitySuspensionResponseSchema,
-  SessionFailureResponseSchema,
-} from "../response";
-import { defineJsonOperation } from "./definition";
+import { RootIdentitySuspensionResponseSchema } from "../response";
+import { defineJsonOperation, operationFailures } from "./definition";
 import { RootIdentityPathParamsSchema } from "./root";
-
-const rootSuspensionFailureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  403: ErrorResponseSchema,
-  404: ErrorResponseSchema,
-  500: ErrorResponseSchema,
-} as const;
 
 /**
  * Suspends an identity: its devices can no longer sign in, and every live
@@ -22,11 +10,7 @@ const rootSuspensionFailureResponses = {
  */
 export const suspendRootIdentityOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: {
-    ...rootSuspensionFailureResponses,
-    409: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "root.identities.suspension.put",
   summary: "Suspend an identity",
   description:
@@ -42,8 +26,7 @@ export const suspendRootIdentityOperation = defineJsonOperation({
 /** Lifts a suspension so the identity's devices can sign in again. */
 export const liftRootIdentitySuspensionOperation = defineJsonOperation({
   auth: "session",
-  failureResponses: rootSuspensionFailureResponses,
-  failureStatuses: [400, 401, 403, 404, 500],
+  ...operationFailures([400, 401, 403, 404, 500]),
   id: "root.identities.suspension.delete",
   summary: "Lift an identity suspension",
   description:

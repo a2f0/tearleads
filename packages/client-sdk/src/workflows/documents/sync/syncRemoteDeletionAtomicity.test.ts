@@ -1,52 +1,31 @@
 import { expect, test } from "bun:test";
-import {
-  createMockApiClient,
-  createMockRequestFailure,
-  createTestExecSql,
-} from "@tearleads/test-utils";
+import { createTestExecSql } from "@tearleads/test-utils";
 import { DOCUMENT_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
-import { createPendingUpdateRecord } from "../../../../test/helpers/data/documentFixtures";
-import { createDocumentPurgeProof } from "../../../../test/helpers/workflows/documentPurge";
-import { syncRemoteDocumentWithoutImportValidationForTest as syncRemoteDocument } from "../../../../test/helpers/workflows/documentSync";
+import {
+  createDocumentPurgeProof,
+  syncAfterDocumentNotFound,
+} from "../../../../test/helpers/workflows/documentPurge";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
 import { verifyDocumentWriterProjection } from "../../../data/keyingProjectionVerification";
 import { openPrincipalPolicyBundleReader } from "../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 
 test("remote deletion cannot commit its purge proof without atomic teardown", async () => {
-  const { author, resolveProjectionUserKey, secretKey, writerProjection } =
-    await createMaterializedSyncFixture();
-  const proof = await createDocumentPurgeProof(author, writerProjection);
+  const fixture = await createMaterializedSyncFixture();
+  const proof = await createDocumentPurgeProof(
+    fixture.author,
+    fixture.writerProjection,
+  );
   const { close, execSql } = await createTestExecSql(
     "remote-deletion-atomic-teardown",
   );
 
   try {
     await expect(
-      syncRemoteDocument({
-        apiClient: createMockApiClient({
-          getDocumentPurgeProof: async () => proof,
-          getDocumentWriterProjection: async () => {
-            throw new Error("Unexpected writer projection fetch");
-          },
-          syncDocument: async () => {
-            throw new Error("Expected syncDocumentResult failure");
-          },
-          syncDocumentResult: async () =>
-            createMockRequestFailure({
-              code: DOCUMENT_NOT_FOUND_ERROR_CODE,
-              message: "Document not found",
-              status: 404,
-            }),
-        }),
-        author,
-        documentId: writerProjection.documentId,
-        execSql,
-        localVersionVector: null,
-        pendingUpdates: [createPendingUpdateRecord()],
-        resolveProjectionUserKey,
-        resolveWriterPublicKey: async () => null,
-        targetSecretKey: secretKey,
-        writerProjection,
+      syncAfterDocumentNotFound(fixture, execSql, {
+        code: DOCUMENT_NOT_FOUND_ERROR_CODE,
+        endpoint: "submit",
+        getDocumentPurgeProof: async () => proof,
+        message: "Document not found",
       }),
     ).rejects.toMatchObject({
       code: "missing_dependency",
@@ -58,8 +37,8 @@ test("remote deletion cannot commit its purge proof without atomic teardown", as
       verifyDocumentWriterProjection({
         execSql,
         openPrincipalPolicyBundleReader,
-        projection: writerProjection,
-        resolveUserKey: resolveProjectionUserKey,
+        projection: fixture.writerProjection,
+        resolveUserKey: fixture.resolveProjectionUserKey,
       }),
     ).resolves.toBeDefined();
   } finally {

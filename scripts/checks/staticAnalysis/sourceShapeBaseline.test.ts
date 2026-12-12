@@ -152,7 +152,7 @@ test("generated files and agent-tool managed skills are excluded", () => {
   const repo = setup();
   const oversized = "\n".repeat(501);
   const skill = ".claude/skills/managed/SKILL.md";
-  repo.write("docs/openapi.json", oversized);
+  repo.write("generated/openapi.json", oversized);
   repo.write(skill, `${oversized}${suppressedSource}`);
   repo.write(".claude/skills/local/SKILL.md", oversized);
   repo.write(

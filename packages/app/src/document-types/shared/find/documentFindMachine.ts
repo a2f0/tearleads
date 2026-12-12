@@ -18,9 +18,20 @@ export type DocumentFindState =
 
 type OpenDocumentFindState = Extract<DocumentFindState, { status: "open" }>;
 
+/** How an open request treats the Find input. */
+export interface DocumentFindOpenOptions {
+  /**
+   * False when the Find input already has focus and the caret where typing
+   * left it, as when typing into the header box opens Find: the open is then
+   * not a request to focus and select the query.
+   */
+  readonly focus?: boolean | undefined;
+}
+
 export type DocumentFindEvent =
   | {
       readonly activeIndex?: number | undefined;
+      readonly focus?: DocumentFindOpenOptions["focus"];
       readonly initialQuery?: string | undefined;
       readonly matchCount?: number | undefined;
       readonly pending?: boolean | undefined;
@@ -93,7 +104,7 @@ function openFromClosed(
   const matchCount = Math.max(0, event.matchCount ?? 0);
   return {
     activeIndex: clampFindMatchIndex(event.activeIndex, matchCount),
-    focusRevision: 1,
+    focusRevision: event.focus === false ? 0 : 1,
     matchCase: state.matchCase,
     matchCount,
     pending: query.length > 0 && event.pending === true,
@@ -133,7 +144,7 @@ function reopenWhileOpen(
   return {
     ...state,
     activeIndex,
-    focusRevision: state.focusRevision + 1,
+    focusRevision: state.focusRevision + (event.focus === false ? 0 : 1),
     matchCount,
     pending,
     query,
@@ -300,7 +311,8 @@ function transitionMatchCaseToggled(
  * - `open` always enforces `matchCount >= 0`, `activeIndex === -1` when
  *   `matchCount === 0`, and `0 <= activeIndex < matchCount` otherwise.
  * - `focusRevision` increments whenever the user explicitly opens/refocuses
- *   Find; `scrollRevision` increments whenever navigation or query edits
+ *   Find, except for an open with `focus: false` (typing into the Find input
+ *   itself); `scrollRevision` increments whenever navigation or query edits
  *   should scroll the active match into view.
  */
 export function transitionDocumentFind(

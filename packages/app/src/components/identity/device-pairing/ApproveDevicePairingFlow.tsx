@@ -19,7 +19,10 @@ import {
 } from "../../mini-app/MiniAppLayout";
 import { QrScanControl, type QrScanCopy } from "../../shared/QrScanControl";
 import { DeviceDescriptorFields } from "../device-descriptor/DeviceDescriptorFields";
-import type { DeviceDescriptorDraft } from "../device-descriptor/deviceDescriptorText";
+import {
+  type DeviceDescriptorDraft,
+  deviceDescriptorDraftProblem,
+} from "../device-descriptor/deviceDescriptorText";
 import {
   INITIAL_APPROVE_DEVICE_PAIRING_STATE,
   transitionApproveDevicePairing,
@@ -212,9 +215,10 @@ function ConfirmDeviceForm({
   const { countdownExpired, remainingLabel } = usePairingCountdown(
     candidate.expiresAt,
   );
+  const descriptorProblem = deviceDescriptorDraftProblem(descriptorDraft);
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!approving) onApprove();
+    if (!approving && descriptorProblem === null) onApprove();
   };
   return (
     <MiniAppModalForm onSubmit={handleSubmit}>
@@ -255,8 +259,13 @@ function ConfirmDeviceForm({
       <DeviceDescriptorFields
         disabled={approving}
         draft={descriptorDraft}
+        note={
+          candidate.reportedDescriptor === null
+            ? "The new device did not report its platform."
+            : "The new device reported this. Correct it if it is wrong."
+        }
         onChange={onDescriptorChange}
-        reported={candidate.reportedDescriptor !== null}
+        problem={descriptorProblem}
       />
       {error && (
         <MiniAppStatus role="alert" tone="error">
@@ -272,7 +281,11 @@ function ConfirmDeviceForm({
         >
           Back
         </MiniAppButton>
-        <MiniAppButton loading={approving} type="submit">
+        <MiniAppButton
+          disabled={descriptorProblem !== null}
+          loading={approving}
+          type="submit"
+        >
           {approving ? "Approving..." : "Approve Device"}
         </MiniAppButton>
       </MiniAppActions>
@@ -293,7 +306,6 @@ export function ApproveDevicePairingFlow({
     INITIAL_APPROVE_DEVICE_PAIRING_STATE,
   );
   const [rawCode, setRawCode] = useState("");
-  const [label, setLabel] = useState("");
 
   const busy = state.status === "fetching" || state.status === "approving";
   useEffect(() => {
@@ -303,14 +315,12 @@ export function ApproveDevicePairingFlow({
 
   const { runApprove, runInspect } = useApproveDevicePairingActions(
     dispatch,
-    label,
     onApproved,
   );
 
   const resetToEnter = () => {
     dispatch({ type: "reset" });
     setRawCode("");
-    setLabel("");
   };
 
   if (state.status === "entering" || state.status === "fetching") {
@@ -338,16 +348,15 @@ export function ApproveDevicePairingFlow({
         descriptorDraft={state.descriptor}
         embedded={embedded}
         error={state.status === "confirming" ? state.error : null}
-        label={label}
-        onApprove={() => void runApprove(state.candidate, state.descriptor)}
-        onBack={() => {
-          dispatch({ type: "reset" });
-          setLabel("");
-        }}
+        label={state.label}
+        onApprove={() =>
+          void runApprove(state.candidate, state.descriptor, state.label)
+        }
+        onBack={() => dispatch({ type: "reset" })}
         onDescriptorChange={(descriptor) =>
           dispatch({ descriptor, type: "edit-descriptor" })
         }
-        onLabelChange={setLabel}
+        onLabelChange={(label) => dispatch({ label, type: "edit-label" })}
         titleId={titleId}
       />
     );

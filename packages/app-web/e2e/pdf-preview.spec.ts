@@ -22,6 +22,28 @@ test("PDF pages render inline without an open action", async ({ page }) => {
   await expect(window.getByRole("button", { name: "View PDF" })).toHaveCount(0);
 });
 
+test("a PDF opened in Explorer finds from the document header", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const { preview, window } = await uploadAndOpenPdf(
+    page,
+    "header-find.pdf",
+    twoPagePdf(),
+  );
+  await expect(preview.locator(".textLayer").first()).toContainText("Page One");
+  // The header box stands in for the viewer toolbar's Find toggle.
+  await expect(
+    preview.getByRole("button", { name: "Find", exact: true }),
+  ).toHaveCount(0);
+  const header = window.locator(".explorer-document-header");
+  const find = header.getByRole("searchbox", { name: "Find text" });
+  await find.fill("Page");
+  await expect(header.getByText("1 of 2")).toBeVisible();
+  await find.press("Enter");
+  await expect(header.getByText("2 of 2")).toBeVisible();
+});
+
 test("predefined CJK maps and decoder assets are served to the viewer", async ({
   page,
 }) => {

@@ -2,6 +2,7 @@ import { DEFAULT_DOCUMENT_KIND } from "../../../data/documents/documentConstants
 import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
 import type { DocumentSummary } from "../../../data/documents/documentSummary";
 import { normalizeEffectiveAccessLevel } from "../../../data/keying/accessLevel";
+import { readDocumentListAvatar } from "../../../data/persistence/container-contents/documentAvatarColumn";
 import {
   readRowNonEmptyString,
   readRowNumber,
@@ -96,6 +97,7 @@ export function mapContainerItemRow(
 
   const organizationId = readRowNonEmptyString(row, "organization_id");
   return {
+    avatar: readDocumentListAvatar(row),
     containerId,
     createdAt: readRowNonEmptyString(row, "created_at"),
     documentId: readRowNonEmptyString(row, "document_id"),
@@ -149,8 +151,10 @@ export function mapContainerContentsDocumentSummaryRow(
     return null;
   }
 
+  const avatar = readDocumentListAvatar(row);
   return {
     accessStateHash: readRowNonEmptyString(row, "access_state_hash"),
+    ...(avatar ? { avatar } : {}),
     effectiveAccessLevel: normalizeEffectiveAccessLevel(
       readRowNonEmptyString(row, "effective_access_level"),
     ),

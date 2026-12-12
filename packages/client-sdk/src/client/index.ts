@@ -35,7 +35,12 @@ export {
   type SyncPurchaseResult,
   type SyncSubscriptionOption,
 } from "./billing/purchases";
-export { type BlobStoreFactory, Blobs } from "./blobs";
+export {
+  type BlobStoreFactory,
+  Blobs,
+  type ThumbnailBackfillPhase,
+  Thumbnails,
+} from "./blobs";
 export type {
   BlobInfo,
   BlobInfoAttachmentKind,
@@ -340,6 +345,7 @@ export type {
   StartDevicePairingOptions,
   StartDevicePairingOutcome,
   StartedDevicePairing,
+  UpdateUserDeviceDescriptorOutcome,
   UserDeviceSummary,
   UserDevices,
 } from "./session/installDevice";

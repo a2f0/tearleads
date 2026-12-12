@@ -1,5 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import {
+  blobThumbnailNamespace,
+  createMemoryBlobStore,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import { purgeOpfsSqliteDatabase } from "@tearleads/client-sdk/sqlite";
 import {
   generateKemSeedAndKeyPair,
@@ -11,6 +15,10 @@ import { installIdentityDataTestStorage } from "../../../test/helpers/identityDa
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {
+  loadSecurityIncidentAcknowledgement,
+  saveSecurityIncidentAcknowledgement,
+} from "../../stores/security-incidents/securityIncidentAcknowledgement";
+import {
   clearPersistedCryptoSessionForIdentity,
   localCryptoSessionStorageKey,
 } from "../crypto/localCryptoSessionPersistence";
@@ -18,6 +26,11 @@ import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
 import { localIdentityScope } from "../local-keyring/localKeyringScopes";
 import { LocalIdentityRepository } from "./localIdentityRegistry";
 import { useDestroyKey } from "./useDestroyKey";
+
+/** An identity's attachment namespace and the thumbnails drawn from it. */
+function identityBlobNamespaces(fingerprint: string): Set<string> {
+  return new Set([fingerprint, blobThumbnailNamespace(fingerprint)]);
+}
 
 afterEach(() => {
   cleanup();
@@ -81,6 +94,13 @@ async function createFixture() {
       getFavoritesStorageKey(fp),
       JSON.stringify([{ id: "container-1", kind: "container" }]),
     );
+    saveSecurityIncidentAcknowledgement(fp, [
+      {
+        detectedAt: "2026-12-01T10:00:00.000Z",
+        id: "rollback",
+        occurrenceCount: 1,
+      },
+    ]);
   }
   return {
     identityA,
@@ -136,7 +156,9 @@ test("destroy awaits the data wipe, removes only its identity, and stays keyless
         ),
       ]),
     );
-    expect(opfs.blobs).toEqual(new Set([identityB.signingFingerprint]));
+    expect(opfs.blobs).toEqual(
+      identityBlobNamespaces(identityB.signingFingerprint),
+    );
     expect(removed).toHaveBeenCalledWith(identityA.signingFingerprint);
     expect(changed).toHaveBeenCalledTimes(1);
     expect(
@@ -165,6 +187,12 @@ test("destroy awaits the data wipe, removes only its identity, and stays keyless
         getFavoritesStorageKey(identityB.signingFingerprint),
       ),
     ).toBe(JSON.stringify([{ id: "container-1", kind: "container" }]));
+    expect(
+      loadSecurityIncidentAcknowledgement(identityA.signingFingerprint).size,
+    ).toBe(0);
+    expect(
+      loadSecurityIncidentAcknowledgement(identityB.signingFingerprint).size,
+    ).toBe(1);
     expect((await repository.load()).activeSigningFingerprint).toBe(
       identityB.signingFingerprint,
     );
@@ -210,7 +238,9 @@ for (const failure of ["sqlite", "blobs", "registry"] as const) {
       expect(tearleads.identity.signingFingerprint).toBe(
         identityB.signingFingerprint,
       );
-      expect(opfs.blobs).toEqual(new Set([identityB.signingFingerprint]));
+      expect(opfs.blobs).toEqual(
+        identityBlobNamespaces(identityB.signingFingerprint),
+      );
       expect(opfs.databases).toEqual(
         new Set([
           sqliteDbNameForSigningFingerprint(identityB.signingFingerprint).slice(
@@ -244,7 +274,10 @@ test("repeated creation and destruction leaves no identity data behind", async (
       opfs.databases.add(
         sqliteDbNameForSigningFingerprint(identity.signingFingerprint).slice(1),
       );
-      opfs.blobs.add(identity.signingFingerprint);
+      for (const namespace of identityBlobNamespaces(
+        identity.signingFingerprint,
+      ))
+        opfs.blobs.add(namespace);
       await act(async () => {
         expect(
           await view.result.current.destroyKey(identity.signingFingerprint),

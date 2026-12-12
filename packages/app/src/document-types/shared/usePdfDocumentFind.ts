@@ -12,6 +12,7 @@ import { useDocumentFindInitialQuery } from "./find/DocumentFindInitialQuery";
 import { useDocumentFindSuppressed } from "./find/DocumentFindScope";
 import {
   type DocumentFindEvent,
+  type DocumentFindOpenOptions,
   type DocumentFindState,
   INITIAL_DOCUMENT_FIND_STATE,
   transitionDocumentFind,
@@ -26,13 +27,17 @@ import {
 
 export interface PdfDocumentFindModel {
   readonly activeIndex: number;
+  readonly available: boolean;
   readonly close: (reason?: DocumentFindCloseReason) => void;
   readonly focusRevision: number;
   readonly isOpen: boolean;
   readonly matchCase: boolean;
   readonly matchCount: number;
   readonly next: () => void;
-  readonly open: (initialQuery?: string) => void;
+  readonly open: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
   readonly pending: boolean;
   readonly previous: () => void;
   readonly query: string;
@@ -128,7 +133,7 @@ function usePdfFindActions(params: {
   });
 
   const open = useCallback(
-    (initialQuery?: string) => {
+    (initialQuery?: string, options?: DocumentFindOpenOptions) => {
       const current = stateRef.current;
       const nextQuery =
         initialQuery && initialQuery.length > 0
@@ -137,7 +142,12 @@ function usePdfFindActions(params: {
             ? current.query
             : current.lastQuery;
       const shouldSearch = nextQuery.length > 0 && eventBusRef.current !== null;
-      dispatch({ initialQuery, pending: shouldSearch, type: "opened" });
+      dispatch({
+        focus: options?.focus,
+        initialQuery,
+        pending: shouldSearch,
+        type: "opened",
+      });
       if (shouldSearch && eventBusRef.current) {
         dispatchPdfFindCommand(eventBusRef.current, {
           matchCase: current.matchCase,
@@ -174,7 +184,10 @@ function usePdfFindActions(params: {
 function useApplyInitialPdfFindQuery(params: {
   readonly eventBusRef: RefObject<PdfFindEventBus | null>;
   readonly findEnabled: boolean;
-  readonly open: (initialQuery?: string) => void;
+  readonly open: (
+    initialQuery?: string,
+    options?: DocumentFindOpenOptions,
+  ) => void;
 }): void {
   const { eventBusRef, findEnabled, open } = params;
   const initialFind = useDocumentFindInitialQuery();
@@ -211,14 +224,8 @@ export function usePdfDocumentFind(params: {
   readonly find: PdfDocumentFindModel;
   readonly handleFindMatchesUpdate: (update: PdfFindMatchesUpdate) => void;
 } {
-  const {
-    containerRef,
-    disabled,
-    documentKey,
-    eventBusRef,
-    pagesRef,
-    viewportRef,
-  } = params;
+  const { containerRef, disabled, documentKey, eventBusRef, viewportRef } =
+    params;
   const suppressed = useDocumentFindSuppressed();
   const findEnabled = !disabled && !suppressed;
   const [state, dispatch] = useReducer(
@@ -278,8 +285,8 @@ export function usePdfDocumentFind(params: {
   );
 
   const getSelectedText = useCallback(
-    () => readElementSelectionText(pagesRef.current),
-    [pagesRef],
+    () => readElementSelectionText(params.pagesRef.current),
+    [params.pagesRef],
   );
 
   const isOpen = findEnabled && state.status === "open";
@@ -298,6 +305,7 @@ export function usePdfDocumentFind(params: {
     find: {
       ...actions,
       activeIndex: isOpen ? state.activeIndex : -1,
+      available: findEnabled,
       focusRevision: isOpen ? state.focusRevision : 0,
       isOpen,
       matchCase: state.matchCase,

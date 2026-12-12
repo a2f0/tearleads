@@ -59,10 +59,10 @@ function effectivePrimaryKeyColumns(table: {
 /**
  * Keeps the legacy TypeScript Drizzle SQLite schema in `packages/client-sdk`
  * and `packages/app-domain` aligned with the Rust-generated
- * `docs/database/sqlite.json` until Section 3 of #3840 retires the TS schemas.
+ * `generated/database/sqlite.json` until Section 3 of #3840 retires the TS schemas.
  */
 describe("legacy TS Drizzle SQLite schema parity", () => {
-  test("matches Rust-generated docs/database/sqlite.json without drift", () => {
+  test("matches Rust-generated generated/database/sqlite.json without drift", () => {
     const extraFiles = [
       ...new Bun.Glob(
         "packages/app-domain/src/document-projectors/*Schema.ts",
@@ -92,7 +92,7 @@ describe("legacy TS Drizzle SQLite schema parity", () => {
     );
     const canonical = JSON.parse(
       readFileSync(
-        resolve(repositoryRoot, "docs/database/sqlite.json"),
+        resolve(repositoryRoot, "generated/database/sqlite.json"),
         "utf8",
       ),
     ) as ReferenceDocument;
@@ -145,5 +145,27 @@ describe("legacy TS Drizzle SQLite schema parity", () => {
       expect(actual.checks).toHaveLength(0);
       expect(expected.checks).toHaveLength(0);
     }
+  });
+
+  test("lists the same device-local tables as the Rust backup reader", () => {
+    const listed = (path: string, pattern: RegExp): string[] => {
+      const body = readFileSync(resolve(repositoryRoot, path), "utf8").match(
+        pattern,
+      )?.[1];
+      if (!body) throw new Error(`No device-local table list in ${path}`);
+      return [...body.matchAll(/"([a-z_]+)"/g)].map((match) =>
+        String(match[1]),
+      );
+    };
+    const typescript = listed(
+      "packages/client-sdk/src/data/sqlite/schema/userDeviceEnrollmentSchema.ts",
+      /DEVICE_LOCAL_TABLE_NAMES[^=]*= new Set\(\[([^\]]*)\]/,
+    );
+    const rust = listed(
+      "packages/core/crates/tearleads-engine/src/backup/database.rs",
+      /DEVICE_LOCAL_TABLE_NAMES: &\[&str\] = &\[([^\]]*)\]/,
+    );
+    expect(typescript).toContain("blob_thumbnails");
+    expect(rust).toEqual(typescript);
   });
 });

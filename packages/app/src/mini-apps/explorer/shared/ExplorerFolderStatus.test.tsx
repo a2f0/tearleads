@@ -52,11 +52,33 @@ test("known folders still being pulled by sync read as syncing, not unavailable"
   expect(resolveExplorerFolderState({ ...listed, syncActive: false })).toBe(
     "unavailable",
   );
-  // Offline, nothing will arrive, so the panel says why.
+  // Offline, nothing arrives until the reconnect's catch-up, which starts by
+  // itself, so the panel says so instead of asking for a refresh.
   expect(resolveExplorerFolderState({ ...listed, online: false })).toBe(
-    "unavailable",
+    "offline",
   );
   expect(
     resolveExplorerFolderState({ ...listed, knownCount: 0, online: false }),
-  ).toBe("empty");
+  ).toBe("offline");
+  expect(
+    resolveExplorerFolderState({ ...listed, online: false, refreshing: true }),
+  ).toBe("offline");
+});
+
+test("each settled panel says what the user can do", () => {
+  const view = render(<ExplorerFolderStatus state="offline" />);
+  expect(view.getByRole("heading", { name: "You’re offline" })).toBeTruthy();
+  expect(view.container.textContent).toContain(
+    "load automatically when this device is back online",
+  );
+  expect(view.container.textContent).not.toContain("Refresh");
+  view.rerender(<ExplorerFolderStatus state="unavailable" />);
+  expect(view.container.textContent).toContain(
+    "Refresh Explorer to try loading folder names again.",
+  );
+  view.rerender(<ExplorerFolderStatus state="empty" />);
+  expect(view.container.textContent).toContain(
+    "Refresh Explorer to check for folders you can access.",
+  );
+  view.unmount();
 });

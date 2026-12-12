@@ -4,9 +4,8 @@ import {
   registerJsonSchemaRuntimeRefinements,
   registerJsonSchemaView,
 } from "../jsonSchema";
-import { ErrorResponseSchema, SessionFailureResponseSchema } from "../response";
 import { nonEmptyStringSchema, uuidStringSchema } from "../schema";
-import { defineHttpOperation } from "./definition";
+import { defineHttpOperation, operationFailures } from "./definition";
 
 export const blobWireHeaderNames = {
   blobByteLength: "X-Tearleads-Blob-Byte-Length",
@@ -99,15 +98,7 @@ export type BlobBytesResponseHeaders = z.infer<
 
 export const getBlobBytesOperation = defineHttpOperation({
   auth: "session",
-  failureResponses: {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-  },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  ...operationFailures([400, 401, 403, 404, 409, 500]),
   id: "blobs.bytes.get",
   summary: "Get committed blob bytes",
   description:

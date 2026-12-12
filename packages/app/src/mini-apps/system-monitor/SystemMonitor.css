@@ -157,3 +157,20 @@
   gap: var(--space-sm);
   cursor: pointer;
 }
+
+.system-monitor-security {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding-block: var(--space-md);
+}
+
+.system-monitor-security-incident {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.system-monitor-security-table code {
+  overflow-wrap: anywhere;
+}

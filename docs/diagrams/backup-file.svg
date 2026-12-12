@@ -1,28 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="380" height="568" viewBox="0 0 380 568" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="568" viewBox="0 0 380 568" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Inside a password-protected .tbu backup file</title>
   <desc>The backup password derives a 256-bit key with PBKDF2-HMAC-SHA-256 (600,000 rounds). A 56-byte binary header records the magic, format version 19, flags, KDF rounds, salt, and base IV. That key encrypts each chunk with AES-256-GCM using base IV XOR chunk index and authenticating both the file header and 12-byte chunk header as AAD across manifest, schema, table-row, 5 MiB raw attachment part, and end chunks.</desc>
   <defs>
-    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <marker id="backup-file-key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
     <style>
-      .canvas,.box,.kbox { fill: #fff; }
-      .box { stroke: #4b5563; }
-      .kbox,.kedge { stroke: #b45309; stroke-dasharray: 5 3; }
-      .box,.kbox,.kedge { stroke-width: 1.25; }
-      .kedge { fill: none; }
-      .arrowhead-key { fill: #b45309; }
-      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
-      .name { font-size: 15px; font-weight: 600; }
-      .colhead,.name { fill: #111827; }
-      .meta { fill: #4b5563; font-size: 13px; }
-      .mono { fill: #374151; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .canvas { fill: #ffffff; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .kedge { fill: none; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .arrowhead-key { fill: #858581; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
       @media (prefers-color-scheme: dark) {
-        .canvas,.box,.kbox { fill: #18181b; }
-        .colhead,.name { fill: #fafafa; }
-        .meta { fill: #d4d4d8; }
-        .mono { fill: #e4e4e7; }
-        .box { stroke: #d4d4d8; }
-        .kbox,.kedge { stroke: #fbbf24; }
-        .arrowhead-key { fill: #fbbf24; }
+        .canvas { fill: #242424; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .kedge { stroke: #7a7a7a; }
+        .arrowhead-key { fill: #7a7a7a; }
+        .colhead { fill: #e5e5e5; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
       }
     </style>
   </defs>
@@ -32,7 +32,7 @@
   <rect x="16" y="36" width="348" height="52" rx="4" class="box"/>
   <text x="26" y="57" class="name">Backup password</text>
   <text x="26" y="76" class="meta">Encoded as UTF-8</text>
-  <path d="M47 88 V146" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M47 88 V146" class="kedge" marker-end="url(#backup-file-key-arrow)"/>
   <text x="62" y="112" class="meta">PBKDF2-HMAC-SHA-256</text>
   <text x="62" y="130" class="meta">600,000 rounds, fresh 16-byte salt</text>
   <rect x="16" y="148" width="348" height="52" rx="4" class="kbox"/>
@@ -54,7 +54,7 @@
   <text x="44" y="446" class="mono">3 BLOB_PART (raw, 5 MiB max)</text>
   <text x="44" y="464" class="meta">Attachment bytes streamed without Base64</text>
   <text x="44" y="484" class="mono">4 END (gzip) — exact EOF count seal</text>
-  <path d="M332 200 V306" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M332 200 V306" class="kedge" marker-end="url(#backup-file-key-arrow)"/>
 
   <text x="16" y="534" class="meta">Without a password, chunks are unencrypted:</text>
   <text x="16" y="552" class="meta">anyone holding the file can read or change it.</text>

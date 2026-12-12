@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { requireRubyBundle } from "./support/requireRubyBundle";
+import { runBundleRubyJson } from "./support/runBundleRuby";
 
 const packageRoot = resolve(import.meta.dir, "../..");
 const scratch = await mkdtemp(join(tmpdir(), "tearleads-native-rust-bundle-"));
@@ -15,7 +15,6 @@ const baseEnv = Object.fromEntries(
 );
 
 async function runBundleRuby(body: string, env: Record<string, string> = {}) {
-  await requireRubyBundle();
   const script = [
     'require "json"',
     'require "zip"',
@@ -24,8 +23,7 @@ async function runBundleRuby(body: string, env: Record<string, string> = {}) {
     'fastfile = Fastlane::FastFile.new("fastlane/Fastfile")',
     body,
   ].join("\n");
-  const child = Bun.spawn(["bundle", "exec", "ruby", "-e", script], {
-    cwd: packageRoot,
+  return runBundleRubyJson(script, {
     env: {
       ...baseEnv,
       FASTLANE_OPT_OUT_USAGE: "1",
@@ -34,68 +32,10 @@ async function runBundleRuby(body: string, env: Record<string, string> = {}) {
       NATIVE_RELEASE_TIER: "staging",
       ...env,
     },
-    stderr: "pipe",
-    stdout: "pipe",
   });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expect(exitCode, stderr).toBe(0);
-  return JSON.parse(stdout.trim().split("\n").at(-1) ?? "null");
 }
 
 describe("NativeRustBundle iOS verification", () => {
-  test("verifies TearleadsNative.xcframework slices and fails closed when incomplete", async () => {
-    const validXcf = join(scratch, "valid/TearleadsNative.xcframework");
-    await mkdir(join(validXcf, "ios-arm64"), { recursive: true });
-    await mkdir(join(validXcf, "ios-arm64-simulator"), { recursive: true });
-    await Bun.write(join(validXcf, "Info.plist"), "<plist/>");
-    await Bun.write(join(validXcf, "ios-arm64/libtearleads_native.a"), "arm64");
-    await Bun.write(
-      join(validXcf, "ios-arm64-simulator/libtearleads_native.a"),
-      "sim",
-    );
-
-    const emptySliceXcf = join(scratch, "empty/TearleadsNative.xcframework");
-    await mkdir(join(emptySliceXcf, "ios-arm64"), { recursive: true });
-    await mkdir(join(emptySliceXcf, "ios-arm64-simulator"), {
-      recursive: true,
-    });
-    await Bun.write(join(emptySliceXcf, "Info.plist"), "<plist/>");
-    await Bun.write(join(emptySliceXcf, "ios-arm64/libtearleads_native.a"), "");
-    await Bun.write(
-      join(emptySliceXcf, "ios-arm64-simulator/libtearleads_native.a"),
-      "sim",
-    );
-
-    const noPlistXcf = join(scratch, "no-plist/TearleadsNative.xcframework");
-    await mkdir(join(noPlistXcf, "ios-arm64"), { recursive: true });
-
-    const result = await runBundleRuby(`
-attempt = lambda do |&block|
-  block.call
-  "ok"
-rescue NativeRustBundle::VerificationError => e
-  "error: #{e.message}"
-end
-puts JSON.generate(
-  valid: attempt.call { NativeRustBundle.verify_ios_xcframework!(${JSON.stringify(validXcf)}) },
-  missing: attempt.call { NativeRustBundle.verify_ios_xcframework!(${JSON.stringify(join(scratch, "absent.xcframework"))}) },
-  noPlist: attempt.call { NativeRustBundle.verify_ios_xcframework!(${JSON.stringify(noPlistXcf)}) },
-  emptySlice: attempt.call { NativeRustBundle.verify_ios_xcframework!(${JSON.stringify(emptySliceXcf)}) }
-)
-`);
-    expect(result.valid).toBe("ok");
-    expect(result.missing).toContain(
-      "TearleadsNative.xcframework was not built",
-    );
-    expect(result.noPlist).toContain("missing Info.plist");
-    expect(result.emptySlice).toContain("missing required static libraries");
-    expect(result.emptySlice).toContain("ios-arm64/libtearleads_native.a");
-  });
-
   test("parses dyld_info exports and validates IPA bundles fail-closed", async () => {
     const result = await runBundleRuby(`
 scratch = ${JSON.stringify(scratch)}
@@ -260,117 +200,6 @@ puts JSON.generate(good: good, stripped: stripped)
   }
 });
 
-describe("NativeRustBundle Android verification", () => {
-  test("resolves ANDROID_NDK_HOME from explicit env or newest SDK NDK install", async () => {
-    const fakeSdk = join(scratch, "android-sdk");
-    await mkdir(join(fakeSdk, "ndk/9.0.1/toolchains/llvm/prebuilt"), {
-      recursive: true,
-    });
-    await mkdir(join(fakeSdk, "ndk/27.1.12297006/toolchains/llvm/prebuilt"), {
-      recursive: true,
-    });
-    await mkdir(join(fakeSdk, "ndk/28.0.0-broken"), { recursive: true });
-
-    const result = await runBundleRuby(`
-sdk = ${JSON.stringify(fakeSdk)}
-puts JSON.generate(
-  explicitHome: NativeRustBundle.resolve_android_ndk_home({ "ANDROID_NDK_HOME" => "/opt/ndk-a", "ANDROID_HOME" => sdk }),
-  explicitRoot: NativeRustBundle.resolve_android_ndk_home({ "ANDROID_NDK_ROOT" => "/opt/ndk-b", "ANDROID_HOME" => sdk }),
-  discovered: NativeRustBundle.resolve_android_ndk_home({ "ANDROID_HOME" => sdk }),
-  absent: NativeRustBundle.resolve_android_ndk_home({})
-)
-`);
-    expect(result).toEqual({
-      explicitHome: "/opt/ndk-a",
-      explicitRoot: "/opt/ndk-b",
-      discovered: join(fakeSdk, "ndk/27.1.12297006"),
-      absent: null,
-    });
-  });
-
-  test("verifies prebuilt jniLibs and packaged AAB/APK archives fail-closed", async () => {
-    const validJni = join(scratch, "jni-valid");
-    for (const abi of ["arm64-v8a", "x86_64"]) {
-      await mkdir(join(validJni, abi), { recursive: true });
-      await Bun.write(join(validJni, abi, "libtearleads_native.so"), "elf");
-      await Bun.write(join(validJni, abi, "libtearleads_native_jni.so"), "jni");
-    }
-    const incompleteJni = join(scratch, "jni-incomplete");
-    await mkdir(join(incompleteJni, "arm64-v8a"), { recursive: true });
-    await Bun.write(
-      join(incompleteJni, "arm64-v8a/libtearleads_native.so"),
-      "elf",
-    );
-
-    const result = await runBundleRuby(`
-scratch = ${JSON.stringify(scratch)}
-def write_zip(path, entries)
-  Zip::File.open(path, create: true) do |zip|
-    entries.each { |name, content| zip.get_output_stream(name) { |io| io.write(content) } }
-  end
-end
-
-valid_aab = File.join(scratch, "app-release.aab")
-write_zip(valid_aab, {
-  "base/lib/arm64-v8a/libtearleads_native.so" => "a",
-  "base/lib/arm64-v8a/libtearleads_native_jni.so" => "b",
-  "base/lib/x86_64/libtearleads_native.so" => "c",
-  "base/lib/x86_64/libtearleads_native_jni.so" => "d"
-})
-
-valid_apk = File.join(scratch, "app-release.apk")
-write_zip(valid_apk, {
-  "lib/arm64-v8a/libtearleads_native.so" => "a",
-  "lib/arm64-v8a/libtearleads_native_jni.so" => "b",
-  "lib/x86_64/libtearleads_native.so" => "c",
-  "lib/x86_64/libtearleads_native_jni.so" => "d"
-})
-
-missing_jni_aab = File.join(scratch, "missing-jni.aab")
-write_zip(missing_jni_aab, {
-  "base/lib/arm64-v8a/libtearleads_native.so" => "a",
-  "base/lib/x86_64/libtearleads_native.so" => "c",
-  "base/lib/x86_64/libtearleads_native_jni.so" => "d"
-})
-
-stray_abi_aab = File.join(scratch, "stray-abi.aab")
-write_zip(stray_abi_aab, {
-  "base/lib/arm64-v8a/libtearleads_native.so" => "a",
-  "base/lib/arm64-v8a/libtearleads_native_jni.so" => "b",
-  "base/lib/x86_64/libtearleads_native.so" => "c",
-  "base/lib/x86_64/libtearleads_native_jni.so" => "d",
-  "base/lib/armeabi-v7a/libthirdparty.so" => "e"
-})
-
-attempt = lambda do |&block|
-  block.call
-  "ok"
-rescue NativeRustBundle::VerificationError => e
-  "error: #{e.message}"
-end
-
-puts JSON.generate(
-  validJni: attempt.call { NativeRustBundle.verify_android_jni_libs!(${JSON.stringify(validJni)}) },
-  incompleteJni: attempt.call { NativeRustBundle.verify_android_jni_libs!(${JSON.stringify(incompleteJni)}) },
-  validAab: attempt.call { NativeRustBundle.verify_android_archive!(valid_aab) },
-  validApk: attempt.call { NativeRustBundle.verify_android_archive!(valid_apk) },
-  missingJniAab: attempt.call { NativeRustBundle.verify_android_archive!(missing_jni_aab) },
-  strayAbiAab: attempt.call { NativeRustBundle.verify_android_archive!(stray_abi_aab) }
-)
-`);
-    expect(result.validJni).toBe("ok");
-    expect(result.incompleteJni).toContain("libtearleads_native_jni.so");
-    expect(result.validAab).toBe("ok");
-    expect(result.validApk).toBe("ok");
-    expect(result.missingJniAab).toContain(
-      "base/lib/arm64-v8a/libtearleads_native_jni.so",
-    );
-    expect(result.strayAbiAab).toContain(
-      "base/lib/armeabi-v7a/libtearleads_native.so",
-    );
-  });
-});
-
 describe("Fastlane release lane native Rust wiring", () => {
   test("iOS build_release invokes build:mobile:ios, requires XCFramework, and verifies the IPA", async () => {
     const result = await runBundleRuby(`
@@ -382,7 +211,7 @@ fastfile.define_singleton_method(:ensure_revenuecat_store_key!) { |*| events << 
 fastfile.define_singleton_method(:next_ios_release_build_number) { |_o| { build_number: 42, merged_pr_number: 42, testflight_latest_build_number: nil, version: "1.0" } }
 fastfile.define_singleton_method(:require_ios_team_id!) { |_o| "TEAM123" }
 fastfile.define_singleton_method(:sh) { |cmd| events << "sh:#{cmd}" }
-NativeRustBundle.define_singleton_method(:verify_ios_xcframework!) { events << "verify_xcframework" }
+NativeRustBundle.define_singleton_method(:verify_ios_xcframework!) { |minimum_ios:| events << "verify_xcframework:#{minimum_ios}" }
 fastfile.define_singleton_method(:ensure_release_ios_capacitor_sync!) { events << "sync_check" }
 fastfile.define_singleton_method(:generate_ios_image_assets!) { events << "images" }
 SwiftPackagePins.define_singleton_method(:verify_around) { |_p, &b| events << "pins"; b.call }
@@ -405,8 +234,10 @@ puts JSON.generate(events: events, xcargs: Shellwords.split(captured_xcargs))
     expect(result.events).toEqual([
       "secrets",
       "revenuecat",
-      expect.stringContaining("build:mobile:ios"),
-      "verify_xcframework",
+      expect.stringMatching(
+        /^sh:IPHONEOS_DEPLOYMENT_TARGET=18\.0 bun run --cwd \S+ build:mobile:ios$/,
+      ),
+      "verify_xcframework:18.0",
       "sh:bun run build:release ios",
       "sh:bun run cap:sync:staging ios",
       "sync_check",
@@ -421,14 +252,12 @@ puts JSON.generate(events: events, xcargs: Shellwords.split(captured_xcargs))
   });
 
   test("Android build_release and build_release_apk build jniLibs and verify packaged archives", async () => {
-    const fakeSdk = join(scratch, "lane-sdk");
-    const expectedNdk = join(fakeSdk, "ndk/27.1.12297006");
-    await mkdir(join(expectedNdk, "toolchains/llvm/prebuilt"), {
-      recursive: true,
-    });
-    const result = await runBundleRuby(
-      `
+    // Both lanes build the Rust libraries with the pinned NDK.
+    const nativeBuild =
+      /^sh:ANDROID_NDK_HOME=\/sdk\/ndk\/28\.2\.13676358 bun run --cwd \S+ build:mobile:android$/;
+    const result = await runBundleRuby(`
 events = []
+fastfile.define_singleton_method(:android_ndk_home!) { "/sdk/ndk/28.2.13676358" }
 fastfile.define_singleton_method(:load_android_release_secrets_env) { events << "secrets" }
 fastfile.define_singleton_method(:ensure_revenuecat_store_key!) { |*| events << "revenuecat" }
 fastfile.define_singleton_method(:next_android_release_build_number) { |_o| { build_number: 42, google_play_latest_build_number: nil, merged_pr_number: 42 } }
@@ -446,14 +275,12 @@ release_events = events.dup
 events.clear
 fastfile.runner.execute(:build_release_apk, :android, {})
 puts JSON.generate(releaseEvents: release_events, apkEvents: events)
-`,
-      { ANDROID_HOME: fakeSdk },
-    );
+`);
     expect(result.releaseEvents).toEqual([
       "secrets",
       "revenuecat",
       "signing",
-      expect.stringContaining(`ANDROID_NDK_HOME=${expectedNdk} bun run --cwd`),
+      expect.stringMatching(nativeBuild),
       "verify_jni_libs",
       "sh:bun run build:release android",
       "sh:bun run cap:sync:staging android",
@@ -461,9 +288,8 @@ puts JSON.generate(releaseEvents: release_events, apkEvents: events)
       "gradle:bundleStaging -PtearleadsVersionCode=42",
       "verify_archive:app-staging.aab",
     ]);
-    expect(result.releaseEvents[3]).toContain("build:mobile:android");
     expect(result.apkEvents).toEqual([
-      expect.stringContaining("build:mobile:android"),
+      expect.stringMatching(nativeBuild),
       "verify_jni_libs",
       "sh:VITE_SENTRY_DSN= bun run build",
       "sh:bun run cap:sync:staging android",

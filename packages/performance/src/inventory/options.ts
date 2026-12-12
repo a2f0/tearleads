@@ -14,7 +14,7 @@ bun run perf:inventory [--canaries .test_files/performance/<canaries>.json] [--j
 Scans:
 - PostgreSQL migrations (packages/api-shared/drizzle) and Drizzle schema mappings
 - Client SQLite tables (packages/client-sdk/src/data/sqlite/schema + app projectors)
-- OpenAPI operations and 2xx JSON response fields (docs/openapi.json)
+- OpenAPI operations and 2xx JSON response fields (generated/openapi.json)
 - Left-prefix duplicate indexes and zero-reader table/column/field leads
 - Canary request budget ceilings (plus live ceiling drift when --canaries is passed)
 
