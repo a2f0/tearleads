@@ -81,3 +81,32 @@ supports pairing in both directions without moving the recovery phrase:
   signed out, marked `removed`, or switching from another local identity (with
   best-effort rollback to the previous identity on failure in
   [`useDevicePairingAndRecoveryActions.ts`](../../packages/app/src/providers/identity/useDevicePairingAndRecoveryActions.ts)).
+
+## Staying signed in
+
+A paired or recovered install holds no root signing key, so it can never
+register and signs in only with its device key (see
+[Sign-in](user-device-state.md#sign-in)). The app keeps it signed in across a
+reload or restart in two ways:
+
+- **Stored session:** pairing and recovery sign in before they store the
+  identity, and a session record is sealed under the keyring session that
+  storing the identity creates, so
+  [`usePersistCryptoSession`](../../packages/app/src/providers/crypto/usePersistCryptoSession.ts)
+  writes the record once the identity is stored. A reload restores it without
+  a sign-in. No key the reloaded client holds opened that session, and the
+  install has no root key to sign with instead, so the SDK gives the restored
+  session the device key of the install's stored enrollment
+  ([`restoredDeviceSigner.ts`](../../packages/client-sdk/src/client/runtime/restoredDeviceSigner.ts)):
+  the API accepts an artifact from any active device of the session's user.
+- **Device sign-in:** when a reload restores no session, the identity
+  autopilot signs the install in with its device key
+  ([`autoAuthentication.ts`](../../packages/app/src/identity/autoAuthentication.ts)),
+  without registering and without waiting for system bootstrap, whose
+  containers derive from the keys that sign-in yields. A session that names a
+  user was signed out on purpose and stays signed out.
+
+A sign-in that fails (the device was removed, the network is down, or its
+device key is gone) leaves the install signed out with the reason and the way
+out (log in, pair it again, or restore the recovery key), not a sign-in in
+progress.

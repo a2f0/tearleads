@@ -13,6 +13,10 @@ import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import * as CryptoSessionProvider from "../providers/crypto/CryptoSessionProvider";
 import * as LogProvider from "../providers/logging/LogProvider";
 import * as TearleadsProvider from "../providers/sdk/TearleadsProvider";
+import {
+  DEVICE_KEY_RECOVERY_HINT,
+  DEVICE_REMOVED_MESSAGE,
+} from "./autoAuthentication";
 import { IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE } from "./identityAcknowledgmentMismatch";
 import {
   ACCOUNT_SUSPENDED_MESSAGE,
@@ -35,6 +39,59 @@ test("describeAuthenticationFailure names an identity acknowledgment refusal ove
   expect(
     describeAuthenticationFailure({ identityMismatch: true, online: false }),
   ).toBe(IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE);
+});
+
+test("describeAuthenticationFailure tells a device that cannot sign in what to do", () => {
+  // A removed device is told so whether or not it is online.
+  for (const online of [true, false]) {
+    expect(describeAuthenticationFailure({ deviceRemoved: true, online })).toBe(
+      DEVICE_REMOVED_MESSAGE,
+    );
+  }
+  // A paired install has only its device key to sign in with.
+  expect(
+    describeAuthenticationFailure({ deviceKeyOnly: true, online: true }),
+  ).toBe(`Authentication failed. ${DEVICE_KEY_RECOVERY_HINT}`);
+  expect(
+    describeAuthenticationFailure({ deviceKeyOnly: true, online: false }),
+  ).toBe("Authentication failed: no network connection.");
+});
+
+test("a refused login names a removed device and a paired install's way out", async () => {
+  const sdk = {
+    identity: { signingFingerprint: "root", signingKeyPair: null },
+    network: { online: true },
+    session: { deviceSignInRemoved: true },
+  };
+  const spies = [
+    spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue({
+      login: async () => false,
+    } as unknown as CryptoSessionProvider.CryptoSessionContextValue),
+    spyOn(LogProvider, "useLog").mockReturnValue({
+      log: () => undefined,
+      logError: () => undefined,
+    } as unknown as ReturnType<typeof LogProvider.useLog>),
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
+      sdk as unknown as ReturnType<typeof TearleadsProvider.useTearleads>,
+    ),
+  ];
+  try {
+    const view = renderHook(() => useAuthenticateAction());
+    await act(async () => {
+      expect(await view.result.current.authenticate()).toBe(false);
+    });
+    expect(view.result.current.error).toBe(DEVICE_REMOVED_MESSAGE);
+
+    sdk.session.deviceSignInRemoved = false;
+    await act(async () => {
+      expect(await view.result.current.authenticate()).toBe(false);
+    });
+    expect(view.result.current.error).toBe(
+      `Authentication failed. ${DEVICE_KEY_RECOVERY_HINT}`,
+    );
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
 });
 
 test("a login refused for a different acknowledged account is not reported as a network failure", async () => {

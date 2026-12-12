@@ -5,7 +5,10 @@ import {
 } from "@tearleads/crypto";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
-import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
+import {
+  loadUserDeviceEnrollment,
+  type UserDeviceEnrollment,
+} from "../../data/trustedUserIdentity";
 import type { Database } from "../runtime/database";
 import {
   type DeviceEnrollmentInput,
@@ -16,8 +19,28 @@ import { sessionLifetime } from "./sessionLifetime";
 import type {
   DeviceEnroller,
   DeviceSignInKeyLookup,
+  InstallDeviceKey,
   Session,
 } from "./sessionTypes";
+
+/**
+ * The key an enrolled install signs in and signs its artifacts with, under a
+ * name citing the chain state its enrollment last verified.
+ */
+export async function enrolledInstallDeviceKey(
+  enrollment: UserDeviceEnrollment & { readonly status: "enrolled" },
+): Promise<InstallDeviceKey> {
+  const { signingPrivateKey, signingPublicKey } = enrollment.signingKeyPair;
+  return {
+    deviceName: deviceSignerName({
+      deviceId: enrollment.deviceId,
+      stateHash: enrollment.checkpoint.stateHash,
+    }),
+    fingerprint: await toFingerprint(signingPublicKey),
+    privateKey: signingPrivateKey,
+    publicKey: signingPublicKey,
+  };
+}
 
 export interface InstallDeviceDependencies {
   readonly api: DeviceEnrollmentInput["api"];
@@ -86,17 +109,7 @@ export function createInstallDeviceHooks(
         return { status: "not_enrolled" };
       }
       return {
-        key: {
-          deviceName: deviceSignerName({
-            deviceId: enrollment.deviceId,
-            stateHash: enrollment.checkpoint.stateHash,
-          }),
-          fingerprint: await toFingerprint(
-            enrollment.signingKeyPair.signingPublicKey,
-          ),
-          privateKey: enrollment.signingKeyPair.signingPrivateKey,
-          publicKey: enrollment.signingKeyPair.signingPublicKey,
-        },
+        key: await enrolledInstallDeviceKey(enrollment),
         status: "enrolled",
       };
     },
