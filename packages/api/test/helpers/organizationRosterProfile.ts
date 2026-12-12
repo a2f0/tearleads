@@ -10,6 +10,13 @@ import { routeApp } from "../../src/routeApp";
 import { addMemberGroupUser } from "./organizationMember";
 import { registerAndAuthenticateWithOrganization } from "./registerUser";
 
+/** A direct write that changes no row would leave its test proving nothing. */
+function expectOneRow(write: string, changed: number): void {
+  if (changed !== 1) {
+    throw new Error(`Expected the ${write} to change one row, not ${changed}`);
+  }
+}
+
 interface RosterEntryKey {
   readonly organizationId: string;
   readonly userId: string;
@@ -52,14 +59,16 @@ export async function stampRosterProfileContainer(input: {
   readonly containerId: string;
   readonly organizationId: string;
 }): Promise<void> {
-  await db
+  const stamped = await db
     .update(containers)
     .set({
       systemSlot: await deriveOrganizationRosterProfileContainerSystemSlot({
         organizationId: input.organizationId,
       }),
     })
-    .where(eq(containers.id, input.containerId));
+    .where(eq(containers.id, input.containerId))
+    .returning({ id: containers.id });
+  expectOneRow("container stamp", stamped.length);
 }
 
 /** Sends the roster PUT that binds `profileDocumentId` to the user's entry. */
@@ -102,7 +111,7 @@ export async function loadRosterProfileDocumentId(
 export async function storeRosterProfileDocumentId(
   input: RosterEntryKey & { readonly profileDocumentId: string },
 ): Promise<void> {
-  await db
+  const stored = await db
     .update(organizationRosterEntries)
     .set({ profileDocumentId: input.profileDocumentId })
     .where(
@@ -110,5 +119,7 @@ export async function storeRosterProfileDocumentId(
         eq(organizationRosterEntries.organizationId, input.organizationId),
         eq(organizationRosterEntries.userId, input.userId),
       ),
-    );
+    )
+    .returning({ userId: organizationRosterEntries.userId });
+  expectOneRow("roster pointer write", stored.length);
 }
