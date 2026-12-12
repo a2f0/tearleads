@@ -5,18 +5,16 @@ import { encryptGroupMetadata, type GroupMetadataKey } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
 import { loadOrganizationGroupMetadataKey } from "../../../test/helpers/organizationMetadataContainer";
 import {
   createPolicyTestGroup,
   createSignedPrincipalState,
-  getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principalPolicy";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
-import { routeApp } from "../../routeApp";
 
 type KeyCitation = Pick<
   GroupMetadataKey,
@@ -31,17 +29,12 @@ interface CitationFixture {
   readonly root: KeyCitation;
 }
 
-async function registeredOrganizationId(user: TestUser): Promise<string> {
-  await registerUser(user);
-  await authenticate(user);
-  return getDefaultOrganizationId(user.userId);
-}
-
 async function loadCitationFixture(): Promise<CitationFixture> {
   const actor = createTestUser();
-  const organizationId = await registeredOrganizationId(actor);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const other = createTestUser();
-  const otherOrganizationId = await registeredOrganizationId(other);
+  const otherOrganizationId =
+    await registerAndAuthenticateWithOrganization(other);
   const [rootEpoch] = await db
     .select({ id: containerKeyEpochs.id })
     .from(containerKeyEpochs)
@@ -92,6 +85,14 @@ function citedKey(
   };
 }
 
+function postGroup(fixture: CitationFixture, request: unknown) {
+  return postJson({
+    path: `/organizations/${fixture.organizationId}/groups`,
+    request,
+    token: fixture.actor.token,
+  });
+}
+
 async function expectGroupAbsent(groupId: string): Promise<void> {
   expect(await getCurrentPrincipalState("group", groupId, db)).toBeNull();
 }
@@ -108,17 +109,7 @@ test.each(citations)(
       name: "Operators",
     });
 
-    const response = await routeApp.request(
-      `/organizations/${fixture.organizationId}/groups`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${fixture.actor.token}`,
-        },
-        body: JSON.stringify(request),
-      },
-    );
+    const response = await postGroup(fixture, request);
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
@@ -201,17 +192,7 @@ test("group creation accepts a name citing a rotated-away metadata epoch", async
     name: "Operators",
   });
 
-  const response = await routeApp.request(
-    `/organizations/${fixture.organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${fixture.actor.token}`,
-      },
-      body: JSON.stringify(request),
-    },
-  );
+  const response = await postGroup(fixture, request);
 
   expect(response.status).toBe(200);
   expect(await getCurrentPrincipalState("group", groupId, db)).not.toBeNull();

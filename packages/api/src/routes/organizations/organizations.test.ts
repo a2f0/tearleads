@@ -16,6 +16,7 @@ import { createCurrentDocumentProjection } from "../../../test/helpers/currentPr
 import { seedOrganizationDataUsage } from "../../../test/helpers/organizationDataUsage";
 import { loadOrganizationMetadataContainerId } from "../../../test/helpers/organizationMetadataContainer";
 import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
+import { putRosterProfile } from "../../../test/helpers/organizationRosterProfile";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { upsertActiveOrganizationRosterEntries } from "../../workflows/organizations/roster";
@@ -161,17 +162,12 @@ test("org manager routes let admins bind an encrypted roster profile document", 
   const actor = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(actor);
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/roster/${actor.userId}`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify({ profileDocumentId: null }),
-    },
-  );
+  const response = await putRosterProfile({
+    organizationId,
+    profileDocumentId: null,
+    token: actor.token,
+    userId: actor.userId,
+  });
 
   expect(response.status).toBe(200);
   const body = await response.json();

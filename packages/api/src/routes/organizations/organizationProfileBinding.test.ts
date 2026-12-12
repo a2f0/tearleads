@@ -4,13 +4,12 @@ import {
   containerMetadataDocuments,
   containers,
   organizations,
-  users,
 } from "@tearleads/api-shared/schema";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { currentDocumentLinkRows } from "../../../test/helpers/currentDocumentLinks";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
@@ -22,7 +21,7 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { loadOrganizationMetadataContainerId } from "../../../test/helpers/organizationMetadataContainer";
 import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
 interface RegisteredAdmin {
@@ -33,19 +32,12 @@ interface RegisteredAdmin {
 
 async function registerAdmin(): Promise<RegisteredAdmin> {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const [row] = await db
-    .select({ organizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, actor.userId));
-  invariant(row, "expected registered user row");
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   return {
     actor,
-    metadataContainerId: await loadOrganizationMetadataContainerId(
-      row.organizationId,
-    ),
-    organizationId: row.organizationId,
+    metadataContainerId:
+      await loadOrganizationMetadataContainerId(organizationId),
+    organizationId,
   };
 }
 
@@ -210,20 +202,17 @@ test("a bound organization profile cannot gain another container link", async ()
     parent: root,
     signer: admin.actor,
   });
-  const linkRequest = await buildDocumentLinkRequest({
+  const request = await buildDocumentLinkRequest({
     child: secondContainer,
     createdDocument: profile,
     owner: admin.actor,
     root,
   });
 
-  const response = await routeApp.request(`/documents/${profile.id}/link`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${admin.actor.token}`,
-    },
-    body: JSON.stringify(linkRequest),
+  const response = await postJson({
+    path: `/documents/${profile.id}/link`,
+    request,
+    token: admin.actor.token,
   });
 
   expect(response.status).toBe(409);
