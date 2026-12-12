@@ -211,7 +211,10 @@ test("a paired device uses the account's Contacts folder", async ({
  * the one keyed by the root signing key, read from the recovery passphrase.
  */
 async function earlierContactsSlot(page: Page): Promise<string> {
-  await page.goto("/app/identity-manager");
+  await page.goto("/app/identity-manager/recovery-key");
+  await expect(
+    page.getByRole("button", { name: "View Recovery Key" }),
+  ).toBeVisible({ timeout: 60_000 });
   const { signingKeyPair } = await generateIdentityKeyPairsFromSeedPhrase(
     await revealRecoveryPassphrase(page),
   );
