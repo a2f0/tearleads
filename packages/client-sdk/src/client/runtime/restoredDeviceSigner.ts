@@ -38,13 +38,27 @@ export function createRestoredDeviceSigner(input: {
     Session,
     "authToken" | "isAuthenticated" | "userId"
   >;
-}): { restore(): void } {
+}): { dispose(): void; restore(): void } {
   // The session, identity, and database last looked up, so a session whose
-  // install is not enrolled is read once rather than on every change.
+  // install is not enrolled is read once rather than on every change. Any
+  // change that leaves nothing to restore forgets it: the same session met
+  // again later (after a switch to another identity and back) lost its key
+  // on the way, and is looked up again.
   let lookedUp: string | null = null;
+  // The client stays usable after a dispose, so a dispose only outdates the
+  // lookups in flight: none of them may give the holder it emptied a key.
+  let generation = 0;
   return {
+    dispose() {
+      generation += 1;
+      lookedUp = null;
+    },
     restore() {
-      const { authToken, isAuthenticated } = input.session();
+      const {
+        authToken,
+        isAuthenticated,
+        userId: sessionUserId,
+      } = input.session();
       const identity = input.getIdentity();
       const rootFingerprint = identity.signingFingerprint;
       const { database, identityTrustDomain } = input;
@@ -52,6 +66,7 @@ export function createRestoredDeviceSigner(input: {
       if (
         !isAuthenticated ||
         !authToken ||
+        !sessionUserId ||
         !rootFingerprint ||
         identity.signingKeyPair ||
         database.status !== "ready" ||
@@ -59,17 +74,26 @@ export function createRestoredDeviceSigner(input: {
         !identityTrustDomain ||
         input.deviceKeys.for({ authToken, rootFingerprint })
       ) {
+        lookedUp = null;
         return;
       }
-      const lookup = JSON.stringify([database.id, rootFingerprint, authToken]);
+      const lookup = JSON.stringify([
+        database.id,
+        rootFingerprint,
+        sessionUserId,
+        authToken,
+      ]);
       if (lookedUp === lookup) return;
       lookedUp = lookup;
+      const started = generation;
       const isCurrent = () => {
         const session = input.session();
         const current = input.getIdentity();
         return (
+          generation === started &&
           session.isAuthenticated &&
           session.authToken === authToken &&
+          session.userId === sessionUserId &&
           current.signingFingerprint === rootFingerprint &&
           !current.signingKeyPair &&
           isSameReadyDatabase(database, execSql)
@@ -77,7 +101,7 @@ export function createRestoredDeviceSigner(input: {
       };
       void (async () => {
         const userId = await input.boundUserId(rootFingerprint);
-        if (!userId || userId !== input.session().userId) return;
+        if (!userId || userId !== sessionUserId) return;
         const enrollment = await loadUserDeviceEnrollment(execSql, {
           identityTrustDomain,
           userId,

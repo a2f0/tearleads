@@ -118,6 +118,7 @@ export function createTearleadsDeviceSupport(input: {
     },
     dispose() {
       hydrator.dispose();
+      restoredSigner.dispose();
     },
     // Each change of session, identity, or database reads the keys the new
     // scope holds: its user encryption keys, and a restored session's signer.

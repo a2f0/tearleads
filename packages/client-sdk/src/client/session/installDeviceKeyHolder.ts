@@ -92,13 +92,21 @@ export class InstallDeviceKeyHolder {
 
   /**
    * Gives `session`, which the host restored, the install's enrolled device
-   * key, unless a sign-in already gave it one.
+   * key, unless a sign-in already gave it one. A disposed holder, and a
+   * session with no token or no root identity, are given none.
    */
   adoptForRestoredSession(
     key: InstallDeviceKey,
     session: DeviceKeySession,
   ): void {
-    if (session.authToken === null || this.opened(session)) return;
+    if (
+      this.encryptionState.status === "disposed" ||
+      session.authToken === null ||
+      session.rootFingerprint === null ||
+      this.opened(session)
+    ) {
+      return;
+    }
     this.held = { key, session };
     this.notify();
   }

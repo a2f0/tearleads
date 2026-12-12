@@ -227,6 +227,61 @@ test("a session that ends while its enrollment is read is given no key", async (
   }
 });
 
+test("a session met again after a switch away is given its key again", async () => {
+  const restored = await restoredInstall({ rootKeyHeld: false });
+  try {
+    const session = await sessionOf(restored);
+    restored.signer.restore();
+    await settle();
+    expect(restored.artifactSigner()).not.toBeNull();
+
+    // Another identity's session takes over, and the holder drops the key.
+    const paired = restored.state.session;
+    restored.state.session = { ...paired, authToken: "other-token" };
+    restored.deviceKeys.keepOnlyFor({
+      authToken: "other-token",
+      rootFingerprint: "other-root",
+    });
+    restored.state.identity = {
+      ...restored.state.identity,
+      signingKeyPair: restored.install.input.rootSigningKeyPair ?? null,
+    };
+    restored.signer.restore();
+    await settle();
+    expect(restored.deviceKeys.for(session)).toBeNull();
+
+    // Back on the paired identity, under the very session it had before.
+    restored.state.session = paired;
+    restored.state.identity = {
+      ...restored.state.identity,
+      signingKeyPair: null,
+    };
+    restored.signer.restore();
+    await settle();
+    expect(restored.artifactSigner()).not.toBeNull();
+    expect(restored.lookups()).toBe(2);
+  } finally {
+    restored.close();
+  }
+});
+
+test("a lookup that settles after the client was disposed gives no key", async () => {
+  const restored = await restoredInstall({ rootKeyHeld: false });
+  try {
+    restored.signer.restore();
+    restored.signer.dispose();
+    await settle();
+    expect(restored.artifactSigner()).toBeNull();
+
+    // The client stays usable: its next change is looked up afresh.
+    restored.signer.restore();
+    await settle();
+    expect(restored.artifactSigner()).not.toBeNull();
+  } finally {
+    restored.close();
+  }
+});
+
 test("a sign-in's key is kept over the enrollment's", async () => {
   const restored = await restoredInstall({ rootKeyHeld: false });
   try {
@@ -250,6 +305,14 @@ test("a sign-in's key is kept over the enrollment's", async () => {
     expect(restored.artifactSigner()).toBe(signedInKey);
     const other = new InstallDeviceKeyHolder();
     other.adoptForRestoredSession(signedInKey, { ...session, authToken: null });
+    other.adoptForRestoredSession(signedInKey, {
+      ...session,
+      rootFingerprint: null,
+    });
+    expect(other.for(session)).toBeNull();
+    // A disposed holder takes no key until a scope activates it again.
+    other.dispose();
+    other.adoptForRestoredSession(signedInKey, session);
     expect(other.for(session)).toBeNull();
   } finally {
     restored.close();

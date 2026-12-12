@@ -94,11 +94,14 @@ export function useIdentityManagerIdentityMutations({
         ? "authenticate"
         : null;
   // A sign-in or registration the autopilot gave up on leaves the person at
-  // these controls, so its reason shows beside them until they act. Once the
-  // session has an account the reason is stale: a sign-in has landed since.
+  // these controls, so its reason shows beside them until they act: not
+  // while their own Login or Register is in flight, and not once the session
+  // has an account, since a sign-in has landed since.
   const { registration } = useAutoProvisioningStatus();
   const autoFailure =
-    !hasAccountSession && registration.status === "failed"
+    identityBusy === null &&
+    !hasAccountSession &&
+    registration.status === "failed"
       ? registration.message
       : null;
   const identityError = registerError ?? authError ?? autoFailure;
