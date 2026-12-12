@@ -5,6 +5,7 @@ import type {
   ContainerNode,
 } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
+import { resolveAccountSystemContainer } from "./systemContainerBootstrap";
 
 // Promote device-first (local-only) system containers into remote sync once the
 // runtime is authenticated.
@@ -45,36 +46,11 @@ function isSamePromotionScope(a: PromotionScope, b: PromotionScope): boolean {
   );
 }
 
-// Verify against the remote root lane before promoting an offline local-only
-// legacy slot: an existing account may already hold a synced container on the
-// current slot, which a promoted legacy container would otherwise shadow.
-async function canPromoteLegacyLocalSystemContainer(input: {
-  readonly allowLegacyPersonalContacts?: boolean | undefined;
-  readonly isScopeCurrent: () => boolean;
-  readonly scope: PromotionScope;
-  readonly slot: UserSystemContainer["systemSlot"];
-  readonly systemContainer: UserSystemContainer;
-}): Promise<boolean> {
-  const { scope, slot, systemContainer } = input;
-  const listed = await scope.store.refreshRootLane({
-    includeActiveRootChildLane: true,
-  });
-  if (!listed || !input.isScopeCurrent()) {
-    return false;
-  }
-  const refreshed = findUserSystemContainerNode(
-    scope.store.getSnapshot().nodes,
-    systemContainer,
-    scope.currentOrganizationId,
-    scope.currentRootContainerId,
-    { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
-  );
-  return (
-    refreshed?.syncState.status === "local-only" &&
-    refreshed.systemSlot === slot
-  );
-}
-
+// Uploads this device's copy only while the account still has none. The
+// account's folders are listed first: a fresh install holds only the root, and
+// the account's folder may sit on a slot this install derives differently
+// (an earlier-version slot, or the current one beside a local earlier-version
+// copy), so a copy uploaded unchecked becomes a second folder.
 async function promoteLocalSystemContainer(input: {
   readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly isScopeCurrent: () => boolean;
@@ -82,17 +58,27 @@ async function promoteLocalSystemContainer(input: {
   readonly slot: UserSystemContainer["systemSlot"];
   readonly systemContainer: UserSystemContainer;
 }): Promise<void> {
+  const { scope, slot, systemContainer } = input;
+  const resolved = await resolveAccountSystemContainer(
+    {
+      allowLegacyPersonalContacts: input.allowLegacyPersonalContacts === true,
+      currentOrganizationId: scope.currentOrganizationId,
+      currentRootContainerId: scope.currentRootContainerId,
+      store: scope.store,
+      systemContainer,
+    },
+    input.isScopeCurrent,
+  );
   if (
-    input.slot !== input.systemContainer.systemSlot &&
-    !(await canPromoteLegacyLocalSystemContainer(input))
+    resolved === "unknown" ||
+    resolved?.syncState.status !== "local-only" ||
+    resolved.systemSlot !== slot
   ) {
     return;
   }
-  await input.scope.store.ensureSystemContainer(
-    input.slot,
-    input.systemContainer.name,
-    { icon: input.systemContainer.icon },
-  );
+  await scope.store.ensureSystemContainer(slot, systemContainer.name, {
+    icon: systemContainer.icon,
+  });
 }
 
 interface UsePromoteLocalSystemContainersInput {
@@ -137,11 +123,10 @@ function startPendingSystemContainerPromotions(input: {
       { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
     );
     const slot = node?.systemSlot ?? systemContainer.systemSlot;
-    const isLegacySlot = slot !== systemContainer.systemSlot;
     if (
       node?.syncState.status !== "local-only" ||
       input.promotingSystemSlots.has(slot) ||
-      (isLegacySlot && !input.online)
+      !input.online
     ) {
       continue;
     }

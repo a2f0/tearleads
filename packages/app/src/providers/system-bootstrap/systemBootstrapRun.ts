@@ -125,6 +125,7 @@ export async function runSystemBootstrap(
     const ensuredContainer = await ensureSystemBootstrapContainer({
       currentOrganizationId: input.appData.auth.organizationId,
       currentRootContainerId: input.appData.state.containerId,
+      isAuthenticated: input.appData.auth.isAuthenticated,
       store: input.containerContentsStore,
       systemContainer,
     });

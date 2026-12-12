@@ -1,5 +1,6 @@
 import { findUserSystemContainerNode } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import {
+  allUserSystemContainerSlots,
   findUserSystemContainer,
   type UserSystemContainer,
 } from "@tearleads/app-domain/stores/systemContainers";
@@ -27,21 +28,29 @@ function isUneditedAutoSelfContact(snapshot: DocumentSnapshot): boolean {
   );
 }
 
-function findSupersededLocalLegacyContactsNodes(input: {
+/**
+ * This device's local-only Contacts copies that the account's folder
+ * supersedes: every slot this install derives for Contacts, apart from the
+ * slot of the folder in use. A copy on that same slot is the folder's twin,
+ * which the SDK folds itself.
+ */
+export function findSupersededLocalContactsNodes(input: {
   readonly activeNode: ContainerNode;
   readonly contactsContainer: UserSystemContainer;
   readonly currentOrganizationId: string | null | undefined;
   readonly currentRootContainerId: string | null | undefined;
   readonly nodes: ReadonlyArray<ContainerNode>;
 }): ContainerNode[] {
-  const legacySlots = new Set(input.contactsContainer.legacySystemSlots ?? []);
-  if (legacySlots.size === 0) return [];
+  const derivedSlots = new Set(
+    allUserSystemContainerSlots(input.contactsContainer),
+  );
   return input.nodes.filter(
     (node) =>
       node.id !== input.activeNode.id &&
       node.syncState.status === "local-only" &&
       node.systemSlot != null &&
-      legacySlots.has(node.systemSlot) &&
+      node.systemSlot !== input.activeNode.systemSlot &&
+      derivedSlots.has(node.systemSlot) &&
       (input.currentRootContainerId != null
         ? node.parentId === input.currentRootContainerId ||
           (input.currentOrganizationId != null &&
@@ -117,11 +126,13 @@ async function migrateSingleLegacyContactDocument(input: {
 }
 
 /**
- * Migrates any offline contacts created in a superseded `local-only` legacy v1
- * Contacts container into the active synced v2 Contacts container, and discards
- * an unedited auto-provisioned self contact so v2 does not gain a duplicate "You".
+ * Migrates any contacts this device made in a superseded `local-only` Contacts
+ * copy into the account's Contacts folder, and discards an unedited
+ * auto-provisioned self contact so the folder does not gain a duplicate "You".
+ * The copy is on another slot than the folder: the earlier-version slot of a
+ * first launch, or the current slot beside an account folder on the earlier one.
  *
- * The empty local-only legacy container row stays in local SQLite (system-slot
+ * The empty local-only container row stays in local SQLite (system-slot
  * containers are non-deletable) and is hidden from Explorer by `activeSlots`.
  */
 export async function migrateLocalLegacyContactsContainer(input: {
@@ -199,7 +210,7 @@ function startLegacyContactsMigrations(input: {
     input.systemContainers,
     "contacts",
   );
-  if (!contactsContainer?.legacySystemSlots?.length) return;
+  if (!contactsContainer) return;
   const activeNode = findUserSystemContainerNode(
     input.snapshotNodes,
     contactsContainer,
@@ -207,15 +218,10 @@ function startLegacyContactsMigrations(input: {
     input.currentRootContainerId,
     { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
   );
-  if (
-    !activeNode ||
-    activeNode.syncState.status === "local-only" ||
-    activeNode.systemSlot !== contactsContainer.systemSlot
-  ) {
-    return;
-  }
+  // Whichever slot the account's folder is on, it is the one in use.
+  if (!activeNode || activeNode.syncState.status === "local-only") return;
 
-  const legacyNodes = findSupersededLocalLegacyContactsNodes({
+  const legacyNodes = findSupersededLocalContactsNodes({
     activeNode,
     contactsContainer,
     currentOrganizationId: input.currentOrganizationId,

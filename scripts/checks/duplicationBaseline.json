@@ -132,10 +132,10 @@
     "packages/app/src/providers/local-keyring": 290,
     "packages/app/src/providers/sdk": 983,
     "packages/app/src/providers/seed": 256,
-    "packages/app/src/providers/system-bootstrap": 284,
+    "packages/app/src/providers/system-bootstrap": 267,
     "packages/app/src/shell/pane/tests": 1693,
     "packages/app/src/stores": 124,
-    "packages/app/src/stores/contacts": 1302,
+    "packages/app/src/stores/contacts": 1293,
     "packages/app/src/stores/device-first": 158,
     "packages/app/src/stores/document-history": 219,
     "packages/app/src/stores/documents": 185,
@@ -357,7 +357,7 @@
     "scripts/deploy/softReset": 344,
     "scripts/dev": 458,
     "scripts/localstack": 108,
-    "scripts/protocol": 922,
+    "scripts/protocol": 924,
     "terraform/scripts": 311
   }
 }

@@ -1,3 +1,4 @@
+import { awaitsRootSystemFolderNames } from "@tearleads/app-domain/stores/contactsSlotVersions";
 import {
   canProvisionExplorerSystemContainers,
   findUserSystemContainerNode,
@@ -70,6 +71,19 @@ function useSystemBootstrapInput(input: {
         { allowLegacyPersonalContacts: input.bootstrapContacts === true },
       )
     : null;
+  // A run that meets a listed folder it cannot name yet creates nothing. Hold
+  // the input until the name arrives, so that arrival starts the next run.
+  const awaitingFolderNames =
+    appData.auth.isAuthenticated &&
+    input.bootstrapContacts === true &&
+    contactsSystemContainer !== null &&
+    contactsContainer === null &&
+    awaitsRootSystemFolderNames(
+      input.storeNodes,
+      contactsSystemContainer,
+      appData.auth.organizationId,
+      appData.state.containerId,
+    );
   const canProvisionSystemContainers = canProvisionExplorerSystemContainers({
     isAuthenticated: appData.auth.isAuthenticated,
     nodes: input.storeNodes,
@@ -87,7 +101,8 @@ function useSystemBootstrapInput(input: {
       !input.storeReady ||
       (input.bootstrapContacts && !hasContactsSystemContainer) ||
       input.systemContainers.length === 0 ||
-      !canProvisionSystemContainers
+      !canProvisionSystemContainers ||
+      awaitingFolderNames
     ) {
       return null;
     }
@@ -107,6 +122,7 @@ function useSystemBootstrapInput(input: {
     };
   }, [
     appData,
+    awaitingFolderNames,
     canProvisionSystemContainers,
     contactsContainer,
     hasContactsSystemContainer,

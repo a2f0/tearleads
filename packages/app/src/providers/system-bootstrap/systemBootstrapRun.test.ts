@@ -87,6 +87,8 @@ function storeWithEnsureCounter(input: {
       nodes: [],
       ready: true,
     }),
+    // The signed-in run lists the account, which holds no Contacts.
+    refreshRootLane: async () => true,
   } as unknown as ContainerContentsStore;
 }
 
@@ -190,6 +192,7 @@ test("system bootstrap does not promote an existing local-only system container"
     ensureSystemBootstrapContainer({
       currentOrganizationId: "organization-id",
       currentRootContainerId: "root-container-id",
+      isAuthenticated: true,
       store,
       systemContainer: contactsSystemContainer,
     }),

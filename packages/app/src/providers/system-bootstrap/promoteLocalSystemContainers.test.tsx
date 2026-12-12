@@ -5,108 +5,41 @@ import type {
   ContainerNode,
 } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  accountNode,
+  contactsSpec,
+  localNode,
+  unnamedAccountNode,
+  V1_SLOT,
+  V2_SLOT,
+} from "./contactsSlot.testUtils";
+import { findSupersededLocalContactsNodes } from "./migrateLocalLegacyContacts";
 import { usePromoteLocalSystemContainers } from "./promoteLocalSystemContainers";
 
 afterEach(cleanup);
 
-const V1_SLOT =
-  "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as UserSystemContainer["systemSlot"];
-const V2_SLOT =
-  "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as UserSystemContainer["systemSlot"];
-
-function contactsNode(input: {
-  id: string;
-  slot: UserSystemContainer["systemSlot"];
-  status: ContainerNode["syncState"]["status"];
-}): ContainerNode {
-  return {
-    icon: "theme:address-book",
-    id: input.id,
-    kind: "container",
-    name: "Contacts",
-    organizationId: "org-1",
-    parentId: "root-1",
-    syncState: {
-      category: null,
-      lastError: null,
-      pendingAttachmentBytes: 0,
-      pendingAttachmentCount: 0,
-      pendingUpdateCount: 0,
-      refusalCode: null,
-      status: input.status,
-    },
-    systemSlot: input.slot,
-  };
-}
-
-function contactsSpec(withV2: boolean): UserSystemContainer {
-  return {
-    icon: "theme:address-book",
-    kind: "contacts",
-    ...(withV2 ? { legacySystemSlots: [V1_SLOT] } : {}),
-    name: "Contacts",
-    provisionedAtOrganizationCreation: false,
-    systemSlot: withV2 ? V2_SLOT : V1_SLOT,
-  };
-}
-
 const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-test("waits while user encryption keys are still hydrating instead of promoting offline v1 Contacts", async () => {
-  const localV1 = contactsNode({
-    id: "local-v1",
-    slot: V1_SLOT,
-    status: "local-only",
-  });
-  const ensureSystemContainer = mock(() => Promise.resolve(localV1));
-  const refreshRootLane = mock(() => Promise.resolve(true));
-  const store = {
-    ensureSystemContainer,
-    getSnapshot: () => ({ nodes: [localV1], ready: true }),
-    refreshRootLane,
-  } as unknown as ContainerContentsStore;
-
-  renderHook(() =>
-    usePromoteLocalSystemContainers({
-      allowLegacyPersonalContacts: true,
-      awaitingUserEncryptionKeys: true,
-      currentOrganizationId: "org-1",
-      currentRootContainerId: "root-1",
-      enabled: true,
-      isAuthenticated: true,
-      logError: () => {},
-      online: true,
-      snapshotNodes: [localV1],
-      snapshotReady: true,
-      store,
-      systemContainers: [contactsSpec(false)],
-    }),
-  );
-
-  await flush();
-  expect(refreshRootLane).not.toHaveBeenCalled();
-  expect(ensureSystemContainer).not.toHaveBeenCalled();
-});
-
-test("skips promoting offline local-only v1 Contacts once remote root refresh reveals synced v2 Contacts", async () => {
-  const localV1 = contactsNode({
-    id: "local-v1",
-    slot: V1_SLOT,
-    status: "local-only",
-  });
-  const remoteV2 = contactsNode({
-    id: "remote-v2",
-    slot: V2_SLOT,
-    status: "synced",
-  });
-  let nodes: ContainerNode[] = [localV1];
+/**
+ * A signed-in install holding `localNodes`, whose listing of the account root
+ * then shows `listedNodes`, or cannot be made ("unavailable").
+ */
+function renderPromotion(input: {
+  readonly awaitingUserEncryptionKeys?: boolean;
+  readonly listedNodes: ContainerNode[] | "unavailable";
+  readonly localNodes: ContainerNode[];
+  readonly online?: boolean;
+  readonly spec: UserSystemContainer;
+}) {
+  let nodes = input.localNodes;
   const ensureSystemContainer = mock(
     (..._args: Parameters<ContainerContentsStore["ensureSystemContainer"]>) =>
-      Promise.resolve(localV1),
+      Promise.resolve(input.localNodes[0] ?? null),
   );
   const refreshRootLane = mock(
     async (..._args: Parameters<ContainerContentsStore["refreshRootLane"]>) => {
-      nodes = [localV1, remoteV2];
+      if (input.listedNodes === "unavailable") return false;
+      nodes = input.listedNodes;
       return true;
     },
   );
@@ -115,117 +48,172 @@ test("skips promoting offline local-only v1 Contacts once remote root refresh re
     getSnapshot: () => ({ nodes, ready: true }),
     refreshRootLane,
   } as unknown as ContainerContentsStore;
-
-  renderHook(() =>
-    usePromoteLocalSystemContainers({
-      allowLegacyPersonalContacts: true,
-      awaitingUserEncryptionKeys: false,
-      currentOrganizationId: "org-1",
-      currentRootContainerId: "root-1",
-      enabled: true,
-      isAuthenticated: true,
-      logError: () => {},
-      online: true,
-      snapshotNodes: [localV1],
-      snapshotReady: true,
-      store,
-      systemContainers: [contactsSpec(true)],
-    }),
-  );
-
-  await waitFor(() => expect(refreshRootLane).toHaveBeenCalledTimes(1));
-  await flush();
-  expect(refreshRootLane.mock.calls[0]).toEqual([
-    { includeActiveRootChildLane: true },
-  ]);
-  expect(ensureSystemContainer).not.toHaveBeenCalled();
-});
-
-test("promotes offline local-only v1 Contacts when remote root refresh confirms no server Contacts exists", async () => {
-  const localV1 = contactsNode({
-    id: "local-v1",
-    slot: V1_SLOT,
-    status: "local-only",
-  });
-  const ensureSystemContainer = mock(
-    (..._args: Parameters<ContainerContentsStore["ensureSystemContainer"]>) =>
-      Promise.resolve(localV1),
-  );
-  const refreshRootLane = mock(
-    async (..._args: Parameters<ContainerContentsStore["refreshRootLane"]>) =>
-      true,
-  );
-  const store = {
-    ensureSystemContainer,
-    getSnapshot: () => ({ nodes: [localV1], ready: true }),
-    refreshRootLane,
-  } as unknown as ContainerContentsStore;
-
-  renderHook(() =>
-    usePromoteLocalSystemContainers({
-      allowLegacyPersonalContacts: true,
-      awaitingUserEncryptionKeys: false,
-      currentOrganizationId: "org-1",
-      currentRootContainerId: "root-1",
-      enabled: true,
-      isAuthenticated: true,
-      logError: () => {},
-      online: true,
-      snapshotNodes: [localV1],
-      snapshotReady: true,
-      store,
-      systemContainers: [contactsSpec(true)],
-    }),
-  );
-
-  await waitFor(() => expect(ensureSystemContainer).toHaveBeenCalledTimes(1));
-  expect(refreshRootLane).toHaveBeenCalledTimes(1);
-  expect(ensureSystemContainer.mock.calls[0]).toEqual([
-    V1_SLOT,
-    "Contacts",
-    { icon: "theme:address-book" },
-  ]);
-});
-
-test("defers promoting offline local-only v1 Contacts while offline or when root refresh cannot list", async () => {
-  const localV1 = contactsNode({
-    id: "local-v1",
-    slot: V1_SLOT,
-    status: "local-only",
-  });
-  const ensureSystemContainer = mock(() => Promise.resolve(localV1));
-  const refreshRootLane = mock(async () => false);
-  const store = {
-    ensureSystemContainer,
-    getSnapshot: () => ({ nodes: [localV1], ready: true }),
-    refreshRootLane,
-  } as unknown as ContainerContentsStore;
-
   const { rerender } = renderHook(
     ({ online }: { online: boolean }) =>
       usePromoteLocalSystemContainers({
         allowLegacyPersonalContacts: true,
-        awaitingUserEncryptionKeys: false,
+        awaitingUserEncryptionKeys: input.awaitingUserEncryptionKeys ?? false,
         currentOrganizationId: "org-1",
         currentRootContainerId: "root-1",
         enabled: true,
         isAuthenticated: true,
         logError: () => {},
         online,
-        snapshotNodes: [localV1],
+        snapshotNodes: input.localNodes,
         snapshotReady: true,
         store,
-        systemContainers: [contactsSpec(true)],
+        systemContainers: [input.spec],
       }),
-    { initialProps: { online: false } },
+    { initialProps: { online: input.online ?? true } },
   );
+  return { ensureSystemContainer, refreshRootLane, rerender };
+}
+
+/** The install listed the account and uploaded nothing. */
+async function expectListedWithoutUpload(
+  promotion: ReturnType<typeof renderPromotion>,
+) {
+  await waitFor(() =>
+    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
+  );
+  await flush();
+  expect(promotion.refreshRootLane.mock.calls[0]).toEqual([
+    { includeActiveRootChildLane: true },
+  ]);
+  expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
+}
+
+/** The install listed the account, which had none, and uploaded its copy. */
+async function expectUploaded(
+  promotion: ReturnType<typeof renderPromotion>,
+  slot: UserSystemContainer["systemSlot"],
+) {
+  await waitFor(() =>
+    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
+  );
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
+  expect(promotion.ensureSystemContainer.mock.calls[0]).toEqual([
+    slot,
+    "Contacts",
+    { icon: "theme:address-book" },
+  ]);
+}
+
+test("waits while user encryption keys are still hydrating instead of promoting offline v1 Contacts", async () => {
+  const localV1 = localNode("local-v1", V1_SLOT);
+  const promotion = renderPromotion({
+    awaitingUserEncryptionKeys: true,
+    listedNodes: [localV1],
+    localNodes: [localV1],
+    spec: contactsSpec("seedBacked", "v1"),
+  });
 
   await flush();
-  expect(refreshRootLane).not.toHaveBeenCalled();
-  expect(ensureSystemContainer).not.toHaveBeenCalled();
+  expect(promotion.refreshRootLane).not.toHaveBeenCalled();
+  expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
+});
 
-  rerender({ online: true });
-  await waitFor(() => expect(refreshRootLane).toHaveBeenCalledTimes(1));
-  await flush();
-  expect(ensureSystemContainer).not.toHaveBeenCalled();
+test("skips promoting offline local-only v1 Contacts once remote root refresh reveals synced v2 Contacts", async () => {
+  const localV1 = localNode("local-v1", V1_SLOT);
+  await expectListedWithoutUpload(
+    renderPromotion({
+      listedNodes: [localV1, accountNode("remote-v2", V2_SLOT)],
+      localNodes: [localV1],
+      spec: contactsSpec(),
+    }),
+  );
+});
+
+test("does not upload a local-only v2 Contacts once the root listing shows the account's v1 Contacts", async () => {
+  // A fresh sign-in can hold the current slot before it has listed the account.
+  const localV2 = localNode("local-v2", V2_SLOT);
+  await expectListedWithoutUpload(
+    renderPromotion({
+      listedNodes: [localV2, accountNode("account-v1", V1_SLOT)],
+      localNodes: [localV2],
+      spec: contactsSpec(),
+    }),
+  );
+});
+
+test("a paired install does not upload its Contacts while a listed folder has no name yet", async () => {
+  const localV2 = localNode("local-v2", V2_SLOT);
+  await expectListedWithoutUpload(
+    renderPromotion({
+      listedNodes: [localV2, unnamedAccountNode("account-v1", V1_SLOT)],
+      localNodes: [localV2],
+      spec: contactsSpec("paired"),
+    }),
+  );
+});
+
+test("promotes offline local-only v1 Contacts when remote root refresh confirms no server Contacts exists", async () => {
+  const localV1 = localNode("local-v1", V1_SLOT);
+  await expectUploaded(
+    renderPromotion({
+      listedNodes: [localV1],
+      localNodes: [localV1],
+      spec: contactsSpec(),
+    }),
+    V1_SLOT,
+  );
+});
+
+test("uploads a local-only v2 Contacts once the root listing confirms the account has none", async () => {
+  const localV2 = localNode("local-v2", V2_SLOT);
+  await expectUploaded(
+    renderPromotion({
+      listedNodes: [localV2],
+      localNodes: [localV2],
+      spec: contactsSpec(),
+    }),
+    V2_SLOT,
+  );
+});
+
+test("defers promoting local-only Contacts while offline or when root refresh cannot list", async () => {
+  for (const slot of [V1_SLOT, V2_SLOT]) {
+    const promotion = renderPromotion({
+      listedNodes: "unavailable",
+      localNodes: [localNode("local", slot)],
+      online: false,
+      spec: contactsSpec(),
+    });
+
+    await flush();
+    expect(promotion.refreshRootLane).not.toHaveBeenCalled();
+    expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
+
+    promotion.rerender({ online: true });
+    await waitFor(() =>
+      expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
+    );
+    await flush();
+    expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
+    cleanup();
+  }
+});
+
+test("a local-only Contacts copy on another slot than the account's folder is superseded, in either direction", () => {
+  const superseded = (activeNode: ContainerNode, copy: ContainerNode) =>
+    findSupersededLocalContactsNodes({
+      activeNode,
+      contactsContainer: contactsSpec(),
+      currentOrganizationId: "org-1",
+      currentRootContainerId: "root-1",
+      nodes: [activeNode, copy],
+    }).map((node) => node.id);
+  const accountV1 = accountNode("account-v1", V1_SLOT);
+  const accountV2 = accountNode("account-v2", V2_SLOT);
+
+  // A first launch's earlier-slot copy beside the account's current folder.
+  expect(superseded(accountV2, localNode("local-v1", V1_SLOT))).toEqual([
+    "local-v1",
+  ]);
+  // A fresh sign-in's current-slot copy beside the account's earlier folder.
+  expect(superseded(accountV1, localNode("local-v2", V2_SLOT))).toEqual([
+    "local-v2",
+  ]);
+  // A copy on the folder's own slot is its twin, which the SDK folds.
+  expect(superseded(accountV2, localNode("twin-v2", V2_SLOT))).toEqual([]);
 });
