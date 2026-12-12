@@ -116,7 +116,7 @@ const REFUSAL_REASONS: Record<BlobThumbnailRefusalReason, true> = {
 const BARE_ERROR_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
 
 /** Whether an error name is a bare identifier, safe to repeat in a log line. */
-export function isBareErrorName(name: unknown): name is string {
+function isBareErrorName(name: unknown): name is string {
   return typeof name === "string" && BARE_ERROR_NAME.test(name);
 }
 
