@@ -4,6 +4,7 @@ require 'cfpropertylist'
 require 'open3'
 require 'tmpdir'
 require 'zip'
+require_relative 'ios_minimum_os'
 require_relative 'native_release_target'
 
 CORE_PACKAGE_DIR = File.join(NATIVE_REPO_ROOT, 'packages/core')
@@ -270,8 +271,15 @@ module NativeRustBundle
 
   module_function
 
-  def verify_ios_xcframework!(xcframework_path = IOS_NATIVE_XCFRAMEWORK_PATH)
+  # minimum_ios is the App target's IPHONEOS_DEPLOYMENT_TARGET; no object in
+  # either slice may be built for a newer iOS.
+  def verify_ios_xcframework!(xcframework_path = IOS_NATIVE_XCFRAMEWORK_PATH, minimum_ios:, **)
     Ios.verify_xcframework!(xcframework_path)
+    slices = IOS_NATIVE_XCFRAMEWORK_SLICE_PATHS.map { |slice| File.join(xcframework_path, slice) }
+    IosMinimumOs.verify_libraries!(slices, minimum_ios, **)
+    xcframework_path
+  rescue IosMinimumOs::Error => e
+    raise VerificationError, "#{e.message}. Rebuild with IPHONEOS_DEPLOYMENT_TARGET=#{minimum_ios}."
   end
 
   def verify_ios_ipa!(ipa_path, required_symbols: IOS_NATIVE_REQUIRED_SYMBOLS, symbol_reader: nil)

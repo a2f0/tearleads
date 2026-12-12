@@ -29,6 +29,11 @@ build_ios() {
   simulator_cc="$(xcrun --sdk iphonesimulator --find clang)"
   export CC_aarch64_apple_ios="$device_cc"
   export CC_aarch64_apple_ios_sim="$simulator_cc"
+  # Build for the oldest iOS the Capacitor App target links this library into
+  # (its IPHONEOS_DEPLOYMENT_TARGET); the release lane passes that value. Left
+  # unset, cc-rs compiles the SQLite C sources for the SDK's own iOS version,
+  # which the App's linker reports as newer than the app supports.
+  export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-18.0}"
 
   cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios --crate-type staticlib
   cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios-sim --crate-type staticlib
