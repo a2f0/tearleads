@@ -4,7 +4,11 @@ import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ACCOUNT_LISTING_RETRY_MS,
+  resolveAccountSystemContainer,
+} from "./systemContainerBootstrap";
 
 // Promote device-first (local-only) system containers into remote sync once the
 // runtime is authenticated.
@@ -22,7 +26,8 @@ import { useEffect, useRef } from "react";
 //
 // Loop-safety: it only acts on slots still reporting local-only (so it stops once
 // a slot converges and retries if a promotion no-ops during the auth handoff),
-// guards against duplicate in-flight calls per slot, and never calls setState — a
+// guards against duplicate in-flight calls per slot, and sets state only to ask
+// the account again, once per pause, after a listing that could not answer — a
 // no-op ensureSystemContainer does not mutate the snapshot. It does NOT pass
 // skipAdvancedManagedRoot: the create-intent replay keys the child for the managed
 // principal exactly like a normal child create, so promotion under an org-managed
@@ -45,57 +50,45 @@ function isSamePromotionScope(a: PromotionScope, b: PromotionScope): boolean {
   );
 }
 
-// Verify against the remote root lane before promoting an offline local-only
-// legacy slot: an existing account may already hold a synced container on the
-// current slot, which a promoted legacy container would otherwise shadow.
-async function canPromoteLegacyLocalSystemContainer(input: {
-  readonly allowLegacyPersonalContacts?: boolean | undefined;
-  readonly isScopeCurrent: () => boolean;
-  readonly scope: PromotionScope;
-  readonly slot: UserSystemContainer["systemSlot"];
-  readonly systemContainer: UserSystemContainer;
-}): Promise<boolean> {
-  const { scope, slot, systemContainer } = input;
-  const listed = await scope.store.refreshRootLane({
-    includeActiveRootChildLane: true,
-  });
-  if (!listed || !input.isScopeCurrent()) {
-    return false;
-  }
-  const refreshed = findUserSystemContainerNode(
-    scope.store.getSnapshot().nodes,
-    systemContainer,
-    scope.currentOrganizationId,
-    scope.currentRootContainerId,
-    { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
-  );
-  return (
-    refreshed?.syncState.status === "local-only" &&
-    refreshed.systemSlot === slot
-  );
-}
-
+// Uploads this device's copy only while the account still has none. The
+// account's folders are listed first: a fresh install holds only the root, and
+// the account's folder may sit on a slot this install derives differently
+// (an earlier-version slot, or the current one beside a local earlier-version
+// copy), so a copy uploaded unchecked becomes a second folder.
 async function promoteLocalSystemContainer(input: {
   readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly isScopeCurrent: () => boolean;
   readonly scope: PromotionScope;
   readonly slot: UserSystemContainer["systemSlot"];
   readonly systemContainer: UserSystemContainer;
-}): Promise<void> {
-  if (
-    input.slot !== input.systemContainer.systemSlot &&
-    !(await canPromoteLegacyLocalSystemContainer(input))
-  ) {
-    return;
-  }
-  await input.scope.store.ensureSystemContainer(
-    input.slot,
-    input.systemContainer.name,
-    { icon: input.systemContainer.icon },
+}): Promise<"settled" | "unknown"> {
+  const { scope, slot, systemContainer } = input;
+  const resolved = await resolveAccountSystemContainer(
+    {
+      allowLegacyPersonalContacts: input.allowLegacyPersonalContacts === true,
+      currentOrganizationId: scope.currentOrganizationId,
+      currentRootContainerId: scope.currentRootContainerId,
+      store: scope.store,
+      systemContainer,
+    },
+    input.isScopeCurrent,
   );
+  if (resolved === "unknown") return "unknown";
+  if (
+    resolved?.syncState.status !== "local-only" ||
+    resolved.systemSlot !== slot
+  ) {
+    return "settled";
+  }
+  await scope.store.ensureSystemContainer(slot, systemContainer.name, {
+    icon: systemContainer.icon,
+  });
+  return "settled";
 }
 
 interface UsePromoteLocalSystemContainersInput {
+  /** The pause before asking again; tests shorten it. */
+  readonly accountListingRetryMs?: number | undefined;
   readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly awaitingUserEncryptionKeys?: boolean | undefined;
   readonly currentOrganizationId: string | null | undefined;
@@ -116,6 +109,8 @@ function startPendingSystemContainerPromotions(input: {
   readonly isScopeCurrent: () => boolean;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly online: boolean;
+  /** The account could not say what it holds; ask again later. */
+  readonly onAccountUnknown: () => void;
   readonly promotingSystemSlots: Set<string>;
   readonly scope: PromotionScope;
   readonly snapshotNodes: ReadonlyArray<ContainerNode>;
@@ -137,11 +132,10 @@ function startPendingSystemContainerPromotions(input: {
       { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
     );
     const slot = node?.systemSlot ?? systemContainer.systemSlot;
-    const isLegacySlot = slot !== systemContainer.systemSlot;
     if (
       node?.syncState.status !== "local-only" ||
       input.promotingSystemSlots.has(slot) ||
-      (isLegacySlot && !input.online)
+      !input.online
     ) {
       continue;
     }
@@ -154,6 +148,12 @@ function startPendingSystemContainerPromotions(input: {
       slot,
       systemContainer,
     })
+      .then((outcome) => {
+        // Also when the scope moved on meanwhile: the effect's run for the new
+        // scope found this slot in flight and skipped it, so nothing else
+        // would promote it.
+        if (outcome === "unknown") input.onAccountUnknown();
+      })
       .catch((error: unknown) => {
         input.logError(
           "Failed to promote system container to remote sync",
@@ -166,10 +166,46 @@ function startPendingSystemContainerPromotions(input: {
   }
 }
 
+/**
+ * A counter that `askAgain` bumps once, after `delayMs`, however often it
+ * is called meanwhile. The tree does not change when a listing cannot answer,
+ * so the pause is what brings the next attempt.
+ */
+function useListingRetry(delayMs: number): {
+  readonly askAgain: () => void;
+  readonly listingRetry: number;
+} {
+  const [listingRetry, setListingRetry] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
+    },
+    [],
+  );
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const askAgain = useCallback(() => {
+    if (timerRef.current || !mountedRef.current) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setListingRetry((count) => count + 1);
+    }, delayMs);
+  }, [delayMs]);
+  return { askAgain, listingRetry };
+}
+
 export function usePromoteLocalSystemContainers(
   input: UsePromoteLocalSystemContainersInput,
 ): void {
   const {
+    accountListingRetryMs = ACCOUNT_LISTING_RETRY_MS,
     allowLegacyPersonalContacts,
     awaitingUserEncryptionKeys = false,
     enabled,
@@ -185,6 +221,7 @@ export function usePromoteLocalSystemContainers(
   } = input;
   const promotingSystemSlotsRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
+  const { askAgain, listingRetry } = useListingRetry(accountListingRetryMs);
   const scopeRef = useRef<PromotionScope>({
     currentOrganizationId,
     currentRootContainerId,
@@ -205,6 +242,7 @@ export function usePromoteLocalSystemContainers(
       mountedRef.current = false;
     };
   }, []);
+  // listingRetry is a dependency so that a new value runs this again.
   useEffect(() => {
     if (!enabled || !isAuthenticated || !snapshotReady) return;
     const capturedScope: PromotionScope = {
@@ -222,6 +260,7 @@ export function usePromoteLocalSystemContainers(
         isSamePromotionScope(capturedScope, scopeRef.current),
       logError,
       online,
+      onAccountUnknown: askAgain,
       promotingSystemSlots: promotingSystemSlotsRef.current,
       scope: capturedScope,
       snapshotNodes,
@@ -236,7 +275,9 @@ export function usePromoteLocalSystemContainers(
     enabled,
     currentOrganizationId,
     currentRootContainerId,
+    askAgain,
     isAuthenticated,
+    listingRetry,
     online,
     snapshotReady,
     snapshotNodes,
