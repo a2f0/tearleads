@@ -19,18 +19,30 @@ import {
   sanitizeApiNetworkBreadcrumb,
   sanitizeApiNetworkTags,
 } from "./apiNetworkFailure";
+import {
+  sanitizeThumbnailTags,
+  type ThumbnailTags,
+  thumbnailFailureMessage,
+} from "./thumbnailFailure";
 
 const BROWSER_SOURCES = new Set([
   "api-network",
   "boundary",
   "log",
+  "thumbnail",
   "unhandled-error",
   "unhandled-rejection",
 ]);
-const BROWSER_HANDLED_SOURCES = new Set(["api-network", "boundary", "log"]);
-// An explicit boundary, and a network failure (no code failed), still report
-// without a usable stack.
-const REPORTS_WITHOUT_STACK = new Set(["api-network", "boundary"]);
+const BROWSER_HANDLED_SOURCES = new Set([
+  "api-network",
+  "boundary",
+  "log",
+  "thumbnail",
+]);
+// An explicit boundary, a network failure (no code failed), and a thumbnail
+// failure (often thrown inside pdf.js or the browser) still report without a
+// usable stack.
+const REPORTS_WITHOUT_STACK = new Set(["api-network", "boundary", "thumbnail"]);
 
 // The API build a client last heard from: a bare commit count, which names a
 // deploy and nothing about the user or their data.
@@ -65,15 +77,26 @@ function browserFrameFilename(
     : null;
 }
 
-// Undefined for other sources; null when a network event's tags fail review.
-function networkTags(
+// A report whose only content is reviewed coarse tags.
+type TaggedReport =
+  | { readonly kind: "network"; readonly tags: Partial<ApiNetworkTags> }
+  | { readonly kind: "thumbnail"; readonly tags: ThumbnailTags };
+
+// Undefined for other sources; null when a tagged event's tags fail review.
+function taggedReport(
   source: string,
   tags: Event["tags"],
   routes: ReadonlySet<string> | undefined,
-): Partial<ApiNetworkTags> | null | undefined {
-  return source === "api-network"
-    ? sanitizeApiNetworkTags(tags, routes)
-    : undefined;
+): TaggedReport | null | undefined {
+  if (source === "api-network") {
+    const network = sanitizeApiNetworkTags(tags, routes);
+    return network && { kind: "network", tags: network };
+  }
+  if (source === "thumbnail") {
+    const thumbnail = sanitizeThumbnailTags(tags);
+    return thumbnail && { kind: "thumbnail", tags: thumbnail };
+  }
+  return undefined;
 }
 
 export function sanitizeBreadcrumb(
@@ -102,16 +125,27 @@ export function sanitizeBreadcrumb(
 
 function browserDiagnosticPolicy(
   tags: Event["tags"],
-  network: Partial<ApiNetworkTags> | undefined,
+  report: TaggedReport | undefined,
 ) {
-  if (network) {
+  if (report?.kind === "network") {
     return {
       level: "warning" as const,
-      message: apiNetworkFailureMessage(network.api_network_class ?? ""),
+      message: apiNetworkFailureMessage(report.tags.api_network_class ?? ""),
       policyTags: {
         ...apiVersionTag(tags),
-        ...network,
+        ...report.tags,
         privacy: "network-allowlist-v1",
+      },
+    };
+  }
+  if (report?.kind === "thumbnail") {
+    return {
+      level: "warning" as const,
+      message: thumbnailFailureMessage(report.tags.thumbnail_stage),
+      policyTags: {
+        ...apiVersionTag(tags),
+        ...report.tags,
+        privacy: "thumbnail-allowlist-v1",
       },
     };
   }
@@ -124,9 +158,10 @@ function browserDiagnosticPolicy(
 
 function browserExceptionType(
   type: string | undefined,
-  network: Partial<ApiNetworkTags> | undefined,
+  report: TaggedReport | undefined,
 ): string {
-  if (network) return "ApiNetworkError";
+  if (report?.kind === "network") return "ApiNetworkError";
+  if (report?.kind === "thumbnail") return "ThumbnailError";
   const candidate = type ?? "Error";
   return STANDARD_ERROR_TYPES.has(candidate) ? candidate : "Error";
 }
@@ -140,12 +175,13 @@ export function sanitizeBrowserSentryEvent(
   if (config.runtime !== undefined || event.type !== undefined) return null;
   const { area, diagnostic_source: source } = event.tags ?? {};
   if (typeof source !== "string" || !BROWSER_SOURCES.has(source)) return null;
-  // A network failure carries reviewed tags and no stack: no code failed.
-  const network = networkTags(source, event.tags, config.routeTemplates);
-  if (network === null) return null;
+  // Network and thumbnail failures carry reviewed tags. A network failure has
+  // no stack, since no code failed; a thumbnail failure keeps admitted frames.
+  const report = taggedReport(source, event.tags, config.routeTemplates);
+  if (report === null) return null;
   const sanitizeFrames = createFrameSanitizer(
     (filename) => browserFrameFilename(filename, config),
-    network !== undefined,
+    report?.kind === "network",
   );
   // Clients report only the first exception. Anonymous Chrome DevTools and
   // extension-only failures have no admitted stack and are dropped; an
@@ -158,7 +194,7 @@ export function sanitizeBrowserSentryEvent(
     !REPORTS_WITHOUT_STACK.has(source)
   )
     return null;
-  const policy = browserDiagnosticPolicy(event.tags, network);
+  const policy = browserDiagnosticPolicy(event.tags, report);
   const breadcrumbs = (event.breadcrumbs ?? [])
     .map((breadcrumb) => sanitizeBreadcrumb(breadcrumb, config.routeTemplates))
     .filter((breadcrumb): breadcrumb is Breadcrumb => breadcrumb !== null)
@@ -173,7 +209,7 @@ export function sanitizeBrowserSentryEvent(
     level: policy.level,
     message: policy.message,
     policyTags: policy.policyTags,
-    resolveExceptionType: (type) => browserExceptionType(type, network),
+    resolveExceptionType: (type) => browserExceptionType(type, report),
     sanitizeFrames,
     source,
   });

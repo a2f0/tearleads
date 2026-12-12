@@ -1,4 +1,5 @@
 import type { Breadcrumb, Event } from "@sentry/core";
+import { ELAPSED_LABELS, elapsedLabel } from "./coarseTags";
 
 /**
  * The facts api-client's `ApiNetworkError` carries about a request that got no
@@ -56,18 +57,11 @@ const MESSAGES: ReadonlyArray<readonly [string, string]> = [
   ],
   ["signal timed out", "signal-timed-out"],
 ];
-const ELAPSED: ReadonlyArray<readonly [number, string]> = [
-  [100, "lt-100ms"],
-  [1_000, "lt-1s"],
-  [3_000, "lt-3s"],
-  [10_000, "lt-10s"],
-  [30_000, "lt-30s"],
-];
 const TAG_VALUES = {
   api_network_class: CLASSES,
   api_network_method: new Set([...METHODS, "other"]),
   api_network_attempt: new Set(["1", "2", "other"]),
-  api_network_elapsed: new Set([...ELAPSED.map(([, b]) => b), "gte-30s"]),
+  api_network_elapsed: new Set(ELAPSED_LABELS),
   api_network_online: new Set(["online", "offline", "unknown"]),
   api_network_cross_origin: new Set(["true", "false", "unknown"]),
   api_network_preflight: new Set(["true", "false"]),
@@ -149,10 +143,6 @@ function messageLabel(message: string): string {
   return (
     MESSAGES.find(([prefix]) => trimmed.startsWith(prefix))?.[1] ?? "other"
   );
-}
-
-function elapsedLabel(ms: number): string {
-  return ELAPSED.find(([limit]) => ms < limit)?.[1] ?? "gte-30s";
 }
 
 /**
