@@ -32,7 +32,9 @@ import {
   createSignedAccessEvent,
   type StoredRootFixture,
 } from "./keyingWriterProjectionCore";
+import { createDocument } from "./keyingWriterProjectionDocument";
 import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
+import { registeredUser } from "./registerUser";
 import {
   type StoredContainerMutation,
   storedContainerManifestBundle,
@@ -256,6 +258,21 @@ export async function bootstrapRoot(
     kekState,
     principalPolicies: [adminPolicy],
   };
+}
+
+/** A fresh registered, signed-in owner and its bootstrapped root container. */
+export async function registeredRoot(): Promise<{
+  readonly owner: TestUser;
+  readonly root: StoredRootFixture;
+}> {
+  const owner = await registeredUser();
+  return { owner, root: await bootstrapRoot(owner) };
+}
+
+/** A fresh owner's root container and one document created in it. */
+export async function registeredRootDocument() {
+  const { owner, root } = await registeredRoot();
+  return { created: await createDocument({ owner, root }), owner, root };
 }
 
 /**

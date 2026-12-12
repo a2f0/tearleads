@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import type {
   QueryContainerWriterProjectionsRequest,
   QueryDocumentWriterProjectionsRequest,
@@ -9,6 +10,8 @@ import {
   type DocumentWriterProjectionResponse,
   decodeContainerWriterProjectionBatch,
   decodeDocumentWriterProjectionBatch,
+  isContainerWriterProjectionResponse,
+  isDocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { routeApp } from "../../src/routeApp";
 
@@ -94,4 +97,50 @@ export function decodeServedDocumentProjection(
     );
   }
   return item.projection;
+}
+
+/** Expects a 200 projection batch and decodes its single item. */
+async function decodeServedBatch<T>(
+  response: Response,
+  decode: (value: unknown) => T,
+): Promise<T> {
+  expect(response.status).toBe(200);
+  return decode(await response.json());
+}
+
+/** Queries one document's projection batch item (success or failure). */
+export async function queryDocumentProjectionItem(
+  documentId: string,
+  token: string,
+): Promise<DecodedDocumentWriterProjectionBatchItem> {
+  return decodeServedBatch(
+    await queryDocumentWriterProjectionRequest(documentId, token),
+    decodeServedDocumentProjectionItem,
+  );
+}
+
+/** Queries one container's projection and expects it served. */
+export async function expectServedContainerProjection(
+  containerId: string,
+  token: string,
+): Promise<ContainerWriterProjectionResponse> {
+  const projection = await decodeServedBatch(
+    await queryContainerWriterProjectionRequest(containerId, token),
+    decodeServedContainerProjection,
+  );
+  expect(isContainerWriterProjectionResponse(projection)).toBe(true);
+  return projection;
+}
+
+/** Queries one document's projection and expects it served. */
+export async function expectServedDocumentProjection(
+  documentId: string,
+  token: string,
+): Promise<DocumentWriterProjectionResponse> {
+  const projection = await decodeServedBatch(
+    await queryDocumentWriterProjectionRequest(documentId, token),
+    decodeServedDocumentProjection,
+  );
+  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
+  return projection;
 }

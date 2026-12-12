@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import type {
   DocumentAccessEventBody,
   DocumentLinkAccessEventBody,
@@ -13,21 +14,75 @@ import type {
   AccessManifestBundleWire,
   DocumentLinkSetMutationRequest,
 } from "@tearleads/validators/request";
+import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
+import { postJson } from "./containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
-import type {
-  CreatedDocumentFixture,
-  LinkedDocumentFixture,
+import {
+  type CreatedDocumentFixture,
+  type LinkedDocumentFixture,
+  withDocumentMutationArtifacts,
 } from "./documentAcknowledgementFixture";
+import { createChildContainer } from "./keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
+  createDocument,
   createSignedAccessEvent,
   kekStateFromContainerResponse,
+  registeredRoot,
   type StoredRootFixture,
 } from "./keyingWriterProjectionKit";
 import { rememberRequestManifest } from "./requestManifests";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 import type { StoredContainerMutation } from "./storedContainerMutation";
+
+interface ChildLinkFixture {
+  readonly child: StoredContainerMutation;
+  readonly createdDocument: CreatedDocumentFixture;
+  readonly owner: TestUser;
+  readonly root: StoredRootFixture;
+}
+
+/** A fresh owner's root, one child container, then a document in the root. */
+export async function rootDocumentWithChild(): Promise<ChildLinkFixture> {
+  const { owner, root } = await registeredRoot();
+  const child = await createChildContainer({ parent: root, signer: owner });
+  const createdDocument = await createDocument({ owner, root });
+  return { child, createdDocument, owner, root };
+}
+
+/** Links the document to the child as its owner and expects it to commit. */
+export async function linkDocumentToChild(input: ChildLinkFixture): Promise<{
+  readonly linkRequest: DocumentLinkSetMutationRequest;
+  readonly linkedDocument: LinkedDocumentFixture;
+}> {
+  const linkRequest = await buildDocumentLinkRequest(input);
+  const response = await postJson({
+    path: `/documents/${input.createdDocument.id}/link`,
+    request: linkRequest,
+    token: input.owner.token,
+  });
+  expect(response.status).toBe(200);
+  const linked = await response.json();
+  expect(isDocumentLinkSetMutationResponse(linked)).toBe(true);
+  return {
+    linkRequest,
+    linkedDocument: withDocumentMutationArtifacts(linkRequest, linked),
+  };
+}
+
+/** Posts an unlink request for the document as `owner`. */
+export function postDocumentUnlink(
+  owner: TestUser,
+  documentId: string,
+  request: unknown,
+): Promise<Response> {
+  return postJson({
+    path: `/documents/${documentId}/unlink`,
+    request,
+    token: owner.token,
+  });
+}
 
 export async function buildDocumentLinkRequest(input: {
   readonly blobRewraps?: DocumentLinkAccessEventBody["blobRewraps"];
