@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type {
   ThumbnailDraw,
   ThumbnailDrawMeasurement,
+  ThumbnailDrawStage,
 } from "../../../data/blobs/blobThumbnails";
 import {
   createThumbnailDrawRun,
@@ -26,14 +27,17 @@ function drawn(
   };
 }
 
-function failed(error: unknown): ThumbnailDrawMeasurement {
+function failed(
+  error: unknown,
+  stage: ThumbnailDrawStage = "render",
+): ThumbnailDrawMeasurement {
   return {
     elapsedMs: 1_400,
     error,
     outcome: "failed",
     sourceBytes: 3_300_000,
     sourceType: "application/pdf",
-    stage: "render",
+    stage,
   };
 }
 
@@ -55,16 +59,39 @@ function createSink() {
 
 test("sizes and durations read as the System Monitor shows them", () => {
   expect(
-    [0, 900, 1024, 1536, 2_500_000, 64 * 1024 * 1024, 5 * 1024 ** 3].map(
-      formatBytes,
-    ),
-  ).toEqual(["0 B", "900 B", "1.0 KB", "1.5 KB", "2.4 MB", "64 MB", "5.0 GB"]);
-  expect([0.4, 210, 999.4, 1_000, 1_449, 12_345].map(formatDuration)).toEqual([
+    [
+      0,
+      900,
+      1024,
+      1536,
+      10_200,
+      1_048_474,
+      2_500_000,
+      64 * 1024 * 1024,
+      5 * 1024 ** 3,
+    ].map(formatBytes),
+  ).toEqual([
+    "0 B",
+    "900 B",
+    "1.0 KB",
+    "1.5 KB",
+    // Rounded as shown before choosing the unit or its precision.
+    "10 KB",
+    "1.0 MB",
+    "2.4 MB",
+    "64 MB",
+    "5.0 GB",
+  ]);
+  expect(
+    [0.4, 210, 999.4, 999.6, 1_000, 1_449, 9_960, 12_345].map(formatDuration),
+  ).toEqual([
     "0 ms",
     "210 ms",
     "999 ms",
     "1.0 s",
+    "1.0 s",
     "1.4 s",
+    "10 s",
     "12 s",
   ]);
 });
@@ -123,7 +150,7 @@ test("each outcome's line gives the type, size, timings, and cause", () => {
       stage: "read",
     }),
   ).toBe(
-    "Thumbnails: could not draw image/other (size unknown) while reading it, after 3 ms; a later pass tries again: QuotaExceededError: The disk is full.",
+    "Thumbnails: could not draw image/other (size unknown) while reading it, after 3 ms; a later pass tries again: QuotaExceededError",
   );
 });
 
@@ -172,4 +199,18 @@ test("a run with no draws logs nothing", () => {
   const { draws, errors, logs, sink } = createSink();
   createThumbnailDrawRun("backfill", sink).finish();
   expect([...draws, ...errors, ...logs]).toEqual([]);
+});
+
+test("a failure to read or store gives only the error's name", () => {
+  const storeError = new Error("UNIQUE constraint failed: photo-key-123");
+  for (const stage of ["read", "store"] as const) {
+    const line = describeThumbnailDraw(failed(storeError, stage));
+    expect(line.endsWith("a later pass tries again: Error")).toBe(true);
+    expect(line).not.toContain("photo-key-123");
+  }
+  const renamed = new Error("x");
+  renamed.name = "Disk full for /Users/someone/Taxes.pdf";
+  expect(
+    describeThumbnailDraw(failed(renamed, "store")).endsWith(": Error"),
+  ).toBe(true);
 });

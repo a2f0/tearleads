@@ -26,6 +26,7 @@ export interface ThumbnailDrawSink {
 const DRAWN_LINES_PER_RUN = 5;
 const NOT_DRAWN_LINES_PER_RUN = 10;
 const ERROR_TEXT_LIMIT = 200;
+const BARE_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
 
 const RUN_LABELS: Record<ThumbnailDrawTrigger, string> = {
   backfill: "A backfill pass",
@@ -57,18 +58,20 @@ export function formatBytes(bytes: number): string {
   const units = ["KB", "MB", "GB"];
   let value = bytes / 1024;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
+  // Rounded as shown before choosing the unit, so 1023.9 KB reads 1.0 MB.
+  while (Math.round(value) >= 1024 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+  return `${value.toFixed(value >= 9.95 ? 0 : 1)} ${units[unit]}`;
 }
 
 /** A duration: milliseconds below a second, else seconds. */
 export function formatDuration(ms: number): string {
-  return ms < 1000
-    ? `${Math.round(ms)} ms`
-    : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+  // Rounded as shown before choosing the unit, so 999.6 ms reads 1.0 s.
+  if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`;
+  const seconds = ms / 1000;
+  return `${seconds.toFixed(seconds >= 9.95 ? 0 : 1)} s`;
 }
 
 function describeSource(draw: ThumbnailDrawMeasurement): string {
@@ -78,8 +81,14 @@ function describeSource(draw: ThumbnailDrawMeasurement): string {
 }
 
 // The first line of what was thrown, bounded. Renderers see only bytes, never
-// a name, so their errors carry none.
-function describeError(error: unknown): string {
+// a name, so their errors carry none. Reading the source and storing go
+// through the blob store and SQLite, whose text the SDK cannot vouch for, so
+// their failures give only the error's name.
+function describeError(error: unknown, stage: ThumbnailDrawStage): string {
+  if (stage !== "render")
+    return error instanceof Error && BARE_NAME.test(error.name)
+      ? error.name
+      : "Error";
   let text: string;
   try {
     text =
@@ -107,7 +116,7 @@ export function describeThumbnailDraw(draw: ThumbnailDrawMeasurement): string {
       return `Thumbnails: did not draw ${source} after ${elapsed}: ${REASON_LABELS[draw.reason]}${cause}.`;
     }
     case "failed":
-      return `Thumbnails: could not draw ${source} while ${STAGE_LABELS[draw.stage]}, after ${elapsed}; a later pass tries again: ${describeError(draw.error)}`;
+      return `Thumbnails: could not draw ${source} while ${STAGE_LABELS[draw.stage]}, after ${elapsed}; a later pass tries again: ${describeError(draw.error, draw.stage)}`;
   }
 }
 
