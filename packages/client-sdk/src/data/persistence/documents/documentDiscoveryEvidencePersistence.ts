@@ -23,6 +23,7 @@ import {
 } from "../../sqlite/sqlSchema";
 import { KeyingCheckpointRepository } from "../keyingCheckpoints/keyingCheckpointRepository";
 import { heldTombstoneRetryDelayMs } from "./containerDocumentTombstoneHoldsPersistence";
+import { isDocumentCreatePending } from "./deferredDocumentDiscoveries";
 import {
   type DiscoveredDocumentCandidate,
   isDiscoveredDocumentCandidate,
@@ -247,9 +248,23 @@ export class DocumentDiscoveryEvidenceRepository {
     }
     return result;
   }
-  defer(input: DiscoveredDocumentCandidate, generation: number): Promise<void> {
+  /**
+   * Backs a staged candidate off. With `whileCreatePending` it does so only
+   * while no record holds the document's id: the pass may have deferred the
+   * document before its pending create settled.
+   */
+  defer(
+    input: DiscoveredDocumentCandidate,
+    generation: number,
+    whileCreatePending = false,
+  ): Promise<void> {
     return this.write(async (db) => {
       if (!(await isDocumentDiscoveryGenerationCurrent(db, generation))) return;
+      if (
+        whileCreatePending &&
+        !(await isDocumentCreatePending(db, input.documentId))
+      )
+        return;
       const [row] = await db
         .select({ attempts: pending.attempts })
         .from(pending)
@@ -403,26 +418,6 @@ export class DocumentDiscoveryEvidenceRepository {
       return true;
     });
   }
-}
-
-/**
- * Makes every staged listing of `documentId` due at once. Discovery defers a
- * listed document that maps to a create still pending on this device, because
- * only the create's own retry may bind the record to it. Once the record
- * holds the remote id, those listings apply as for any held document, so the
- * next pass must not wait out their backoff. Runs inside the transaction
- * that assigns the id.
- */
-export async function releaseDeferredDocumentDiscoveries(
-  transactionExecSql: ExecSql,
-  documentId: string,
-): Promise<void> {
-  await ensureSqlTables(transactionExecSql, documentContainerProjectionTables);
-  await getClientSQLitePersistenceRuntime(transactionExecSql)
-    .db.update(pending)
-    .set({ attempts: 0, retryAt: 0 })
-    .where(eq(pending.documentId, documentId))
-    .run();
 }
 
 /**

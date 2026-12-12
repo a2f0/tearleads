@@ -6,6 +6,7 @@ import {
   committedUpdateVersions,
   DOCUMENTS_APP_KIND,
   type DocumentRecord,
+  emitReleasedDocumentListings,
   type PendingUpdateRecord,
   recordCommittedDocumentSeedProgress,
   releaseDeferredDocumentDiscoveries,
@@ -143,6 +144,7 @@ export async function persistCreatedRemoteDocument(input: {
     : preserveLivePendingBaseVersion(state.record, state.pendingBaseVersion);
   const createdDocumentId = input.created.persistedState.documentId;
   const seedUpdateId = input.seed?.update.id;
+  let releasedContainerIds: readonly string[] = [];
   const persisted = await persistDocument(
     state,
     input.currentDoc,
@@ -171,13 +173,19 @@ export async function persistCreatedRemoteDocument(input: {
           // A listing that named the document while this create was pending
           // was deferred. The record holds the id now, so it applies: after
           // an adoption it is what places the record where a peer moved it.
-          await releaseDeferredDocumentDiscoveries(
+          releasedContainerIds = await releaseDeferredDocumentDiscoveries(
             transactionExecSql,
             createdDocumentId,
           );
         }
       : undefined,
   );
+  if (persisted && createdDocumentId && releasedContainerIds.length > 0) {
+    emitReleasedDocumentListings(state.runtime.state.domainScope, {
+      containerIds: releasedContainerIds,
+      documentId: createdDocumentId,
+    });
+  }
   if (persisted && settlement) {
     advancePendingBaseVersion(state, settlement.baseVersion);
     input.seed?.onCommitted();

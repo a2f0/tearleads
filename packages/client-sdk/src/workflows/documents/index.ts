@@ -39,7 +39,7 @@ export type {
   DocumentLinkSetMutationFailure,
   RelinkRemoteDocumentResult,
 } from "../../data/documents/shared/types";
-export { releaseDeferredDocumentDiscoveries } from "../../data/persistence/documents/documentDiscoveryEvidencePersistence";
+export { releaseDeferredDocumentDiscoveries } from "../../data/persistence/documents/deferredDocumentDiscoveries";
 export { DocumentRecordRepository } from "../../data/persistence/documents/records";
 export {
   DOCUMENT_HISTORY_COMPACTION_MAX_BYTES,
@@ -99,6 +99,10 @@ export {
   buildMaterializedDocumentCreatePlan,
   documentWriterProjectionFromCreateResponse,
 } from "./create";
+export {
+  emitReleasedDocumentListings,
+  subscribeToReleasedDocumentListings,
+} from "./create/releasedListings";
 export type { CreateRemoteDocumentRequest } from "./create/remoteDocumentCreateRequest";
 export {
   type DocumentFoundingUpdate,

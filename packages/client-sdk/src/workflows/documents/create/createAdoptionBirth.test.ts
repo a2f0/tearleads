@@ -159,15 +159,16 @@ test.each(REFUSED)(
 // A refusal says the author lost access and reaches the write queue. A read
 // that merely failed is retried on a later pass without surfacing.
 test.each([
-  [403, "Forbidden", 1],
-  [503, "Service Unavailable", 0],
+  [403, "Forbidden", true, 1],
+  [503, "Service Unavailable", true, 0],
+  // A refusal that arrives after its caller's scope ended records nothing.
+  [403, "Forbidden", false, 0],
 ] as const)(
-  "a retried create whose read of its document answers %i reports %s to the write queue %i time(s)",
-  async (status, statusText, expected) => {
-    const leg = await linkLegFixture(`adoption-unreadable-${status}`, "author");
-    const { close, execSql } = await createTestExecSql(
-      `adoption-unreadable-${status}`,
-    );
+  "a retried create whose read of its document answers %i %s (caller current: %p) reaches the write queue %i time(s)",
+  async (status, statusText, current, expected) => {
+    const name = `adoption-unreadable-${status}-${current}`;
+    const leg = await linkLegFixture(name, "author");
+    const { close, execSql } = await createTestExecSql(name);
     const refusal = {
       kind: "http" as const,
       message: `POST /documents/writer-projections/query: ${status} ${statusText}`,
@@ -198,6 +199,7 @@ test.each([
           reported.push(failure);
         },
         resolveProjectionUserKey: leg.resolveProjectionUserKey,
+        stillCurrent: () => current,
         targetSecretKey: leg.keyPair.secretKey,
       });
 

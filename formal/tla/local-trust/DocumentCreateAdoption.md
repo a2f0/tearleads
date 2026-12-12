@@ -19,8 +19,8 @@ device's writes must not wait on what another honest device did.
 | `Adoptable` / `AcceptStaleBundle` | `adoptExistingRemoteDocument` passes `allowStaleContentKeyBundle` to [`assertDocumentWriterProjectionConsistent`](../../../packages/client-sdk/src/data/documents/shared/projection/index.ts), as document sync does |
 | `Readable` / `ReportRefusedRead` / `accessLost` / `outcome` | the adoption reads through `getDocumentWriterProjectionResult` and hands a refused read to `onTerminalSubmitFailure`, which [`documentTerminalSubmitFailureHandler`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncShared.ts) records with [`classifySyncSubmitRefusal`](../../../packages/client-sdk/src/data/sync/syncAttention.ts) |
 | `ListLanes` / `listingOwed` / `placed` | [`upsertDiscoveredDocumentsInTransaction`](../../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentUpsert.ts) defers a listed document that [`mapPendingCreateLocalIds`](../../../packages/client-sdk/src/data/persistence/documents/internal/pendingCreateAdoption.ts) maps to a pending create, and places a held one with [`discoveredDocumentPlacement`](../../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentPlacement.ts) and `replaceDocumentLinksBatch` |
-| `deferred` / `KeepDeferredListing` | [`createDiscoveredDocumentVerifier`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryEvidence.ts) does not acknowledge a deferred document's staged candidates: `commit` backs them off with `defer`, so the lane stays owed ([`documentLaneDiscoveryState`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts)) |
-| `Retry` releasing `deferred` | [`persistCreatedRemoteDocument`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/createdDocumentPersistence.ts) calls [`releaseDeferredDocumentDiscoveries`](../../../packages/client-sdk/src/data/persistence/documents/documentDiscoveryEvidencePersistence.ts) in the transaction that assigns the record its remote id, which makes the staged candidates due |
+| `deferred` / `KeepDeferredListing` | [`createDiscoveredDocumentVerifier`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentDiscoveryEvidence.ts) does not acknowledge a deferred document's staged candidates: `commit` backs them off with `defer` while [`isDocumentCreatePending`](../../../packages/client-sdk/src/data/persistence/documents/deferredDocumentDiscoveries.ts) holds, so the lane stays owed ([`documentLaneDiscoveryState`](../../../packages/client-sdk/src/workflows/container-contents/documentDiscovery/documentLaneDiscovery.ts)) |
+| `Retry` releasing `deferred` | [`persistCreatedRemoteDocument`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/createdDocumentPersistence.ts) calls [`releaseDeferredDocumentDiscoveries`](../../../packages/client-sdk/src/data/persistence/documents/deferredDocumentDiscoveries.ts) in the transaction that assigns the record its remote id, which makes the staged candidates due; [`emitReleasedDocumentListings`](../../../packages/client-sdk/src/workflows/documents/create/releasedListings.ts) then has a device-first reconciler list those lanes at once |
 
 The configuration has the folder the create targeted, another readable
 folder, one the author cannot read, and two signers. The document under the
@@ -64,7 +64,9 @@ on every pass and the lane stays failed: an honest server commits only this
 user's create under a derived id, and parking the refusal, as
 [ContainerCreateAdoption](./ContainerCreateAdoption.md) does for folders, is
 not modeled. The staged listing's backoff is abstracted: the model treats a
-released listing as owed at once. The device's target is fixed: if its own
+released listing as owed at once, which is what the release and the
+reconciler's wake give a device-first host; a host with no reconciler applies
+it at its next listing of that folder. The device's target is fixed: if its own
 user moves the unsent
 document before the retry, the retry targets the new folder, the committed
 document was born in the old one, and the adoption refuses it, which the

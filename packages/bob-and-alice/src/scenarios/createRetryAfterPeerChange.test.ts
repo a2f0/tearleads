@@ -76,6 +76,21 @@ test.each([
   240_000,
 );
 
+// A device-first host lists folders in the background. The record taking
+// its id wakes the reconciler for the lanes whose listings it released, so
+// the document is placed without waiting for a later hint, pass or restart.
+test("a seeded create retried under a background reconciler is placed without another listing", async () => {
+  world = await World.create();
+  const { alice, archive, drafts, lost, peer } = await lostCreateWithPeer(
+    world,
+    true,
+  );
+  await moveDocument(world, peer, lost.document, drafts, archive);
+
+  const { device } = await retryLostCreate(world, alice, lost, [archive], true);
+  await expectRetryConverged(world, alice, lost, device, [archive], true);
+}, 240_000);
+
 // Deleting a document moves it to the organization's Trash.
 test("a create retried after a peer deleted the document settles in Trash", async () => {
   world = await World.create();

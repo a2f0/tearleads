@@ -2,10 +2,8 @@ import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { deriveStableDocumentId } from "../../../data/documents/shared/stableDocumentId";
 import { DocumentContainerProjectionRepository as Links } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
-import {
-  DocumentDiscoveryEvidenceRepository,
-  releaseDeferredDocumentDiscoveries,
-} from "../../../data/persistence/documents/documentDiscoveryEvidencePersistence";
+import { releaseDeferredDocumentDiscoveries } from "../../../data/persistence/documents/deferredDocumentDiscoveries";
+import { DocumentDiscoveryEvidenceRepository } from "../../../data/persistence/documents/documentDiscoveryEvidencePersistence";
 import {
   sqlDocumentsPersistence as documents,
   upsertDiscoveredDocumentsWithDeferredIds,
@@ -168,6 +166,76 @@ test("a listing deferred for a pending create stays staged until the record take
       links: ["moved-container"],
       staged: false,
     });
+  } finally {
+    close();
+  }
+});
+
+// The pass deferred the document while its create was pending, and commits
+// after the record took its id and released the listing.
+test("a pass that deferred a document before its create settled does not back the released listing off", async () => {
+  const { execSql, close } = await createTestExecSql(
+    "pending-create-stale-deferral",
+  );
+  try {
+    await documents.ensureSchema(execSql);
+    const localId = "pending-raced-note";
+    const documentId = await deriveStableDocumentId(localId);
+    const pendingRecord = {
+      id: localId,
+      accessEpoch: 1,
+      containerId: "birth-container",
+      documentId: null,
+      text: "unsent",
+      snapshotEndVersion: "",
+    };
+    await documents.saveDocument(execSql, pendingRecord);
+    const store = new DocumentDiscoveryEvidenceRepository(execSql, () => 0);
+    const head = {
+      organizationId: "org",
+      accessEpoch: 3,
+      accessStateHash: "moved-head",
+      linkedContainerIds: ["moved-container"],
+    };
+    const verification = await createDiscoveredDocumentVerifier(
+      "org",
+      async () => head,
+      async () => 1,
+      store,
+    )(
+      [
+        {
+          accessEpoch: 3,
+          accessStateHash: "moved-head",
+          containerId: "moved-container",
+          createdAt: "2026-12-12T00:00:00.000Z",
+          documentId,
+          linkedContainerIds: ["moved-container"],
+          listedContainerIds: ["moved-container"],
+        },
+      ],
+      ["moved-container"],
+      await store.begin(),
+    );
+    const { deferredDocumentIds } =
+      await upsertDiscoveredDocumentsWithDeferredIds(
+        execSql,
+        verification.inputs,
+      );
+    expect([...deferredDocumentIds]).toEqual([documentId]);
+
+    await documents.saveDocument(execSql, { ...pendingRecord, documentId });
+    expect(
+      await releaseDeferredDocumentDiscoveries(execSql, documentId),
+    ).toEqual(["moved-container"]);
+    expect(await verification.commit(deferredDocumentIds)).toBe(false);
+
+    // Still due: the stale verdict did not put it back behind a backoff.
+    expect(
+      (await store.pending(["moved-container"], 10)).map(
+        (candidate) => candidate.documentId,
+      ),
+    ).toEqual([documentId]);
   } finally {
     close();
   }

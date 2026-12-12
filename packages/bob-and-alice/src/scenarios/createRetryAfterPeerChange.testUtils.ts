@@ -217,6 +217,21 @@ async function discoverFolders(
   }
 }
 
+/** Whether `device` was served a listing of `folder` that names the document. */
+function listedIn(
+  device: Device,
+  folder: Folder,
+  document: SharedDocument,
+): boolean {
+  return device.transport.history.some(
+    ({ body, method, path, responseBody }) =>
+      method === "POST" &&
+      path === "/containers/documents/query" &&
+      JSON.stringify(body ?? null).includes(folder.id) &&
+      JSON.stringify(responseBody ?? null).includes(document.documentId),
+  );
+}
+
 export interface RetriedCreate {
   readonly device: Device;
   readonly store: DocumentStore;
@@ -227,13 +242,16 @@ export interface RetriedCreate {
  * app that was killed does, and its host opens the document it still lists,
  * which retries the create. With `discoverFirst`, its tree lists those folders
  * while the retry is still held at the network, so discovery sees the
- * committed document before the device knows it is its own.
+ * committed document before the device knows it is its own. With
+ * `backgroundListing`, a device-first host's reconciler does that listing,
+ * and nothing lists for it afterwards.
  */
 export async function retryLostCreate(
   world: World,
   actor: User,
   lost: LostCreate,
   discoverFirst?: readonly Folder[],
+  backgroundListing = false,
 ): Promise<RetriedCreate> {
   lost.reconnect();
   const device = await world.restartDevice(actor, lost.device);
@@ -253,7 +271,22 @@ export async function retryLostCreate(
     .catch(() => false);
   if (retry && discoverFirst) {
     await retry.wait();
-    await discoverFolders(device, discoverFirst);
+    if (backgroundListing) {
+      await device.openDeviceFirst();
+      await until(
+        () =>
+          discoverFirst.some((folder) =>
+            listedIn(device, folder, lost.document),
+          ),
+        "the reconciler to list the committed document",
+      );
+      // Time for the served listing to be applied and its candidate staged.
+      // A listing applied after the adoption places the document as for any
+      // held one, so a slow apply weakens this scenario without failing it.
+      await Bun.sleep(500);
+    } else {
+      await discoverFolders(device, discoverFirst);
+    }
     retry.release();
   }
   await synced;
@@ -298,7 +331,8 @@ async function expectCreateSettled(
  * The retried create settled on `retried`, its queued edit reached the API,
  * every install of every user reads what the model allows, a fresh install of
  * the author included, and once `retried` lists `folders` it places the
- * document exactly where the API holds it.
+ * document exactly where the API holds it. With `backgroundListing` the
+ * device's own reconciler must place it: the scenario lists nothing for it.
  */
 export async function expectRetryConverged(
   world: World,
@@ -306,6 +340,7 @@ export async function expectRetryConverged(
   lost: LostCreate,
   retried: Device,
   folders: readonly Folder[],
+  backgroundListing = false,
 ): Promise<void> {
   const { documentId } = lost.document;
   const folderIds = folders.map((folder) => folder.id).sort();
@@ -317,17 +352,28 @@ export async function expectRetryConverged(
   }
   const fresh = await world.newDevice(author);
   expect(await committedLinks(fresh, lost.document)).toEqual(folderIds);
+  const localLinks = async () => {
+    const linked = await retried.sdk.containerContents
+      .documentQueries()
+      .listLinkedContainerIdsByDocumentIds([documentId]);
+    return [...(linked.get(documentId) ?? [])].sort();
+  };
+  if (backgroundListing) {
+    await until(
+      async () => (await localLinks()).join() === folderIds.join(),
+      "the reconciler to place the adopted document",
+    );
+  }
   await expectAccess(world, lost.document);
-  // The folder the create targeted is listed too: its lane reports the move.
-  await discoverFolders(retried, [
-    { id: lost.document.containerId, name: "Birth folder" },
-    ...folders,
-  ]);
+  if (!backgroundListing) {
+    // The folder the create targeted is listed too: its lane reports the move.
+    await discoverFolders(retried, [
+      { id: lost.document.containerId, name: "Birth folder" },
+      ...folders,
+    ]);
+  }
   await retried.idle();
-  const linked = await retried.sdk.containerContents
-    .documentQueries()
-    .listLinkedContainerIdsByDocumentIds([documentId]);
-  expect([...(linked.get(documentId) ?? [])].sort()).toEqual(folderIds);
+  expect(await localLinks()).toEqual(folderIds);
   const placed = (await retried.sdk.documents.list())?.rows.find(
     (row) => row.id === lost.localId,
   );

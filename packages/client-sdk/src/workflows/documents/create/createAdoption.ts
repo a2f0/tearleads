@@ -101,7 +101,12 @@ function servedCreateScope(
   };
 }
 
-/** The same scope, read from the manifests whose signatures verified. */
+/**
+ * The same scope, read from the manifests whose signatures verified. It
+ * walks verified manifests by their signed predecessor hashes, where
+ * `readServedDocumentCreate` walks the wire bundles the server sent, so the
+ * two cannot share a walk: this one is what makes the scope a verified fact.
+ */
 function verifiedCreateScope(
   documentId: string,
   authorization: DocumentWriterProjectionAuthorization | undefined,

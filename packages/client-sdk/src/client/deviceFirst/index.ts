@@ -36,6 +36,7 @@ import {
 } from "../../workflows/container-contents";
 import { listOwedDocumentLaneContainerIds } from "../../workflows/container-contents/documentDiscovery/documentLaneDiscovery";
 import { probeUndiscoveredRemoteDocumentBatch } from "../../workflows/container-contents/documentPriming/documentHydrationProbe";
+import { subscribeToReleasedDocumentListings } from "../../workflows/documents";
 import {
   type ContainerContents,
   createContainerContentsStoreRuntime as createDeviceFirstWorkflowRuntime,
@@ -115,6 +116,7 @@ interface DeviceFirstScopeEntry {
   unsubscribePersistedDocumentDeletions: () => void;
   unsubscribePersistedDocuments: () => void;
   unsubscribePublicRuntime: () => void;
+  unsubscribeReleasedListings: () => void;
 }
 
 function stopScopeEntry(entry: DeviceFirstScopeEntry): void {
@@ -129,6 +131,7 @@ function stopScopeEntry(entry: DeviceFirstScopeEntry): void {
   entry.stopScopeDocumentSignals();
   entry.unsubscribePersistedDocumentDeletions();
   entry.unsubscribePersistedDocuments();
+  entry.unsubscribeReleasedListings();
 }
 
 function createInitialDocumentProbeHost(
@@ -349,6 +352,16 @@ class DeviceFirstService implements DeviceFirst {
           store.refreshPersistedDocument(document, change.placementChanged),
       ),
       unsubscribePublicRuntime: connectionStatus.unsubscribeRuntime,
+      // A record that took its remote id released listings discovery had
+      // staged for it: list those lanes now, as a hint for the document would.
+      unsubscribeReleasedListings: subscribeToReleasedDocumentListings(
+        domainScope,
+        ({ containerIds, documentId }) => {
+          for (const containerId of containerIds) {
+            service.enqueueContainer(containerId, "active", true, documentId);
+          }
+        },
+      ),
     };
   }
 

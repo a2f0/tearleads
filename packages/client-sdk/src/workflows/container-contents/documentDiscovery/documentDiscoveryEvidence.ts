@@ -172,11 +172,12 @@ export function createDiscoveredDocumentVerifier(
         // Acknowledging a deferred document's listing would let the lane's
         // watermark pass it for good: nothing lists the document again
         // unless it changes, and the record its pending create adopts would
-        // stay where that create put it.
+        // stay where that create put it. A create that settled since the
+        // apply leaves the listing due instead.
         await Promise.all(
           settled
             .filter((row) => deferredDocumentIds?.has(row.documentId))
-            .map((row) => store.defer(row, generation)),
+            .map((row) => store.defer(row, generation, true)),
         );
         await store.acknowledge(applied, generation);
         const retryDelay = await store.retryDelay(containerIds);
