@@ -5,6 +5,10 @@ import {
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type CachedThumbnailUrl,
+  useCachedThumbnailUrl,
+} from "../../../../providers/sdk/thumbnails/useCachedThumbnailUrl";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 const BLOB_TEXT_PREVIEW_LIMIT = 64 * 1024;
@@ -360,21 +364,38 @@ export function useBlobPreview(params: {
   return state;
 }
 
-// Read a small image blob into an object URL for a compact table thumbnail.
-// Large, non-image, and non-browser blobs use the file-type icon instead.
+// A blob's compact thumbnail: the one this device drew for it, of an image
+// or a PDF's first page. Without one, a small image's own bytes stand in, and
+// large, non-image, and non-browser blobs use the file-type icon instead.
 export function useBlobThumbnailUrl(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
 }): string | null {
-  const { blobStore } = params;
-  const isImage = isImageDocumentAttachmentBlob(params.blob);
-  const isPreviewAllowed = isAutomaticBlobPreviewAllowed(params.blob);
+  const cached = useCachedThumbnailUrl(params.blob.storageKey, "small");
+  return useBlobThumbnailUrlFrom({ ...params, cached });
+}
+
+/**
+ * {@link useBlobThumbnailUrl} given the cache's answer: the cached thumbnail
+ * wins, nothing shows while the cache is still reading, and only once it has
+ * none does a small image's own bytes stand in.
+ */
+export function useBlobThumbnailUrlFrom(params: {
+  blob: BlobInfo;
+  blobStore: BlobStore;
+  cached: CachedThumbnailUrl;
+}): string | null {
+  const { blobStore, cached } = params;
   const { storageKey } = params.blob;
+  const usesOriginal =
+    cached.status === "absent" &&
+    isImageDocumentAttachmentBlob(params.blob) &&
+    isAutomaticBlobPreviewAllowed(params.blob);
   const mimeType = params.blob.mimeType ?? "application/octet-stream";
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isImage || !isPreviewAllowed) {
+    if (!usesOriginal) {
       setUrl(null);
       return;
     }
@@ -402,7 +423,7 @@ export function useBlobThumbnailUrl(params: {
       }
       setUrl(null);
     };
-  }, [blobStore, isImage, isPreviewAllowed, mimeType, storageKey]);
+  }, [blobStore, mimeType, storageKey, usesOriginal]);
 
-  return url;
+  return cached.url ?? url;
 }

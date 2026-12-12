@@ -71,9 +71,10 @@ export function getBlobIdentityTitle(
     : BLOB_LIST_LABELS.pickUnavailableHint;
 }
 
-// A blob's visual: an image blob renders its bytes inline, everything else falls
-// back to a file-type icon. Both fill their surrounding `.mini-app-item-thumb`
-// square so CSS tokens stay the one place every view's visual size is decided.
+// A blob's visual: its thumbnail (an image, or a PDF's first page) when it has
+// one, otherwise a file-type icon. Both fill their surrounding
+// `.mini-app-item-thumb` square so CSS tokens stay the one place every view's
+// visual size is decided.
 export function BlobThumbnail(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
@@ -81,12 +82,12 @@ export function BlobThumbnail(params: {
 }) {
   const { blob, blobStore, weight = "regular" } = params;
   const thumbnailUrl = useBlobThumbnailUrl({ blob, blobStore });
-  const { Icon, isImage } = getAttachmentFileType({
+  const { Icon } = getAttachmentFileType({
     mimeType: blob.mimeType,
     name: blob.name,
   });
 
-  return isImage && thumbnailUrl ? (
+  return thumbnailUrl ? (
     <img
       alt=""
       className="explorer-blob-browser-thumb-image"

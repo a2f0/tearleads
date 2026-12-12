@@ -31,7 +31,9 @@ export type ThumbnailBackfillEvent =
       readonly done: number;
       readonly total: number;
     }
-  | { readonly type: "finished"; readonly run: number };
+  | { readonly type: "finished"; readonly run: number }
+  /** The client ended its scope's background work; the database stays open. */
+  | { readonly type: "stopped" };
 
 export type ThumbnailBackfillEffect =
   | { readonly type: "start"; readonly run: number }
@@ -125,6 +127,19 @@ function isCurrentRun(state: ThumbnailBackfillState, run: number): boolean {
   return state.phase.status === "running" && state.phase.run === run;
 }
 
+/**
+ * Ends the pass under way without forgetting the database, so a later request
+ * or the next database starts afresh.
+ */
+function stopped(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
+  if (state.phase.status !== "running")
+    return unchanged({ ...state, rerunRequested: false });
+  return {
+    effects: [{ run: state.phase.run, type: "abort" }],
+    state: { ...state, phase: { status: "idle" }, rerunRequested: false },
+  };
+}
+
 function finished(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
   return state.rerunRequested
     ? start(state)
@@ -157,5 +172,7 @@ export function transitionThumbnailBackfill(
       return isCurrentRun(state, event.run)
         ? finished(state)
         : unchanged(state);
+    case "stopped":
+      return stopped(state);
   }
 }

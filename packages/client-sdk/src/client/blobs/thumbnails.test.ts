@@ -43,21 +43,38 @@ async function createHarness(thumbnails: Thumbnails) {
   return { close, execSql };
 }
 
-test("a ready database backfills, reports progress, and serves the result", async () => {
-  const thumbnails = new Thumbnails(renderer);
+/** Runs a test against a ready harness, then disposes and closes it. */
+async function withHarness(
+  thumbnails: Thumbnails,
+  run: () => Promise<void>,
+): Promise<void> {
   const { close } = await createHarness(thumbnails);
   try {
+    await run();
+  } finally {
+    thumbnails.dispose();
+    await close();
+  }
+}
+
+function untilIdle(thumbnails: Thumbnails): Promise<void> {
+  return waitFor(
+    () => thumbnails.backfill.status === "idle",
+    "Expected the backfill to finish.",
+    2_000,
+  );
+}
+
+test("a ready database backfills, reports progress, and serves the result", async () => {
+  const thumbnails = new Thumbnails(renderer);
+  await withHarness(thumbnails, async () => {
     const statuses: string[] = [];
     const changed: string[] = [];
     thumbnails.subscribe(() => statuses.push(thumbnails.backfill.status));
     thumbnails.subscribeChanges((storageKey) => changed.push(storageKey));
 
     thumbnails.databaseChanged("db-1");
-    await waitFor(
-      () => thumbnails.backfill.status === "idle",
-      "Expected the backfill to finish.",
-      2_000,
-    );
+    await untilIdle(thumbnails);
 
     expect(statuses.at(0)).toBe("running");
     expect(statuses.at(-1)).toBe("idle");
@@ -66,17 +83,13 @@ test("a ready database backfills, reports progress, and serves the result", asyn
       bytes: new Uint8Array([192]),
       mimeType: "image/webp",
     });
-  } finally {
-    thumbnails.dispose();
-    await close();
-  }
+  });
 });
 
 test("the setting off draws nothing until it is turned back on", async () => {
   const thumbnails = new Thumbnails(renderer);
   thumbnails.setEnabled(false);
-  const { close } = await createHarness(thumbnails);
-  try {
+  await withHarness(thumbnails, async () => {
     thumbnails.databaseChanged("db-1");
     expect(thumbnails.backfill).toEqual({ status: "off" });
     expect(thumbnails.runtimeFor(createMemoryBlobStore()).isEnabled()).toBe(
@@ -85,16 +98,9 @@ test("the setting off draws nothing until it is turned back on", async () => {
     expect(await thumbnails.read("photo", "small")).toBeNull();
 
     thumbnails.setEnabled(true);
-    await waitFor(
-      () => thumbnails.backfill.status === "idle",
-      "Expected the backfill to finish.",
-      2_000,
-    );
+    await untilIdle(thumbnails);
     expect(await thumbnails.read("photo", "large")).not.toBeNull();
-  } finally {
-    thumbnails.dispose();
-    await close();
-  }
+  });
 });
 
 test("a host without a renderer keeps the setting but never draws", () => {
@@ -135,18 +141,38 @@ test("a host-supplied store keeps the thumbnails beside the attachments", () => 
   expect(blobs.thumbnailStore).toBe(store);
 });
 
-test("after dispose no pass starts and listeners hear nothing", () => {
-  const thumbnails = new Thumbnails(renderer);
-  let notified = 0;
-  thumbnails.subscribe(() => {
-    notified += 1;
+// The app disposes the client at every identity change and keeps using it.
+test("dispose stops the pass under way, and the next database draws again", async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
   });
-  thumbnails.dispose();
-  thumbnails.databaseChanged("db-1");
-  thumbnails.setEnabled(false);
-  thumbnails.setEnabled(true);
-  expect(thumbnails.backfill).toEqual({ status: "waiting" });
-  expect(notified).toBe(0);
+  const holding: BlobThumbnailRenderer = {
+    render: async (request) => {
+      await held;
+      return renderer.render(request);
+    },
+  };
+  const thumbnails = new Thumbnails(holding);
+  await withHarness(thumbnails, async () => {
+    thumbnails.databaseChanged("db-1");
+    expect(thumbnails.backfill.status).toBe("running");
+    thumbnails.dispose();
+    expect(thumbnails.backfill).toEqual({ status: "idle" });
+    release();
+
+    const statuses: string[] = [];
+    thumbnails.subscribe(() => statuses.push(thumbnails.backfill.status));
+    thumbnails.setEnabled(false);
+    expect(statuses).toEqual(["off"]);
+    thumbnails.dispose();
+    expect(thumbnails.backfill).toEqual({ status: "off" });
+    thumbnails.setEnabled(true);
+    expect(statuses.slice(0, 2)).toEqual(["off", "running"]);
+    thumbnails.databaseChanged("db-2");
+    await untilIdle(thumbnails);
+    expect(await thumbnails.read("photo", "small")).not.toBeNull();
+  });
 });
 
 test("a setting or database change, or dispose, ends the drawing scope", () => {
@@ -163,5 +189,6 @@ test("a setting or database change, or dispose, ends the drawing scope", () => {
   scopes.push(runtime.scopeSignal());
   thumbnails.dispose();
   expect(scopes.map((scope) => scope.aborted)).toEqual([true, true, true]);
-  expect(runtime.scopeSignal().aborted).toBe(true);
+  // Draws queued from now on belong to the next database.
+  expect(runtime.scopeSignal().aborted).toBe(false);
 });

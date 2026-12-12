@@ -481,7 +481,11 @@ export class Tearleads {
     return this.syncDomainScope();
   }
 
-  /** Tears down background work for the active domain scope. */
+  /**
+   * Tears down background work for the active domain scope. It does not end
+   * the client: the app calls it before each identity change and keeps using
+   * the same client, whose next database or identity starts work again.
+   */
   dispose(): void {
     this.deviceKeys.dispose();
     this.thumbnails.dispose();

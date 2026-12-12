@@ -6,6 +6,7 @@ import { TelemetryConsentSwitch } from "../../components/shared/TelemetryConsent
 import { useLayoutChoice } from "../../navigation/useLayoutChoice";
 import { IconPackSettings } from "./IconPackSettings";
 import { StartScreenSettings } from "./StartScreenSettings";
+import { ThumbnailSettings } from "./ThumbnailSettings";
 
 export function GeneralSettings() {
   useSuppressWindowToolbar(true);
@@ -17,6 +18,7 @@ export function GeneralSettings() {
         <legend>Privacy</legend>
         <TelemetryConsentSwitch />
       </fieldset>
+      <ThumbnailSettings />
       {layout && (
         <NavigationModeChoices {...layout} className="app-settings-choices" />
       )}

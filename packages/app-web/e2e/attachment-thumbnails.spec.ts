@@ -1,0 +1,64 @@
+import { expect, type Page, test } from "@playwright/test";
+import { attachToNewNote } from "./noteAttachments";
+import { twoPagePdf } from "./pdfFixtures";
+
+function attachPdfToNewNote(page: Page, name: string) {
+  return attachToNewNote(page, {
+    buffer: twoPagePdf(),
+    mimeType: "application/pdf",
+    name,
+  });
+}
+
+function blobRow(page: Page, name: string) {
+  return page
+    .getByRole("table", { name: "Blob Browser" })
+    .getByRole("row")
+    .filter({ hasText: name });
+}
+
+test("a PDF's first page becomes its thumbnail in the blob list", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await attachPdfToNewNote(page, "drawn.pdf");
+  await page.goto("/app/explorer/blobs");
+
+  const image = blobRow(page, "drawn.pdf").locator(
+    "img.explorer-blob-browser-thumb-image",
+  );
+  await expect(image).toBeVisible({ timeout: 30_000 });
+  // A drawn page, not a broken image: the browser decoded the cached bytes.
+  await expect
+    .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+});
+
+test("with thumbnails off a PDF keeps its icon until they are turned on", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.goto("/app/notes");
+  await page.evaluate(() =>
+    localStorage.setItem("tearleads.thumbnails", "disabled"),
+  );
+  await attachPdfToNewNote(page, "undrawn.pdf");
+
+  await page.goto("/app/display-properties");
+  const toggle = page.getByRole("switch", { name: "Generate thumbnails" });
+  await expect(toggle).not.toBeChecked();
+
+  await page.goto("/app/explorer/blobs");
+  const row = blobRow(page, "undrawn.pdf");
+  await expect(row.locator(".explorer-blob-browser-thumb-icon")).toBeVisible();
+  await expect(row.locator("img")).toHaveCount(0);
+
+  await page.goto("/app/display-properties");
+  await toggle.check();
+  await page.goto("/app/explorer/blobs");
+  await expect(
+    blobRow(page, "undrawn.pdf").locator(
+      "img.explorer-blob-browser-thumb-image",
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+});
