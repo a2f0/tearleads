@@ -303,9 +303,8 @@ run that enabled a capability but failed before the profile was made.
 
 `android build_release` requires `tearleads-upload.keystore` and both keystore
 passwords, builds and verifies `packages/core`'s Android native Rust `.so`
-libraries (`build:mobile:android`, auto-discovering `ANDROID_NDK_HOME` from
-`ANDROID_HOME/ndk` when unset; the `scripts/release` wrappers first provision
-`cargo-ndk` and the Rust Android targets through
+libraries (`build:mobile:android`; the `scripts/release` wrappers first
+provision `cargo-ndk` and the Rust Android targets through
 [`mobileRustToolchain.sh`](../../scripts/lib/mobileRustToolchain.sh)), runs a
 release Capacitor sync, and builds
 `android/app/build/outputs/bundle/release/app-release.aab` (staging:
@@ -314,9 +313,20 @@ release Capacitor sync, and builds
 and `x86_64`, and R8/ProGuard keep rules for the JNI bridge classes. After the
 Gradle bundle task, the lane inspects the AAB and fails closed unless both
 `libtearleads_native.so` and `libtearleads_native_jni.so` are packaged for
-`arm64-v8a` and `x86_64` (and every packaged ABI). It prints any generated
-upload companion assets, such as `mapping/release/mapping.txt` and
+`arm64-v8a` and `x86_64` (and every packaged ABI), no other `libtearleads_*.so`
+is packaged, and every 64-bit library aligns its loadable segments to the 16 KB
+pages Google Play requires of apps targeting Android 15 or later. It then
+requires the upload companion assets `mapping/release/mapping.txt` and
 `native-debug-symbols/release/native-debug-symbols.zip`.
+
+The Rust libraries and Gradle use the NDK pinned as `ndkVersion` in
+`android/variables.gradle`, kept at the Android Gradle plugin's default. The
+lane finds the SDK through `sdk.dir` in `android/local.properties`,
+`ANDROID_HOME`, or `ANDROID_SDK_ROOT` and installs that NDK with the SDK's
+`cmdline-tools/latest/bin/sdkmanager` when it is missing; an unaccepted license
+stops the release with the `sdkmanager --licenses` command to run. Without the
+pinned NDK, Gradle would only warn, then package the libraries unstripped and
+write no native debug symbols.
 
 `android upload_release` uploads the AAB and those companion files with
 `google-play-service-account-admin.json` (or `GOOGLE_PLAY_JSON_KEY_FILE` /

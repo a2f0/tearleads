@@ -471,3 +471,27 @@ puts JSON.generate(error && { class: error.class.name, message: error.message })
       "VITE_WS_URL must use api-staging.tearleads.com for a staging release.",
   });
 });
+
+test("Play releases need the bundle, R8 mapping, and native debug symbols", async () => {
+  const result = await runLanes(`
+paths = Fastlane::FastFile.const_get(:RELEASE_PLAY_ASSET_PATHS)
+present = paths
+File.singleton_class.prepend(Module.new do
+  define_method(:file?) { |path| paths.include?(path) ? present.include?(path) : super(path) }
+end)
+complete = fastfile.send(:require_android_play_release_assets!)
+present = paths - [Fastlane::FastFile.const_get(:RELEASE_NATIVE_DEBUG_SYMBOLS_PATH)]
+missing = begin
+  fastfile.send(:require_android_play_release_assets!)
+rescue StandardError => e
+  e.message
+end
+puts JSON.generate(complete: complete.map { |path| File.basename(path) }, missing: missing)
+`);
+  expect(result).toEqual({
+    complete: ["app-staging.aab", "mapping.txt", "native-debug-symbols.zip"],
+    missing: expect.stringMatching(
+      /^Android release assets were not created: \S+\/native-debug-symbols\/staging\/native-debug-symbols\.zip$/,
+    ),
+  });
+});
