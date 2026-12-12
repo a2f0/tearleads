@@ -16,11 +16,10 @@ import type { CreatedDocumentFixture } from "../../../test/helpers/documentAckno
 import { postDocumentPurge } from "../../../test/helpers/documentPurge";
 import {
   asVerifiedContainerManifest,
-  bootstrapRoot,
   createDocument,
+  registeredRoot,
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registeredUser } from "../../../test/helpers/registerUser";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 
 interface SeededAttachment {
@@ -69,12 +68,6 @@ async function seedExternalBlobAttachment(input: {
   });
 
   return { bindingId, blobId, storageKey };
-}
-
-/** A registered owner and their root, who create and purge documents. */
-async function registeredOwnerRoot() {
-  const owner = await registeredUser();
-  return { owner, root: await bootstrapRoot(owner) };
 }
 
 // Bytes are retained for a later GC sweep, not reclaimed synchronously: a
@@ -132,7 +125,7 @@ async function countBindings(
 }
 
 test("POST document purge soft-deletes an orphaned blob and retains its bytes", async () => {
-  const purger = await registeredOwnerRoot();
+  const purger = await registeredRoot();
   const created = await createDocument(purger);
   const attachment = await seedExternalBlobAttachment({
     document: created,
@@ -151,7 +144,7 @@ test("POST document purge soft-deletes an orphaned blob and retains its bytes", 
 });
 
 test("POST document purge preserves a blob shared with another document", async () => {
-  const purger = await registeredOwnerRoot();
+  const purger = await registeredRoot();
   const documentToPurge = await createDocument(purger);
   const survivingDocument = await createDocument(purger);
 
@@ -197,7 +190,7 @@ async function markBindingDetached(bindingId: string): Promise<void> {
 // bytes. A purge that removes the final active binding starts the GC grace
 // clock even if another document's detached binding still names the blob.
 test("POST document purge dereferences a blob retained only in another document's history", async () => {
-  const purger = await registeredOwnerRoot();
+  const purger = await registeredRoot();
   const documentToPurge = await createDocument(purger);
   const survivingDocument = await createDocument(purger);
 
@@ -245,7 +238,7 @@ test("POST document purge dereferences a blob retained only in another document'
 // bindings (e.g. left behind by a replace) must be reclaimed on purge. The old
 // candidate set considered only ACTIVE bindings, so such blobs leaked forever.
 test("POST document purge soft-deletes detached document-only blobs", async () => {
-  const purger = await registeredOwnerRoot();
+  const purger = await registeredRoot();
   const created = await createDocument(purger);
 
   // Original blob, later "replaced": its binding is detached but retained.

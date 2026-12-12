@@ -52,9 +52,13 @@ export async function commitDocumentLinkSet(input: {
     token: input.owner.token,
   });
   expect(response.status, await response.clone().text()).toBe(200);
-  const body = await response.json();
-  expect(isDocumentLinkSetMutationResponse(body)).toBe(true);
-  return body as DocumentLinkSetMutationResponse;
+  const body: unknown = await response.json();
+  if (!isDocumentLinkSetMutationResponse(body)) {
+    throw new Error(
+      `Expected a document link set response: ${JSON.stringify(body)}`,
+    );
+  }
+  return body;
 }
 
 interface ChildLinkFixture {
