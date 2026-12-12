@@ -108,6 +108,17 @@ async function decodeServedBatch<T>(
   return decode(await response.json());
 }
 
+/** Queries one container's projection batch item (success or failure). */
+export async function queryContainerProjectionItem(
+  containerId: string,
+  token: string,
+): Promise<DecodedContainerWriterProjectionBatchItem> {
+  return decodeServedBatch(
+    await queryContainerWriterProjectionRequest(containerId, token),
+    decodeServedContainerProjectionItem,
+  );
+}
+
 /** Queries one document's projection batch item (success or failure). */
 export async function queryDocumentProjectionItem(
   documentId: string,

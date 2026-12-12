@@ -6,7 +6,6 @@ import {
   documents,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import {
   type DocumentSyncResponse,
@@ -15,20 +14,15 @@ import {
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../test/helpers/authenticate";
-import { withDocumentMutationArtifacts } from "../../test/helpers/documentAcknowledgementFixture";
 import {
-  buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  linkDocumentToChild,
+  postDocumentUnlink,
+  rootDocumentWithChild,
 } from "../../test/helpers/documentLinkMutation";
 import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
-import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../test/helpers/registerUser";
-import { routeApp } from "../routeApp";
+import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
+import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
 
 async function loadDocumentWriteRows(documentId: string) {
   const [updates, writeHeaders] = await Promise.all([
@@ -46,11 +40,7 @@ async function loadDocumentWriteRows(documentId: string) {
 }
 
 test("POST /documents/:documentId/sync records an update once across a retried write", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
   const { request, updateId } = await createSignedDocumentSyncRequest({
     created,
     owner,
@@ -68,14 +58,7 @@ test("POST /documents/:documentId/sync records an update once across a retried w
       .where(eq(containers.id, root.kekState.containerId)),
   ]);
 
-  const syncResponse = await routeApp.request(`/documents/${created.id}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  const syncResponse = await postDocumentSync(owner, created.id, request);
   expect(syncResponse.status).toBe(200);
   const synced = await syncResponse.json();
   expect(isDocumentSyncResponse(synced)).toBe(true);
@@ -118,17 +101,7 @@ test("POST /documents/:documentId/sync records an update once across a retried w
     preSyncUpdatedAt.toISOString(),
   );
 
-  const retryResponse = await routeApp.request(
-    `/documents/${created.id}/sync`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
+  const retryResponse = await postDocumentSync(owner, created.id, request);
   expect(retryResponse.status).toBe(200);
   const retried = await retryResponse.json();
   expect(isDocumentSyncResponse(retried)).toBe(true);
@@ -140,72 +113,29 @@ test("POST /documents/:documentId/sync records an update once across a retried w
 });
 
 test("POST /documents/:documentId/sync serves historical authorizationTargets and prior-epoch bundles after link and unlink", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const created = await createDocument({ owner, root });
+  const fixture = await rootDocumentWithChild();
+  const { child, createdDocument: created, owner, root } = fixture;
   const { request, updateId } = await createSignedDocumentSyncRequest({
     created,
     owner,
     root,
   });
 
-  const writeResponse = await routeApp.request(
-    `/documents/${created.id}/sync`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
+  const writeResponse = await postDocumentSync(owner, created.id, request);
   expect(writeResponse.status).toBe(200);
 
-  const linkRequest = await buildDocumentLinkRequest({
-    child,
-    createdDocument: created,
-    owner,
-    root,
-  });
-  const linkResponse = await routeApp.request(`/documents/${created.id}/link`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(linkRequest),
-  });
-  expect(linkResponse.status).toBe(200);
-  const linkedDocument = withDocumentMutationArtifacts(
-    linkRequest,
-    await linkResponse.json(),
-  );
-  expect(isDocumentLinkSetMutationResponse(linkedDocument)).toBe(true);
+  const { linkedDocument } = await linkDocumentToChild(fixture);
 
   // Pulling at the linked target set carries the earlier update's own set:
   // its signed header commits to the pre-link target hash, not the one held.
-  const linkedPullResponse = await routeApp.request(
-    `/documents/${created.id}/sync`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        contentKeyEpoch: linkedDocument.contentKeyEpoch,
-        expectedLinkSetManifestHash: linkedDocument.manifestHash,
-        expectedTargetHash: linkedDocument.targetHash,
-        localVersionVector: null,
-        outgoingUpdates: [],
-        supportsPullPagination: true,
-      } satisfies DocumentSyncRequest),
-    },
-  );
+  const linkedPullResponse = await postDocumentSync(owner, created.id, {
+    contentKeyEpoch: linkedDocument.contentKeyEpoch,
+    expectedLinkSetManifestHash: linkedDocument.manifestHash,
+    expectedTargetHash: linkedDocument.targetHash,
+    localVersionVector: null,
+    outgoingUpdates: [],
+    supportsPullPagination: true,
+  } satisfies DocumentSyncRequest);
   expect(linkedPullResponse.status).toBe(200);
   const linkedPull = (await linkedPullResponse.json()) as DocumentSyncResponse;
   const historical = linkedPull.updates.find(
@@ -222,16 +152,10 @@ test("POST /documents/:documentId/sync serves historical authorizationTargets an
     owner,
     root,
   });
-  const unlinkResponse = await routeApp.request(
-    `/documents/${created.id}/unlink`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(unlinkRequest),
-    },
+  const unlinkResponse = await postDocumentUnlink(
+    owner,
+    created.id,
+    unlinkRequest,
   );
   expect(unlinkResponse.status).toBe(200);
   const unlinkedDocument = await unlinkResponse.json();
@@ -239,21 +163,14 @@ test("POST /documents/:documentId/sync serves historical authorizationTargets an
 
   // Pulling after unlink serves the pre-rotation update together with epoch 1's
   // historical content-key bundle (and never echoes the current epoch's bundle).
-  const syncResponse = await routeApp.request(`/documents/${created.id}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      contentKeyEpoch: unlinkedDocument.contentKeyEpoch,
-      expectedLinkSetManifestHash: unlinkedDocument.manifestHash,
-      expectedTargetHash: unlinkedDocument.targetHash,
-      localVersionVector: null,
-      outgoingUpdates: [],
-      supportsPullPagination: true,
-    } satisfies DocumentSyncRequest),
-  });
+  const syncResponse = await postDocumentSync(owner, created.id, {
+    contentKeyEpoch: unlinkedDocument.contentKeyEpoch,
+    expectedLinkSetManifestHash: unlinkedDocument.manifestHash,
+    expectedTargetHash: unlinkedDocument.targetHash,
+    localVersionVector: null,
+    outgoingUpdates: [],
+    supportsPullPagination: true,
+  } satisfies DocumentSyncRequest);
 
   expect(syncResponse.status).toBe(200);
   const synced = (await syncResponse.json()) as DocumentSyncResponse;
