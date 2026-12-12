@@ -142,6 +142,27 @@ export const documentProjectionText = sqliteTable(
   ],
 );
 
+/**
+ * The attachment slot a document shows as its avatar, resolved by the
+ * document projector each time the document is projected. A document without
+ * an avatar has no row. List queries join it, then
+ * `document_attachment_blob_projection`, to show avatars without opening
+ * documents.
+ *
+ * Columns:
+ * - `local_id`: Local document id, matching `documentProjection.localId`.
+ * - `slot_id`: The avatar's attachment slot: the chosen gallery photo's
+ *   current square crop, else the photo.
+ */
+export const documentAvatarProjection = sqliteTable(
+  "document_avatar_projection",
+  {
+    localId: text("local_id"),
+    slotId: text("slot_id").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.localId] })],
+);
+
 export const documentContainerProjectionTables: ReadonlyArray<SqlTableSchema> =
   [
     defineSqlTableSchema(documentContainerProjection),
@@ -166,6 +187,7 @@ export const documentProjectionTables: ReadonlyArray<SqlTableSchema> = [
     ...defineSqlTableSchema(documentProjectionText),
     requiredColumns: ["attachment_names"],
   },
+  defineSqlTableSchema(documentAvatarProjection),
   {
     ...defineSqlTableSchema(documentPendingAttachments),
     requiredColumns: ["content_sha256", "requeued"],

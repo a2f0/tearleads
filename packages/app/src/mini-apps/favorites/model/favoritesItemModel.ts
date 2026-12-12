@@ -66,6 +66,8 @@ export function documentSummaryToFavoriteRow(input: {
   const updatedAt = summary.updatedAt.length > 0 ? summary.updatedAt : null;
 
   return {
+    // Favorites reads its avatars by opening the listed documents.
+    avatar: null,
     containerId,
     createdAt: summary.createdAt ?? null,
     documentId: summary.documentId,

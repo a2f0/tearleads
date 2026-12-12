@@ -19,6 +19,13 @@ export interface ContainerItemSort {
   key: ContainerItemSortKey;
 }
 
+/** The attachment a listed document shows as its avatar, held on this device. */
+export interface DocumentListAvatar {
+  readonly byteLength: number;
+  readonly mimeType: string | null;
+  readonly storageKey: string;
+}
+
 export type ContainerItemRow =
   | {
       createdAt: string | null;
@@ -31,6 +38,8 @@ export type ContainerItemRow =
       updatedAt: string | null;
     }
   | {
+      /** Null without an avatar, or until its bytes are on this device. */
+      avatar: DocumentListAvatar | null;
       containerId: string | null;
       createdAt: string | null;
       documentId: string | null;

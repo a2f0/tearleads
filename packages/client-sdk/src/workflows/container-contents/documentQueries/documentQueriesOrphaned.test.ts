@@ -88,6 +88,7 @@ test("orphan recovery lists active-organization and unattributed last-link docum
     ).resolves.toMatchObject({
       rows: [
         {
+          avatar: null,
           containerId: null,
           itemKind: "document",
           localId: "active-orphan",

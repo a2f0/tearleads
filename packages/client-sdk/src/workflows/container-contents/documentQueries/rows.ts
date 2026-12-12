@@ -12,6 +12,7 @@ import {
   type ContainerDocumentObjectSyncState,
   createContainerDocumentObjectSyncState,
 } from "../syncState";
+import { readDocumentListAvatar } from "./documentAvatarColumn";
 import type { ContainerDocumentSidebarRow, ContainerItemRow } from "./types";
 
 export function compareContainerContentsDocumentSummaries(
@@ -96,6 +97,7 @@ export function mapContainerItemRow(
 
   const organizationId = readRowNonEmptyString(row, "organization_id");
   return {
+    avatar: readDocumentListAvatar(row),
     containerId,
     createdAt: readRowNonEmptyString(row, "created_at"),
     documentId: readRowNonEmptyString(row, "document_id"),

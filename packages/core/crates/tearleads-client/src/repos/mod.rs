@@ -24,6 +24,7 @@ pub mod containers;
 mod containers_removal;
 /// User device enrollments and pending personal-org key-epoch rotations.
 pub mod device_enrollments;
+mod document_avatar_projection;
 /// Document discovery sequence, pending discoveries, heads, and listing revalidations.
 pub mod document_discovery;
 mod document_discovery_heads;

@@ -15,8 +15,11 @@ own avatar code.
    reached through
    [`projectDocumentWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
    so the projection preserves `avatarPhotoSlotId` (adding `photos` in
-   TypeScript alone does not enable passthrough). Equipment kinds get their
-   capability from
+   TypeScript alone does not enable passthrough). Then add the gallery's slot
+   ID to `avatar_gallery_slot` in
+   [`avatar.rs`](../../../../../core/crates/tearleads-client/src/projectors/avatar.rs),
+   so each projection records which attachment lists show as the avatar.
+   Equipment kinds get their capability from
    [`createEquipmentDocumentType`](../../../../../app-domain/src/document-types/shared/equipmentDocumentDefinition.ts).
 2. Render [`DocumentAvatar`](DocumentAvatar.tsx) in the document's `leading`
    slot. It offers the gallery's photos, the camera, an upload with a circular
@@ -55,6 +58,18 @@ with galleries through `getDocumentPhotoCapability` in the
   the document again and follows the record that now owns it.
 - [`DocumentAvatarImage.tsx`](DocumentAvatarImage.tsx) draws the circle on
   every surface: the document, the Contacts list, and Explorer rows and tiles.
+
+## The projected avatar
+
+Each time a document is projected, locally or as it syncs in, the Rust
+projector resolves the attachment a list shows: the chosen photo's current
+square crop, else the photo. The SDK stores it in
+`document_avatar_projection`, and Explorer's item rows carry it as
+`avatar` (its storage key, MIME type, and size) once its bytes are on this
+device. Rows read it with one indexed lookup, without opening the document.
+A document projected before the table existed has no row until it is next
+saved or synced; there is no backfill. No list draws `avatar` yet, so the
+cost below still applies until Explorer reads it.
 
 ## Cost
 

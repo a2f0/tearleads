@@ -66,6 +66,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/workflows/documents/`,
       `${sdk}/data/documents/attachmentContentIdentity.ts`,
       `${sdk}/data/documents/attachmentRemovalMarkerMachine.ts`,
+      `${sdk}/data/documents/documentAttachment.ts`,
       `${sdk}/data/documents/documentCalendarExtractor.ts`,
       `${sdk}/data/documents/documentCalendarProjection.ts`,
       `${sdk}/data/documents/documentConstants.ts`,

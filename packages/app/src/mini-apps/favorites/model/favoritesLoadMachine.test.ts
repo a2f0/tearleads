@@ -7,6 +7,7 @@ import {
 } from "./favoritesLoadMachine";
 
 const docRow: FavoriteDocumentRow = {
+  avatar: null,
   containerId: "folder-1",
   createdAt: "2026-01-01T00:00:00.000Z",
   documentId: "remote-1",

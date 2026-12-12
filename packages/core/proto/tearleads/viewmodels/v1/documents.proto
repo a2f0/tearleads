@@ -398,6 +398,14 @@ message ProjectorRowMessage {
   repeated tearleads.client.v1.DocumentSearchStringField fields = 2;
 }
 
+// A document attachment, as the projector resolves the document's avatar.
+message ProjectorAttachmentMessage {
+  string slot_id = 1;
+  string name = 2;
+  optional string mime_type = 3;
+  string content_sha256 = 4;
+}
+
 message DocumentFieldValidationIssueMessage {
   string field = 1;
   string message = 2;
@@ -414,6 +422,8 @@ message ProjectDocumentRequest {
   repeated tearleads.client.v1.DocumentSearchStringField structured_fields = 6;
   repeated ProjectorRowMessage rows = 7;
   repeated string attachment_names = 8;
+  // STATE mode: the document's attachments, to resolve its avatar.
+  repeated ProjectorAttachmentMessage attachments = 9;
 }
 
 message ProjectDocumentResponse {
@@ -435,6 +445,10 @@ message ProjectDocumentResponse {
   optional string user_id = 16;
   optional string encapsulation_public_key = 17;
   bool is_self = 18;
+  // STATE mode: the attachment slot the document shows as its avatar. Absent
+  // for a kind without a photo gallery; empty when the kind has one but the
+  // document has no avatar.
+  optional string avatar_slot_id = 19;
 }
 
 enum DocumentValueKind {

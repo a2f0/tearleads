@@ -75,6 +75,7 @@ const trashRow: ContainerItemRow = {
 };
 
 const currentSelfContactRow: ContainerItemRow = {
+  avatar: null,
   containerId: "contacts-container",
   createdAt: null,
   documentId: "current-self-contact-doc",
@@ -87,6 +88,7 @@ const currentSelfContactRow: ContainerItemRow = {
 };
 
 const ownerSelfContactRow: ContainerItemRow = {
+  avatar: null,
   containerId: "shared-contacts-container",
   createdAt: null,
   documentId: "owner-self-contact-doc",
@@ -99,6 +101,7 @@ const ownerSelfContactRow: ContainerItemRow = {
 };
 
 const namedCurrentSelfContactRow: ContainerItemRow = {
+  avatar: null,
   containerId: "contacts-container",
   createdAt: null,
   documentId: "named-current-self-contact-doc",
