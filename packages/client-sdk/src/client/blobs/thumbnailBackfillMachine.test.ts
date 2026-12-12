@@ -108,16 +108,34 @@ describe("thumbnail backfill machine", () => {
     });
   });
 
-  test("a request runs another pass only once the last one finished", () => {
-    const { effects } = play(initialThumbnailBackfillState(true), [
+  test("requests during a pass run one more pass after it", () => {
+    const { effects, state } = play(initialThumbnailBackfillState(true), [
       { databaseKey: "db-1", type: "databaseChanged" },
       { type: "requested" },
-      { run: 1, type: "finished" },
       { type: "requested" },
+      { run: 1, type: "finished" },
+      { run: 2, type: "finished" },
     ]);
     expect(effects).toEqual([
       { run: 1, type: "start" },
       { run: 2, type: "start" },
     ]);
+    expect(state.phase).toEqual({ status: "idle" });
+  });
+
+  test("a request from idle starts a pass; off or waiting, it does nothing", () => {
+    const idle = play(initialThumbnailBackfillState(true), [
+      { databaseKey: "db-1", type: "databaseChanged" },
+      { run: 1, type: "finished" },
+      { type: "requested" },
+    ]);
+    expect(idle.effects.at(-1)).toEqual({ run: 2, type: "start" });
+    const waiting = play(initialThumbnailBackfillState(true), [
+      { type: "requested" },
+      { databaseKey: "db-1", type: "databaseChanged" },
+      { run: 1, type: "finished" },
+    ]);
+    expect(waiting.effects).toEqual([{ run: 1, type: "start" }]);
+    expect(waiting.state.phase).toEqual({ status: "idle" });
   });
 });

@@ -1,124 +1,27 @@
 import { expect, test } from "bun:test";
-import { createTestExecSql } from "@tearleads/test-utils";
 import {
-  type BlobBytes,
-  createBlobByteSource,
-} from "../../../data/blobs/blobContracts";
+  bytes,
+  createRenderer,
+  createThumbnails,
+  thumbnailRows,
+  withDatabase,
+} from "../../../../test/helpers/workflows/attachmentThumbnailFixtures";
+import { createBlobByteSource } from "../../../data/blobs/blobContracts";
 import {
   BLOB_THUMBNAIL_MAX_SOURCE_BYTES,
-  type BlobThumbnailRenderer,
-  type BlobThumbnailRenderRequest,
   type BlobThumbnailRuntime,
   blobThumbnailStorageKey,
 } from "../../../data/blobs/blobThumbnails";
 import { createMemoryBlobStore } from "../../../data/blobs/memoryBlobStore";
 import { defaultDocumentProjectorRegistry } from "../../../data/documents/documentKinds";
-import { ensureBlobThumbnailTables } from "../../../data/persistence/documents/attachmentThumbnailRows";
-import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import { createDomainScope } from "../../../data/shared/domainScope";
-import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { DocumentsWorkflowRuntimeGroups } from "../runtime";
-import { backfillAttachmentThumbnails } from "./attachmentThumbnailBackfill";
 import {
   deleteAttachmentThumbnails,
   generateAttachmentThumbnails,
   readAttachmentThumbnail,
 } from "./attachmentThumbnails";
 import { reclaimDocumentOrphanBlobs } from "./orphanBlobReclaims";
-
-const NOW = "2026-12-11T00:00:00.000Z";
-
-function bytes(...values: number[]): BlobBytes {
-  return new Uint8Array(values);
-}
-
-/** Draws one image per edge whose single byte is the edge's index plus one. */
-function createRenderer(
-  draw: (
-    request: BlobThumbnailRenderRequest,
-  ) => "draw" | "unrenderable" | "throw" = () => "draw",
-) {
-  const requests: BlobThumbnailRenderRequest[] = [];
-  const renderer: BlobThumbnailRenderer = {
-    render: async (request) => {
-      requests.push(request);
-      const outcome = draw(request);
-      if (outcome === "throw") throw new Error("renderer crashed");
-      if (outcome === "unrenderable") return null;
-      return {
-        images: request.edges.map((_, index) => bytes(index + 1)),
-        mimeType: "image/webp",
-      };
-    },
-  };
-  return { renderer, requests };
-}
-
-function createThumbnails(
-  renderer: BlobThumbnailRenderer | null,
-  enabled = true,
-) {
-  const changed: string[] = [];
-  const thumbnails: BlobThumbnailRuntime = {
-    isEnabled: () => enabled,
-    notifyChanged: (storageKey) => changed.push(storageKey),
-    renderer,
-    store: createMemoryBlobStore(),
-  };
-  return { changed, thumbnails };
-}
-
-async function withDatabase(
-  run: (execSql: ExecSql) => Promise<void>,
-): Promise<void> {
-  const { close, execSql } = await createTestExecSql("attachment-thumbnails");
-  try {
-    await sqlDocumentsPersistence.ensureSchema(execSql);
-    await ensureBlobThumbnailTables(execSql);
-    await run(execSql);
-  } finally {
-    await close();
-  }
-}
-
-async function insertProjectedAttachment(
-  execSql: ExecSql,
-  input: { storageKey: string; mimeType: string | null; detached?: boolean },
-): Promise<void> {
-  await execSql(
-    `INSERT INTO document_attachment_blob_projection (
-      local_id, slot_id, blob_id, storage_key, mime_type, byte_length,
-      content_sha256, updated_at, detached_at
-    ) VALUES (?, ?, NULL, ?, ?, 1, hex(zeroblob(32)), ?, ?)`,
-    [
-      `doc-${input.storageKey}`,
-      "slot",
-      input.storageKey,
-      input.mimeType,
-      NOW,
-      input.detached ? NOW : null,
-    ],
-  );
-}
-
-async function insertPendingAttachment(
-  execSql: ExecSql,
-  input: { storageKey: string; mimeType: string },
-): Promise<void> {
-  await execSql(
-    `INSERT INTO document_pending_attachments (
-      local_id, slot_id, name, mime_type, storage_key, byte_length,
-      content_sha256, created_at
-    ) VALUES (?, 'slot', 'file', ?, ?, 1, hex(zeroblob(32)), ?)`,
-    [`doc-${input.storageKey}`, input.mimeType, input.storageKey, NOW],
-  );
-}
-
-function thumbnailRows(execSql: ExecSql) {
-  return execSql(
-    "SELECT storage_key, status, mime_type FROM blob_thumbnails ORDER BY storage_key",
-  );
-}
 
 test("draws every size, records the encoding, and tells readers", async () => {
   await withDatabase(async (execSql) => {
@@ -317,114 +220,6 @@ test("deleting a source's thumbnails removes the row and every size", async () =
       thumbnails,
     });
     expect(changed).toEqual(["photo", "photo"]);
-  });
-});
-
-test("backfill draws held committed and pending sources without a record", async () => {
-  await withDatabase(async (execSql) => {
-    const blobStore = createMemoryBlobStore();
-    for (const key of ["a-photo", "b-pdf", "c-text", "d-pending", "f-done"])
-      await blobStore.writeBytes(key, bytes(1));
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/png",
-      storageKey: "a-photo",
-    });
-    await insertProjectedAttachment(execSql, {
-      mimeType: "application/pdf",
-      storageKey: "b-pdf",
-    });
-    await insertProjectedAttachment(execSql, {
-      mimeType: "text/plain",
-      storageKey: "c-text",
-    });
-    await insertPendingAttachment(execSql, {
-      mimeType: "image/heic",
-      storageKey: "d-pending",
-    });
-    // Not held yet: hydrating it will draw it.
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/png",
-      storageKey: "e-not-held",
-    });
-    await insertProjectedAttachment(execSql, {
-      detached: true,
-      mimeType: "image/png",
-      storageKey: "g-detached",
-    });
-    await insertProjectedAttachment(execSql, {
-      mimeType: "image/png",
-      storageKey: "f-done",
-    });
-    await execSql(
-      "INSERT INTO blob_thumbnails (storage_key, status) VALUES ('f-done', 'unrenderable')",
-    );
-    const { renderer, requests } = createRenderer();
-    const { thumbnails } = createThumbnails(renderer);
-    const progress: Array<{ done: number; total: number }> = [];
-
-    const result = await backfillAttachmentThumbnails({
-      blobStore,
-      execSql,
-      log: () => undefined,
-      onProgress: (update) => progress.push(update),
-      signal: new AbortController().signal,
-      thumbnails,
-    });
-
-    expect(requests.map((request) => request.mimeType)).toEqual([
-      "image/png",
-      "application/pdf",
-      "image/heic",
-    ]);
-    expect(result).toEqual({ done: 4, total: 4 });
-    expect(progress.at(0)).toEqual({ done: 0, total: 4 });
-    expect(
-      (await thumbnailRows(execSql)).map(({ status, storage_key }) => [
-        storage_key,
-        status,
-      ]),
-    ).toEqual([
-      ["a-photo", "ready"],
-      ["b-pdf", "ready"],
-      ["d-pending", "ready"],
-      ["f-done", "unrenderable"],
-    ]);
-  });
-});
-
-test("backfill passes over a renderer failure and stops when aborted", async () => {
-  await withDatabase(async (execSql) => {
-    const blobStore = createMemoryBlobStore();
-    for (const key of ["a", "b", "c"]) {
-      await blobStore.writeBytes(key, bytes(1));
-      await insertProjectedAttachment(execSql, {
-        mimeType: "image/png",
-        storageKey: key,
-      });
-    }
-    const controller = new AbortController();
-    const { renderer } = createRenderer(() => "throw");
-    const { thumbnails } = createThumbnails(renderer);
-    const logs: string[] = [];
-
-    const result = await backfillAttachmentThumbnails({
-      blobStore,
-      execSql,
-      log: (message) => logs.push(message),
-      onProgress: ({ done }) => {
-        if (done === 2) controller.abort();
-      },
-      signal: controller.signal,
-      thumbnails,
-    });
-
-    expect(result).toEqual({ done: 2, total: 3 });
-    // Failures leave no record, so a later pass tries them again.
-    expect(await thumbnailRows(execSql)).toEqual([]);
-    expect(logs).toEqual([
-      "Thumbnails: could not draw a: renderer crashed",
-      "Thumbnails: 2 sources could not be drawn this pass.",
-    ]);
   });
 });
 

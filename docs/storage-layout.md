@@ -147,11 +147,11 @@ any other, so thumbnails get their own `<sha256(namespace)>` directory.
 The device-local `blob_thumbnails` table records, per source key, whether its
 thumbnails are `ready` (with their encoding) or the source is `unrenderable`
 (too large, or the host could not draw it), so neither is drawn again. Backups
-skip the table and the namespace. The SDK draws thumbnails after it commits an
-upload or a download, and a backfill pass draws every held source without a
-row when a database opens or the setting is turned on. Turning the setting off
-stops drawing and keeps what was drawn. Reclaiming an orphaned source deletes
-its thumbnails and row under the same per-blob lock
+skip the table and the namespace. The SDK queues thumbnails when it commits an
+upload or a download and draws them in the background. A backfill pass draws
+every held source without a row when a database opens or the setting is turned
+on. Turning the setting off stops drawing and keeps what was drawn. Reclaiming
+an orphaned source deletes its thumbnails and row under the same per-blob lock
 ([`orphanBlobReclaims.ts`](../packages/client-sdk/src/workflows/documents/attachments/orphanBlobReclaims.ts)).
 Nothing else refers to them, so deleting the namespace and the table's rows
 clears the cache without losing data, and the next backfill draws it again.
@@ -259,7 +259,7 @@ while the IndexedDB keyring remains bound to the WebView origin.
 
 | Event | What goes |
 | --- | --- |
-| Log out | The identity's SQLite database (OPFS pool or native `.sqlite3` + sidecars) and its OPFS blob namespace (`purgeOpfsBlobStore`; on native Electrobun/Capacitor shells, per-identity native disk blobs are cleared on a full device reset rather than individual logout) |
+| Log out | The identity's SQLite database (OPFS pool or native `.sqlite3` + sidecars) and its OPFS blob and thumbnail namespaces ([`purgeIdentityBlobStores.ts`](../packages/app/src/providers/identity/purgeIdentityBlobStores.ts); on native Electrobun/Capacitor shells, per-identity native disk blobs are cleared on a full device reset rather than individual logout) |
 | Destroy an identity on this device | The same as logout, then the identity's saved keys |
 | Reset this device | Every entry in the OPFS root, IndexedDB databases, local/session storage, and — via `clearNativeCache` — native SQLite, native engine directories, and native disk blobs on Electrobun (`wipeStorage`) and Capacitor (`TearleadsEngine.storageWipe`, backend pin in [`index.tsx`](../packages/app-capacitor/src/index.tsx), staged files, and RevenueCat state in [`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts); [resetting this device](../packages/app/README.md#resetting-this-device)); Capacitor's `StorageBootRecovery` wipe performs the same native + WebView reset |
 | An unreadable database | That database's OPFS pool or native `<sha256(dbName)>.sqlite3` plus `-journal`/`-wal`/`-shm` sidecars, recreated empty ([`useUnreadableDatabaseRecovery.ts`](../packages/app/src/providers/db/useUnreadableDatabaseRecovery.ts)) |

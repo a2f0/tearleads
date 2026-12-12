@@ -71,7 +71,10 @@ export class Thumbnails {
       this.backfillListeners.notify();
   }
 
-  /** Runs another backfill pass unless one is under way or the setting is off. */
+  /**
+   * Runs a backfill pass now, or one more after the pass under way. Does
+   * nothing while the setting is off or no database is open.
+   */
   requestBackfill(): void {
     this.send({ type: "requested" });
   }

@@ -34,7 +34,7 @@ import {
   persistStagedAttachmentMutation,
   restoreFailedAttachmentMutation,
 } from "./attachmentMutationPersistence";
-import { drawStagedAttachmentThumbnails } from "./attachmentThumbnailDrawing";
+import { queueCommittedAttachmentThumbnails } from "./attachmentThumbnailDrawing";
 import {
   type AttachmentWriteGeneration,
   captureAttachmentWriteGeneration,
@@ -139,7 +139,7 @@ async function persistAttachedFiles(
   installPendingAttachmentRows({ ...staged, state });
   logAttachedFiles(state, files.length);
   finishCommittedLocalWrite(state, generation, currentDoc);
-  await drawStagedAttachmentThumbnails(state, staged, files);
+  queueCommittedAttachmentThumbnails(state, staged.pendingAttachments);
 }
 
 function isSlotAttachmentWriteCurrent(
@@ -302,7 +302,7 @@ async function persistSlotAttachmentFile(
   installPendingAttachmentRows({ ...staged, state });
   state.runtime.util.log(`Queued attachment ${file.name} for slot ${slotId}.`);
   finishCommittedLocalWrite(state, generation, currentDoc);
-  await drawStagedAttachmentThumbnails(state, staged, [file]);
+  queueCommittedAttachmentThumbnails(state, staged.pendingAttachments);
 }
 
 async function captureReadyAttachWrite(

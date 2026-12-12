@@ -12,8 +12,8 @@ import {
 } from "../sync/syncGeneration";
 import { commitHydratedAttachment } from "./attachmentHydrationCommit";
 import {
-  type AttachmentThumbnailBytes,
-  drawCommittedAttachmentThumbnails,
+  type CommittedAttachmentSource,
+  queueCommittedAttachmentThumbnails,
 } from "./attachmentThumbnailDrawing";
 import {
   hydrationBlobIdBySlotId,
@@ -120,10 +120,9 @@ export async function hydrateAttachmentBlobs(
     });
   }
   void runDocumentOrphanMaintenance(state);
-  // Drawn once every copy is committed, so no render delays a commit, and
-  // from the bytes in hand rather than read back from the store.
-  if (committedSources.length > 0 && generationIsCurrent())
-    await drawCommittedAttachmentThumbnails(state, committedSources);
+  // Queued once every copy is committed, so no render delays a commit.
+  if (generationIsCurrent())
+    queueCommittedAttachmentThumbnails(state, committedSources);
 }
 
 type HydratedBlob = Parameters<
@@ -137,8 +136,8 @@ async function commitHydratedBlobs(input: {
   readonly generationIsCurrent: () => boolean;
   readonly hydratedBlobs: ReadonlyArray<HydratedBlob>;
   readonly state: DocumentStoreState;
-}): Promise<AttachmentThumbnailBytes[]> {
-  const committedSources: AttachmentThumbnailBytes[] = [];
+}): Promise<CommittedAttachmentSource[]> {
+  const committedSources: CommittedAttachmentSource[] = [];
   for (const hydratedBlob of input.hydratedBlobs) {
     const committed = await commitHydratedAttachment({
       state: input.state,
@@ -150,7 +149,6 @@ async function commitHydratedBlobs(input: {
     });
     if (committed)
       committedSources.push({
-        bytes: hydratedBlob.bytes,
         mimeType: hydratedBlob.attachment.mimeType,
         storageKey: hydratedBlob.storageKey,
       });

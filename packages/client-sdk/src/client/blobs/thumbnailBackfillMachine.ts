@@ -17,6 +17,8 @@ export interface ThumbnailBackfillState {
   readonly enabled: boolean;
   readonly nextRun: number;
   readonly phase: ThumbnailBackfillPhase;
+  /** A pass was requested while one ran; another starts when it finishes. */
+  readonly rerunRequested: boolean;
 }
 
 export type ThumbnailBackfillEvent =
@@ -48,6 +50,7 @@ export function initialThumbnailBackfillState(
     enabled,
     nextRun: 1,
     phase: enabled ? { status: "waiting" } : { status: "off" },
+    rerunRequested: false,
   };
 }
 
@@ -72,6 +75,7 @@ function start(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
       ...state,
       nextRun: run + 1,
       phase: { done: 0, run, status: "running", total: 0 },
+      rerunRequested: false,
     },
   };
 }
@@ -88,18 +92,43 @@ function restart(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
   if (!state.enabled)
     return {
       effects: aborted,
-      state: { ...state, phase: resting(state, "off") },
+      state: { ...state, phase: resting(state, "off"), rerunRequested: false },
     };
   if (state.databaseKey === null)
     return {
       effects: aborted,
-      state: { ...state, phase: resting(state, "waiting") },
+      state: {
+        ...state,
+        phase: resting(state, "waiting"),
+        rerunRequested: false,
+      },
     };
   const started = start(state);
   return {
     effects: [...aborted, ...started.effects],
     state: started.state,
   };
+}
+
+/**
+ * A pass under way may already have passed what the request is for, so one
+ * more runs after it. Off or waiting, there is nothing to run yet.
+ */
+function requested(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
+  if (state.phase.status === "idle") return start(state);
+  return state.phase.status === "running"
+    ? unchanged({ ...state, rerunRequested: true })
+    : unchanged(state);
+}
+
+function isCurrentRun(state: ThumbnailBackfillState, run: number): boolean {
+  return state.phase.status === "running" && state.phase.run === run;
+}
+
+function finished(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
+  return state.rerunRequested
+    ? start(state)
+    : unchanged({ ...state, phase: { status: "idle" } });
 }
 
 export function transitionThumbnailBackfill(
@@ -116,21 +145,17 @@ export function transitionThumbnailBackfill(
         ? unchanged(state)
         : restart({ ...state, databaseKey: event.databaseKey });
     case "requested":
-      // A pass under way already covers what the request asks for.
-      return state.phase.status === "idle" ? start(state) : unchanged(state);
+      return requested(state);
     case "progressed":
-      return state.phase.status === "running" && state.phase.run === event.run
-        ? {
-            effects: [],
-            state: {
-              ...state,
-              phase: { ...state.phase, done: event.done, total: event.total },
-            },
-          }
+      return isCurrentRun(state, event.run) && state.phase.status === "running"
+        ? unchanged({
+            ...state,
+            phase: { ...state.phase, done: event.done, total: event.total },
+          })
         : unchanged(state);
     case "finished":
-      return state.phase.status === "running" && state.phase.run === event.run
-        ? { effects: [], state: { ...state, phase: { status: "idle" } } }
+      return isCurrentRun(state, event.run)
+        ? finished(state)
         : unchanged(state);
   }
 }

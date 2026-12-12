@@ -150,7 +150,11 @@ export interface AttachmentThumbnail {
   readonly mimeType: string;
 }
 
-/** A source's thumbnail at one size, or null when it has none. */
+/**
+ * A source's thumbnail at one size, or null when it has none. A row whose file
+ * is gone (the namespace cleared or evicted without it) is dropped, so the
+ * next backfill draws the source again.
+ */
 export async function readAttachmentThumbnail(input: {
   readonly execSql: ExecSql;
   readonly size: BlobThumbnailSize;
@@ -165,5 +169,9 @@ export async function readAttachmentThumbnail(input: {
   const bytes = await thumbnails.store.readBytes(
     blobThumbnailStorageKey(storageKey, size),
   );
-  return bytes ? { bytes, mimeType } : null;
+  if (bytes) return { bytes, mimeType };
+  await runSerializedSqlMutation(execSql, (lockedExecSql) =>
+    deleteBlobThumbnailRow(lockedExecSql, storageKey),
+  );
+  return null;
 }

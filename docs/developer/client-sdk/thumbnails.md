@@ -39,11 +39,14 @@ holds the per-device setting. It starts on; the host persists the user's
 choice and applies it with `setEnabled(enabled)`. While it is on and a
 renderer is present:
 
-- An upload draws its thumbnails as soon as its local copy is committed.
-- A download draws them as soon as the downloaded copy is committed.
+- Committing an upload or a download queues its thumbnails. Queued draws run
+  one at a time in the background and read each source back from the blob
+  store. The upload or sync does not wait for them.
 - A backfill pass draws every held attachment that has no thumbnail record.
   It runs when a database opens or the setting is turned on.
-  `requestBackfill()` starts another pass once the last one has finished.
+  `requestBackfill()` starts a pass, or one more after the pass under way.
+- A thumbnail whose file has gone, such as after its namespace was cleared,
+  loses its record when read, so the next pass draws it again.
 
 Turning the setting off stops drawing and aborts a running pass. Thumbnails
 already drawn are kept and still read. A source the renderer cannot draw is

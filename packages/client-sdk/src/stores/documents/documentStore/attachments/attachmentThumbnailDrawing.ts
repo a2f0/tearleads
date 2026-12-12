@@ -1,61 +1,74 @@
 import { errorMessage } from "../../../../data/shared/errorMessage";
-import {
-  type BlobByteSourceInput,
-  createBlobByteSource,
-} from "../../../../workflows/blobs";
-import {
-  generateAttachmentThumbnails,
-  type PendingAttachmentRecord,
-} from "../../../../workflows/documents";
-import type { DocumentAttachmentUpload } from "../../types";
+import { isBlobThumbnailSourceType } from "../../../../workflows/blobs";
+import { generateAttachmentThumbnails } from "../../../../workflows/documents";
 import type { DocumentStoreState } from "../state";
 
-export interface AttachmentThumbnailBytes {
-  readonly bytes: BlobByteSourceInput;
+type BlobThumbnailRuntime = NonNullable<
+  DocumentStoreState["runtime"]["infra"]["thumbnails"]
+>;
+
+/** An attachment copy this store just committed. */
+export interface CommittedAttachmentSource {
   readonly mimeType: string | null;
   readonly storageKey: string;
 }
 
-/**
- * Draws thumbnails for attachments this store just committed, from the bytes
- * it already has in memory. A failure only loses the thumbnail: the
- * attachment stays, and the next backfill draws it.
- */
-export async function drawCommittedAttachmentThumbnails(
+// One draw at a time per thumbnail store, so a burst of uploads or a large
+// sync queues its renders instead of running them all at once.
+const drawQueues = new WeakMap<BlobThumbnailRuntime, Promise<void>>();
+
+async function drawSource(
   state: DocumentStoreState,
-  sources: ReadonlyArray<AttachmentThumbnailBytes>,
+  thumbnails: BlobThumbnailRuntime,
+  { mimeType, storageKey }: CommittedAttachmentSource,
 ): Promise<void> {
-  const { blobStore, execSql, thumbnails } = state.runtime.infra;
-  if (!thumbnails?.renderer || !thumbnails.isEnabled()) return;
-  for (const { bytes, mimeType, storageKey } of sources) {
-    try {
-      await generateAttachmentThumbnails({
-        blobStore,
-        execSql,
-        source: { mimeType, source: createBlobByteSource(bytes), storageKey },
-        thumbnails,
-      });
-    } catch (error) {
-      state.runtime.util.log(
-        `Thumbnails: could not draw ${storageKey}: ${errorMessage(error)}`,
-      );
-    }
+  const { blobStore, execSql } = state.runtime.infra;
+  try {
+    const source = await blobStore.openByteSource(storageKey);
+    if (!source) return;
+    await generateAttachmentThumbnails({
+      blobStore,
+      execSql,
+      source: { mimeType, source, storageKey },
+      thumbnails,
+    });
+  } catch (error) {
+    state.runtime.util.log(
+      `Thumbnails: could not draw ${storageKey}: ${errorMessage(error)}`,
+    );
   }
 }
 
-/** Draws thumbnails for files a local attach just staged and committed. */
-export function drawStagedAttachmentThumbnails(
+/**
+ * Queues thumbnails for attachments this store just committed. They are drawn
+ * after the caller moves on, so a slow render never holds up a document write
+ * or a sync pass. Each draw reads its source back from the blob store, so
+ * queued work holds no attachment bytes. A failure only loses the thumbnail:
+ * the attachment stays, and the next backfill draws it.
+ */
+export function queueCommittedAttachmentThumbnails(
   state: DocumentStoreState,
-  staged: {
-    readonly pendingAttachments: ReadonlyArray<PendingAttachmentRecord>;
-  },
-  files: ReadonlyArray<DocumentAttachmentUpload>,
-): Promise<void> {
-  return drawCommittedAttachmentThumbnails(
-    state,
-    staged.pendingAttachments.flatMap(({ mimeType, storageKey }, index) => {
-      const file = files[index];
-      return file ? [{ bytes: file.bytes, mimeType, storageKey }] : [];
+  sources: ReadonlyArray<CommittedAttachmentSource>,
+): void {
+  const { thumbnails } = state.runtime.infra;
+  if (!thumbnails?.renderer || !thumbnails.isEnabled()) return;
+  const drawable = sources.filter(
+    ({ mimeType }) => mimeType !== null && isBlobThumbnailSourceType(mimeType),
+  );
+  if (drawable.length === 0) return;
+  const previous = drawQueues.get(thumbnails) ?? Promise.resolve();
+  drawQueues.set(
+    thumbnails,
+    previous.then(async () => {
+      for (const source of drawable)
+        await drawSource(state, thumbnails, source);
     }),
   );
+}
+
+/** Resolves once every draw queued so far for this thumbnail store has run. */
+export function settledAttachmentThumbnails(
+  thumbnails: BlobThumbnailRuntime,
+): Promise<void> {
+  return drawQueues.get(thumbnails) ?? Promise.resolve();
 }

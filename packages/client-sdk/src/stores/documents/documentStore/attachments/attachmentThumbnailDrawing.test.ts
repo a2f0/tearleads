@@ -23,14 +23,17 @@ import {
 } from "../initialization/deferredInitialUpdate.testFixtures";
 import { createDocumentStoreState } from "../state";
 import { hydrateAttachmentBlobs } from "./attachmentHydration";
+import { settledAttachmentThumbnails } from "./attachmentThumbnailDrawing";
 
-function createThumbnails(): {
+/** A renderer that records each draw, held until `gate` resolves. */
+function createThumbnails(gate: Promise<void> = Promise.resolve()): {
   drawn: string[];
   thumbnails: BlobThumbnailRuntime;
 } {
   const drawn: string[] = [];
   const renderer: BlobThumbnailRenderer = {
     render: async ({ edges, mimeType }) => {
+      await gate;
       drawn.push(mimeType);
       return {
         images: edges.map(() => new Uint8Array([7])),
@@ -84,6 +87,7 @@ test("attaching files draws thumbnails for images, not other types", async () =>
       file("photo.png", "image/png", new Uint8Array([1, 2])),
       file("notes.txt", "text/plain", new Uint8Array([3])),
     ]);
+    await settledAttachmentThumbnails(thumbnails);
 
     const photo = store
       .getSnapshot()
@@ -92,6 +96,42 @@ test("attaching files draws thumbnails for images, not other types", async () =>
       photo && store.getSnapshot().attachmentStorageKeyBySlotId[photo.slotId];
     expect(drawn).toEqual(["image/png"]);
     expect(await readyThumbnailKeys(execSql)).toEqual([photoKey ?? "missing"]);
+  } finally {
+    close();
+  }
+});
+
+test("an attach resolves without waiting for its thumbnails to be drawn", async () => {
+  const { close, execSql } = await createTestExecSql("thumbnail-upload-gate");
+  try {
+    await ensureDeferredBirthSchema(execSql);
+    const gate = Promise.withResolvers<void>();
+    const { drawn, thumbnails } = createThumbnails(gate.promise);
+    const runtime = offlineAttachRuntime({
+      blobStore: createMemoryBlobStore(),
+      canAttach: true,
+      execSql,
+    });
+    const store = createDocumentStore(
+      "thumbnail-gated-note",
+      { ...runtime, infra: { ...runtime.infra, thumbnails } },
+      defaultDocumentsPersistence,
+      null,
+      "",
+      "note",
+    );
+    expect(await store.ensureInitialized()).toBe(true);
+
+    await store.attachFiles([
+      file("photo.png", "image/png", new Uint8Array([1])),
+    ]);
+    expect(drawn).toEqual([]);
+    expect(await readyThumbnailKeys(execSql)).toEqual([]);
+
+    gate.resolve();
+    await settledAttachmentThumbnails(thumbnails);
+    expect(drawn).toEqual(["image/png"]);
+    expect(await readyThumbnailKeys(execSql)).toHaveLength(1);
   } finally {
     close();
   }
@@ -122,6 +162,7 @@ test("a slot attachment draws its thumbnail", async () => {
       slotId,
       file("report.pdf", "application/pdf", new Uint8Array([4])),
     );
+    await settledAttachmentThumbnails(thumbnails);
 
     expect(drawn).toEqual(["application/pdf"]);
     expect(await readyThumbnailKeys(execSql)).toEqual([
@@ -196,6 +237,7 @@ test("a downloaded attachment is drawn once its copy is committed", async () => 
     addDocumentAttachments(state.doc, [intent]);
 
     await hydrateAttachmentBlobs(state, state.doc, record, {});
+    await settledAttachmentThumbnails(thumbnails);
 
     expect(drawn).toEqual(["image/jpeg"]);
     expect(await readyThumbnailKeys(execSql)).toEqual(["served-copy"]);
