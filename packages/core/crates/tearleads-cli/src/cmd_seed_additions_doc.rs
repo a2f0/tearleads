@@ -237,6 +237,18 @@ fn push_member_doc_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort
     }
 }
 
+fn extract_content_key_epoch(ckb: &Value) -> Result<u32, CliError> {
+    ckb.get("contentKeyEpoch")
+        .or_else(|| ckb.pointer("/signedBundle/contentKeyEpoch"))
+        .or_else(|| ckb.pointer("/signedBundle/keyEpoch"))
+        .and_then(Value::as_u64)
+        .filter(|&v| v >= 1)
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(|| {
+            SyncError::Protocol("contentKeyBundle missing valid contentKeyEpoch".to_owned()).into()
+        })
+}
+
 fn unwrap_doc_current_dek(
     document_id: &str,
     projection: &Value,
@@ -246,15 +258,12 @@ fn unwrap_doc_current_dek(
     let ckb = projection.get("contentKeyBundle").ok_or_else(|| {
         SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
     })?;
-    let key_epoch = ckb
-        .pointer("/signedBundle/contentKeyEpoch")
-        .or_else(|| ckb.pointer("/signedBundle/keyEpoch"))
-        .and_then(Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(1);
+    let key_epoch = extract_content_key_epoch(ckb)?;
     let commitment = ckb
-        .pointer("/signedBundle/contentKeyCommitment")
+        .get("contentKeyCommitment")
+        .or_else(|| ckb.pointer("/signedBundle/contentKeyCommitment"))
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| {
             SyncError::Protocol("contentKeyBundle missing contentKeyCommitment".to_owned())
         })?;
@@ -313,16 +322,16 @@ fn build_member_push_frontier(
     end_vv: String,
 ) -> Result<DocumentPullFrontier, CliError> {
     let target_hash = projection
-        .pointer("/documentKekTargets/documentKeyTargetHash")
+        .pointer("/contentKeyBundle/targetHash")
         .or_else(|| projection.pointer("/contentKeyBundle/signedBundle/targetHash"))
+        .or_else(|| projection.pointer("/documentKekTargets/documentKeyTargetHash"))
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| SyncError::Protocol("missing documentKeyTargetHash".to_owned()))?;
-    let key_epoch = projection
-        .pointer("/contentKeyBundle/signedBundle/contentKeyEpoch")
-        .or_else(|| projection.pointer("/contentKeyBundle/signedBundle/keyEpoch"))
-        .and_then(Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(1);
+    let ckb = projection.get("contentKeyBundle").ok_or_else(|| {
+        SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
+    })?;
+    let key_epoch = extract_content_key_epoch(ckb)?;
     let link_manifest_hash = doc_row
         .access_state_hash
         .clone()

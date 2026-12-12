@@ -376,7 +376,9 @@ fn report_seed_summary<I: CliIo>(
     io: &mut I,
 ) -> Result<(), CliError> {
     let purged = summary.report.documents_skipped_purged;
-    let synced = summary.root_docs_total.saturating_sub(purged);
+    let synced = summary
+        .root_docs_total
+        .saturating_sub(summary.report.root_documents_skipped_purged);
     let purged_note = if purged > 0 {
         format!(" Skipped {purged} permanently deleted.")
     } else {

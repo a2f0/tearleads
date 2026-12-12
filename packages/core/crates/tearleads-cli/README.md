@@ -71,7 +71,10 @@ that never touches or locks the persistent account store on disk (`register`,
 `export-matrix-secrets`, `export-keepass`, `verify-seed`, and
 `seed-sync-refusals` always run against an ephemeral in-memory store). Passing
 `--trace` or setting `TEARLEADS_TRACE=1` emits timestamped phase spans and
-per-endpoint HTTP timings/summaries to stderr.
+per-endpoint HTTP timings/summaries to stderr. Normal completion revokes the
+session via `POST /auth/logout` and cleans up temporary backup files; abrupt
+termination (`SIGINT`/`SIGTERM`) exits immediately without running session
+revocation or temp-file cleanup.
 
 ## On-disk and keychain layout
 

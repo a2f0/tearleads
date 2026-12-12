@@ -47,7 +47,6 @@ struct PlannedRematMutation {
     container_id: String,
     head: ContainerMutationPlanHead,
     minted_kek: Option<(String, Zeroizing<[u8; 32]>)>,
-    speculative_projection: Value,
 }
 
 /// Builds a [`GroupPrincipalPolicyRef`] from a verified policy snapshot.
@@ -223,13 +222,12 @@ where
                 remat.mutation_ctx.now_iso,
             )?;
             let spec_proj = speculative_share_projection(&proj, &plan.head)?;
-            authored_paths.push(spec_proj.clone());
+            authored_paths.push(spec_proj);
             requests.push(plan.request);
             planned.push(PlannedRematMutation {
                 container_id: cid,
                 head: plan.head,
                 minted_kek: None,
-                speculative_projection: spec_proj,
             });
         } else {
             let plan = build_container_rekey_plan(
@@ -250,13 +248,12 @@ where
                 plan.container_key_epoch_id.clone(),
                 plan.container_kek.clone(),
             );
-            authored_paths.push(plan.writer_projection.clone());
+            authored_paths.push(plan.writer_projection);
             requests.push(plan.request);
             planned.push(PlannedRematMutation {
                 container_id: cid,
                 head: plan.head,
                 minted_kek: Some((plan.container_key_epoch_id, plan.container_kek)),
-                speculative_projection: plan.writer_projection,
             });
         }
     }
@@ -320,57 +317,54 @@ where
         signer_public_keys: remat.mutation_ctx.signer_public_keys,
         now_iso: remat.mutation_ctx.now_iso,
     };
-    if let Some(ack_items) = response
+    if planned.is_empty() {
+        return Ok(());
+    }
+    let ack_items = response
         .pointer("/groupPolicy/containerMutations")
         .and_then(Value::as_array)
-    {
-        if ack_items.len() != planned.len() {
-            return Err(SeedError::Sync(SyncError::Protocol(format!(
-                "group policy commit returned {} container mutation acks for {} planned mutations",
-                ack_items.len(),
+        .ok_or_else(|| {
+            SeedError::Sync(SyncError::Protocol(format!(
+                "group policy commit omitted groupPolicy.containerMutations for {} planned mutations",
                 planned.len()
-            ))));
+            )))
+        })?;
+    if ack_items.len() != planned.len() {
+        return Err(SeedError::Sync(SyncError::Protocol(format!(
+            "group policy commit returned {} container mutation acks for {} planned mutations",
+            ack_items.len(),
+            planned.len()
+        ))));
+    }
+    let mut acks: Vec<ContainerMutationAck> = Vec::with_capacity(planned.len());
+    for (item, ack_json) in planned.iter().zip(ack_items.iter()) {
+        acks.push(parse_and_verify_container_mutation_ack(
+            &item.head, ack_json,
+        )?);
+    }
+    let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> = planned
+        .iter()
+        .zip(acks.iter())
+        .map(|(item, ack)| (&item.head, ack))
+        .collect();
+    persist_acknowledged_container_mutations_atomically(
+        remat.storage,
+        &pairs,
+        remat.mutation_ctx.now_iso,
+    )?;
+    for item in planned {
+        if let Some((ep_id, kek)) = &item.minted_kek {
+            let _ = remat.known_keks.insert(ep_id.clone(), kek.clone());
         }
-        let mut acks: Vec<ContainerMutationAck> = Vec::with_capacity(planned.len());
-        for (item, ack_json) in planned.iter().zip(ack_items.iter()) {
-            acks.push(parse_and_verify_container_mutation_ack(
-                &item.head, ack_json,
-            )?);
-        }
-        let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> = planned
-            .iter()
-            .zip(acks.iter())
-            .map(|(item, ack)| (&item.head, ack))
-            .collect();
-        persist_acknowledged_container_mutations_atomically(
-            remat.storage,
-            &pairs,
-            remat.mutation_ctx.now_iso,
+        let refreshed = fetch_verified_container_projection(
+            remat.sync_client,
+            &item.container_id,
+            remat.held,
+            &verify_ctx,
         )?;
-        for item in planned {
-            if let Some((ep_id, kek)) = &item.minted_kek {
-                let _ = remat.known_keks.insert(ep_id.clone(), kek.clone());
-            }
-            let refreshed = fetch_verified_container_projection(
-                remat.sync_client,
-                &item.container_id,
-                remat.held,
-                &verify_ctx,
-            )?;
-            let _ = remat
-                .container_projections
-                .insert(item.container_id.clone(), refreshed);
-        }
-    } else {
-        for item in planned {
-            if let Some((ep_id, kek)) = &item.minted_kek {
-                let _ = remat.known_keks.insert(ep_id.clone(), kek.clone());
-            }
-            let _ = remat.container_projections.insert(
-                item.container_id.clone(),
-                item.speculative_projection.clone(),
-            );
-        }
+        let _ = remat
+            .container_projections
+            .insert(item.container_id.clone(), refreshed);
     }
     Ok(())
 }

@@ -84,6 +84,8 @@ pub struct SeedContinuityOnlineReport {
     pub documents_skipped_existing: usize,
     /// Purged documents skipped.
     pub documents_skipped_purged: usize,
+    /// Root/contact documents skipped because they were already purged.
+    pub root_documents_skipped_purged: usize,
     /// Attachments uploaded & bound via multipart staging.
     pub attachments_uploaded: usize,
     /// Newly created folders on the API.
@@ -218,6 +220,7 @@ where
             &mut report,
         )?;
     }
+    report.root_documents_skipped_purged = report.documents_skipped_purged;
 
     let folders = continuity_folders(&assets.spec, &reference_date)?;
     let mut folder_roster_opt = roster_opt
