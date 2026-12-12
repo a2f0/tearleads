@@ -33,3 +33,19 @@ test("a purge that stops being current leaves the thumbnails alone", async () =>
     opfs.restore();
   }
 });
+
+test("a failed attachment purge still removes the thumbnails, then fails", async () => {
+  const opfs = installIdentityDataTestStorage([fingerprint]);
+  opfs.failNextRemoval("blobs");
+  try {
+    await expect(purgeIdentityBlobStores(fingerprint)).rejects.toThrow(
+      "Planned OPFS removal failure",
+    );
+    expect(opfs.blobs).toEqual(new Set([fingerprint]));
+    // A retry removes what is left.
+    await purgeIdentityBlobStores(fingerprint);
+    expect(opfs.blobs.size).toBe(0);
+  } finally {
+    opfs.restore();
+  }
+});

@@ -147,7 +147,7 @@ test("a ready row whose file is gone is dropped, so a backfill draws it again", 
       storageKey: "photo",
     });
     const { renderer, requests } = createRenderer();
-    const { thumbnails } = createThumbnails(renderer);
+    const { changed, thumbnails } = createThumbnails(renderer);
     await generateAttachmentThumbnails({
       blobStore,
       execSql,
@@ -171,6 +171,8 @@ test("a ready row whose file is gone is dropped, so a backfill draws it again", 
       }),
     ).toBeNull();
     expect(await thumbnailRows(execSql)).toEqual([]);
+    // Drawn, then dropped: readers of the other size hear both.
+    expect(changed).toEqual(["photo", "photo"]);
 
     await backfillAttachmentThumbnails({
       blobStore,
@@ -272,5 +274,33 @@ test("backfill draws by the normalized type and records rejected types once", as
     ]);
     // Nothing is listed again.
     expect(await pass()).toEqual({ done: 0, total: 0 });
+  });
+});
+
+test("a renderer that stops for an aborted pass is not a failure", async () => {
+  await withDatabase(async (execSql) => {
+    const blobStore = createMemoryBlobStore();
+    await blobStore.writeBytes("photo", bytes(1));
+    await insertProjectedAttachment(execSql, {
+      mimeType: "image/png",
+      storageKey: "photo",
+    });
+    const controller = new AbortController();
+    const { renderer } = createRenderer(() => {
+      controller.abort();
+      return "throw";
+    });
+    const { thumbnails } = createThumbnails(renderer);
+    const logs: string[] = [];
+
+    await backfillAttachmentThumbnails({
+      blobStore,
+      execSql,
+      log: (message) => logs.push(message),
+      signal: controller.signal,
+      thumbnails,
+    });
+
+    expect(logs).toEqual([]);
   });
 });

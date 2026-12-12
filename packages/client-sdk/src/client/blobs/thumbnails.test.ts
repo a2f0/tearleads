@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { waitFor } from "../../../test/helpers/data/waitFor";
 import type { BlobStore } from "../../data/blobs/blobContracts";
 import type { BlobThumbnailRenderer } from "../../data/blobs/blobThumbnails";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
@@ -14,19 +15,6 @@ const renderer: BlobThumbnailRenderer = {
     mimeType: "image/webp",
   }),
 };
-
-function waitFor(condition: () => boolean): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const check = () => {
-      if (condition()) resolve();
-      else if (Date.now() - started > 2_000)
-        reject(new Error("timed out waiting for the backfill"));
-      else setTimeout(check, 5);
-    };
-    check();
-  });
-}
 
 async function createHarness(thumbnails: Thumbnails) {
   const { close, execSql } = await createTestExecSql("thumbnails-facade");
@@ -65,7 +53,11 @@ test("a ready database backfills, reports progress, and serves the result", asyn
     thumbnails.subscribeChanges((storageKey) => changed.push(storageKey));
 
     thumbnails.databaseChanged("db-1");
-    await waitFor(() => thumbnails.backfill.status === "idle");
+    await waitFor(
+      () => thumbnails.backfill.status === "idle",
+      "Expected the backfill to finish.",
+      2_000,
+    );
 
     expect(statuses.at(0)).toBe("running");
     expect(statuses.at(-1)).toBe("idle");
@@ -93,7 +85,11 @@ test("the setting off draws nothing until it is turned back on", async () => {
     expect(await thumbnails.read("photo", "small")).toBeNull();
 
     thumbnails.setEnabled(true);
-    await waitFor(() => thumbnails.backfill.status === "idle");
+    await waitFor(
+      () => thumbnails.backfill.status === "idle",
+      "Expected the backfill to finish.",
+      2_000,
+    );
     expect(await thumbnails.read("photo", "large")).not.toBeNull();
   } finally {
     thumbnails.dispose();

@@ -73,6 +73,8 @@ async function drawCandidate(
         thumbnails,
       });
   } catch (error) {
+    // A renderer that stopped because the pass was aborted did not fail.
+    if (input.signal.aborted) return;
     tally.failed += 1;
     if (tally.failed === 1)
       input.log(

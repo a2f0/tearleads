@@ -192,16 +192,22 @@ export async function readAttachmentThumbnail(input: {
   );
   if (bytes) return { bytes, mimeType };
   // Under the source's lock, so a redraw that lands meanwhile keeps its row.
-  await runSerializedDocumentBlobMutation(execSql, storageKey, async () => {
-    if (
-      await thumbnails.store.readBytes(
-        blobThumbnailStorageKey(storageKey, size),
+  const dropped = await runSerializedDocumentBlobMutation(
+    execSql,
+    storageKey,
+    async () => {
+      if (
+        await thumbnails.store.readBytes(
+          blobThumbnailStorageKey(storageKey, size),
+        )
       )
-    )
-      return;
-    await runSerializedSqlMutation(execSql, (lockedExecSql) =>
-      deleteBlobThumbnailRow(lockedExecSql, storageKey),
-    );
-  });
+        return false;
+      return runSerializedSqlMutation(execSql, (lockedExecSql) =>
+        deleteBlobThumbnailRow(lockedExecSql, storageKey),
+      );
+    },
+  );
+  // Readers showing another size learn it went with the row.
+  if (dropped) thumbnails.notifyChanged(storageKey);
   return null;
 }
