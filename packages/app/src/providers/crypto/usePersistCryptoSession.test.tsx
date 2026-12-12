@@ -64,13 +64,18 @@ test("a session committed before its identity is stored is persisted once the id
   const { localPersistence, storeIdentity, stored, values } =
     persistenceFixture();
   const errors: unknown[] = [];
+  // Stable across renders, as the app's is: only the identity being stored
+  // may ask for the write again.
+  const logError = (_message: string, error: unknown) => {
+    errors.push(error);
+  };
   const view = renderHook(
     ({ identityStored }: { identityStored: boolean }) =>
       usePersistCryptoSession({
         checkedFingerprint: signingFingerprint,
         identityStored,
         localPersistence,
-        logError: (_message, error) => errors.push(error),
+        logError,
         sessionState: PAIRED_SESSION,
         signingFingerprint,
       }),
@@ -96,13 +101,14 @@ test("a session committed before its identity is stored is persisted once the id
 test("a stored identity's session is persisted as it changes", async () => {
   const { localPersistence, storeIdentity, stored } = persistenceFixture();
   await storeIdentity();
+  const logError = () => undefined;
   const view = renderHook(
     ({ sessionState }: { sessionState: PersistableCryptoSessionState }) =>
       usePersistCryptoSession({
         checkedFingerprint: signingFingerprint,
         identityStored: true,
         localPersistence,
-        logError: () => undefined,
+        logError,
         sessionState,
         signingFingerprint,
       }),
