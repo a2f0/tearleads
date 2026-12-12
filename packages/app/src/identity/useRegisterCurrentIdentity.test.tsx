@@ -119,7 +119,7 @@ test.each([
             clearSessionError: () => {},
             clearSessions: () => {},
             destroyKey: identity.destroyKey,
-            isAuthenticated: false,
+            hasAccountSession: false,
             logError: () => {},
             signingFingerprint: identity.signingFingerprint,
             registerCurrentIdentity: registration.registerCurrentIdentity,

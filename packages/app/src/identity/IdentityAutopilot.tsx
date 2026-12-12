@@ -262,12 +262,14 @@ function useAutoAuthentication(pending: PendingRegistration) {
   const { canRegisterCurrentIdentity, registerCurrentIdentity } =
     useRegisterCurrentIdentity();
   const tearleads = useTearleads();
-  const { signingFingerprint, signingKeyPair } = useIdentity();
+  const { identityTransitionInFlight, signingFingerprint, signingKeyPair } =
+    useIdentity();
   const { accountName, awaitingInput } = pendingRegistration(pending);
   const authentication = resolveAutoAuthentication({
     canRegisterCurrentIdentity,
     deviceKeyOnly: holdsDeviceKeyOnly({ signingFingerprint, signingKeyPair }),
     hasRootSigningKey: signingKeyPair !== null,
+    identityTransitionInFlight,
     isAuthenticated,
     localStoreReady: containerId !== null && dbClient !== null,
     pendingInitialSignIn,

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { createFirstIdentity } from "./createFirstIdentity";
+import { expectSynced, pairPhone } from "./pairedDevice";
 import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "./signedInServer";
 
 /*
@@ -20,17 +21,7 @@ test.use({
   viewport: { width: 1280, height: 900 },
 });
 
-const SYNCED = "All changes synced";
 const SESSION_RECORD_PREFIX = "tearleads.local-session:";
-
-/** The sync tray reports nothing pending or failed, and keeps reporting it. */
-async function expectSynced(page: Page): Promise<void> {
-  const tray = page.locator(".sync-status-indicator").first();
-  await expect(tray).toHaveAttribute("title", SYNCED, { timeout: 90_000 });
-  // A refused write shows up a moment after the first quiet reading.
-  await page.waitForTimeout(3_000);
-  await expect(tray).toHaveAttribute("title", SYNCED, { timeout: 30_000 });
-}
 
 /**
  * Contacts lists the account's self contact and sync has nothing left to do,
@@ -64,29 +55,6 @@ function watchAuthRequests(page: Page): string[] {
   return paths;
 }
 
-/** Pairs the phone with the account the signed-in page holds. */
-async function pairPhone(page: Page, phonePage: Page): Promise<void> {
-  await phonePage.goto("/");
-  await phonePage
-    .getByRole("button", { name: "Pair this device", exact: true })
-    .first()
-    .click({ timeout: 60_000 });
-  const code = phonePage.getByLabel("This device's pairing code").first();
-  await expect(code).toHaveValue(/\S/u, { timeout: 60_000 });
-  const token = await code.inputValue();
-
-  await page.getByRole("button", { name: "Pair Device" }).first().click();
-  const approval = page.getByRole("dialog");
-  await approval.getByLabel("Pairing code").fill(token);
-  await approval.getByRole("button", { name: "Continue" }).click();
-  await approval
-    .getByRole("button", { name: "Approve Device" })
-    .click({ timeout: 60_000 });
-  await phonePage
-    .getByRole("button", { name: "Pair with this account" })
-    .click({ timeout: 120_000 });
-}
-
 test("a paired device is signed in again after a reload, with or without its stored session", async ({
   browser,
   page,
@@ -94,7 +62,6 @@ test("a paired device is signed in again after a reload, with or without its sto
   test.setTimeout(300_000);
   await page.goto("/");
   await createFirstIdentity(page);
-  // The Pair Device dialog needs a signed-in session to manage devices.
   await expectSynced(page);
 
   const phone = await browser.newContext({

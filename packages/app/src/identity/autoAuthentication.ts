@@ -22,10 +22,10 @@ export type AutoAuthentication =
 
 /**
  * Whether this install holds an identity without its root signing key. A
- * paired device keeps its account's public root keys, its own device key and
- * the user encryption keys, so it can never register and signs in with its
- * device key or not at all: the SDK refuses rather than fall back to a root
- * key.
+ * device that was paired, or recovered with the recovery phrase, keeps its
+ * account's public root keys, its own device key and the user encryption
+ * keys, so it can never register and signs in with its device key or not at
+ * all: the SDK refuses rather than fall back to a root key.
  */
 export function holdsDeviceKeyOnly(identity: {
   readonly signingFingerprint: string | null;
@@ -42,6 +42,11 @@ export interface AutoAuthenticationInput {
   /** See {@link holdsDeviceKeyOnly}. */
   readonly deviceKeyOnly: boolean;
   readonly hasRootSigningKey: boolean;
+  /**
+   * Pairing and recovery adopt the identity before they commit the session
+   * they signed in with, so a sign-in started in between would race theirs.
+   */
+  readonly identityTransitionInFlight: boolean;
   readonly isAuthenticated: boolean;
   /** The root container and the local database are both in place. */
   readonly localStoreReady: boolean;
@@ -65,7 +70,11 @@ export function resolveAutoAuthentication(
       ? "initial-sign-in"
       : null;
   }
-  return input.deviceKeyOnly && input.userId === null ? "device-sign-in" : null;
+  return input.deviceKeyOnly &&
+    !input.identityTransitionInFlight &&
+    input.userId === null
+    ? "device-sign-in"
+    : null;
 }
 
 export const AUTO_SIGN_IN_INCOMPLETE_MESSAGE =

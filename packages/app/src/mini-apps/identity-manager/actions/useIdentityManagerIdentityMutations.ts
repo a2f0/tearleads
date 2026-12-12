@@ -14,7 +14,7 @@ export function useIdentityManagerIdentityMutations({
   clearSessionError,
   clearSessions,
   destroyKey,
-  isAuthenticated,
+  hasAccountSession,
   logError,
   signingFingerprint,
   registerCurrentIdentity,
@@ -22,7 +22,8 @@ export function useIdentityManagerIdentityMutations({
   clearSessionError: () => void;
   clearSessions: () => void;
   destroyKey: IdentityContextValue["destroyKey"];
-  isAuthenticated: boolean;
+  /** The session names a user: it has signed in, or was signed out, since. */
+  hasAccountSession: boolean;
   logError: LogContextValue["logError"];
   signingFingerprint: string | null;
   registerCurrentIdentity: () => Promise<boolean>;
@@ -89,11 +90,12 @@ export function useIdentityManagerIdentityMutations({
       : authenticating
         ? "authenticate"
         : null;
-  // A sign-in the autopilot gave up on leaves the person at these controls,
-  // so its reason shows beside them until they act or the session signs in.
+  // A sign-in or registration the autopilot gave up on leaves the person at
+  // these controls, so its reason shows beside them until they act. Once the
+  // session names a user the reason is stale: a sign-in has landed since.
   const { registration } = useAutoProvisioningStatus();
   const autoFailure =
-    !isAuthenticated && registration.status === "failed"
+    !hasAccountSession && registration.status === "failed"
       ? registration.message
       : null;
   const identityError = registerError ?? authError ?? autoFailure;

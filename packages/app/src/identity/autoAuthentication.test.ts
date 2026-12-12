@@ -17,6 +17,7 @@ const PAIRED_RELOAD: AutoAuthenticationInput = {
   canRegisterCurrentIdentity: false,
   deviceKeyOnly: true,
   hasRootSigningKey: false,
+  identityTransitionInFlight: false,
   isAuthenticated: false,
   localStoreReady: true,
   pendingInitialSignIn: false,
@@ -49,6 +50,10 @@ describe("resolveAutoAuthentication", () => {
 
   test("a paired install waits for its root container and database", () => {
     expect(resolved({ localStoreReady: false })).toBeNull();
+  });
+
+  test("a pairing or recovery still committing its own session is not raced", () => {
+    expect(resolved({ identityTransitionInFlight: true })).toBeNull();
   });
 
   test("a paired install that is signed in, or was signed out on purpose, is left alone", () => {
