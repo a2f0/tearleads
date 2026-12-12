@@ -17,6 +17,7 @@ import {
   type AttachmentPreviewNoticeSource,
 } from "../shared/AttachmentPreviewNotice";
 import { getAttachmentFileType } from "../shared/attachmentFileType";
+import { useAttachmentTileUrl } from "../shared/useAttachmentTileUrl";
 import "./NoteDocument.css";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
 
@@ -37,8 +38,8 @@ function attachmentBadgeLabel(
   return null;
 }
 
-// A single attachment tile: a fixed image thumbnail (or a type icon for
-// non-images), the file name, and a "KIND · SIZE" line. The whole tile is a
+// A single attachment tile: a fixed thumbnail (an image, or a PDF's first
+// page, else a type icon), the file name, and a "KIND · SIZE" line. The whole tile is a
 // button that opens the enlarged preview; the download and remove actions live
 // in a hover/focus overlay so the resting state stays clean and scannable.
 function NoteAttachmentTile({
@@ -49,6 +50,7 @@ function NoteAttachmentTile({
   onOpenAttachment,
   onRemoveAttachment,
   status,
+  storageKey,
 }: {
   attachment: DocumentAttachment;
   canRemove: boolean;
@@ -57,7 +59,9 @@ function NoteAttachmentTile({
   onOpenAttachment: (slotId: string) => void;
   onRemoveAttachment: (slotId: string) => void;
   status: DocumentAttachmentStatus | undefined;
+  storageKey: string | undefined;
 }) {
+  const tileUrl = useAttachmentTileUrl(storageKey, imageUrl);
   const fileType = getAttachmentFileType({
     mimeType: attachment.mimeType,
     name: attachment.name,
@@ -82,10 +86,10 @@ function NoteAttachmentTile({
         aria-label={NOTE_DOCUMENT_LABELS.openAttachment(attachment.name)}
       >
         <span className="note-document-attachment-thumb">
-          {fileType.isImage && imageUrl ? (
+          {tileUrl ? (
             <img
               className="note-document-attachment-thumb-image"
-              src={imageUrl}
+              src={tileUrl}
               alt=""
             />
           ) : (
@@ -154,6 +158,7 @@ function NoteAttachmentTile({
 export function NoteAttachmentsPanel({
   attachments,
   attachmentStatusBySlotId,
+  attachmentStorageKeyBySlotId,
   canAttach,
   dropzoneClassName,
   handleDragEnter,
@@ -171,6 +176,7 @@ export function NoteAttachmentsPanel({
 }: {
   attachments: ReadonlyArray<DocumentAttachment>;
   attachmentStatusBySlotId: NoteAttachmentStatusBySlotId;
+  attachmentStorageKeyBySlotId: Readonly<Record<string, string>>;
   canAttach: boolean;
   dropzoneClassName: string | undefined;
   handleDragEnter: (event: DragEvent<NoteDropzoneElement>) => void;
@@ -233,6 +239,7 @@ export function NoteAttachmentsPanel({
               attachment={attachment}
               canRemove={canAttach && interactive}
               imageUrl={imageUrlBySlotId[attachment.slotId]}
+              storageKey={attachmentStorageKeyBySlotId[attachment.slotId]}
               onDownloadAttachment={handleDownloadAttachment}
               onOpenAttachment={onOpenAttachment}
               onRemoveAttachment={handleRemoveAttachment}

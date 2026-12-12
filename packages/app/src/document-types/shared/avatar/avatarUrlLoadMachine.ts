@@ -9,6 +9,8 @@ export type AvatarSlotState =
       readonly storageKey: string;
     }
   | {
+      /** A newer read for the same blob, shown once it finishes. */
+      readonly reload: object | null;
       readonly status: "published";
       readonly storageKey: string;
       readonly url: string;
@@ -17,6 +19,8 @@ export type AvatarSlotState =
 export interface AvatarUrlLoadState {
   readonly blobStore: BlobStore | null;
   readonly slots: ReadonlyMap<string, AvatarSlotState>;
+  /** The storage key each listed avatar should show, as of the last sync. */
+  readonly targets: ReadonlyMap<string, string>;
   readonly urls: AvatarUrlById;
 }
 
@@ -41,6 +45,12 @@ export type AvatarUrlLoadEvent =
       readonly type: "resolved";
       readonly url: string | null;
     }
+  | {
+      /** A blob's thumbnail was drawn or dropped; null for every blob's. */
+      readonly request: object;
+      readonly storageKey: string | null;
+      readonly type: "thumbnailChanged";
+    }
   | { readonly type: "unmount" };
 
 export interface AvatarUrlLoadTransition {
@@ -51,12 +61,31 @@ export interface AvatarUrlLoadTransition {
 
 const EMPTY_URLS: AvatarUrlById = {};
 const EMPTY_SLOTS: ReadonlyMap<string, AvatarSlotState> = new Map();
+const EMPTY_TARGETS: ReadonlyMap<string, string> = new Map();
 
 export const INITIAL_AVATAR_URL_LOAD_STATE: AvatarUrlLoadState = {
   blobStore: null,
   slots: EMPTY_SLOTS,
+  targets: EMPTY_TARGETS,
   urls: EMPTY_URLS,
 };
+
+/**
+ * Whether a read for `load` from `blobStore` is still the one its avatar
+ * waits for: the first read of a loading slot, or the reload of a shown one.
+ */
+export function isCurrentAvatarLoad(
+  state: AvatarUrlLoadState,
+  blobStore: BlobStore,
+  load: AvatarLoadRequest,
+): boolean {
+  const slot = state.slots.get(load.id);
+  if (state.blobStore !== blobStore || slot?.storageKey !== load.storageKey)
+    return false;
+  return slot.status === "loading"
+    ? slot.request === load.request
+    : slot.reload === load.request;
+}
 
 function snapshotPublishedUrls(
   slots: ReadonlyMap<string, AvatarSlotState>,
@@ -118,6 +147,7 @@ function transitionSync(
     state: {
       blobStore: event.blobStore,
       slots: nextSlots,
+      targets: event.blobStore === null ? EMPTY_TARGETS : event.targets,
       urls: urlsChanged ? snapshotPublishedUrls(nextSlots) : state.urls,
     },
     toLoad,
@@ -125,18 +155,37 @@ function transitionSync(
   };
 }
 
+// Reads every listed avatar showing `storageKey` (or every avatar) again. A
+// shown one keeps its URL until the new read finishes; one with nothing shown,
+// such as an image too large to preview, starts loading.
+function transitionThumbnailChanged(
+  state: AvatarUrlLoadState,
+  event: Extract<AvatarUrlLoadEvent, { readonly type: "thumbnailChanged" }>,
+): AvatarUrlLoadTransition {
+  const nextSlots = new Map(state.slots);
+  const toLoad: AvatarLoadRequest[] = [];
+  for (const [id, storageKey] of state.targets) {
+    if (event.storageKey !== null && event.storageKey !== storageKey) continue;
+    const slot = state.slots.get(id);
+    nextSlots.set(
+      id,
+      slot?.status === "published"
+        ? { ...slot, reload: event.request }
+        : { request: event.request, status: "loading", storageKey },
+    );
+    toLoad.push({ id, request: event.request, storageKey });
+  }
+  return toLoad.length === 0
+    ? { state, toLoad, toRevoke: [] }
+    : { state: { ...state, slots: nextSlots }, toLoad, toRevoke: [] };
+}
+
 function transitionResolved(
   state: AvatarUrlLoadState,
   event: Extract<AvatarUrlLoadEvent, { readonly type: "resolved" }>,
 ): AvatarUrlLoadTransition {
   const slot = state.slots.get(event.id);
-  const isCurrent =
-    state.blobStore === event.blobStore &&
-    slot?.status === "loading" &&
-    slot.request === event.request &&
-    slot.storageKey === event.storageKey;
-
-  if (!isCurrent) {
+  if (!slot || !isCurrentAvatarLoad(state, event.blobStore, event)) {
     return {
       state,
       toLoad: [],
@@ -146,7 +195,11 @@ function transitionResolved(
 
   const nextSlots = new Map(state.slots);
   if (event.url === null) {
-    nextSlots.delete(event.id);
+    // A failed first read clears the slot so a later sync retries; a failed
+    // reload keeps what is shown.
+    if (slot.status === "published")
+      nextSlots.set(event.id, { ...slot, reload: null });
+    else nextSlots.delete(event.id);
     return {
       state: { ...state, slots: nextSlots },
       toLoad: [],
@@ -155,6 +208,7 @@ function transitionResolved(
   }
 
   nextSlots.set(event.id, {
+    reload: null,
     status: "published",
     storageKey: event.storageKey,
     url: event.url,
@@ -166,7 +220,7 @@ function transitionResolved(
       urls: snapshotPublishedUrls(nextSlots),
     },
     toLoad: [],
-    toRevoke: [],
+    toRevoke: slot.status === "published" ? [slot.url] : [],
   };
 }
 
@@ -175,7 +229,8 @@ function transitionResolved(
  * across unchanged sync refreshes, tags every in-flight load by store and
  * request identity so late results from an old store or dropped entry never
  * interfere and always revoke their URL, and clears failed/missing loads so a
- * subsequent sync can retry.
+ * subsequent sync can retry. A changed thumbnail reads its avatars again,
+ * keeping each shown URL until the new one replaces it.
  */
 export function transitionAvatarUrlLoad(
   state: AvatarUrlLoadState,
@@ -186,6 +241,8 @@ export function transitionAvatarUrlLoad(
       return transitionSync(state, event);
     case "resolved":
       return transitionResolved(state, event);
+    case "thumbnailChanged":
+      return transitionThumbnailChanged(state, event);
     case "unmount": {
       const toRevoke: string[] = [];
       for (const slot of state.slots.values()) {
