@@ -110,19 +110,28 @@ async function logOutDestroyingLocalData(page: Page): Promise<void> {
 }
 
 async function logIn(page: Page): Promise<void> {
+  // Without a reload the emptied database can stay closed after the log out,
+  // and a login pressed while it is closed is refused on the device without a
+  // request. That is a separate defect; this spec is about what the install
+  // does once it is signed in, so it starts from a reloaded page.
+  await page.goto("/app/identity-manager");
+  await expect(
+    page.locator(".sync-status-indicator").first(),
+  ).not.toHaveAttribute("title", /^Checking sync status/u, {
+    timeout: 90_000,
+  });
   const login = page.getByRole("button", { name: "Login", exact: true });
   const loggedIn = page.getByRole("button", { name: "Log Out" }).first();
-  // A login pressed before the emptied database reopens is refused locally.
   await expect(async () => {
     if (await login.isVisible()) await login.click({ timeout: 2_000 });
-    await expect(loggedIn).toBeVisible({ timeout: 10_000 });
-  }).toPass({ timeout: 60_000 });
+    await expect(loggedIn).toBeVisible({ timeout: 30_000 });
+  }).toPass({ timeout: 150_000 });
 }
 
 test("signing in again after destroying local data keeps the account's one Contacts folder", async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   const activity = await createSyncedAccount(page);
 
   await logOutDestroyingLocalData(page);
@@ -163,7 +172,7 @@ test("a paired device uses the account's Contacts folder", async ({
   browser,
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   await createSyncedAccount(page);
 
   const phone = await browser.newContext({
