@@ -51,6 +51,7 @@ function renderPromotion(input: {
   const { rerender } = renderHook(
     ({ online }: { online: boolean }) =>
       usePromoteLocalSystemContainers({
+        accountListingRetryMs: 30,
         allowLegacyPersonalContacts: true,
         awaitingUserEncryptionKeys: input.awaitingUserEncryptionKeys ?? false,
         currentOrganizationId: "org-1",
@@ -78,7 +79,7 @@ async function expectListedWithoutUpload(
   );
   await flush();
   expect(promotion.refreshRootLane.mock.calls[0]).toEqual([
-    { includeActiveRootChildLane: true },
+    { confirmRootChildListing: true, includeActiveRootChildLane: true },
   ]);
   expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
 }
@@ -192,6 +193,40 @@ test("defers promoting local-only Contacts while offline or when root refresh ca
     expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
     cleanup();
   }
+});
+
+test("asks the account again after a listing that could not answer, and uploads once it can", async () => {
+  const localV2 = localNode("local-v2", V2_SLOT);
+  const promotion = renderPromotion({
+    listedNodes: "unavailable",
+    localNodes: [localV2],
+    spec: contactsSpec(),
+  });
+  await waitFor(() =>
+    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
+  );
+  expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
+
+  // Nothing in the tree changed; only the pause brings the next attempt.
+  promotion.refreshRootLane.mockImplementation(async () => true);
+  await waitFor(() =>
+    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
+  );
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
+});
+
+test("a paired install's copy is superseded by an account folder it knows only by name", () => {
+  // The paired install derives v2 alone and finds the v1 folder by its name.
+  const accountV1 = accountNode("account-v1", V1_SLOT);
+  expect(
+    findSupersededLocalContactsNodes({
+      activeNode: accountV1,
+      contactsContainer: contactsSpec("paired"),
+      currentOrganizationId: "org-1",
+      currentRootContainerId: "root-1",
+      nodes: [accountV1, localNode("local-v2", V2_SLOT)],
+    }).map((node) => node.id),
+  ).toEqual(["local-v2"]);
 });
 
 test("a local-only Contacts copy on another slot than the account's folder is superseded, in either direction", () => {

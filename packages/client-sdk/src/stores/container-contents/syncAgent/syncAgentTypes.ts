@@ -16,6 +16,15 @@ export type ContainerContentsStoreRuntime =
 
 export interface RefreshRootLaneOptions {
   readonly includeActiveRootChildLane?: boolean | undefined;
+  /**
+   * With `includeActiveRootChildLane`: resolve `true` only once the account
+   * root's child lane was listed to its end after this call began. Without
+   * it, `true` says only that a crawl could start. Its request may have
+   * failed, the call may have joined a crawl already in flight that lists
+   * other lanes, or the account root may not be in the tree yet. A caller
+   * that decides what the account lacks from the listing needs this.
+   */
+  readonly confirmRootChildListing?: boolean | undefined;
   // Extra parent lanes to re-list alongside the root lane. Used by the
   // resync_required handler to re-list affected containers' parent lanes so a
   // tombstone only visible there is still applied without the full crawl.

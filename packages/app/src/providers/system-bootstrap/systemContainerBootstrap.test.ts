@@ -60,7 +60,7 @@ test("a signed-in fresh install uses the account's Contacts on an earlier slot i
 
   expect(await install.ensure(contactsSpec())).toBe(accountV1);
   expect(install.refreshRootLane.mock.calls).toEqual([
-    [{ includeActiveRootChildLane: true }],
+    [{ confirmRootChildListing: true, includeActiveRootChildLane: true }],
   ]);
   expect(install.ensureSystemContainer).not.toHaveBeenCalled();
 });

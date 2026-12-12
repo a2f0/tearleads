@@ -22,6 +22,14 @@ export const SYSTEM_SLOT_VERSIONS_NEGATIVE_CONTROLS: readonly NegativeControl[] 
       why: "A paired install knows an earlier-slot folder only by its name, so it must not decide the account has none while a listed system folder's name is still downloading.",
     },
     {
+      id: "system-folder-listing-return-taken-as-listed",
+      module: MODULE,
+      config: CONFIG,
+      constants: { ConfirmListing: "FALSE" },
+      expect: { kind: "invariant", name: "OneFolder" },
+      why: "A listing call that returns after a failed request, or after joining a crawl of other lanes, has not listed the account root's children; an install that reads it as a listing sees no folder and makes a second one.",
+    },
+    {
       id: "installs-race-the-first-system-folder",
       module: MODULE,
       config: CONFIG,

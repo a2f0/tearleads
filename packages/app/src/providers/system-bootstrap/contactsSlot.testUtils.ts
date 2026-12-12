@@ -4,11 +4,11 @@ import type { ContainerNode } from "@tearleads/client-sdk";
 type Slot = UserSystemContainer["systemSlot"];
 
 /** The slot a first launch derives, from the root signing key. */
-export const V1_SLOT =
-  "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Slot;
+export const V1_SLOT: Slot =
+  "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /** The slot every enrolled install derives, from the epoch-1 key. */
-export const V2_SLOT =
-  "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Slot;
+export const V2_SLOT: Slot =
+  "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /** A root child in `org-1`; a null slot makes the root itself. */
 export function systemNode(input: {

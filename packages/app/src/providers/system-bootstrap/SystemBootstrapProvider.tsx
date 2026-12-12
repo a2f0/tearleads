@@ -14,9 +14,13 @@ import type {
 } from "@tearleads/client-sdk";
 import {
   createContext,
+  type Dispatch,
   type PropsWithChildren,
+  type SetStateAction,
   useContext,
+  useEffect,
   useMemo,
+  useState,
 } from "react";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
@@ -32,6 +36,7 @@ import {
   runSystemBootstrap,
   type SystemBootstrapRunInput,
 } from "./systemBootstrapRun";
+import { ACCOUNT_LISTING_RETRY_MS } from "./systemContainerBootstrap";
 import { useProvisionedSystemContainerPull } from "./systemContainerSyncEffects";
 import { useUserSystemContainers } from "./UserSystemContainersProvider";
 import { isAwaitingUserEncryptionKeys } from "./userEncryptionKeyReadiness";
@@ -45,6 +50,8 @@ const SystemBootstrapContext =
 
 function useSystemBootstrapInput(input: {
   readonly bootstrapContacts: boolean | null;
+  /** Changes to run again after the account could not say what it holds. */
+  readonly contactsRetry: number;
   readonly enabled: boolean;
   readonly store: ContainerContentsStore;
   readonly storeReady: boolean;
@@ -91,6 +98,8 @@ function useSystemBootstrapInput(input: {
     rootContainerId: appData.state.containerId,
   });
 
+  // contactsRetry is a dependency so that a new value makes a new input,
+  // which starts a run.
   const bootstrapInput = useMemo(() => {
     if (
       !input.enabled ||
@@ -128,6 +137,7 @@ function useSystemBootstrapInput(input: {
     hasContactsSystemContainer,
     hasIdentity,
     input.bootstrapContacts,
+    input.contactsRetry,
     input.enabled,
     input.store,
     input.storeReady,
@@ -135,6 +145,28 @@ function useSystemBootstrapInput(input: {
     input.tearleads,
   ]);
   return { bootstrapInput, contactsContainerId: contactsContainer?.id ?? null };
+}
+
+/**
+ * A signed-in run that ends without Contacts could not learn what the
+ * account holds: its listing failed or did not finish. The tree does not
+ * change when that happens, so nothing else reruns the question. This asks
+ * again after a pause, for as long as the run keeps ending that way.
+ */
+function useRetryAccountContacts(
+  awaitingAccountContacts: boolean,
+  contactsRetry: number,
+  setContactsRetry: Dispatch<SetStateAction<number>>,
+): void {
+  // contactsRetry is a dependency so that each run arms the next pause.
+  useEffect(() => {
+    if (!awaitingAccountContacts) return;
+    const timer = setTimeout(
+      () => setContactsRetry(contactsRetry + 1),
+      ACCOUNT_LISTING_RETRY_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [awaitingAccountContacts, contactsRetry, setContactsRetry]);
 }
 
 export function SystemBootstrapProvider({
@@ -158,8 +190,10 @@ export function SystemBootstrapProvider({
     isAuthenticated: appData.auth.isAuthenticated,
     primaryLocalOrganization,
   });
+  const [contactsRetry, setContactsRetry] = useState(0);
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
     bootstrapContacts,
+    contactsRetry,
     enabled,
     store,
     storeNodes: snapshot.nodes,
@@ -175,49 +209,45 @@ export function SystemBootstrapProvider({
     runBootstrap: runSystemBootstrap,
   });
 
+  useRetryAccountContacts(
+    bootstrapInput?.bootstrapContacts === true &&
+      appData.auth.isAuthenticated &&
+      contactsContainerId === null &&
+      contextValue.status === "waiting",
+    contactsRetry,
+    setContactsRetry,
+  );
+
   const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
   const online = appData.state.online && appData.infra.dbStatus === "ready";
 
-  usePromoteLocalSystemContainers({
-    allowLegacyPersonalContacts: bootstrapContacts === true,
-    awaitingUserEncryptionKeys,
+  // What the three passes that keep system folders in step all read.
+  const scope = {
     currentOrganizationId: appData.auth.organizationId,
     currentRootContainerId: appData.state.containerId,
     enabled,
     isAuthenticated: appData.auth.isAuthenticated,
     logError: tearleads.logError,
-    online,
-    snapshotNodes: snapshot.nodes,
     snapshotReady: snapshot.ready,
     store,
     systemContainers,
+  };
+  const allowLegacyPersonalContacts = bootstrapContacts === true;
+  usePromoteLocalSystemContainers({
+    ...scope,
+    allowLegacyPersonalContacts,
+    awaitingUserEncryptionKeys,
+    online,
+    snapshotNodes: snapshot.nodes,
   });
   useMigrateLocalLegacyContacts({
-    allowLegacyPersonalContacts: bootstrapContacts === true,
-    currentOrganizationId: appData.auth.organizationId,
-    currentRootContainerId: appData.state.containerId,
-    enabled,
-    isAuthenticated: appData.auth.isAuthenticated,
-    logError: tearleads.logError,
+    ...scope,
+    allowLegacyPersonalContacts,
     signingFingerprint: appData.crypto.signingFingerprint,
     snapshotNodes: snapshot.nodes,
-    snapshotReady: snapshot.ready,
-    store,
-    systemContainers,
     tearleads,
   });
-  useProvisionedSystemContainerPull({
-    currentOrganizationId: appData.auth.organizationId,
-    currentRootContainerId: appData.state.containerId,
-    enabled,
-    isAuthenticated: appData.auth.isAuthenticated,
-    log: tearleads.log,
-    logError: tearleads.logError,
-    online,
-    snapshotReady: snapshot.ready,
-    store,
-    systemContainers,
-  });
+  useProvisionedSystemContainerPull({ ...scope, log: tearleads.log, online });
 
   return (
     <SystemBootstrapContext.Provider value={contextValue}>

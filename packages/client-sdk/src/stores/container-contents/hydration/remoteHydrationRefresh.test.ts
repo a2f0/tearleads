@@ -201,3 +201,81 @@ test("root child-lane refresh skips the independent metadata root", async () => 
   });
   expect(requests[0]?.parentIds).toEqual([null, "personal-root"]);
 });
+
+type ListingPass = "drains" | "leaves unlisted" | "signs out";
+
+/**
+ * A confirmed listing of `server-root`'s children. Each crawl does what its
+ * pass says; the lane's check marker moves only when a crawl drains the lane.
+ */
+async function confirmedListing(
+  passes: ReadonlyArray<ListingPass>,
+  options: { checkedBefore?: boolean; serverRoot?: boolean } = {},
+) {
+  const state = readyRefreshState("server-root", {
+    containers:
+      options.serverRoot === false
+        ? []
+        : [
+            [
+              "server-root",
+              serverRootContainer({
+                id: "server-root",
+                organizationId: "org-1",
+              }),
+            ],
+          ],
+    organizationId: "org-1",
+  });
+  // A marker an earlier boot left behind is older than this call.
+  let checkedAt = options.checkedBefore
+    ? new Date(Date.now() - 60_000).toISOString()
+    : null;
+  let crawls = 0;
+  const listed = await refreshRootRemoteHydration({
+    confirmRootChildListing: true,
+    includeActiveRootChildLane: true,
+    readRootChildLaneCheckedAt: async () => checkedAt,
+    requestHydration: async () => {
+      const pass = passes[crawls] ?? "leaves unlisted";
+      crawls += 1;
+      if (pass === "drains") {
+        checkedAt = new Date(Date.now() + 1).toISOString();
+      }
+      if (pass === "signs out") state.runtime.auth.isAuthenticated = false;
+    },
+    state,
+  });
+  return { crawls, listed };
+}
+
+test("a confirmed root child listing is true once the lane drained in this call", async () => {
+  expect(await confirmedListing(["drains"])).toEqual({
+    crawls: 1,
+    listed: true,
+  });
+  // The first crawl returned with the lane only queued behind another one.
+  expect(await confirmedListing(["leaves unlisted", "drains"])).toEqual({
+    crawls: 2,
+    listed: true,
+  });
+});
+
+test("a confirmed root child listing is false when the lane never drains", async () => {
+  // A request that failed leaves the marker where an earlier boot put it.
+  expect(await confirmedListing([], { checkedBefore: true })).toEqual({
+    crawls: 3,
+    listed: false,
+  });
+  // No server root in the tree: there is no child lane to have listed.
+  expect(
+    await confirmedListing(["drains", "drains", "drains"], {
+      serverRoot: false,
+    }),
+  ).toEqual({ crawls: 3, listed: false });
+  // Signing out during the listing ends it.
+  expect(await confirmedListing(["signs out"])).toEqual({
+    crawls: 1,
+    listed: false,
+  });
+});

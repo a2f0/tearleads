@@ -35,16 +35,19 @@ Part of the [protocol specification](../protocol-specification.md)
   **MUST NOT** be relied on to refuse a second folder on the other slot. A
   signed-in client **MUST** therefore list the session root's children before it
   creates a system folder locally and again before it uploads one, and **MUST**
-  use a listed folder on any slot it derives for that role instead. A client
+  use a listed folder on any slot it derives for that role instead. Only a
+  listing of that root's child lane that the server reported drained, after the
+  decision began, counts: a request that failed, or a crawl of other lanes that
+  was already running, says nothing about what the root holds. A client
   that cannot derive an earlier slot recognises that folder by its name, and
   **MUST NOT** create or upload while a listed system folder's metadata, and so
   its name, has not downloaded. A local-only copy on another slot than the
   account's folder **MUST NOT** be uploaded; its documents move into the
-  account's folder. A failed listing leaves the answer unknown: the client
-  retries and creates nothing, and no other device's write is needed for the
-  listing to succeed. Two installs that list an account with no such folder at
-  the same moment can still upload different slots
-  ([model](../../formal/tla/local-trust/SystemSlotVersions.md)).
+  account's folder. A listing that did not complete leaves the answer unknown:
+  the client creates nothing and asks again after a pause, and no other
+  device's write is needed for the listing to succeed. Two installs that list
+  an account with no such folder at the same moment can still upload different
+  slots ([model](../../formal/tla/local-trust/SystemSlotVersions.md)).
 
 ### Signed Container Mutation Routes (`TLP-03-R03` – `TLP-03-R04`)
 

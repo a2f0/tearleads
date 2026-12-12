@@ -9,8 +9,9 @@
 (* the account a second one.                                                 *)
 EXTENDS FiniteSets, Naturals
 
-CONSTANTS ListBeforeUpload, WaitForNames, RaceFirstFolder
-ASSUME {ListBeforeUpload, WaitForNames, RaceFirstFolder} \subseteq BOOLEAN
+CONSTANTS ListBeforeUpload, WaitForNames, ConfirmListing, RaceFirstFolder
+ASSUME {ListBeforeUpload, WaitForNames, ConfirmListing, RaceFirstFolder}
+         \subseteq BOOLEAN
 
 Slots == {"earlier", "current"}
 Installs == {"seedBacked", "paired"}
@@ -54,9 +55,15 @@ ShowsNone(i, k, n) ==
   /\ Recognised(i, k, n) = {}
   /\ WaitForNames => Unnamed(i, k, n) = {}
 
+(* A listing call can return without having listed the root's children:   *)
+(* its request failed, or it joined a crawl of other lanes. An install     *)
+(* that takes such a return for a listing reads its old, empty view.       *)
+Unconfirmed(i) == IF ConfirmListing THEN {} ELSE {known[i]}
+
 List(i) ==
   /\ listed' = [listed EXCEPT ![i] = TRUE]
-  /\ known' = [known EXCEPT ![i] = account]
+  /\ \E seen \in {account} \cup Unconfirmed(i) :
+       known' = [known EXCEPT ![i] = seen]
   /\ UNCHANGED <<account, initial, named, local, cleared, uses>>
 
 Name(i) ==
@@ -91,8 +98,9 @@ Clear(i) ==
   /\ local[i] # None /\ uses[i] = None /\ ~cleared[i]
   /\ RaceFirstFolder \/ \A j \in Installs \ {i} : ~cleared[j]
   /\ listed' = [listed EXCEPT ![i] = TRUE]
-  /\ known' = [known EXCEPT ![i] = account]
-  /\ cleared' = [cleared EXCEPT ![i] = ShowsNone(i, account, named[i])]
+  /\ \E seen \in {account} \cup Unconfirmed(i) :
+       /\ known' = [known EXCEPT ![i] = seen]
+       /\ cleared' = [cleared EXCEPT ![i] = ShowsNone(i, seen, named[i])]
   /\ UNCHANGED <<account, initial, named, local, uses>>
 
 (* The API refuses a slot it already holds, and the copy folds into it.    *)

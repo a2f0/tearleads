@@ -124,6 +124,27 @@ test("system bootstrap still attempts Contacts when contact bootstrap is enabled
   expect(calls).toEqual([CONTACTS_SLOT]);
 });
 
+test("system bootstrap creates no Contacts when the session changed during the account listing", async () => {
+  for (const session of [
+    { organizationId: "organization-id", userId: null },
+    { organizationId: "another-organization", userId: "user-id" },
+  ]) {
+    const calls: string[] = [];
+
+    await expect(
+      runSystemBootstrap({
+        appData: appData(),
+        bootstrapContacts: true,
+        containerContentsStore: storeWithEnsureCounter({ calls }),
+        systemContainers: [contactsSystemContainer],
+        targetKey: "target",
+        tearleads: { session } as Tearleads,
+      }),
+    ).resolves.toBe(false);
+    expect(calls).toEqual([]);
+  }
+});
+
 test("system bootstrap target does not re-key while Contacts create is pending", () => {
   const localOnlyKey = createSystemBootstrapTargetKey({
     appData: appData(),

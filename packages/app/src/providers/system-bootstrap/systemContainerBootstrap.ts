@@ -6,6 +6,13 @@ import type {
   ContainerNode,
 } from "@tearleads/client-sdk";
 
+/**
+ * How long a signed-in install waits before it asks the account again after
+ * a listing that could not answer. Nothing else is certain to rerun the
+ * question: the tree does not change when a listing fails.
+ */
+export const ACCOUNT_LISTING_RETRY_MS = 5_000;
+
 interface SystemContainerScope {
   /** Recognise an earlier-version Contacts folder by name. Defaults to true. */
   readonly allowLegacyPersonalContacts?: boolean | undefined;
@@ -43,7 +50,11 @@ export async function resolveAccountSystemContainer(
   scope: SystemContainerScope,
   isCurrent: () => boolean = () => true,
 ): Promise<ContainerNode | null | "unknown"> {
+  // "Listed" must mean the root's children were listed in this call: a
+  // request that failed, or a crawl that listed other lanes, says nothing
+  // about what the account holds.
   const listed = await scope.store.refreshRootLane({
+    confirmRootChildListing: true,
     includeActiveRootChildLane: true,
   });
   if (!listed || !isCurrent()) return "unknown";
@@ -61,12 +72,19 @@ export async function resolveAccountSystemContainer(
 }
 
 export async function ensureSystemBootstrapContainer(
-  input: SystemContainerScope & { readonly isAuthenticated: boolean },
+  input: SystemContainerScope & {
+    readonly isAuthenticated: boolean;
+    /** False once the run's session or organization is no longer current. */
+    readonly isCurrent?: (() => boolean) | undefined;
+  },
 ): Promise<ContainerNode | null> {
   let existing = findExistingSystemContainer(input);
   if (!existing && input.isAuthenticated) {
     // Only the account can say that it has no such folder.
-    const resolved = await resolveAccountSystemContainer(input);
+    const resolved = await resolveAccountSystemContainer(
+      input,
+      input.isCurrent,
+    );
     if (resolved === "unknown") return null;
     existing = resolved;
   }
