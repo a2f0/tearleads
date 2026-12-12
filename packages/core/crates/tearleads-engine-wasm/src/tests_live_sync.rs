@@ -7,12 +7,20 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
+use tearleads_engine::crdt::document_shape::{initialize_document_kind, set_document_text};
+use tearleads_engine::crdt::{
+    create_document_with_peer_id, export_updates_since, get_import_blob_metadata,
+};
+use tearleads_engine::sync::crypto_records::{
+    DocumentUpdateRecordMeta, encrypt_document_loro_update,
+};
+use tearleads_engine::sync::document_write::{WriteHeaderSignInput, sign_write_header};
 
-use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks as _, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, build_remote_signed_update, call_cmd, call_ok,
+    DocProjectionFixture, LiveActor, build_doc_projection_fixture, call_cmd, call_ok,
     deliver_http_json, find_http_effect,
 };
 
@@ -65,6 +73,74 @@ pub(crate) fn setup_authed_engine(
         assert_eq!(st["credentialsInstalled"], true);
     }
     (host, state, actor)
+}
+
+fn build_remote_signed_update(
+    host: &NativeCallbackHost,
+    org_id: &str,
+    document_id: &str,
+    update_id: &str,
+    text: &str,
+    actor: &LiveActor,
+    fixture: &DocProjectionFixture,
+) -> Value {
+    let mut rng = HostRng::new(host);
+    let doc = create_document_with_peer_id(99_991).unwrap();
+    initialize_document_kind(&doc, "note").unwrap();
+    set_document_text(&doc, text).unwrap();
+    let plaintext = export_updates_since(&doc, None).unwrap();
+    let vv = get_import_blob_metadata(&plaintext).unwrap();
+    let env = encrypt_document_loro_update(
+        &tearleads_engine::blobs::PureRustBulkCrypto,
+        &mut rng,
+        &fixture.document_dek,
+        &DocumentUpdateRecordMeta {
+            organization_id: org_id,
+            document_id,
+            content_key_epoch: 1,
+            update_id,
+            partial_start_vv: &vv.partial_start_version_vector,
+            partial_end_vv: &vv.partial_end_version_vector,
+            dependency_vv: &vv.dependency_version_vector,
+        },
+        &plaintext,
+    )
+    .unwrap();
+    let signed = sign_write_header(
+        &mut rng,
+        &WriteHeaderSignInput {
+            organization_id: org_id,
+            object_kind: "document",
+            object_id: document_id,
+            access_manifest_hash: &fixture.doc_manifest_hash,
+            content_key_epoch: 1,
+            target_hash: &fixture.target_hash,
+            content_record_id: update_id,
+            nonce_domain_hash: &env.nonce_domain_hash,
+            metadata_hash: &env.metadata_hash,
+            ciphertext_hash: &env.ciphertext_hash,
+            dependency_manifest_hashes: std::slice::from_ref(&fixture.ctr_manifest_hash),
+            writer_user_id: &actor.author.signer_user_id,
+            writer_device_id: &actor.author.signer_device_id,
+            writer_public_key: &actor.author.signer_public_key,
+            signed_at: "2026-04-07T00:00:05.000Z",
+        },
+        &actor.author.signer_secret_key,
+    )
+    .unwrap();
+    json!({
+        "id": update_id,
+        "documentId": document_id,
+        "accessEpoch": 1,
+        "authorFingerprint": actor.signer_fp,
+        "createdAt": "2026-04-07T00:00:05.000Z",
+        "dependencyVersionVector": vv.dependency_version_vector,
+        "partialStartVersionVector": vv.partial_start_version_vector,
+        "partialEndVersionVector": vv.partial_end_version_vector,
+        "plaintextHash": env.plaintext_hash,
+        "encryptedData": env.encrypted_data,
+        "writeHeader": signed.header_json,
+    })
 }
 
 fn seed_synced_note(
@@ -132,51 +208,119 @@ fn credentials_mismatch_rejected_and_buffered_lanes_drain_on_install() {
     assert!(url.ends_with("/documents/writer-projections/query"));
 }
 
+fn assert_expected_doc_sync_slices(step: &Value) {
+    let inv = step["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "invalidateSlices")
+        .expect("expected invalidateSlices after DocumentSync");
+    let slices: Vec<&str> = inv["sliceKeys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for expected in [
+        "explorer",
+        "document-session",
+        "document-history",
+        "calendar",
+        "contacts",
+        "sync-queues",
+    ] {
+        assert!(
+            slices.contains(&expected),
+            "missing slice {expected} in {slices:?}"
+        );
+    }
+}
+
+fn empty_sync_ok_response(committed: &[String]) -> Value {
+    json!({
+        "documentId": DOC_ID,
+        "commitLsn": "0/0",
+        "commitLsnMode": "untracked",
+        "acceptedOutgoingUpdateIds": committed,
+        "contentKeyBundles": [],
+        "updates": [],
+        "pullPage": {
+            "hasMore": false,
+            "nextCursor": Value::Null,
+            "throughUpdateCount": 0,
+            "throughUpdateId": Value::Null,
+        },
+    })
+}
+
+fn drive_409_rebase_loop(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    projection: &Value,
+    mut step: Value,
+) -> (bool, Value) {
+    let mut saw_retry_push = false;
+    for _ in 0..10 {
+        let Some((rid, method, url, body)) = find_http_effect(&step) else {
+            break;
+        };
+        if method == "POST" && url.ends_with("/documents/writer-projections/query") {
+            step = deliver_http_json(host, state, rid, 200, projection);
+        } else if method == "POST" && url.ends_with("/documents/pulls/query") {
+            let pull_resp = json!({
+                "results": [{ "documentId": DOC_ID, "sync": empty_sync_ok_response(&[]) }],
+            });
+            step = deliver_http_json(host, state, rid, 200, &pull_resp);
+        } else if method == "POST" && url.ends_with("/sync") {
+            let updates = body["outgoingUpdates"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            if !updates.is_empty() {
+                saw_retry_push = true;
+            }
+            let committed: Vec<String> = updates
+                .iter()
+                .filter_map(|u| u["id"].as_str().map(str::to_owned))
+                .collect();
+            step = deliver_http_json(host, state, rid, 200, &empty_sync_ok_response(&committed));
+        } else {
+            panic!("unexpected HTTP during 409 rebase: {method} {url}");
+        }
+    }
+    (saw_retry_push, step)
+}
+
 #[test]
 fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
     let (host, mut state, actor) = setup_authed_engine(true);
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
     seed_synced_note(&host, &mut state, "local-doc-1", "Hello from Alice");
 
-    // Session StageOnly and DeferRemoteSync must NOT enqueue extra sync work, while Immediate does.
     let _ = call_ok(
         &host,
         &mut state,
         "openDocumentSession",
-        &json!({
-            "appKind": "documents",
-            "localId": "local-doc-1",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        &json!({ "appKind": "documents", "localId": "local-doc-1", "runtimePeerSeed": RUNTIME_SEED }),
     );
     let _ = call_ok(
         &host,
         &mut state,
         "applyDocumentSessionEdit",
-        &json!({
-            "localId": "local-doc-1",
-            "commitMode": "stageOnly",
-            "edit": { "kind": "setText", "text": "Staged draft" },
-        }),
+        &json!({ "localId": "local-doc-1", "commitMode": "stageOnly", "edit": { "kind": "setText", "text": "Staged draft" } }),
     );
     let _ = call_ok(
         &host,
         &mut state,
         "applyDocumentSessionEdit",
-        &json!({
-            "localId": "local-doc-1",
-            "commitMode": "immediate",
-            "edit": { "kind": "setText", "text": "Committed edit" },
-        }),
+        &json!({ "localId": "local-doc-1", "commitMode": "immediate", "edit": { "kind": "setText", "text": "Committed edit" } }),
     );
 
-    // Step 1: POST /documents/writer-projections/query
     let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (rid1, method1, url1, _) = find_http_effect(&step1).expect("expected projection query");
     assert_eq!(method1, "POST");
     assert!(url1.ends_with("/documents/writer-projections/query"));
 
-    // Deliver verified projection -> machine pushes queued updates via POST /documents/{id}/sync
     let step2 = deliver_http_json(&host, &mut state, rid1, 200, &fixture.projection);
     let (rid2, method2, url2, push_body) =
         find_http_effect(&step2).unwrap_or_else(|| panic!("expected sync POST, got step2={step2}"));
@@ -185,16 +329,12 @@ fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
     let pushed = push_body["outgoingUpdates"]
         .as_array()
         .expect("pushed updates");
-    assert!(
-        !pushed.is_empty(),
-        "expected queued local edits in push body"
-    );
+    assert_ne!(pushed.len(), 0, "expected queued local edits in push body");
     let committed_ids: Vec<String> = pushed
         .iter()
         .map(|u| u["id"].as_str().unwrap().to_owned())
         .collect();
 
-    // Server commits pushed updates AND returns a remote signed update on the pull page!
     let remote_upd = build_remote_signed_update(
         &host,
         ORG_ID,
@@ -220,33 +360,8 @@ fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
     });
     let step3 = deliver_http_json(&host, &mut state, rid2, 200, &sync_resp);
     assert!(step3["pendingHttpRequestId"].is_null());
-    let inv = step3["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "invalidateSlices")
-        .expect("expected invalidateSlices after DocumentSync");
-    let slices: Vec<&str> = inv["sliceKeys"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    for expected in [
-        "explorer",
-        "document-session",
-        "document-history",
-        "calendar",
-        "contacts",
-        "sync-queues",
-    ] {
-        assert!(
-            slices.contains(&expected),
-            "missing slice {expected} in {slices:?}"
-        );
-    }
+    assert_expected_doc_sync_slices(&step3);
 
-    // Read document back -> verify merged remote update persisted cleanly
     let read = call_ok(
         &host,
         &mut state,
@@ -270,9 +385,8 @@ fn live_document_sync_rebases_on_409_peer_refusal_and_persists_peer_salt() {
     let (rid1, _, _, _) = find_http_effect(&step1).unwrap();
     let step2 = deliver_http_json(&host, &mut state, rid1, 200, &fixture.projection);
     let (rid2, _, _, push1) = find_http_effect(&step2).unwrap();
-    assert!(!push1["outgoingUpdates"].as_array().unwrap().is_empty());
+    assert_ne!(push1["outgoingUpdates"].as_array().unwrap().len(), 0);
 
-    // Return 409 document_sync_peer_owned -> step machine drains pull, rebases with new peer_salt, retries!
     let own_peer_id = tearleads_engine::sync::derive_record_peer_id(
         RUNTIME_SEED,
         Some(USER_ID),
@@ -280,7 +394,7 @@ fn live_document_sync_rebases_on_409_peer_refusal_and_persists_peer_salt() {
         None,
     )
     .unwrap();
-    let mut step = deliver_http_json(
+    let initial = deliver_http_json(
         &host,
         &mut state,
         rid2,
@@ -288,81 +402,11 @@ fn live_document_sync_rebases_on_409_peer_refusal_and_persists_peer_salt() {
         &json!({
             "code": "document_sync_peer_owned",
             "error": "peer id already owned by another user",
-            "peerFrontiers": [{
-                "peerId": own_peer_id.to_string(),
-                "committedEndCounter": 0,
-            }],
+            "peerFrontiers": [{ "peerId": own_peer_id.to_string(), "committedEndCounter": 0 }],
         }),
     );
-    let mut saw_retry_push = false;
-    for _ in 0..10 {
-        let Some((rid, method, url, body)) = find_http_effect(&step) else {
-            break;
-        };
-        if method == "POST" && url.ends_with("/documents/writer-projections/query") {
-            step = deliver_http_json(&host, &mut state, rid, 200, &fixture.projection);
-        } else if method == "POST" && url.ends_with("/documents/pulls/query") {
-            step = deliver_http_json(
-                &host,
-                &mut state,
-                rid,
-                200,
-                &json!({
-                    "results": [{
-                        "documentId": DOC_ID,
-                        "sync": {
-                            "documentId": DOC_ID,
-                            "commitLsn": "0/0",
-                            "commitLsnMode": "untracked",
-                            "acceptedOutgoingUpdateIds": [],
-                            "contentKeyBundles": [],
-                            "updates": [],
-                            "pullPage": {
-                                "hasMore": false,
-                                "nextCursor": Value::Null,
-                                "throughUpdateCount": 0,
-                                "throughUpdateId": Value::Null,
-                            },
-                        },
-                    }],
-                }),
-            );
-        } else if method == "POST" && url.ends_with("/sync") {
-            let updates = body["outgoingUpdates"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            if !updates.is_empty() {
-                saw_retry_push = true;
-            }
-            let committed: Vec<String> = updates
-                .iter()
-                .filter_map(|u| u["id"].as_str().map(str::to_owned))
-                .collect();
-            step = deliver_http_json(
-                &host,
-                &mut state,
-                rid,
-                200,
-                &json!({
-                    "documentId": DOC_ID,
-                    "commitLsn": "0/0",
-                    "commitLsnMode": "untracked",
-                    "acceptedOutgoingUpdateIds": committed,
-                    "contentKeyBundles": [],
-                    "updates": [],
-                    "pullPage": {
-                        "hasMore": false,
-                        "nextCursor": Value::Null,
-                        "throughUpdateCount": 0,
-                        "throughUpdateId": Value::Null,
-                    },
-                }),
-            );
-        } else {
-            panic!("unexpected HTTP during 409 rebase: {method} {url}");
-        }
-    }
+    let (saw_retry_push, step) =
+        drive_409_rebase_loop(&host, &mut state, &fixture.projection, initial);
     assert!(
         saw_retry_push,
         "expected rebased retry push after 409, last step={step}"

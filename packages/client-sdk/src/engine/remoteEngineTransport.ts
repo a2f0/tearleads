@@ -46,6 +46,11 @@ export interface CreateRemoteEngineTransportOptions {
   readonly closeChannelOnClose?: boolean | undefined;
   /** Maximum milliseconds `close()` waits for in-flight RPCs to drain before closing the channel (default 5000). */
   readonly closeTimeoutMs?: number | undefined;
+  /**
+   * Optional vault-purge callback exposed as `EngineTransport.deleteDatabase()`.
+   * Closes the transport and drains queued work before invoking the callback.
+   */
+  readonly deleteDatabase?: (() => Promise<void> | void) | undefined;
 }
 
 const DEFAULT_CLOSE_TIMEOUT_MS = 5000;
@@ -158,6 +163,45 @@ async function executeRemoteCommand(
   return result;
 }
 
+function resolveCloseTimeoutMs(raw: number | undefined): number {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0
+    ? raw
+    : DEFAULT_CLOSE_TIMEOUT_MS;
+}
+
+function createRemoteSyncQueueRunner(
+  getQueue: () => Promise<void>,
+  setQueue: (next: Promise<void>) => void,
+  isClosed: () => boolean,
+  pushHub: CoLocatedRustPushEventHub,
+  onSyncError: ((error: Error) => void) | undefined,
+): (fn: () => Promise<unknown> | unknown) => Promise<void> {
+  return (fn) => {
+    const next = getQueue()
+      .then(async () => {
+        if (isClosed()) {
+          return;
+        }
+        try {
+          await fn();
+        } catch (error: unknown) {
+          const err = error instanceof Error ? error : new Error(String(error));
+          try {
+            onSyncError?.(err);
+          } catch {
+            // Host sync error callbacks must never poison the serialized queue.
+          }
+          pushHub.emitSyncError(err.message);
+        }
+      })
+      .catch(() => {
+        // Never leak unhandled rejections from fire-and-forget sync callbacks.
+      });
+    setQueue(next);
+    return next;
+  };
+}
+
 /**
  * Wraps an async remote native engine JSON-RPC channel (Electrobun loopback
  * bridge or Capacitor Android/iOS plugin bridge) as an {@link EngineTransport}
@@ -170,12 +214,7 @@ export function createRemoteEngineTransport(
   const pushHub = new CoLocatedRustPushEventHub({});
   const batcher: RemoteInvalidationBatcher = { pendingSlices: null };
   const closeChannelOnClose = options.closeChannelOnClose ?? true;
-  const closeTimeoutMs =
-    typeof options.closeTimeoutMs === "number" &&
-    Number.isFinite(options.closeTimeoutMs) &&
-    options.closeTimeoutMs >= 0
-      ? options.closeTimeoutMs
-      : DEFAULT_CLOSE_TIMEOUT_MS;
+  const closeTimeoutMs = resolveCloseTimeoutMs(options.closeTimeoutMs);
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
 
@@ -199,32 +238,15 @@ export function createRemoteEngineTransport(
     return run;
   };
 
-  const runSerializedSync = (
-    fn: () => Promise<unknown> | unknown,
-  ): Promise<void> => {
-    const next = queue
-      .then(async () => {
-        if (closed) {
-          return;
-        }
-        try {
-          await fn();
-        } catch (error: unknown) {
-          const err = error instanceof Error ? error : new Error(String(error));
-          try {
-            options.syncNetwork?.onSyncError?.(err);
-          } catch {
-            // Host sync error callbacks must never poison the serialized queue.
-          }
-          pushHub.emitSyncError(err.message);
-        }
-      })
-      .catch(() => {
-        // Never leak unhandled rejections from fire-and-forget sync callbacks.
-      });
-    queue = next;
-    return next;
-  };
+  const runSerializedSync = createRemoteSyncQueueRunner(
+    () => queue,
+    (next) => {
+      queue = next;
+    },
+    () => closed,
+    pushHub,
+    options.syncNetwork?.onSyncError,
+  );
 
   const syncRunner = options.syncNetwork
     ? createRemoteSyncRunner(
@@ -236,19 +258,29 @@ export function createRemoteEngineTransport(
       )
     : undefined;
 
+  const closeTransport = async (): Promise<void> => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    syncRunner?.stop();
+    pushHub.clear();
+    await drainQueueWithTimeout(queue, closeTimeoutMs);
+    if (closeChannelOnClose) {
+      await channel.close?.();
+    }
+  };
+
   return {
-    async close() {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      syncRunner?.stop();
-      pushHub.clear();
-      await drainQueueWithTimeout(queue, closeTimeoutMs);
-      if (closeChannelOnClose) {
-        await channel.close?.();
-      }
-    },
+    close: closeTransport,
+    ...(options.deleteDatabase
+      ? {
+          async deleteDatabase() {
+            await closeTransport();
+            await options.deleteDatabase?.();
+          },
+        }
+      : {}),
     execute(command: EngineClientCommand): Promise<EngineClientCommandResult> {
       return runSerialized(() =>
         executeRemoteCommand(

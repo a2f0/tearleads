@@ -458,6 +458,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
         event: "syncStatus",
         status: {
           authenticated: true,
+          credentialsInstalled: false,
           effects: [],
           lastWorkflowResult: null,
           lifecycle: "active",

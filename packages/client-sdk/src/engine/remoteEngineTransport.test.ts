@@ -35,6 +35,7 @@ describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
 
     const makeStatus = (effects: ReadonlyArray<Record<string, unknown>>) => ({
       authenticated: true,
+      credentialsInstalled: false,
       effects,
       lastWorkflowResult: null,
       lifecycle: "active",

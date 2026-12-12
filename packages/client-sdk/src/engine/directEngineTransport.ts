@@ -29,6 +29,11 @@ export interface CreateDirectEngineTransportOptions {
    * or `host.dispose?.()`. Defaults to `false`.
    */
   readonly closeHostOnClose?: boolean;
+  /**
+   * Optional vault-purge callback exposed as `EngineTransport.deleteDatabase()`.
+   * Closes the transport and drains queued work before invoking the callback.
+   */
+  readonly deleteDatabase?: (() => Promise<void> | void) | undefined;
 }
 
 interface DirectInvalidationBatcher {
@@ -180,20 +185,30 @@ export function createDirectEngineTransport(
       )
     : undefined;
 
+  const closeTransport = async (): Promise<void> => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    syncRunner?.stop();
+    pushHub.clear();
+    await queue;
+    if (closeHostOnClose) {
+      host.close?.();
+      host.dispose?.();
+    }
+  };
+
   return {
-    async close() {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      syncRunner?.stop();
-      pushHub.clear();
-      await queue;
-      if (closeHostOnClose) {
-        host.close?.();
-        host.dispose?.();
-      }
-    },
+    close: closeTransport,
+    ...(options.deleteDatabase
+      ? {
+          async deleteDatabase() {
+            await closeTransport();
+            await options.deleteDatabase?.();
+          },
+        }
+      : {}),
     execute(command: EngineClientCommand): Promise<EngineClientCommandResult> {
       return runSerialized(() =>
         executeDirectCommand(host, command, pushHub, batcher, syncRunner),

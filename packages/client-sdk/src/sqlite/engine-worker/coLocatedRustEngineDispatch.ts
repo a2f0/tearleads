@@ -15,9 +15,10 @@ import type {
   CoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
 import {
-  type CoLocatedRustSyncEffectRunner,
   dispatchRustSyncCommand,
-} from "./coLocatedRustSyncRunner";
+  kickActiveSyncAfterWrite,
+} from "./coLocatedRustSyncDispatch";
+import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 import { deriveLocalEngineBlobKey } from "./localEngineBlobKey";
 import type {
   CoLocatedDatabaseBackend,
@@ -403,11 +404,11 @@ export function dispatchRustEngineCommand(
         containers: engine.listContainers(request.organizationId),
         kind: "containers",
       };
-    case "saveDocument":
-      return {
-        kind: "documentSaved",
-        result: engine.saveDocument(request.params),
-      };
+    case "saveDocument": {
+      const result = engine.saveDocument(request.params);
+      kickActiveSyncAfterWrite(engine, syncRunner);
+      return { kind: "documentSaved", result };
+    }
     case "readDocument":
       return {
         document: engine.readDocument(request.localId),
@@ -459,6 +460,7 @@ export function dispatchRustEngineCommand(
       };
     case "syncStart":
     case "syncSetSession":
+    case "syncInstallCredentials":
     case "syncNow":
     case "syncStatus":
     case "syncLogout":

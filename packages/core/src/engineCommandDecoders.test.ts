@@ -9,11 +9,12 @@ import {
   decodeOrgReadModel,
   decodeOrgSyncPauses,
 } from "./engineCommandDecoders";
-import { createEngineWasmSyncMethods } from "./engineWasmSyncDecoders";
+import { createEngineWasmSyncMethods } from "./engineWasmSyncMethods";
 
 function baseSyncStatus(lastWorkflowResult: unknown): Record<string, unknown> {
   return {
     authenticated: true,
+    credentialsInstalled: false,
     effects: [],
     lastWorkflowResult,
     lifecycle: "active",

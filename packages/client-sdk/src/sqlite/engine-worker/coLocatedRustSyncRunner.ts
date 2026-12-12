@@ -6,10 +6,6 @@ import {
   type EngineWasmSyncStatus,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
-import type {
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineResultPayload,
-} from "./coLocatedRustEngineProtocol";
 import {
   DEFAULT_SYNC_HTTP_TIMEOUT_MS,
   extractHeaders,
@@ -107,6 +103,7 @@ export class CoLocatedRustSyncEffectRunner {
 
   private generation = 0;
   private wsGeneration = 0;
+  private syncActive = false;
   private activeSocket: CoLocatedSyncWebSocketLike | null = null;
   private readonly inFlightControllers = new Map<number, AbortController>();
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -152,10 +149,15 @@ export class CoLocatedRustSyncEffectRunner {
     this.inFlightControllers.clear();
   }
 
+  isSyncActive(): boolean {
+    return this.syncActive;
+  }
+
   applyStatus(
     status: EngineWasmSyncStatus,
     extraDirtySlices: ReadonlyArray<string> = [],
   ): void {
+    this.syncActive = status.lifecycle === "active" && status.authenticated;
     const currentGen = this.generation;
     const dirtySlices = new Set<string>(extraDirtySlices);
     for (const effect of status.effects) {
@@ -170,6 +172,13 @@ export class CoLocatedRustSyncEffectRunner {
       }
       this.executeEffect(effect, currentGen);
     }
+    this.notifyStatusObservers(dirtySlices, status);
+  }
+
+  private notifyStatusObservers(
+    dirtySlices: ReadonlySet<string>,
+    status: EngineWasmSyncStatus,
+  ): void {
     if (dirtySlices.size > 0 && this.onInvalidateSlices) {
       try {
         this.onInvalidateSlices(Array.from(dirtySlices));
@@ -193,6 +202,7 @@ export class CoLocatedRustSyncEffectRunner {
   stop(): void {
     this.generation += 1;
     this.wsGeneration += 1;
+    this.syncActive = false;
     this.abortInFlightFetches();
     for (const handle of this.timers.values()) {
       this.clearTimeoutImpl(handle);
@@ -427,70 +437,5 @@ export class CoLocatedRustSyncEffectRunner {
       this.applyStatus(nextStatus, dirtyFromRevs);
       return nextStatus;
     });
-  }
-}
-
-type OmitSyncRequestId<T> = T extends { readonly id: number }
-  ? Omit<T, "id">
-  : never;
-
-export type CoLocatedRustSyncCommandRequest = OmitSyncRequestId<
-  Extract<
-    CoLocatedRustEngineRequest,
-    {
-      readonly method:
-        | "syncStart"
-        | "syncSetSession"
-        | "syncNow"
-        | "syncStatus"
-        | "syncLogout";
-    }
-  >
->;
-
-export function dispatchRustSyncCommand(
-  engine: EngineWasmSyncMethods,
-  request: CoLocatedRustSyncCommandRequest,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-): CoLocatedRustEngineResultPayload {
-  switch (request.method) {
-    case "syncStart": {
-      syncRunner?.stop();
-      engine.syncInit(request.config);
-      engine.syncSetSession(request.session);
-      if (request.initialCrawl !== false) {
-        engine.syncRequestCrawl();
-      }
-      const status = engine.syncStep();
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncSetSession": {
-      engine.syncSetSession(request.session);
-      const status = engine.syncStep();
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncNow": {
-      engine.syncRequestCrawl({
-        ...(request.parentId !== undefined
-          ? { parentId: request.parentId }
-          : {}),
-        ...(request.containerId !== undefined
-          ? { containerId: request.containerId }
-          : {}),
-      });
-      const status = engine.syncStep();
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncStatus":
-      return { kind: "syncStatus", status: engine.syncStatus() };
-    case "syncLogout": {
-      syncRunner?.abortInFlightFetches();
-      const status = engine.syncLogout();
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
   }
 }

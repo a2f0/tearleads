@@ -102,6 +102,7 @@ fn build_signed_peer_fixture(seed: u8, user_id: &str, device_id: &str) -> PeerFi
             }],
             remove_device_ids: &[],
             update_device_labels: &BTreeMap::new(),
+            update_device_descriptors: &BTreeMap::new(),
             key_epoch_secrets: &[epoch_secret],
             signer: DeviceStateSigner::Root {
                 signing_secret_key: &root_sign_sk,

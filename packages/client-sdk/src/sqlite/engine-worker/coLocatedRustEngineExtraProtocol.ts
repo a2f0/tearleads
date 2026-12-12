@@ -1,11 +1,18 @@
 import type {
+  EngineApplyDocumentSessionEditInput,
+  EngineCloseDocumentSessionResult,
   EngineContactSummary,
   EngineContainerTombstoneResult,
   EngineDeleteDocumentResult,
   EngineDeviceEnrollmentSummary,
   EngineDocumentHistoryItem,
+  EngineDocumentSessionSnapshot,
+  EngineIndexBackfillBatchResult,
+  EngineInspectDocumentHistoryInput,
+  EngineInspectDocumentHistoryResult,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
+  EngineOpenDocumentSessionInput,
   EngineOrgReadModelResult,
   EngineOrgSyncPausesResult,
   EngineSecurityIncidentSummary,
@@ -123,6 +130,34 @@ export type CoLocatedRustEngineExtraRequest =
       readonly identityTrustDomain: string;
       readonly userId: string;
     }
+  | {
+      readonly id: number;
+      readonly method: "openDocumentSession";
+      readonly params: Omit<EngineOpenDocumentSessionInput, "runtimePeerSeed">;
+    }
+  | {
+      readonly id: number;
+      readonly method: "applyDocumentSessionEdit";
+      readonly params: EngineApplyDocumentSessionEditInput;
+    }
+  | {
+      readonly id: number;
+      readonly method: "closeDocumentSession";
+      readonly localId: string;
+      readonly discardUnsaved?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly method: "inspectDocumentHistory";
+      readonly params: EngineInspectDocumentHistoryInput;
+    }
+  | {
+      readonly id: number;
+      readonly method: "runIndexBackfillBatch";
+      readonly batchLimit?: number;
+      readonly readOnly?: boolean;
+      readonly afterDocumentLocalId?: string;
+    }
   | { readonly id: number; readonly method: "listSliceRevisions" }
   | CoLocatedRustGetSliceSnapshotRequest
   | CoLocatedRustEngineWorkflowRequest;
@@ -193,6 +228,22 @@ export type CoLocatedRustEngineExtraResultPayload =
   | {
       readonly kind: "deviceEnrollment";
       readonly enrollment: EngineDeviceEnrollmentSummary | null;
+    }
+  | {
+      readonly kind: "documentSessionSnapshot";
+      readonly snapshot: EngineDocumentSessionSnapshot;
+    }
+  | {
+      readonly kind: "documentSessionClosed";
+      readonly result: EngineCloseDocumentSessionResult;
+    }
+  | {
+      readonly kind: "documentHistoryInspected";
+      readonly result: EngineInspectDocumentHistoryResult;
+    }
+  | {
+      readonly kind: "indexBackfillBatch";
+      readonly result: EngineIndexBackfillBatchResult;
     }
   | {
       readonly kind: "sliceRevisions";

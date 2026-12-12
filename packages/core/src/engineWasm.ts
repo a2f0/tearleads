@@ -26,7 +26,7 @@ import {
   transitionEngineWasmHostState,
   writeWasmMemoryBuffer,
 } from "./engineWasmState";
-import { createEngineWasmSyncMethods } from "./engineWasmSyncDecoders";
+import { createEngineWasmSyncMethods } from "./engineWasmSyncMethods";
 import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
 
 export type {
@@ -164,6 +164,7 @@ export type {
   EngineWasmRealtimeState,
   EngineWasmRemoteWorkflowKind,
   EngineWasmSyncConfig,
+  EngineWasmSyncCredentialsInput,
   EngineWasmSyncHttpHeader,
   EngineWasmSyncHttpResponse,
   EngineWasmSyncLifecycle,
@@ -467,7 +468,7 @@ export function createEngineWasmHost(
     params: Record<string, unknown>,
   ): Record<string, unknown> => core.callJson(method, params);
   const domain = createEngineDomainMethods(callJson, core.peerSeed);
-  const sync = createEngineWasmSyncMethods(callJson);
+  const sync = createEngineWasmSyncMethods(callJson, core.peerSeed);
   return {
     ...domain,
     ...sync,

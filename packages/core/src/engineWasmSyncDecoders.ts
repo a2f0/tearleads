@@ -1,4 +1,4 @@
-import { decodeBase64, encodeBase64 } from "./engineWasmCodec";
+import { decodeBase64 } from "./engineWasmCodec";
 import {
   asArray,
   asRecord,
@@ -9,7 +9,6 @@ import {
   reqNumber,
   reqString,
 } from "./engineWasmDecoders";
-import { assertBoundedSyncHttpBody } from "./engineWasmState";
 import type {
   EngineWasmContainerProjectionItem,
   EngineWasmDocumentPullResponse,
@@ -19,7 +18,6 @@ import type {
   EngineWasmRealtimeState,
   EngineWasmSyncHttpHeader,
   EngineWasmSyncLifecycle,
-  EngineWasmSyncMethods,
   EngineWasmSyncStatus,
   EngineWasmSyncWorkflowResult,
 } from "./engineWasmSyncTypes";
@@ -340,6 +338,7 @@ export function decodeSyncStatus(
   const rawWorkflow = prop(obj, "lastWorkflowResult");
   return {
     authenticated: reqBoolean(obj, "authenticated", "syncStatus"),
+    credentialsInstalled: reqBoolean(obj, "credentialsInstalled", "syncStatus"),
     effects: asArray(prop(obj, "effects"), "syncStatus.effects").map(
       decodeHostEffect,
     ),
@@ -366,125 +365,5 @@ export function decodeSyncStatus(
       reqString(obj, "realtimeState", "syncStatus"),
     ),
     treeReady: reqBoolean(obj, "treeReady", "syncStatus"),
-  };
-}
-
-type SyncCallJson = (
-  method: string,
-  params: Record<string, unknown>,
-) => Record<string, unknown>;
-
-function createRemoteWorkflowSyncMethods(callJson: SyncCallJson) {
-  return {
-    remoteAuthWorkflow: (
-      input: Parameters<EngineWasmSyncMethods["remoteAuthWorkflow"]>[0],
-    ) => decodeSyncStatus(callJson("remoteAuthWorkflow", { ...input })),
-    remoteContainerMutation: (
-      input: Parameters<EngineWasmSyncMethods["remoteContainerMutation"]>[0],
-    ) => decodeSyncStatus(callJson("remoteContainerMutation", { ...input })),
-    remoteOrgWorkflow: (
-      input: Parameters<EngineWasmSyncMethods["remoteOrgWorkflow"]>[0],
-    ) => decodeSyncStatus(callJson("remoteOrgWorkflow", { ...input })),
-    remoteRootAdmin: (
-      input: Parameters<EngineWasmSyncMethods["remoteRootAdmin"]>[0],
-    ) => decodeSyncStatus(callJson("remoteRootAdmin", { ...input })),
-  };
-}
-
-export function createEngineWasmSyncMethods(
-  callJson: SyncCallJson,
-): EngineWasmSyncMethods {
-  return {
-    ...createRemoteWorkflowSyncMethods(callJson),
-    syncDeliverHttpError(requestId, message) {
-      return decodeSyncStatus(
-        callJson("syncDeliverHttpError", { message, requestId }),
-      );
-    },
-    syncDeliverHttpResponse(requestId, response) {
-      assertBoundedSyncHttpBody(response.body);
-      return decodeSyncStatus(
-        callJson("syncDeliverHttpResponse", {
-          bodyBase64: encodeBase64(response.body),
-          headers: response.headers,
-          requestId,
-          status: response.status,
-        }),
-      );
-    },
-    syncFetchPurgeProof(documentId, checkpointManifestHash) {
-      return decodeSyncStatus(
-        callJson("syncFetchPurgeProof", {
-          documentId,
-          ...(checkpointManifestHash !== undefined
-            ? { checkpointManifestHash }
-            : {}),
-        }),
-      );
-    },
-    syncInit(config) {
-      return decodeSyncStatus(callJson("syncInit", { ...config }));
-    },
-    syncListDocumentAttachments(documentId) {
-      return decodeSyncStatus(
-        callJson("syncListDocumentAttachments", { documentId }),
-      );
-    },
-    syncLogout() {
-      return decodeSyncStatus(callJson("syncLogout", {}));
-    },
-    syncOnTimer(timerId) {
-      return decodeSyncStatus(callJson("syncOnTimer", { timerId }));
-    },
-    syncOnWsClose(code) {
-      return decodeSyncStatus(
-        callJson("syncOnWsClose", code !== undefined ? { code } : {}),
-      );
-    },
-    syncOnWsFrame(text) {
-      return decodeSyncStatus(callJson("syncOnWsFrame", { text }));
-    },
-    syncOnWsOpen() {
-      return decodeSyncStatus(callJson("syncOnWsOpen", {}));
-    },
-    syncPullDocumentPage(frontier) {
-      return decodeSyncStatus(
-        callJson("syncPullDocumentPage", { ...frontier }),
-      );
-    },
-    syncQueryContainerProjections(containerIds, includeMetadataDocument) {
-      return decodeSyncStatus(
-        callJson("syncQueryContainerProjections", {
-          containerIds: [...containerIds],
-          ...(includeMetadataDocument !== undefined
-            ? { includeMetadataDocument }
-            : {}),
-        }),
-      );
-    },
-    syncRequestAttachmentSync(localId, documentId) {
-      return decodeSyncStatus(
-        callJson("syncRequestAttachmentSync", { documentId, localId }),
-      );
-    },
-    syncRequestCrawl(options) {
-      return decodeSyncStatus(
-        callJson("syncRequestCrawl", options ? { ...options } : {}),
-      );
-    },
-    syncRequestDocumentSync(localId, documentId) {
-      return decodeSyncStatus(
-        callJson("syncRequestDocumentSync", { documentId, localId }),
-      );
-    },
-    syncSetSession(session) {
-      return decodeSyncStatus(callJson("syncSetSession", { ...session }));
-    },
-    syncStatus() {
-      return decodeSyncStatus(callJson("syncStatus", {}));
-    },
-    syncStep() {
-      return decodeSyncStatus(callJson("syncStep", {}));
-    },
   };
 }

@@ -158,36 +158,21 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         now_iso.clone(),
     );
 
-    let summary = run_in_savepoint(&mut storage, "engine_wasm_save_doc", |tx| {
-        let _ = upsert_document(tx, &doc_record)?;
-        append_history_updates(tx, std::slice::from_ref(&history_update))?;
-        let mat = materialize_document_projections(
-            tx,
-            &doc,
-            &DocumentMaterializationInput {
-                local_id,
-                document_id: doc_record.document_id.as_deref(),
-                container_id: effective_primary,
-                organization_id,
-                icon,
-                updated_at: &now_iso,
-            },
-        )
-        .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
-        if let Some(cid) = container_id {
-            let mut links = existing_links.clone();
-            if !links.iter().any(|existing_cid| existing_cid == cid) {
-                links.push(cid.to_owned());
-            }
-            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
-            replace_document_container_links(tx, local_id, &link_refs, &now_iso)?;
-        }
-        for att in &attachments_meta {
-            upsert_attachment_blob_projection(tx, att)?;
-        }
-        Ok(mat)
-    })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    let summary = persist_saved_document(
+        &mut storage,
+        &PersistSavedDocumentInput {
+            doc: &doc,
+            doc_record: &doc_record,
+            history_update: &history_update,
+            attachments_meta: &attachments_meta,
+            effective_primary,
+            container_id,
+            existing_links: &existing_links,
+            organization_id,
+            icon,
+            now_iso: &now_iso,
+        },
+    )?;
 
     let doc_id = doc_record.document_id.as_deref();
     auto_enqueue_saved_document_sync(
@@ -210,6 +195,57 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         "contactProjected": summary.contact_projected,
         "contactChanged": summary.slice_changes.contact,
     }))
+}
+
+struct PersistSavedDocumentInput<'a> {
+    doc: &'a loro::LoroDoc,
+    doc_record: &'a tearleads_client::repos::documents::DocumentRecord,
+    history_update: &'a tearleads_client::repos::history::DocumentHistoryUpdate,
+    attachments_meta: &'a [tearleads_client::repos::attachments::AttachmentBlobProjectionRecord],
+    effective_primary: Option<&'a str>,
+    container_id: Option<&'a str>,
+    existing_links: &'a [String],
+    organization_id: Option<&'a str>,
+    icon: Option<&'a str>,
+    now_iso: &'a str,
+}
+
+fn persist_saved_document<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    input: &PersistSavedDocumentInput<'_>,
+) -> Result<tearleads_engine::materializer::DocumentMaterializationSummary, (&'static str, String)>
+{
+    let local_id = input.doc_record.local_id.as_str();
+    run_in_savepoint(storage, "engine_wasm_save_doc", |tx| {
+        let _ = upsert_document(tx, input.doc_record)?;
+        append_history_updates(tx, std::slice::from_ref(input.history_update))?;
+        let mat = materialize_document_projections(
+            tx,
+            input.doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: input.doc_record.document_id.as_deref(),
+                container_id: input.effective_primary,
+                organization_id: input.organization_id,
+                icon: input.icon,
+                updated_at: input.now_iso,
+            },
+        )
+        .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
+        if let Some(cid) = input.container_id {
+            let mut links = input.existing_links.to_vec();
+            if !links.iter().any(|existing_cid| existing_cid == cid) {
+                links.push(cid.to_owned());
+            }
+            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+            replace_document_container_links(tx, local_id, &link_refs, input.now_iso)?;
+        }
+        for att in input.attachments_meta {
+            upsert_attachment_blob_projection(tx, att)?;
+        }
+        Ok(mat)
+    })
+    .map_err(|e| ("repo_error", e.to_string()))
 }
 
 fn auto_enqueue_saved_document_sync<H: EngineHostCallbacks>(

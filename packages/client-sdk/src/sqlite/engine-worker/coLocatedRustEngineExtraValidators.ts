@@ -17,6 +17,11 @@ export const EXTRA_ENGINE_METHODS = new Set<string>([
   "listDocumentContainerLinks",
   "listDocumentHistory",
   "listContacts",
+  "openDocumentSession",
+  "applyDocumentSessionEdit",
+  "closeDocumentSession",
+  "inspectDocumentHistory",
+  "runIndexBackfillBatch",
   "getOrgReadModel",
   "listOrgSyncPauses",
   "setOrgSyncPause",
@@ -64,10 +69,128 @@ function isBoundedStringIdList(value: unknown): boolean {
   );
 }
 
+function isOptNullableStr(value: unknown): boolean {
+  return value === undefined || value === null || isNonEmptyString(value);
+}
+
+function isValidStopIndex(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "number" && Number.isSafeInteger(value) && value >= -1)
+  );
+}
+
+const SESSION_ACTIONS = new Set<string>([
+  "flush",
+  "settleDeferredInitialUpdate",
+  "markRelinkedElsewhere",
+]);
+const SESSION_COMMIT_MODES = new Set<string>([
+  "immediate",
+  "deferRemoteSync",
+  "stageOnly",
+]);
+const SESSION_EDIT_KINDS = new Set<string>([
+  "setText",
+  "spliceText",
+  "setField",
+  "patchFields",
+  "setIcon",
+  "upsertRow",
+  "deleteRow",
+  "addAttachments",
+  "replaceAttachment",
+  "removeAttachments",
+  "batch",
+]);
+
+function isValidOpenSessionParams(params: unknown): boolean {
+  if (!isPlainRecord(params)) return false;
+  if (prop(params, "runtimePeerSeed") !== undefined) return false;
+  const initialText = prop(params, "initialText");
+  const initialFields = prop(params, "initialFields");
+  const validInitialFields =
+    initialFields === undefined ||
+    (isPlainRecord(initialFields) &&
+      Object.values(initialFields).every((val) => typeof val === "string"));
+  return (
+    isNonEmptyString(prop(params, "localId")) &&
+    isOptStr(prop(params, "userId")) &&
+    isOptStr(prop(params, "appKind")) &&
+    isOptNullableStr(prop(params, "documentId")) &&
+    isOptNullableStr(prop(params, "containerId")) &&
+    isOptNullableStr(prop(params, "organizationId")) &&
+    isOptStr(prop(params, "documentKind")) &&
+    isOptStr(prop(params, "effectiveAccessLevel")) &&
+    isOptBool(prop(params, "createIfMissing")) &&
+    isOptBool(prop(params, "deferInitialUpdate")) &&
+    (initialText === undefined || typeof initialText === "string") &&
+    validInitialFields &&
+    isOptNullableStr(prop(params, "initialIcon")) &&
+    isOptNullableStr(prop(params, "initialSeedTag"))
+  );
+}
+
+function isValidApplySessionEditParams(params: unknown): boolean {
+  if (!isPlainRecord(params) || !isNonEmptyString(prop(params, "localId"))) {
+    return false;
+  }
+  const action = prop(params, "action");
+  const edit = prop(params, "edit");
+  if (action !== undefined) {
+    return (
+      typeof action === "string" &&
+      SESSION_ACTIONS.has(action) &&
+      edit === undefined
+    );
+  }
+  if (!isPlainRecord(edit)) return false;
+  const kind = prop(edit, "kind");
+  if (typeof kind !== "string" || !SESSION_EDIT_KINDS.has(kind)) return false;
+  const commitMode = prop(params, "commitMode");
+  const validMode =
+    commitMode === undefined ||
+    (typeof commitMode === "string" && SESSION_COMMIT_MODES.has(commitMode));
+  return (
+    validMode &&
+    isOptStr(prop(params, "userId")) &&
+    isOptStr(prop(params, "blobKeyBase64")) &&
+    isOptStr(prop(params, "blobNamespace"))
+  );
+}
+
+function isValidInspectHistoryParams(params: unknown): boolean {
+  if (!isPlainRecord(params) || !isNonEmptyString(prop(params, "localId"))) {
+    return false;
+  }
+  const segments = prop(params, "attributionSegments");
+  const validSegments =
+    segments === undefined ||
+    (Array.isArray(segments) && segments.every(isPlainRecord));
+  return (
+    isOptStr(prop(params, "appKind")) &&
+    isValidStopIndex(prop(params, "stopIndex")) &&
+    isOptBool(prop(params, "includeDiff")) &&
+    isOptBool(prop(params, "includeFoundingUpdate")) &&
+    isOptBool(prop(params, "includeBlame")) &&
+    validSegments
+  );
+}
+
 const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
   string,
   (obj: Record<string, unknown>) => boolean
 > = new Map<string, (obj: Record<string, unknown>) => boolean>([
+  [
+    "applyDocumentSessionEdit",
+    (obj) => isValidApplySessionEditParams(prop(obj, "params")),
+  ],
+  [
+    "closeDocumentSession",
+    (obj) =>
+      isNonEmptyString(prop(obj, "localId")) &&
+      isOptBool(prop(obj, "discardUnsaved")),
+  ],
   [
     "deleteContainers",
     (obj) =>
@@ -103,6 +226,10 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
       );
     },
   ],
+  [
+    "inspectDocumentHistory",
+    (obj) => isValidInspectHistoryParams(prop(obj, "params")),
+  ],
   ["listChildContainers", (obj) => isNonEmptyString(prop(obj, "parentId"))],
   [
     "listContacts",
@@ -132,6 +259,10 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
   ["listSecurityIncidents", (obj) => isOptPosInt(prop(obj, "limit"))],
   ["listSliceRevisions", () => true],
   [
+    "openDocumentSession",
+    (obj) => isValidOpenSessionParams(prop(obj, "params")),
+  ],
+  [
     "recordContainerTombstone",
     (obj) => {
       const reason = prop(obj, "reason");
@@ -141,6 +272,13 @@ const EXTRA_METHOD_VALIDATORS: ReadonlyMap<
         isOptStr(prop(obj, "updatedAt"))
       );
     },
+  ],
+  [
+    "runIndexBackfillBatch",
+    (obj) =>
+      isOptPosInt(prop(obj, "batchLimit")) &&
+      isOptBool(prop(obj, "readOnly")) &&
+      isOptStr(prop(obj, "afterDocumentLocalId")),
   ],
   [
     "searchContainers",
