@@ -2,105 +2,52 @@ import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import {
   containers,
-  documents,
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
 import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { buildDocumentPurgeRequest } from "../../../test/helpers/documentPurge";
 import {
-  asVerifiedContainerManifest,
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import {
-  holdAccessManifestHeadForUpdate,
-  holdPostgresLock,
-  waitForPostgresLockWait,
-} from "../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { runPurgeDocumentWorkflow } from "../documents/mutations/purgeDocument";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "./readModelChanges";
+  bindBehindPurge,
+  createProfilePurgeRaceFixture,
+  expectProfileDocumentKept,
+  purgeBehindBinding,
+} from "../../../test/helpers/profilePurgeRace";
 import { runUpdateOrganizationRosterEntryWorkflow } from "./rosterMutation";
 
-async function createRaceFixture() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const organizationId = asVerifiedContainerManifest(root.bundle).state
-    .organizationId;
-  await db
-    .update(containers)
-    .set({
-      systemSlot: await deriveOrganizationRosterProfileContainerSystemSlot({
-        organizationId,
-      }),
-    })
-    .where(eq(containers.id, root.kekState.containerId));
-  const profile = await createDocument({ owner, root });
-  const purgeRequest = await buildDocumentPurgeRequest({
-    documentId: profile.id,
-    documentManifestHash: profile.manifestHash,
-    owner,
-    root,
-  });
-  return { organizationId, owner, profile, purgeRequest };
+function createRaceFixture() {
+  return createProfilePurgeRaceFixture(
+    async ({ organizationId, rootContainerId }) => {
+      await db
+        .update(containers)
+        .set({
+          systemSlot: await deriveOrganizationRosterProfileContainerSystemSlot({
+            organizationId,
+          }),
+        })
+        .where(eq(containers.id, rootContainerId));
+    },
+  );
+}
+
+type RaceFixture = Awaited<ReturnType<typeof createRaceFixture>>;
+
+function ownerRosterEntry(fixture: RaceFixture) {
+  return and(
+    eq(organizationRosterEntries.organizationId, fixture.organizationId),
+    eq(organizationRosterEntries.userId, fixture.owner.userId),
+  );
 }
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a roster binding that owns the organization lock makes a racing purge fail",
   async () => {
     const fixture = await createRaceFixture();
-    const bindingLock = await holdPostgresLock(async (tx) => {
-      expect(
-        await lockOrganizationReadModelHeadForUpdateInTransaction(
-          tx,
-          fixture.organizationId,
-        ),
-      ).toBe(true);
-      await tx
+    const purgeResult = await purgeBehindBinding(fixture, (tx) =>
+      tx
         .update(organizationRosterEntries)
         .set({ profileDocumentId: fixture.profile.id })
-        .where(
-          and(
-            eq(
-              organizationRosterEntries.organizationId,
-              fixture.organizationId,
-            ),
-            eq(organizationRosterEntries.userId, fixture.owner.userId),
-          ),
-        );
-    });
-
-    const purge = runPurgeDocumentWorkflow(db, {
-      documentId: fixture.profile.id,
-      fingerprint: fixture.owner.fingerprint,
-      request: fixture.purgeRequest,
-      userId: fixture.owner.userId,
-    }).then(
-      () => ({ kind: "fulfilled" as const }),
-      (error: unknown) => {
-        return { error, kind: "rejected" as const };
-      },
+        .where(ownerRosterEntry(fixture)),
     );
-    let synchronizationError: unknown;
-    try {
-      await waitForPostgresLockWait({
-        blockerPid: bindingLock.backendPid,
-        queryFragment: "organization_read_model_heads",
-      });
-    } catch (error) {
-      synchronizationError = error;
-    } finally {
-      await bindingLock.release();
-    }
-    const purgeResult = await purge;
-    if (synchronizationError) {
-      throw synchronizationError;
-    }
     expect(purgeResult).toMatchObject({
       error: {
         message: "Bound roster profile documents cannot be purged",
@@ -108,11 +55,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       },
       kind: "rejected",
     });
-    const [document] = await db
-      .select({ id: documents.id })
-      .from(documents)
-      .where(eq(documents.id, fixture.profile.id));
-    expect(document?.id).toBe(fixture.profile.id);
+    await expectProfileDocumentKept(fixture);
   },
   30_000,
 );
@@ -121,57 +64,15 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a purge that owns the organization lock makes a racing roster bind fail",
   async () => {
     const fixture = await createRaceFixture();
-    const documentLock = await holdAccessManifestHeadForUpdate({
-      objectId: fixture.profile.id,
-      objectKind: "document",
-    });
-
-    const purge = runPurgeDocumentWorkflow(db, {
-      documentId: fixture.profile.id,
-      fingerprint: fixture.owner.fingerprint,
-      request: fixture.purgeRequest,
-      userId: fixture.owner.userId,
-    });
-
-    let bind:
-      | ReturnType<typeof runUpdateOrganizationRosterEntryWorkflow>
-      | undefined;
-    let synchronizationError: unknown;
-    try {
-      await waitForPostgresLockWait({
-        blockerPid: documentLock.backendPid,
-        queryFragment: "access_manifest_heads",
-      });
-      bind = runUpdateOrganizationRosterEntryWorkflow(
+    const { bindResult, purgeResult } = await bindBehindPurge(fixture, () =>
+      runUpdateOrganizationRosterEntryWorkflow(
         db,
         fixture.organizationId,
         fixture.owner.userId,
         fixture.owner.userId,
         { profileDocumentId: fixture.profile.id },
-      );
-      await waitForPostgresLockWait({
-        blockerPid: documentLock.backendPid,
-        queryFragment: "organization_read_model_heads",
-      });
-    } catch (error) {
-      synchronizationError = error;
-    } finally {
-      await documentLock.release();
-    }
-    const bindResult = await (
-      bind ?? Promise.reject(synchronizationError)
-    ).then(
-      () => {
-        return { kind: "fulfilled" as const };
-      },
-      (error: unknown) => {
-        return { error, kind: "rejected" as const };
-      },
+      ),
     );
-    const purgeResult = await purge;
-    if (synchronizationError) {
-      throw synchronizationError;
-    }
     expect(purgeResult.response.documentId).toBe(fixture.profile.id);
     expect(bindResult).toMatchObject({
       error: { status: 400 },
@@ -182,12 +83,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         profileDocumentId: organizationRosterEntries.profileDocumentId,
       })
       .from(organizationRosterEntries)
-      .where(
-        and(
-          eq(organizationRosterEntries.organizationId, fixture.organizationId),
-          eq(organizationRosterEntries.userId, fixture.owner.userId),
-        ),
-      );
+      .where(ownerRosterEntry(fixture));
     expect(bindingRow?.profileDocumentId).toBeNull();
   },
   30_000,
