@@ -2,6 +2,7 @@ import type { ApiClient } from "@tearleads/api-client";
 import type {
   EncapsulationKeyPair,
   SigningKeyPair,
+  UserDeviceDescriptor,
   UserDeviceStateCheckpoint,
   UserRootIdentity,
 } from "@tearleads/crypto";
@@ -28,6 +29,11 @@ export interface DeviceEnrollmentInput {
     | undefined;
   readonly rootSigningKeyPair?: SigningKeyPair | null | undefined;
   readonly rootRecoveryKeyPair?: EncapsulationKeyPair | null | undefined;
+  /**
+   * What this install is, already prepared, sealed into its entry when the
+   * root identity adds it; none leaves the entry without one.
+   */
+  readonly descriptor?: UserDeviceDescriptor | null | undefined;
   /** False once the sign-in this enrollment belongs to has ended. */
   readonly isCurrent: () => boolean;
   /**

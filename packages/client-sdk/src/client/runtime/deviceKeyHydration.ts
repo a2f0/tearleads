@@ -1,11 +1,16 @@
 import type { ApiClient } from "@tearleads/api-client";
-import type { UserDeviceChainProgress } from "@tearleads/crypto";
+import type {
+  UserDeviceChainProgress,
+  UserDeviceDescriptor,
+} from "@tearleads/crypto";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import { isSameReadyDatabase } from "../../data/sqlite/availability/databaseUnavailable";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
+import { prepareDeviceDescriptor } from "../../workflows/shared/deviceDescriptorInput";
 import type { Identity } from "../identity";
 import {
+  createInstallDeviceHooks,
   type createUserDevices,
   type DeviceEncryptionKeyScope,
   type InstallDeviceKeyHolder,
@@ -27,20 +32,32 @@ import {
 import type { Network } from "./network";
 import type { InternalRuntime } from "./workflowRuntime";
 
+/**
+ * This install's place in its user's device chain: the hooks a sign-in uses
+ * to sign with and enroll the install, the retry of an enrollment a sign-in
+ * deferred, and the user encryption keys enrollment yields. Throws a
+ * `RangeError` for a descriptor that cannot be sealed.
+ */
 export function createTearleadsDeviceSupport(input: {
   readonly api: ApiClient;
+  /** The user this install's trust store binds a root signing key to. */
+  readonly boundUserId: (rootFingerprint: string) => Promise<string | null>;
   readonly commitAuthenticatedSession: Parameters<
     typeof createTearleadsDevicesFacade
   >[0]["commitAuthenticatedSession"];
   readonly currentScope: () => DeviceEncryptionKeyScope;
   readonly database: Database;
+  /** What this install is, as the host passed it. */
+  readonly deviceDescriptor: UserDeviceDescriptor | null | undefined;
   readonly deviceKeys: InstallDeviceKeyHolder;
   readonly getIdentity: () => Identity;
   readonly identityTrustDomain: string | null;
+  readonly log: (message: string) => void;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
   readonly session: () => Session;
 }) {
+  const descriptor = prepareDeviceDescriptor(input.deviceDescriptor);
   let internalRuntime: InternalRuntime | null = null;
   let unsubscribeNetwork: (() => void) | null = null;
   const hydrator = createUserEncryptionKeyHydrator({
@@ -51,6 +68,7 @@ export function createTearleadsDeviceSupport(input: {
       return retryInstallEnrollment({
         api: input.api,
         database: input.database,
+        descriptor,
         deviceKeys: input.deviceKeys,
         identity: input.getIdentity(),
         identityTrustDomain: input.identityTrustDomain,
@@ -92,6 +110,23 @@ export function createTearleadsDeviceSupport(input: {
       hydrator.dispose();
     },
     hydrator,
+    installHooks: createInstallDeviceHooks({
+      api: input.api,
+      boundUserId: input.boundUserId,
+      database: input.database,
+      descriptor,
+      identityTrustDomain: input.identityTrustDomain,
+      log: input.log,
+      onEnrollmentDeferred: (scope) =>
+        hydrator.scheduleDeferredEnrollmentRetry(scope),
+      onUserEncryptionKeysChanged: (scope, secretKeys) => {
+        input.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope);
+        if (secretKeys.length > 0) {
+          hydrator.notifyEnrolledKeysReady(scope, secretKeys.length);
+        }
+      },
+      session: input.session,
+    }),
   };
 }
 
