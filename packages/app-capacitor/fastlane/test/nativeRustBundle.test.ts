@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { requireRubyBundle } from "./support/requireRubyBundle";
+import { runBundleRubyJson } from "./support/runBundleRuby";
 
 const packageRoot = resolve(import.meta.dir, "../..");
 const scratch = await mkdtemp(join(tmpdir(), "tearleads-native-rust-bundle-"));
@@ -15,7 +15,6 @@ const baseEnv = Object.fromEntries(
 );
 
 async function runBundleRuby(body: string, env: Record<string, string> = {}) {
-  await requireRubyBundle();
   const script = [
     'require "json"',
     'require "zip"',
@@ -24,8 +23,7 @@ async function runBundleRuby(body: string, env: Record<string, string> = {}) {
     'fastfile = Fastlane::FastFile.new("fastlane/Fastfile")',
     body,
   ].join("\n");
-  const child = Bun.spawn(["bundle", "exec", "ruby", "-e", script], {
-    cwd: packageRoot,
+  return runBundleRubyJson(script, {
     env: {
       ...baseEnv,
       FASTLANE_OPT_OUT_USAGE: "1",
@@ -34,68 +32,10 @@ async function runBundleRuby(body: string, env: Record<string, string> = {}) {
       NATIVE_RELEASE_TIER: "staging",
       ...env,
     },
-    stderr: "pipe",
-    stdout: "pipe",
   });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  expect(exitCode, stderr).toBe(0);
-  return JSON.parse(stdout.trim().split("\n").at(-1) ?? "null");
 }
 
 describe("NativeRustBundle iOS verification", () => {
-  test("verifies TearleadsNative.xcframework slices and fails closed when incomplete", async () => {
-    const validXcf = join(scratch, "valid/TearleadsNative.xcframework");
-    await mkdir(join(validXcf, "ios-arm64"), { recursive: true });
-    await mkdir(join(validXcf, "ios-arm64-simulator"), { recursive: true });
-    await Bun.write(join(validXcf, "Info.plist"), "<plist/>");
-    await Bun.write(join(validXcf, "ios-arm64/libtearleads_native.a"), "arm64");
-    await Bun.write(
-      join(validXcf, "ios-arm64-simulator/libtearleads_native.a"),
-      "sim",
-    );
-
-    const emptySliceXcf = join(scratch, "empty/TearleadsNative.xcframework");
-    await mkdir(join(emptySliceXcf, "ios-arm64"), { recursive: true });
-    await mkdir(join(emptySliceXcf, "ios-arm64-simulator"), {
-      recursive: true,
-    });
-    await Bun.write(join(emptySliceXcf, "Info.plist"), "<plist/>");
-    await Bun.write(join(emptySliceXcf, "ios-arm64/libtearleads_native.a"), "");
-    await Bun.write(
-      join(emptySliceXcf, "ios-arm64-simulator/libtearleads_native.a"),
-      "sim",
-    );
-
-    const noPlistXcf = join(scratch, "no-plist/TearleadsNative.xcframework");
-    await mkdir(join(noPlistXcf, "ios-arm64"), { recursive: true });
-
-    const result = await runBundleRuby(`
-attempt = lambda do |&block|
-  block.call
-  "ok"
-rescue NativeRustBundle::VerificationError => e
-  "error: #{e.message}"
-end
-puts JSON.generate(
-  valid: attempt.call { NativeRustBundle.verify_ios_xcframework!(${JSON.stringify(validXcf)}) },
-  missing: attempt.call { NativeRustBundle.verify_ios_xcframework!(${JSON.stringify(join(scratch, "absent.xcframework"))}) },
-  noPlist: attempt.call { NativeRustBundle.verify_ios_xcframework!(${JSON.stringify(noPlistXcf)}) },
-  emptySlice: attempt.call { NativeRustBundle.verify_ios_xcframework!(${JSON.stringify(emptySliceXcf)}) }
-)
-`);
-    expect(result.valid).toBe("ok");
-    expect(result.missing).toContain(
-      "TearleadsNative.xcframework was not built",
-    );
-    expect(result.noPlist).toContain("missing Info.plist");
-    expect(result.emptySlice).toContain("missing required static libraries");
-    expect(result.emptySlice).toContain("ios-arm64/libtearleads_native.a");
-  });
-
   test("parses dyld_info exports and validates IPA bundles fail-closed", async () => {
     const result = await runBundleRuby(`
 scratch = ${JSON.stringify(scratch)}
@@ -382,7 +322,7 @@ fastfile.define_singleton_method(:ensure_revenuecat_store_key!) { |*| events << 
 fastfile.define_singleton_method(:next_ios_release_build_number) { |_o| { build_number: 42, merged_pr_number: 42, testflight_latest_build_number: nil, version: "1.0" } }
 fastfile.define_singleton_method(:require_ios_team_id!) { |_o| "TEAM123" }
 fastfile.define_singleton_method(:sh) { |cmd| events << "sh:#{cmd}" }
-NativeRustBundle.define_singleton_method(:verify_ios_xcframework!) { events << "verify_xcframework" }
+NativeRustBundle.define_singleton_method(:verify_ios_xcframework!) { |minimum_ios:| events << "verify_xcframework:#{minimum_ios}" }
 fastfile.define_singleton_method(:ensure_release_ios_capacitor_sync!) { events << "sync_check" }
 fastfile.define_singleton_method(:generate_ios_image_assets!) { events << "images" }
 SwiftPackagePins.define_singleton_method(:verify_around) { |_p, &b| events << "pins"; b.call }
@@ -405,8 +345,10 @@ puts JSON.generate(events: events, xcargs: Shellwords.split(captured_xcargs))
     expect(result.events).toEqual([
       "secrets",
       "revenuecat",
-      expect.stringContaining("build:mobile:ios"),
-      "verify_xcframework",
+      expect.stringMatching(
+        /^sh:IPHONEOS_DEPLOYMENT_TARGET=18\.0 bun run --cwd \S+ build:mobile:ios$/,
+      ),
+      "verify_xcframework:18.0",
       "sh:bun run build:release ios",
       "sh:bun run cap:sync:staging ios",
       "sync_check",

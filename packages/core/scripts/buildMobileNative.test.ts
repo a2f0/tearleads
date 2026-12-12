@@ -24,7 +24,7 @@ printf 'xcrun %s\\n' "$*" >> "$STUB_LOG"
 printf '/xcode/%s/clang\\n' "$2"
 `,
   cargo: `#!/bin/sh
-printf 'cargo %s device=%s simulator=%s\\n' "$*" "\${CC_aarch64_apple_ios:-}" "\${CC_aarch64_apple_ios_sim:-}" >> "$STUB_LOG"
+printf 'cargo %s device=%s simulator=%s ios=%s\\n' "$*" "\${CC_aarch64_apple_ios:-}" "\${CC_aarch64_apple_ios_sim:-}" "\${IPHONEOS_DEPLOYMENT_TARGET:-}" >> "$STUB_LOG"
 `,
   xcodebuild: "#!/bin/sh\nprintf 'xcodebuild\\n' >> \"$STUB_LOG\"\n",
 };
@@ -70,19 +70,35 @@ function buildIos(env: Record<string, string> = {}) {
   };
 }
 
-test("both iOS targets compile C with Xcode's clang", () => {
+const COMPILERS =
+  "device=/xcode/iphoneos/clang simulator=/xcode/iphonesimulator/clang";
+
+function cargoCalls(deploymentTarget: string) {
+  return ["aarch64-apple-ios", "aarch64-apple-ios-sim"].map(
+    (target) =>
+      `cargo rustc --locked --profile release-native -p tearleads-native --target ${target} --crate-type staticlib ${COMPILERS} ios=${deploymentTarget}`,
+  );
+}
+
+test("both iOS targets compile C with Xcode's clang for the App's iOS", () => {
   const result = buildIos();
 
   expect(result.exitCode, result.stderr).toBe(0);
-  const compilers =
-    "device=/xcode/iphoneos/clang simulator=/xcode/iphonesimulator/clang";
   expect(result.calls).toEqual([
     "xcrun --sdk iphoneos --find clang",
     "xcrun --sdk iphonesimulator --find clang",
-    `cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios --crate-type staticlib ${compilers}`,
-    `cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios-sim --crate-type staticlib ${compilers}`,
+    ...cargoCalls("18.0"),
     "xcodebuild",
   ]);
+});
+
+test("a caller's deployment target replaces the default", () => {
+  const result = buildIos({ IPHONEOS_DEPLOYMENT_TARGET: "17.2" });
+
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.calls.filter((call) => call.startsWith("cargo "))).toEqual(
+    cargoCalls("17.2"),
+  );
 });
 
 test("a missing Xcode clang stops the build before cargo runs", () => {

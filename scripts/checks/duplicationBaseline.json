@@ -52,7 +52,7 @@
     "packages/api/test/helpers/registration": 297,
     "packages/app-capacitor/android/app/src/main/java/com/tearleads/app": 361,
     "packages/app-capacitor/android/app/src/test/java/com/tearleads/app": 220,
-    "packages/app-capacitor/fastlane/test": 247,
+    "packages/app-capacitor/fastlane/test": 219,
     "packages/app-capacitor/ios/App/TearleadsEngineState/Sources/TearleadsEngineState": 442,
     "packages/app-capacitor/ios/App/TearleadsEngineState/Tests/TearleadsEngineStateTests": 200,
     "packages/app-capacitor/src/billing": 260,

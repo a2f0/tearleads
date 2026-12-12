@@ -2,6 +2,7 @@
 
 require 'security'
 require 'shellwords'
+require_relative '../lib/ios_minimum_os'
 require_relative '../lib/ios_signing_keychain'
 require_relative '../lib/lane_options'
 require_relative '../lib/merged_release_pr'
@@ -331,10 +332,16 @@ def ensure_release_ios_capacitor_sync!
   )
 end
 
+# Builds TearleadsNative.xcframework for the oldest iOS the App target supports,
+# then checks that no object in it needs a newer one.
 def build_ios_native_rust_library!
-  sh("bun run --cwd #{Shellwords.escape(CORE_PACKAGE_DIR)} build:mobile:ios")
-  NativeRustBundle.verify_ios_xcframework!
-rescue NativeRustBundle::VerificationError => e
+  minimum_ios = IosMinimumOs.app_deployment_target(IOS_PROJECT_PATH, IOS_TARGET, IOS_CONFIGURATION)
+  sh(
+    "IPHONEOS_DEPLOYMENT_TARGET=#{Shellwords.escape(minimum_ios)} " \
+    "bun run --cwd #{Shellwords.escape(CORE_PACKAGE_DIR)} build:mobile:ios"
+  )
+  NativeRustBundle.verify_ios_xcframework!(minimum_ios: minimum_ios)
+rescue IosMinimumOs::Error, NativeRustBundle::VerificationError => e
   UI.user_error!(e.message)
 end
 
