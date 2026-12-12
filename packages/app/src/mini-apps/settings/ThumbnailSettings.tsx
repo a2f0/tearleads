@@ -50,7 +50,6 @@ export function ThumbnailSettingsPanel({
       <legend>Thumbnails</legend>
       <label className="thumbnail-settings-toggle" htmlFor={switchId}>
         <MiniAppCheckbox
-          aria-checked={enabled}
           aria-describedby={hintId}
           checked={enabled}
           id={switchId}

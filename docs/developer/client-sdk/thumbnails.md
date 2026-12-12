@@ -72,7 +72,7 @@ Reclaiming an orphaned attachment deletes its thumbnails with it.
 | Member | What it does |
 | --- | --- |
 | `read(storageKey, size)` | Returns an `AttachmentThumbnail` (`bytes` and `mimeType`) or `null` |
-| `subscribeChanges(listener)` | Calls the listener with a storage key whose thumbnails were drawn or deleted |
+| `subscribeChanges(listener)` | Calls the listener with a storage key whose thumbnails were drawn or deleted, or with `null` when a database opened or closed, so every earlier read is out of date |
 | `backfill` | A `ThumbnailBackfillPhase`: `off`, `waiting` for a database, `running` with `done` and `total`, or `idle` |
 | `enabled` | The current setting |
 | `subscribe(listener)` | Calls the listener when the setting or the backfill phase changes |
@@ -94,16 +94,22 @@ the bytes were sniffed as, never the declared type.
   One that is malformed, or declares more than 64 megapixels
   (`MAX_THUMBNAIL_SOURCE_PIXELS`, about 256 MB as RGBA), gets `null`: a
   small file can claim an enormous image, and decoding it on every launch's
-  backfill would exhaust the tab's memory. The rest decode with
+  backfill would exhaust the tab's memory. A GIF's first frame counts where
+  it reaches past the declared screen. The rest decode with
   `createImageBitmap`, off the main thread.
 - **PDFs** load pdf.js on first use, parse in its worker with XFA off, and draw
   the first page once at the largest edge. Embedded images over the same pixel
   limit are skipped (`maxImageSize`). pdf.js 6 runs no document scripts and
-  compiles no fonts with `eval`. Damaged and password-protected files get
-  `null`; a worker that failed to load throws, so the next pass tries again.
+  compiles no fonts with `eval`. A file pdf.js cannot open
+  (`InvalidPDFException`, `PasswordException`), and one that opens without
+  a drawable first page (no pages, a broken page tree), gets `null`; any
+  other failure to open, such as a worker that failed to load, throws, so the
+  next pass tries again.
 
 Each size is encoded as WebP, or PNG where the browser cannot encode WebP.
-Only data a decoder rejects as undecodable is recorded as unrenderable. A
+Only data a decoder rejects as undecodable (`InvalidStateError`, or the
+`EncodingError` and `NotSupportedError` some engines use) is recorded as
+unrenderable. A
 canvas the browser will not give or encode, sizes it encodes differently, or
 another decode failure is the browser's doing, usually a brief memory
 shortage, so it throws and a later pass tries again.
@@ -116,7 +122,8 @@ While a backfill runs, the switch shows its progress.
 
 Displays read a thumbnail with
 [`useCachedThumbnailUrl`](../../../packages/app/src/providers/sdk/thumbnails/useCachedThumbnailUrl.ts),
-which reads again when `subscribeChanges` names the source. Without one, a
+which reads again when `subscribeChanges` names the source or reports a
+database change (`null`). Without one, a
 display shows what it did before: the blob list shows a small image's own
 bytes, and a file-type icon for anything else.
 

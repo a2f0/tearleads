@@ -2,10 +2,20 @@ import type { RenderedBlobThumbnails } from "@tearleads/client-sdk";
 import { encodeThumbnails } from "./thumbnailCanvas";
 import { isDecodableImageSize, readImageSize } from "./thumbnailImageSize";
 
-// Browsers reject undecodable image data with this name; any other failure
-// (such as running short of memory) may pass on a later try.
+// The names browsers reject undecodable or unsupported image data with: the
+// specification's `InvalidStateError`, and the `EncodingError` and
+// `NotSupportedError` some engines use. Any other failure (such as running
+// short of memory) may pass on a later try.
+const UNDECODABLE_IMAGE_ERRORS = new Set([
+  "EncodingError",
+  "InvalidStateError",
+  "NotSupportedError",
+]);
+
 function isUndecodable(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "InvalidStateError";
+  return (
+    error instanceof DOMException && UNDECODABLE_IMAGE_ERRORS.has(error.name)
+  );
 }
 
 /**
