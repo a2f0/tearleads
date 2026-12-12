@@ -1,11 +1,12 @@
 //! Registry and lifecycle coordinator for open interactive CRDT document
 //! sessions keyed by `local_id` ([`DocumentSessionManager`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_client::repos::documents::{get_document, get_document_projection};
+use tearleads_core::canonical::StringMap;
 
 use crate::materializer::ProjectionSliceChanges;
 
@@ -41,7 +42,7 @@ pub struct ApplySessionEditRequest<'a> {
 /// keeping live `LoroDoc`s hot across rapid interactive edits.
 #[derive(Debug, Default)]
 pub struct DocumentSessionManager {
-    sessions: BTreeMap<String, DocumentSession>,
+    sessions: StringMap<DocumentSession>,
 }
 
 impl DocumentSessionManager {
@@ -118,18 +119,18 @@ impl DocumentSessionManager {
     ) -> Vec<(String, EditingError)> {
         let mut to_close = Vec::new();
         let mut failures = Vec::new();
-        for (local_id, session) in &mut self.sessions {
+        self.sessions.for_each_mut(|local_id, session| {
             match session.refresh_from_storage(storage) {
                 Ok(true) => {}
-                Ok(false) => to_close.push(local_id.clone()),
+                Ok(false) => to_close.push(local_id.to_owned()),
                 Err(err) => {
                     if !session.unsaved_local_edits() && is_backfill_document_decode_error(&err) {
-                        to_close.push(local_id.clone());
+                        to_close.push(local_id.to_owned());
                     }
-                    failures.push((local_id.clone(), err));
+                    failures.push((local_id.to_owned(), err));
                 }
             }
-        }
+        });
         for local_id in to_close {
             self.sessions.remove(&local_id);
         }

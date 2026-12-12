@@ -188,7 +188,9 @@ pub fn user_key_envelopes_matching_state(
         );
     }
     let mut devices: Vec<_> = state.devices.iter().collect();
-    devices.sort_by(|left, right| compare_canonical_strings(&left.device_id, &right.device_id));
+    crate::canonical::sort_stable_by(&mut devices, |left, right| {
+        compare_canonical_strings(&left.device_id, &right.device_id)
+    });
     let expected = devices
         .into_iter()
         .map(|device| {

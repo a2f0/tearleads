@@ -98,7 +98,7 @@ fn find_match_spans(chars: &[char], terms: &[String]) -> Vec<MatchSpan> {
     if raw_spans.is_empty() {
         return raw_spans;
     }
-    raw_spans.sort_by_key(|span| span.start);
+    tearleads_core::canonical::sort_stable_by_key(&mut raw_spans, |span| span.start);
     let mut merged: Vec<MatchSpan> = Vec::with_capacity(raw_spans.len());
     for span in raw_spans {
         if let Some(prev) = merged.last_mut()

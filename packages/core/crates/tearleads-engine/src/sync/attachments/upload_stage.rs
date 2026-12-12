@@ -31,7 +31,7 @@ use super::wire_types::{
 
 const PART_GRANT_EXPIRY_SAFETY_MARGIN_MS: u64 = 30_000;
 
-fn is_part_grant_fresh(grant: &MultipartPartUploadGrantWire, now_ms: u64) -> bool {
+pub(crate) fn is_part_grant_fresh(grant: &MultipartPartUploadGrantWire, now_ms: u64) -> bool {
     let Some((expires_secs, expires_nanos)) = parse_iso8601_utc_nanos(&grant.expires_at) else {
         return false;
     };
@@ -210,7 +210,7 @@ where
     )
 }
 
-fn persist_stage_id<S: StoragePort + ?Sized>(
+pub(crate) fn persist_stage_id<S: StoragePort + ?Sized>(
     storage: &mut S,
     pending: &mut PendingAttachmentRecord,
     expected_blob_id: &str,
@@ -300,14 +300,14 @@ where
     Ok(parts_uploaded)
 }
 
-pub(super) struct ResolvedUploadIdentity {
-    pub(super) blob_id: String,
-    pub(super) content_key: Zeroizing<[u8; 32]>,
-    pub(super) nonce_seed: [u8; 12],
-    pub(super) content_key_epoch: u32,
+pub(crate) struct ResolvedUploadIdentity {
+    pub(crate) blob_id: String,
+    pub(crate) content_key: Zeroizing<[u8; 32]>,
+    pub(crate) nonce_seed: [u8; 12],
+    pub(crate) content_key_epoch: u32,
 }
 
-pub(super) fn ensure_persisted_upload_identity<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub(crate) fn ensure_persisted_upload_identity<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
     pending: &mut PendingAttachmentRecord,
@@ -362,7 +362,7 @@ pub(super) fn ensure_persisted_upload_identity<S: StoragePort + ?Sized, R: RngPo
     }))
 }
 
-fn create_fresh_upload_identity<R: RngPort + ?Sized>(
+pub(crate) fn create_fresh_upload_identity<R: RngPort + ?Sized>(
     rng: &mut R,
     plaintext_sha256: &str,
 ) -> Result<StagedAttachmentUpload, SyncError> {

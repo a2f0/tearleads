@@ -55,7 +55,7 @@ impl<'t> DocumentPurgeAccessEventBody<'t> {
             return missing("document purge authorization path hashes are required");
         }
         let mut distinct = hashes.clone();
-        distinct.sort_unstable();
+        crate::canonical::sort_stable(&mut distinct);
         distinct.dedup();
         if distinct.len() != hashes.len() {
             return refuse(
@@ -158,7 +158,7 @@ fn assert_dependencies(
         return missing("document purge authorization path does not end at its container head");
     }
     let mut expected = hashes.clone();
-    expected.sort_unstable();
+    crate::canonical::sort_stable(&mut expected);
     let cited = list(event.dependency_manifest_hashes)?;
     if cited.len() != expected.len()
         || cited

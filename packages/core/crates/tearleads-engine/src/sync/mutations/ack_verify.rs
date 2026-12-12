@@ -241,7 +241,7 @@ pub(super) fn expected_targets_json(wraps: &[Value]) -> Result<Vec<Value>, SyncE
             }),
         ));
     }
-    rows.sort_by(|(a, _), (b, _)| {
+    tearleads_core::canonical::sort_stable_by(&mut rows, |(a, _), (b, _)| {
         compare_canonical_strings(&a.0, &b.0)
             .then_with(|| compare_canonical_strings(&a.1, &b.1))
             .then_with(|| compare_canonical_strings(&a.2, &b.2))

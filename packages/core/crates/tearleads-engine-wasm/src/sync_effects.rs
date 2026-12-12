@@ -15,6 +15,8 @@ use tearleads_engine::sync::containers::{
 };
 use tearleads_engine::sync::coordinator::SyncEngine;
 use tearleads_engine::sync::document_sync_wire::DocumentPullFrontier;
+use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
+use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 
 use crate::remote_tape::{RecordedHttpStep, RemoteWorkflowOpState, http_request_digest};
 
@@ -77,12 +79,38 @@ pub(crate) struct DocumentAttachmentsOpState {
     pub(crate) cancelled: bool,
 }
 
+/// In-flight state for a step-driven live `DocumentSync` lane pass.
+#[derive(Debug)]
+pub(crate) struct DocumentSyncOpState {
+    pub(crate) request_id: u64,
+    pub(crate) admitted_key: String,
+    pub(crate) admitted_token: u64,
+    pub(crate) local_id: String,
+    pub(crate) document_id: String,
+    pub(crate) machine: DocumentSyncStepMachine,
+    pub(crate) cancelled: bool,
+}
+
+/// In-flight state for a step-driven live `AttachmentSync` lane pass.
+#[derive(Debug)]
+pub(crate) struct AttachmentSyncOpState {
+    pub(crate) request_id: u64,
+    pub(crate) admitted_key: String,
+    pub(crate) admitted_token: u64,
+    pub(crate) local_id: String,
+    pub(crate) document_id: String,
+    pub(crate) machine: AttachmentSyncStepMachine,
+    pub(crate) cancelled: bool,
+}
+
 /// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.
 #[derive(Debug)]
 pub(crate) enum PendingHttpOp {
     MintWsTicket { request_id: u64 },
     ParentLanePage(Box<ParentLanePageState>),
     DocumentLanePage(Box<DocumentLanePageState>),
+    DocumentSync(Box<DocumentSyncOpState>),
+    AttachmentSync(Box<AttachmentSyncOpState>),
     DocumentPullPage(Box<DocumentPullOpState>),
     PurgeProofFetch(Box<PurgeProofOpState>),
     ContainerProjectionsQuery(Box<ContainerProjectionsOpState>),
@@ -97,6 +125,8 @@ impl PendingHttpOp {
             Self::MintWsTicket { request_id } | Self::Logout { request_id } => *request_id,
             Self::ParentLanePage(p) => p.request_id,
             Self::DocumentLanePage(d) => d.request_id,
+            Self::DocumentSync(d) => d.request_id,
+            Self::AttachmentSync(a) => a.request_id,
             Self::DocumentPullPage(p) => p.request_id,
             Self::PurgeProofFetch(p) => p.request_id,
             Self::ContainerProjectionsQuery(q) => q.request_id,

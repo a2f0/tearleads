@@ -2445,6 +2445,7 @@ dependencies = [
 name = "tearleads-engine-wasm"
 version = "0.1.0"
 dependencies = [
+ "log",
  "loro",
  "serde_json",
  "tearleads-client",
@@ -2452,6 +2453,7 @@ dependencies = [
  "tearleads-engine",
  "tearleads-sqlite",
  "tearleads-viewmodels",
+ "tracing",
  "zeroize",
 ]
 

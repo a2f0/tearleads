@@ -22,11 +22,10 @@ const fn write_access_str(access: DocumentSessionWriteAccess) -> &'static str {
 fn encode_rows(rows: &[DocumentRow]) -> Vec<Value> {
     rows.iter()
         .map(|row| {
-            let rf: Map<String, Value> = row
-                .fields
-                .iter()
-                .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-                .collect();
+            let mut rf = Map::new();
+            for (k, v) in &row.fields {
+                rf.insert(k.clone(), Value::String(v.clone()));
+            }
             json!({
                 "id": row.id,
                 "fields": rf,
@@ -69,11 +68,10 @@ fn encode_validation_issues(issues: &[DocumentFieldValidationIssue]) -> Vec<Valu
 }
 
 pub(crate) fn encode_session_snapshot(snap: &DocumentSessionSnapshot) -> Value {
-    let fields: Map<String, Value> = snap
-        .structured_fields
-        .iter()
-        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-        .collect();
+    let mut fields = Map::new();
+    for (k, v) in &snap.structured_fields {
+        fields.insert(k.clone(), Value::String(v.clone()));
+    }
     json!({
         "localId": snap.local_id,
         "documentId": snap.document_id,

@@ -16,6 +16,24 @@ mod wire_http;
 mod wire_parse;
 mod wire_types;
 
+pub(crate) use self::hydrate::{decrypt_verified_binding_bytes, should_hydrate_slot};
+pub(crate) use self::upload::persist_bound_attachment;
+pub(crate) use self::upload_bind::{
+    PreparedBindEnvelope, assert_bind_ack_matches, build_signed_bind_envelope,
+};
+pub(crate) use self::upload_stage::{
+    create_fresh_upload_identity, ensure_persisted_upload_identity, is_part_grant_fresh,
+    persist_stage_id,
+};
+pub(crate) use self::verify_anchor::verify_self_authored_adopted_binding;
+pub(crate) use self::wire_http::{
+    parse_blob_attachment_bind_ack, parse_document_attachments_list,
+    verify_blob_attachment_detach_ack,
+};
+pub(crate) use self::wire_parse::{
+    parse_download_descriptor, parse_multipart_stage, parse_part_grant,
+};
+
 pub use self::detach::{DetachReconcileReport, reconcile_removed_attachment_slots};
 pub use self::envelope::{
     BlobEncryptionPlan, ParsedBlobV2Envelope, decrypt_blob_v2_bytes, parse_blob_v2_envelope,

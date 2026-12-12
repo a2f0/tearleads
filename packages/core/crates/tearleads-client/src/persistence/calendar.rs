@@ -227,7 +227,9 @@ pub fn normalize_calendar_exdates(exdates: &[String]) -> Vec<String> {
         }
     }
     let mut out: Vec<String> = unique.into_iter().collect();
-    out.sort_by(|left, right| compare_canonical_strings(left, right));
+    tearleads_core::canonical::sort_stable_by(&mut out, |left, right| {
+        compare_canonical_strings(left, right)
+    });
     out
 }
 

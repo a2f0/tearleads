@@ -282,7 +282,7 @@ fn close_causal_cut(
             ctr = next_ctr;
         }
     }
-    above.sort_by_key(|c| c.lamport);
+    tearleads_core::canonical::sort_stable_by_key(&mut above, |c| c.lamport);
 
     for change in above {
         if change.id.counter >= kept.get(&change.id.peer).copied().unwrap_or(0) {
@@ -353,7 +353,7 @@ fn compute_known_committed(
 }
 
 fn vv_to_map(vv: &VersionVector) -> BTreeMap<PeerID, i32> {
-    vv.iter().map(|(&p, &c)| (p, c)).collect()
+    tearleads_core::canonical::collect_btree_map(vv.iter().map(|(&p, &c)| (p, c)))
 }
 
 fn map_to_vv(map: &BTreeMap<PeerID, i32>) -> VersionVector {
@@ -367,11 +367,11 @@ fn map_to_vv(map: &BTreeMap<PeerID, i32>) -> VersionVector {
 }
 
 fn encode_map_vv(map: &BTreeMap<PeerID, i32>) -> Result<String, SyncError> {
-    let string_map: BTreeMap<String, i32> = map
-        .iter()
-        .filter(|&(_, &c)| c > 0)
-        .map(|(&p, &c)| (p.to_string(), c))
-        .collect();
+    let string_map: BTreeMap<String, i32> = tearleads_core::canonical::collect_btree_map(
+        map.iter()
+            .filter(|&(_, &c)| c > 0)
+            .map(|(&p, &c)| (p.to_string(), c)),
+    );
     if string_map.is_empty() {
         Ok(encode_encoded_version_vector(&VersionVector::new()))
     } else {

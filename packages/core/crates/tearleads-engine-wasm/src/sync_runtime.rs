@@ -14,14 +14,16 @@ use tearleads_engine::sync::auth::logout_session;
 use tearleads_engine::sync::coordinator::{
     SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle, classify_sync_error,
 };
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SessionContext;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::realtime::{RealtimeConnectionState, RealtimeOutcomeKind};
-use tearleads_engine::sync::ws_codec::resolve_ws_ticket;
 
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
 use crate::remote_secrets::SensitiveWorkflowStash;
+use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{
     EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
 };
@@ -41,6 +43,7 @@ const fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 pub(crate) struct WasmSyncRuntime {
     pub(crate) engine: SyncEngine,
     pub(crate) driver: WasmSyncDriverState,
+    pub(crate) executor: Option<DefaultSyncLaneExecutor>,
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
     pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
@@ -51,6 +54,7 @@ impl WasmSyncRuntime {
         Self {
             engine: SyncEngine::new(config),
             driver: WasmSyncDriverState::new(),
+            executor: None,
             pending_document_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
             sensitive_workflow_results: SensitiveWorkflowStash::default(),
@@ -67,7 +71,8 @@ impl WasmSyncRuntime {
             .set_session(session)
             .map_err(|e| ("sync_error", e.to_string()))?;
         if session_actor_changed {
-            // Wipe any unclaimed sensitive workflow results from a prior session/pre-login state.
+            // Wipe prior session credentials & unclaimed sensitive workflow results.
+            self.executor = None;
             self.sensitive_workflow_results.clear();
         }
         let mut ignored = Vec::new();
@@ -92,15 +97,20 @@ impl WasmSyncRuntime {
         self.engine.request_attachment_sync(local_id, document_id);
     }
 
-    pub(crate) fn step<H: EngineHostCallbacks>(&mut self, host: &H) -> Value {
+    pub(crate) fn step<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+    ) -> Value {
         let mut effects = Vec::new();
-        self.pump_effects(host, &mut effects);
+        self.pump_effects(host, blob_encryption, &mut effects);
         self.status_json(&effects)
     }
 
     pub(crate) fn on_ws_open<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
     ) -> Result<Value, (&'static str, String)> {
         self.engine
             .ensure_active()
@@ -134,7 +144,7 @@ impl WasmSyncRuntime {
         match open_res {
             Ok(()) => {
                 self.engine.record_lane_refusal("realtime:open", None);
-                self.pump_effects(host, &mut effects);
+                self.pump_effects(host, blob_encryption, &mut effects);
             }
             Err(err) => {
                 self.engine
@@ -148,6 +158,7 @@ impl WasmSyncRuntime {
     pub(crate) fn on_ws_frame<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
         text: &str,
     ) -> Result<Value, (&'static str, String)> {
         self.engine
@@ -190,7 +201,7 @@ impl WasmSyncRuntime {
                 if !slices.is_empty() {
                     effects.push(HostEffect::InvalidateSlices { slice_keys: slices });
                 }
-                self.pump_effects(host, &mut effects);
+                self.pump_effects(host, blob_encryption, &mut effects);
             }
             Err(err) => {
                 self.engine
@@ -221,12 +232,17 @@ impl WasmSyncRuntime {
         self.status_json(&effects)
     }
 
-    pub(crate) fn on_timer<H: EngineHostCallbacks>(&mut self, host: &H, timer_id: u64) -> Value {
+    pub(crate) fn on_timer<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        timer_id: u64,
+    ) -> Value {
         if !self.driver.consume_fired_timer(timer_id) {
             return self.status_json(&[]);
         }
         let mut effects = Vec::new();
-        self.pump_effects(host, &mut effects);
+        self.pump_effects(host, blob_encryption, &mut effects);
         self.status_json(&effects)
     }
 
@@ -267,6 +283,10 @@ impl WasmSyncRuntime {
                 });
             }
         }
+        self.executor = None;
+        self.pending_document_syncs.clear();
+        self.pending_attachment_syncs.clear();
+        *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.sensitive_workflow_results.clear();
         self.engine.enter_logged_out();
         self.status_json_with_workflow(&effects, cancelled_workflow.as_ref())
@@ -275,6 +295,7 @@ impl WasmSyncRuntime {
     pub(crate) fn deliver_http<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
         request_id: u64,
         response: Result<HttpResponse, PortError>,
     ) -> Value {
@@ -295,6 +316,20 @@ impl WasmSyncRuntime {
                 self.finish_document_lane_page(host, *page, response, &mut effects);
                 None
             }
+            PendingHttpOp::DocumentSync(doc_op) => {
+                self.finish_live_document_sync(host, *doc_op, response, &mut effects);
+                None
+            }
+            PendingHttpOp::AttachmentSync(att_op) => {
+                self.finish_live_attachment_sync(
+                    host,
+                    blob_encryption,
+                    *att_op,
+                    response,
+                    &mut effects,
+                );
+                None
+            }
             PendingHttpOp::DocumentPullPage(op) => {
                 Some(self.finish_document_pull_page(host, &op, response))
             }
@@ -313,7 +348,7 @@ impl WasmSyncRuntime {
             PendingHttpOp::Logout { .. } => None,
         };
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
-            self.pump_effects(host, &mut effects);
+            self.pump_effects(host, blob_encryption, &mut effects);
         }
         self.status_json_with_workflow(&effects, workflow_result.as_ref())
     }
@@ -360,7 +395,12 @@ impl WasmSyncRuntime {
         );
     }
 
-    fn pump_effects<H: EngineHostCallbacks>(&mut self, host: &H, effects: &mut Vec<HostEffect>) {
+    fn pump_effects<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        effects: &mut Vec<HostEffect>,
+    ) {
         let now_ms = host.now_ms();
         if self.engine.lifecycle() != SyncEngineLifecycle::Active || self.engine.session().is_none()
         {
@@ -386,105 +426,9 @@ impl WasmSyncRuntime {
                 {
                     self.engine.request_container_crawl(None);
                 }
-                self.try_admit_next_lane(host, now_ms, effects);
+                self.try_admit_next_lane(host, blob_encryption, now_ms, effects);
             }
         }
         self.reconcile_wakeup_timer(now_ms, effects);
-    }
-
-    fn try_start_realtime_connect(&mut self, now_ms: u64, effects: &mut Vec<HostEffect>) {
-        let RealtimeConnectionState::Disconnected {
-            next_reconnect_at_ms,
-            ..
-        } = *self.engine.realtime().connection_state()
-        else {
-            return;
-        };
-        if now_ms < next_reconnect_at_ms {
-            return;
-        }
-        let clock = FixedClock(now_ms);
-        let mut http = StepHttpPort::capture();
-        let Ok(mut client) = self.engine.http_client(&mut http, &clock) else {
-            return;
-        };
-        let ticket_res = resolve_ws_ticket(&mut client);
-        let api_origin = client.api_origin().to_owned();
-        let updated_session = client.session().cloned();
-        drop(client);
-        if let Some(request) = http.take_captured() {
-            let request_id = self.driver.alloc_request_id();
-            self.driver.transition(
-                DriverEvent::StartHttp(PendingHttpOp::MintWsTicket { request_id }),
-                effects,
-            );
-            effects.push(HostEffect::SendHttp {
-                request_id,
-                request,
-            });
-            return;
-        }
-        self.engine.replace_session_snapshot(updated_session);
-        self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
-    }
-
-    fn finish_mint_ws_ticket<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        response: Result<HttpResponse, PortError>,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        let now_ms = host.now_ms();
-        let clock = FixedClock(now_ms);
-        let mut http = StepHttpPort::replay(response);
-        let mut client = match self.engine.http_client(&mut http, &clock) {
-            Ok(c) => c,
-            Err(err) => {
-                self.engine.realtime_mut().record_connect_failure(now_ms);
-                self.engine
-                    .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
-                return;
-            }
-        };
-        let ticket_res = resolve_ws_ticket(&mut client);
-        let api_origin = client.api_origin().to_owned();
-        let updated_session = client.session().cloned();
-        drop(client);
-        self.engine.replace_session_snapshot(updated_session);
-        self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
-    }
-
-    fn apply_resolved_ws_ticket(
-        &mut self,
-        api_origin: &str,
-        ticket_res: Result<String, tearleads_engine::sync::SyncError>,
-        now_ms: u64,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        let outcome = match ticket_res {
-            Ok(ticket) => {
-                let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-                let res = self
-                    .engine
-                    .realtime_mut()
-                    .connect_with_ticket(api_origin, &ticket, &mut ws, now_ms);
-                let (ws_state, ws_effects) = ws.into_parts();
-                self.driver
-                    .transition(DriverEvent::WsStateChanged(ws_state), effects);
-                effects.extend(ws_effects);
-                res
-            }
-            Err(err) => {
-                self.engine.realtime_mut().record_connect_failure(now_ms);
-                Err(err)
-            }
-        };
-        match outcome {
-            Ok(_) => self.engine.record_lane_refusal("realtime:connect", None),
-            Err(err) => {
-                self.engine
-                    .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
-            }
-        }
     }
 }

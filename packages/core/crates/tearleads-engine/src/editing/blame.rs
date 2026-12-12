@@ -37,7 +37,9 @@ impl<'a> OpIdResolver<'a> {
             by_peer.entry(seg.peer_id.as_str()).or_default().push(seg);
         }
         for list in by_peer.values_mut() {
-            list.sort_by_key(|seg| (seg.start_counter, seg.end_counter));
+            tearleads_core::canonical::sort_stable_by_key(list, |seg| {
+                (seg.start_counter, seg.end_counter)
+            });
         }
         Self { by_peer }
     }
@@ -109,7 +111,7 @@ pub fn summarize_document_contributors(
             });
     }
     let mut contributors: Vec<DocumentContributor> = by_writer.into_values().collect();
-    contributors.sort_by(|left, right| {
+    tearleads_core::canonical::sort_stable_by(&mut contributors, |left, right| {
         right
             .op_count
             .cmp(&left.op_count)
@@ -208,7 +210,9 @@ pub fn extract_field_editors(doc: &LoroDoc) -> Vec<FieldEditor> {
             peer_id,
         });
     });
-    editors.sort_by(|l, r| compare_canonical_strings(&l.key, &r.key));
+    tearleads_core::canonical::sort_stable_by(&mut editors, |l, r| {
+        compare_canonical_strings(&l.key, &r.key)
+    });
     editors
 }
 
@@ -271,7 +275,7 @@ pub fn summarize_document_blame(
     }
 
     let mut writers: Vec<DocumentCharacterBlame> = by_writer.into_values().collect();
-    writers.sort_by(|left, right| {
+    tearleads_core::canonical::sort_stable_by(&mut writers, |left, right| {
         right
             .character_count
             .cmp(&left.character_count)
@@ -317,7 +321,9 @@ pub fn summarize_field_blame(
             }
         })
         .collect();
-    out.sort_by(|l, r| compare_canonical_strings(&l.field_key, &r.field_key));
+    tearleads_core::canonical::sort_stable_by(&mut out, |l, r| {
+        compare_canonical_strings(&l.field_key, &r.field_key)
+    });
     out
 }
 

@@ -123,7 +123,7 @@ pub enum DocumentPushOutcome {
     AuthoritativeNotFound,
 }
 
-type SentUpdateMeta = (String, i64, String);
+pub(super) type SentUpdateMeta = (String, i64, String);
 
 /// Encrypts, signs, and pushes queued updates for `(app_kind, local_id)` via
 /// `POST /documents/{documentId}/sync`, obeying the 64-update and `16 MiB`
@@ -194,7 +194,7 @@ where
     }
 }
 
-fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(super) fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     req: &DocumentPushRequest<'_>,
@@ -280,7 +280,7 @@ fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     Ok((outgoing_wires, sent_meta))
 }
 
-fn build_push_body(
+pub(super) fn build_push_body(
     req: &DocumentPushRequest<'_>,
     outgoing_wires: &[DocumentOutgoingUpdateWire],
 ) -> Result<Value, SyncError> {
@@ -313,7 +313,7 @@ fn build_push_body(
     Ok(body_val)
 }
 
-fn settle_push_success<S: StoragePort + ?Sized>(
+pub(super) fn settle_push_success<S: StoragePort + ?Sized>(
     storage: &mut S,
     req: &DocumentPushRequest<'_>,
     resp_val: &Value,
@@ -396,7 +396,7 @@ fn settle_push_success<S: StoragePort + ?Sized>(
     })
 }
 
-fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+pub(super) fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
     req: &DocumentPushRequest<'_>,

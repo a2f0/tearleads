@@ -180,6 +180,49 @@ fn plan_stale_document_content_key_heal_verified<
         stale_bundle,
         &collected_keks,
     )?;
+    finish_stale_heal_with_prior_entries(
+        crypto,
+        rng,
+        doc_projection,
+        &document_id,
+        organization_id,
+        link_set_manifest_hash,
+        expected_target_hash,
+        stale_epoch,
+        stale_commitment,
+        &prior_entries,
+        &collected_keks,
+        author,
+        signed_at,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_stale_heal_with_prior_entries<
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+>(
+    crypto: &C,
+    rng: &mut R,
+    doc_projection: &Value,
+    document_id: &str,
+    organization_id: &str,
+    link_set_manifest_hash: &str,
+    expected_target_hash: &str,
+    stale_epoch: u32,
+    stale_commitment: &str,
+    prior_entries: &[super::crypto_dek_seal::DocumentDekKeyringEntryInput],
+    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    author: &ContainerMutationAuthor,
+    signed_at: &str,
+) -> Result<ResolvedStaleHealMaterial, SyncError> {
+    let doc_state = doc_projection
+        .get("documentManifest")
+        .and_then(|m| m.get("state"))
+        .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
+    let kek_targets = doc_projection.get("documentKekTargets").ok_or_else(|| {
+        SyncError::Protocol("document projection missing documentKekTargets".to_owned())
+    })?;
     let prior_dek = prior_entries
         .last()
         .filter(|e| e.content_key_epoch == stale_epoch)
@@ -193,15 +236,15 @@ fn plan_stale_document_content_key_heal_verified<
     let mut new_dek = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *new_dek)?;
     let next_commitment =
-        derive_document_content_key_commitment(&document_id, next_epoch, &new_dek)?;
+        derive_document_content_key_commitment(document_id, next_epoch, &new_dek)?;
 
     let (target_envelopes, opening_hashes, computed_target_hash) = wrap_dek_for_targets(
         rng,
-        &document_id,
+        document_id,
         next_epoch,
         &new_dek,
         &verified_targets,
-        &collected_keks,
+        collected_keks,
         expected_target_hash,
     )?;
     let auth_hashes = collect_authorizing_manifest_hashes(doc_projection)?;
@@ -209,13 +252,13 @@ fn plan_stale_document_content_key_heal_verified<
         crypto,
         rng,
         SealHealedBundleSpec {
-            document_id,
+            document_id: document_id.to_owned(),
             organization_id,
             link_set_manifest_hash,
             stale_epoch,
             stale_commitment,
             prior_dek: &prior_dek,
-            prior_entries: &prior_entries,
+            prior_entries,
             next_epoch,
             next_commitment,
             new_dek,

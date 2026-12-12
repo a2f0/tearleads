@@ -192,7 +192,9 @@ where
     let mut device_entries =
         build_kept_entries(crypto, rng, input, &kept, current_secret, target_epoch)?;
     device_entries.extend(build_added_entries(crypto, rng, input, current_secret)?);
-    device_entries.sort_by(|a, b| compare_canonical_strings(&a.device_id, &b.device_id));
+    tearleads_core::canonical::sort_stable_by(&mut device_entries, |a, b| {
+        compare_canonical_strings(&a.device_id, &b.device_id)
+    });
 
     let (version, prev_state_hash, same_epoch) = match input.previous.as_ref() {
         Some(prev) => {
@@ -282,7 +284,7 @@ fn sign_and_assemble_bundle<R: RngPort + ?Sized>(
             })
         })
         .collect();
-    added_keys.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut added_keys, |a, b| {
         compare_canonical_strings(
             a.get("deviceId").and_then(Value::as_str).unwrap_or(""),
             b.get("deviceId").and_then(Value::as_str).unwrap_or(""),

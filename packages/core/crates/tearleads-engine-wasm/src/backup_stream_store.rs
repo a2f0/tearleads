@@ -2,10 +2,10 @@
 //! `.tbu` v19 backup export and restore commands (`commands_backup_stream.rs`).
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::fmt;
 
 use serde_json::Value;
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::backup::{BackupByteSink, EngineBackupError};
 use tearleads_engine::blobs::{BlobByteSource, BlobError, BlobStorePort};
 use tearleads_engine::sync::hex_lower;
@@ -117,7 +117,7 @@ pub(crate) enum BackupStreamSession {
 /// Per-instance registry of active streaming `.tbu` v19 backup sessions.
 #[derive(Debug, Default)]
 pub(crate) struct BackupStreamSessionStore {
-    pub(crate) sessions: BTreeMap<String, BackupStreamSession>,
+    pub(crate) sessions: StringMap<BackupStreamSession>,
 }
 
 impl BackupStreamSessionStore {
@@ -126,8 +126,7 @@ impl BackupStreamSessionStore {
     }
 
     pub(crate) fn cleanup_all<H: EngineHostCallbacks>(&mut self, host: &H) {
-        let drained: Vec<(String, BackupStreamSession)> =
-            std::mem::take(&mut self.sessions).into_iter().collect();
+        let drained = std::mem::take(&mut self.sessions).into_sorted_vec();
         for (session_id, session) in drained {
             cleanup_session_chunks(host, &session_id, &session);
         }

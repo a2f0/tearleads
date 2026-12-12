@@ -58,7 +58,7 @@ impl<'t> Texts<'t> {
             .map(|text| SortKey::from(*text))
             .zip(0..)
             .collect();
-        order.sort();
+        crate::canonical::sort_stable(&mut order);
         order.dedup_by(|later, earlier| later.0 == earlier.0);
         Self::Held(
             order

@@ -84,44 +84,79 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    validate_path_segment(params.user_id, "userId")?;
-    let root_signing_fp = hex_lower(&sha256_bytes(params.root_signing_public_key));
-    let root_recovery_fp = hex_lower(&sha256_bytes(params.root_recovery_public_key));
-    verify_root_identity_pin(
+    let prep = prepare_device_chain_sync(
         storage,
         client.api_origin(),
         params.user_id,
+        params.root_signing_public_key,
+        params.root_recovery_public_key,
+        params.starting_chain.as_ref(),
+    )?;
+    let pages = fetch_device_chain_pages(client, params.user_id, prep.start_version)?;
+    finalize_device_chain_sync(storage, client.api_origin(), params, prep, pages)
+}
+
+pub(crate) struct PreparedDeviceChainSync {
+    pub(crate) root_signing_fp: String,
+    pub(crate) root_recovery_fp: String,
+    pub(crate) stored_cp: Option<UserDeviceChainCheckpoint>,
+    pub(crate) start_version: u64,
+    pub(crate) starting_head_hash: Option<String>,
+}
+
+pub(crate) fn prepare_device_chain_sync<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+    starting_chain: Option<&UserDeviceChain>,
+) -> Result<PreparedDeviceChainSync, SyncError> {
+    validate_path_segment(user_id, "userId")?;
+    let root_signing_fp = hex_lower(&sha256_bytes(root_signing_public_key));
+    let root_recovery_fp = hex_lower(&sha256_bytes(root_recovery_public_key));
+    verify_root_identity_pin(
+        storage,
+        api_origin,
+        user_id,
         &root_signing_fp,
         &root_recovery_fp,
     )?;
     let stored_cp = get_user_device_chain_checkpoint(
         storage,
-        client.api_origin(),
-        params.user_id,
+        api_origin,
+        user_id,
         &root_signing_fp,
         &root_recovery_fp,
     )?;
-
-    let start_version = match params.starting_chain.as_ref() {
+    let start_version = match starting_chain {
         Some(c) => f64_to_u64(c.head_version)?,
         None => 0,
     };
-    let starting_head_hash = params
-        .starting_chain
-        .as_ref()
-        .and_then(|c| c.head_state_hash.clone());
-    let pages = fetch_device_chain_pages(client, params.user_id, start_version)?;
-    let all_link_values = pages.links;
-    let server_head_version = pages.server_head_version;
-    let server_head_hash = pages.server_head_hash;
+    let starting_head_hash = starting_chain.and_then(|c| c.head_state_hash.clone());
+    Ok(PreparedDeviceChainSync {
+        root_signing_fp,
+        root_recovery_fp,
+        stored_cp,
+        start_version,
+        starting_head_hash,
+    })
+}
 
-    let advance = verify_chain_links(&params, &all_link_values)?;
+pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    params: SyncUserDeviceChainParams<'_>,
+    prep: PreparedDeviceChainSync,
+    pages: FetchedDeviceChainPages,
+) -> Result<SyncedUserDeviceChain, SyncError> {
+    let advance = verify_chain_links(&params, &pages.links)?;
 
     let final_chain = apply_advance_to_chain(
         params.starting_chain,
         params.user_id,
-        &root_signing_fp,
-        &root_recovery_fp,
+        &prep.root_signing_fp,
+        &prep.root_recovery_fp,
         &advance,
     )?;
 
@@ -132,15 +167,14 @@ where
         SyncError::Protocol("verified device chain missing head state hash".to_owned())
     })?;
 
-    // If the server reported a head summary, it must agree with our verified chain head.
-    if let Some(srv_ver) = server_head_version
+    if let Some(srv_ver) = pages.server_head_version
         && i64::try_from(srv_ver).ok() != Some(head_ver_i64)
     {
         return Err(SyncError::Protocol(format!(
             "device-states server head version {srv_ver} disagreed with verified version {head_ver_i64}"
         )));
     }
-    if let Some(srv_hash) = server_head_hash
+    if let Some(srv_hash) = pages.server_head_hash
         && srv_hash != head_hash
     {
         return Err(SyncError::Protocol(
@@ -148,13 +182,13 @@ where
         ));
     }
 
-    if let Some(cp) = &stored_cp {
+    if let Some(cp) = &prep.stored_cp {
         verify_chain_extends_checkpoint(
-            client.api_origin(),
+            api_origin,
             params.user_id,
             cp,
-            start_version,
-            starting_head_hash.as_deref(),
+            prep.start_version,
+            prep.starting_head_hash.as_deref(),
             head_ver_i64,
             &advance.state_hashes,
         )?;
@@ -163,10 +197,10 @@ where
     let checkpoint = advance_user_device_chain_checkpoint(
         storage,
         &UserDeviceChainCheckpoint {
-            identity_trust_domain: client.api_origin().to_owned(),
+            identity_trust_domain: api_origin.to_owned(),
             user_id: params.user_id.to_owned(),
-            root_signing_key_fingerprint: root_signing_fp,
-            root_recovery_key_fingerprint: root_recovery_fp,
+            root_signing_key_fingerprint: prep.root_signing_fp,
+            root_recovery_key_fingerprint: prep.root_recovery_fp,
             version: head_ver_i64,
             state_hash: head_hash,
             updated_at: params.now_iso.to_owned(),
@@ -306,10 +340,62 @@ fn verify_chain_extends_checkpoint(
     )))
 }
 
-struct FetchedDeviceChainPages {
-    links: Vec<Value>,
-    server_head_version: Option<u64>,
-    server_head_hash: Option<String>,
+pub(crate) struct FetchedDeviceChainPages {
+    pub(crate) links: Vec<Value>,
+    pub(crate) server_head_version: Option<u64>,
+    pub(crate) server_head_hash: Option<String>,
+}
+
+pub(crate) fn device_chain_page_path(user_id: &str, after_version: u64) -> String {
+    if after_version > 0 {
+        format!("/auth/device-states/{user_id}?afterVersion={after_version}")
+    } else {
+        format!("/auth/device-states/{user_id}")
+    }
+}
+
+pub(crate) fn parse_device_chain_page(
+    resp: &Value,
+    after_version: u64,
+    all_links: &mut Vec<Value>,
+) -> Result<(u64, Option<u64>, Option<String>, bool), SyncError> {
+    let head = resp.get("head").and_then(Value::as_object);
+    let server_head_version = head.and_then(|h| h.get("version")).and_then(Value::as_u64);
+    let server_head_hash = head
+        .and_then(|h| h.get("stateHash"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let links = resp.get("links").and_then(Value::as_array).ok_or_else(|| {
+        SyncError::Protocol("device-states response missing links array".to_owned())
+    })?;
+    if links.is_empty() {
+        return Ok((after_version, server_head_version, server_head_hash, true));
+    }
+    let mut last_ver_in_page = after_version;
+    for link in links {
+        let link_ver = link
+            .get("state")
+            .and_then(|s| s.get("version"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                SyncError::Protocol("device-states link missing integer state.version".to_owned())
+            })?;
+        if link_ver <= last_ver_in_page {
+            return Err(SyncError::Protocol(
+                "device-states page links did not advance strictly in version order".to_owned(),
+            ));
+        }
+        last_ver_in_page = link_ver;
+        all_links.push(link.clone());
+    }
+    let done_by_head = server_head_version.is_some_and(|hv| last_ver_in_page >= hv);
+    let reached_end = done_by_head || links.len() < USER_DEVICE_CHAIN_PAGE_LIMIT;
+    Ok((
+        last_ver_in_page,
+        server_head_version,
+        server_head_hash,
+        reached_end,
+    ))
 }
 
 fn fetch_device_chain_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
@@ -322,47 +408,14 @@ fn fetch_device_chain_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     let mut server_head_hash: Option<String> = None;
     let mut reached_end = false;
     for _page in 0..MAX_DEVICE_CHAIN_PAGES {
-        let path = if after_version > 0 {
-            format!("/auth/device-states/{user_id}?afterVersion={after_version}")
-        } else {
-            format!("/auth/device-states/{user_id}")
-        };
+        let path = device_chain_page_path(user_id, after_version);
         let resp = client.get_json(&path, true)?;
-        let head = resp.get("head").and_then(Value::as_object);
-        server_head_version = head.and_then(|h| h.get("version")).and_then(Value::as_u64);
-        server_head_hash = head
-            .and_then(|h| h.get("stateHash"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let links = resp.get("links").and_then(Value::as_array).ok_or_else(|| {
-            SyncError::Protocol("device-states response missing links array".to_owned())
-        })?;
-        if links.is_empty() {
-            reached_end = true;
-            break;
-        }
-        let mut last_ver_in_page = after_version;
-        for link in links {
-            let link_ver = link
-                .get("state")
-                .and_then(|s| s.get("version"))
-                .and_then(Value::as_u64)
-                .ok_or_else(|| {
-                    SyncError::Protocol(
-                        "device-states link missing integer state.version".to_owned(),
-                    )
-                })?;
-            if link_ver <= last_ver_in_page {
-                return Err(SyncError::Protocol(
-                    "device-states page links did not advance strictly in version order".to_owned(),
-                ));
-            }
-            last_ver_in_page = link_ver;
-            all_link_values.push(link.clone());
-        }
-        after_version = last_ver_in_page;
-        let done_by_head = server_head_version.is_some_and(|hv| after_version >= hv);
-        if done_by_head || links.len() < USER_DEVICE_CHAIN_PAGE_LIMIT {
+        let (next_ver, srv_ver, srv_hash, done) =
+            parse_device_chain_page(&resp, after_version, &mut all_link_values)?;
+        after_version = next_ver;
+        server_head_version = srv_ver;
+        server_head_hash = srv_hash;
+        if done {
             reached_end = true;
             break;
         }

@@ -249,7 +249,7 @@ pub fn list_tombstone_holds_for_containers<S: StoragePort + ?Sized>(
             out.push(parse_hold_row(row)?);
         }
     }
-    out.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut out, |a, b| {
         a.container_id
             .cmp(&b.container_id)
             .then_with(|| a.document_id.cmp(&b.document_id))
@@ -286,7 +286,7 @@ pub fn list_hidden_tombstone_holds_for_documents<S: StoragePort + ?Sized>(
             out.push(parse_hold_row(row)?);
         }
     }
-    out.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut out, |a, b| {
         a.document_id
             .cmp(&b.document_id)
             .then_with(|| a.container_id.cmp(&b.container_id))

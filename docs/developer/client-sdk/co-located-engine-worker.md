@@ -193,5 +193,5 @@ lives in
 and
 [`cross-browser-baseline.json`](../../../packages/performance/results/engine-worker/cross-browser-baseline.json).
 To inspect `tearleads_engine_wasm.wasm` section and symbol attribution against
-its 1,750,000 B gzip ceiling, run
+its 2,000,000 B gzip ceiling, run
 `bun run perf:wasm-size -- --engine [--symbols]`.

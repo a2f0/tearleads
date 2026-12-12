@@ -430,7 +430,7 @@ fn collect_share_user_recipient_keys(
         }
     }
     let mut values: Vec<Value> = by_user.into_values().collect();
-    values.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut values, |a, b| {
         compare_canonical_strings(
             a.get("userId").and_then(Value::as_str).unwrap_or_default(),
             b.get("userId").and_then(Value::as_str).unwrap_or_default(),

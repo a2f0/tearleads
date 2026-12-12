@@ -96,7 +96,9 @@ pub fn normalize_referenced_user_device_heads<'t>(
         .into_iter()
         .map(ReferencedUserDeviceHead::normalize)
         .collect::<KeyingResult<Vec<_>>>()?;
-    heads.sort_by(|left, right| left.user_id.canonical_cmp(right.user_id));
+    crate::canonical::sort_stable_by(&mut heads, |left, right| {
+        left.user_id.canonical_cmp(right.user_id)
+    });
     let repeats = heads
         .windows(2)
         .any(|pair| matches!(pair, [left, right] if left.user_id == right.user_id));

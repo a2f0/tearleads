@@ -272,16 +272,18 @@ where
         .get(&input.own_peer_id)
         .copied()
         .unwrap_or(0);
-    let known_final_voids: BTreeMap<String, DocumentVoidStage> = list_recorded_import_voids(
-        storage,
-        input.app_kind,
-        input.local_id,
-        DOCUMENT_VERDICT_JUDGE,
-    )?
-    .into_iter()
-    .filter(RecordedDocumentVoid::is_final)
-    .map(|v| (v.update_id, v.stage))
-    .collect();
+    let known_final_voids: BTreeMap<String, DocumentVoidStage> =
+        tearleads_core::canonical::collect_btree_map(
+            list_recorded_import_voids(
+                storage,
+                input.app_kind,
+                input.local_id,
+                DOCUMENT_VERDICT_JUDGE,
+            )?
+            .into_iter()
+            .filter(RecordedDocumentVoid::is_final)
+            .map(|v| (v.update_id, v.stage)),
+        );
 
     let judged = judge_pulled_updates_on_scratch(
         crypto,

@@ -32,6 +32,7 @@ mod commands_sessions_encode;
 mod commands_sessions_parse;
 mod commands_slices;
 mod commands_sync;
+mod commands_sync_creds;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
 mod remote_secrets;
@@ -43,8 +44,10 @@ mod sql_codec;
 mod sync_doc_lane;
 mod sync_effects;
 mod sync_lanes;
+mod sync_realtime;
 mod sync_runtime;
 mod sync_state;
+mod sync_step_lanes;
 mod sync_workflow_codec;
 mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
@@ -60,6 +63,12 @@ mod tests_backup_stream;
 mod tests_container_cleanup;
 #[cfg(test)]
 mod tests_delete_cleanup;
+#[cfg(test)]
+mod tests_live_sync;
+#[cfg(test)]
+mod tests_live_sync_attach;
+#[cfg(test)]
+mod tests_live_sync_fixtures;
 #[cfg(test)]
 mod tests_projection;
 #[cfg(test)]
@@ -90,6 +99,12 @@ mod tests_workflows;
 pub use commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 pub use host_bridge::EngineHostCallbacks;
 pub use session_state::WasmEngineState;
+
+// Reference `log` / `tracing` so Cargo feature unification strips release-mode
+// `loro-internal` diagnostic callsites (`release_max_level_off`) without
+// tripping `unused_crate_dependencies`.
+const _: log::LevelFilter = log::STATIC_MAX_LEVEL;
+const _: tracing::level_filters::LevelFilter = tracing::level_filters::STATIC_MAX_LEVEL;
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm_abi::{

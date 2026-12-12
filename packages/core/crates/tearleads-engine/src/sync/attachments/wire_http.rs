@@ -184,6 +184,12 @@ pub fn post_blob_attachment_bind<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         Some(request_body),
         true,
     )?;
+    parse_blob_attachment_bind_ack(&resp)
+}
+
+pub(crate) fn parse_blob_attachment_bind_ack(
+    resp: &Value,
+) -> Result<BlobAttachmentBindAck, SyncError> {
     let obj = resp
         .as_object()
         .ok_or_else(|| SyncError::Protocol("bind ack must be object".to_owned()))?;
@@ -228,6 +234,22 @@ pub fn post_blob_attachment_detach<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     validate_path_segment(binding_id, "bindingId")?;
     let path = format!("/blobs/{blob_id}/attachment-bindings/{binding_id}/detach");
     let resp = client.post_json(&path, Some(request_body), true)?;
+    verify_blob_attachment_detach_ack(
+        &resp,
+        blob_id,
+        binding_id,
+        expected_document_id,
+        expected_slot_id,
+    )
+}
+
+pub(crate) fn verify_blob_attachment_detach_ack(
+    resp: &Value,
+    blob_id: &str,
+    binding_id: &str,
+    expected_document_id: &str,
+    expected_slot_id: &str,
+) -> Result<BlobAttachmentDetachAck, SyncError> {
     let obj = resp
         .as_object()
         .ok_or_else(|| SyncError::Protocol("detach ack must be object".to_owned()))?;
@@ -261,6 +283,12 @@ pub fn list_document_attachments<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<Vec<BlobAttachmentSummaryWire>, SyncError> {
     validate_path_segment(document_id, "documentId")?;
     let resp = client.get_json(&format!("/documents/{document_id}/attachments"), true)?;
+    parse_document_attachments_list(&resp)
+}
+
+pub(crate) fn parse_document_attachments_list(
+    resp: &Value,
+) -> Result<Vec<BlobAttachmentSummaryWire>, SyncError> {
     let arr = resp.as_array().ok_or_else(|| {
         SyncError::Protocol("document attachments response must be array".to_owned())
     })?;

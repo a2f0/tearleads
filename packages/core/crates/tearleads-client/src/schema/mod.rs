@@ -91,7 +91,7 @@ const ENSURE_TABLES_SAVEPOINT: &str = "ensure_sql_tables";
 pub fn all_tables() -> Vec<&'static TableDefinition> {
     let mut tables: Vec<&'static TableDefinition> =
         TABLE_GROUPS.iter().flat_map(|group| group.iter()).collect();
-    tables.sort_by_key(|table| table.name);
+    tearleads_core::canonical::sort_stable_by_key(&mut tables, |table| table.name);
     tables
 }
 

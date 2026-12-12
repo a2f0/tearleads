@@ -126,7 +126,7 @@ fn assert_write_header_deps_anchored(
 /// stage recovery has BOTH a self-authored ML-DSA-87 `WriteHeader` matching the
 /// staged `BlobEncryptionPlan` AND a self-authored ML-DSA-87 `attachment.bind`
 /// `bindingEvent` matching `(document_id, slot_id, binding_id, blob_id)`.
-pub(super) fn verify_self_authored_adopted_binding(
+pub(crate) fn verify_self_authored_adopted_binding(
     active: &BlobAttachmentSummaryWire,
     document_id: &str,
     slot_id: &str,

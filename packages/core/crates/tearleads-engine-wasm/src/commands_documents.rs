@@ -3,7 +3,9 @@
 
 use loro::LoroDoc;
 use serde_json::{Map, Value, json};
-use tearleads_client::repos::attachments::upsert_attachment_blob_projection;
+use tearleads_client::repos::attachments::{
+    list_pending_attachments, upsert_attachment_blob_projection,
+};
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
@@ -17,12 +19,14 @@ use tearleads_engine::crdt::document_shape::{
     read_document_kind, read_document_text, read_raw_structured_fields,
 };
 use tearleads_engine::crdt::{
-    create_document_with_peer_id, derive_peer_id, encode_base64, encode_encoded_version_vector,
+    create_document_with_peer_id, encode_base64, encode_encoded_version_vector,
     encode_version_vector, export_updates_since, merge_version_vectors,
 };
 use tearleads_engine::materializer::{
     DocumentMaterializationInput, materialize_document_projections,
 };
+use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+use tearleads_engine::sync::derive_record_peer_id as engine_derive_record_peer_id;
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroize as _;
@@ -48,18 +52,8 @@ pub(crate) fn derive_record_peer_id(
     local_id: &str,
     peer_salt: Option<&str>,
 ) -> Result<u64, (&'static str, String)> {
-    let mut parts = Vec::with_capacity(4);
-    parts.push(runtime_seed);
-    parts.push(user_id.unwrap_or(""));
-    parts.push(local_id);
-    if let Some(salt) = peer_salt {
-        parts.push(salt);
-    }
-    let mut seed_json = serde_json::to_string(&parts)
-        .map_err(|e| ("crdt_error", format!("failed to serialize peer seed: {e}")))?;
-    let peer_id = derive_peer_id(seed_json.as_bytes());
-    seed_json.zeroize();
-    Ok(peer_id)
+    engine_derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)
+        .map_err(|e| ("crdt_error", e.to_string()))
 }
 
 fn load_or_init_document<H: EngineHostCallbacks>(
@@ -96,12 +90,17 @@ fn load_or_init_document<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?;
+    let user_id = opt_str(params, "userId")?.or_else(|| {
+        state
+            .sync
+            .as_ref()
+            .map(|r| r.engine.config().user_id.as_str())
+    });
     let document_kind = opt_str(params, "documentKind")?.unwrap_or("note");
     let container_id = opt_str(params, "containerId")?;
     let organization_id = opt_str(params, "organizationId")?;
@@ -190,6 +189,15 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     })
     .map_err(|e| ("repo_error", e.to_string()))?;
 
+    let doc_id = doc_record.document_id.as_deref();
+    auto_enqueue_saved_document_sync(
+        state,
+        &mut storage,
+        local_id,
+        doc_id,
+        !attachments_meta.is_empty(),
+    );
+
     Ok(json!({
         "localId": local_id,
         "documentKind": summary.document_kind,
@@ -202,6 +210,28 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         "contactProjected": summary.contact_projected,
         "contactChanged": summary.slice_changes.contact,
     }))
+}
+
+fn auto_enqueue_saved_document_sync<H: EngineHostCallbacks>(
+    state: &mut WasmEngineState,
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+    document_id: Option<&str>,
+    has_attached_meta: bool,
+) {
+    if let Some(ref mut sync) = state.sync
+        && sync.engine.lifecycle() == SyncEngineLifecycle::Active
+        && let Some(doc_id) = document_id
+    {
+        sync.request_document_sync(local_id.to_owned(), doc_id.to_owned());
+        let has_pending_att = has_attached_meta
+            || !list_pending_attachments(storage, local_id)
+                .unwrap_or_default()
+                .is_empty();
+        if has_pending_att {
+            sync.request_attachment_sync(local_id.to_owned(), doc_id.to_owned());
+        }
+    }
 }
 
 pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(

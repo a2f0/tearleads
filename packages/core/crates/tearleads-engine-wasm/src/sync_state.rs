@@ -157,6 +157,16 @@ impl WasmSyncDriverState {
             |doc_id: &str| doc_id == local_id || server_doc_id.is_some_and(|sid| doc_id == sid);
         if let PendingHttpState::InFlight(op) = &mut self.http {
             match op {
+                PendingHttpOp::DocumentSync(doc_op)
+                    if matches(&doc_op.local_id) || matches(&doc_op.document_id) =>
+                {
+                    doc_op.cancelled = true;
+                }
+                PendingHttpOp::AttachmentSync(att_op)
+                    if matches(&att_op.local_id) || matches(&att_op.document_id) =>
+                {
+                    att_op.cancelled = true;
+                }
                 PendingHttpOp::DocumentPullPage(pull) if matches(&pull.frontier.document_id) => {
                     pull.cancelled = true;
                 }

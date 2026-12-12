@@ -256,16 +256,34 @@ where
     validate_path_segment(user_id, "userId")?;
     let path = format!("/auth/user-identity/{user_id}");
     let resp = client.get_json(&path, true)?;
-    let resp_user_id = req_non_empty_str(&resp, "userId")?;
+    verify_and_pin_user_identity_response(
+        storage,
+        client.api_origin(),
+        user_id,
+        &resp,
+        provenance,
+        now_iso,
+    )
+}
+
+pub(crate) fn verify_and_pin_user_identity_response<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    user_id: &str,
+    resp: &Value,
+    provenance: IdentityPinProvenance,
+    now_iso: &str,
+) -> Result<TrustedUserIdentityPin, SyncError> {
+    let resp_user_id = req_non_empty_str(resp, "userId")?;
     if resp_user_id != user_id {
         return Err(SyncError::Protocol(format!(
             "user-identity response userId mismatch: expected {user_id}, got {resp_user_id}"
         )));
     }
-    let signing_pk_b64 = req_non_empty_str(&resp, "signingPublicKey")?;
-    let signing_fp = req_non_empty_str(&resp, "signingKeyFingerprint")?;
-    let enc_pk_b64 = req_non_empty_str(&resp, "encapsulationPublicKey")?;
-    let enc_fp = req_non_empty_str(&resp, "encapsulationKeyFingerprint")?;
+    let signing_pk_b64 = req_non_empty_str(resp, "signingPublicKey")?;
+    let signing_fp = req_non_empty_str(resp, "signingKeyFingerprint")?;
+    let enc_pk_b64 = req_non_empty_str(resp, "encapsulationPublicKey")?;
+    let enc_fp = req_non_empty_str(resp, "encapsulationKeyFingerprint")?;
 
     let signing_pk = decode_canonical_base64(&signing_pk_b64).ok_or_else(|| {
         SyncError::Crypto("user signingPublicKey is not canonical base64".to_owned())
@@ -296,7 +314,7 @@ where
     }
 
     let pin = TrustedUserIdentityPin {
-        identity_trust_domain: client.api_origin().to_owned(),
+        identity_trust_domain: api_origin.to_owned(),
         user_id: user_id.to_owned(),
         format_version: 1,
         signing_suite: ML_DSA_87_SUITE.to_owned(),

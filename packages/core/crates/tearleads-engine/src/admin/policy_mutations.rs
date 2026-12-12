@@ -57,7 +57,9 @@ pub fn wrap_principal_secret_for_members<R: RngPort + ?Sized>(
         return Ok(Vec::new());
     }
     let mut ordered: Vec<&MemberEncryptionTarget> = targets.iter().collect();
-    ordered.sort_by(|a, b| compare_canonical_strings(&a.user_id, &b.user_id));
+    tearleads_core::canonical::sort_stable_by(&mut ordered, |a, b| {
+        compare_canonical_strings(&a.user_id, &b.user_id)
+    });
     let mut seeds = Vec::with_capacity(ordered.len());
     let mut seen_users = BTreeSet::new();
     for target in &ordered {
@@ -290,11 +292,17 @@ fn compute_policy_collection_roots(
     payload_ciphertext: &str,
 ) -> Result<(Value, Value, Value, PolicyCollectionRoots), SyncError> {
     let mut projection = projection_in.to_vec();
-    projection.sort_by(|a, b| compare_canonical_strings(&a.user_id, &b.user_id));
+    tearleads_core::canonical::sort_stable_by(&mut projection, |a, b| {
+        compare_canonical_strings(&a.user_id, &b.user_id)
+    });
     let mut grants = grants_in.to_vec();
-    grants.sort_by(|a, b| compare_canonical_strings(&a.container_id, &b.container_id));
+    tearleads_core::canonical::sort_stable_by(&mut grants, |a, b| {
+        compare_canonical_strings(&a.container_id, &b.container_id)
+    });
     let mut envelopes = envelopes_in.to_vec();
-    envelopes.sort_by(|a, b| compare_canonical_strings(&a.user_id, &b.user_id));
+    tearleads_core::canonical::sort_stable_by(&mut envelopes, |a, b| {
+        compare_canonical_strings(&a.user_id, &b.user_id)
+    });
 
     let members_json = Value::Array(
         projection

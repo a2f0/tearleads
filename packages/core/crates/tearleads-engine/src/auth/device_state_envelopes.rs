@@ -96,7 +96,9 @@ pub(super) fn build_key_envelopes<R: RngPort + ?Sized>(
     for dev in added {
         recipients.push((Some(dev.device_id), dev.encapsulation_public_key));
     }
-    recipients.sort_by(|a, b| compare_canonical_strings(a.0.unwrap_or(""), b.0.unwrap_or("")));
+    tearleads_core::canonical::sort_stable_by(&mut recipients, |a, b| {
+        compare_canonical_strings(a.0.unwrap_or(""), b.0.unwrap_or(""))
+    });
     recipients.push((None, root_recovery_pk));
 
     let mut seeds = Vec::with_capacity(recipients.len());

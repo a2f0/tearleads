@@ -307,6 +307,7 @@ fn peer_relay_recovery_preserves_queued_local_edits_on_reconstruction() {
     let recovered = apply_peer_refusal_recovery(
         &mut storage,
         &mut rng,
+        None,
         42,
         "user-1",
         "note",

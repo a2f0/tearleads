@@ -65,13 +65,13 @@ pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 pub(crate) use self::plan_create::{
     build_child_container_create_plan, build_root_container_create_plan,
 };
+pub(crate) use self::plan_helpers::read_projection_leaf;
 pub use self::plan_metadata_doc::MetadataDocumentCreatePlan;
 #[cfg(test)]
 pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;
 #[cfg(test)]
 pub(crate) use self::plan_move_recite::build_container_move_plan;
 pub use self::plan_move_recite::{AppliedContainerMove, ContainerRecitePlan, MovePlanOutcome};
-#[cfg(test)]
 pub(crate) use self::plan_rekey::build_container_rekey_plan;
 pub use self::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, speculative_projection_from_rotation_plan,
