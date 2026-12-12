@@ -102,6 +102,42 @@ export interface BlobThumbnailRefusal {
   readonly errorName?: string | undefined;
 }
 
+// Every reason, so one from a host the compiler did not check (plain
+// JavaScript, or an older build) can be told apart.
+const REFUSAL_REASONS: Record<BlobThumbnailRefusalReason, true> = {
+  malformed: true,
+  "mismatched-type": true,
+  "no-pages": true,
+  "password-pdf": true,
+  "too-many-pixels": true,
+  undecodable: true,
+  "unreadable-pdf": true,
+};
+const ERROR_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
+
+/**
+ * A renderer's refusal as a draw reports it. An unknown reason reads
+ * `unspecified`, and an error name that is not a bare identifier is dropped,
+ * so a host cannot put its own text in a line.
+ */
+export function reportedThumbnailRefusal(refusal: BlobThumbnailRefusal): {
+  readonly errorName: string | null;
+  readonly reason: ThumbnailNotDrawnReason;
+} {
+  const reason: unknown = refusal.refused;
+  const { errorName } = refusal;
+  return {
+    errorName:
+      typeof errorName === "string" && ERROR_NAME.test(errorName)
+        ? errorName
+        : null,
+    reason:
+      typeof reason === "string" && Object.hasOwn(REFUSAL_REASONS, reason)
+        ? refusal.refused
+        : "unspecified",
+  };
+}
+
 /**
  * Host port that draws thumbnails: an image scaled down, or a PDF's first
  * page. Resolves a refusal, saying why, when the source cannot be drawn (an

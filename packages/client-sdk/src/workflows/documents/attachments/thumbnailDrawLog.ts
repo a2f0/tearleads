@@ -132,7 +132,7 @@ function describeTypes(drawnMs: Map<string, number[]>): string {
     .sort(([a, x], [b, y]) => y.length - x.length || (a < b ? -1 : 1))
     .map(
       ([type, times]) =>
-        ` ${type}: ${times.length} drawn, median ${formatDuration(median(times))}, slowest ${formatDuration(Math.max(...times))}.`,
+        ` ${type}: ${times.length} drawn, median ${formatDuration(median(times))}, slowest ${formatDuration(times.reduce((max, ms) => Math.max(max, ms), 0))}.`,
     )
     .join("");
 }

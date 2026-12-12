@@ -14,6 +14,7 @@ import {
   blobThumbnailSourceType,
   blobThumbnailStorageKey,
   type RenderedBlobThumbnails,
+  reportedThumbnailRefusal,
   reportedThumbnailSourceType,
   type ThumbnailDrawFacts,
   type ThumbnailDrawMeasurement,
@@ -78,8 +79,10 @@ async function renderSource(
     return refused("too-large");
   const result = await renderer.render(request);
   if (result === null) return refused("unspecified");
-  if ("refused" in result)
-    return refused(result.refused, result.errorName ?? null);
+  if ("refused" in result) {
+    const { errorName, reason } = reportedThumbnailRefusal(result);
+    return refused(reason, errorName);
+  }
   return isUsable(result)
     ? { rendered: result, status: "drawn" }
     : refused("unusable");
@@ -168,7 +171,8 @@ type DrawInput = GenerateInput & { readonly thumbnails: BlobThumbnailRuntime };
 
 // Draws and stores one source. Null when the work stopped, or the source was
 // reclaimed meanwhile: that was not a draw. Render time starts once the table
-// is ready; store time covers the rest, waiting for the source's lock included.
+// is ready; store time covers the rest: creating the table on first use, and
+// waiting for the source's lock.
 async function renderAndStore(
   input: DrawInput,
   renderer: BlobThumbnailRenderer,
@@ -218,6 +222,7 @@ async function drawAndStore(
     sourceBytes: input.source.source.byteLength,
     sourceType: reportedThumbnailSourceType(mimeType),
   });
+  // The thumbnail table is part of the store, so a failure creating it is one.
   const progress: DrawProgress = { stage: "store" };
   let stored: Awaited<ReturnType<typeof renderAndStore>>;
   try {

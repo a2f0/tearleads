@@ -84,7 +84,8 @@ queued by uploads and downloads until that queue empties or the open
 database or setting changes.
 
 - A drawn source logs its time to draw, its time to store (which includes
-  waiting for the source's lock), and the size and type of its thumbnails:
+  creating the thumbnail table on first use and waiting for the source's
+  lock), and the size and type of its thumbnails:
   `Thumbnails: drew image/png (2.4 MB) in 210 ms: render 205 ms, store 5 ms;
   39 KB of image/webp.`
 - A refused one logs why, with the decoder's error name where one refused it:
@@ -111,7 +112,9 @@ its `trigger` (`ThumbnailDrawTrigger`: `commit` or `backfill`), a refusal's
 (`ThumbnailDrawStage`) and the `error` thrown, so a host can pass failures to
 its own diagnostics; narrow it on `outcome`. A host's logger or listener that
 throws loses that line, never the draw. A renderer's refusal is a
-`BlobThumbnailRefusal` whose `refused` is a `BlobThumbnailRefusalReason`.
+`BlobThumbnailRefusal` whose `refused` is a `BlobThumbnailRefusalReason`; an
+unknown reason reads `unspecified`, and an error name that is not a bare
+identifier is dropped.
 
 ## Reading and watching
 

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  type BlobThumbnailRefusal,
   blobThumbnailSourceType,
   isBlobThumbnailSourceType,
+  reportedThumbnailRefusal,
   reportedThumbnailSourceType,
 } from "./blobThumbnails";
 
@@ -41,4 +43,27 @@ test("a draw names only well-known source types", () => {
   ];
   for (const [mimeType, reported] of cases)
     expect(reportedThumbnailSourceType(mimeType)).toBe(reported);
+});
+
+test("a host's refusal is reported only in the reviewed vocabulary", () => {
+  expect(
+    reportedThumbnailRefusal({
+      errorName: "EncodingError",
+      refused: "undecodable",
+    }),
+  ).toEqual({ errorName: "EncodingError", reason: "undecodable" });
+  // A host the compiler did not check can send anything.
+  const unchecked: unknown = {
+    errorName: "Error: /Users/someone/Taxes 2026.pdf",
+    refused: "the user's file is called Taxes 2026",
+  };
+  const refusal = unchecked as BlobThumbnailRefusal;
+  expect(reportedThumbnailRefusal(refusal)).toEqual({
+    errorName: null,
+    reason: "unspecified",
+  });
+  expect(reportedThumbnailRefusal({ refused: "no-pages" })).toEqual({
+    errorName: null,
+    reason: "no-pages",
+  });
 });
