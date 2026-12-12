@@ -87,3 +87,18 @@ export async function postDocumentPurge(input: {
     },
   );
 }
+
+/** Reads a purged document's proof as `token`, bounded at `checkpoint` if given. */
+export async function requestDocumentPurgeProof(
+  documentId: string,
+  token: string,
+  checkpoint?: string,
+): Promise<Response> {
+  const query =
+    checkpoint === undefined
+      ? ""
+      : `?${new URLSearchParams({ documentCheckpointManifestHash: checkpoint })}`;
+  return routeApp.request(`/documents/${documentId}/purge${query}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}

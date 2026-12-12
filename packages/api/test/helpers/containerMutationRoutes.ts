@@ -14,6 +14,7 @@ import {
   buildCreateRequest,
   buildMetadataDocumentCreateRequest,
 } from "./containerCreateRequests";
+import { buildContainerGrantRequest } from "./containerGrantMutation";
 import { buildRevokeRequest } from "./containerMutationRotations";
 import { buildGrantRequest } from "./containerShareRequests";
 import {
@@ -209,4 +210,49 @@ export async function revokeUser(
     "revoke",
     await buildRevokeRequest({ ...base, revokedUser, signer }),
   );
+}
+
+/** `container` as a fixture that carries `policies`' principal policies. */
+export function storedContainerFixture(
+  container: StoredContainerMutation,
+  policies: Pick<StoredRootFixture, "principalPolicies">,
+): StoredRootFixture {
+  return {
+    bundle: accessManifestFromResponse(container),
+    kekState: kekStateFromResponse(container),
+    principalPolicies: policies.principalPolicies,
+  };
+}
+
+/**
+ * Grants `recipient` direct `accessLevel` on `container`, expecting the
+ * commit, and returns the new head with the container's principal policies.
+ */
+export async function grantUserAccess(input: {
+  readonly accessLevel: "admin" | "write";
+  /** The manifests above the container, root first; none for a root. */
+  readonly ancestors?: readonly AccessManifestBundleWire[];
+  readonly container: StoredRootFixture;
+  readonly parentKekState?: VerifiedContainerKekState;
+  readonly recipient: TestUser;
+  readonly signer: TestUser;
+}): Promise<StoredRootFixture> {
+  const { container, signer } = input;
+  const request = await buildContainerGrantRequest({
+    accessLevel: input.accessLevel,
+    parentKekState: input.parentKekState ?? null,
+    previous: container.bundle,
+    previousContainerPath: [...(input.ancestors ?? []), container.bundle],
+    previousKekState: container.kekState,
+    recipient: input.recipient,
+    signer,
+  });
+  const shared = await expectMutationSuccess(
+    await postMutation({
+      path: `/containers/${container.kekState.containerId}/share`,
+      request,
+      token: signer.token,
+    }),
+  );
+  return storedContainerFixture(shared, container);
 }

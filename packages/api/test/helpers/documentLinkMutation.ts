@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import type {
   DocumentAccessEventBody,
   DocumentLinkAccessEventBody,
@@ -13,6 +14,11 @@ import type {
   AccessManifestBundleWire,
   DocumentLinkSetMutationRequest,
 } from "@tearleads/validators/request";
+import {
+  type DocumentLinkSetMutationResponse,
+  isDocumentLinkSetMutationResponse,
+} from "@tearleads/validators/response";
+import { postJson } from "./containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
 import type {
   CreatedDocumentFixture,
@@ -28,6 +34,24 @@ import {
 import { rememberRequestManifest } from "./requestManifests";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 import type { StoredContainerMutation } from "./storedContainerMutation";
+
+/** Posts a signed link or unlink as `owner`, expecting the committed link set. */
+export async function commitDocumentLinkSet(input: {
+  readonly documentId: string;
+  readonly operation: "link" | "unlink";
+  readonly owner: TestUser;
+  readonly request: DocumentLinkSetMutationRequest;
+}): Promise<DocumentLinkSetMutationResponse> {
+  const response = await postJson({
+    path: `/documents/${input.documentId}/${input.operation}`,
+    request: input.request,
+    token: input.owner.token,
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const body = await response.json();
+  expect(isDocumentLinkSetMutationResponse(body)).toBe(true);
+  return body as DocumentLinkSetMutationResponse;
+}
 
 export async function buildDocumentLinkRequest(input: {
   readonly blobRewraps?: DocumentLinkAccessEventBody["blobRewraps"];

@@ -1,12 +1,9 @@
 import { expect, test } from "bun:test";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import { grantUserAccess } from "../../../test/helpers/containerMutationRoutes";
 import {
-  isContainerMutationResponse,
-  isDocumentLinkSetMutationResponse,
-} from "@tearleads/validators/response";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import type { CreatedDocumentFixture } from "../../../test/helpers/documentAcknowledgementFixture";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+  buildDocumentLinkRequest,
+  commitDocumentLinkSet,
+} from "../../../test/helpers/documentLinkMutation";
 import {
   buildDocumentPurgeRequest,
   postDocumentPurge,
@@ -17,49 +14,27 @@ import {
 } from "../../../test/helpers/documentPurgeFootprint";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  accessManifestFromContainerResponse,
   bootstrapRoot,
   createDocument,
-  kekStateFromContainerResponse,
-  type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import type { StoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
-async function linkDocumentToSecondContainer(input: {
-  readonly child: StoredContainerMutation;
-  readonly createdDocument: CreatedDocumentFixture;
-  readonly owner: TestUser;
-  readonly root: StoredRootFixture;
-}): Promise<void> {
-  const request = await buildDocumentLinkRequest(input);
-  const response = await routeApp.request(
-    `/documents/${input.createdDocument.id}/link`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
-  expect(response.status).toBe(200);
-  expect(isDocumentLinkSetMutationResponse(await response.json())).toBe(true);
-}
-
 test("POST document purge rejects a document linked to more than one container", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
+  const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
   const child = await createChildContainer({ parent: root, signer: owner });
   const created = await createDocument({ owner, root });
-  await linkDocumentToSecondContainer({
-    child,
-    createdDocument: created,
+  await commitDocumentLinkSet({
+    documentId: created.id,
+    operation: "link",
     owner,
-    root,
+    request: await buildDocumentLinkRequest({
+      child,
+      createdDocument: created,
+      owner,
+      root,
+    }),
   });
 
   const before = await countDocumentRows(created.id);
@@ -71,7 +46,6 @@ test("POST document purge rejects a document linked to more than one container",
     documentManifestHash: created.manifestHash,
     owner,
     root,
-    token: owner.token,
   });
 
   expect(response.status).toBe(409);
@@ -92,43 +66,16 @@ test("POST document purge rejects a document linked to more than one container",
 });
 
 test("POST document purge rejects callers without container admin access (outsiders and write collaborators)", async () => {
-  const owner = createTestUser();
-  const outsider = createTestUser();
-  const writer = createTestUser();
-  await registerAndAuthenticate(owner);
-  await registerAndAuthenticate(outsider);
-  await registerAndAuthenticate(writer);
+  const owner = await registeredUser();
+  const outsider = await registeredUser();
+  const writer = await registeredUser();
   const root = await bootstrapRoot(owner);
-  const shareRequest = await buildContainerGrantRequest({
+  const sharedRoot = await grantUserAccess({
     accessLevel: "write",
-    parentKekState: null,
-    previous: root.bundle,
-    previousContainerPath: [root.bundle],
-    previousKekState: root.kekState,
+    container: root,
     recipient: writer,
     signer: owner,
   });
-  const shareResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(shareRequest),
-    },
-  );
-  expect(shareResponse.status).toBe(200);
-  const shared = await shareResponse.json();
-  if (!isContainerMutationResponse(shared)) {
-    throw new Error("Expected container mutation response");
-  }
-  const sharedRoot: StoredRootFixture = {
-    bundle: await accessManifestFromContainerResponse(shared),
-    kekState: await kekStateFromContainerResponse(shared),
-    principalPolicies: root.principalPolicies,
-  };
   const created = await createDocument({ owner, root: sharedRoot });
 
   const outsiderResponse = await postDocumentPurge({
@@ -145,7 +92,6 @@ test("POST document purge rejects callers without container admin access (outsid
     documentManifestHash: created.manifestHash,
     owner: writer,
     root: sharedRoot,
-    token: writer.token,
   });
   expect(writerResponse.status).toBe(403);
 
@@ -163,8 +109,7 @@ test("POST document purge rejects callers without container admin access (outsid
 });
 
 test("POST document purge returns 404 for an unknown document id", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
+  const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
 
   const response = await postDocumentPurge({
@@ -172,7 +117,6 @@ test("POST document purge returns 404 for an unknown document id", async () => {
     documentManifestHash: "0".repeat(64),
     owner,
     root,
-    token: owner.token,
   });
 
   expect(response.status).toBe(404);
@@ -185,8 +129,7 @@ test("POST document purge returns 404 for an unknown document id", async () => {
 // request is refused for its shape. The signer holds an event to the same
 // bounds, so each is sent here under the signature it had.
 test("POST document purge refuses an event whose names no store holds", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
+  const owner = await registeredUser();
   const root = await bootstrapRoot(owner);
   const created = await createDocument({ owner, root });
   const request = await buildDocumentPurgeRequest({
