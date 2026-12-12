@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { grantUserAccess } from "../../../test/helpers/containerMutationRoutes";
 import {
-  buildDocumentLinkRequest,
-  commitDocumentLinkSet,
+  linkDocumentToChild,
+  rootDocumentWithChild,
 } from "../../../test/helpers/documentLinkMutation";
 import {
   buildDocumentPurgeRequest,
@@ -12,7 +12,6 @@ import {
   countDocumentRows,
   countTombstones,
 } from "../../../test/helpers/documentPurgeFootprint";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,
   createDocument,
@@ -21,21 +20,9 @@ import { registeredUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
 test("POST document purge rejects a document linked to more than one container", async () => {
-  const owner = await registeredUser();
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const created = await createDocument({ owner, root });
-  await commitDocumentLinkSet({
-    documentId: created.id,
-    operation: "link",
-    owner,
-    request: await buildDocumentLinkRequest({
-      child,
-      createdDocument: created,
-      owner,
-      root,
-    }),
-  });
+  const fixture = await rootDocumentWithChild();
+  const { createdDocument: created, owner, root } = fixture;
+  await linkDocumentToChild(fixture);
 
   const before = await countDocumentRows(created.id);
   expect(before.documents).toBe(1);
