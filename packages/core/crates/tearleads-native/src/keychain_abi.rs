@@ -7,11 +7,15 @@ use crate::buffer::{
     STATUS_ERROR, STATUS_OK, ffi_guard, read_input_slice, write_error_json, write_output_buffer,
 };
 
+// Only a desktop OS credential store reports `Locked` or `Keychain`; mobile
+// builds (iOS, Android) answer every call with `Unavailable`.
 #[derive(Debug)]
 pub(crate) enum KeychainError {
     Invalid(String),
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     Locked(String),
     Unavailable(String),
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     Keychain(String),
 }
 
@@ -19,18 +23,19 @@ impl KeychainError {
     const fn kind(&self) -> &'static str {
         match self {
             Self::Invalid(_) => "invalid",
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             Self::Locked(_) => "locked",
             Self::Unavailable(_) => "unavailable",
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             Self::Keychain(_) => "keychain",
         }
     }
 
     fn message(&self) -> &str {
         match self {
-            Self::Invalid(msg)
-            | Self::Locked(msg)
-            | Self::Unavailable(msg)
-            | Self::Keychain(msg) => msg,
+            Self::Invalid(msg) | Self::Unavailable(msg) => msg,
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            Self::Locked(msg) | Self::Keychain(msg) => msg,
         }
     }
 }

@@ -8,12 +8,14 @@ import type {
   BlobThumbnailRenderer,
   BlobThumbnailRenderRequest,
   BlobThumbnailRuntime,
+  ThumbnailDraw,
 } from "../../../src/data/blobs/blobThumbnails";
 import { createMemoryBlobStore } from "../../../src/data/blobs/memoryBlobStore";
 import { ensureBlobThumbnailTables } from "../../../src/data/persistence/documents/attachmentThumbnailRows";
 import { sqlDocumentsPersistence } from "../../../src/data/persistence/documents/documentsPersistence";
 import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
 import { generateAttachmentThumbnails } from "../../../src/workflows/documents/attachments/attachmentThumbnails";
+import { createThumbnailDrawRun } from "../../../src/workflows/documents/attachments/thumbnailDrawLog";
 
 const NOW = "2026-12-11T00:00:00.000Z";
 
@@ -25,7 +27,7 @@ export function bytes(...values: number[]): BlobBytes {
 export function createRenderer(
   draw: (
     request: BlobThumbnailRenderRequest,
-  ) => "draw" | "unrenderable" | "throw" = () => "draw",
+  ) => "draw" | "refuse" | "unrenderable" | "throw" = () => "draw",
 ) {
   const requests: BlobThumbnailRenderRequest[] = [];
   const renderer: BlobThumbnailRenderer = {
@@ -34,6 +36,8 @@ export function createRenderer(
       const outcome = draw(request);
       if (outcome === "throw") throw new Error("renderer crashed");
       if (outcome === "unrenderable") return null;
+      if (outcome === "refuse")
+        return { errorName: "EncodingError", refused: "undecodable" };
       return {
         images: request.edges.map((_, index) => bytes(index + 1)),
         mimeType: "image/webp",
@@ -43,19 +47,32 @@ export function createRenderer(
   return { renderer, requests };
 }
 
+/**
+ * A thumbnail runtime over a memory store. Its runs log through the real draw
+ * log into `logs` and `errors`, and announce each draw in `draws`.
+ */
 export function createThumbnails(
   renderer: BlobThumbnailRenderer | null,
   enabled = true,
 ) {
   const changed: string[] = [];
+  const draws: ThumbnailDraw[] = [];
+  const errors: string[] = [];
+  const logs: string[] = [];
   const thumbnails: BlobThumbnailRuntime = {
     isEnabled: () => enabled,
     notifyChanged: (storageKey) => changed.push(storageKey),
     renderer,
     scopeSignal: () => new AbortController().signal,
+    startDraws: (trigger) =>
+      createThumbnailDrawRun(trigger, {
+        log: (message) => logs.push(message),
+        logError: (message) => errors.push(message),
+        notify: (draw) => draws.push(draw),
+      }),
     store: createMemoryBlobStore(),
   };
-  return { changed, thumbnails };
+  return { changed, draws, errors, logs, thumbnails };
 }
 
 export async function withDatabase(

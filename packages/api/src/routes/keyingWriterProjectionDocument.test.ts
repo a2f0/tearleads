@@ -9,50 +9,33 @@ import {
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
 import type { KeyingCanonicalJson } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import {
-  DOCUMENT_PROJECTION_ERROR_CODES,
-  type DocumentWriterProjectionResponse,
-  isDocumentLinkSetMutationResponse,
-  isDocumentWriterProjectionResponse,
-} from "@tearleads/validators/response";
+import { DOCUMENT_PROJECTION_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../test/helpers/authenticate";
-import { buildDocumentLinkRequest } from "../../test/helpers/documentLinkMutation";
+import {
+  linkDocumentToChild,
+  rootDocumentWithChild,
+} from "../../test/helpers/documentLinkMutation";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
-  createDocument,
   kekStateFromContainerResponse,
+  registeredRootDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { moveContainer } from "../../test/helpers/keyingWriterProjectionMove";
-import { registerUser } from "../../test/helpers/registerUser";
+import { registeredUser } from "../../test/helpers/registerUser";
 import {
-  decodeServedDocumentProjection,
-  decodeServedDocumentProjectionItem,
-  queryDocumentWriterProjectionRequest,
+  expectServedDocumentProjection,
+  queryDocumentProjectionItem,
 } from "../../test/helpers/servedWriterProjection";
-import { routeApp } from "../routeApp";
 
 test("POST /documents/writer-projections/query returns document targets and authorizing paths", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner } = await registeredRootDocument();
 
-  const projectionResponse = await queryDocumentWriterProjectionRequest(
+  const projection = await expectServedDocumentProjection(
     created.id,
     owner.token,
   );
-
-  expect(projectionResponse.status).toBe(200);
-  const projection = decodeServedDocumentProjection(
-    await projectionResponse.json(),
-  );
-  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
   expect(projection.documentId).toBe(created.id);
   expect(projection.documentManifest.manifestHash).toBe(created.manifestHash);
   expect(projection.documentManifest.event.eventHash).toBe(
@@ -69,18 +52,10 @@ test("POST /documents/writer-projections/query returns document targets and auth
 });
 
 test("POST /documents/writer-projections/query emits the coded document_not_found 404 for an unknown document", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const missingId = crypto.randomUUID();
 
-  const response = await queryDocumentWriterProjectionRequest(
-    missingId,
-    owner.token,
-  );
-
-  expect(response.status).toBe(200);
-  expect(decodeServedDocumentProjectionItem(await response.json())).toEqual({
+  expect(await queryDocumentProjectionItem(missingId, owner.token)).toEqual({
     documentId: missingId,
     failure: {
       code: "document_not_found",
@@ -91,11 +66,7 @@ test("POST /documents/writer-projections/query emits the coded document_not_foun
 });
 
 test("POST /documents/writer-projections/query rejects tampered content-key targets", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner } = await registeredRootDocument();
   const [contentKeyEpoch] = await db
     .select({ id: documentContentKeyEpochs.id })
     .from(documentContentKeyEpochs)
@@ -115,14 +86,8 @@ test("POST /documents/writer-projections/query rejects tampered content-key targ
       ),
     );
 
-  const projectionResponse = await queryDocumentWriterProjectionRequest(
-    created.id,
-    owner.token,
-  );
-
-  expect(projectionResponse.status).toBe(200);
   expect(
-    decodeServedDocumentProjectionItem(await projectionResponse.json()),
+    await queryDocumentProjectionItem(created.id, owner.token),
   ).toMatchObject({
     documentId: created.id,
     failure: expect.objectContaining({ status: 409 }),
@@ -130,11 +95,7 @@ test("POST /documents/writer-projections/query rejects tampered content-key targ
 });
 
 test("POST /documents/writer-projections/query rejects stale document KEK targets", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner } = await registeredRootDocument();
 
   await db.insert(accessManifestDocumentLinkProjection).values({
     containerId: crypto.randomUUID(),
@@ -142,15 +103,7 @@ test("POST /documents/writer-projections/query rejects stale document KEK target
     manifestHash: created.manifestHash,
   });
 
-  const projectionResponse = await queryDocumentWriterProjectionRequest(
-    created.id,
-    owner.token,
-  );
-
-  expect(projectionResponse.status).toBe(200);
-  expect(
-    decodeServedDocumentProjectionItem(await projectionResponse.json()),
-  ).toEqual({
+  expect(await queryDocumentProjectionItem(created.id, owner.token)).toEqual({
     documentId: created.id,
     failure: {
       code: "document_projection_kek_targets_unavailable",
@@ -161,11 +114,7 @@ test("POST /documents/writer-projections/query rejects stale document KEK target
 });
 
 test("POST /documents/writer-projections/query rejects malformed stored document state", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner } = await registeredRootDocument();
 
   await db
     .update(accessManifests)
@@ -177,14 +126,8 @@ test("POST /documents/writer-projections/query rejects malformed stored document
     })
     .where(eq(accessManifests.manifestHash, created.manifestHash));
 
-  const projectionResponse = await queryDocumentWriterProjectionRequest(
-    created.id,
-    owner.token,
-  );
-
-  expect(projectionResponse.status).toBe(200);
   expect(
-    decodeServedDocumentProjectionItem(await projectionResponse.json()),
+    await queryDocumentProjectionItem(created.id, owner.token),
   ).toMatchObject({
     documentId: created.id,
     failure: expect.objectContaining({ status: 409 }),
@@ -192,52 +135,19 @@ test("POST /documents/writer-projections/query rejects malformed stored document
 });
 
 /** An owner's document linked to its root and to one child container. */
-async function linkDocumentToChild() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const createdDocument = await createDocument({ owner, root });
-  const linkResponse = await routeApp.request(
-    `/documents/${createdDocument.id}/link`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(
-        await buildDocumentLinkRequest({
-          child,
-          createdDocument,
-          owner,
-          root,
-        }),
-      ),
-    },
-  );
-  expect(linkResponse.status).toBe(200);
-  const linked = await linkResponse.json();
-  expect(isDocumentLinkSetMutationResponse(linked)).toBe(true);
-
-  return { child, createdDocument, owner, root };
+async function linkedChildDocument() {
+  const fixture = await rootDocumentWithChild();
+  await linkDocumentToChild(fixture);
+  return fixture;
 }
 
 test("POST /documents/writer-projections/query returns multi-linked container paths", async () => {
-  const { child, createdDocument, owner, root } = await linkDocumentToChild();
+  const { child, createdDocument, owner, root } = await linkedChildDocument();
 
-  const projectionResponse = await queryDocumentWriterProjectionRequest(
+  const writerProjection = await expectServedDocumentProjection(
     createdDocument.id,
     owner.token,
   );
-
-  expect(projectionResponse.status).toBe(200);
-  const projection = decodeServedDocumentProjection(
-    await projectionResponse.json(),
-  );
-  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
-  const writerProjection = projection as DocumentWriterProjectionResponse;
   expect(
     writerProjection.documentManifestHistory?.map(
       (bundle) => bundle.manifestHash,
@@ -278,7 +188,7 @@ test("POST /documents/writer-projections/query returns multi-linked container pa
 });
 
 test("POST /documents/writer-projections/query serves healthy linked paths and rejects when none remain", async () => {
-  const { child, createdDocument, owner, root } = await linkDocumentToChild();
+  const { child, createdDocument, owner, root } = await linkedChildDocument();
 
   const destinationParent = await createChildContainer({
     parent: root,
@@ -317,13 +227,9 @@ test("POST /documents/writer-projections/query serves healthy linked paths and r
     .set({ wrappedPredecessorKey: "not-base64" })
     .where(eq(containerKeyEpochs.id, movedChildKekId));
 
-  const healthyPathResponse = await queryDocumentWriterProjectionRequest(
+  const healthyPathProjection = await expectServedDocumentProjection(
     createdDocument.id,
     owner.token,
-  );
-  expect(healthyPathResponse.status).toBe(200);
-  const healthyPathProjection = decodeServedDocumentProjection(
-    await healthyPathResponse.json(),
   );
   expect(
     healthyPathProjection?.authorizingContainerPaths
@@ -343,13 +249,8 @@ test("POST /documents/writer-projections/query serves healthy linked paths and r
     .set({ recipientKeyFingerprint: "corrupt-fingerprint" })
     .where(eq(containerKeyWraps.containerKeyEpochId, movedChildKekId));
 
-  const noHealthyPathResponse = await queryDocumentWriterProjectionRequest(
-    createdDocument.id,
-    owner.token,
-  );
-  expect(noHealthyPathResponse.status).toBe(200);
   expect(
-    decodeServedDocumentProjectionItem(await noHealthyPathResponse.json()),
+    await queryDocumentProjectionItem(createdDocument.id, owner.token),
   ).toEqual({
     documentId: createdDocument.id,
     failure: {

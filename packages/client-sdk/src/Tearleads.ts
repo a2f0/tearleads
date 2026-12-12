@@ -190,6 +190,7 @@ export class Tearleads {
     deviceSupport.bindRuntime(runtime, this.network);
     this.thumbnails.bindRuntime({
       log: this.log,
+      logError: (message) => this.logError(message),
       workflowInput: () => runtime.workflowInput(),
     });
     this.bindTrustedIdentityRuntime(runtime);

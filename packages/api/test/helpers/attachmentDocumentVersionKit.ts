@@ -1,18 +1,15 @@
 import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { attachmentBindings } from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import { and, eq, isNull } from "drizzle-orm";
-import { authenticate } from "./authenticate";
 import { buildBind, stageBlob } from "./blobAttachmentKit";
 import type { CreatedDocumentFixture } from "./documentAcknowledgementFixture";
 import { createSignedDocumentSyncRequest } from "./documentUpdateRequests";
 import {
-  bootstrapRoot,
-  createDocument,
+  registeredRootDocument,
   type StoredRootFixture,
 } from "./keyingWriterProjectionKit";
-import { registerUser } from "./registerUser";
 import { postDocumentSync } from "./staleBundleHealKit";
 
 export interface DocumentVersionFixture {
@@ -22,11 +19,8 @@ export interface DocumentVersionFixture {
 }
 
 export async function documentWithRoot(): Promise<DocumentVersionFixture> {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  return { document: await createDocument({ owner, root }), owner, root };
+  const { created, owner, root } = await registeredRootDocument();
+  return { document: created, owner, root };
 }
 
 /** Another device's edit: an update from a peer the uploader has not seen. */

@@ -1,9 +1,8 @@
 import { expect } from "bun:test";
 import { computeDocumentContentKeyTargetHash } from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { isContainerMutationResponse } from "@tearleads/validators/response";
+import type { TestUser } from "@tearleads/test-utils";
 import { routeApp } from "../../src/routeApp";
-import { authenticate } from "./authenticate";
+import { expectMutationSuccess, postJson } from "./containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
 import type { CreatedDocumentFixture } from "./documentAcknowledgementFixture";
 import {
@@ -13,13 +12,58 @@ import {
   type StoredRootFixture,
 } from "./keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "./keyingWriterProjectionRevoke";
-import { registerUser } from "./registerUser";
+import { registeredUser } from "./registerUser";
 import {
   decodeServedDocumentProjectionItem,
   queryDocumentWriterProjectionRequest,
 } from "./servedWriterProjection";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
-import { withStoredContainerMutation } from "./storedContainerMutation";
+import type { StoredContainerMutation } from "./storedContainerMutation";
+
+/** The owner shares its root with `recipient`; expects the grant to commit. */
+export async function shareRoot(input: {
+  readonly accessLevel?: "read" | undefined;
+  readonly owner: TestUser;
+  readonly recipient: TestUser;
+  readonly root: StoredRootFixture;
+}): Promise<StoredContainerMutation> {
+  const request = await buildRootGrantRequest({
+    accessLevel: input.accessLevel,
+    previous: input.root.bundle,
+    previousKekState: input.root.kekState,
+    recipient: input.recipient,
+    signer: input.owner,
+  });
+  return expectMutationSuccess(
+    await postJson({
+      path: `/containers/${input.root.kekState.containerId}/share`,
+      request,
+      token: input.owner.token,
+    }),
+  );
+}
+
+/** The owner revokes `revokedUser`'s share of its root; expects it to commit. */
+export async function revokeRoot(input: {
+  readonly owner: TestUser;
+  readonly revokedUser: TestUser;
+  readonly root: StoredRootFixture;
+  readonly shared: StoredContainerMutation;
+}): Promise<StoredContainerMutation> {
+  const request = await buildRootRevokeRequest({
+    previous: await accessManifestFromContainerResponse(input.shared),
+    previousKekState: await kekStateFromContainerResponse(input.shared),
+    revokedUser: input.revokedUser,
+    signer: input.owner,
+  });
+  return expectMutationSuccess(
+    await postJson({
+      path: `/containers/${input.root.kekState.containerId}/revoke`,
+      request,
+      token: input.owner.token,
+    }),
+  );
+}
 
 /**
  * Shares the root with a throwaway recipient and immediately revokes them,
@@ -30,53 +74,13 @@ export async function shareAndRevokeRoot(input: {
   readonly owner: TestUser;
   readonly root: StoredRootFixture;
 }) {
-  const recipient = createTestUser();
-  await registerUser(recipient);
-  await authenticate(recipient);
-
-  const shareRequest = await buildRootGrantRequest({
-    previous: input.root.bundle,
-    previousKekState: input.root.kekState,
-    recipient,
-    signer: input.owner,
-  });
-  const shareResponse = await routeApp.request(
-    `/containers/${input.root.kekState.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(shareRequest),
-    },
-  );
-  expect(shareResponse.status).toBe(200);
-  const sharedBody = await shareResponse.json();
-  expect(isContainerMutationResponse(sharedBody)).toBe(true);
-  const shared = await withStoredContainerMutation(sharedBody);
-
-  const revokeRequest = await buildRootRevokeRequest({
-    previous: await accessManifestFromContainerResponse(shared),
-    previousKekState: await kekStateFromContainerResponse(shared),
+  const recipient = await registeredUser();
+  const shared = await shareRoot({ ...input, recipient });
+  const revoked = await revokeRoot({
+    ...input,
     revokedUser: recipient,
-    signer: input.owner,
+    shared,
   });
-  const revokeResponse = await routeApp.request(
-    `/containers/${input.root.kekState.containerId}/revoke`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(revokeRequest),
-    },
-  );
-  expect(revokeResponse.status).toBe(200);
-  const revokedBody = await revokeResponse.json();
-  expect(isContainerMutationResponse(revokedBody)).toBe(true);
-  const revoked = await withStoredContainerMutation(revokedBody);
   // The revoke rotated the container key epoch; the document's stored bundle
   // still points at the pre-revoke epoch.
   expect(revoked.containerKek.containerKeyEpochId).not.toBe(

@@ -32,7 +32,10 @@ test("a canvas the browser will not give throws, so a later pass retries", async
         source: document.createElement("canvas"),
         width: 10,
       }),
-    ).rejects.toThrow("No 2D canvas");
+    ).rejects.toMatchObject({
+      message: "No 2D canvas for a thumbnail.",
+      name: "ThumbnailCanvasUnavailable",
+    });
   } finally {
     HTMLCanvasElement.prototype.getContext = original;
   }
@@ -59,7 +62,32 @@ test("sizes the browser encoded differently throw rather than record the file", 
         source: document.createElement("canvas"),
         width: 10,
       }),
-    ).rejects.toThrow("encoded differently");
+    ).rejects.toMatchObject({ name: "ThumbnailEncodingsDiffer" });
+  } finally {
+    HTMLCanvasElement.prototype.getContext = original.getContext;
+    HTMLCanvasElement.prototype.toBlob = original.toBlob;
+  }
+});
+
+test("a canvas the browser will not encode throws, naming the failure", async () => {
+  const original = {
+    getContext: HTMLCanvasElement.prototype.getContext,
+    toBlob: HTMLCanvasElement.prototype.toBlob,
+  };
+  HTMLCanvasElement.prototype.getContext = (() => ({
+    drawImage: () => undefined,
+    imageSmoothingQuality: "low",
+  })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.toBlob = (callback) => callback(null);
+  try {
+    await expect(
+      encodeThumbnails({
+        edges: [192],
+        height: 10,
+        source: document.createElement("canvas"),
+        width: 10,
+      }),
+    ).rejects.toMatchObject({ name: "ThumbnailCanvasNotEncoded" });
   } finally {
     HTMLCanvasElement.prototype.getContext = original.getContext;
     HTMLCanvasElement.prototype.toBlob = original.toBlob;

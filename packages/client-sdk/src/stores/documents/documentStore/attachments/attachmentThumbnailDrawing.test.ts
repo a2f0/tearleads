@@ -5,12 +5,16 @@ import type { BlobBytes } from "../../../../data/blobs/blobContracts";
 import type {
   BlobThumbnailRenderer,
   BlobThumbnailRuntime,
+  ThumbnailDraw,
 } from "../../../../data/blobs/blobThumbnails";
 import { createMemoryBlobStore } from "../../../../data/blobs/memoryBlobStore";
 import { addDocumentAttachments } from "../../../../data/documents/documentContent";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
-import { defaultDocumentsPersistence } from "../../../../workflows/documents";
+import {
+  createThumbnailDrawRun,
+  defaultDocumentsPersistence,
+} from "../../../../workflows/documents";
 import type { DocumentsRuntime } from "../../types";
 import {
   createRemoteHistoryFixture,
@@ -27,16 +31,20 @@ import { settledAttachmentThumbnails } from "./attachmentThumbnailDrawing";
 
 /**
  * A renderer that records each draw, held until `gate` resolves, in a scope
- * that `scope` aborts.
+ * that `scope` aborts. Its runs log into `lines` and announce into `draws`.
  */
 function createThumbnails(
   gate: Promise<void> = Promise.resolve(),
   scope = new AbortController(),
 ): {
+  draws: ThumbnailDraw[];
   drawn: string[];
+  lines: string[];
   thumbnails: BlobThumbnailRuntime;
 } {
+  const draws: ThumbnailDraw[] = [];
   const drawn: string[] = [];
+  const lines: string[] = [];
   const renderer: BlobThumbnailRenderer = {
     render: async ({ edges, mimeType }) => {
       await gate;
@@ -48,12 +56,20 @@ function createThumbnails(
     },
   };
   return {
+    draws,
     drawn,
+    lines,
     thumbnails: {
       isEnabled: () => true,
       notifyChanged: () => undefined,
       renderer,
       scopeSignal: () => scope.signal,
+      startDraws: (trigger) =>
+        createThumbnailDrawRun(trigger, {
+          log: (message) => lines.push(message),
+          logError: (message) => lines.push(message),
+          notify: (draw) => draws.push(draw),
+        }),
       store: createMemoryBlobStore(),
     },
   };
@@ -63,6 +79,8 @@ function createThumbnails(
 async function openThumbnailStore(
   dbName: string,
   options: {
+    /** Replaces parts of the recording runtime. */
+    readonly adapt?: (base: BlobThumbnailRuntime) => BlobThumbnailRuntime;
     readonly gate?: Promise<void>;
     readonly kind: string;
     readonly localId: string;
@@ -71,7 +89,10 @@ async function openThumbnailStore(
 ) {
   const { close, execSql } = await createTestExecSql(dbName);
   await ensureDeferredBirthSchema(execSql);
-  const { drawn, thumbnails } = createThumbnails(options.gate, options.scope);
+  const recording = createThumbnails(options.gate, options.scope);
+  const { draws, drawn, lines } = recording;
+  const thumbnails =
+    options.adapt?.(recording.thumbnails) ?? recording.thumbnails;
   const runtime = offlineAttachRuntime({
     blobStore: createMemoryBlobStore(),
     canAttach: true,
@@ -86,7 +107,7 @@ async function openThumbnailStore(
     options.kind,
   );
   expect(await store.ensureInitialized()).toBe(true);
-  return { close, drawn, execSql, store, thumbnails };
+  return { close, draws, drawn, execSql, lines, store, thumbnails };
 }
 
 async function readyThumbnailKeys(execSql: ExecSql): Promise<string[]> {
@@ -101,10 +122,11 @@ function file(name: string, mimeType: string, bytes: BlobBytes) {
 }
 
 test("attaching files draws thumbnails for images, not other types", async () => {
-  const { close, drawn, execSql, store, thumbnails } = await openThumbnailStore(
-    "thumbnail-upload",
-    { kind: "note", localId: "thumbnail-note" },
-  );
+  const { close, drawn, execSql, lines, store, thumbnails } =
+    await openThumbnailStore("thumbnail-upload", {
+      kind: "note",
+      localId: "thumbnail-note",
+    });
   try {
     await store.attachFiles([
       file("photo.png", "image/png", new Uint8Array([1, 2])),
@@ -119,6 +141,13 @@ test("attaching files draws thumbnails for images, not other types", async () =>
       photo && store.getSnapshot().attachmentStorageKeyBySlotId[photo.slotId];
     expect(drawn).toEqual(["image/png"]);
     expect(await readyThumbnailKeys(execSql)).toEqual([photoKey ?? "missing"]);
+    // A run of one draw logs that draw alone: its type and size, never the
+    // file's name or storage key.
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^Thumbnails: drew image\/png \(2 B\) in \d+ ms: render \d+ ms, store \d+ ms; 2 B of image\/webp\.$/,
+      ),
+    ]);
   } finally {
     close();
   }
@@ -126,21 +155,38 @@ test("attaching files draws thumbnails for images, not other types", async () =>
 
 test("an attach resolves without waiting for its thumbnails to be drawn", async () => {
   const gate = Promise.withResolvers<void>();
-  const { close, drawn, execSql, store, thumbnails } = await openThumbnailStore(
-    "thumbnail-upload-gate",
-    { kind: "note", localId: "thumbnail-gated-note", gate: gate.promise },
-  );
+  const { close, draws, drawn, execSql, lines, store, thumbnails } =
+    await openThumbnailStore("thumbnail-upload-gate", {
+      kind: "note",
+      localId: "thumbnail-gated-note",
+      gate: gate.promise,
+    });
   try {
     await store.attachFiles([
       file("photo.png", "image/png", new Uint8Array([1])),
     ]);
     expect(drawn).toEqual([]);
     expect(await readyThumbnailKeys(execSql)).toEqual([]);
+    // Queued while the first waits: the two are one run, ending in a summary.
+    await store.attachFiles([
+      file("second.jpg", "image/jpeg", new Uint8Array([2, 2])),
+    ]);
 
     gate.resolve();
     await settledAttachmentThumbnails(thumbnails);
-    expect(drawn).toEqual(["image/png"]);
-    expect(await readyThumbnailKeys(execSql)).toHaveLength(1);
+    expect(drawn).toEqual(["image/png", "image/jpeg"]);
+    expect(await readyThumbnailKeys(execSql)).toHaveLength(2);
+    expect(
+      draws.map((draw) => [draw.trigger, draw.outcome, draw.sourceType]),
+    ).toEqual([
+      ["commit", "drawn", "image/png"],
+      ["commit", "drawn", "image/jpeg"],
+    ]);
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toMatch(
+      /^Thumbnails: Uploads and downloads drew 2 of 2 sources in \d+ ms; 0 not drawn, 0 failed\. image\/jpeg: 1 drawn, median \d+ ms, slowest \d+ ms\. image\/png: 1 drawn, median \d+ ms, slowest \d+ ms\.$/,
+    );
+    for (const line of lines) expect(line).not.toMatch(/photo|second/);
   } finally {
     close();
   }
@@ -244,15 +290,13 @@ test("a downloaded attachment is drawn once its copy is committed", async () => 
 test("draws queued before the scope ends write nothing", async () => {
   const gate = Promise.withResolvers<void>();
   const scope = new AbortController();
-  const { close, drawn, execSql, store, thumbnails } = await openThumbnailStore(
-    "thumbnail-scope-end",
-    {
+  const { close, draws, drawn, execSql, lines, store, thumbnails } =
+    await openThumbnailStore("thumbnail-scope-end", {
       kind: "note",
       localId: "thumbnail-scoped-note",
       gate: gate.promise,
       scope,
-    },
-  );
+    });
   try {
     await store.attachFiles([
       file("first.png", "image/png", new Uint8Array([1])),
@@ -265,6 +309,77 @@ test("draws queued before the scope ends write nothing", async () => {
 
     expect(drawn).toEqual(["image/png"]);
     expect(await readyThumbnailKeys(execSql)).toEqual([]);
+    // Cancelled draws are not draws.
+    expect(draws).toEqual([]);
+    expect(lines).toEqual([]);
+  } finally {
+    close();
+  }
+});
+
+test("a host logger that throws loses its lines, never the queue", async () => {
+  const fail = () => {
+    throw new Error("logger failed");
+  };
+  const { close, execSql, store, thumbnails } = await openThumbnailStore(
+    "thumbnail-throwing-log",
+    {
+      adapt: (base) => ({
+        ...base,
+        startDraws: (trigger) =>
+          createThumbnailDrawRun(trigger, {
+            log: fail,
+            logError: fail,
+            notify: fail,
+          }),
+      }),
+      kind: "note",
+      localId: "thumbnail-throwing-note",
+    },
+  );
+  try {
+    await store.attachFiles([
+      file("a.png", "image/png", new Uint8Array([1])),
+      file("b.png", "image/png", new Uint8Array([2])),
+    ]);
+    await settledAttachmentThumbnails(thumbnails);
+    await store.attachFiles([file("c.png", "image/png", new Uint8Array([3]))]);
+    await settledAttachmentThumbnails(thumbnails);
+    expect(await readyThumbnailKeys(execSql)).toHaveLength(3);
+  } finally {
+    close();
+  }
+});
+
+test("draws from a new scope start a new run", async () => {
+  const gate = Promise.withResolvers<void>();
+  let scope = new AbortController();
+  const { close, lines, store, thumbnails } = await openThumbnailStore(
+    "thumbnail-scope-runs",
+    {
+      adapt: (base) => ({ ...base, scopeSignal: () => scope.signal }),
+      gate: gate.promise,
+      kind: "note",
+      localId: "thumbnail-scope-runs-note",
+    },
+  );
+  try {
+    await store.attachFiles([
+      file("a.png", "image/png", new Uint8Array([1])),
+      file("b.png", "image/png", new Uint8Array([2])),
+    ]);
+    // Another scope begins while the first one's draws wait.
+    scope = new AbortController();
+    await store.attachFiles([
+      file("c.png", "image/png", new Uint8Array([3])),
+      file("d.png", "image/png", new Uint8Array([4])),
+    ]);
+    gate.resolve();
+    await settledAttachmentThumbnails(thumbnails);
+
+    expect(lines).toHaveLength(6);
+    for (const summary of [lines[2], lines[5]])
+      expect(summary).toMatch(/^Thumbnails: Uploads and downloads drew 2 of 2/);
   } finally {
     close();
   }

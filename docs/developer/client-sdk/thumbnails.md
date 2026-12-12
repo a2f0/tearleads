@@ -18,7 +18,13 @@ as `TearleadsOptions.thumbnailRenderer`. Its `render(request)` receives:
   `small` and 640 pixels for `large`.
 
 It returns one encoded image per edge, with their shared `mimeType`
-(`RenderedBlobThumbnails`), or `null` when it cannot draw the source. The SDK
+(`RenderedBlobThumbnails`), or, when it cannot draw the source, a
+`BlobThumbnailRefusal` naming why (`mismatched-type`, `malformed`,
+`too-many-pixels`, `undecodable`, `unreadable-pdf`, `password-pdf`, or
+`no-pages`, with the decoder's error name where one refused it), or `null`
+to refuse without a reason. A failed `source.read` must reject the render:
+refusing instead would record a source that could not be read as
+unrenderable, never tried again. The SDK
 asks it to draw only the types `isBlobThumbnailSourceType` accepts, `image/*`
 other than SVG and `application/pdf`, and only sources up to 64 MiB. An SVG is
 a document that can carry scripts, not pixels, so it gets none. The sharer
@@ -62,10 +68,63 @@ While it is on and a renderer is present:
   loses its record when read, so the next pass draws it again.
 
 Turning the setting off stops drawing and aborts a running pass. Thumbnails
-already drawn are kept and still read. A source the renderer cannot draw, or
+already drawn are kept and still read. A source the renderer refuses, or
 whose type gets no thumbnail, is recorded as unrenderable and not tried again;
-a renderer that throws leaves no record, so the next pass tries again.
+a renderer or store that throws leaves no record, so the next pass tries
+again.
 Reclaiming an orphaned attachment deletes its thumbnails with it.
+
+## Logs and profiling
+
+Each draw the device attempts is measured: the source's type and size, how
+long it took, and whether it was drawn, refused, or failed. Lines never name
+the attachment or its storage key, and the type comes from a fixed list
+([`reportedThumbnailSourceType`](../../../packages/client-sdk/src/data/blobs/blobThumbnails.ts)):
+after `image/` a sharer writes what they like, so any type not on it reads
+`image/other`. Draws are grouped in runs: a backfill pass, or the draws
+queued by uploads and downloads until that queue empties or the open
+database or setting changes.
+
+- A drawn source logs its total time (from opening its source), its time to
+  draw, its time to store (waiting for the source's lock included), and the
+  size and type of its thumbnails:
+  `Thumbnails: drew image/png (2.4 MB) in 210 ms: render 205 ms, store 5 ms;
+  39 KB of image/webp.`
+- A refused one logs why, with the decoder's error name where one refused it:
+  `Thumbnails: did not draw image/heic (1.2 KB) after 40 ms: the image
+  decoder rejected it (EncodingError).`
+- A failed one logs, as an error, whether it stopped reading the source,
+  drawing it, or storing it, and the name of what was thrown:
+  `Thumbnails: could not draw application/pdf (3.1 MB) while drawing it,
+  after 1.4 s; a later pass tries again: ThumbnailCanvasUnavailable`. Never
+  its message: a decoder's or pdf.js's text can quote the file, and the blob
+  store's or SQLite's can name a storage key. A name that is not a bare
+  identifier, or a thrown value that is not an `Error`, reads `Error`. The
+  app's renderer names its own failures (`ThumbnailCanvasUnavailable`,
+  `ThumbnailCanvasNotEncoded`, `ThumbnailEncodingsDiffer`) so the name says
+  which.
+- A run of more than one draw ends with a summary: how many were drawn,
+  refused, and failed, and each type's median and slowest time.
+
+The System Monitor keeps the last thousand lines, so a run logs only its
+first five drawn, first ten refused, and first ten failed sources one by one,
+so refusals never hide a failure; the summary counts the rest. A cancelled
+draw is not a draw and logs nothing. Each draw is also timed on the DevTools
+Performance panel's **Thumbnails** track, which never leaves the device.
+
+`subscribeDraws(listener)` announces every draw as a `ThumbnailDraw`, with
+its `trigger` (`ThumbnailDrawTrigger`: `commit` or `backfill`), a refusal's
+`reason` (`ThumbnailNotDrawnReason`), and a failure's `stage`
+(`ThumbnailDrawStage`) and the `error` thrown, so a host can pass failures to
+its own diagnostics; narrow it on `outcome`. The `error` is the raw thrown
+value, whose text can name a storage key, so a host reduces it before it
+leaves the device. A host's logger or listener that
+throws loses that line, never the draw. A renderer's refusal is a
+`BlobThumbnailRefusal` whose `refused` is a `BlobThumbnailRefusalReason`; an
+unknown reason reads `unspecified`, and an error name that is not a bare
+identifier is dropped. A drawn line names its thumbnails' type from the same
+fixed list as sources, and a rendering that is not one image per size reads
+`unusable`.
 
 ## Reading and watching
 
@@ -73,6 +132,7 @@ Reclaiming an orphaned attachment deletes its thumbnails with it.
 | --- | --- |
 | `read(storageKey, size)` | Returns an `AttachmentThumbnail` (`bytes` and `mimeType`) or `null` |
 | `subscribeChanges(listener)` | Calls the listener with a storage key whose thumbnails were drawn or deleted, or with `null` when a database opened or closed, so every earlier read is out of date |
+| `subscribeDraws(listener)` | Calls the listener with each attempted draw (see [Logs and profiling](#logs-and-profiling)) |
 | `backfill` | A `ThumbnailBackfillPhase`: `off`, `waiting` for a database, `running` with `done` and `total`, or `idle` |
 | `enabled` | The current setting |
 | `subscribe(listener)` | Calls the listener when the setting or the backfill phase changes |
@@ -86,33 +146,35 @@ The app passes
 [`createAppThumbnailRenderer()`](../../../packages/app/src/providers/sdk/thumbnails/appThumbnailRenderer.ts),
 which first reads a source's leading bytes. A raster image signature (PNG,
 JPEG, GIF, WebP, BMP, or AVIF) or a PDF header must agree with the declared
-type, or the renderer returns `null` without decoding anything, so SVG, HTML,
-or a mislabelled file never reaches a decoder. The decoder is given the format
-the bytes were sniffed as, never the declared type.
+type, or the renderer refuses it as `mismatched-type` without decoding
+anything, so SVG, HTML, or a mislabelled file never reaches a decoder. The
+decoder is given the format the bytes were sniffed as, never the declared
+type.
 
 - **Images** first have their size read from the header, without decoding.
-  One that is malformed, or declares more than 64 megapixels
-  (`MAX_THUMBNAIL_SOURCE_PIXELS`, about 256 MB as RGBA), gets `null`: a
-  small file can claim an enormous image, and decoding it on every launch's
-  backfill would exhaust the tab's memory. A GIF's first frame counts where
-  it reaches past the declared screen. The rest decode with
+  One that is malformed (`malformed`), or declares more than 64 megapixels
+  (`MAX_THUMBNAIL_SOURCE_PIXELS`, about 256 MB as RGBA; `too-many-pixels`),
+  is refused: a small file can claim an enormous image, and decoding it on
+  every launch's backfill would exhaust the tab's memory. A GIF's first frame
+  counts where it reaches past the declared screen. The rest decode with
   `createImageBitmap`, off the main thread.
 - **PDFs** load pdf.js on first use, parse in its worker with XFA off, and draw
   the first page once at the largest edge. Embedded images over the same pixel
   limit are skipped (`maxImageSize`). pdf.js 6 runs no document scripts and
-  compiles no fonts with `eval`. A file pdf.js cannot read gets `null`:
-  `InvalidPDFException`, `PasswordException`, `UnknownErrorException`
-  (the worker's wrapper for any other parse failure, such as a broken page
-  tree), or no first page (`Invalid page request.`). Any other failure, such
+  compiles no fonts with `eval`. A file pdf.js cannot read is refused:
+  `InvalidPDFException` or `UnknownErrorException` (the worker's wrapper for
+  any other parse failure, such as a broken page tree) as `unreadable-pdf`,
+  `PasswordException` as `password-pdf`, and no first page
+  (`Invalid page request.`) as `no-pages`. Any other failure, such
   as a worker that failed to load or a canvas the browser would not give
   while drawing, throws, so the next pass tries again.
 
 Each size is encoded as WebP, or PNG where the browser cannot encode WebP.
 Only data a decoder rejects as undecodable (`InvalidStateError`, or the
-`EncodingError` and `NotSupportedError` some engines use) is recorded as
-unrenderable. A
-canvas the browser will not give or encode, sizes it encodes differently, or
-another decode failure is the browser's doing, usually a brief memory
+`EncodingError` and `NotSupportedError` some engines use) is refused, as
+`undecodable` with that name, and recorded as unrenderable. A canvas the
+browser will not give or encode, sizes it encodes differently, or another
+decode failure is the browser's doing, usually a brief memory
 shortage, so it throws and a later pass tries again.
 Where `createImageBitmap` is missing, the app passes no renderer.
 

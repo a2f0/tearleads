@@ -26,6 +26,12 @@ allprojects {
 }
 
 subprojects {
+    // Capacitor plugins and the generated Cordova scripts test for the shared
+    // versions in variables.gradle with hasProperty(), which finds a root ext
+    // value only through the parent-project lookup Gradle 10 removes. Give
+    // every project its own copy so the lookup stays local.
+    rootProject.ext.getProperties().each { name, value -> project.ext.set(name, value) }
+
     configurations.all {
         resolutionStrategy {
             force 'org.jetbrains.kotlin:kotlin-stdlib:2.4.21'

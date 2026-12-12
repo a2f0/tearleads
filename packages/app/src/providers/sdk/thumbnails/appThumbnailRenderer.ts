@@ -1,4 +1,5 @@
 import {
+  type BlobThumbnailRefusal,
   type BlobThumbnailRenderer,
   type BlobThumbnailRenderRequest,
   type RenderedBlobThumbnails,
@@ -23,7 +24,9 @@ interface ThumbnailDrawInput {
 /** Draws one kind of source; the PDF drawer loads pdf.js on first use. */
 export type ThumbnailDrawers = Record<
   ThumbnailSourceKind,
-  (input: ThumbnailDrawInput) => Promise<RenderedBlobThumbnails | null>
+  (
+    input: ThumbnailDrawInput,
+  ) => Promise<RenderedBlobThumbnails | BlobThumbnailRefusal | null>
 >;
 
 const browserDrawers: ThumbnailDrawers = {
@@ -35,7 +38,7 @@ const browserDrawers: ThumbnailDrawers = {
 async function render(
   drawers: ThumbnailDrawers,
   { edges, mimeType, signal, source }: BlobThumbnailRenderRequest,
-): Promise<RenderedBlobThumbnails | null> {
+): Promise<RenderedBlobThumbnails | BlobThumbnailRefusal | null> {
   // The declared type is the sharer's claim: the leading bytes must agree with
   // it before anything decodes them.
   const head = await source.read(
@@ -44,7 +47,7 @@ async function render(
   );
   const sniffed = sniffThumbnailSource(head);
   if (!sniffed || sniffed.kind !== declaredThumbnailSourceKind(mimeType)) {
-    return null;
+    return { refused: "mismatched-type" };
   }
   // The whole source can be large: a cancelled request stops before reading it.
   if (signal?.aborted) return null;

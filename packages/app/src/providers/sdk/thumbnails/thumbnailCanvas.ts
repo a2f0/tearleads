@@ -23,6 +23,22 @@ export function scaledThumbnailSize(
   };
 }
 
+/**
+ * A failure the browser, not the file, caused. Its name says which, since a
+ * log line gives only an error's name, never its message.
+ */
+function canvasError(
+  name:
+    | "ThumbnailCanvasUnavailable"
+    | "ThumbnailCanvasNotEncoded"
+    | "ThumbnailEncodingsDiffer",
+  message: string,
+): Error {
+  const error = new Error(message);
+  error.name = name;
+  return error;
+}
+
 function encodeCanvas(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) =>
     canvas.toBlob(resolve, THUMBNAIL_ENCODING, THUMBNAIL_QUALITY),
@@ -52,17 +68,28 @@ export async function encodeThumbnails(input: {
     canvas.width = size.width;
     canvas.height = size.height;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("No 2D canvas for a thumbnail.");
+    if (!context)
+      throw canvasError(
+        "ThumbnailCanvasUnavailable",
+        "No 2D canvas for a thumbnail.",
+      );
     context.imageSmoothingQuality = "high";
     context.drawImage(input.source, 0, 0, size.width, size.height);
     const blob = await encodeCanvas(canvas);
     releaseCanvas(canvas);
-    if (!blob) throw new Error("A thumbnail canvas could not be encoded.");
+    if (!blob)
+      throw canvasError(
+        "ThumbnailCanvasNotEncoded",
+        "A thumbnail canvas could not be encoded.",
+      );
     encodings.add(blob.type);
     images.push(new Uint8Array(await blob.arrayBuffer()));
   }
   const [mimeType] = encodings;
   if (encodings.size !== 1 || !mimeType)
-    throw new Error("Thumbnail sizes were encoded differently.");
+    throw canvasError(
+      "ThumbnailEncodingsDiffer",
+      "Thumbnail sizes were encoded differently.",
+    );
   return { images, mimeType };
 }

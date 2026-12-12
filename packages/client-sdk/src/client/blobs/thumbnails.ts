@@ -1,15 +1,18 @@
 import type { BlobStore } from "../../data/blobs/blobContracts";
-import type {
-  BlobThumbnailRenderer,
-  BlobThumbnailRuntime,
-  BlobThumbnailSize,
+import {
+  type BlobThumbnailRenderer,
+  type BlobThumbnailRuntime,
+  type BlobThumbnailSize,
+  reportedErrorName,
+  type ThumbnailDraw,
 } from "../../data/blobs/blobThumbnails";
-import { errorMessage } from "../../data/shared/errorMessage";
 import { createListenerSet } from "../../data/shared/listenerSet";
 import {
   type AttachmentThumbnail,
   backfillAttachmentThumbnails,
+  createThumbnailDrawRun,
   readAttachmentThumbnail,
+  type ThumbnailDrawSink,
 } from "../../workflows/documents";
 import type { WorkflowRuntimeGroups } from "../../workflows/shared/runtimeInput";
 import {
@@ -24,6 +27,7 @@ import {
 /** What the facade reads from the workflow runtime, bound once it exists. */
 export interface ThumbnailRuntimeAccess {
   readonly log: (message: string) => void;
+  readonly logError: (message: string) => void;
   readonly workflowInput: () => Pick<WorkflowRuntimeGroups, "infra">;
 }
 
@@ -43,7 +47,14 @@ export class Thumbnails {
   private readonly controllers = new Map<number, AbortController>();
   private readonly backfillListeners = createListenerSet();
   private readonly changeListeners = createListenerSet<[string | null]>();
+  private readonly drawListeners = createListenerSet<[ThumbnailDraw]>();
   private readonly runtimes = new WeakMap<BlobStore, BlobThumbnailRuntime>();
+  // Lines go to the host's log once the runtime is bound; none are drawn before.
+  private readonly drawSink: ThumbnailDrawSink = {
+    log: (message) => this.access?.log(message),
+    logError: (message) => this.access?.logError(message),
+    notify: (draw) => this.drawListeners.notify(draw),
+  };
 
   constructor(
     private readonly renderer: BlobThumbnailRenderer | null,
@@ -105,6 +116,18 @@ export class Thumbnails {
     listener: (storageKey: string | null) => void,
   ): (() => void) => this.changeListeners.subscribe(listener);
 
+  /**
+   * Subscribe to every draw this device attempts: its trigger, the source's
+   * type and size, its timings, and whether it was drawn, refused (with the
+   * reason), or failed (with the stage and what was thrown). Draws that were
+   * cancelled are not announced. The SDK already logs them; hosts forward
+   * them to their own diagnostics. A failure's `error` is the raw thrown
+   * value, whose text can name a storage key: reduce it before it leaves the
+   * device.
+   */
+  subscribeDraws = (listener: (draw: ThumbnailDraw) => void): (() => void) =>
+    this.drawListeners.subscribe(listener);
+
   /** A source attachment's thumbnail at one size, or null when it has none. */
   async read(
     storageKey: string,
@@ -129,6 +152,7 @@ export class Thumbnails {
         notifyChanged: (storageKey) => this.changeListeners.notify(storageKey),
         renderer: this.renderer,
         scopeSignal: () => this.scope.signal,
+        startDraws: (trigger) => createThumbnailDrawRun(trigger, this.drawSink),
         store,
       };
       this.runtimes.set(store, runtime);
@@ -201,7 +225,6 @@ export class Thumbnails {
       await backfillAttachmentThumbnails({
         blobStore: infra.blobStore,
         execSql: infra.execSql,
-        log: access.log,
         onProgress: ({ done, total }) =>
           this.send({ done, run, total, type: "progressed" }),
         signal,
@@ -210,7 +233,9 @@ export class Thumbnails {
     } catch (error) {
       // A database that closed mid-pass ends it; the next one starts afresh.
       if (!signal.aborted)
-        access.log(`Thumbnails: backfill stopped: ${errorMessage(error)}`);
+        access.logError(
+          `Thumbnails: backfill stopped: ${reportedErrorName(error)}`,
+        );
     }
   }
 }
