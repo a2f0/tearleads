@@ -4,74 +4,25 @@ import {
   computeContainerKekMaterialId,
   unwrapContainerKekPredecessorBridge,
 } from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
   type ContainerKekLogResponse,
   isContainerKekLogResponse,
 } from "@tearleads/validators/response";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
 import {
-  bootstrapRoot,
-  buildRootGrantRequest,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+  getKekLog,
+  readKekLog,
+  rotateRootTwice,
+  servesEnvelopeTo,
+  wrapField,
+} from "../../../test/helpers/containerKekLog";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "../../../test/helpers/keyingWriterProjectionRevoke";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
-import { routeApp } from "../../routeApp";
-
-/**
- * Reads a wire-record field. A variable key satisfies both the index-signature
- * rule and the literal-key lint, which disagree about `record.field`.
- */
-function wrapField(wrap: Record<string, unknown>, key: string): unknown {
-  return wrap[key];
-}
-
-async function getKekLog(
-  containerId: string,
-  token?: string,
-  query = "",
-): Promise<Response> {
-  return routeApp.request(
-    `/containers/${containerId}/kek-log${query}`,
-    token ? { headers: { Authorization: `Bearer ${token}` } } : {},
-  );
-}
-
-async function rotateRootTwice(owner: TestUser) {
-  const root = await bootstrapRoot(owner);
-  const firstRekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  const secondRekey = await buildRootContainerRekeyMutation({
-    previous: firstRekey.container,
-    signer: owner,
-  });
-
-  for (const rekey of [firstRekey, secondRekey]) {
-    const response = await routeApp.request(
-      `/containers/${root.kekState.containerId}/rekey`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${owner.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(rekey.request),
-      },
-    );
-    expect(response.status).toBe(200);
-  }
-
-  return { firstRekey, root, secondRekey };
-}
+import { registeredUser } from "../../../test/helpers/registerUser";
+import { shareRoot } from "../../../test/helpers/staleBundleHealKit";
 
 test("GET /containers/:containerId/kek-log serves the full rotation log ascending", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const { firstRekey, root, secondRekey } = await rotateRootTwice(owner);
 
   const response = await getKekLog(
@@ -86,11 +37,7 @@ test("GET /containers/:containerId/kek-log serves the full rotation log ascendin
   expect(log.epochs.map((epoch) => epoch.containerKeyEpoch)).toEqual([1, 2, 3]);
 
   // Without the opt-in, the log stays O(epochs): bridges and wraps only.
-  const defaultResponse = await getKekLog(
-    root.kekState.containerId,
-    owner.token,
-  );
-  const defaultLog = (await defaultResponse.json()) as ContainerKekLogResponse;
+  const defaultLog = await readKekLog(root.kekState.containerId, owner.token);
   expect(defaultLog.epochs.every((epoch) => epoch.keyring === null)).toBe(true);
   expect(defaultLog.epochs.map((epoch) => epoch.bridge === null)).toEqual([
     true,
@@ -114,13 +61,11 @@ test("GET /containers/:containerId/kek-log serves the full rotation log ascendin
   });
   // Keyrings are served one per request, for the page's first epoch, so the
   // epoch-2 keyring comes from a cursor positioned at it.
-  const atEpoch2 = (await (
-    await getKekLog(
-      root.kekState.containerId,
-      owner.token,
-      "?keyringForEpoch=2&afterKeyEpoch=1",
-    )
-  ).json()) as ContainerKekLogResponse;
+  const atEpoch2 = await readKekLog(
+    root.kekState.containerId,
+    owner.token,
+    "?keyringForEpoch=2&afterKeyEpoch=1",
+  );
   expect(atEpoch2.epochs[0]?.keyring).toEqual(
     firstRekey.request
       .keyring as ContainerKekLogResponse["epochs"][number]["keyring"],
@@ -130,13 +75,11 @@ test("GET /containers/:containerId/kek-log serves the full rotation log ascendin
     predecessorContainerKeyEpochId: firstRekey.kekState.containerKeyEpochId,
     successorContainerKeyEpochId: secondRekey.kekState.containerKeyEpochId,
   });
-  const atEpoch3 = (await (
-    await getKekLog(
-      root.kekState.containerId,
-      owner.token,
-      "?keyringForEpoch=3&afterKeyEpoch=2",
-    )
-  ).json()) as ContainerKekLogResponse;
+  const atEpoch3 = await readKekLog(
+    root.kekState.containerId,
+    owner.token,
+    "?keyringForEpoch=3&afterKeyEpoch=2",
+  );
   expect(atEpoch3.epochs[0]?.keyring).toEqual(
     secondRekey.request
       .keyring as ContainerKekLogResponse["epochs"][number]["keyring"],
@@ -172,9 +115,7 @@ test("GET /containers/:containerId/kek-log serves the full rotation log ascendin
 });
 
 test("the kek-log bridges rebuild every predecessor key from the current KEK", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const { firstRekey, root, secondRekey } = await rotateRootTwice(owner);
 
   const response = await getKekLog(root.kekState.containerId, owner.token);
@@ -219,23 +160,15 @@ test("the kek-log bridges rebuild every predecessor key from the current KEK", a
 });
 
 test("GET /containers/:containerId/kek-log requires authentication", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { root } = await registeredRoot();
 
   const response = await getKekLog(root.kekState.containerId);
   expect(response.status).toBe(401);
 });
 
 test("GET /containers/:containerId/kek-log rejects non-members", async () => {
-  const owner = createTestUser();
-  const outsider = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(outsider);
-  await authenticate(outsider);
-  const root = await bootstrapRoot(owner);
+  const { root } = await registeredRoot();
+  const outsider = await registeredUser();
 
   const response = await getKekLog(root.kekState.containerId, outsider.token);
   // Matches the writer-projection route's non-member rejection.
@@ -243,18 +176,14 @@ test("GET /containers/:containerId/kek-log rejects non-members", async () => {
 });
 
 test("GET /containers/:containerId/kek-log returns 404 for unknown containers", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
 
   const response = await getKekLog(crypto.randomUUID(), owner.token);
   expect(response.status).toBe(404);
 });
 
 test("the kek-log pages from a cursor and reports more", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const { root, secondRekey } = await rotateRootTwice(owner);
 
   // Walk with an explicit cursor: after epoch 1, epochs 2 and 3 remain.
@@ -273,12 +202,11 @@ test("the kek-log pages from a cursor and reports more", async () => {
   );
 
   // A cursor past the head serves nothing rather than erroring.
-  const emptyResponse = await getKekLog(
+  const emptyPage = await readKekLog(
     root.kekState.containerId,
     owner.token,
     "?afterKeyEpoch=99",
   );
-  const emptyPage = (await emptyResponse.json()) as ContainerKekLogResponse;
   expect(emptyPage.epochs).toEqual([]);
   expect(emptyPage.hasMore).toBe(false);
 
@@ -297,47 +225,17 @@ test("the kek-log pages from a cursor and reports more", async () => {
 });
 
 test("the kek-log discloses no other member's envelopes", async () => {
-  const owner = createTestUser();
-  const second = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(second);
-  await authenticate(second);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
+  const second = await registeredUser();
 
   // Grant the second user access, so the container retains a direct envelope
   // addressed to somebody other than the requester.
-  const grantRequest = await buildRootGrantRequest({
-    previous: root.bundle,
-    previousKekState: root.kekState,
-    recipient: second,
-    signer: owner,
-  });
-  const grantResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(grantRequest),
-    },
-  );
-  expect(grantResponse.status).toBe(200);
+  await shareRoot({ owner, recipient: second, root });
 
-  const log = (await (
-    await getKekLog(root.kekState.containerId, owner.token)
-  ).json()) as ContainerKekLogResponse;
+  const log = await readKekLog(root.kekState.containerId, owner.token);
 
   // The second member's direct envelope exists but is never served.
-  expect(
-    log.epochs.some((epoch) =>
-      epoch.wraps.some(
-        (wrap) => wrapField(wrap, "recipientId") === second.userId,
-      ),
-    ),
-  ).toBe(false);
+  expect(servesEnvelopeTo(log, second.userId)).toBe(false);
 
   // Every served envelope is one this requester could use as an anchor:
   // their own direct wrap, or a principal wrap whose id current readers
@@ -357,70 +255,32 @@ test("the kek-log discloses no other member's envelopes", async () => {
 });
 
 test("the kek-log omits a removed member's retained envelope", async () => {
-  const owner = createTestUser();
-  const removed = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(removed);
-  await authenticate(removed);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
+  const removed = await registeredUser();
 
   // Grant, then revoke. The revoked member's envelope is RETAINED — that is
   // the protocol invariant — so it is exactly the disclosure this filter
   // exists to prevent.
-  const grantRequest = await buildRootGrantRequest({
-    previous: root.bundle,
-    previousKekState: root.kekState,
-    recipient: removed,
-    signer: owner,
-  });
-  const grantResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(grantRequest),
-    },
-  );
-  expect(grantResponse.status).toBe(200);
-  const granted = await withStoredContainerMutation(await grantResponse.json());
+  const granted = await shareRoot({ owner, recipient: removed, root });
 
   // Revoke: the epoch rotates and the removed member's OLD envelope stays
   // retained, which is the post-revocation disclosure this filter prevents.
-  const revokeRequest = await buildRootRevokeRequest({
-    previous: granted.accessManifest,
-    previousKekState: root.kekState,
-    revokedUser: removed,
-    signer: owner,
+  const revokeResponse = await postJson({
+    path: `/containers/${root.kekState.containerId}/revoke`,
+    request: await buildRootRevokeRequest({
+      previous: granted.accessManifest,
+      previousKekState: root.kekState,
+      revokedUser: removed,
+      signer: owner,
+    }),
+    token: owner.token,
   });
-  const revokeResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/revoke`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(revokeRequest),
-    },
-  );
   expect(revokeResponse.status).toBe(200);
 
-  const log = (await (
-    await getKekLog(root.kekState.containerId, owner.token)
-  ).json()) as ContainerKekLogResponse;
+  const log = await readKekLog(root.kekState.containerId, owner.token);
 
   // The removed member's retained envelope is never served here.
-  expect(
-    log.epochs.some((epoch) =>
-      epoch.wraps.some(
-        (wrap) => wrapField(wrap, "recipientId") === removed.userId,
-      ),
-    ),
-  ).toBe(false);
+  expect(servesEnvelopeTo(log, removed.userId)).toBe(false);
   for (const epoch of log.epochs) {
     for (const wrap of epoch.wraps) {
       if (wrapField(wrap, "recipientKind") === "user") {
@@ -431,14 +291,9 @@ test("the kek-log omits a removed member's retained envelope", async () => {
 }, 20_000);
 
 test("the kek-log serves only parents this container inherited from", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
 
-  const log = (await (
-    await getKekLog(root.kekState.containerId, owner.token)
-  ).json()) as ContainerKekLogResponse;
+  const log = await readKekLog(root.kekState.containerId, owner.token);
 
   // A root inherits from nothing, so no parent-container envelope may be
   // served for it. The scope is derived from this container's own epochs,

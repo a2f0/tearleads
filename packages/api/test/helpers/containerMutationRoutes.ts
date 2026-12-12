@@ -86,7 +86,7 @@ export async function deleteContainerForUser(input: {
 export async function expectMutationSuccess(
   response: Response,
 ): Promise<StoredContainerMutation> {
-  expect(response.status).toBe(200);
+  expect(response.status, await response.clone().text()).toBe(200);
   const body = await response.json();
   expect(isContainerMutationResponse(body)).toBe(true);
   return withStoredContainerMutation(body);

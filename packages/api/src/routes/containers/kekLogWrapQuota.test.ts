@@ -1,76 +1,20 @@
 import { expect, test } from "bun:test";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import {
-  type ContainerKekLogResponse,
-  isContainerKekLogResponse,
-} from "@tearleads/validators/response";
+import { isContainerKekLogResponse } from "@tearleads/validators/response";
 import { CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT } from "@tearleads/validators/util";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
 import {
-  bootstrapRoot,
-  buildRootGrantRequest,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
-
-/**
- * Reads a wire-record field. A variable key satisfies both the index-signature
- * rule and the literal-key lint, which disagree about `record.field`.
- */
-function wrapField(wrap: Record<string, unknown>, key: string): unknown {
-  return wrap[key];
-}
-
-async function getKekLog(
-  containerId: string,
-  token?: string,
-  query = "",
-): Promise<Response> {
-  return routeApp.request(
-    `/containers/${containerId}/kek-log${query}`,
-    token ? { headers: { Authorization: `Bearer ${token}` } } : {},
-  );
-}
-
-async function rotateRootTwice(owner: TestUser) {
-  const root = await bootstrapRoot(owner);
-  const firstRekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  const secondRekey = await buildRootContainerRekeyMutation({
-    previous: firstRekey.container,
-    signer: owner,
-  });
-
-  for (const rekey of [firstRekey, secondRekey]) {
-    const response = await routeApp.request(
-      `/containers/${root.kekState.containerId}/rekey`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${owner.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(rekey.request),
-      },
-    );
-    expect(response.status).toBe(200);
-  }
-
-  return { firstRekey, root, secondRekey };
-}
+  readKekLog,
+  rotateRootTwice,
+  wrapField,
+} from "../../../test/helpers/containerKekLog";
+import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { registeredUser } from "../../../test/helpers/registerUser";
+import { shareRoot } from "../../../test/helpers/staleBundleHealKit";
 
 test("every epoch keeps its own anchors rather than sharing one page quota", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const { root } = await rotateRootTwice(owner);
 
-  const log = (await (
-    await getKekLog(root.kekState.containerId, owner.token)
-  ).json()) as ContainerKekLogResponse;
+  const log = await readKekLog(root.kekState.containerId, owner.token);
 
   // The envelope quota is spent PER EPOCH, so a wide epoch can never consume
   // a later epoch's share. If the bound were a single page-wide limit, the
@@ -86,46 +30,21 @@ test("every epoch keeps its own anchors rather than sharing one page quota", asy
 }, 20_000);
 
 test("a granted member's own direct envelope is served as their anchor", async () => {
-  const owner = createTestUser();
-  const member = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(member);
-  await authenticate(member);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
+  const member = await registeredUser();
 
   // A grant mints a direct user envelope addressed to the member. That wrap is
   // the anchor openable with no principal-policy state at all, so the epoch
   // ranking must place it first and the per-epoch cap must never cut it.
-  const grantRequest = await buildRootGrantRequest({
-    previous: root.bundle,
-    previousKekState: root.kekState,
-    recipient: member,
-    signer: owner,
-  });
-  const grantResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(grantRequest),
-    },
-  );
-  expect(grantResponse.status).toBe(200);
+  await shareRoot({ owner, recipient: member, root });
 
-  const log = (await (
-    await getKekLog(root.kekState.containerId, member.token)
-  ).json()) as ContainerKekLogResponse;
+  const log = await readKekLog(root.kekState.containerId, member.token);
 
+  const isMemberWrap = (wrap: Record<string, unknown>) =>
+    wrapField(wrap, "recipientKind") === "user" &&
+    wrapField(wrap, "recipientId") === member.userId;
   const directWraps = log.epochs.flatMap((epoch) =>
-    epoch.wraps.filter(
-      (wrap) =>
-        wrapField(wrap, "recipientKind") === "user" &&
-        wrapField(wrap, "recipientId") === member.userId,
-    ),
+    epoch.wraps.filter(isMemberWrap),
   );
   // Non-vacuous: the member's own envelope really is present, not merely
   // "no envelope contradicts the rule".
@@ -134,11 +53,7 @@ test("a granted member's own direct envelope is served as their anchor", async (
   // And it is served on the epoch it was minted for, ranked ahead of the
   // principal envelopes that share that epoch.
   const epochWithDirect = log.epochs.find((epoch) =>
-    epoch.wraps.some(
-      (wrap) =>
-        wrapField(wrap, "recipientKind") === "user" &&
-        wrapField(wrap, "recipientId") === member.userId,
-    ),
+    epoch.wraps.some(isMemberWrap),
   );
   if (!epochWithDirect) throw new Error("expected an epoch with a direct wrap");
   expect(epochWithDirect.wraps.length).toBeLessThanOrEqual(
@@ -147,51 +62,36 @@ test("a granted member's own direct envelope is served as their anchor", async (
 }, 20_000);
 
 test("the response guard enforces the same bounds the server applies", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const { root } = await rotateRootTwice(owner);
 
-  const served = (await (
-    await getKekLog(root.kekState.containerId, owner.token)
-  ).json()) as ContainerKekLogResponse;
+  const served = await readKekLog(root.kekState.containerId, owner.token);
   expect(isContainerKekLogResponse(served)).toBe(true);
 
   const epoch = served.epochs[0];
   if (!epoch) throw new Error("expected a served epoch");
+  const withWraps = (count: number) => ({
+    ...served,
+    epochs: [
+      {
+        ...epoch,
+        wraps: Array.from({ length: count }, () => epoch.wraps[0] ?? {}),
+      },
+    ],
+  });
 
   // A page whose epoch carries more envelopes than the per-epoch cap is
   // rejected on the way in. Without this a hostile or buggy server could hand
   // back an unbounded page and the recovery walk would do the work first.
   expect(
-    isContainerKekLogResponse({
-      ...served,
-      epochs: [
-        {
-          ...epoch,
-          wraps: Array.from(
-            { length: CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT + 1 },
-            () => epoch.wraps[0] ?? {},
-          ),
-        },
-      ],
-    }),
+    isContainerKekLogResponse(
+      withWraps(CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT + 1),
+    ),
   ).toBe(false);
 
   // Exactly at the cap still passes, so the bound is a ceiling and not an
   // off-by-one that rejects a full legitimate page.
   expect(
-    isContainerKekLogResponse({
-      ...served,
-      epochs: [
-        {
-          ...epoch,
-          wraps: Array.from(
-            { length: CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT },
-            () => epoch.wraps[0] ?? {},
-          ),
-        },
-      ],
-    }),
+    isContainerKekLogResponse(withWraps(CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT)),
   ).toBe(true);
 }, 20_000);
