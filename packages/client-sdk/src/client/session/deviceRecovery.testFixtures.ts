@@ -186,10 +186,7 @@ export function createChainServer(
   account: RecoveryAccount,
   latest: AuthoredUserDeviceState,
   links: UserDeviceStateLink[],
-  options: {
-    readonly onCommit?: () => Promise<void>;
-    readonly refuseCommit?: string;
-  } = {},
+  options: { readonly refuseCommit?: string } = {},
 ) {
   const { userId } = account;
   let latestBundle: UserDeviceStateBundle = latest.bundle;
@@ -206,8 +203,9 @@ export function createChainServer(
   const api = {
     commitUserDeviceStateResult: async (bundle: UserDeviceStateBundle) => {
       state.commits += 1;
-      if (options.refuseCommit) throw new Error(options.refuseCommit);
-      await options.onCommit?.();
+      if (options.refuseCommit !== undefined) {
+        throw new Error(options.refuseCommit);
+      }
       latestBundle = bundle;
       links.push(bundle.link);
       const verified = await verifyUserDeviceChain({
