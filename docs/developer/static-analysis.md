@@ -319,14 +319,19 @@ A recorded drop is exposed to the same race: if one pull request lowers an
 entry while a concurrent one adds copies within the room its base still had,
 `main` ends above the lowered entry. So a pull request that lowers entries
 checks the branch merged with a freshly fetched `main` just before merging,
-in a scratch worktree outside the checkout, and records again if that fails:
+in a scratch worktree outside the checkout. From the repository root:
 
 ```sh
+git fetch origin main
 git worktree add --detach <scratch> HEAD
 git -C <scratch> merge --no-commit origin/main
 (cd <scratch> && "$OLDPWD/node_modules/.bin/agent-tool" deslop \
   --baseline scripts/checks/duplicationBaseline.json)
+git worktree remove --force <scratch>
 ```
+
+If that fails, merge the pinned base into the branch and record again, as
+AGENTS.md's base-integration rule allows for this check.
 
 Entries fail only on growth, not on unrecorded drops, because an exact rule
 like source shape's would make every pull request that removes duplication

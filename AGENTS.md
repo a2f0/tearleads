@@ -338,9 +338,11 @@ Shipping rules on top of the shared skills:
 
 - **Reviewer**: prefer the other agent's CLI (Codex from Claude Code, Claude
   from Codex), then the remaining CLIs, and report any fallback.
-- **Base integration**: only when GitHub reports a conflict, merge the pinned
-  base OID; never rebase or force-push. Without a PR, integrate and repair
-  locally so the branch is pushed once.
+- **Base integration**: only when GitHub reports a conflict, or when the
+  [duplication ratchet](docs/developer/static-analysis.md#duplication-ratchet)
+  fails on the branch merged with `main` (counts can only be recorded from
+  that tree), merge the pinned base OID; never rebase or force-push. Without a
+  PR, integrate and repair locally so the branch is pushed once.
 - **Versions**: pull requests do not bump package versions. To release
   `@tearleads/client-sdk` or `@tearleads/windowing`, which publish when their
   version passes npm's `latest`, bump that `version` by hand and refresh

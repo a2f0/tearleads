@@ -161,8 +161,8 @@ A campaign slice adds:
      production files, so line numbers stay comparable. From the workspace
      whose tests changed, run the slice's test files at its merge base
      (`git merge-base <branch> origin/main`, so only the slice differs) and
-     at the branch head, writing lcov to a scratch directory outside the
-     checkout:
+     at the branch head, with the slice committed, writing lcov to a scratch
+     directory outside the checkout:
 
      ```sh
      git checkout --detach "$(git merge-base <branch> origin/main)"
