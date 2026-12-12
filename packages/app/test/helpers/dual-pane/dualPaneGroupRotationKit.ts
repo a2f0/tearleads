@@ -31,7 +31,7 @@ import {
 } from "./dualPaneSyncKit";
 
 /** An owner pane, a peer pane already in `groupName`, and the shared note. */
-interface GroupRotationScene {
+export interface GroupRotationScene {
   readonly groupName: string;
   readonly noteText: string;
   readonly ownerPane: HTMLElement;
