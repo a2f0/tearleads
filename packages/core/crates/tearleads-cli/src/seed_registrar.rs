@@ -71,7 +71,7 @@ where
         wait_tracer.event(&format!("waiting {delay_ms}ms for server preparation"));
         std::thread::sleep(Duration::from_millis(delay_ms.min(5_000)));
     });
-    let auth = tracer.span("sign in", || {
+    let auth = match tracer.span("sign in", || {
         authenticate_with_signing_key(
             &mut client,
             &mut rng,
@@ -84,7 +84,13 @@ where
             },
         )
         .map_err(CliError::from)
-    })?;
+    }) {
+        Ok(auth) => auth,
+        Err(err) => {
+            tracer.flush(io);
+            return Err(err);
+        }
+    };
     let result = work(&mut client, &auth, &mut rng, io);
     let logout_res = tracer.span("sign out", || {
         logout_session(&mut client).map_err(CliError::from)

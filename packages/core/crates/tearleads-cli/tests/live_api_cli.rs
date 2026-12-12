@@ -233,6 +233,11 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     let mut entropy = [0x42_u8; 32];
     let pid_bytes = std::process::id().to_le_bytes();
     entropy[0..4].copy_from_slice(&pid_bytes);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0_u128, |d| d.as_nanos())
+        .to_le_bytes();
+    entropy[4..20].copy_from_slice(&nanos);
     let phrase = seed_phrase_from_entropy(&entropy).expect("derive valid mnemonic");
     let phrase_input = format!("{}\n", phrase.as_str());
 

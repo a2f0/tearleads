@@ -38,10 +38,6 @@ struct SeedRunSummary {
     report: SeedContinuityOnlineReport,
     additions: MemberAdditionsReport,
     root_docs_total: usize,
-    folder_notes: usize,
-    folder_files: usize,
-    folder_calendars: usize,
-    total_folders: usize,
 }
 
 /// `tearleads seed [--roster] [--accept-terms] [--dataset-dir <dir>]`.
@@ -74,8 +70,6 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     let now_iso = env.clock.now_iso();
     let reference_date = format_utc_iso_date(now_ms);
     let folders_spec = continuity_folders(&assets.spec, &reference_date)?;
-    let (total_folders, folder_notes, folder_files, folder_calendars) =
-        count_folder_contents(&folders_spec);
     let root_docs_total =
         assets.spec.contacts.len() + assets.spec.notes.len() + assets.spec.files.len();
 
@@ -138,10 +132,6 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 report,
                 additions,
                 root_docs_total,
-                folder_notes,
-                folder_files,
-                folder_calendars,
-                total_folders,
             })
         },
     );
@@ -380,25 +370,6 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
     })
 }
 
-fn count_folder_contents(folders: &[ContinuityFolder]) -> (usize, usize, usize, usize) {
-    let mut total_folders = 0_usize;
-    let mut notes = 0_usize;
-    let mut files = 0_usize;
-    let mut calendars = 0_usize;
-    for folder in folders {
-        total_folders += 1;
-        notes += folder.notes.len();
-        files += folder.files.len();
-        calendars += folder.calendars.len();
-        let (sf, sn, sfi, sc) = count_folder_contents(&folder.folders);
-        total_folders += sf;
-        notes += sn;
-        files += sfi;
-        calendars += sc;
-    }
-    (total_folders, notes, files, calendars)
-}
-
 fn report_seed_summary<I: CliIo>(
     global: &GlobalOptions,
     summary: &SeedRunSummary,
@@ -424,16 +395,18 @@ fn report_seed_summary<I: CliIo>(
         )))?;
     }
 
-    let seeded_folders = summary
-        .total_folders
-        .saturating_sub(summary.report.folders_left);
+    let seeded_folders = summary.report.folders_created + summary.report.folders_existing;
     if seeded_folders > 0 {
-        let mut parts = vec![plural(summary.folder_notes, "note", None)];
-        if summary.folder_files > 0 {
-            parts.push(plural(summary.folder_files, "file", None));
+        let mut parts = vec![plural(summary.report.folder_notes_seeded, "note", None)];
+        if summary.report.folder_files_seeded > 0 {
+            parts.push(plural(summary.report.folder_files_seeded, "file", None));
         }
-        if summary.folder_calendars > 0 {
-            parts.push(plural(summary.folder_calendars, "calendar", None));
+        if summary.report.folder_calendars_seeded > 0 {
+            parts.push(plural(
+                summary.report.folder_calendars_seeded,
+                "calendar",
+                None,
+            ));
         }
         if summary.report.roster.is_some() {
             parts.push(plural(

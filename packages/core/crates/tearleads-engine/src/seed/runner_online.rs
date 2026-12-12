@@ -92,6 +92,12 @@ pub struct SeedContinuityOnlineReport {
     pub folders_existing: usize,
     /// Seeded folders moved out of their expected parent and left unchanged.
     pub folders_left: usize,
+    /// Folder notes seeded (excluding skipped/left-alone subtrees).
+    pub folder_notes_seeded: usize,
+    /// Folder files seeded (excluding skipped/left-alone subtrees).
+    pub folder_files_seeded: usize,
+    /// Folder calendars seeded (excluding skipped/left-alone subtrees).
+    pub folder_calendars_seeded: usize,
     /// Group grants created via `share_container`.
     pub grants_created: usize,
     /// Optional roster provisioning report when `--roster` was enabled.
@@ -317,6 +323,9 @@ where
             }
         }
 
+        report.folder_notes_seeded += folder.notes.len();
+        report.folder_files_seeded += folder.files.len();
+        report.folder_calendars_seeded += folder.calendars.len();
         let docs_iter = folder
             .notes
             .iter()

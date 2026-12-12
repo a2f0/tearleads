@@ -160,6 +160,7 @@ async function stopServerProcess(
 
 function spawnCargoLiveApiTests(
   pkg: string,
+  targetFlag: "--test" | "--bin",
   testTarget: string,
   apiOrigin: string,
   provisionFile: string,
@@ -173,7 +174,7 @@ function spawnCargoLiveApiTests(
       "packages/core/Cargo.toml",
       "-p",
       pkg,
-      "--test",
+      targetFlag,
       testTarget,
       "--",
       "--ignored",
@@ -244,14 +245,16 @@ async function main(): Promise<void> {
     // Keep draining stdout so the server never stalls on a full OS pipe buffer.
     drainPromise = drainReaderInBackground(stdoutReader);
 
-    const suites: readonly [string, string][] = [
-      ["tearleads-host", "live_api_parity"],
-      ["tearleads-cli", "live_api_cli"],
+    const suites: readonly [string, "--test" | "--bin", string][] = [
+      ["tearleads-host", "--test", "live_api_parity"],
+      ["tearleads-cli", "--test", "live_api_cli"],
+      ["tearleads-cli", "--bin", "tearleads"],
     ];
     let finalExitCode = 0;
-    for (const [pkg, testTarget] of suites) {
+    for (const [pkg, targetFlag, testTarget] of suites) {
       cargoProc = spawnCargoLiveApiTests(
         pkg,
+        targetFlag,
         testTarget,
         apiOrigin,
         provisionFile,
