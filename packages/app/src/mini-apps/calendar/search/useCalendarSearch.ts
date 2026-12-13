@@ -1,5 +1,6 @@
 import {
   type DocumentCalendarCategory,
+  type EngineClient,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
 import {
@@ -11,6 +12,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { searchEngineCalendarItems } from "../../../providers/engine/engineCalendarSearch";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -52,6 +55,7 @@ function executeCalendarSearchRequest(input: {
   readonly categories: ReadonlyArray<DocumentCalendarCategory>;
   readonly currentOrganizationId: string | null;
   readonly dispatchSearch: Dispatch<CalendarSearchEvent>;
+  readonly engineClient: EngineClient | null;
   readonly hiddenCalendarIds: ReadonlyArray<string>;
   readonly isCurrent: () => boolean;
   readonly logError: (message: string, error: unknown) => void;
@@ -67,23 +71,26 @@ function executeCalendarSearchRequest(input: {
     requestId: input.requestId,
     type: "start",
   });
-  void input.tearleads.containerContents
-    .searchCalendarItems({
-      categories: input.categories,
-      currentOrganizationId: input.currentOrganizationId,
-      documentKinds: APP_CALENDAR_DOCUMENT_KINDS,
-      excludedSourceLocalIds: input.hiddenCalendarIds,
-      limit: CALENDAR_SEARCH_LIMIT,
-      query: input.query,
-      scope: {
-        includeTrash: false,
-        kind: "global",
-        trashContainerIds: input.trashContainerIds,
-      },
-      visibleForeignSystemContainerNames:
-        input.visibleForeignSystemContainerNames,
-      visibleSystemSlots: input.visibleSystemSlotList,
-    })
+  const queryParams = {
+    categories: input.categories,
+    currentOrganizationId: input.currentOrganizationId,
+    documentKinds: APP_CALENDAR_DOCUMENT_KINDS,
+    excludedSourceLocalIds: input.hiddenCalendarIds,
+    limit: CALENDAR_SEARCH_LIMIT,
+    query: input.query,
+    scope: {
+      includeTrash: false,
+      kind: "global" as const,
+      trashContainerIds: input.trashContainerIds,
+    },
+    visibleForeignSystemContainerNames:
+      input.visibleForeignSystemContainerNames,
+    visibleSystemSlots: input.visibleSystemSlotList,
+  };
+  const searchPromise = input.engineClient
+    ? searchEngineCalendarItems(input.engineClient, queryParams)
+    : input.tearleads.containerContents.searchCalendarItems(queryParams);
+  void searchPromise
     .then((result) => {
       if (!input.isCurrent()) return;
       input.dispatchSearch({
@@ -122,6 +129,7 @@ function useCalendarSearchQueryEffect(
   } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const [searchState, dispatchSearch] = useReducer(
     transitionCalendarSearchState,
     INITIAL_CALENDAR_SEARCH_STATE,
@@ -148,6 +156,7 @@ function useCalendarSearchQueryEffect(
       categories,
       currentOrganizationId,
       dispatchSearch,
+      engineClient,
       hiddenCalendarIds,
       isCurrent: () => !cancelled && requestIdRef.current === requestId,
       logError: appData.util.logError,
@@ -169,6 +178,7 @@ function useCalendarSearchQueryEffect(
     containersReady,
     currentOrganizationId,
     domainScope,
+    engineClient,
     hiddenCalendarIds,
     refreshRevision,
     tearleads,

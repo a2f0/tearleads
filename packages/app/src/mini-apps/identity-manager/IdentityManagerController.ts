@@ -1,4 +1,4 @@
-import type { UserSession } from "@tearleads/client-sdk";
+import type { EngineClient, UserSession } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -17,6 +17,12 @@ import {
   useCryptoSession,
 } from "../../providers/crypto/CryptoSessionProvider";
 import { useDatabase } from "../../providers/db/DatabaseProvider";
+import {
+  listEngineSessions,
+  logoutRemoteViaEngine,
+  revokeEngineSession,
+} from "../../providers/engine/engineAuthActions";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   type IdentityContextValue,
   useIdentity,
@@ -41,10 +47,12 @@ type SdkClient = ReturnType<typeof useTearleads>;
 
 function useIdentityManagerSessionList({
   canManageSessions,
+  engineClient,
   logError,
   tearleads,
 }: {
   canManageSessions: boolean;
+  engineClient: EngineClient | null;
   logError: LogContextValue["logError"];
   tearleads: SdkClient;
 }) {
@@ -80,7 +88,7 @@ function useIdentityManagerSessionList({
     setLoadingSessions(true);
     setSessionError(null);
     try {
-      const nextSessions = await tearleads.session.listSessions();
+      const nextSessions = await fetchActiveSessions(engineClient, tearleads);
       if (current()) {
         setSessions(nextSessions);
       }
@@ -94,7 +102,14 @@ function useIdentityManagerSessionList({
         setLoadingSessions(false);
       }
     }
-  }, [canManageSessions, logError, scope, setSessions, tearleads]);
+  }, [
+    canManageSessions,
+    engineClient,
+    logError,
+    scope,
+    setSessions,
+    tearleads,
+  ]);
 
   useEffect(() => {
     void refreshSessions();
@@ -110,11 +125,42 @@ function useIdentityManagerSessionList({
   };
 }
 
-/** What logging the current session out, or ending another, works with. */
+async function fetchActiveSessions(
+  engineClient: EngineClient | null,
+  tearleads: SdkClient,
+): Promise<UserSession[]> {
+  return engineClient
+    ? listEngineSessions(engineClient)
+    : tearleads.session.listSessions();
+}
+
+function buildLogoutSession(
+  engineClient: EngineClient | null,
+  tearleads: SdkClient,
+) {
+  return engineClient
+    ? {
+        logoutRemote: (
+          onAfterLocalLogout?: (current: () => boolean) => Promise<void>,
+        ) => logoutRemoteViaEngine(engineClient, tearleads, onAfterLocalLogout),
+      }
+    : tearleads.session;
+}
+
+async function revokeRemoteSession(
+  engineClient: EngineClient | null,
+  tearleads: SdkClient,
+  sessionId: string,
+): Promise<boolean> {
+  return engineClient
+    ? revokeEngineSession(engineClient, sessionId)
+    : tearleads.session.destroySession(sessionId);
+}
 interface SessionLogoutInput {
   /** A paired or recovered device's log out always destroys its local data. */
   alwaysWipesLocalData: boolean;
   clearSessions: () => void;
+  engineClient: EngineClient | null;
   log: LogContextValue["log"];
   logError: LogContextValue["logError"];
   purgeWorker: DatabaseContextValue["purgeWorker"];
@@ -124,22 +170,102 @@ interface SessionLogoutInput {
   tearleads: SdkClient;
 }
 
-function useIdentityManagerSessionMutations({
-  alwaysWipesLocalData,
-  clearSessions,
-  log,
-  logError,
-  purgeWorker,
-  refreshSessions,
-  requestCurrentSessionLogout,
-  resetPurchases,
-  setSessionError,
-  signingFingerprint,
-  tearleads,
-}: SessionLogoutInput & {
-  requestCurrentSessionLogout: () => void;
-  resetPurchases?: () => Promise<void>;
+function useEndRemoteSession(input: {
+  readonly engineClient: EngineClient | null;
+  readonly finishMutation: () => void;
+  readonly log: LogContextValue["log"];
+  readonly logError: LogContextValue["logError"];
+  readonly refreshSessions: () => Promise<void>;
+  readonly requestCurrentSessionLogout: () => void;
+  readonly scope: ReturnType<
+    typeof useTearleadsRuntime
+  >["state"]["domainScope"];
+  readonly setMutation: (
+    next: {
+      scope: ReturnType<typeof useTearleadsRuntime>["state"]["domainScope"];
+      id: string;
+    } | null,
+  ) => void;
+  readonly setSessionError: (error: string | null) => void;
+  readonly tearleads: SdkClient;
 }) {
+  const {
+    engineClient,
+    finishMutation,
+    log,
+    logError,
+    refreshSessions,
+    requestCurrentSessionLogout,
+    scope,
+    setMutation,
+    setSessionError,
+    tearleads,
+  } = input;
+  return useCallback(
+    async (session: UserSession) => {
+      if (tearleads.domainScope !== scope) return;
+      if (session.isCurrent) {
+        requestCurrentSessionLogout();
+        return;
+      }
+      setMutation({ id: session.id, scope });
+      setSessionError(null);
+      try {
+        const destroyed = await revokeRemoteSession(
+          engineClient,
+          tearleads,
+          session.id,
+        );
+        if (tearleads.domainScope !== scope) return;
+        if (!destroyed) {
+          setSessionError("Could not revoke session.");
+          return;
+        }
+        log("Session revoked");
+        await refreshSessions();
+      } catch (error: unknown) {
+        if (tearleads.domainScope !== scope) return;
+        logError("Failed to revoke session", error);
+        setSessionError("Could not revoke session.");
+      } finally {
+        finishMutation();
+      }
+    },
+    [
+      engineClient,
+      finishMutation,
+      log,
+      logError,
+      refreshSessions,
+      requestCurrentSessionLogout,
+      scope,
+      setMutation,
+      setSessionError,
+      tearleads,
+    ],
+  );
+}
+
+function useIdentityManagerSessionMutations(
+  input: SessionLogoutInput & {
+    requestCurrentSessionLogout: () => void;
+    resetPurchases?: () => Promise<void>;
+  },
+) {
+  const {
+    alwaysWipesLocalData,
+    clearSessions,
+    engineClient,
+    log,
+    logError,
+    purgeWorker,
+    refreshSessions,
+    requestCurrentSessionLogout,
+    resetPurchases,
+    setSessionError,
+    signingFingerprint,
+    tearleads,
+  } = input;
   const scope = useTearleadsRuntime().state.domainScope;
   const [mutation, setMutation] = useState<{
     scope: typeof scope;
@@ -154,22 +280,20 @@ function useIdentityManagerSessionMutations({
   const logoutCurrentSession = useCallback(
     async ({ keepLocalData }: LogoutOptions = { keepLocalData: true }) => {
       if (tearleads.domainScope !== scope) return;
-      setMutation({ scope, id: CURRENT_SESSION_MUTATION_ID });
+      setMutation({ id: CURRENT_SESSION_MUTATION_ID, scope });
       setSessionError(null);
       try {
         await runConfirmedLogout({
           getSigningFingerprint: () => tearleads.identity.signingFingerprint,
-          // Every log out runs here; the dialog only hides the choice.
           ...resolveLogoutOptions({ keepLocalData }, alwaysWipesLocalData),
           log,
           logError,
           onAfterLocalLogout: clearSessions,
-          onRemoteLogoutFailure: () => {
-            setSessionError("Could not log out remote session.");
-          },
+          onRemoteLogoutFailure: () =>
+            setSessionError("Could not log out remote session."),
           purgeWorker,
           ...(resetPurchases ? { resetPurchases } : {}),
-          session: tearleads.session,
+          session: buildLogoutSession(engineClient, tearleads),
           signingFingerprint,
         });
       } finally {
@@ -177,61 +301,33 @@ function useIdentityManagerSessionMutations({
       }
     },
     [
+      alwaysWipesLocalData,
       clearSessions,
-      scope,
+      engineClient,
       finishMutation,
       log,
       logError,
       purgeWorker,
       resetPurchases,
+      scope,
       setSessionError,
       signingFingerprint,
       tearleads,
-      alwaysWipesLocalData,
     ],
   );
 
-  const endSession = useCallback(
-    async (session: UserSession) => {
-      if (tearleads.domainScope !== scope) return;
-      if (session.isCurrent) {
-        // Route the current session's logout through the confirmation dialog
-        // (keep-local-data choice) instead of logging out immediately.
-        requestCurrentSessionLogout();
-        return;
-      }
-
-      setMutation({ scope, id: session.id });
-      setSessionError(null);
-      try {
-        const destroyed = await tearleads.session.destroySession(session.id);
-        if (tearleads.domainScope !== scope) return;
-        if (!destroyed) {
-          setSessionError("Could not revoke session.");
-          return;
-        }
-
-        log("Session revoked");
-        await refreshSessions();
-      } catch (error: unknown) {
-        if (tearleads.domainScope !== scope) return;
-        logError("Failed to revoke session", error);
-        setSessionError("Could not revoke session.");
-      } finally {
-        finishMutation();
-      }
-    },
-    [
-      log,
-      logError,
-      refreshSessions,
-      requestCurrentSessionLogout,
-      scope,
-      finishMutation,
-      setSessionError,
-      tearleads,
-    ],
-  );
+  const endSession = useEndRemoteSession({
+    engineClient,
+    finishMutation,
+    log,
+    logError,
+    refreshSessions,
+    requestCurrentSessionLogout,
+    scope,
+    setMutation,
+    setSessionError,
+    tearleads,
+  });
 
   return { endSession, logoutCurrentSession, mutatingSessionId };
 }
@@ -315,6 +411,7 @@ function useSessionRefreshMenuItem(
 
 export function useIdentityManager() {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const session = useCryptoSession();
   const identity = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
@@ -325,6 +422,7 @@ export function useIdentityManager() {
     deriveIdentityManagerStatus(session, identity);
   const sessionList = useIdentityManagerSessionList({
     canManageSessions,
+    engineClient,
     logError,
     tearleads,
   });
@@ -339,6 +437,7 @@ export function useIdentityManager() {
   const logout = useIdentityManagerLogout({
     alwaysWipesLocalData: holdsDeviceKeyOnly(identity),
     clearSessions,
+    engineClient,
     log,
     logError,
     purgeWorker,

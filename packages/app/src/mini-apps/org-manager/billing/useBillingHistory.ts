@@ -1,4 +1,6 @@
 import type { OrganizationBillingHistoryEntry } from "@tearleads/client-sdk";
+import { loadEngineBillingHistory } from "../../../providers/engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -28,13 +30,15 @@ export function useBillingHistory(
   reloadToken?: unknown,
 ): BillingHistorySnapshot {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const snapshot = useScopedOrganizationLoad<BillingHistorySnapshot>({
     enabled,
     load: async () => {
       try {
-        const history =
-          await tearleads.organizations.loadBillingHistory(organizationId);
+        const history = engineClient
+          ? await loadEngineBillingHistory(engineClient, organizationId)
+          : await tearleads.organizations.loadBillingHistory(organizationId);
         const scoped =
           history?.organizationId === organizationId ? history : null;
         return {
@@ -64,7 +68,7 @@ export function useBillingHistory(
         : { entries: null, error: null, loading: true },
     organizationId,
     reloadToken,
-    source: tearleads,
+    source: engineClient ?? tearleads,
     whenDisabled: { entries: null, error: null, loading: false },
   });
 

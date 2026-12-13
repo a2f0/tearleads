@@ -19,7 +19,7 @@ import {
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import {
   compactRootIdentifier,
   formatRootTimestamp,
@@ -189,14 +189,14 @@ export function AuditView({
   subjectId: string | null;
   onSubjectChange: (subjectId: string | null) => void;
 }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const { draft, draftIsIncomplete, updateDraft } = useAuditSubjectDraft(
     subjectId,
     onSubjectChange,
   );
   const request = useCallback(
     async (cursor: string | null) => {
-      const result = await tearleads.root.listAuditEvents({
+      const result = await root.listAuditEvents({
         ...(subjectId === null ? {} : { subjectId }),
         ...(cursor === null ? {} : { cursor }),
       });
@@ -213,7 +213,7 @@ export function AuditView({
         },
       };
     },
-    [subjectId, tearleads],
+    [root, subjectId],
   );
   const { context, items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);

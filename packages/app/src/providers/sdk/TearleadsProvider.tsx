@@ -236,7 +236,10 @@ function useBlobStoreFactory(
   }, [createBackingBlobStore, createBlobStore, createLocalKeyring]);
 }
 
-export function TearleadsProvider({ children }: PropsWithChildren) {
+export function TearleadsProvider({
+  children,
+  disableServerEvents = false,
+}: PropsWithChildren<{ readonly disableServerEvents?: boolean | undefined }>) {
   const hostConfig = useAppHostConfig();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
@@ -320,10 +323,10 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
   useTearleadsDisposeOnUnmount(tearleads);
   useServerEventsBinding(
     tearleads,
-    hostConfig.wsUrl,
+    disableServerEvents ? "" : hostConfig.wsUrl,
     runtimeAuth.authToken,
     log,
-    syncEnabled,
+    syncEnabled && !disableServerEvents,
     runtimeInput.state.online,
     hostConfig.subscribeConnectionRefresh,
   );
@@ -363,4 +366,66 @@ export function useTearleadsRuntime(): RuntimeSnapshot {
   }
 
   return context;
+}
+
+async function rustEngineOverlayExecSql(): Promise<never> {
+  throw new Error(
+    "Direct SQLite execSql is unavailable in rust-engine mode; dispatch via EngineClient instead.",
+  );
+}
+
+/**
+ * Overlays Rust-engine database readiness (`dbStatus`, `dbId`) onto
+ * `RuntimeContext` when legacy `DatabaseProvider` is disabled in
+ * `"rust-engine"` mode so every `useTearleadsRuntime()` consumer unlocks on
+ * Rust engine schema readiness without touching legacy SQLite state.
+ *
+ * When legacy SQLite is not open (`baseRuntime.infra.dbStatus !== "ready"`),
+ * `infra.execSql` is replaced with a failing stub so an unmigrated caller that
+ * gates on `dbStatus === "ready"` fails loudly instead of running against a
+ * closed legacy database.
+ */
+export function TearleadsRuntimeInfraOverlay({
+  children,
+  dbId,
+  dbStatus,
+}: PropsWithChildren<{
+  readonly dbId: string | null;
+  readonly dbStatus: RuntimeSnapshot["infra"]["dbStatus"];
+}>) {
+  const baseRuntime = useContext(RuntimeContext);
+  const overriddenRuntime = useMemo<RuntimeSnapshot | null>(() => {
+    if (!baseRuntime) {
+      return null;
+    }
+    if (
+      baseRuntime.infra.dbStatus === dbStatus &&
+      baseRuntime.infra.dbId === dbId
+    ) {
+      return baseRuntime;
+    }
+    const execSql: RuntimeSnapshot["infra"]["execSql"] =
+      baseRuntime.infra.dbStatus === "ready"
+        ? baseRuntime.infra.execSql
+        : rustEngineOverlayExecSql;
+    return {
+      ...baseRuntime,
+      infra: {
+        ...baseRuntime.infra,
+        dbId,
+        dbStatus,
+        execSql,
+      },
+    };
+  }, [baseRuntime, dbId, dbStatus]);
+
+  if (!overriddenRuntime) {
+    return <>{children}</>;
+  }
+
+  return (
+    <RuntimeContext.Provider value={overriddenRuntime}>
+      {children}
+    </RuntimeContext.Provider>
+  );
 }

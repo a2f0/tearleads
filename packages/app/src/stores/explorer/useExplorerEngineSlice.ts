@@ -5,16 +5,9 @@ import {
   type EngineSliceView,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import type { ContainerAccessLevel } from "@tearleads/crypto";
 import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { parseEngineAccessLevel } from "../../providers/engine/engineDocumentQueryMappers";
 import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
-
-function parseAccessLevel(value: string): ContainerAccessLevel | undefined {
-  if (value === "read" || value === "write" || value === "admin") {
-    return value;
-  }
-  return undefined;
-}
 
 /**
  * Projects Rust `"explorer"` slice container summaries into the `ContainerNode`
@@ -40,7 +33,7 @@ export function mapEngineContainersToExplorerNodes(
       createdAt: summary.localCreatedAt ?? null,
       effectiveAccessLevel: readOnly
         ? "read"
-        : parseAccessLevel(summary.effectiveAccessLevel),
+        : parseEngineAccessLevel(summary.effectiveAccessLevel),
       icon: summary.icon ?? null,
       id: summary.id,
       kind: "container",

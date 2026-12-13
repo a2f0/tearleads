@@ -2,6 +2,7 @@ import type {
   DocumentSearchItemKind,
   DocumentSearchScope,
   DocumentSearchSort,
+  EngineClient,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
 import {
@@ -13,6 +14,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { searchEngineDocuments } from "../../../providers/engine/engineSearchAndCalendar";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -27,6 +30,27 @@ import {
   transitionSearchQueryState,
 } from "./searchQueryMachine";
 
+interface SearchQueryFilterInput {
+  readonly currentOrganizationId: string | null;
+  readonly documentKinds: ReadonlyArray<StoredDocumentKind> | undefined;
+  readonly itemKinds: ReadonlyArray<DocumentSearchItemKind> | undefined;
+  readonly scope: DocumentSearchScope;
+  readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
+  readonly visibleSystemSlots: ReadonlyArray<string>;
+}
+
+function dispatchDocumentSearch(
+  engineClient: EngineClient | null,
+  containerContents: ReturnType<typeof useTearleads>["containerContents"],
+  searchInput: Parameters<
+    ReturnType<typeof useTearleads>["containerContents"]["searchDocuments"]
+  >[0],
+) {
+  return engineClient
+    ? searchEngineDocuments(engineClient, searchInput)
+    : containerContents.searchDocuments(searchInput);
+}
+
 function startEmptySearchRefresh(params: {
   readonly containerContents: ReturnType<
     typeof useTearleads
@@ -35,26 +59,19 @@ function startEmptySearchRefresh(params: {
     readonly type: "clear";
     readonly unhydratedDocumentCount?: number;
   }) => void;
+  readonly engineClient: EngineClient | null;
   readonly isCurrent: () => boolean;
-  readonly queryInput: {
-    readonly currentOrganizationId: string | null;
-    readonly documentKinds: ReadonlyArray<StoredDocumentKind> | undefined;
-    readonly itemKinds: ReadonlyArray<DocumentSearchItemKind> | undefined;
-    readonly scope: DocumentSearchScope;
-    readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
-    readonly visibleSystemSlots: ReadonlyArray<string>;
-  };
+  readonly queryInput: SearchQueryFilterInput;
 }): void {
   // Clear synchronously so any superseded in-flight search cannot land stale
   // rows or errors while the empty-query count refreshes.
   params.dispatchQuery({ type: "clear" });
-  void params.containerContents
-    .searchDocuments({
-      ...params.queryInput,
-      limit: 0,
-      offset: 0,
-      query: "",
-    })
+  void dispatchDocumentSearch(params.engineClient, params.containerContents, {
+    ...params.queryInput,
+    limit: 0,
+    offset: 0,
+    query: "",
+  })
     .then((result) => {
       if (params.isCurrent()) {
         params.dispatchQuery({
@@ -101,6 +118,7 @@ interface SearchQueryInputs {
     | ReadonlyArray<StoredDocumentKind>
     | undefined;
   readonly effectiveQuery: string;
+  readonly engineClient: EngineClient | null;
   readonly hasActiveQuery: boolean;
   readonly itemKindsFilterList:
     | ReadonlyArray<DocumentSearchItemKind>
@@ -121,33 +139,26 @@ function startActiveSearchRequest(params: {
     typeof useTearleads
   >["containerContents"];
   readonly dispatchQuery: Dispatch<SearchQueryEvent>;
+  readonly engineClient: EngineClient | null;
   readonly isCurrent: () => boolean;
   readonly limit: number;
   readonly logError: (message: string, error: unknown) => void;
   readonly offset: number;
   readonly query: string;
-  readonly queryInput: {
-    readonly currentOrganizationId: string | null;
-    readonly documentKinds: ReadonlyArray<StoredDocumentKind> | undefined;
-    readonly itemKinds: ReadonlyArray<DocumentSearchItemKind> | undefined;
-    readonly scope: DocumentSearchScope;
-    readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
-    readonly visibleSystemSlots: ReadonlyArray<string>;
-  };
+  readonly queryInput: SearchQueryFilterInput;
   readonly queryToken: SearchQueryToken;
   readonly requestId: number;
   readonly sort: DocumentSearchSort;
 }): void {
   params.dispatchQuery({ requestId: params.requestId, type: "start" });
-  void params.containerContents
-    .searchDocuments({
-      ...params.queryInput,
-      ...(params.allowEmptyQuery ? { allowEmptyQuery: true } : {}),
-      limit: params.limit,
-      offset: params.offset,
-      query: params.query,
-      sort: params.sort,
-    })
+  void dispatchDocumentSearch(params.engineClient, params.containerContents, {
+    ...params.queryInput,
+    ...(params.allowEmptyQuery ? { allowEmptyQuery: true } : {}),
+    limit: params.limit,
+    offset: params.offset,
+    query: params.query,
+    sort: params.sort,
+  })
     .then((result) => {
       if (params.isCurrent()) {
         params.dispatchQuery({
@@ -189,6 +200,7 @@ function isSearchScopeReady(
 function runSearchQueryEffect(params: {
   readonly currentInputs: SearchQueryInputs;
   readonly dispatchQuery: Dispatch<SearchQueryEvent>;
+  readonly engineClient: EngineClient | null;
   readonly isCurrent: () => boolean;
   readonly limit: number;
   readonly logError: (message: string, error: unknown) => void;
@@ -210,6 +222,7 @@ function runSearchQueryEffect(params: {
     startEmptySearchRefresh({
       containerContents: currentInputs.tearleads.containerContents,
       dispatchQuery,
+      engineClient: currentInputs.engineClient,
       isCurrent,
       queryInput: baseInput,
     });
@@ -220,6 +233,7 @@ function runSearchQueryEffect(params: {
     allowEmptyQuery: currentInputs.allowEmptyQuery,
     containerContents: currentInputs.tearleads.containerContents,
     dispatchQuery,
+    engineClient: currentInputs.engineClient,
     isCurrent,
     limit: params.limit,
     logError: params.logError,
@@ -236,6 +250,7 @@ function useSearchQueryInputs(
   params: DocumentSearchQueryParams,
   settledProgressRefreshRevision: number,
   tearleads: ReturnType<typeof useTearleads>,
+  engineClient: EngineClient | null,
 ): SearchQueryInputs {
   const {
     containersReady,
@@ -263,6 +278,7 @@ function useSearchQueryInputs(
       currentOrganizationId,
       documentKindsFilterList,
       effectiveQuery: trimmed,
+      engineClient,
       hasActiveQuery,
       itemKindsFilterList,
       progressRefreshRevision: activeProgressRefreshRevision,
@@ -280,6 +296,7 @@ function useSearchQueryInputs(
       containersReady,
       currentOrganizationId,
       documentKindsFilterList,
+      engineClient,
       hasActiveQuery,
       itemKindsFilterList,
       refreshRevision,
@@ -306,6 +323,7 @@ export function useDocumentSearchQuery(
   const { limit, offset } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const [queryState, dispatchQuery] = useReducer(
     transitionSearchQueryState,
     params.createInitialState,
@@ -327,6 +345,7 @@ export function useDocumentSearchQuery(
     params,
     settledProgressRefreshRevision,
     tearleads,
+    engineClient,
   );
   const requestIdRef = useRef(0);
   const isCurrentWindowCovered = useEffectEvent(
@@ -365,6 +384,7 @@ export function useDocumentSearchQuery(
     runSearchQueryEffect({
       currentInputs,
       dispatchQuery,
+      engineClient,
       isCurrent: () => !cancelled && requestIdRef.current === requestId,
       limit,
       logError: (message, error) => appData.util.logError(message, error),
@@ -379,6 +399,7 @@ export function useDocumentSearchQuery(
     appData.infra.dbStatus,
     appData.util.logError,
     currentInputs,
+    engineClient,
     limit,
     offset,
   ]);

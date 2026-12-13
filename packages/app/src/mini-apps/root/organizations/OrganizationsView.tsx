@@ -18,7 +18,7 @@ import {
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { formatRootTimestamp } from "../identities/rootDisplay";
 import { OrganizationSearchForm } from "../reports/OrganizationSearchForm";
 import { ROOT_ORGANIZATION_COLUMNS } from "../tables/rootTableColumns";
@@ -30,11 +30,11 @@ export function OrganizationsView({
 }: {
   onSelectOrganization: (organizationId: string) => void;
 }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const [search, setSearch] = useState("");
   const request = useCallback(
     async (cursor: string | null) => {
-      const result = await tearleads.root.listOrganizations({
+      const result = await root.listOrganizations({
         search,
         ...(cursor === null ? {} : { cursor }),
       });
@@ -48,7 +48,7 @@ export function OrganizationsView({
           }
         : result;
     },
-    [search, tearleads],
+    [root, search],
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);

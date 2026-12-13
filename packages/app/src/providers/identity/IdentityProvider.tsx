@@ -1,4 +1,5 @@
 import type {
+  EngineClient,
   FinishDevicePairingOutcome,
   IdentitySnapshot,
   RecoverWithSeedPhraseOptions,
@@ -23,6 +24,8 @@ import {
   useLocalCryptoSessionPersistence,
 } from "../crypto/localCryptoSessionPersistence";
 import { useDatabase } from "../db/DatabaseProvider";
+import { useOptionalEngineHost } from "../engine/EngineProvider";
+import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
@@ -109,12 +112,16 @@ interface IdentityProviderActionsInput {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
+  readonly getEngineClient: (
+    expectedSigningFingerprint?: string,
+  ) => EngineClient | null;
   readonly localPersistence: ReturnType<typeof useLocalIdentityPersistence>;
   readonly localIdentityNamespace: string | null;
   readonly onIdentitiesChanged: (
     identities: readonly LocalIdentitySummary[],
   ) => void;
   readonly persistSessionBeforeIdentityTransition: () => Promise<void>;
+  readonly rustEngineBacked?: boolean | undefined;
   readonly setTransitionInFlight: (inFlight: boolean) => void;
   readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
   readonly tearleads: ReturnType<typeof useTearleads>;
@@ -131,11 +138,13 @@ function useLocalIdentitySwitcherActions(
     ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
     generationIdRef: input.generationIdRef,
     generationInFlight: input.generationInFlight,
+    getEngineClient: input.getEngineClient,
     localPersistence: input.localPersistence,
     onIdentitiesChanged: input.onIdentitiesChanged,
     persistSessionBeforeIdentityTransition:
       input.persistSessionBeforeIdentityTransition,
     setTransitionInFlight: input.setTransitionInFlight,
+    skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
     tearleads: input.tearleads,
     transitionInFlightRef: input.transitionInFlightRef,
   };
@@ -167,45 +176,36 @@ function clearPersistedIdentityArtifacts(
 }
 
 function useIdentityProviderActions(input: IdentityProviderActionsInput) {
-  const {
-    purgeIdentityDatabase,
-    ensureIdentityDatabaseReady,
-    generationIdRef,
-    generationInFlight,
-    localPersistence,
-    localIdentityNamespace,
-    onIdentitiesChanged,
-    tearleads,
-  } = input;
+  const { localPersistence, onIdentitiesChanged, tearleads } = input;
   const persistLocalIdentity = usePersistLocalIdentity(
     localPersistence,
     onIdentitiesChanged,
     tearleads,
   );
   const generateKey = useGenerateKey({
-    ensureIdentityDatabaseReady,
-    generationIdRef,
-    generationInFlight,
+    clearDatabase: input.clearDatabaseForIdentitySwitch,
+    ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
+    generationIdRef: input.generationIdRef,
+    generationInFlight: input.generationInFlight,
     persistLocalIdentity,
     skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
     tearleads,
   });
   const { destroyKey, identityDestroyed } = useDestroyKey({
-    setTransitionInFlight: input.setTransitionInFlight,
-    transitionInFlightRef: input.transitionInFlightRef,
-    purgeIdentityDatabase,
-    generationIdRef,
-    generationInFlight,
+    generationIdRef: input.generationIdRef,
+    generationInFlight: input.generationInFlight,
     localPersistence,
     onIdentitiesChanged,
     onIdentityRemoved: (signingFingerprint) =>
       clearPersistedIdentityArtifacts(
-        localIdentityNamespace,
+        input.localIdentityNamespace,
         signingFingerprint,
       ),
+    purgeIdentityDatabase: input.purgeIdentityDatabase,
+    setTransitionInFlight: input.setTransitionInFlight,
     tearleads,
+    transitionInFlightRef: input.transitionInFlightRef,
   });
-
   const { createIdentity, importIdentityPackage, switchIdentity } =
     useLocalIdentitySwitcherActions({ ...input, generateKey });
   const restoreKeyPackage = useRestoreKeyPackage({ importIdentityPackage });
@@ -213,14 +213,16 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   const { completeDevicePairing, recoverWithSeedPhrase } =
     useDevicePairingAndRecoveryActions({
       clearDatabase: input.clearDatabaseForIdentitySwitch,
-      ensureIdentityDatabaseReady,
-      generationIdRef,
-      generationInFlight,
+      ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
+      generationIdRef: input.generationIdRef,
+      generationInFlight: input.generationInFlight,
+      getEngineClient: input.getEngineClient,
       localPersistence,
       onIdentitiesChanged,
       persistLocalIdentity,
       persistSessionBeforeIdentityTransition:
         input.persistSessionBeforeIdentityTransition,
+      rustEngineBacked: input.rustEngineBacked,
       setTransitionInFlight: input.setTransitionInFlight,
       tearleads,
       transitionInFlightRef: input.transitionInFlightRef,
@@ -344,8 +346,21 @@ function usePersistCurrentSession(input: {
   }, [expectedFingerprint, localPersistence, tearleads]);
 }
 
+function useEngineClientGetter() {
+  const engineHost = useOptionalEngineHost();
+  return useCallback(
+    (expectedSigningFingerprint?: string): EngineClient | null =>
+      resolveReadyEngineClientForIdentity(
+        engineHost?.getHostSnapshot(),
+        expectedSigningFingerprint,
+      ),
+    [engineHost],
+  );
+}
+
 export function IdentityProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
+  const getEngineClient = useEngineClientGetter();
   const {
     status: databaseStatus,
     rustEngineBacked,
@@ -399,10 +414,12 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
+    getEngineClient,
     localPersistence,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,
     persistSessionBeforeIdentityTransition,
+    rustEngineBacked: Boolean(rustEngineBacked),
     setTransitionInFlight: setIdentityTransitionInFlight,
     skipLegacyDatabaseBootstrap:
       databaseStatus === "disabled" || Boolean(rustEngineBacked),
@@ -435,4 +452,16 @@ export function useIdentity(): IdentityContextValue {
   }
 
   return context;
+}
+
+/**
+ * Returns the active identity's signing fingerprint (`string | null`) when
+ * mounted under `IdentityProvider`, or `undefined` outside one.
+ */
+export function useOptionalIdentitySigningFingerprint():
+  | string
+  | null
+  | undefined {
+  const context = useContext(IdentityContext);
+  return context ? context.signingFingerprint : undefined;
 }

@@ -4,6 +4,8 @@ import type {
   SessionContext,
 } from "@tearleads/client-sdk";
 import { useCallback } from "react";
+import { listEngineLocalOrganizations } from "../../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import type {
@@ -44,6 +46,7 @@ export function useOrgSwitcher({
   scopeKey: DomainScope;
 }): OrgSwitcherState {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const organizationIndexRefreshKey = useOrganizationIndexRefreshKey({
     scopeKey,
@@ -51,10 +54,11 @@ export function useOrgSwitcher({
   });
   const listLocalOrganizations = useCallback(
     async () =>
-      (await tearleads.organizations.listLocalOrganizations()).filter(
-        isOrganizationWorkspace,
-      ),
-    [tearleads],
+      (engineClient
+        ? await listEngineLocalOrganizations(engineClient)
+        : await tearleads.organizations.listLocalOrganizations()
+      ).filter(isOrganizationWorkspace),
+    [engineClient, tearleads],
   );
   const provisionOrganization = useCallback(
     (organizationProfileName: string) =>

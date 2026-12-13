@@ -1,12 +1,25 @@
 import type {
+  EngineClient,
   FinishDevicePairingOutcome,
   SessionTwoFactorCode,
 } from "@tearleads/client-sdk";
-import { type Dispatch, useCallback, useEffect, useRef } from "react";
+import {
+  type Dispatch,
+  type MutableRefObject,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
 import {
   TWO_FACTOR_MESSAGES,
   twoFactorRefusal,
 } from "../../../identity/useAuthenticateAction";
+import {
+  cancelEngineDevicePairing,
+  pollEngineDevicePairing,
+  startEngineDevicePairing,
+} from "../../../providers/engine/enginePairingAndDevices";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useDetectDeviceDescriptor } from "../../../providers/host/useDetectDeviceDescriptor";
 import type { CompleteDevicePairingOptions } from "../../../providers/identity/IdentityProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -50,30 +63,74 @@ function dispatchStartOutcome(
   });
 }
 
+async function startOrCancelPairing(input: {
+  readonly detectDeviceDescriptor: ReturnType<typeof useDetectDeviceDescriptor>;
+  readonly dispatch: Dispatch<PairThisDeviceEvent>;
+  readonly engineClient: EngineClient | null;
+  readonly isCancelled: () => boolean;
+  readonly pairingClientByIdRef?:
+    | MutableRefObject<Map<string, EngineClient | null>>
+    | undefined;
+  readonly startRequest: symbol;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): Promise<void> {
+  const {
+    detectDeviceDescriptor,
+    dispatch,
+    engineClient,
+    isCancelled,
+    pairingClientByIdRef,
+    startRequest,
+    tearleads,
+  } = input;
+  // The descriptor is sealed under the pairing nonce, so only the
+  // approving device reads it, as a suggestion it asks its user to confirm.
+  const descriptor = await detectDeviceDescriptor();
+  if (isCancelled()) return;
+  const outcome = engineClient
+    ? await startEngineDevicePairing(engineClient, descriptor)
+    : await tearleads.devices.startPairing({ descriptor });
+  if (!isCancelled()) {
+    if (outcome.status === "started") {
+      pairingClientByIdRef?.current.set(
+        outcome.pairing.pairingId,
+        engineClient,
+      );
+    }
+    dispatchStartOutcome(outcome, startRequest, dispatch);
+    return;
+  }
+  if (outcome.status === "started") {
+    void (engineClient
+      ? cancelEngineDevicePairing(engineClient, outcome.pairing.pairingId)
+      : tearleads.devices.cancelPairing(outcome.pairing.pairingId));
+  }
+}
+
 export function useStartPairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
+  pairingClientByIdRef?: MutableRefObject<Map<string, EngineClient | null>>,
 ) {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
+  const engineClientRef = useRef(engineClient);
+  engineClientRef.current = engineClient;
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
   const startRequest = state.status === "starting" ? state.request : null;
 
   useEffect(() => {
     if (startRequest === null) return;
     let cancelled = false;
-    const start = async () => {
-      // The descriptor is sealed under the pairing nonce, so only the
-      // approving device reads it, as a suggestion it asks its user to confirm.
-      const descriptor = await detectDeviceDescriptor();
-      if (cancelled) return;
-      const outcome = await tearleads.devices.startPairing({ descriptor });
-      if (!cancelled) {
-        dispatchStartOutcome(outcome, startRequest, dispatch);
-      } else if (outcome.status === "started") {
-        void tearleads.devices.cancelPairing(outcome.pairing.pairingId);
-      }
-    };
-    start().catch((error: unknown) => {
+    startOrCancelPairing({
+      detectDeviceDescriptor,
+      dispatch,
+      engineClient: engineClientRef.current,
+      isCancelled: () => cancelled,
+      pairingClientByIdRef,
+      startRequest,
+      tearleads,
+    }).catch((error: unknown) => {
       if (cancelled) return;
       dispatch({
         message:
@@ -87,7 +144,13 @@ export function useStartPairingEffect(
     return () => {
       cancelled = true;
     };
-  }, [detectDeviceDescriptor, dispatch, startRequest, tearleads]);
+  }, [
+    detectDeviceDescriptor,
+    dispatch,
+    pairingClientByIdRef,
+    startRequest,
+    tearleads,
+  ]);
 }
 
 function dispatchPollOutcome(
@@ -117,12 +180,15 @@ function dispatchPollOutcome(
 
 async function runPairingPoll(input: {
   readonly dispatch: Dispatch<PairThisDeviceEvent>;
+  readonly engineClient: EngineClient | null;
   readonly isCancelled: () => boolean;
   readonly pollingId: string;
   readonly tearleads: ReturnType<typeof useTearleads>;
 }) {
   try {
-    const outcome = await input.tearleads.devices.pollPairing(input.pollingId);
+    const outcome = input.engineClient
+      ? await pollEngineDevicePairing(input.engineClient, input.pollingId)
+      : await input.tearleads.devices.pollPairing(input.pollingId);
     if (input.isCancelled()) return;
     dispatchPollOutcome(outcome, input.pollingId, input.dispatch);
   } catch (error: unknown) {
@@ -141,8 +207,12 @@ async function runPairingPoll(input: {
 export function usePollPairingEffect(
   state: PairThisDeviceState,
   dispatch: Dispatch<PairThisDeviceEvent>,
+  pairingClientByIdRef?: MutableRefObject<Map<string, EngineClient | null>>,
 ) {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
+  const engineClientRef = useRef(engineClient);
+  engineClientRef.current = engineClient;
   const pollingId =
     state.status === "awaiting-approval" ? state.pairing.pairingId : null;
 
@@ -153,8 +223,12 @@ export function usePollPairingEffect(
     const pollOnce = async () => {
       if (cancelled || inFlight) return;
       inFlight = true;
+      const startedClient = pairingClientByIdRef?.current.has(pollingId)
+        ? (pairingClientByIdRef.current.get(pollingId) ?? null)
+        : engineClientRef.current;
       await runPairingPoll({
         dispatch,
+        engineClient: startedClient,
         isCancelled: () => cancelled,
         pollingId,
         tearleads,
@@ -166,7 +240,7 @@ export function usePollPairingEffect(
       cancelled = true;
       clearInterval(timer);
     };
-  }, [dispatch, pollingId, tearleads]);
+  }, [dispatch, pairingClientByIdRef, pollingId, tearleads]);
 }
 
 function finishErrorMessage(error: unknown): string {

@@ -1,9 +1,25 @@
 import type {
+  EngineClient,
   OrganizationLeaveRequestResult,
   OrganizationMembership,
   OrganizationSyncPauseResult,
 } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type Dispatch,
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import {
+  getCachedEngineUserOrganizations,
+  refreshEngineUserOrganizations,
+  setEngineOrganizationLeaveRequested,
+  setEngineOrgSyncPause,
+  subscribeEngineUserOrganizations,
+} from "../../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -44,39 +60,196 @@ function leaveErrorMessage(
     : result.message || SHARED_WITH_ME_LABELS.leaveRequestFailed;
 }
 
+interface MembershipViewState {
+  readonly loadError: string | null;
+  readonly memberships: ReadonlyMap<string, OrganizationMembership> | null;
+}
+
+type MembershipViewEvent =
+  | {
+      readonly cached: ReadonlyArray<OrganizationMembership> | null;
+      readonly type: "scope-reset";
+    }
+  | {
+      readonly list: ReadonlyArray<OrganizationMembership>;
+      readonly type: "loaded";
+    }
+  | { readonly message: string; readonly type: "failed" }
+  | { readonly type: "offline" }
+  | { readonly membership: OrganizationMembership; readonly type: "updated" };
+
+const INITIAL_MEMBERSHIP_VIEW: MembershipViewState = {
+  loadError: null,
+  memberships: null,
+};
+
+function transitionMembershipView(
+  state: MembershipViewState,
+  event: MembershipViewEvent,
+): MembershipViewState {
+  switch (event.type) {
+    case "scope-reset":
+      return {
+        loadError: null,
+        memberships: event.cached ? byOrganizationId(event.cached) : null,
+      };
+    case "loaded":
+      return {
+        loadError: null,
+        memberships: byOrganizationId(event.list),
+      };
+    case "failed":
+      return { ...state, loadError: event.message };
+    case "offline":
+      return state.memberships !== null
+        ? state
+        : { ...state, memberships: new Map() };
+    case "updated":
+      return {
+        ...state,
+        memberships: new Map(state.memberships).set(
+          event.membership.organizationId,
+          event.membership,
+        ),
+      };
+  }
+}
+
+function useEngineMembershipEffect(input: {
+  readonly canReachServer: boolean;
+  readonly dispatch: Dispatch<MembershipViewEvent>;
+  readonly engineClient: EngineClient | null;
+  readonly logError: (message: string, error: unknown) => void;
+  readonly scopeKey: unknown;
+}): void {
+  const { canReachServer, dispatch, engineClient, logError, scopeKey } = input;
+  const logErrorRef = useRef(logError);
+  logErrorRef.current = logError;
+  useEffect(() => {
+    void scopeKey;
+    if (!engineClient) return undefined;
+    let active = true;
+    let latestRefreshSeq = 0;
+    const unsubscribeMemberships = subscribeEngineUserOrganizations(
+      engineClient,
+      (list) => {
+        if (!active) return;
+        // Advance sequence so an earlier in-flight failure cannot stamp a
+        // stale `loadError` over a newer loaded membership list.
+        latestRefreshSeq += 1;
+        dispatch({ list, type: "loaded" });
+      },
+    );
+    if (!canReachServer) {
+      // Offline with no prior memberships fetched yet: publish an empty map
+      // rather than leaving offline UI waiting on `null`, while preserving any
+      // memberships already loaded for this scope.
+      dispatch({ type: "offline" });
+      return () => {
+        active = false;
+        latestRefreshSeq += 1;
+        unsubscribeMemberships();
+      };
+    }
+    const runRefresh = () => {
+      const seq = ++latestRefreshSeq;
+      void refreshEngineUserOrganizations(engineClient).catch(
+        (error: unknown) => {
+          if (!active || seq !== latestRefreshSeq) return;
+          logErrorRef.current(
+            "SharedWithMe: failed to load organization memberships from engine.",
+            error,
+          );
+          dispatch({
+            message: SHARED_WITH_ME_LABELS.loadMembershipsFailed,
+            type: "failed",
+          });
+        },
+      );
+    };
+    // Coalesce `org-manager` slice invalidations (including remote membership
+    // hints) before fetching `listUserOrganizations` so bursts of local
+    // org-manager updates do not trigger redundant network workflows.
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribeSlice = engineClient.subscribe("org-manager", () => {
+      if (!active || refreshTimer !== null) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        if (active) runRefresh();
+      }, 250);
+    });
+    runRefresh();
+    return () => {
+      active = false;
+      latestRefreshSeq += 1;
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      unsubscribeMemberships();
+      unsubscribeSlice();
+    };
+  }, [canReachServer, dispatch, engineClient, scopeKey]);
+}
+
 /** The paused set on this device and the memberships the server reports. */
 function useMembershipState() {
   const tearleads = useTearleads();
-  const scopeKey = useTearleadsRuntime().state.domainScope;
+  const engineClient = useIdentityEngineClient();
+  const runtime = useTearleadsRuntime();
+  const scopeKey = runtime.state.domainScope;
+  const canReachServer =
+    runtime.infra.dbStatus === "ready" &&
+    runtime.auth.isAuthenticated &&
+    runtime.state.online;
   const pausedOrganizationIds = usePausedOrganizationIds();
-  const [memberships, setMemberships] = useState<ReadonlyMap<
-    string,
-    OrganizationMembership
-  > | null>(null);
+  const [view, dispatch] = useReducer(
+    transitionMembershipView,
+    INITIAL_MEMBERSHIP_VIEW,
+  );
+
+  // Reset memberships only when the identity scope or active engine client
+  // changes; transient offline transitions preserve cached memberships.
+  useEffect(() => {
+    void tearleads;
+    dispatch({
+      cached: engineClient
+        ? getCachedEngineUserOrganizations(engineClient)
+        : null,
+      type: "scope-reset",
+    });
+  }, [engineClient, scopeKey, tearleads]);
+
+  useEngineMembershipEffect({
+    canReachServer,
+    dispatch,
+    engineClient,
+    logError: runtime.util.logError,
+    scopeKey,
+  });
 
   useEffect(() => {
+    if (engineClient) return undefined;
     let active = true;
     const membershipConduit = tearleads.organizations.memberships;
     // Every refresh, including one a memberships hint triggers after a change
     // on another device, replaces the list shown here.
     const unsubscribeMemberships = membershipConduit.subscribeToMemberships(
       (list) => {
-        if (active) setMemberships(byOrganizationId(list));
+        if (active) dispatch({ list, type: "loaded" });
       },
     );
-    setMemberships(null);
     void membershipConduit.refresh();
     return () => {
       active = false;
       unsubscribeMemberships();
     };
-  }, [scopeKey, tearleads]);
+  }, [engineClient, scopeKey, tearleads]);
 
   return {
-    memberships,
+    dispatch,
+    engineClient,
+    loadError: view.loadError,
+    memberships: view.memberships,
     pausedOrganizationIds,
     scopeKey,
-    setMemberships,
     tearleads,
   };
 }
@@ -139,10 +312,12 @@ function useScopedChange(scopeKey: unknown) {
  */
 export function useOrganizationSyncChoices(): OrganizationSyncChoices {
   const {
+    dispatch,
+    engineClient,
+    loadError,
     memberships,
     pausedOrganizationIds,
     scopeKey,
-    setMemberships,
     tearleads,
   } = useMembershipState();
   const { changingOrganizationId, error, runChange } =
@@ -152,36 +327,42 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
     (organizationId: string, paused: boolean) =>
       runChange(organizationId, async () =>
         pauseErrorMessage(
-          await tearleads.organizations.memberships.setSyncPaused(
-            organizationId,
-            paused,
-          ),
+          engineClient
+            ? await setEngineOrgSyncPause(engineClient, organizationId, paused)
+            : await tearleads.organizations.memberships.setSyncPaused(
+                organizationId,
+                paused,
+              ),
         ),
       ),
-    [runChange, tearleads],
+    [engineClient, runChange, tearleads],
   );
 
   const setLeaveRequested = useCallback(
     (organizationId: string, requested: boolean) =>
       runChange(organizationId, async (isCurrent) => {
-        const result =
-          await tearleads.organizations.memberships.setLeaveRequested(
-            organizationId,
-            requested,
-          );
+        const result = engineClient
+          ? await setEngineOrganizationLeaveRequested(
+              engineClient,
+              tearleads,
+              organizationId,
+              requested,
+            )
+          : await tearleads.organizations.memberships.setLeaveRequested(
+              organizationId,
+              requested,
+            );
         if (result.status === "updated" && isCurrent()) {
-          setMemberships((current) =>
-            new Map(current).set(organizationId, result.membership),
-          );
+          dispatch({ membership: result.membership, type: "updated" });
         }
         return leaveErrorMessage(result);
       }),
-    [runChange, setMemberships, tearleads],
+    [dispatch, engineClient, runChange, tearleads],
   );
 
   return {
     changingOrganizationId,
-    error,
+    error: error ?? loadError,
     memberships,
     pausedOrganizationIds,
     setLeaveRequested,

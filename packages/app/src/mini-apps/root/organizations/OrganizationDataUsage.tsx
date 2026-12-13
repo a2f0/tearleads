@@ -2,7 +2,7 @@ import type { OrganizationDataUsage as Usage } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { DataUsageView } from "../../shared/DataUsageView";
 import { describeRootFailure, describeThrown } from "../identities/rootDisplay";
 
@@ -11,7 +11,7 @@ export function OrganizationDataUsage({
 }: {
   organizationId: string;
 }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const [usage, setUsage] = useState<Usage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -22,8 +22,7 @@ export function OrganizationDataUsage({
     setUsage(null);
     setError(null);
     try {
-      const result =
-        await tearleads.root.loadOrganizationDataUsage(organizationId);
+      const result = await root.loadOrganizationDataUsage(organizationId);
       if (started !== sequence.current) return;
       if (result.ok) setUsage(result.data);
       else setError(describeRootFailure(result));
@@ -32,7 +31,7 @@ export function OrganizationDataUsage({
     } finally {
       if (started === sequence.current) setLoading(false);
     }
-  }, [organizationId, tearleads]);
+  }, [organizationId, root]);
   useEffect(() => {
     void load();
     return () => {

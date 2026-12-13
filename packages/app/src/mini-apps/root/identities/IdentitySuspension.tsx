@@ -20,7 +20,7 @@ import {
   MiniAppModalPanel,
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import {
   IDLE_SUSPENSION,
   type IdentitySuspensionEvent,
@@ -130,7 +130,7 @@ export function IdentitySuspension({
   identity: RootIdentity;
   onChanged: () => void;
 }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const [state, send] = useIdentitySuspensionMachine();
   const suspended = identity.suspendedAt !== null;
   const running = state.status === "running" ? state.change : null;
@@ -143,8 +143,8 @@ export function IdentitySuspension({
     try {
       const outcome =
         change === "suspend"
-          ? await tearleads.root.suspendIdentity(identity.userId)
-          : await tearleads.root.liftIdentitySuspension(identity.userId);
+          ? await root.suspendIdentity(identity.userId)
+          : await root.liftIdentitySuspension(identity.userId);
       if (outcome.ok) onChanged();
       else error = describeRootFailure(outcome);
     } catch (thrown) {

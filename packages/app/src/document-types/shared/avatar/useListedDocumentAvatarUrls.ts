@@ -1,5 +1,7 @@
 import type { BlobStore } from "@tearleads/client-sdk";
 import { useMemo } from "react";
+import { getOrCreateEngineBlobStore } from "../../../providers/engine/engineThumbnails";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { DocumentAvatarRef } from "./documentAvatarRef";
 import { type AvatarUrlById, useAvatarUrls } from "./useAvatarUrls";
@@ -21,9 +23,12 @@ export function useListedDocumentAvatarUrls(
   documents: ReadonlyArray<ListedDocument>,
   blobStore?: BlobStore | null,
 ): AvatarUrlById {
+  const engineClient = useIdentityEngineClient();
   const runtimeBlobStore = useOptionalTearleadsRuntime()?.infra.blobStore;
-  const store =
-    blobStore === undefined ? (runtimeBlobStore ?? null) : blobStore;
+  const defaultStore = engineClient
+    ? getOrCreateEngineBlobStore(engineClient)
+    : (runtimeBlobStore ?? null);
+  const store = blobStore === undefined ? defaultStore : blobStore;
   const entries = useMemo(
     () =>
       documents.flatMap(({ avatar, localId }) =>

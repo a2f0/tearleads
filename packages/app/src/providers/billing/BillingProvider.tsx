@@ -19,6 +19,12 @@ import {
   useState,
 } from "react";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
+import { useOptionalEngineHost } from "../engine/EngineProvider";
+import {
+  loadEngineBilling,
+  startEngineTrial,
+} from "../engine/engineOrgBilling";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useLog } from "../logging/LogProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { BILLING_LABELS } from "./billingLabels";
@@ -390,11 +396,32 @@ export function syncBillingBlockAppliesToOrganization(
  */
 export function BillingProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
+  const engineHost = useOptionalEngineHost();
+  const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { isAuthenticated, organizationId } = useCryptoSession();
-  const activeOrganizationId = isAuthenticated ? organizationId : null;
+  const rustEngineLifecycleOwned = Boolean(
+    engineHost?.lifecycleSnapshot.hasLifecycleOwner,
+  );
+  const activeOrganizationId =
+    isAuthenticated && (!rustEngineLifecycleOwned || engineClient !== null)
+      ? organizationId
+      : null;
+  const billingClient = useMemo<BillingClient>(() => {
+    if (!engineClient || !activeOrganizationId) {
+      return tearleads;
+    }
+    return {
+      network: tearleads.network,
+      organizations: {
+        loadBilling: () =>
+          loadEngineBilling(engineClient, activeOrganizationId),
+        startTrial: () => startEngineTrial(engineClient, activeOrganizationId),
+      },
+    };
+  }, [activeOrganizationId, engineClient, tearleads]);
   const value = useOrganizationBillingState(
-    tearleads,
+    billingClient,
     activeOrganizationId,
     logError,
   );

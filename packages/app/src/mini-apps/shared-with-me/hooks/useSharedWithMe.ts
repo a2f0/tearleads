@@ -1,5 +1,10 @@
 import { useCallback, useMemo } from "react";
 import {
+  listEngineLocalOrganizations,
+  refreshEngineUserOrganizations,
+} from "../../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
+import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
@@ -55,6 +60,7 @@ export interface SharedWithMeModel {
 export function useSharedWithMe(): SharedWithMeModel {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const scopeKey = appData.state.domainScope;
   const { containerStore: tree, reconciler } = useMemo(
     () => tearleads.deviceFirst.open(),
@@ -62,12 +68,18 @@ export function useSharedWithMe(): SharedWithMeModel {
   );
   const snapshot = useTearleadsExternalStoreSnapshot(tree);
   const listLocalOrganizations = useCallback(
-    () => tearleads.organizations.listLocalOrganizations(),
-    [tearleads],
+    () =>
+      engineClient
+        ? listEngineLocalOrganizations(engineClient)
+        : tearleads.organizations.listLocalOrganizations(),
+    [engineClient, tearleads],
   );
   const refreshMemberships = useCallback(
-    () => tearleads.organizations.memberships.refresh(),
-    [tearleads],
+    () =>
+      engineClient
+        ? refreshEngineUserOrganizations(engineClient)
+        : tearleads.organizations.memberships.refresh(),
+    [engineClient, tearleads],
   );
   const {
     cancelRefresh,

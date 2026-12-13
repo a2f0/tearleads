@@ -1,6 +1,13 @@
 import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/documents/documentsAuthority";
-import type { LocalProjectionView, Tearleads } from "@tearleads/client-sdk";
-import { loadCurrentSelfContactIdentity } from "./currentSelfContactIdentity";
+import type {
+  EngineClient,
+  LocalProjectionView,
+  Tearleads,
+} from "@tearleads/client-sdk";
+import {
+  loadCurrentSelfContactIdentity,
+  loadCurrentSelfContactIdentityFromEngine,
+} from "./currentSelfContactIdentity";
 import type { SelfContactIdentitySource } from "./currentSelfContactIdentityState";
 import { subscribeToSelfContactIdentityDiscovery } from "./selfContactIdentityDiscovery";
 
@@ -10,25 +17,29 @@ export function createSelfContactIdentitySource(
   sdk: Tearleads,
   view: Pick<LocalProjectionView, "getSnapshot" | "subscribe">,
   authority: number,
+  engineClient: EngineClient | null = null,
 ): SelfContactIdentitySource {
   const runtime = sdk.documents.workflowRuntime(null);
   const fingerprint = runtime.crypto.signingFingerprint ?? "";
   const execSql = runtime.infra.execSql;
+  const dbReady = engineClient !== null || runtime.infra.dbStatus === "ready";
   // Without signing keys (e.g., destroyed keys) there is no Me to protect.
   // Key arrival changes the authority generation, so the caller replaces this
   // source rather than reviving it.
-  const availability: SelfContactIdentitySource["availability"] =
-    runtime.infra.dbStatus !== "ready"
-      ? "unavailable"
-      : fingerprint.trim()
-        ? "available"
-        : "absent";
+  const availability: SelfContactIdentitySource["availability"] = !dbReady
+    ? "unavailable"
+    : fingerprint.trim()
+      ? "available"
+      : "absent";
   return {
     availability,
     isCurrent: () =>
       availability !== "unavailable" &&
       isDocumentsAuthorityCurrent(sdk, authority),
-    load: () => loadCurrentSelfContactIdentity(execSql, fingerprint),
+    load: () =>
+      engineClient
+        ? loadCurrentSelfContactIdentityFromEngine(engineClient, fingerprint)
+        : loadCurrentSelfContactIdentity(execSql, fingerprint),
     subscribe: (listener) => {
       let active = true;
       const notify = () => {

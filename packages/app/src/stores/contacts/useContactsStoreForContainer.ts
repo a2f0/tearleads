@@ -1,8 +1,13 @@
 import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/documents/documentsAuthority";
-import type { ResolvedUserIdentity, Tearleads } from "@tearleads/client-sdk";
+import type {
+  EngineClient,
+  ResolvedUserIdentity,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { useEffect, useMemo, useRef } from "react";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useDocumentsAuthorityGeneration } from "../documents/useDocumentsAuthorityGeneration";
@@ -153,8 +158,11 @@ function useContactsStore(
   runtimeRef: { readonly current: ContactsRuntime },
 ): ContactsStore {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
+  const engineClientRef = useRef<EngineClient | null>(engineClient);
+  engineClientRef.current = engineClient;
   return useMemo(
-    () => createContactsStore(runtimeRef.current, tearleads),
+    () => createContactsStore(runtimeRef.current, tearleads, engineClientRef),
     // getOrCreateContactsStore keys its scoped singleton on (domainScope, containerId);
     // subsequent runtime updates flow through store.updateRuntime in useEffect.
     [containerId, domainScope, runtimeRef, tearleads],
@@ -164,6 +172,7 @@ function useContactsStore(
 function createContactsStore(
   runtime: ContactsRuntime,
   tearleads: Tearleads,
+  engineClientRef?: { readonly current: EngineClient | null },
 ): ContactsStore {
   return getOrCreateContactsStore(
     runtime.documents.state.domainScope,
@@ -173,6 +182,14 @@ function createContactsStore(
       // scope must be active before and after the lookup.
       resolveVerified: async (userId, scope) => {
         if (tearleads.domainScope !== scope) return null;
+        const activeEngine = engineClientRef?.current ?? null;
+        if (activeEngine) {
+          // `resolveVerified` must only return keys established by a verified
+          // out-of-band identity link or this device's own keys — never a
+          // server fetch. Fail closed until the Rust engine exposes a
+          // local-only verified-pin read query.
+          return null;
+        }
         const identity = await tearleads.userIdentities.resolveVerified(userId);
         return tearleads.domainScope === scope ? identity : null;
       },

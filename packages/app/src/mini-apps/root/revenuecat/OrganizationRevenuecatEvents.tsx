@@ -6,7 +6,7 @@ import {
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { useRootPage } from "../organizations/useRootPage";
 import { RevenuecatDeliveries } from "./RevenuecatDeliveries";
 
@@ -23,10 +23,10 @@ export function OrganizationRevenuecatEvents({
   onRefreshDetail: () => void;
   onSelectIdentity: (userId: string) => void;
 }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const request = useCallback(
     async (cursor: string | null) => {
-      const result = await tearleads.root.listOrganizationRevenuecatEvents(
+      const result = await root.listOrganizationRevenuecatEvents(
         organizationId,
         cursor === null ? {} : { cursor },
       );
@@ -40,7 +40,7 @@ export function OrganizationRevenuecatEvents({
           }
         : result;
     },
-    [organizationId, tearleads],
+    [organizationId, root],
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);

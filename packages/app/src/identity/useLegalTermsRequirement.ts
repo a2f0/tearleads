@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useReducer } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
-import { useDatabase } from "../providers/db/DatabaseProvider";
+import { useVaultReady } from "../providers/db/DatabaseProvider";
+import { readEngineBoundUserId } from "../providers/engine/engineAuthSessionHelpers";
+import { useOptionalAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import {
@@ -25,10 +27,11 @@ export function useLegalTermsRequirement(
   recovered: boolean,
 ): LegalTermsRequirement {
   const tearleads = useTearleads();
-  const { client: dbClient } = useDatabase();
-  const { containerId, userId } = useCryptoSession();
+  const hostConfig = useOptionalAppHostConfig();
   const { localIdentityRestoredFingerprint, signingFingerprint } =
     useIdentity();
+  const { engineClient, vaultReady } = useVaultReady(signingFingerprint);
+  const { containerId, userId } = useCryptoSession();
   const { agreedVersion } = useLegalTermsAgreement();
   const agreements = useLegalTermsAgreementStore();
   // Read again when the page agrees or the key changes; only an agreement the
@@ -53,6 +56,7 @@ export function useLegalTermsRequirement(
     recovered,
     signingFingerprint,
   });
+  const apiBaseUrl = hostConfig?.apiBaseUrl ?? "";
   const lookupFingerprint =
     requirement === "checking" &&
     !(
@@ -61,7 +65,7 @@ export function useLegalTermsRequirement(
     ) &&
     userId === null &&
     containerId !== null &&
-    dbClient !== null
+    vaultReady
       ? signingFingerprint
       : null;
 
@@ -75,14 +79,20 @@ export function useLegalTermsRequirement(
     if (lookupFingerprint === null) return;
     const request = Symbol(lookupFingerprint);
     send({ fingerprint: lookupFingerprint, request, type: "check-started" });
-    void tearleads.session
-      .boundUserId()
+    // Without a configured API origin in engine mode, settle as unbound rather
+    // than leaving `requirement` stuck in `"checking"` indefinitely.
+    const lookup = engineClient
+      ? apiBaseUrl.length > 0
+        ? readEngineBoundUserId(engineClient, apiBaseUrl, lookupFingerprint)
+        : Promise.resolve(null)
+      : tearleads.session.boundUserId();
+    void lookup
       .then(
         (boundUserId) => boundUserId !== null,
         () => false,
       )
       .then((bound) => send({ bound, request, type: "check-settled" }));
-  }, [lookupFingerprint, tearleads]);
+  }, [apiBaseUrl, engineClient, lookupFingerprint, tearleads]);
 
   return requirement;
 }

@@ -1,8 +1,11 @@
 import type {
   DomainScope,
+  EngineClient,
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useState } from "react";
+import { projectEngineDirectoryAndGroups } from "../engine/engineOrgReadModelAdapter";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { subscribeOrganizationReadModelRealtime } from "./organizationReadModelRealtime";
 import type { RuntimeSnapshot } from "./TearleadsProvider";
 import { useTearleads } from "./TearleadsProvider";
@@ -26,6 +29,54 @@ function isSameScope(
   );
 }
 
+function subscribeEngineOrgReadModelDemand(
+  engineClient: EngineClient,
+  tearleads: ReturnType<typeof useTearleads>,
+  activeScope: OrganizationReadModelDemandScope,
+  onProjection: (projection: OrganizationDirectoryAndGroups | null) => void,
+): () => void {
+  let active = true;
+  let requestSeq = 0;
+  const loadFromEngine = () => {
+    const seq = ++requestSeq;
+    void engineClient
+      .dispatch({
+        method: "getOrgReadModel",
+        organizationId: activeScope.organizationId,
+        requesterUserId: activeScope.userId,
+      })
+      .then((response) => {
+        if (!active || seq !== requestSeq || response.kind !== "orgReadModel") {
+          return;
+        }
+        onProjection(
+          response.readModel
+            ? projectEngineDirectoryAndGroups(
+                response.readModel,
+                activeScope.userId,
+              )
+            : null,
+        );
+      })
+      .catch((error: unknown) => {
+        if (!active || seq !== requestSeq) return;
+        tearleads.runtime
+          ?.input?.()
+          ?.util?.logError?.(
+            "Failed to read organization model from engine.",
+            error,
+          );
+      });
+  };
+  const unsubscribe = engineClient.subscribe("org-manager", loadFromEngine);
+  loadFromEngine();
+  return () => {
+    active = false;
+    requestSeq += 1;
+    unsubscribe();
+  };
+}
+
 export function useOrganizationReadModelDemand(input: {
   readonly appData: Pick<RuntimeSnapshot, "auth" | "infra" | "state">;
   readonly enabled: boolean;
@@ -35,6 +86,7 @@ export function useOrganizationReadModelDemand(input: {
   readonly scope: OrganizationReadModelDemandScope | null;
 } {
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const organizationId = input.appData.auth.organizationId;
   const userId = input.appData.auth.userId;
   const domainScope = input.appData.state.domainScope;
@@ -77,23 +129,43 @@ export function useOrganizationReadModelDemand(input: {
     if (!demanded || !canDemandProjection || !organizationId || !activeScope) {
       return;
     }
+    const applyProjection = (
+      projection: OrganizationDirectoryAndGroups | null,
+    ) => {
+      setProjectionState((current) => ({
+        projection,
+        revision:
+          current && isSameScope(current.scope, activeScope)
+            ? current.revision + 1
+            : 1,
+        scope: activeScope,
+      }));
+    };
+    if (engineClient) {
+      return subscribeEngineOrgReadModelDemand(
+        engineClient,
+        tearleads,
+        activeScope,
+        applyProjection,
+      );
+    }
     return subscribeOrganizationReadModelRealtime(
       tearleads,
       organizationId,
       async () => {
-        const projection =
-          await tearleads.organizations.loadLocalDirectoryAndGroups();
-        setProjectionState((current) => ({
-          projection,
-          revision:
-            current && isSameScope(current.scope, activeScope)
-              ? current.revision + 1
-              : 1,
-          scope: activeScope,
-        }));
+        applyProjection(
+          await tearleads.organizations.loadLocalDirectoryAndGroups(),
+        );
       },
     );
-  }, [canDemandProjection, demanded, activeScope, organizationId, tearleads]);
+  }, [
+    canDemandProjection,
+    demanded,
+    activeScope,
+    engineClient,
+    organizationId,
+    tearleads,
+  ]);
 
   if (!projectionState || !isSameScope(projectionState.scope, activeScope)) {
     return { projection: null, revision: 0, scope: activeScope };

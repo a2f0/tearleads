@@ -8,7 +8,7 @@ import {
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { describeRootFailure, describeThrown } from "../identities/rootDisplay";
 import { OrganizationRevenuecatEvents } from "../revenuecat/OrganizationRevenuecatEvents";
 import { ROOT_ORGANIZATION_TABS, type RootOrganizationTab } from "../routes";
@@ -69,7 +69,7 @@ export function OrganizationDetailView({
   onTabChange: (tab: RootOrganizationTab) => void;
   onSelectIdentity: (userId: string) => void;
 }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const idPrefix = useId();
   const [detail, setDetail] = useState<RootOrganizationDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +80,7 @@ export function OrganizationDetailView({
     setLoading(true);
     setError(null);
     try {
-      const result = await tearleads.root.loadOrganization(organizationId);
+      const result = await root.loadOrganization(organizationId);
       if (started !== sequence.current) return;
       if (result.ok) setDetail(result.data);
       else setError(describeRootFailure(result));
@@ -89,7 +89,7 @@ export function OrganizationDetailView({
     } finally {
       if (started === sequence.current) setLoading(false);
     }
-  }, [organizationId, tearleads]);
+  }, [organizationId, root]);
   useEffect(() => {
     void load();
     return () => {

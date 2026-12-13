@@ -4,6 +4,7 @@ import type {
   EngineSliceView,
   RecoverySummary,
 } from "@tearleads/client-sdk";
+import { countOrgScopedItems } from "../../providers/engine/engineDocumentQueries";
 import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 
 /**
@@ -37,50 +38,59 @@ export function projectSyncQueuesEngineRecoverySummary(
   input: {
     readonly accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
     readonly currentOrganizationId: string | null;
+    readonly orphanedDocumentCount?: number | undefined;
+    readonly recoveryFolders?:
+      | ReadonlyArray<{ readonly organizationId: string }>
+      | undefined;
   },
 ): RecoverySummary {
-  const accessibleSet =
-    input.accessibleOrganizationIds !== undefined &&
-    input.accessibleOrganizationIds.length > 0
-      ? new Set(input.accessibleOrganizationIds)
-      : input.currentOrganizationId
-        ? new Set([input.currentOrganizationId])
-        : null;
+  const accessibleSet = input.accessibleOrganizationIds?.length
+    ? new Set(input.accessibleOrganizationIds)
+    : input.currentOrganizationId
+      ? new Set([input.currentOrganizationId])
+      : null;
 
-  let activeNotices = 0;
-  let detachedNotices = 0;
-  for (const notice of state.notices) {
-    const organizationId = notice.organizationId;
-    if (
-      accessibleSet !== null &&
-      organizationId !== null &&
-      organizationId.length > 0 &&
-      !accessibleSet.has(organizationId)
-    ) {
-      detachedNotices += 1;
-    } else {
-      activeNotices += 1;
-    }
-  }
-
-  let pendingFolderMoveCount = 0;
-  for (const intent of state.intents) {
-    if (isPendingFolderMoveIntent(intent)) {
-      pendingFolderMoveCount += 1;
-    }
-  }
-
-  const noticeCount = activeNotices + detachedNotices;
-  const activeOrgItemCount = activeNotices + pendingFolderMoveCount;
-  const detachedOrgItemCount = detachedNotices;
+  const notices = countOrgScopedItems(
+    state.notices.map((n) => n.organizationId),
+    accessibleSet,
+  );
+  const folders = countOrgScopedItems(
+    (input.recoveryFolders ?? []).map((f) => f.organizationId),
+    accessibleSet,
+  );
+  const pendingFolderMoveCount = state.intents.filter(
+    isPendingFolderMoveIntent,
+  ).length;
+  const noticeCount = notices.active + notices.detached;
+  const orphanedDocumentCount =
+    input.orphanedDocumentCount ?? state.orphanedDocumentCount ?? 0;
+  // The compact `"sync-queues"` slice carries an aggregate `recoveryFolderCount`
+  // without per-folder organization IDs; when the caller has not yet fetched
+  // `listRecoveryFolders`, keep `retainedFolderCount` visible under the partial
+  // summary without misclassifying unknown-org folders as detached.
+  const sliceRecoveryFolders =
+    input.recoveryFolders === undefined ? (state.recoveryFolderCount ?? 0) : 0;
+  const retainedFolderCount =
+    input.recoveryFolders === undefined
+      ? sliceRecoveryFolders
+      : folders.active + folders.detached;
 
   return {
-    activeOrgItemCount,
-    detachedOrgItemCount,
+    activeOrgItemCount:
+      notices.active +
+      folders.active +
+      sliceRecoveryFolders +
+      orphanedDocumentCount +
+      pendingFolderMoveCount,
+    detachedOrgItemCount: notices.detached + folders.detached,
     noticeCount,
-    orphanedDocumentCount: 0,
+    orphanedDocumentCount,
     pendingFolderMoveCount,
-    retainedFolderCount: 0,
-    totalCount: noticeCount + pendingFolderMoveCount,
+    retainedFolderCount,
+    totalCount:
+      noticeCount +
+      orphanedDocumentCount +
+      pendingFolderMoveCount +
+      retainedFolderCount,
   };
 }

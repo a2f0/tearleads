@@ -1,0 +1,327 @@
+import {
+  type DocumentSummary,
+  type LocalSyncNotice,
+  type PendingDownloadQueueItem,
+  type PendingWriteQueueItem,
+  type PendingWriteQueueOperation,
+  type RecoveryFolder,
+  SYNC_REFUSAL_CODES,
+  type SyncRefusalCode,
+} from "@tearleads/client-sdk";
+import type {
+  EngineLocalIntentSummary,
+  EngineLocalSyncNoticeSummary,
+  EnginePendingDownloadItem,
+  EnginePendingWritesResult,
+  EngineRecoveryFolderSummary,
+  EngineWasmDocumentSummary,
+} from "@tearleads/core/engine-wasm";
+import type { ContainerAccessLevel } from "@tearleads/crypto";
+
+export function parseSyncRefusalCode(
+  value: string | null | undefined,
+): SyncRefusalCode | null {
+  if (!value) return null;
+  return SYNC_REFUSAL_CODES.find((code) => code === value) ?? null;
+}
+
+export function parseEngineAccessLevel(
+  value: string | null | undefined,
+): ContainerAccessLevel | undefined {
+  return value === "read" || value === "write" || value === "admin"
+    ? value
+    : undefined;
+}
+
+export function mapEngineDocumentSummary(
+  summary: EngineWasmDocumentSummary,
+): DocumentSummary {
+  const effectiveAccessLevel = parseEngineAccessLevel(
+    summary.effectiveAccessLevel,
+  );
+  return {
+    ...(summary.accessStateHash !== undefined
+      ? { accessStateHash: summary.accessStateHash }
+      : {}),
+    ...(summary.avatar
+      ? {
+          avatar: {
+            byteLength: summary.avatar.byteLength,
+            mimeType: summary.avatar.mimeType,
+            storageKey: summary.avatar.storageKey,
+          },
+        }
+      : {}),
+    containerId: summary.containerId ?? null,
+    ...(summary.createdAt !== undefined
+      ? { createdAt: summary.createdAt }
+      : {}),
+    documentId: summary.documentId,
+    documentKind: summary.documentKind,
+    ...(effectiveAccessLevel ? { effectiveAccessLevel } : {}),
+    ...(summary.icon !== undefined ? { icon: summary.icon } : {}),
+    id: summary.localId,
+    title: summary.title,
+    updatedAt: summary.updatedAt,
+  };
+}
+
+export function mapEngineLocalSyncNotice(
+  notice: EngineLocalSyncNoticeSummary,
+): LocalSyncNotice | null {
+  if (notice.kind !== "container_move_reverted") {
+    return null;
+  }
+  const refusalCode = parseSyncRefusalCode(notice.refusalCode);
+  if (refusalCode === null) {
+    return null;
+  }
+  return {
+    createdAt: notice.createdAt,
+    id: notice.id,
+    kind: "container_move_reverted",
+    message: notice.message,
+    objectId: notice.objectId,
+    organizationId: notice.organizationId,
+    refusalCode,
+  };
+}
+
+export function mapEngineRecoveryFolder(
+  folder: EngineRecoveryFolderSummary,
+): RecoveryFolder {
+  return {
+    containerId: folder.containerId,
+    hasStructuralIntent: folder.hasStructuralIntent,
+    icon: folder.icon,
+    name: folder.name ?? "",
+    organizationId: folder.organizationId,
+    pendingUpdateCount: folder.pendingUpdateCount,
+    revision: folder.revision,
+  };
+}
+
+export function mapEnginePendingDownload(
+  item: EnginePendingDownloadItem,
+): PendingDownloadQueueItem {
+  if (item.kind === "attachment") {
+    return {
+      documentId: item.documentId,
+      fileName: item.fileName,
+      lastError: item.lastError,
+      localId: item.localId,
+      objectKind: "attachment",
+      reason: "initial",
+      slotId: item.slotId,
+      title: item.title ?? "",
+    };
+  }
+  return {
+    documentId: item.documentId,
+    lastError: item.lastError,
+    localId: item.localId,
+    objectKind: item.objectKind,
+    reason: item.reason,
+    title: item.title,
+  };
+}
+
+function intentOperationKind(
+  intent: EngineLocalIntentSummary,
+): PendingWriteQueueOperation["kind"] {
+  if (intent.intentType.includes("move") || intent.lane === "container-move") {
+    return "move";
+  }
+  if (intent.intentType.includes("create")) return "create";
+  if (intent.intentType.includes("revalidat")) return "revalidation";
+  return "update";
+}
+
+export function isEngineFolderMoveIntent(
+  intent: EngineLocalIntentSummary,
+): boolean {
+  return (
+    (intent.lane === "container-move" ||
+      intent.intentType === "container.move") &&
+    (intent.syncStatus === "pending" || intent.syncStatus === "blocked")
+  );
+}
+
+interface MutablePendingWriteEntry {
+  containerId: string | null;
+  createdAt: string | null;
+  localId: string;
+  name: string | null;
+  namespace: string | null;
+  objectKind: PendingWriteQueueItem["objectKind"];
+  operations: PendingWriteQueueOperation[];
+  primaryRefusalCode: SyncRefusalCode | null;
+  remoteId: string | null;
+  status: PendingWriteQueueItem["status"];
+  updatedAt: string | null;
+}
+
+function ensurePendingWriteEntry(
+  itemsByKey: Map<string, MutablePendingWriteEntry>,
+  key: string,
+  init: Omit<
+    MutablePendingWriteEntry,
+    "operations" | "primaryRefusalCode" | "status"
+  >,
+): MutablePendingWriteEntry {
+  let entry = itemsByKey.get(key);
+  if (!entry) {
+    entry = {
+      ...init,
+      operations: [],
+      primaryRefusalCode: null,
+      status: "pending",
+    };
+    itemsByKey.set(key, entry);
+  }
+  return entry;
+}
+
+function markEntryBlocked(
+  entry: MutablePendingWriteEntry,
+  refusalCode: SyncRefusalCode | null,
+): void {
+  entry.status = "blocked";
+  if (!entry.primaryRefusalCode && refusalCode) {
+    entry.primaryRefusalCode = refusalCode;
+  }
+}
+
+function addQueuedUpdateToPendingWrites(
+  itemsByKey: Map<string, MutablePendingWriteEntry>,
+  update: EnginePendingWritesResult["queuedUpdates"][number],
+): void {
+  const objectKind: PendingWriteQueueItem["objectKind"] =
+    update.appKind === "container-metadata"
+      ? "container"
+      : update.appKind === "documents"
+        ? "document"
+        : "unknown";
+  const entry = ensurePendingWriteEntry(
+    itemsByKey,
+    `${objectKind}:${update.localId}`,
+    {
+      containerId: update.containerId,
+      createdAt: update.oldestCreatedAt,
+      localId: update.localId,
+      name: update.title,
+      namespace: objectKind === "unknown" ? update.appKind : null,
+      objectKind,
+      remoteId: update.documentId,
+      updatedAt: update.newestCreatedAt,
+    },
+  );
+  const refusalCode = parseSyncRefusalCode(update.syncFailureCode);
+  const isBlocked = refusalCode !== null || update.syncFailureMessage !== null;
+  if (isBlocked) markEntryBlocked(entry, refusalCode);
+  entry.operations.push({
+    byteLength: 0,
+    category: null,
+    count: update.updateCount,
+    createdAt: update.oldestCreatedAt,
+    kind: "update",
+    lastAttemptedAt: null,
+    lastError: update.syncFailureMessage,
+    refusalCode,
+    status: isBlocked ? "blocked" : "pending",
+    targetContainerId: update.containerId,
+    updatedAt: update.newestCreatedAt,
+  });
+}
+
+function addAttachmentToPendingWrites(
+  itemsByKey: Map<string, MutablePendingWriteEntry>,
+  att: EnginePendingWritesResult["pendingAttachments"][number],
+): void {
+  const entry = ensurePendingWriteEntry(itemsByKey, `document:${att.localId}`, {
+    containerId: att.containerId,
+    createdAt: att.createdAt,
+    localId: att.localId,
+    name: att.title ?? att.name,
+    namespace: null,
+    objectKind: "document",
+    remoteId: att.documentId,
+    updatedAt: att.createdAt,
+  });
+  entry.operations.push({
+    byteLength: att.byteLength,
+    category: null,
+    count: 1,
+    createdAt: att.createdAt,
+    kind: "attachment",
+    lastAttemptedAt: null,
+    lastError: null,
+    refusalCode: null,
+    status: "pending",
+    targetContainerId: att.containerId,
+    updatedAt: att.createdAt,
+  });
+}
+
+function addLocalIntentToPendingWrites(
+  itemsByKey: Map<string, MutablePendingWriteEntry>,
+  intent: EngineLocalIntentSummary,
+): void {
+  const objectKind: PendingWriteQueueItem["objectKind"] =
+    intent.lane === "container-move" ||
+    intent.intentType.startsWith("container")
+      ? "container"
+      : "document";
+  const localId = intent.localId ?? intent.subjectId;
+  const entry = ensurePendingWriteEntry(
+    itemsByKey,
+    `${objectKind}:${localId}`,
+    {
+      containerId: intent.targetContainerId,
+      createdAt: intent.createdAt,
+      localId,
+      name: null,
+      namespace: null,
+      objectKind,
+      remoteId: intent.subjectId,
+      updatedAt: intent.updatedAt,
+    },
+  );
+  const isBlocked =
+    intent.syncStatus === "blocked" || intent.failureCode !== null;
+  const refusalCode = parseSyncRefusalCode(intent.failureCode);
+  if (isBlocked) markEntryBlocked(entry, refusalCode);
+  entry.operations.push({
+    byteLength: 0,
+    category: null,
+    count: 1,
+    createdAt: intent.createdAt,
+    kind: intentOperationKind(intent),
+    lastAttemptedAt: null,
+    lastError: intent.lastError,
+    refusalCode,
+    status: isBlocked ? "blocked" : "pending",
+    targetContainerId: intent.targetContainerId,
+    updatedAt: intent.updatedAt,
+  });
+}
+
+export function mapEnginePendingWrites(
+  result: EnginePendingWritesResult,
+): PendingWriteQueueItem[] {
+  const itemsByKey = new Map<string, MutablePendingWriteEntry>();
+  for (const update of result.queuedUpdates) {
+    addQueuedUpdateToPendingWrites(itemsByKey, update);
+  }
+  for (const att of result.pendingAttachments) {
+    addAttachmentToPendingWrites(itemsByKey, att);
+  }
+  for (const intent of result.localIntents) {
+    addLocalIntentToPendingWrites(itemsByKey, intent);
+  }
+  return Array.from(itemsByKey.values()).map((entry) => ({
+    ...entry,
+    category: null,
+    organizationId: null,
+  }));
+}

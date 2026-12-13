@@ -1,4 +1,4 @@
-import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
+import type { EngineClient, SessionTwoFactorCode } from "@tearleads/client-sdk";
 import {
   createContext,
   type PropsWithChildren,
@@ -10,6 +10,8 @@ import {
   useState,
 } from "react";
 import { useDatabase } from "../db/DatabaseProvider";
+import { useOptionalEngineHost } from "../engine/EngineProvider";
+import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
@@ -30,6 +32,10 @@ import {
   useBootstrapCryptoSessionContainer,
   useResetCryptoSession,
 } from "./useBootstrapCryptoSessionContainer";
+import {
+  SignInDatabaseUnavailableError,
+  useCryptoAuthActions,
+} from "./useCryptoAuthActions";
 import { useEnsureDatabaseForIdentity } from "./useEnsureDatabaseForIdentity";
 import { usePersistCryptoSession } from "./usePersistCryptoSession";
 import {
@@ -79,91 +85,7 @@ const CryptoSessionContext = createContext<CryptoSessionContextValue | null>(
   null,
 );
 
-/**
- * A sign-in could not start because this device's local database would not
- * open. The database holds the device key a sign-in uses.
- */
-export class SignInDatabaseUnavailableError extends Error {
-  constructor(cause: unknown) {
-    super("The local database is not available for sign-in", { cause });
-    this.name = "SignInDatabaseUnavailableError";
-  }
-}
-
-/**
- * The SDK refuses a sign-in while the local database is not ready: the
- * install's device key is stored there, and it never signs in with a root key
- * instead. So a login waits for a database that is still opening, as one is
- * after a log out that emptied it, and asks again for one that gave up,
- * rather than fail without sending a request.
- *
- * Resolves false when the login is no longer wanted: the wait comes before
- * the SDK knows of the attempt, so an identity change, a sign-in, or a
- * sign-out meanwhile ends it here. Throws when the database will not open.
- */
-async function signInDatabaseReady(
-  tearleads: ReturnType<typeof useTearleads>,
-  ensureIdentityDatabaseReady: (signingFingerprint: string) => Promise<void>,
-): Promise<boolean> {
-  const signingFingerprint = tearleads.identity.signingFingerprint;
-  if (!signingFingerprint) return true;
-  const sameSignIn = tearleads.session.captureSignIn();
-  const superseded = () =>
-    !sameSignIn() ||
-    tearleads.identity.signingFingerprint !== signingFingerprint;
-  try {
-    await ensureIdentityDatabaseReady(signingFingerprint);
-  } catch (error) {
-    // Another identity's database took this one's place.
-    if (superseded()) return false;
-    throw new SignInDatabaseUnavailableError(error);
-  }
-  return !superseded();
-}
-
-function useCryptoAuthActions(
-  tearleads: ReturnType<typeof useTearleads>,
-  ensureIdentityDatabaseReady: (signingFingerprint: string) => Promise<void>,
-) {
-  const logout = useCallback(() => {
-    tearleads.session.logout();
-  }, [tearleads]);
-
-  const authenticate = useCallback(
-    async (
-      challengeHex?: string,
-      twoFactor?: SessionTwoFactorCode,
-    ): Promise<boolean> => {
-      if (
-        !tearleads.identity.signingKeyPair &&
-        !tearleads.identity.rootIdentity
-      ) {
-        return false;
-      }
-
-      return (
-        (await signInDatabaseReady(tearleads, ensureIdentityDatabaseReady)) &&
-        tearleads.session.login(challengeHex, twoFactor)
-      );
-    },
-    [ensureIdentityDatabaseReady, tearleads],
-  );
-  const login = useCallback(() => authenticate(), [authenticate]);
-  const loginWithSecondFactor = useCallback(
-    (twoFactor: SessionTwoFactorCode) => authenticate(undefined, twoFactor),
-    [authenticate],
-  );
-
-  return useMemo(
-    () => ({
-      login,
-      loginWithChallenge: authenticate,
-      loginWithSecondFactor,
-      logout,
-    }),
-    [authenticate, login, loginWithSecondFactor, logout],
-  );
-}
+export { SignInDatabaseUnavailableError };
 
 function useRestorePersistedSession(input: {
   readonly localPersistence: LocalCryptoSessionPersistence | null;
@@ -351,10 +273,71 @@ function useCryptoSessionContextValue(
   );
 }
 
+function useCryptoSessionPersistenceAndBootstrap(input: {
+  readonly dbClient: ReturnType<typeof useDatabase>["client"];
+  readonly dbStatus: ReturnType<typeof useDatabase>["status"];
+  readonly engineClient: EngineClient | null;
+  readonly ensureIdentityDatabaseReady: ReturnType<
+    typeof useDatabase
+  >["ensureIdentityReady"];
+  readonly localIdentities: ReturnType<typeof useIdentity>["localIdentities"];
+  readonly localSessionPersistence: ReturnType<
+    typeof useLocalCryptoSessionPersistence
+  >;
+  readonly log: ReturnType<typeof useLog>["log"];
+  readonly logError: ReturnType<typeof useLog>["logError"];
+  readonly rootBootstrap: ReturnType<typeof createRootBootstrapDriver>;
+  readonly sessionState: ReturnType<typeof useSdkBackedCryptoSessionState>;
+  readonly signingFingerprint: string | null;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): boolean {
+  useResetCryptoSession(
+    input.rootBootstrap,
+    input.signingFingerprint,
+    input.sessionState.resetSession,
+  );
+  useEnsureDatabaseForIdentity(
+    input.signingFingerprint,
+    input.dbStatus,
+    input.ensureIdentityDatabaseReady,
+    input.logError,
+  );
+  useBootstrapCryptoSessionContainer(
+    input.rootBootstrap,
+    input.tearleads,
+    input.sessionState.containerId,
+    input.signingFingerprint,
+    input.dbStatus,
+    input.dbClient,
+    input.logError,
+    input.engineClient,
+  );
+  const checkedFingerprint = useRestorePersistedSession({
+    localPersistence: input.localSessionPersistence,
+    log: input.log,
+    logError: input.logError,
+    sessionState: input.sessionState,
+    signingFingerprint: input.signingFingerprint,
+    tearleads: input.tearleads,
+  });
+  usePersistCryptoSession({
+    checkedFingerprint,
+    identityStored: input.localIdentities.some(
+      (identity) => identity.signingFingerprint === input.signingFingerprint,
+    ),
+    localPersistence: input.localSessionPersistence,
+    logError: input.logError,
+    sessionState: input.sessionState,
+    signingFingerprint: input.signingFingerprint,
+  });
+  return checkedFingerprint === input.signingFingerprint;
+}
+
 export function CryptoSessionProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
   const { log, logError } = useLog();
   const hostConfig = useAppHostConfig();
+  const engineHost = useOptionalEngineHost();
   const {
     client: dbClient,
     ensureIdentityReady: ensureIdentityDatabaseReady,
@@ -372,47 +355,36 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     signingFingerprint,
   });
 
-  useResetCryptoSession(
-    rootBootstrap,
+  const activeEngineClient = resolveReadyEngineClientForIdentity(
+    engineHost
+      ? {
+          engineState: engineHost.state,
+          lifecycle: engineHost.lifecycleSnapshot,
+        }
+      : null,
     signingFingerprint,
-    sessionState.resetSession,
   );
-  useEnsureDatabaseForIdentity(
-    signingFingerprint,
-    dbStatus,
-    ensureIdentityDatabaseReady,
-    logError,
-  );
-  useBootstrapCryptoSessionContainer(
-    rootBootstrap,
-    tearleads,
-    sessionState.containerId,
-    signingFingerprint,
-    dbStatus,
+
+  const sessionRestoreSettled = useCryptoSessionPersistenceAndBootstrap({
     dbClient,
-    logError,
-  );
-  const checkedPersistedSessionFingerprint = useRestorePersistedSession({
-    localPersistence: localSessionPersistence,
+    dbStatus,
+    engineClient: activeEngineClient,
+    ensureIdentityDatabaseReady,
+    localIdentities,
+    localSessionPersistence,
     log,
     logError,
+    rootBootstrap,
     sessionState,
     signingFingerprint,
     tearleads,
   });
-  usePersistCryptoSession({
-    checkedFingerprint: checkedPersistedSessionFingerprint,
-    identityStored: localIdentities.some(
-      (identity) => identity.signingFingerprint === signingFingerprint,
-    ),
-    localPersistence: localSessionPersistence,
-    logError,
-    sessionState,
-    signingFingerprint,
-  });
-  const sessionRestoreSettled =
-    checkedPersistedSessionFingerprint === signingFingerprint;
-  const actions = useCryptoAuthActions(tearleads, ensureIdentityDatabaseReady);
+  const actions = useCryptoAuthActions(
+    tearleads,
+    ensureIdentityDatabaseReady,
+    engineHost,
+    hostConfig.apiBaseUrl,
+  );
   const prepareForRestoreReload = usePrepareForRestoreReload({
     localPersistence: localSessionPersistence,
     restoreSettled: sessionRestoreSettled,

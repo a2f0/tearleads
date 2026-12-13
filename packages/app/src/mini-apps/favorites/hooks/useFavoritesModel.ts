@@ -34,6 +34,10 @@ import {
   INITIAL_FAVORITES_DOCUMENT_LOAD_STATE,
   transitionFavoritesDocumentLoadState,
 } from "../model/favoritesLoadMachine";
+import {
+  projectFavoritesEngineSlice,
+  resolveFavoritesLoadFlags,
+} from "./projectFavoritesEngineSlice";
 import { loadVisibleFavoriteDocumentRows } from "./resolveFavoriteDocuments";
 import { useFavoritesContainerContext } from "./useFavoritesContainerContext";
 
@@ -392,17 +396,17 @@ function useSortedFavoriteRows(input: {
 
 export function useFavoritesModel(): FavoritesModel {
   const appData = useTearleadsRuntime();
-  const { favorites, removeFavorite } = useFavorites();
-  const {
-    containerStore,
-    containersReady,
-    currentSelfContactLocalId,
-    nodesById,
-    visibleContainerIds,
-  } = useFavoritesContainerContext(appData);
+  const { engineSlice, favorites, removeFavorite } = useFavorites();
+  const engineFavorites = useMemo(
+    () => projectFavoritesEngineSlice(engineSlice),
+    [engineSlice],
+  );
+  const containerContext = useFavoritesContainerContext(appData);
   const documentQueries = useDomainDocumentQueries(appData);
   const { documentLocalIds, hasContainerFavorites } =
     useFavoriteTargetSummary(favorites);
+  const effectiveContainersReady =
+    engineFavorites?.ready ?? containerContext.containersReady;
 
   const { bumpRevision, manualRefreshRevision, revision } =
     useFavoriteDocumentRevision(
@@ -411,63 +415,56 @@ export function useFavoritesModel(): FavoritesModel {
       documentLocalIds,
     );
   const documentLoadState = useResolvedFavoriteDocuments({
-    containersReady,
+    containersReady: engineFavorites ? false : containerContext.containersReady,
     currentOrganizationId: appData.auth.organizationId ?? null,
-    dbStatus: appData.infra.dbStatus,
+    dbStatus: engineFavorites ? "idle" : appData.infra.dbStatus,
     documentLocalIds,
     documentQueries,
     domainScope: appData.state.domainScope,
     logError: appData.util.logError,
     revision,
-    visibleContainerIds,
+    visibleContainerIds: containerContext.visibleContainerIds,
   });
 
   const { rows, sort, toggleSort } = useSortedFavoriteRows({
-    currentSelfContactLocalId,
+    currentSelfContactLocalId: containerContext.currentSelfContactLocalId,
     currentSigningFingerprint: appData.crypto.signingFingerprint,
     currentUserId: appData.auth.userId,
-    documentsByLocalId: documentLoadState.documentsByLocalId,
+    documentsByLocalId:
+      engineFavorites?.documentsByLocalId ??
+      documentLoadState.documentsByLocalId,
     favorites,
-    nodesById,
+    nodesById: engineFavorites?.nodesById ?? containerContext.nodesById,
   });
 
   const { isRefreshingContainers, ...actions } = useFavoritesActions({
     bumpRevision,
     logError: appData.util.logError,
-    refreshContainers: containerStore.refresh,
+    refreshContainers: containerContext.containerStore.refresh,
     removeFavorite,
   });
 
-  const waitingForDocuments =
-    documentLocalIds.length > 0 &&
-    (!containersReady ||
-      appData.infra.dbStatus !== "ready" ||
-      documentLoadState.status === "idle" ||
-      (documentLoadState.status === "loading" &&
-        !documentLoadState.hasSettled));
-
-  const scopeKey = [
-    String(appData.state.domainScope.id),
-    appData.crypto.signingFingerprint ?? "",
-    appData.auth.organizationId ?? "",
-  ].join(":");
-
   return {
     ...actions,
-    currentSelfContactLocalId,
+    ...resolveFavoritesLoadFlags({
+      dbStatus: appData.infra.dbStatus,
+      documentLoadState,
+      documentLocalIdCount: documentLocalIds.length,
+      effectiveContainersReady,
+      engineFavoritesReady: engineFavorites ? engineFavorites.ready : null,
+      engineSliceError:
+        engineSlice?.status === "error" ? engineSlice.error : null,
+      hasContainerFavorites,
+      isRefreshingContainers,
+      manualRefreshRevision,
+      revision,
+    }),
+    currentSelfContactLocalId: containerContext.currentSelfContactLocalId,
     currentSigningFingerprint: appData.crypto.signingFingerprint,
     currentUserId: appData.auth.userId,
-    error:
-      documentLoadState.status === "error" ? documentLoadState.message : null,
-    isLoading:
-      (hasContainerFavorites && !containersReady) || waitingForDocuments,
-    isRefreshing:
-      isRefreshingContainers ||
-      (documentLoadState.status === "loading" &&
-        (!documentLoadState.hasSettled || revision === manualRefreshRevision)),
     online: appData.state.online,
     rows,
-    scopeKey,
+    scopeKey: `${String(appData.state.domainScope.id)}:${appData.crypto.signingFingerprint ?? ""}:${appData.auth.organizationId ?? ""}`,
     sort,
     toggleSort,
   };

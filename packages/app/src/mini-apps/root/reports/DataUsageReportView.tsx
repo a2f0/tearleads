@@ -17,7 +17,7 @@ import {
   MiniAppTableText,
   useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { formatByteLength } from "../../../utils/formatByteLength";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
 import { useRootPage } from "../organizations/useRootPage";
@@ -37,11 +37,11 @@ export function DataUsageReportView({
 }: {
   onSelectOrganization: (organizationId: string) => void;
 }) {
-  const tearleads = useTearleads();
+  const root = useRootAdminClient();
   const [search, setSearch] = useState("");
   const request = useCallback(
     async (cursor: string | null) => {
-      const result = await tearleads.root.listDataUsageReport({
+      const result = await root.listDataUsageReport({
         search,
         ...(cursor === null ? {} : { cursor }),
       });
@@ -55,7 +55,7 @@ export function DataUsageReportView({
           }
         : result;
     },
-    [search, tearleads],
+    [root, search],
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);

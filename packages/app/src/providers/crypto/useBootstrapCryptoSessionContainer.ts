@@ -1,9 +1,11 @@
+import type { EngineClient } from "@tearleads/client-sdk";
 import {
   classifyDatabaseFailure,
   retryWhileDatabaseBusy,
 } from "@tearleads/client-sdk/sqlite";
 import { useEffect } from "react";
 import type { useDatabase } from "../db/DatabaseProvider";
+import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthSessionHelpers";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 import {
   type RootBootstrap,
@@ -62,24 +64,32 @@ async function runRootBootstrap(
   attempt: RootBootstrapAttempt,
   tearleads: ReturnType<typeof useTearleads>,
   logError: (message: string, error: unknown) => void,
+  engineClient: EngineClient | null,
 ): Promise<void> {
   let sawLapse = false;
   const current = () => {
     const state = driver.state();
+    const publishedFingerprint = tearleads.identity.signingFingerprint;
     const active =
       state.status === "running" &&
       state.attempt === attempt &&
       state.wanted &&
       tearleads.domainScope === attempt.scope &&
+      (publishedFingerprint === null ||
+        publishedFingerprint === attempt.signingFingerprint) &&
       attempt.signIn();
     if (!active) sawLapse = true;
     return active;
   };
   try {
-    await retryWhileDatabaseBusy(
-      () => tearleads.session.bootstrapLocalRootContainer(current),
-      { isCurrent: current },
-    );
+    if (engineClient) {
+      await bootstrapEngineLocalRootContainer(engineClient, tearleads, current);
+    } else {
+      await retryWhileDatabaseBusy(
+        () => tearleads.session.bootstrapLocalRootContainer(current),
+        { isCurrent: current },
+      );
+    }
     driver.dispatch({ type: "settled", attempt });
   } catch (error: unknown) {
     const failure = classifyDatabaseFailure(error);
@@ -126,9 +136,11 @@ export function useBootstrapCryptoSessionContainer(
   dbStatus: ReturnType<typeof useDatabase>["status"],
   dbClient: ReturnType<typeof useDatabase>["client"],
   logError: (message: string, error: unknown) => void,
+  engineClient: EngineClient | null = null,
 ) {
   const scope = tearleads.domainScope;
   const signIn = tearleads.session.captureSignIn();
+  const vaultClient = engineClient ?? dbClient;
   // A StrictMode remount wants the running attempt again before it notices.
   useEffect(
     () => () => rootBootstrap.dispatch({ type: "lapse" }),
@@ -136,12 +148,18 @@ export function useBootstrapCryptoSessionContainer(
   );
   useEffect(() => {
     rootBootstrap.run = (attempt) =>
-      void runRootBootstrap(rootBootstrap, attempt, tearleads, logError);
+      void runRootBootstrap(
+        rootBootstrap,
+        attempt,
+        tearleads,
+        logError,
+        engineClient,
+      );
     if (
       containerId !== null ||
       !signingFingerprint ||
       dbStatus !== "ready" ||
-      !dbClient
+      !vaultClient
     ) {
       rootBootstrap.dispatch({ type: "lapse" });
       return;
@@ -150,7 +168,7 @@ export function useBootstrapCryptoSessionContainer(
     if (
       previous?.scope === scope &&
       previous.signIn() &&
-      previous.dbClient === dbClient &&
+      previous.dbClient === vaultClient &&
       previous.signingFingerprint === signingFingerprint
     ) {
       rootBootstrap.dispatch({ type: "wanted", attempt: previous });
@@ -158,12 +176,13 @@ export function useBootstrapCryptoSessionContainer(
     }
     rootBootstrap.dispatch({
       type: "start",
-      attempt: { scope, dbClient, signingFingerprint, signIn },
+      attempt: { scope, dbClient: vaultClient, signingFingerprint, signIn },
     });
   }, [
     dbStatus,
-    dbClient,
+    vaultClient,
     containerId,
+    engineClient,
     logError,
     rootBootstrap,
     scope,

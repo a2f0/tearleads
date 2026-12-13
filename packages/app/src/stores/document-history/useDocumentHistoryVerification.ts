@@ -1,5 +1,10 @@
-import type { DocumentHistory } from "@tearleads/client-sdk";
+import type {
+  DocumentHistory,
+  DocumentHistoryVerification,
+} from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { loadEngineDocumentSummary } from "../../providers/engine/engineDocumentQueries";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
@@ -75,13 +80,15 @@ export function useDocumentHistoryVerification(
   localId: string,
   capture: DocumentHistory | null,
 ): DocumentHistoryVerificationControls {
-  const { documents } = useTearleads();
+  const tearleads = useTearleads();
+  const { documents } = tearleads;
+  const engineClient = useIdentityEngineClient();
   const { beginRun, send, state } = useVerificationMachine();
 
   useEffect(
     () => () => send({ type: "capture-changed" }),
     // Run on every change of what a check reads, and on unmount.
-    [capture, documents, localId, send],
+    [capture, documents, engineClient, localId, send],
   );
 
   const verify = useCallback(() => {
@@ -91,8 +98,36 @@ export function useDocumentHistoryVerification(
     const { run, signal } = beginRun();
     send({ captureVersion, run, type: "requested" });
     // A call that throws at once ends in `failed`, as a rejection does.
-    const started = () => {
+    const started = (): Promise<DocumentHistoryVerification | null> => {
       try {
+        if (engineClient) {
+          return (async (): Promise<DocumentHistoryVerification | null> => {
+            const summary = await loadEngineDocumentSummary(
+              engineClient,
+              localId,
+            );
+            if (!summary?.documentId) {
+              return { reason: "not_synced", status: "unavailable" };
+            }
+            if (!tearleads.network.online) {
+              return { reason: "offline", status: "unavailable" };
+            }
+            // Raw signed-history rebuild still runs through legacy SQLite
+            // `documents.verifyHistory` (which itself returns null unless the
+            // raw SDK database is open). Check `tearleads.runtime.input()`
+            // rather than the overlaid engine status so dual-mode runs verify
+            // normally while engine-only mode fails closed as `unsettled`
+            // until Rust exposes a standalone verification workflow.
+            if (tearleads.runtime.input().infra.dbStatus === "ready") {
+              return documents.verifyHistory(localId, {
+                onProgress: (progress) =>
+                  send({ progress, run, type: "progressed" }),
+                signal,
+              });
+            }
+            return { reason: "unsettled", status: "unavailable" };
+          })();
+        }
         return documents.verifyHistory(localId, {
           onProgress: (progress) => send({ progress, run, type: "progressed" }),
           signal,
@@ -106,7 +141,7 @@ export function useDocumentHistoryVerification(
       (error: unknown) =>
         send({ message: unknownErrorMessage(error), run, type: "failed" }),
     );
-  }, [beginRun, capture, documents, localId, send]);
+  }, [beginRun, capture, documents, engineClient, localId, send, tearleads]);
 
   return { state, verify };
 }

@@ -52,7 +52,9 @@ export function AppRuntimeProvider({
       <AppCapabilitiesProvider>
         <LocalKeyringLockProvider>
           <LogProvider diagnostics={hostConfig.diagnostics}>
-            <TearleadsProvider>
+            <TearleadsProvider
+              disableServerEvents={engineRuntimeMode === "rust-engine"}
+            >
               <EngineProvider>
                 <DatabaseProvider
                   disabled={engineRuntimeMode === "rust-engine"}

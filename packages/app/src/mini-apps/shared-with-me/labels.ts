@@ -12,6 +12,7 @@ export const SHARED_WITH_ME_LABELS = {
   leaveRequestedStatus: "Leave requested",
   leaveRequestedStatusDetail:
     "You asked to leave. An administrator of this organization can approve it.",
+  loadMembershipsFailed: "Could not load organization memberships.",
   loading: "Loading what is shared with you",
   nameColumn: "Name",
   nothingSharedStatus: "Nothing shared yet",

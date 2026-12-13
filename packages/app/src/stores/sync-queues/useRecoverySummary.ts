@@ -1,12 +1,21 @@
 import {
   type ContainerDocumentQueries,
   type DomainScope,
+  type EngineClient,
   type EngineSliceView,
   type RecoverySummary,
   subscribeToDomainSyncCoordinator,
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
+import { loadEngineRecoverySummary } from "../../providers/engine/engineDocumentQueries";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
+import {
+  type EngineRecoveryScope,
+  INITIAL_ENGINE_RECOVERY_STATE,
+  selectEngineRecoveryView,
+  transitionEngineRecoveryState,
+} from "./engineRecoveryState";
 import {
   projectSyncQueuesEngineRecoverySummary,
   useSyncQueuesEngineSlice,
@@ -221,6 +230,70 @@ function useLegacyRecoverySummary(params: {
   return dbReady ? state : INITIAL_RECOVERY_SUMMARY_STATE;
 }
 
+function useFullEngineRecoverySummary(params: {
+  readonly accessibleOrganizationIds: ReadonlyArray<string> | undefined;
+  readonly currentOrganizationId: string | null;
+  readonly domainScope: DomainScope;
+  readonly engineClient: EngineClient | null;
+  readonly engineRevision: number | null;
+  readonly revision: number;
+}): {
+  readonly summary: RecoverySummary | null;
+  readonly support: "pending" | "supported" | "unsupported";
+} {
+  const {
+    accessibleOrganizationIds,
+    currentOrganizationId,
+    domainScope,
+    engineClient,
+    engineRevision,
+    revision,
+  } = params;
+  const scopeKey = `${currentOrganizationId ?? ""}\u0000${(accessibleOrganizationIds ?? []).join(",")}`;
+  const [state, dispatch] = useReducer(
+    transitionEngineRecoveryState,
+    INITIAL_ENGINE_RECOVERY_STATE,
+  );
+
+  useEffect(() => {
+    void engineRevision;
+    void revision;
+    if (!engineClient) {
+      dispatch({ type: "clear" });
+      return undefined;
+    }
+    const scope: EngineRecoveryScope = { domainScope, engineClient, scopeKey };
+    let cancelled = false;
+    dispatch({ scope, type: "start" });
+    void loadEngineRecoverySummary(engineClient, {
+      ...(accessibleOrganizationIds ? { accessibleOrganizationIds } : {}),
+      currentOrganizationId,
+    })
+      .then((summary) => {
+        if (!cancelled) dispatch({ scope, summary, type: "loaded" });
+      })
+      .catch(() => {
+        if (!cancelled) dispatch({ scope, type: "failed" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    accessibleOrganizationIds,
+    currentOrganizationId,
+    domainScope,
+    engineClient,
+    engineRevision,
+    revision,
+    scopeKey,
+  ]);
+
+  return selectEngineRecoveryView(
+    state,
+    engineClient ? { domainScope, engineClient, scopeKey } : null,
+  );
+}
+
 /**
  * Shared Recovery summary subscription for Explorer, Outgoing, Sync Status
  * tray, and System Monitor. Follows the same sync-coordinator and document
@@ -247,23 +320,13 @@ export function useRecoverySummary(params: {
     domainScope,
     revision = 0,
   } = params;
+  const engineClient = useIdentityEngineClient();
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );
   const engineSlice = useSyncQueuesEngineSlice();
   const engineRevision =
     engineSlice?.status === "ready" ? engineSlice.revision : null;
-  const legacyReadState = useLegacyRecoverySummary({
-    currentOrganizationId,
-    dbReady,
-    defaultOrganizationId,
-    documentQueries,
-    domainScope,
-    engineRevision,
-    revision,
-    stableAccessibleIds,
-  });
-
   const resolvedAccessible = useMemo(
     () =>
       buildAccessibleOrganizationIds({
@@ -273,11 +336,43 @@ export function useRecoverySummary(params: {
       }),
     [currentOrganizationId, defaultOrganizationId, stableAccessibleIds],
   );
+  const fullEngine = useFullEngineRecoverySummary({
+    accessibleOrganizationIds: resolvedAccessible,
+    currentOrganizationId,
+    domainScope,
+    engineClient,
+    engineRevision,
+    revision,
+  });
+  const legacyReadState = useLegacyRecoverySummary({
+    currentOrganizationId,
+    dbReady:
+      engineClient !== null && fullEngine.support !== "unsupported"
+        ? false
+        : dbReady,
+    defaultOrganizationId,
+    documentQueries,
+    domainScope,
+    engineRevision,
+    revision,
+    stableAccessibleIds,
+  });
 
   const engineReadState = useMemo<RecoverySummaryReadState | null>(() => {
-    // Prefer the full SQLite summary whenever legacy SQLite is open so
-    // orphaned-document and retained-folder counts are never under-counted.
-    if (dbReady || engineSlice === null) {
+    if (fullEngine.summary !== null) {
+      return {
+        engineSlice,
+        loaded: true,
+        partial: false,
+        summary: fullEngine.summary,
+      };
+    }
+    if (engineSlice === null) {
+      return null;
+    }
+    // When full engine recovery queries are unsupported (e.g. a slice-only
+    // harness) and legacy SQLite is open, fall through to legacy SQLite counts.
+    if (dbReady && fullEngine.support === "unsupported") {
       return null;
     }
     if (engineSlice.status !== "ready") {
@@ -292,7 +387,14 @@ export function useRecoverySummary(params: {
         currentOrganizationId,
       }),
     };
-  }, [currentOrganizationId, dbReady, engineSlice, resolvedAccessible]);
+  }, [
+    currentOrganizationId,
+    dbReady,
+    engineSlice,
+    fullEngine.summary,
+    fullEngine.support,
+    resolvedAccessible,
+  ]);
 
   return useMemo(
     () => engineReadState ?? { ...legacyReadState, engineSlice },

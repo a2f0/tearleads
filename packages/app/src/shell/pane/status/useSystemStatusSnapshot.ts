@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useNetworkState } from "../../../providers/api/useNetworkState";
 import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
 import { useDatabase } from "../../../providers/db/DatabaseProvider";
+import { useEngineSyncStatus } from "../../../providers/engine/useEngineSlice";
 import { useEvents } from "../../../providers/events/useEvents";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useDualPane, usePeerUserId } from "../dual-pane";
@@ -52,8 +53,29 @@ export interface SystemStatusSnapshot {
   readonly ws: string;
 }
 
+function resolveRealtimeWsStatus(
+  rustEngineBacked: boolean | undefined,
+  engineSyncStatus: ReturnType<typeof useEngineSyncStatus>,
+  connected: boolean,
+): string {
+  if (!rustEngineBacked) {
+    return connected ? "connected" : "disconnected";
+  }
+  const realtimeState = engineSyncStatus?.realtimeState;
+  if (realtimeState === "acknowledged") return "connected";
+  if (
+    realtimeState === "connecting" ||
+    realtimeState === "awaiting_tree" ||
+    realtimeState === "declaring_initial"
+  ) {
+    return "connecting";
+  }
+  return "disconnected";
+}
+
 export function useSystemStatusSnapshot(): SystemStatusSnapshot {
-  const { id, status } = useDatabase();
+  const { id, rustEngineBacked, status } = useDatabase();
+  const engineSyncStatus = useEngineSyncStatus();
   const { userId, authToken } = useCryptoSession();
   const { signingFingerprint } = useIdentity();
   const { events, connected } = useEvents();
@@ -68,6 +90,11 @@ export function useSystemStatusSnapshot(): SystemStatusSnapshot {
     const networkLabel = `${online ? "online" : "offline"}${
       mode === "automatic" ? "" : " (manual)"
     }`;
+    const wsStatus = resolveRealtimeWsStatus(
+      rustEngineBacked,
+      engineSyncStatus,
+      connected,
+    );
 
     return {
       events: events.map((event) => ({
@@ -85,17 +112,19 @@ export function useSystemStatusSnapshot(): SystemStatusSnapshot {
       session: authToken ? `${authToken.slice(0, 6)}...` : NO_STATUS_VALUE,
       sqliteWorker: status,
       userId: userId ?? NO_STATUS_VALUE,
-      ws: connected ? "connected" : "disconnected",
+      ws: wsStatus,
     };
   }, [
     authToken,
     connected,
+    engineSyncStatus,
     events,
     id,
     mode,
     online,
     peerUserId,
     peerUserIdsEnabled,
+    rustEngineBacked,
     signingFingerprint,
     status,
     userId,

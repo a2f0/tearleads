@@ -11,7 +11,7 @@ import {
   MiniAppInfoRow,
   MiniAppInfoTable,
 } from "../../../components/mini-app/MiniAppTable";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { formatRootTimestamp } from "../identities/rootDisplay";
 import { RootFacts } from "../organizations/RootFacts";
 import { useRootPage } from "../organizations/useRootPage";
@@ -70,13 +70,13 @@ export function JobDetailView({
   jobId: string;
   onSelectRun: (runId: string) => void;
 }) {
-  const tearleads = useTearleads();
-  const loadJobs = useCallback(() => tearleads.root.listJobs(), [tearleads]);
+  const root = useRootAdminClient();
+  const loadJobs = useCallback(() => root.listJobs(), [root]);
   const { refresh: refreshJob, state } = useRootRequest(loadJobs);
   const [filter, setFilter] = useState<JobRunHistoryFilter>("all");
   const requestRuns = useCallback(
     async (cursor: string | null) => {
-      const result = await tearleads.root.listJobRuns(jobId, {
+      const result = await root.listJobRuns(jobId, {
         ...(filter === "all" ? {} : { status: filter }),
         ...(cursor === null ? {} : { cursor }),
       });
@@ -90,7 +90,7 @@ export function JobDetailView({
           }
         : result;
     },
-    [filter, jobId, tearleads],
+    [filter, jobId, root],
   );
   const history = useRootPage(requestRuns);
   const loading = state.status === "loading" || history.loading;

@@ -20,7 +20,7 @@ import {
   MiniAppTableRow,
   MiniAppTableText,
 } from "../../../components/mini-app/MiniAppTable";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import { formatRootTimestamp } from "../identities/rootDisplay";
 import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
 import { JOB_HEALTH_LABELS } from "./jobDisplay";
@@ -89,8 +89,8 @@ export function JobsView({
 }: {
   onSelectJob: (jobId: string) => void;
 }) {
-  const tearleads = useTearleads();
-  const load = useCallback(() => tearleads.root.listJobs(), [tearleads]);
+  const root = useRootAdminClient();
+  const load = useCallback(() => root.listJobs(), [root]);
   const { refresh, state } = useRootRequest(load);
   const loading = state.status === "loading";
   useWindowRefreshMenuItem({

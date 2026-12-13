@@ -1,5 +1,6 @@
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { useCallback } from "react";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -12,11 +13,18 @@ export function useDocumentSummaryPrimer(): (
 ) => void {
   const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
+  const engineClient = useIdentityEngineClient();
   const { execSql } = runtime.infra;
   const { domainScope } = runtime.state;
   const { organizationId, userId } = runtime.auth;
   return useCallback(
     (summaries: ReadonlyArray<DocumentSummary>) => {
+      if (engineClient) {
+        // The Rust engine's document index and summary queries already return
+        // decrypted titles directly from SQLite; client-side priming is only
+        // needed for the legacy JS summary cache.
+        return;
+      }
       const isCurrent = () => {
         const current = tearleads.runtime.input();
         return (
@@ -34,6 +42,6 @@ export function useDocumentSummaryPrimer(): (
         summaries,
       });
     },
-    [domainScope, execSql, organizationId, tearleads, userId],
+    [domainScope, engineClient, execSql, organizationId, tearleads, userId],
   );
 }

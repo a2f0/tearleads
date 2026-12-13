@@ -1,5 +1,7 @@
 import type { ContainerDocumentQueries } from "@tearleads/client-sdk";
 import { useMemo } from "react";
+import { createEngineDocumentQueries } from "../engine/engineDocumentQueries";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleads } from "./TearleadsProvider";
 
 interface DomainDocumentQueriesRuntimeState {
@@ -16,12 +18,20 @@ export function useDomainDocumentQueries(
   appData: DomainDocumentQueriesRuntimeState,
 ): ContainerDocumentQueries {
   const { containerContents } = useTearleads();
+  const engineClient = useIdentityEngineClient();
 
-  return useMemo(
-    () => containerContents.documentQueries(),
+  return useMemo(() => {
+    const legacyQueries = containerContents.documentQueries();
+    return engineClient
+      ? createEngineDocumentQueries(engineClient, legacyQueries)
+      : legacyQueries;
     // Deliberately narrower than useRuntimeScopedMemo: rebuilding this handle's
     // watcher performs an immediate orphan-visibility scan outside the throttle,
     // so unrelated runtime notifications must not rotate it.
-    [appData.infra.dbStatus, appData.state.domainScope, containerContents],
-  );
+  }, [
+    appData.infra.dbStatus,
+    appData.state.domainScope,
+    containerContents,
+    engineClient,
+  ]);
 }

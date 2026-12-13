@@ -1,4 +1,8 @@
-import type { IdentityKeyPackage, Tearleads } from "@tearleads/client-sdk";
+import type {
+  EngineClient,
+  IdentityKeyPackage,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import type { MutableRefObject } from "react";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 import {
@@ -18,12 +22,16 @@ export interface IdentitySwitchDependencies {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
+  readonly getEngineClient?:
+    | ((expectedSigningFingerprint?: string) => EngineClient | null)
+    | undefined;
   readonly localPersistence: LocalIdentityRepository | null;
   readonly onIdentitiesChanged: (
     identities: readonly LocalIdentitySummary[],
   ) => void;
   readonly persistSessionBeforeIdentityTransition: () => Promise<void>;
   readonly setTransitionInFlight: (inFlight: boolean) => void;
+  readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
   readonly tearleads: Tearleads;
   readonly transitionInFlightRef: MutableRefObject<boolean>;
 }
