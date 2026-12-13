@@ -46,11 +46,17 @@ committed the request.
 | The containing folder's create is pending | Retry when that create settles. |
 | `isRemoteSyncBlocked` blocks the organization | Resume after the block clears. |
 | `stillCurrent()` becomes false, including during verification | Discard this invocation; let the current identity/store generation drive work. |
-| A stable-ID retry finds an existing document but cannot fetch its projection yet | Retry with the same document ID to finish adoption. |
-| Projection fetching, author access, or submission fails and invokes `onTerminalSubmitFailure` | Record the failure through that callback and apply the host's recovery policy; do not treat it as a silent deferral. |
+| Projection fetching, author access, or submission fails and invokes `onTerminalSubmitFailure` | Record the failure through that callback and apply the host's recovery policy; do not treat it as a silent deferral. A stable-ID retry that finds an existing document the server refuses to serve (`403`, as once another device moved the document out of the author's reach) reports that refusal here too; retry with the same document ID when access returns. |
+| A stable-ID retry finds an existing document but its read fails for any other reason | Retry with the same document ID to finish adoption. |
 
 Keep a stable `documentId` across retries. Cancellation after submission can
-leave a committed remote document to adopt later. Verification failures and
+leave a committed remote document to adopt later. An adoption returns the
+document as its verified head has it now, which need not be the `containerId`
+the call passed: another device may have moved, deleted or linked the document
+since the create committed
+([adoption scope](../../protocol-specification/document-sync.md#birth-seed-and-lost-response-adoption)).
+Read its links from the result's `writerProjection`; container discovery
+places the local record. Verification failures and
 unexpected errors can also reject the promise; handle rejection as well as
 `null`. The normal document store supplies the failure recording, retry, and
 generation checks. See the [create workflow](../../../packages/client-sdk/src/workflows/documents/create/index.ts)

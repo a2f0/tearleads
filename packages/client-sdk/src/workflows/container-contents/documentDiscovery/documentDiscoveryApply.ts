@@ -157,7 +157,7 @@ export async function applyListedContainerDocuments(
     tombstones,
   });
 
-  const complete = await verification.commit();
+  const complete = await verification.commit(deferredDocumentIds);
   if (!(await verification.isCurrent())) return SUPERSEDED;
   if (owedDocumentIds.length > 0) {
     options.onDocumentReadsOwed?.(owedDocumentIds);

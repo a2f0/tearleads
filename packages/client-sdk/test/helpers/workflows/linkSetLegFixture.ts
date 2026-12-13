@@ -139,6 +139,35 @@ export async function linkedWriterProjection(
   );
 }
 
+/**
+ * The writer projection served once `leg`'s document, linked into its
+ * sibling, is unlinked from the root it was created in: a move.
+ */
+export async function movedWriterProjection(
+  leg: Awaited<ReturnType<typeof linkLegFixture>>,
+): Promise<DocumentWriterProjectionResponse> {
+  const linked = await linkedWriterProjection(leg);
+  const unlinked = await buildMaterializedDocumentLinkSetMutationPlan({
+    prepareBlobRewraps: async () => [],
+    author: leg.author,
+    operation: "unlink",
+    targetContainerProjection: leg.projection,
+    targetSecretKey: leg.keyPair.secretKey,
+    trustedLocalProjection: true,
+    writerProjection: linked,
+  });
+  const unlinkResponse = await createLinkSetResponseFromRequest(
+    linked.documentId,
+    unlinked.plan.request,
+    linked.contentKeyBundle,
+  );
+  return servedWriterProjection(
+    unlinkResponse,
+    [leg.sibling],
+    [linked.documentManifest, ...linked.documentManifestHistory],
+  );
+}
+
 /** The `linkDocumentResult` failure a mock API answers with. */
 export function linkSetRefusal(
   documentId: string,

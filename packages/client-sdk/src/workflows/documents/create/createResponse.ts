@@ -28,6 +28,7 @@ import {
   readCreatedDocumentHeadFence,
 } from "./createDiscoveryHead";
 import { documentWriterProjectionFromCreateResponse } from "./createProjection";
+import type { DocumentCreateTerminalFailureHandler } from "./createProjectionFetch";
 import type { DocumentSubmissionRequest } from "./remoteDocumentCreateRequest";
 
 /** A strict importer can only proceed after its exact birth update is acknowledged. */
@@ -52,6 +53,10 @@ export async function acknowledgeRemoteDocumentCreate(
     readonly execSql: ExecSql;
     readonly logError?: WorkflowRuntimeUtilInput["logError"] | undefined;
     readonly materializedPlan: MaterializedDocumentCreatePlan;
+    /** Told when the recovery read of the committed document is refused. */
+    readonly onTerminalSubmitFailure?:
+      | DocumentCreateTerminalFailureHandler
+      | undefined;
     readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
     readonly response: DocumentCreateResponse;
     readonly targetSecretKey: UnwrapSecretKey;

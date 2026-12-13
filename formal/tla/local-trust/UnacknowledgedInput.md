@@ -9,7 +9,7 @@ identity.
 | --- | --- |
 | `Discover` | [`upsertDiscoveredDocumentsInTransaction`](../../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentUpsert.ts) (set reads and the per-row walk) returns [`loadPendingCreateSummary`](../../../packages/client-sdk/src/data/persistence/documents/internal/pendingCreateAdoption.ts) unchanged |
 | `DeferLinkDiscovery` / `linkedScope` | [`withoutDeferredDocumentLinks`](../../../packages/client-sdk/src/workflows/container-contents/documentLinks/deferredDocumentLinks.ts) preserves pending link projections in single and batched discovery |
-| `VerifyCreate` | [`adoptExistingRemoteDocument`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts) checks [`assertExpectedAdoptionScope`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts) and verifies the projection |
+| `VerifyCreate` | [`adoptExistingRemoteDocument`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts) checks `assertOwnCreate` against the document's signed create and verifies the projection |
 | `SwitchIdentity` | `IdentityService.setKeyPairs` changes the active signing identity |
 | `BeginLogin` / `FinishLogin` / `CheckLoginIdentity` | `SessionService.login` captures and rechecks the identity snapshot, dropping a login that finishes under another identity |
 | `EnforceLoginBinding` | `SessionIdentityAcknowledgments.assertMatches` runs before pinning login's user ID |
@@ -28,7 +28,10 @@ switch never acknowledges its user for the new identity
 controls; `CheckLoginIdentity = FALSE` binds the first login's user to an
 identity that never authenticated. A pending container create has its own model,
 [`ContainerCreateAdoption.tla`](./ContainerCreateAdoption.tla), since its
-adoption and owed move share no state with these rules.
+adoption and owed move share no state with these rules. What the verified
+scope is once honest peers moved, deleted or linked the document, or rekeyed
+its folder, before the retry is in
+[`DocumentCreateAdoption.tla`](./DocumentCreateAdoption.tla).
 
 The identity abstraction is a signing-key fingerprint within one SDK client's
 [API trust domain](../../../docs/glossary/principals.md#identity-trust-domain).

@@ -17,7 +17,7 @@ async function settleOrganizationMutation(device: Device): Promise<void> {
   await device.sdk.organizations.loadDirectoryAndGroupsAfterMutation();
 }
 
-async function heldSummary(device: Device, document: SharedDocument) {
+export async function heldSummary(device: Device, document: SharedDocument) {
   const localId = await device.sdk.documents.findLocalIdByDocumentId(
     document.documentId,
   );
@@ -279,9 +279,13 @@ export class World {
     };
   }
 
-  async linkDocument(actor: User, document: SharedDocument, folder: Folder) {
+  async linkDocument(
+    actor: User,
+    document: SharedDocument,
+    folder: Folder,
+    device: Device = primary(actor),
+  ) {
     trace(`linkDocument`);
-    const device = primary(actor);
     const note = await heldSummary(device, document);
     const linked = await device.sdk.containerContents
       .documentLinks()
