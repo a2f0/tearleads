@@ -4,6 +4,7 @@ import type {
   LocalProjectionView,
   Tearleads,
 } from "@tearleads/client-sdk";
+import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
 import {
   loadCurrentSelfContactIdentity,
   loadCurrentSelfContactIdentityFromEngine,
@@ -57,10 +58,14 @@ export function createSelfContactIdentitySource(
         view,
         notify,
       );
+      const stopEngine = engineClient
+        ? subscribeEngineSliceUpdates(engineClient, "contacts", notify)
+        : null;
       return () => {
         active = false;
         stopPersisted();
         stopDiscovery();
+        stopEngine?.();
       };
     },
   };

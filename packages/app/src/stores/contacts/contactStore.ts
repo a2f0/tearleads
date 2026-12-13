@@ -239,6 +239,7 @@ function updateContactsStoreRuntime(
   const previousContainerId = state.runtime.documents.state.containerId;
   const previousDbStatus = state.runtime.documents.infra.dbStatus;
   const previousDomainScope = state.runtime.documents.state.domainScope;
+  const previousEngineClient = state.runtime.engineClient ?? null;
   const previousExecSql = state.runtime.documents.infra.execSql;
   // The listener registry is domain-scoped. Its wrapper function is rebuilt
   // with normal runtime snapshots, so function identity is not a stable
@@ -246,6 +247,7 @@ function updateContactsStoreRuntime(
   const previousCanSubscribe =
     state.runtime.subscribeToPersistedDocuments !== undefined;
   const nextContainerId = runtime.documents.state.containerId;
+  const nextEngineClient = runtime.engineClient ?? null;
   const subscriptionAvailabilityChanged =
     previousCanSubscribe !==
     (runtime.subscribeToPersistedDocuments !== undefined);
@@ -255,6 +257,7 @@ function updateContactsStoreRuntime(
     previousContainerId !== nextContainerId ||
     previousDbStatus !== runtime.documents.infra.dbStatus ||
     previousDomainScope !== runtime.documents.state.domainScope ||
+    previousEngineClient !== nextEngineClient ||
     previousExecSql !== runtime.documents.infra.execSql
   ) {
     resetContactsStore(state);

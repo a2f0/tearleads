@@ -236,7 +236,7 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   if (startCmd?.method === "syncStart") {
     expect(startCmd.config.apiOrigin).toBe("https://api.tearleads.com");
     expect(startCmd.config.userId).toBe("user-1");
-    expect(startCmd.session.token).toBe("token-a");
+    expect(startCmd.session?.token).toBe("token-a");
   }
 
   const credsCmd = dispatched[1];

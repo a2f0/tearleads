@@ -10,6 +10,7 @@ import {
 import type {
   ContainerContentsStore,
   ContainerNode,
+  EngineClient,
   Tearleads,
 } from "@tearleads/client-sdk";
 import {
@@ -21,6 +22,7 @@ import {
   useMemo,
 } from "react";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
 import {
   resolveContactsBootstrapPolicy,
@@ -70,6 +72,7 @@ function useLogFolderNameHold(
 function useSystemBootstrapInput(input: {
   readonly bootstrapContacts: boolean | null;
   readonly enabled: boolean;
+  readonly engineClient: EngineClient | null;
   readonly store: ContainerContentsStore;
   readonly storeReady: boolean;
   readonly storeNodes: ReadonlyArray<ContainerNode>;
@@ -136,6 +139,7 @@ function useSystemBootstrapInput(input: {
       appData,
       bootstrapContacts: input.bootstrapContacts,
       containerContentsStore: input.store,
+      engineClient: input.engineClient,
       systemContainers: input.systemContainers,
       targetKey: createSystemBootstrapTargetKey({
         appData,
@@ -154,6 +158,7 @@ function useSystemBootstrapInput(input: {
     hasIdentity,
     input.bootstrapContacts,
     input.enabled,
+    input.engineClient,
     input.store,
     input.storeReady,
     input.systemContainers,
@@ -173,6 +178,7 @@ export function SystemBootstrapProvider({
 }>) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const { containerStore: store } = useDeviceFirstContainerContents();
   const snapshot = useTearleadsExternalStoreSnapshot(store);
   const systemContainers = useUserSystemContainers();
@@ -191,6 +197,7 @@ export function SystemBootstrapProvider({
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
     bootstrapContacts,
     enabled,
+    engineClient,
     store,
     storeNodes: snapshot.nodes,
     storeReady: snapshot.ready,
@@ -241,6 +248,7 @@ export function SystemBootstrapProvider({
   useMigrateLocalLegacyContacts({
     ...scope,
     allowLegacyPersonalContacts,
+    engineClient,
     signingFingerprint: appData.crypto.signingFingerprint,
     snapshotNodes: snapshot.nodes,
     tearleads,

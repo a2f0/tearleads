@@ -5,6 +5,12 @@ import {
   deriveStableDocumentId,
 } from "@tearleads/client-sdk";
 import type { ContactsStoreState } from "./contactStoreTypes";
+import {
+  type EngineContactDocumentRecord,
+  findEngineLocalIdByDocumentId,
+  loadEngineContactDocumentRecord,
+  loadEngineDocumentIdentityCandidates,
+} from "./engineContactQueries";
 import type { ResolvedSelfContactIdentity } from "./selfContact";
 
 type SelfContactSelection =
@@ -12,9 +18,11 @@ type SelfContactSelection =
   | { readonly status: "create"; readonly contactId: string }
   | { readonly status: "refused" };
 
-type SelfContactRecord = NonNullable<
-  Awaited<ReturnType<typeof defaultDocumentsPersistence.loadDocument>>
->;
+type SelfContactRecord =
+  | NonNullable<
+      Awaited<ReturnType<typeof defaultDocumentsPersistence.loadDocument>>
+    >
+  | EngineContactDocumentRecord;
 
 interface SelfContactSelectionContext {
   readonly state: ContactsStoreState;
@@ -43,11 +51,18 @@ async function loadSelfContactKnownIds(
 ): Promise<Set<string>> {
   // The query is bounded to D's keys and aliases. Keep every match, including
   // out-of-place recovery aliases: placement guards refuse them, not omission.
-  const candidates = await loadDocumentIdentityCandidates(
-    state.runtime.documents.infra.execSql,
-    identity.documentId,
-    [identity.localId, identity.documentId],
-  );
+  const engineClient = state.runtime.engineClient ?? null;
+  const candidates = engineClient
+    ? await loadEngineDocumentIdentityCandidates(
+        engineClient,
+        identity.documentId,
+        [identity.localId, identity.documentId],
+      )
+    : await loadDocumentIdentityCandidates(
+        state.runtime.documents.infra.execSql,
+        identity.documentId,
+        [identity.localId, identity.documentId],
+      );
   const knownIds = new Set(candidates.map((row) => row.localId));
   for (const [id, entry] of state.entriesById) {
     if (
@@ -131,58 +146,21 @@ function advanceSelfContactSelection(
   };
 }
 
-/**
- * Only the canonical remote stream proves personal Me. Persisted remote and
- * recovery identities outrank a local alias's planned creation identity.
- * Profile fields and the absence of a placement intent prove no role.
- */
-export async function loadSelfContactSelection(
-  state: ContactsStoreState,
-  identity: ResolvedSelfContactIdentity,
+async function evaluateSelfContactCandidates(
+  context: SelfContactSelectionContext,
+  candidateIds: Iterable<string>,
   current: () => boolean,
 ): Promise<SelfContactSelection> {
-  if (!current()) return { status: "refused" };
-  const { execSql } = state.runtime.documents.infra;
-  const containerId = state.runtime.documents.state.containerId;
-  if (!containerId) return { status: "refused" };
-  const placements = (await state.runtime.listPendingWrites()).filter(
-    (item) =>
-      item.objectKind === "document" &&
-      item.operations.some((operation) => operation.kind === "move"),
-  );
-  if (!current()) return { status: "refused" };
-  const unsettledIds = new Set(placements.map((item) => item.localId));
-  if (
-    unsettledIds.has(identity.localId) ||
-    placements.some((item) => item.remoteId === identity.documentId)
-  ) {
-    return { status: "refused" };
-  }
-
-  const remoteAlias = await defaultDocumentsPersistence.findLocalIdByDocumentId(
-    execSql,
-    identity.documentId,
-  );
-  if (!current()) return { status: "refused" };
-  // Include matching unhydrated and recovery aliases, not every history in
-  // the address book. Recheck all placement/access guards on the loaded rows.
-  const knownIds = await loadSelfContactKnownIds(state, identity);
-  if (!current()) return { status: "refused" };
-  const context: SelfContactSelectionContext = {
-    state,
-    identity,
-    containerId,
-    remoteAlias,
-    knownIds,
-    unsettledIds,
-  };
-  const candidateIds = collectSelfContactCandidateIds(context);
+  const { execSql } = context.state.runtime.documents.infra;
+  const engineClient = context.state.runtime.engineClient ?? null;
   let selection: SelfContactSelection = {
     status: "create",
-    contactId: identity.localId,
+    contactId: context.identity.localId,
   };
   for (const id of candidateIds) {
-    const record = await defaultDocumentsPersistence.loadDocument(execSql, id);
+    const record = engineClient
+      ? await loadEngineContactDocumentRecord(engineClient, id)
+      : await defaultDocumentsPersistence.loadDocument(execSql, id);
     const inspected = inspectSelfContactRecord(context, id, record, current());
     if (inspected.status === "refused") return inspected;
     if (inspected.status === "missing") continue;
@@ -202,4 +180,59 @@ export async function loadSelfContactSelection(
     selection = next.selection;
   }
   return selection;
+}
+
+/**
+ * Only the canonical remote stream proves personal Me. Persisted remote and
+ * recovery identities outrank a local alias's planned creation identity.
+ * Profile fields and the absence of a placement intent prove no role.
+ */
+export async function loadSelfContactSelection(
+  state: ContactsStoreState,
+  identity: ResolvedSelfContactIdentity,
+  current: () => boolean,
+): Promise<SelfContactSelection> {
+  if (!current()) return { status: "refused" };
+  const { execSql } = state.runtime.documents.infra;
+  const engineClient = state.runtime.engineClient ?? null;
+  const containerId = state.runtime.documents.state.containerId;
+  if (!containerId) return { status: "refused" };
+  const placements = (await state.runtime.listPendingWrites()).filter(
+    (item) =>
+      item.objectKind === "document" &&
+      item.operations.some((operation) => operation.kind === "move"),
+  );
+  if (!current()) return { status: "refused" };
+  const unsettledIds = new Set(placements.map((item) => item.localId));
+  if (
+    unsettledIds.has(identity.localId) ||
+    placements.some((item) => item.remoteId === identity.documentId)
+  ) {
+    return { status: "refused" };
+  }
+
+  const remoteAlias = engineClient
+    ? await findEngineLocalIdByDocumentId(engineClient, identity.documentId)
+    : await defaultDocumentsPersistence.findLocalIdByDocumentId(
+        execSql,
+        identity.documentId,
+      );
+  if (!current()) return { status: "refused" };
+  // Include matching unhydrated and recovery aliases, not every history in
+  // the address book. Recheck all placement/access guards on the loaded rows.
+  const knownIds = await loadSelfContactKnownIds(state, identity);
+  if (!current()) return { status: "refused" };
+  const context: SelfContactSelectionContext = {
+    state,
+    identity,
+    containerId,
+    remoteAlias,
+    knownIds,
+    unsettledIds,
+  };
+  return evaluateSelfContactCandidates(
+    context,
+    collectSelfContactCandidateIds(context),
+    current,
+  );
 }

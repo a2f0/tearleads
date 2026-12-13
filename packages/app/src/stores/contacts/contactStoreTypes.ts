@@ -1,8 +1,10 @@
 import type {
   DocumentStore,
+  DocumentStoreOpenOptions,
   DocumentSummary,
   DocumentsRuntime,
   DomainScope,
+  EngineClient,
   OpenDocumentInput,
   PendingWriteQueueItem,
   ResolvedUserIdentity,
@@ -23,6 +25,8 @@ export interface ContactsSnapshot {
 
 export interface ContactsRuntime {
   documents: DocumentsRuntime;
+  /** Active identity-bound Rust engine client when running in `rust-engine` mode. */
+  engineClient?: EngineClient | null | undefined;
   listPendingWrites: () => Promise<ReadonlyArray<PendingWriteQueueItem>>;
   loadDocumentSummary: (localId: string) => Promise<DocumentSummary | null>;
   moveDocumentToTrash: (
@@ -30,7 +34,8 @@ export interface ContactsRuntime {
     trashContainerId: string,
   ) => Promise<DocumentSummary | null>;
   openDocumentStore: (
-    input: OpenDocumentInput & { readonly localId: string },
+    input: OpenDocumentInput &
+      DocumentStoreOpenOptions & { readonly localId: string },
   ) => DocumentStore;
   // Resolve the Trash a specific contact document should move into, org-awarely
   // and lazily provisioning the viewer's own Trash. A non-target outcome leaves

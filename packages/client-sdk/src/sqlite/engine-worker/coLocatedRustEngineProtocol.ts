@@ -121,7 +121,7 @@ export type CoLocatedRustEngineRequest =
       readonly id: number;
       readonly method: "syncStart";
       readonly config: EngineWasmSyncConfig;
-      readonly session: EngineWasmSyncSessionInput;
+      readonly session?: EngineWasmSyncSessionInput;
       readonly initialCrawl?: boolean;
     }
   | {

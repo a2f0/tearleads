@@ -9,6 +9,7 @@ import {
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
+import { useOptionalDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
 import { useOrganizationNames } from "../../shared/organizations/useOrganizationNames";
 import {
   buildSharedWithMeRows,
@@ -62,10 +63,8 @@ export function useSharedWithMe(): SharedWithMeModel {
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
   const scopeKey = appData.state.domainScope;
-  const { containerStore: tree, reconciler } = useMemo(
-    () => tearleads.deviceFirst.open(),
-    [scopeKey, tearleads],
-  );
+  const { containerStore: tree, reconciler } =
+    useOptionalDeviceFirstContainerContents();
   const snapshot = useTearleadsExternalStoreSnapshot(tree);
   const listLocalOrganizations = useCallback(
     () =>

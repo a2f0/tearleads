@@ -1,5 +1,4 @@
 import type {
-  ContainerContents,
   DocumentAttributionRangesInput,
   DocumentAttributionRangesPage,
   DocumentInfo,
@@ -10,6 +9,7 @@ import {
   type RuntimeSnapshot,
   useTearleads,
 } from "../../providers/sdk/TearleadsProvider";
+import { useExplorerDocumentLinks } from "./documentRuntime";
 
 export function documentInfoRefreshKey(
   events: readonly unknown[],
@@ -76,25 +76,26 @@ export function subscribeDocumentSyncCompletions(
 }
 
 function useDocumentSyncCompletionRevision(input: {
-  containerContents: ContainerContents;
   documentContainerId: string | null | undefined;
   documentId: string | null | undefined;
   documentKind: StoredDocumentKind | undefined;
   documentLocalId: string | null | undefined;
 }): number {
   const [revision, setRevision] = useState(0);
+  const documentLinks = useExplorerDocumentLinks();
   const store = useMemo(() => {
     if (!input.documentContainerId || !input.documentLocalId) {
       return null;
     }
-    return input.containerContents.documentLinks().openDocument({
+    return documentLinks.openDocument({
       containerId: input.documentContainerId,
+      createIfMissing: false,
       documentId: input.documentId,
       initialDocumentKind: input.documentKind,
       localId: input.documentLocalId,
     });
   }, [
-    input.containerContents,
+    documentLinks,
     input.documentContainerId,
     input.documentId,
     input.documentKind,
@@ -132,7 +133,6 @@ export function useExplorerDocumentInfoLoader(input: {
   const isAuthenticated = appData.auth.isAuthenticated;
   const online = appData.state.online;
   const syncCompletionRevision = useDocumentSyncCompletionRevision({
-    containerContents,
     documentContainerId,
     documentId,
     documentKind,

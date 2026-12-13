@@ -283,12 +283,13 @@ export function takePendingReconciliationEvents(input: {
  * three handles are cached and shared per domain scope.
  */
 export function useDeviceFirstBinding(input: {
+  enabled?: boolean | undefined;
   runtime: ContainerContentsStoreRuntime;
   events: ReadonlyArray<unknown>;
   logLabel: string;
 }): DeviceFirstContainerContents {
   const tearleads = useTearleads();
-  const { events, logLabel, runtime } = input;
+  const { enabled = true, events, logLabel, runtime } = input;
   const domainScope = runtime.state.domainScope;
   const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
   // Disposal can retire this handle while the provider and its domain stay mounted.
@@ -317,15 +318,18 @@ export function useDeviceFirstBinding(input: {
   // Bind the new scope before child effects read provisioned folders from SQLite.
   // A read on the previous scope would finish early and trigger a remote fallback.
   useLayoutEffect(() => {
+    if (!enabled) {
+      return;
+    }
     if (runtime.infra.dbStatus === "ready" && !runtime.state.containerId) {
       return;
     }
 
     view.updateRuntime(runtime);
-  }, [runtime, view]);
+  }, [enabled, runtime, view]);
 
   useEffect(() => {
-    if (events.length === 0) {
+    if (!enabled || events.length === 0) {
       return;
     }
     const viewSnapshot = view.getSnapshot();
@@ -351,6 +355,7 @@ export function useDeviceFirstBinding(input: {
     });
   }, [
     domainScope,
+    enabled,
     events,
     processedEventKeys,
     reconciler,

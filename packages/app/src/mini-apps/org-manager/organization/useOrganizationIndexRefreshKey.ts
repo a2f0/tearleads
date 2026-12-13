@@ -5,7 +5,10 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useReducer } from "react";
+import { subscribeEngineSliceUpdates } from "../../../providers/engine/useEngineSlice";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
+import { useOptionalDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
 
 function organizationRootSetKey(nodes: ReadonlyArray<ContainerNode>): string {
   return nodes
@@ -26,25 +29,31 @@ export function useOrganizationIndexRefreshKey(input: {
   readonly scopeKey: DomainScope;
   readonly tearleads: Tearleads;
 }): string {
-  const tree = useMemo(
-    () => input.tearleads.deviceFirst.open().containerStore,
-    [input.scopeKey, input.tearleads],
-  );
+  const engineClient = useIdentityEngineClient();
+  const { containerStore: tree } = useOptionalDeviceFirstContainerContents();
   const snapshot = useTearleadsExternalStoreSnapshot(tree);
   const [profileRevision, bumpProfileRevision] = useReducer(
     (revision: number) => revision + 1,
     0,
   );
 
-  useEffect(
-    () =>
-      input.tearleads.documents.subscribe((document) => {
-        if (document.documentKind === ORGANIZATION_PROFILE_DOCUMENT_KIND) {
-          bumpProfileRevision();
-        }
-      }),
-    [input.scopeKey, input.tearleads],
-  );
+  useEffect(() => {
+    const unsubLegacy = input.tearleads.documents.subscribe((document) => {
+      if (document.documentKind === ORGANIZATION_PROFILE_DOCUMENT_KIND) {
+        bumpProfileRevision();
+      }
+    });
+    if (!engineClient) return unsubLegacy;
+    const unsubEngine = subscribeEngineSliceUpdates(
+      engineClient,
+      "explorer",
+      bumpProfileRevision,
+    );
+    return () => {
+      unsubLegacy();
+      unsubEngine();
+    };
+  }, [engineClient, input.scopeKey, input.tearleads]);
 
   const rootSetKey = useMemo(
     () => organizationRootSetKey(snapshot.nodes),

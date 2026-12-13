@@ -9,6 +9,7 @@ import {
   createRemoteEngineTransport,
   type RemoteEngineChannel,
 } from "./remoteEngineTransport";
+import { createWorkerEngineTransport } from "./workerEngineTransport";
 
 const SAMPLE_SYNC_STATUS: EngineWasmSyncStatus = {
   authenticated: true,
@@ -99,6 +100,46 @@ function createStubRemoteChannel(calledMethods: string[]): RemoteEngineChannel {
   };
 }
 
+const SAMPLE_REFUSALS_PARAMS = {
+  organizationId: "org-1",
+  rootId: "root-1",
+  signingPrivateKeyBase64: "AAAA",
+} as const;
+
+async function assertTransportSeedingGate(
+  createTransport: (allowLocalSeeding: boolean) => {
+    execute: (command: {
+      readonly method: "seedLocalSyncRefusals";
+      readonly params: typeof SAMPLE_REFUSALS_PARAMS;
+    }) => Promise<{ readonly kind: string }>;
+  },
+  called: string[],
+  syncThrow = false,
+): Promise<void> {
+  const blocked = createTransport(false);
+  const callBlocked = () =>
+    blocked.execute({
+      method: "seedLocalSyncRefusals",
+      params: SAMPLE_REFUSALS_PARAMS,
+    });
+  if (syncThrow) {
+    expect(callBlocked).toThrow(/disabled on this engine transport/);
+  } else {
+    await expect(callBlocked()).rejects.toThrow(
+      /disabled on this engine transport/,
+    );
+  }
+  expect(called).toEqual([]);
+
+  const optedIn = createTransport(true);
+  const res = await optedIn.execute({
+    method: "seedLocalSyncRefusals",
+    params: SAMPLE_REFUSALS_PARAMS,
+  });
+  expect(res.kind).toBe("localSyncRefusalsSeeded");
+  expect(called).toContain("seedLocalSyncRefusals");
+}
+
 describe("non-native transport seeding gate, sync-status extraction, and restore dirty slices", () => {
   test("assertLocalSeedingAllowed blocks seeding by default and allows opt-in", () => {
     expect(() =>
@@ -117,20 +158,9 @@ describe("non-native transport seeding gate, sync-status extraction, and restore
 
   test("DirectEngineTransport blocks seeding before touching host unless opted in", async () => {
     const called: string[] = [];
-    const refusalsParams = {
-      organizationId: "org-1",
-      rootId: "root-1",
-      signingPrivateKeyBase64: "AAAA",
-    };
     const defaultTransport = createDirectEngineTransport(
       createStubDirectHost(called),
     );
-    await expect(
-      defaultTransport.execute({
-        method: "seedLocalSyncRefusals",
-        params: refusalsParams,
-      }),
-    ).rejects.toThrow(/disabled on this engine transport/);
     await expect(
       defaultTransport.execute({
         method: "seedLocalContinuity",
@@ -143,48 +173,52 @@ describe("non-native transport seeding gate, sync-status extraction, and restore
         },
       }),
     ).rejects.toThrow(/disabled on this engine transport/);
-    expect(called).toEqual([]);
-
-    const optedIn = createDirectEngineTransport(createStubDirectHost(called), {
-      allowLocalSeeding: true,
-    });
-    const res = await optedIn.execute({
-      method: "seedLocalSyncRefusals",
-      params: refusalsParams,
-    });
-    expect(res.kind).toBe("localSyncRefusalsSeeded");
-    expect(called).toEqual(["seedLocalSyncRefusals"]);
+    await assertTransportSeedingGate(
+      (allowLocalSeeding) =>
+        createDirectEngineTransport(
+          createStubDirectHost(called),
+          allowLocalSeeding ? { allowLocalSeeding: true } : undefined,
+        ),
+      called,
+    );
   });
 
   test("RemoteEngineTransport blocks seeding before touching channel unless opted in", async () => {
     const called: string[] = [];
-    const refusalsParams = {
-      organizationId: "org-1",
-      rootId: "root-1",
-      signingPrivateKeyBase64: "AAAA",
-    };
-    const defaultTransport = createRemoteEngineTransport(
-      createStubRemoteChannel(called),
-      { runtimePeerSeed: "seed-1" },
+    await assertTransportSeedingGate(
+      (allowLocalSeeding) =>
+        createRemoteEngineTransport(createStubRemoteChannel(called), {
+          ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
+          runtimePeerSeed: "seed-1",
+        }),
+      called,
     );
-    await expect(
-      defaultTransport.execute({
-        method: "seedLocalSyncRefusals",
-        params: refusalsParams,
-      }),
-    ).rejects.toThrow(/disabled on this engine transport/);
-    expect(called).toEqual([]);
+  });
 
-    const optedIn = createRemoteEngineTransport(
-      createStubRemoteChannel(called),
-      { allowLocalSeeding: true, runtimePeerSeed: "seed-1" },
+  test("WorkerEngineTransport blocks seeding before touching coordinator unless opted in", async () => {
+    const called: string[] = [];
+    const stubCoordinator = {
+      close: async () => undefined,
+      deleteDatabase: async () => undefined,
+      execute: async (command: { readonly method: string }) => {
+        called.push(command.method);
+        return {
+          kind: "localSyncRefusalsSeeded" as const,
+          result: SAMPLE_REFUSALS_RESULT,
+        };
+      },
+      subscribePushEvents: () => () => undefined,
+    } as unknown as Parameters<typeof createWorkerEngineTransport>[0];
+
+    await assertTransportSeedingGate(
+      (allowLocalSeeding) =>
+        createWorkerEngineTransport(
+          stubCoordinator,
+          allowLocalSeeding ? { allowLocalSeeding: true } : undefined,
+        ),
+      called,
+      true,
     );
-    const res = await optedIn.execute({
-      method: "seedLocalSyncRefusals",
-      params: refusalsParams,
-    });
-    expect(res.kind).toBe("localSyncRefusalsSeeded");
-    expect(called).toContain("seedLocalSyncRefusals");
   });
 
   test("extractCommandSyncStatus returns status for syncStatus and remote delete/purge only", () => {

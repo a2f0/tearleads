@@ -159,9 +159,11 @@ async function dispatchSyncCommand(
     case "syncStart": {
       syncRunner?.stop();
       await engine.syncInit(command.config);
-      await engine.syncSetSession(command.session);
-      if (command.initialCrawl !== false) {
-        await engine.syncRequestCrawl();
+      if (command.session !== undefined) {
+        await engine.syncSetSession(command.session);
+        if (command.initialCrawl !== false) {
+          await engine.syncRequestCrawl();
+        }
       }
       const status = await engine.syncStep();
       applyIfOpen(status);

@@ -7,13 +7,16 @@ import {
   createContext,
   type PropsWithChildren,
   useContext,
+  useLayoutEffect,
   useMemo,
 } from "react";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
+import { getOrCreateEngineDeviceFirst } from "./engineDeviceFirst";
 import { useDeviceFirstBinding } from "./useDeviceFirstBinding";
 import { useDeviceFirstEngineSlice } from "./useDeviceFirstEngineSlice";
 import { useDocumentIndexMaintenance } from "./useDocumentIndexMaintenance";
@@ -39,19 +42,45 @@ function DeviceFirstRuntimeSliceProvider({ children }: PropsWithChildren) {
 export function DeviceFirstProvider({ children }: PropsWithChildren) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const runtime = useRuntimeScopedMemo(
+  const engineClient = useIdentityEngineClient();
+  const rawRuntime = useRuntimeScopedMemo(
     () => tearleads.containerContents.workflowRuntime(),
     [tearleads],
   );
-  const deviceFirst = useDeviceFirstBinding({
+  const runtime = useMemo<ContainerContentsStoreRuntime>(
+    () =>
+      engineClient && rawRuntime.infra.dbStatus !== appData.infra.dbStatus
+        ? {
+            ...rawRuntime,
+            infra: {
+              ...rawRuntime.infra,
+              dbStatus: appData.infra.dbStatus,
+              execSql: appData.infra.execSql,
+            },
+          }
+        : rawRuntime,
+    [appData.infra.dbStatus, appData.infra.execSql, engineClient, rawRuntime],
+  );
+  const legacyDeviceFirst = useDeviceFirstBinding({
+    enabled: engineClient === null,
     events: appData.state.events,
     logLabel: "Container contents",
     runtime,
   });
-  useDocumentIndexMaintenance(deviceFirst.documentIndexes);
+  const engineDeviceFirst = useMemo(
+    () =>
+      engineClient ? getOrCreateEngineDeviceFirst(engineClient, runtime) : null,
+    [engineClient, runtime],
+  );
+  useLayoutEffect(() => {
+    engineDeviceFirst?.view.updateRuntime(runtime);
+  }, [engineDeviceFirst, runtime]);
+
+  const activeDeviceFirst = engineDeviceFirst ?? legacyDeviceFirst;
+  useDocumentIndexMaintenance(activeDeviceFirst.documentIndexes);
   const value = useMemo(
-    () => ({ ...deviceFirst, runtime }),
-    [deviceFirst, runtime],
+    () => ({ ...activeDeviceFirst, runtime }),
+    [activeDeviceFirst, runtime],
   );
 
   return (
@@ -86,4 +115,29 @@ export function useDeviceFirstContainerContents(): DeviceFirstContextValue {
   }
 
   return context;
+}
+
+/**
+ * Resolves the active `DeviceFirstContainerContents` from `DeviceFirstProvider`
+ * when mounted, or falls back to the Rust engine bundle (when an identity-bound
+ * `EngineClient` is open) or `tearleads.deviceFirst.open()` in legacy tests
+ * rendered without `DeviceFirstProvider`.
+ */
+export function useOptionalDeviceFirstContainerContents(): DeviceFirstContainerContents {
+  const fromContext = useContext(DeviceFirstContext);
+  const appData = useTearleadsRuntime();
+  const tearleads = useTearleads();
+  const engineClient = useIdentityEngineClient();
+  const scopeKey = appData.state.domainScope;
+  return useMemo(() => {
+    if (fromContext) return fromContext;
+    if (engineClient) {
+      return getOrCreateEngineDeviceFirst(
+        engineClient,
+        tearleads.containerContents.workflowRuntime(),
+      );
+    }
+    void scopeKey;
+    return tearleads.deviceFirst.open();
+  }, [engineClient, fromContext, scopeKey, tearleads]);
 }

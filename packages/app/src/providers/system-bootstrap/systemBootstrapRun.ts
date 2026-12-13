@@ -2,6 +2,7 @@ import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemCon
 import type {
   ContainerContentsStore,
   ContainerNode,
+  EngineClient,
   Tearleads,
 } from "@tearleads/client-sdk";
 import { bytesToBase64 } from "@tearleads/encoding";
@@ -45,6 +46,7 @@ export interface SystemBootstrapRunInput {
   readonly appData: RuntimeSnapshot;
   readonly bootstrapContacts: boolean;
   readonly containerContentsStore: ContainerContentsStore;
+  readonly engineClient?: EngineClient | null | undefined;
   readonly systemContainers: ReadonlyArray<UserSystemContainer>;
   readonly targetKey: string;
   readonly tearleads: Tearleads;
@@ -90,6 +92,7 @@ function canBootstrapRemoteSelfContactIdentity(
 async function ensureSelfContact(input: {
   readonly appData: RuntimeSnapshot;
   readonly contactsContainer: ContainerNode;
+  readonly engineClient?: EngineClient | null | undefined;
   readonly tearleads: Tearleads;
 }): Promise<boolean> {
   const selfContact = getSelfContactInput({
@@ -103,16 +106,33 @@ async function ensureSelfContact(input: {
     return false;
   }
 
-  const documentsRuntime = input.tearleads.documents.workflowRuntime(
+  const rawDocumentsRuntime = input.tearleads.documents.workflowRuntime(
     input.contactsContainer.id,
   );
+  const documentsRuntime =
+    input.engineClient &&
+    rawDocumentsRuntime.infra.dbStatus !== input.appData.infra.dbStatus
+      ? {
+          ...rawDocumentsRuntime,
+          infra: {
+            ...rawDocumentsRuntime.infra,
+            dbStatus: input.appData.infra.dbStatus,
+            execSql: input.appData.infra.execSql,
+          },
+        }
+      : rawDocumentsRuntime;
   const contactsRuntime = createContactsRuntimeForContainer(
     input.tearleads,
     documentsRuntime,
+    undefined,
+    undefined,
+    undefined,
+    input.engineClient ?? null,
   );
   const contactsStore = getOrCreateContactsStoreForRuntime(
     input.tearleads,
     contactsRuntime,
+    input.engineClient ?? null,
   );
   contactsStore.updateRuntime(contactsRuntime);
   return (await contactsStore.ensureSelfContact(selfContact)) !== null;
@@ -194,6 +214,7 @@ export async function runSystemBootstrap(
   const hasSelfContact = await ensureSelfContact({
     appData: input.appData,
     contactsContainer,
+    engineClient: input.engineClient,
     tearleads: input.tearleads,
   });
   if (accountUnknown) return "account-unknown";

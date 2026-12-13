@@ -6,6 +6,8 @@ import type {
 import { useWindowFileMenuItem, useWindowSidebar } from "@tearleads/windowing";
 import { useCallback } from "react";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
+import { listEngineLocalOrganizations } from "../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -109,14 +111,18 @@ function NotesAppContent(props: NotesAppProps) {
   const model = useNotesAppModel(props, setSidebar);
   const appData = useTearleadsRuntime();
   const { containerContents, organizations } = useTearleads();
+  const engineClient = useIdentityEngineClient();
   const loadBlobInfo = useCallback(
     (query?: BlobInfoInput | undefined) =>
       containerContents.listBlobInfo(query),
     [containerContents],
   );
   const listLocalOrganizations = useCallback(
-    () => organizations.listLocalOrganizations(),
-    [organizations],
+    () =>
+      engineClient
+        ? listEngineLocalOrganizations(engineClient)
+        : organizations.listLocalOrganizations(),
+    [engineClient, organizations],
   );
   const organizationNamesById = useBlobOrganizationNames({
     listLocalOrganizations,

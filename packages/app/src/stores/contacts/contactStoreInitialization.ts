@@ -10,6 +10,7 @@ import {
   upsertContactEntry,
 } from "./contactStoreSnapshotMutations";
 import type { ContactsStoreState } from "./contactStoreTypes";
+import { loadEngineProjectedContacts } from "./engineContactQueries";
 
 export function hasContactsContainerRuntime(
   state: ContactsStoreState,
@@ -39,7 +40,12 @@ export function ensureContactDocumentStore(
     initialText: "",
     localId: contactId,
     ...(options.deferRemoteSync
-      ? {}
+      ? state.runtime.engineClient
+        ? {
+            deferInitialUpdate: true,
+            initialDocumentKind: "contact",
+          }
+        : {}
       : {
           initialDocumentKind: "contact",
           initialStructuredFields: options.initialFields,
@@ -88,12 +94,16 @@ async function initializeContactsStore(
     return;
   }
   const execSql = documentsRuntime.infra.execSql;
+  const engineClient = state.runtime.engineClient ?? null;
 
-  const entries = await loadProjectedContacts(execSql, containerId);
+  const entries = engineClient
+    ? await loadEngineProjectedContacts(engineClient, containerId)
+    : await loadProjectedContacts(execSql, containerId);
   if (
     state.initializationGeneration !== generation ||
     state.runtime.documents.state.containerId !== containerId ||
     state.runtime.documents.infra.dbStatus !== "ready" ||
+    (state.runtime.engineClient ?? null) !== engineClient ||
     state.runtime.documents.infra.execSql !== execSql
   ) {
     return;

@@ -6,11 +6,9 @@ import {
 import type { ContainerNode } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useMemo } from "react";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
+import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
+import { useOptionalDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
 import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
 import { buildSortedContainerSelectOptions } from "../containers/containerTreeModel";
 
@@ -54,12 +52,8 @@ export function useVisibleSearchFolders(
   } = {},
 ) {
   const appData = useTearleadsRuntime();
-  const tearleads = useTearleads();
   const scopeKey = appData.state.domainScope;
-  const containerStore = useMemo(
-    () => tearleads.deviceFirst.open().containerStore,
-    [scopeKey, tearleads],
-  );
+  const { containerStore } = useOptionalDeviceFirstContainerContents();
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
   const isPersonalOrganization = appData.auth.isAuthenticated
     ? appData.auth.organizationId !== null &&

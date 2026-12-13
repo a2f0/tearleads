@@ -12,6 +12,7 @@ import {
   useRef,
 } from "react";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
+import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useLog } from "../logging/LogProvider";
 import { useDiagnosticBreadcrumb } from "../logging/useDiagnosticBreadcrumb";
 import { useTearleads } from "../sdk/TearleadsProvider";
@@ -259,56 +260,36 @@ function useDisasterRecoverySeedAction(
   }, [canRun, dispatch, log, sdk, startRun]);
 }
 
-function useSeedActions(
-  activeRunRef: RefObject<ActiveSeedRun | null>,
-  dispatch: Dispatch<SeedRunnerEvent>,
-  preconditions: ReturnType<typeof useSeedPreconditions>,
-  accounts: SeedAccounts,
-) {
-  const sdk = useTearleads();
+function useSyncEnabledRef(): RefObject<boolean> {
   const { syncEnabled } = useSyncMode();
-  const syncEnabledRef = useRef(syncEnabled);
+  const ref = useRef(syncEnabled);
   useEffect(() => {
-    syncEnabledRef.current = syncEnabled;
+    ref.current = syncEnabled;
   }, [syncEnabled]);
-  const { log } = useLog();
-  const startRun = useSeedRunLauncher(activeRunRef, dispatch);
-  const startDisasterRecoverySeed = useDisasterRecoverySeedAction(
+  return ref;
+}
+
+function useSyncRefusalsSeedAction(input: {
+  readonly accounts: SeedAccounts;
+  readonly dispatch: Dispatch<SeedRunnerEvent>;
+  readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
+  readonly log: (message: string) => void;
+  readonly preconditions: ReturnType<typeof useSeedPreconditions>;
+  readonly sdk: ReturnType<typeof useTearleads>;
+  readonly startRun: ReturnType<typeof useSeedRunLauncher>;
+  readonly syncEnabledRef: RefObject<boolean>;
+}) {
+  const {
+    accounts,
     dispatch,
-    preconditions.canRunDisasterRecovery,
+    engineClient,
+    log,
+    preconditions,
+    sdk,
     startRun,
-  );
-
-  const startContinuitySeed = useCallback(
-    (options: StartContinuitySeedOptions = {}) => {
-      const { continuityAssetsUrl, canRunContinuity } = preconditions;
-      if (!continuityAssetsUrl || !canRunContinuity) return;
-      startRun(
-        "continuity",
-        "Downloading Continuity dataset",
-        async (runId, signal, trace) =>
-          runBrowserContinuitySeed({
-            continuityAssetsUrl,
-            log,
-            onProgress: (update) =>
-              dispatch({ ...update, runId, type: "progress" }),
-            peerLabel: options.peerLabel,
-            rosterAccounts: runAccounts(
-              accounts,
-              options.includeRoster,
-              signal,
-            ),
-            sdk,
-            shareFoldersWithUserId: options.shareFoldersWithUserId,
-            signal,
-            trace,
-          }),
-      );
-    },
-    [accounts, dispatch, log, preconditions, sdk, startRun],
-  );
-
-  const startSyncRefusalsSeed = useCallback(
+    syncEnabledRef,
+  } = input;
+  return useCallback(
     (options: StartSyncRefusalsSeedOptions = {}) => {
       const includeRemote = options.includeRemote ?? true;
       const allowed = includeRemote
@@ -325,6 +306,7 @@ function useSeedActions(
             collaboratorAccounts: includeRemote
               ? runAccounts(accounts, options.includeCollaborator, signal)
               : null,
+            engineClient,
             getConfiguredSyncEnabled: () => syncEnabledRef.current,
             includeRemote,
             log,
@@ -336,7 +318,74 @@ function useSeedActions(
           }),
       );
     },
-    [accounts, dispatch, log, preconditions, sdk, startRun],
+    [
+      accounts,
+      dispatch,
+      engineClient,
+      log,
+      preconditions,
+      sdk,
+      startRun,
+      syncEnabledRef,
+    ],
+  );
+}
+
+function useSeedActions(
+  activeRunRef: RefObject<ActiveSeedRun | null>,
+  dispatch: Dispatch<SeedRunnerEvent>,
+  preconditions: ReturnType<typeof useSeedPreconditions>,
+  accounts: SeedAccounts,
+) {
+  const sdk = useTearleads();
+  const engineClient = useIdentityEngineClient();
+  const syncEnabledRef = useSyncEnabledRef();
+  const { log } = useLog();
+  const startRun = useSeedRunLauncher(activeRunRef, dispatch);
+  const startDisasterRecoverySeed = useDisasterRecoverySeedAction(
+    dispatch,
+    preconditions.canRunDisasterRecovery,
+    startRun,
+  );
+  const startSyncRefusalsSeed = useSyncRefusalsSeedAction({
+    accounts,
+    dispatch,
+    engineClient,
+    log,
+    preconditions,
+    sdk,
+    startRun,
+    syncEnabledRef,
+  });
+
+  const startContinuitySeed = useCallback(
+    (options: StartContinuitySeedOptions = {}) => {
+      const { continuityAssetsUrl, canRunContinuity } = preconditions;
+      if (!continuityAssetsUrl || !canRunContinuity) return;
+      startRun(
+        "continuity",
+        "Downloading Continuity dataset",
+        async (runId, signal, trace) =>
+          runBrowserContinuitySeed({
+            continuityAssetsUrl,
+            engineClient,
+            log,
+            onProgress: (update) =>
+              dispatch({ ...update, runId, type: "progress" }),
+            peerLabel: options.peerLabel,
+            rosterAccounts: runAccounts(
+              accounts,
+              options.includeRoster,
+              signal,
+            ),
+            sdk,
+            shareFoldersWithUserId: options.shareFoldersWithUserId,
+            signal,
+            trace,
+          }),
+      );
+    },
+    [accounts, dispatch, engineClient, log, preconditions, sdk, startRun],
   );
 
   const { cancel, reset } = useSeedRunControls(activeRunRef, dispatch);

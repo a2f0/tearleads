@@ -100,12 +100,15 @@ export function createRustEngineHostConfigForTest(
 }
 
 export async function openWasmEngineClientForTest(options?: {
+  readonly allowLocalSeeding?: boolean | undefined;
   readonly migrate?: boolean | undefined;
   readonly runtimePeerSeed?: string | undefined;
 }): Promise<EngineClient> {
   const wasmModule = await loadEngineWasmBytes();
   const db = new Database(":memory:");
+  const allowLocalSeeding = options?.allowLocalSeeding === true;
   const host = createEngineWasmHost({
+    ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     blobEncryption: {
       key: new Uint8Array(32).fill(0x5a),
       namespace: "wave7b-wasm-test",
@@ -119,6 +122,7 @@ export async function openWasmEngineClientForTest(options?: {
     host.migrateSchema();
   }
   const transport = createDirectEngineTransport(host, {
+    ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     closeHostOnClose: true,
   });
   return createEngineClient({

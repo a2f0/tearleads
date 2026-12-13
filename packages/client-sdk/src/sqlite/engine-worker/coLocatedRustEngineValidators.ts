@@ -273,18 +273,26 @@ function isValidSyncCredentials(credentials: unknown): boolean {
 function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
   const config = prop(obj, "config");
   const session = prop(obj, "session");
-  if (!isPlainRecord(config) || !isValidSyncSession(session)) {
+  if (!isPlainRecord(config)) {
     return false;
   }
   const configUserId = prop(config, "userId");
-  const sessionUserId = isPlainRecord(session) ? prop(session, "userId") : null;
+  if (
+    !isNonEmptyString(prop(config, "apiOrigin")) ||
+    !isOptionalNonEmptyString(prop(config, "appKind")) ||
+    !isNonEmptyString(configUserId) ||
+    !isNonEmptyString(prop(config, "deviceId")) ||
+    !isOptionalBoolean(prop(obj, "initialCrawl"))
+  ) {
+    return false;
+  }
+  if (session === undefined) {
+    return true;
+  }
   return (
-    isNonEmptyString(prop(config, "apiOrigin")) &&
-    isOptionalNonEmptyString(prop(config, "appKind")) &&
-    isNonEmptyString(configUserId) &&
-    isNonEmptyString(prop(config, "deviceId")) &&
-    sessionUserId === configUserId &&
-    isOptionalBoolean(prop(obj, "initialCrawl"))
+    isPlainRecord(session) &&
+    isValidSyncSession(session) &&
+    prop(session, "userId") === configUserId
   );
 }
 

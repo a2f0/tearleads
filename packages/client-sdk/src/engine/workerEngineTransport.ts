@@ -1,10 +1,16 @@
 import { createBrowserRustEngineCoordinator } from "../sqlite/engine-worker/browserRustEngineCoordinator";
 import type { CoLocatedRustEngineCoordinator } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
+import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protocol";
 import { createEngineClient } from "./engineClient";
 import type { EngineClient, EngineTransport } from "./engineClientTypes";
 
 export interface CreateWorkerEngineTransportOptions {
+  /**
+   * Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`,
+   * `seedLocalSyncRefusals`). Defaults to `false`.
+   */
+  readonly allowLocalSeeding?: boolean | undefined;
   /**
    * When `true`, calling `EngineClient.close()` also closes the underlying
    * coordinator. Defaults to `false` so shared tab coordinators stay open
@@ -30,6 +36,7 @@ export function createWorkerEngineTransport(
       return coordinator.deleteDatabase();
     },
     execute(command) {
+      assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);
       return coordinator.execute(command);
     },
     subscribePushEvents(handlers) {
@@ -45,12 +52,30 @@ export function createWorkerEngineTransport(
   };
 }
 
+function resolveBrowserWorkerUrl(
+  workerUrl: string | URL | undefined,
+  allowLocalSeeding: boolean | undefined,
+): string | URL | undefined {
+  if (allowLocalSeeding !== true) {
+    return workerUrl;
+  }
+  const base = workerUrl ?? "/engine-worker.js";
+  if (typeof base === "string") {
+    return base.includes("#") ? base : `${base}#allowLocalSeeding=1`;
+  }
+  if (base.hash) return base;
+  const copy = new URL(base.href);
+  copy.hash = "allowLocalSeeding=1";
+  return copy;
+}
+
 /**
  * Opens a reactive browser {@link EngineClient} backed by the co-located
  * `/engine-worker.js` Dedicated Worker coordinator with ownership of its
  * coordinator teardown (`closeCoordinatorOnClose: true`).
  */
 export function createBrowserRustEngineClient(options: {
+  readonly allowLocalSeeding?: boolean | undefined;
   readonly blobKey?: Uint8Array | undefined;
   readonly cipher?: CoLocatedEngineOpenOptions["cipher"] | undefined;
   readonly dbName: string;
@@ -61,6 +86,10 @@ export function createBrowserRustEngineClient(options: {
   readonly scopeKey: string;
   readonly workerUrl?: string | URL | undefined;
 }): EngineClient {
+  const resolvedWorkerUrl = resolveBrowserWorkerUrl(
+    options.workerUrl,
+    options.allowLocalSeeding,
+  );
   const coordinator = createBrowserRustEngineCoordinator({
     ...(options.onWaitingForAnotherTab !== undefined
       ? { onWaitingForAnotherTab: options.onWaitingForAnotherTab }
@@ -78,12 +107,15 @@ export function createBrowserRustEngineClient(options: {
         : {}),
       scopeKey: options.scopeKey,
     },
-    ...(options.workerUrl !== undefined
-      ? { workerUrl: options.workerUrl }
+    ...(resolvedWorkerUrl !== undefined
+      ? { workerUrl: resolvedWorkerUrl }
       : {}),
   });
   return createEngineClient(
     createWorkerEngineTransport(coordinator, {
+      ...(options.allowLocalSeeding === true
+        ? { allowLocalSeeding: true }
+        : {}),
       closeCoordinatorOnClose: true,
     }),
   );

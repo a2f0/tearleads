@@ -97,6 +97,18 @@ function postPushEvent(
   }
 }
 
+function resolveWorkerStartupLocalSeedingOptIn(): boolean {
+  try {
+    const parsed = new URL(import.meta.url);
+    return (
+      parsed.hash === "#allowLocalSeeding=1" ||
+      parsed.searchParams.get("allowLocalSeeding") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Registers the browser Dedicated Worker host that co-locates
  * `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
@@ -105,6 +117,7 @@ function postPushEvent(
  */
 export function registerCoLocatedRustEngineWorker(
   scope?: CoLocatedRustEngineWorkerScope,
+  options?: { readonly allowLocalSeeding?: boolean | undefined },
 ): CoLocatedRustEngineWorkerHost {
   const resolvedScope =
     scope ??
@@ -116,7 +129,10 @@ export function registerCoLocatedRustEngineWorker(
       "Co-located Rust engine worker must run inside a Dedicated Worker scope.",
     );
   }
+  const allowLocalSeeding =
+    options?.allowLocalSeeding ?? resolveWorkerStartupLocalSeedingOptIn();
   const host = createCoLocatedRustEngineWorkerHost({
+    ...(allowLocalSeeding ? { allowLocalSeeding: true } : {}),
     backend: createSqliteWasmCoLocatedBackend(),
     blobs: async (openOptions) => {
       if (openOptions.persistence === "opfs-sahpool") {

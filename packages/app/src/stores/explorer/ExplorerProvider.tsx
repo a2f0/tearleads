@@ -7,6 +7,7 @@ import {
 import type { BuiltInSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsContextValue,
+  ContainerContentsSnapshot,
   ContainerContentsStore,
   ContainerNode,
   EngineSliceParamsMap,
@@ -22,6 +23,7 @@ import {
   useContext,
   useMemo,
 } from "react";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   defineFacadeKeys,
   projectFacade,
@@ -30,6 +32,10 @@ import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import { ensureTrashSystemContainer } from "../systemContainerTrash";
+import {
+  getOrCreateEngineContainerContentsStore,
+  isEngineContainerContentsStoreForClient,
+} from "./engineContainerContentsStore";
 import {
   mapEngineContainersToExplorerNodes,
   useExplorerEngineSlice,
@@ -48,6 +54,7 @@ interface ExplorerContextModel {
   currentOrganizationId: string | null;
   currentRootContainerId: string | null;
   engineSlice?: EngineSliceView<"explorer"> | null | undefined;
+  fallbackNodes?: ReadonlyArray<ContainerNode> | undefined;
   logError: (message: string | Error, cause?: unknown) => void;
   reconciler: ReconciliationService;
   store: ContainerContentsStore;
@@ -105,6 +112,8 @@ const explorerContextStoreKeys = defineFacadeKeys<ExplorerContextStoreFacade>()(
 
 function useEnsureExplorerTrashContainer(
   context: ExplorerContextModel,
+  nodes: ReadonlyArray<ContainerNode>,
+  ready: boolean,
 ): () => Promise<ContainerNode | null> {
   const {
     currentOrganizationId,
@@ -120,12 +129,15 @@ function useEnsureExplorerTrashContainer(
     }
 
     const currentSnapshot = store.getSnapshot();
-    if (!currentSnapshot.ready) {
+    if (!ready && !currentSnapshot.ready) {
       return null;
     }
 
+    const candidateNodes = currentSnapshot.ready
+      ? currentSnapshot.nodes
+      : nodes;
     const currentTrashNode = findExplorerSystemNode(
-      currentSnapshot.nodes,
+      candidateNodes,
       trashSystemSlot,
       currentOrganizationId,
       currentRootContainerId,
@@ -144,6 +156,8 @@ function useEnsureExplorerTrashContainer(
     currentOrganizationId,
     currentRootContainerId,
     logError,
+    nodes,
+    ready,
     store,
     trashSystemSlot,
   ]);
@@ -152,7 +166,6 @@ function useEnsureExplorerTrashContainer(
 function useEngineProjectedExplorerNodes(
   engineSlice: EngineSliceView<"explorer"> | null,
   legacyNodes: ReadonlyArray<ContainerNode>,
-  legacyReady: boolean,
 ): ReadonlyArray<ContainerNode> | null {
   const legacyNodesById = useMemo(
     () => new Map(legacyNodes.map((node) => [node.id, node])),
@@ -163,11 +176,52 @@ function useEngineProjectedExplorerNodes(
       engineSlice?.status === "ready"
         ? mapEngineContainersToExplorerNodes(engineSlice.state.containers, {
             legacyNodesById,
-            readOnly: !legacyReady,
           })
         : null,
-    [engineSlice, legacyNodesById, legacyReady],
+    [engineSlice, legacyNodesById],
   );
+}
+
+function useExplorerStoreAndSlice() {
+  const engineClient = useIdentityEngineClient();
+  const deviceFirst = useDeviceFirstContainerContents();
+  const store = useMemo(() => {
+    if (!engineClient) return deviceFirst.containerStore;
+    return isEngineContainerContentsStoreForClient(
+      deviceFirst.containerStore,
+      engineClient,
+    )
+      ? deviceFirst.containerStore
+      : getOrCreateEngineContainerContentsStore(
+          engineClient,
+          deviceFirst.runtime,
+        );
+  }, [deviceFirst.containerStore, deviceFirst.runtime, engineClient]);
+  const legacySnapshot = useTearleadsExternalStoreSnapshot(
+    deviceFirst.containerStore,
+  );
+  const storeSnapshot = useTearleadsExternalStoreSnapshot(store);
+  const { organizationId } = deviceFirst.runtime.auth;
+  const { containerId } = deviceFirst.runtime.state;
+  const explorerSliceParams = useMemo<EngineSliceParamsMap["explorer"]>(
+    () => ({
+      ...(organizationId ? { organizationId } : {}),
+      ...(containerId ? { containerId } : {}),
+    }),
+    [containerId, organizationId],
+  );
+  const engineSlice = useExplorerEngineSlice(explorerSliceParams);
+  const engineNodes = useEngineProjectedExplorerNodes(
+    engineSlice,
+    legacySnapshot.nodes,
+  );
+  return {
+    activeNodes: engineNodes ?? storeSnapshot.nodes,
+    deviceFirst,
+    engineSlice,
+    fallbackNodes: legacySnapshot.nodes,
+    store,
+  };
 }
 
 export function ExplorerProvider({
@@ -175,41 +229,14 @@ export function ExplorerProvider({
   showBuiltInSystemContainers = false,
 }: PropsWithChildren<{ showBuiltInSystemContainers?: boolean }>) {
   const tearleads = useTearleads();
-  const {
-    containerStore: store,
-    reconciler,
-    runtime,
-    view,
-  } = useDeviceFirstContainerContents();
-  const storeSnapshot = useTearleadsExternalStoreSnapshot(store);
-  const explorerSliceParams = useMemo<EngineSliceParamsMap["explorer"]>(
-    () => ({
-      ...(runtime.auth.organizationId
-        ? { organizationId: runtime.auth.organizationId }
-        : {}),
-      ...(runtime.state.containerId
-        ? { containerId: runtime.state.containerId }
-        : {}),
-    }),
-    [runtime.auth.organizationId, runtime.state.containerId],
-  );
-  const engineSlice = useExplorerEngineSlice(explorerSliceParams);
-  const engineNodes = useEngineProjectedExplorerNodes(
-    engineSlice,
-    storeSnapshot.nodes,
-    storeSnapshot.ready,
-  );
-  const activeNodes = engineNodes ?? storeSnapshot.nodes;
+  const { activeNodes, deviceFirst, engineSlice, fallbackNodes, store } =
+    useExplorerStoreAndSlice();
+  const { reconciler, runtime, view } = deviceFirst;
   const isPersonalOrganization = runtime.auth.isAuthenticated
     ? runtime.auth.organizationId !== null &&
       runtime.auth.organizationId === runtime.auth.defaultOrganizationId
     : true;
-  const {
-    builtInSystemContainers,
-    contactsSystemSlot,
-    trashSystemSlot,
-    visibleSystemSlots,
-  } = useExplorerSystemProvisioning({
+  const provisioning = useExplorerSystemProvisioning({
     isPersonalOrganization,
     nodes: activeNodes,
     organizationId: runtime.auth.organizationId,
@@ -219,30 +246,26 @@ export function ExplorerProvider({
   });
   const contextValue = useMemo(
     () => ({
-      builtInSystemContainers,
-      contactsSystemSlot,
+      ...provisioning,
       currentOrganizationId: runtime.auth.organizationId,
       currentRootContainerId: runtime.state.containerId,
       engineSlice,
+      fallbackNodes,
       logError: tearleads.logError,
       reconciler,
       store,
-      trashSystemSlot,
       view,
-      visibleSystemSlots,
     }),
     [
-      builtInSystemContainers,
-      contactsSystemSlot,
       engineSlice,
+      fallbackNodes,
+      provisioning,
       reconciler,
       runtime.auth.organizationId,
       runtime.state.containerId,
       store,
       tearleads.logError,
-      trashSystemSlot,
       view,
-      visibleSystemSlots,
     ],
   );
 
@@ -253,12 +276,13 @@ export function ExplorerProvider({
   );
 }
 
-export function useExplorer(): ExplorerContextValue {
-  const context = useContext(ExplorerContext);
-  if (!context) {
-    throw new Error("useExplorer must be used within an ExplorerProvider.");
-  }
-
+function projectExplorerContextValue(
+  context: ExplorerContextModel,
+  snapshot: ContainerContentsSnapshot,
+  sourceNodes: ReadonlyArray<ContainerNode>,
+  ready: boolean,
+  ensureTrashContainer: () => Promise<ContainerNode | null>,
+): ExplorerContextValue {
   const {
     builtInSystemContainers,
     contactsSystemSlot,
@@ -271,69 +295,71 @@ export function useExplorer(): ExplorerContextValue {
     view,
     visibleSystemSlots,
   } = context;
-  const snapshot = useTearleadsExternalStoreSnapshot(store);
-  const ensureTrashContainer = useEnsureExplorerTrashContainer(context);
-  const engineNodes = useEngineProjectedExplorerNodes(
+  return {
+    // deleteContainer is part of the SDK store context contract
+    // (ContainerContentsContextValue), so the context value must carry it. The
+    // explorer UI no longer wires it to any menu action — folders are removed
+    // by moving them to Trash and purging from there — so the narrower
+    // ExplorerModelExplorer omits it.
+    ...projectFacade(store, explorerContextStoreKeys),
+    ...snapshot,
+    builtInSystemContainers,
+    canResolveTrashContainer:
+      ready && canResolveExplorerTrashContainer(trashSystemSlot),
+    contactsSystemSlot,
     engineSlice,
-    snapshot.nodes,
-    snapshot.ready,
+    ensureTrashContainer,
+    knownNodes: getVisibleExplorerNodes(
+      sourceNodes,
+      visibleSystemSlots,
+      currentOrganizationId,
+      true,
+    ),
+    nodes: getVisibleExplorerNodes(
+      sourceNodes,
+      visibleSystemSlots,
+      currentOrganizationId,
+    ),
+    ready,
+    reconciler,
+    trashContainerId: getExplorerSystemContainerId(
+      sourceNodes,
+      trashSystemSlot,
+      currentOrganizationId,
+      currentRootContainerId,
+    ),
+    trashSystemSlot,
+    view,
+    visibleSystemSlots,
+  };
+}
+
+export function useExplorer(): ExplorerContextValue {
+  const context = useContext(ExplorerContext);
+  if (!context) {
+    throw new Error("useExplorer must be used within an ExplorerProvider.");
+  }
+  const snapshot = useTearleadsExternalStoreSnapshot(context.store);
+  const engineNodes = useEngineProjectedExplorerNodes(
+    context.engineSlice ?? null,
+    context.fallbackNodes ?? snapshot.nodes,
   );
   const sourceNodes = engineNodes ?? snapshot.nodes;
   const ready = engineNodes !== null ? true : snapshot.ready;
-
+  const ensureTrashContainer = useEnsureExplorerTrashContainer(
+    context,
+    sourceNodes,
+    ready,
+  );
   return useMemo(
-    () => ({
-      // deleteContainer is part of the SDK store context contract
-      // (ContainerContentsContextValue), so the context value must carry it. The
-      // explorer UI no longer wires it to any menu action — folders are removed
-      // by moving them to Trash and purging from there — so the narrower
-      // ExplorerModelExplorer omits it.
-      ...projectFacade(store, explorerContextStoreKeys),
-      ...snapshot,
-      builtInSystemContainers,
-      canResolveTrashContainer:
-        snapshot.ready && canResolveExplorerTrashContainer(trashSystemSlot),
-      contactsSystemSlot,
-      engineSlice,
-      ensureTrashContainer,
-      reconciler,
-      ready,
-      knownNodes: getVisibleExplorerNodes(
+    () =>
+      projectExplorerContextValue(
+        context,
+        snapshot,
         sourceNodes,
-        visibleSystemSlots,
-        currentOrganizationId,
-        true,
+        ready,
+        ensureTrashContainer,
       ),
-      nodes: getVisibleExplorerNodes(
-        sourceNodes,
-        visibleSystemSlots,
-        currentOrganizationId,
-      ),
-      trashContainerId: getExplorerSystemContainerId(
-        sourceNodes,
-        trashSystemSlot,
-        currentOrganizationId,
-        currentRootContainerId,
-      ),
-      trashSystemSlot,
-      view,
-      visibleSystemSlots,
-    }),
-    [
-      builtInSystemContainers,
-      engineSlice,
-      ensureTrashContainer,
-      ready,
-      reconciler,
-      snapshot,
-      sourceNodes,
-      store,
-      contactsSystemSlot,
-      currentOrganizationId,
-      currentRootContainerId,
-      trashSystemSlot,
-      view,
-      visibleSystemSlots,
-    ],
+    [context, ensureTrashContainer, ready, snapshot, sourceNodes],
   );
 }

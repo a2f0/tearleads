@@ -16,11 +16,13 @@ import {
   seedSyncRefusalsOwnerRemote,
 } from "@tearleads/app-domain/providers/seed/seedSyncRefusalsRemote";
 import {
+  type EngineClient,
   getOrCreateDomainSyncCoordinator,
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { getOrCreatePendingWriteQueueStore } from "../../stores/sync-queues/syncQueueStores";
 import { type BrowserSeedOutcome, plural } from "./browserSeedOutcome";
+import { runEngineSyncRefusalsSeed } from "./engineSeedRunner";
 import { createLiveSeedSession } from "./liveSeedSession";
 import type { SeedRunTraceEmitter } from "./seedRunTrace";
 
@@ -75,6 +77,8 @@ function refusalSteps(
 }
 
 export interface RunBrowserSyncRefusalsSeedInput {
+  /** When non-null, writes local refusal fixtures through the Rust engine (`seedLocalSyncRefusals`). */
+  readonly engineClient?: EngineClient | null | undefined;
   /** Live sync-mode reader so restoring after the offline write respects mid-run toggles. */
   readonly getConfiguredSyncEnabled?: (() => boolean) | undefined;
   /**
@@ -378,6 +382,16 @@ function formatSyncRefusalsOutcome(
 export async function runBrowserSyncRefusalsSeed(
   input: RunBrowserSyncRefusalsSeedInput,
 ): Promise<BrowserSeedOutcome> {
+  if (input.engineClient) {
+    return runEngineSyncRefusalsSeed({
+      engineClient: input.engineClient,
+      log: input.log,
+      onProgress: input.onProgress,
+      sdk: input.sdk,
+      signal: input.signal,
+      trace: input.trace,
+    });
+  }
   const { getConfiguredSyncEnabled, log, onProgress, sdk, signal, trace } =
     input;
   const includeRemote = input.includeRemote ?? true;
