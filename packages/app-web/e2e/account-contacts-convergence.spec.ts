@@ -1,9 +1,4 @@
 import { expect, type Page, test } from "@playwright/test";
-import {
-  deriveUserSystemContainers,
-  findUserSystemContainer,
-} from "@tearleads/app-domain/stores/systemContainers";
-import { generateIdentityKeyPairsFromSeedPhrase } from "@tearleads/crypto";
 import { createFirstIdentity } from "./createFirstIdentity";
 import { expectSynced, pairPhone } from "./pairedDevice";
 import { revealRecoveryPassphrase } from "./recoveryQrCamera";
@@ -232,6 +227,15 @@ test("a paired device uses the account's Contacts folder", async ({
  * the one keyed by the root signing key, read from the recovery passphrase.
  */
 async function earlierContactsSlot(page: Page): Promise<string> {
+  // Loaded here, not with the spec: the slot definitions import the SDK's
+  // build output, which is not there yet when CI lists the specs to choose
+  // its browsers.
+  const { deriveUserSystemContainers, findUserSystemContainer } = await import(
+    "@tearleads/app-domain/stores/systemContainers"
+  );
+  const { generateIdentityKeyPairsFromSeedPhrase } = await import(
+    "@tearleads/crypto"
+  );
   await page.goto("/app/identity-manager/recovery-key");
   await expect(
     page.getByRole("button", { name: "View Recovery Key" }),
