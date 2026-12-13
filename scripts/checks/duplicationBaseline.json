@@ -227,7 +227,7 @@
     "packages/client-sdk/src/workflows/container-contents/metadata": 988,
     "packages/client-sdk/src/workflows/container-contents/pendingWrites": 302,
     "packages/client-sdk/src/workflows/container-contents/recovery": 196,
-    "packages/client-sdk/src/workflows/container-contents/remoteHydration": 820,
+    "packages/client-sdk/src/workflows/container-contents/remoteHydration": 800,
     "packages/client-sdk/src/workflows/container-contents/remoteHydration/destination": 455,
     "packages/client-sdk/src/workflows/container-contents/remoteHydration/remoteContainers": 523,
     "packages/client-sdk/src/workflows/container-contents/remoteHydration/rootFold": 176,

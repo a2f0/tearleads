@@ -174,12 +174,12 @@ test("Continuity uses the folder the tree holds, and the current slot when it ho
     slot: CURRENT,
   });
   expect(await continuitySlot([])).toEqual({ moves: [], slot: CURRENT });
-  // A copy whose create is already queued cannot move.
-  expect(
-    await continuitySlot([contactsNode(EARLIER, "local-only")], {
+  // A copy that cannot move is never ensured where it is.
+  await expect(
+    continuitySlot([contactsNode(EARLIER, "local-only")], {
       createQueued: true,
     }),
-  ).toEqual({ moves: [["contacts-local-only", CURRENT]], slot: EARLIER });
+  ).rejects.toThrow("not ready to sync yet");
 });
 
 test("Continuity ensures the current-slot copy when the device holds one on each slot", async () => {

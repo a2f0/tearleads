@@ -103,6 +103,7 @@ export function useSystemBootstrapController(
     if (
       matchesCompletedBootstrap(completedInputRef.current, input.bootstrapInput)
     ) {
+      unansweredRunsRef.current = 0;
       dispatch({ type: "target-complete" });
       return;
     }

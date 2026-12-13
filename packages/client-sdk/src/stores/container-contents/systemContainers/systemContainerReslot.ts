@@ -13,6 +13,15 @@ import type {
 import type { ContainerContentsStoreState } from "../types";
 import { toContainerNode } from "../utils";
 
+function hasRemoteIdentity(containerState: ContainerState): boolean {
+  const { container, record } = containerState;
+  return Boolean(
+    record.documentId ||
+      container.metadataDocumentId ||
+      container.serverCreatedAt,
+  );
+}
+
 /**
  * The server may know a container on its slot once its create has been
  * queued: a queued create can be in flight, or have committed with its
@@ -23,14 +32,8 @@ async function hasNeverBeenUploaded(
   state: ContainerContentsStoreState,
   containerState: ContainerState,
 ): Promise<boolean> {
-  const { container, record } = containerState;
-  if (
-    record.documentId ||
-    container.metadataDocumentId ||
-    container.serverCreatedAt
-  ) {
-    return false;
-  }
+  const { container } = containerState;
+  if (hasRemoteIdentity(containerState)) return false;
   const createIntents = await state.persistence.listPendingCreateIntents(
     state.runtime.infra.execSql,
   );
@@ -57,10 +60,9 @@ function findSiblingOnSlot(
 /**
  * Folds the copy into the account's container on the slot it moves to, as
  * a listing folds any local copy of a slot: its documents and children are
- * re-homed under their own ids and the copy is gone. The fold decides by
- * slot, so the copy takes the slot in memory for it, and takes its own back
- * when the fold is not allowed (the account's container has no verified
- * creator role yet).
+ * re-homed under their own ids and the copy is gone. Null when the fold is
+ * not allowed (the account's container has no verified creator role yet);
+ * the copy is then untouched.
  */
 async function foldIntoAccountContainer(input: {
   readonly accountState: ContainerState;
@@ -70,25 +72,15 @@ async function foldIntoAccountContainer(input: {
   readonly syncAgent: ContainerContentsStoreSyncAgent;
 }) {
   const { accountState, containerState, isCurrent, state, syncAgent } = input;
-  const local = containerState.container;
-  containerState.container = {
-    ...local,
-    systemSlot: accountState.container.systemSlot ?? null,
-  };
-  let folded = 0;
-  try {
-    folded = await reconcileLocalOnlySystemContainers({
-      isCurrent,
-      remoteSystemState: accountState,
-      state,
-    });
-  } finally {
-    if (state.containersById.get(local.id) === containerState) {
-      containerState.container = local;
-    }
-  }
+  const localId = containerState.container.id;
+  const folded = await reconcileLocalOnlySystemContainers({
+    isCurrent,
+    movingOntoSlot: containerState,
+    remoteSystemState: accountState,
+    state,
+  });
   // The fold takes every local copy on the slot; this one must be among them.
-  if (folded === 0 || state.containersById.has(local.id) || !isCurrent()) {
+  if (folded === 0 || state.containersById.has(localId) || !isCurrent()) {
     return null;
   }
   state.documentStoresNeedPriming = true;
@@ -115,12 +107,17 @@ async function readMovableCopy(
   if (!candidate?.container.systemSlot || !candidate.container.parentId) {
     return null;
   }
+  const previousSlot = candidate.container.systemSlot;
   const neverUploaded = await hasNeverBeenUploaded(state, candidate);
   if (!neverUploaded || !isCurrent()) return null;
+  // A listing updates a container's state in place, so the same object can
+  // have gained a remote identity, or another slot or parent, meanwhile.
   const containerState = state.containersById.get(containerId);
-  const previousSlot = containerState?.container.systemSlot;
   const parentId = containerState?.container.parentId;
-  return containerState === candidate && previousSlot && parentId
+  return containerState === candidate &&
+    !hasRemoteIdentity(containerState) &&
+    containerState.container.systemSlot === previousSlot &&
+    parentId
     ? { containerState, parentId, previousSlot }
     : null;
 }

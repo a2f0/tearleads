@@ -7,7 +7,10 @@ import { createTestContainerState } from "../../../workflows/container-contents/
 import { defaultContainerContentsPersistence } from "../../../workflows/container-contents/containerPersistence";
 import { rememberDestinationRole } from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
 import { createContainerContentsStoreState } from "../state";
-import type { ContainerContentsStoreSyncAgent } from "../syncAgent";
+import type {
+  ContainerContentsStoreSyncAgent,
+  ContainerState,
+} from "../syncAgent";
 import { reslotLocalSystemContainer } from "./systemContainerReslot";
 
 const EARLIER_SLOT =
@@ -26,6 +29,10 @@ const USER_ID = "user-1";
 async function withCopyBesideAccountContainer(
   creator: string | null,
   body: (fixture: {
+    /** Runs while the move checks for a queued create, as a listing can. */
+    readonly duringQueuedCreateCheck: (
+      change: (local: ContainerState) => void,
+    ) => void;
     readonly move: () => ReturnType<typeof reslotLocalSystemContainer>;
     readonly scheduled: () => number;
     readonly slotsById: () => Record<string, string | null>;
@@ -43,10 +50,18 @@ async function withCopyBesideAccountContainer(
       rootContainerId: ROOT_ID,
       userId: USER_ID,
     });
-    const state = createContainerContentsStoreState(
-      runtime,
-      defaultContainerContentsPersistence,
-    );
+    let duringCheck: (() => void) | null = null;
+    const state = createContainerContentsStoreState(runtime, {
+      ...defaultContainerContentsPersistence,
+      listPendingCreateIntents: async (...args) => {
+        const intents =
+          await defaultContainerContentsPersistence.listPendingCreateIntents(
+            ...args,
+          );
+        duringCheck?.();
+        return intents;
+      },
+    });
     state.snapshot = { nodes: [], ready: true };
     const root = createTestContainerState({
       id: ROOT_ID,
@@ -93,6 +108,9 @@ async function withCopyBesideAccountContainer(
       },
     } as unknown as ContainerContentsStoreSyncAgent;
     await body({
+      duringQueuedCreateCheck: (change) => {
+        duringCheck = () => change(local);
+      },
       move: () =>
         reslotLocalSystemContainer(
           state,
@@ -153,4 +171,22 @@ test("a copy stays on its slot while the account's container is not verified as 
       expect(fixture.scheduled()).toBe(0);
     });
   }
+});
+
+test("a copy a listing made remote during the move's check keeps its slot", async () => {
+  // A listing updates the copy's state in place: the same object now
+  // describes a container the server holds on its slot.
+  await withCopyBesideAccountContainer(USER_ID, async (fixture) => {
+    fixture.duringQueuedCreateCheck((local) => {
+      local.record = { ...local.record, documentId: "metadata-from-listing" };
+    });
+
+    expect(await fixture.move()).toBeNull();
+    expect(fixture.slotsById()["local-contacts"]).toBe(EARLIER_SLOT);
+    expect(await fixture.storedIds()).toEqual([
+      "account-contacts",
+      "local-contacts",
+      ROOT_ID,
+    ]);
+  });
 });

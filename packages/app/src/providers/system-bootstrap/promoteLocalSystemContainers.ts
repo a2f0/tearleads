@@ -6,7 +6,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import {
-  INITIAL_LISTING_RETRY_STATE,
+  initialListingRetryState,
   transitionListingRetry,
 } from "./listingRetryMachine";
 import {
@@ -234,8 +234,8 @@ function startPendingSystemContainerPromotions(input: {
  * Runs the listing retry machine: entering its pause starts a timer, and the
  * pause ending takes a turn, which `listingRetry` publishes for the upload
  * check to run again. While `active` is false (signed out, offline or
- * disabled) asking cannot succeed, so a pending pause is dropped and the
- * pauses start over.
+ * disabled) asking cannot succeed: the machine is inactive, a pending pause
+ * is dropped, and an ask that settles meanwhile starts none.
  */
 function useListingRetry(
   baseMs: number,
@@ -247,21 +247,22 @@ function useListingRetry(
 } {
   const [state, dispatch] = useReducer(
     transitionListingRetry,
-    INITIAL_LISTING_RETRY_STATE,
+    active,
+    initialListingRetryState,
   );
   // Keyed on the state itself: a transition that changes nothing returns the
   // same state, and the pause it is in keeps its timer.
   useEffect(() => {
     if (state.status !== "pausing") return;
-    const { turn } = state;
+    const { pauses: pause } = state;
     const timer = setTimeout(
-      () => dispatch({ turn, type: "pause-ended" }),
+      () => dispatch({ pause, type: "pause-ended" }),
       accountListingRetryDelayMs(state.unansweredAsks, baseMs),
     );
     return () => clearTimeout(timer);
   }, [baseMs, state]);
   useEffect(() => {
-    if (!active) dispatch({ type: "reset" });
+    dispatch({ type: active ? "activated" : "deactivated" });
   }, [active]);
   const askAgain = useCallback(() => dispatch({ type: "unanswered" }), []);
   const answered = useCallback(() => dispatch({ type: "answered" }), []);

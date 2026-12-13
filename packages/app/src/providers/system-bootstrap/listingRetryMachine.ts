@@ -4,35 +4,44 @@
 // makes the pause longer. Nothing here touches React or timers: the hook that
 // owns the machine starts a timer on entering `pausing`.
 
+interface ListingRetryCounts {
+  /** Pauses begun so far; tags a pause, so only it can end itself. */
+  readonly pauses: number;
+  /** Pauses that ran to their end: each one asks the account again. */
+  readonly turn: number;
+}
+
 export type ListingRetryState =
-  /** Nothing is pending. `turn` counts the pauses that have ended. */
-  | {
+  /** Asking cannot succeed: signed out, offline or disabled. */
+  | ({ readonly status: "inactive" } & ListingRetryCounts)
+  /** Nothing is pending. */
+  | ({
       readonly status: "idle";
-      readonly turn: number;
       readonly unansweredAsks: number;
-    }
+    } & ListingRetryCounts)
   /** One pause runs, however many asks went unanswered meanwhile. */
-  | {
+  | ({
       readonly status: "pausing";
-      readonly turn: number;
       readonly unansweredAsks: number;
-    };
+    } & ListingRetryCounts);
 
 export type ListingRetryEvent =
+  /** Asking can succeed again. */
+  | { readonly type: "activated" }
+  /** Asking cannot succeed now: drop any pause and start the pauses over. */
+  | { readonly type: "deactivated" }
   /** A listing could not answer: pause, then ask again. */
   | { readonly type: "unanswered" }
   /** The account answered: the next unanswered ask starts its pauses over. */
   | { readonly type: "answered" }
-  /** The pause that began in `turn` ended. */
-  | { readonly type: "pause-ended"; readonly turn: number }
-  /** Asking cannot succeed now (signed out, offline, disabled): forget it. */
-  | { readonly type: "reset" };
+  /** The pause tagged `pause` ended. */
+  | { readonly type: "pause-ended"; readonly pause: number };
 
-export const INITIAL_LISTING_RETRY_STATE: ListingRetryState = {
-  status: "idle",
-  turn: 0,
-  unansweredAsks: 0,
-};
+export function initialListingRetryState(active: boolean): ListingRetryState {
+  return active
+    ? { pauses: 0, status: "idle", turn: 0, unansweredAsks: 0 }
+    : { pauses: 0, status: "inactive", turn: 0 };
+}
 
 /**
  * Pure transition. Returns the same reference when an event changes nothing,
@@ -42,35 +51,43 @@ export function transitionListingRetry(
   state: ListingRetryState,
   event: ListingRetryEvent,
 ): ListingRetryState {
+  const { pauses, turn } = state;
   switch (event.type) {
-    case "unanswered":
-      return state.status === "pausing"
+    case "activated":
+      return state.status === "inactive"
+        ? { pauses, status: "idle", turn, unansweredAsks: 0 }
+        : state;
+    case "deactivated":
+      return state.status === "inactive"
         ? state
-        : {
+        : { pauses, status: "inactive", turn };
+    case "unanswered":
+      // An ask that settles after the scope went inactive starts no pause.
+      return state.status === "idle"
+        ? {
+            pauses: pauses + 1,
             status: "pausing",
-            turn: state.turn,
+            turn,
             unansweredAsks: state.unansweredAsks + 1,
-          };
+          }
+        : state;
     case "answered":
       // During a pause another folder's answer says nothing about the ask
       // the pause is for.
-      return state.status === "pausing" || state.unansweredAsks === 0
-        ? state
-        : { status: "idle", turn: state.turn, unansweredAsks: 0 };
+      return state.status === "idle" && state.unansweredAsks > 0
+        ? { pauses, status: "idle", turn, unansweredAsks: 0 }
+        : state;
     case "pause-ended":
-      // Only the pause the state is in ends it: a timer left from an earlier
-      // pause carries another turn.
-      return state.status === "pausing" && event.turn === state.turn
+      // Only the pause the state is in ends it: a timer left from a pause
+      // that was dropped carries another tag.
+      return state.status === "pausing" && event.pause === pauses
         ? {
+            pauses,
             status: "idle",
-            turn: state.turn + 1,
+            turn: turn + 1,
             unansweredAsks: state.unansweredAsks,
           }
         : state;
-    case "reset":
-      return state.status === "idle" && state.unansweredAsks === 0
-        ? state
-        : { status: "idle", turn: state.turn, unansweredAsks: 0 };
     default:
       return assertNever(event);
   }

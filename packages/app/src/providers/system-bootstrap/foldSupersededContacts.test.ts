@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
@@ -6,11 +7,16 @@ import type {
 } from "@tearleads/client-sdk";
 import {
   accountNode,
+  contactsSpec,
   localNode,
+  unnamedAccountNode,
   V1_SLOT,
   V2_SLOT,
 } from "./contactsSlot.testUtils";
-import { foldOrDrainSupersededContacts } from "./migrateLocalLegacyContacts";
+import {
+  foldOrDrainSupersededContacts,
+  planLocalContactsMigrations,
+} from "./migrateLocalLegacyContacts";
 
 /**
  * A superseded local copy beside the account's folder. `move` is what the
@@ -122,4 +128,61 @@ test("a copy that moved without folding is not counted as merged", async () => {
 
   expect(await merge.settled).toBe(false);
   expect(merge.drainedContainers).toEqual([]);
+});
+
+function plannedDrain(
+  spec: UserSystemContainer,
+  nodes: ContainerNode[],
+): string[] | null {
+  const plan = planLocalContactsMigrations({
+    allowLegacyPersonalContacts: true,
+    currentOrganizationId: "org-1",
+    currentRootContainerId: "root-1",
+    snapshotNodes: nodes,
+    systemContainers: [spec],
+  });
+  return (
+    plan && [plan.activeNode.id, ...plan.supersededNodes.map((node) => node.id)]
+  );
+}
+
+test("a local-only Contacts copy on another slot than the account's folder drains into it", () => {
+  const localV1 = localNode("local-v1", V1_SLOT);
+  const localV2 = localNode("local-v2", V2_SLOT);
+  const accountV1 = accountNode("account-v1", V1_SLOT);
+  const accountV2 = accountNode("account-v2", V2_SLOT);
+
+  // A first launch's earlier-slot copy beside the account's current folder.
+  expect(plannedDrain(contactsSpec(), [accountV2, localV1])).toEqual([
+    "account-v2",
+    "local-v1",
+  ]);
+  // A fresh sign-in's current-slot copy beside the account's earlier folder.
+  expect(plannedDrain(contactsSpec(), [accountV1, localV2])).toEqual([
+    "account-v1",
+    "local-v2",
+  ]);
+  // A paired install derives v2 alone and knows the v1 folder by its name.
+  expect(plannedDrain(contactsSpec("paired"), [accountV1, localV2])).toEqual([
+    "account-v1",
+    "local-v2",
+  ]);
+  // A copy on the folder's own slot is its twin, which the SDK folds.
+  expect(
+    plannedDrain(contactsSpec(), [accountV2, localNode("twin", V2_SLOT)]),
+  ).toEqual(["account-v2"]);
+});
+
+test("nothing drains until the device holds the account's Contacts folder", () => {
+  const localV1 = localNode("local-v1", V1_SLOT);
+  const localV2 = localNode("local-v2", V2_SLOT);
+
+  expect(plannedDrain(contactsSpec(), [localV1, localV2])).toBeNull();
+  // A paired install cannot yet tell a listed, unnamed folder from Contacts.
+  expect(
+    plannedDrain(contactsSpec("paired"), [
+      unnamedAccountNode("account-v1", V1_SLOT),
+      localV2,
+    ]),
+  ).toBeNull();
 });
