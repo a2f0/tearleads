@@ -195,6 +195,20 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
             .ok_or_else(|| ("not_found", format!("container '{container_id}' not found")))?
     };
     if container.server_created_at.is_none() {
+        crate::commands_container_mutations::ensure_intent_not_in_flight(
+            state,
+            tearleads_client::repos::intents::LocalIntentLane::ContainerCreate,
+            container_id,
+            "container_create_in_flight",
+            "delete",
+        )?;
+        crate::commands_container_mutations::ensure_intent_not_in_flight(
+            state,
+            tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+            container_id,
+            "container_move_in_flight",
+            "delete",
+        )?;
         let mut storage = HostStoragePort::new(host);
         let out = delete_local_only_container(&mut storage, container_id)
             .map_err(|e| ("invalid_input", e.to_string()))?;
@@ -273,6 +287,35 @@ fn run_purge_or_empty_trash<H: EngineHostCallbacks>(
             .map_err(|e| ("invalid_input", e.to_string()))?
     };
     if !needs_remote {
+        let to_delete_ids: Vec<String> = {
+            let mut storage = HostStoragePort::new(host);
+            tearleads_engine::sync::mutations::collect_subtree_containers_leaf_first(
+                &mut storage,
+                root_id,
+                keep_root,
+            )
+            .map_err(|e| ("invalid_input", e.to_string()))?
+            .1
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
+        };
+        for cid in &to_delete_ids {
+            crate::commands_container_mutations::ensure_intent_not_in_flight(
+                state,
+                tearleads_client::repos::intents::LocalIntentLane::ContainerCreate,
+                cid,
+                "container_create_in_flight",
+                "purge",
+            )?;
+            crate::commands_container_mutations::ensure_intent_not_in_flight(
+                state,
+                tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
+                cid,
+                "container_move_in_flight",
+                "purge",
+            )?;
+        }
         let mut storage = HostStoragePort::new(host);
         let out = purge_container_tree_local(&mut storage, root_id, keep_root)
             .map_err(|e| ("invalid_input", e.to_string()))?;

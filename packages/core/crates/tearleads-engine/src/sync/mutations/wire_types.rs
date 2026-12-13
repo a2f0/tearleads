@@ -15,8 +15,8 @@ use super::super::document_write::DocumentCreateAck;
 pub const MAX_ROTATION_CONTAINER_REKEYS: usize = 256;
 /// Maximum inline container rekeys carried inside a document/blob write.
 pub const MAX_INLINE_CONTAINER_REKEYS: usize = 16;
-/// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH`).
-pub const MAX_CONTAINER_PATH_LENGTH: usize = 100;
+/// Maximum container path length (`MAX_CONTAINER_PATH_LENGTH`), re-exported from `tearleads-client`.
+pub use tearleads_client::repos::container_hierarchy::MAX_CONTAINER_PATH_LENGTH;
 /// Last manifest epoch at which `POST /containers/{id}/recite` is permitted.
 pub const MAX_CONTAINER_RECITATION_EPOCH: u32 = 512;
 /// Maximum best-effort descendant re-citations per mutation pass.

@@ -271,7 +271,9 @@ pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
     if held_for_parent.is_empty() {
         return false;
     }
-    let all = list_all_containers(storage).unwrap_or_default();
+    let Ok(all) = list_all_containers(storage) else {
+        return false;
+    };
     let mut should_replay = false;
     for intent in held_for_parent {
         let slot = all

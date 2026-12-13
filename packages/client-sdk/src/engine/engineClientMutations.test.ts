@@ -53,7 +53,7 @@ function buildMinimalAssets(): Record<string, string> {
   };
 }
 
-describe("EngineClient Wave 7A mutations, seed, protocol validators, and direct/remote dispatch", () => {
+describe("EngineClient device-first mutations, seed, protocol validators, and direct/remote dispatch", () => {
   test("classifies seedVerifyLocal as read-only and all 15 mutations as mutating", () => {
     expect(ENGINE_READ_ONLY_METHODS.has("seedVerifyLocal")).toBe(true);
     for (const method of [

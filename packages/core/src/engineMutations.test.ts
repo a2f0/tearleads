@@ -83,7 +83,7 @@ function buildMinimalContinuityAssets(): Record<string, string> {
   };
 }
 
-describe("@tearleads/core Wave 7A device-first mutations and local seed", () => {
+describe("@tearleads/core device-first mutations and local seed", () => {
   test.if(isNativeLibraryAvailable())(
     "executes container create/ensure/rename/icon/move/cancel/delete/emptyTrash and slice parity",
     () => {

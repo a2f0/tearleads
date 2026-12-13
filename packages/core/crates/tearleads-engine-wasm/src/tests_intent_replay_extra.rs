@@ -1,4 +1,4 @@
-//! Companion tests for Wave 7A replay and root-refresh paths:
+//! Companion tests for local-intent replay and root-refresh paths:
 //! - `RootListingRefreshState` logout reset, failure exit, and `confirmRootChildListing`
 //! - `container.create` `slot_taken` and `path_too_deep` holds without tight-looping
 //! - `document.placement` link/unlink replay + 4xx parking.

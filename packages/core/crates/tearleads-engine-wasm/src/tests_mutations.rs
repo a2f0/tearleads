@@ -1,4 +1,4 @@
-//! End-to-end tests for Wave 7A device-first container mutations, document
+//! End-to-end tests for device-first container mutations, document
 //! relink, and forward-only document content restore (including negative
 //! security/authorization/cycle/Trash/session guards).
 

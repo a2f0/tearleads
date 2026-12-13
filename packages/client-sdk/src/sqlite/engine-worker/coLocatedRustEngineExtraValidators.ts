@@ -1,7 +1,7 @@
 import { isEngineSliceId } from "@tearleads/core/engine-wasm";
 import {
+  DEVICE_FIRST_ENGINE_METHODS,
   hasValidMutationMethodPayload,
-  MUTATION_ENGINE_METHODS,
 } from "./coLocatedRustEngineMutationValidators";
 import {
   hasValidQueryOrSyncExtraPayload,
@@ -39,7 +39,7 @@ export const EXTRA_ENGINE_METHODS = new Set<string>([
   "getDeviceEnrollment",
   "listSliceRevisions",
   "getSliceSnapshot",
-  ...MUTATION_ENGINE_METHODS,
+  ...DEVICE_FIRST_ENGINE_METHODS,
   ...QUERY_AND_SYNC_EXTRA_METHODS,
   ...WORKFLOW_ENGINE_METHODS,
 ]);
@@ -314,7 +314,7 @@ export function hasValidExtraMethodPayload(
   obj: Record<string, unknown>,
   method: string,
 ): boolean {
-  if (MUTATION_ENGINE_METHODS.has(method)) {
+  if (DEVICE_FIRST_ENGINE_METHODS.has(method)) {
     return hasValidMutationMethodPayload(obj, method);
   }
   if (WORKFLOW_ENGINE_METHODS.has(method)) {

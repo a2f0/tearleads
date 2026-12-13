@@ -1,4 +1,4 @@
-//! End-to-end tests for Wave 7A Trash emptying (`emptyTrash`), durable document
+//! End-to-end tests for Trash emptying (`emptyTrash`), durable document
 //! relinking (`relinkDocument`), and forward-only document content restore
 //! (`restoreDocumentContent`), including negative Trash/session/permission guards.
 

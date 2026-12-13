@@ -72,7 +72,7 @@ export const DEFAULT_WASM_GZIP_BUDGET_BYTES = 600_000;
 
 /**
  * Default gzip ceiling matching `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES` in
- * `scripts/buildEngineWasm.sh` (raised from 2,150,000B in Wave 7A when linking
+ * `scripts/buildEngineWasm.sh` (raised from 2,150,000B when linking
  * `tearleads-engine::seed` + device-first mutations + intent-replay lanes).
  */
 export const DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES = 2_250_000;

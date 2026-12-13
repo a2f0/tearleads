@@ -1,4 +1,4 @@
-//! End-to-end tests for Wave 7A step-driven local-intent replay lanes
+//! End-to-end tests for step-driven local-intent replay lanes
 //! (`container.create` foreign-signer refusal, `container.move` structural-refusal
 //! reversion + notice), remote tape-driven `deleteContainer`, `syncRefreshRootLane`,
 //! and browser-safe local Continuity seeding + verification + tamper rejection.

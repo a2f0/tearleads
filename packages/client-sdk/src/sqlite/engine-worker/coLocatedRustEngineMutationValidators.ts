@@ -5,7 +5,7 @@ const MAX_RESTORE_ROWS = 10_000;
 const MAX_RESTORE_ATTACHMENTS = 512;
 const MAX_SEED_ASSETS = 256;
 
-export const MUTATION_ENGINE_METHODS = new Set<string>([
+export const DEVICE_FIRST_ENGINE_METHODS = new Set<string>([
   "createChildContainer",
   "ensureSystemContainer",
   "renameContainer",
@@ -27,7 +27,7 @@ export const MUTATION_ENGINE_METHODS = new Set<string>([
 export function isMutationEngineCommand<T extends { readonly method: string }>(
   command: T,
 ): command is Extract<T, CoLocatedRustEngineMutationCommand> {
-  return MUTATION_ENGINE_METHODS.has(command.method);
+  return DEVICE_FIRST_ENGINE_METHODS.has(command.method);
 }
 
 function prop(obj: Record<string, unknown>, key: string): unknown {

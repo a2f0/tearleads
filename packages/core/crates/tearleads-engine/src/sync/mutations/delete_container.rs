@@ -28,8 +28,6 @@ use super::wire_types::{
     is_already_deleted_container_error, is_already_purged_or_missing_doc_error,
 };
 
-const MAXIMAL_DELETE_FENCE: &str = "9999-12-31T23:59:59.999Z";
-
 /// Deletes a container on the server (`DELETE /containers/{id}`) and tears down
 /// local projections + records `TombstoneReason::Deleted`.
 ///
@@ -62,7 +60,7 @@ pub fn delete_container_on_server<
             .filter(|s| !s.is_empty())
             .unwrap_or(now_iso)
             .to_owned(),
-        Err(ref err) if is_already_deleted_container_error(err) => MAXIMAL_DELETE_FENCE.to_owned(),
+        Err(ref err) if is_already_deleted_container_error(err) => now_iso.to_owned(),
         Err(err) => return Err(err),
     };
     teardown_container_local(storage, container_id, Some(&deleted_at))?;

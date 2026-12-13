@@ -245,7 +245,8 @@ fn awaiting_parent_listing_releases_on_empty_parent_page_and_guards_inflight_cre
         "expected intent replay projection fetch after empty parent crawl, got {url2}"
     );
 
-    // While container.create replay is in flight, moving or discarding the local folder must refuse.
+    // While container.create replay is in flight, moving, discarding, deleting,
+    // or purging the local folder must refuse so the server never retains an orphan.
     let move_busy = call_state(
         &host,
         &mut state,
@@ -263,6 +264,62 @@ fn awaiting_parent_listing_releases_on_empty_parent_page_and_guards_inflight_cre
     );
     assert_eq!(discard_busy["ok"], false);
     assert_eq!(discard_busy["code"], "container_create_in_flight");
+
+    let delete_busy = call_state(
+        &host,
+        &mut state,
+        "deleteContainer",
+        &json!({ "containerId": contacts_id }),
+    );
+    assert_eq!(delete_busy["ok"], false);
+    assert_eq!(delete_busy["code"], "container_create_in_flight");
+
+    let purge_busy = call_state(
+        &host,
+        &mut state,
+        "purgeContainer",
+        &json!({ "containerId": contacts_id }),
+    );
+    assert_eq!(purge_busy["ok"], false);
+    assert_eq!(purge_busy["code"], "container_create_in_flight");
+}
+
+#[test]
+fn cancel_container_move_refuses_while_move_intent_replay_is_in_flight() {
+    use crate::tests_intent_replay_extra::upsert_synced_ctr;
+    use crate::tests_live_sync::setup_authed_engine;
+    use crate::tests_live_sync_fixtures::find_http_effect;
+    use crate::tests_mutations::ROOT_ID;
+
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    let src = "20000000-0000-4000-8000-000000000091";
+    let dst = "20000000-0000-4000-8000-000000000092";
+    let folder = "20000000-0000-4000-8000-000000000093";
+    upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+    upsert_synced_ctr(&host, &mut state, src, Some(ROOT_ID), "Src", None);
+    upsert_synced_ctr(&host, &mut state, dst, Some(ROOT_ID), "Dst", None);
+    upsert_synced_ctr(&host, &mut state, folder, Some(src), "Mover", None);
+
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "moveContainer",
+        &json!({ "containerId": folder, "targetParentId": dst }),
+    );
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}))["result"].clone();
+    assert!(
+        find_http_effect(&step).is_some(),
+        "expected in-flight move replay"
+    );
+
+    let cancel_busy = call_state(
+        &host,
+        &mut state,
+        "cancelContainerMove",
+        &json!({ "containerId": folder }),
+    );
+    assert_eq!(cancel_busy["ok"], false);
+    assert_eq!(cancel_busy["code"], "container_move_in_flight");
 }
 
 #[test]
