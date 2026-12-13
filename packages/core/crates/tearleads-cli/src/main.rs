@@ -85,6 +85,8 @@ mod keepass_map_tests;
 #[cfg(test)]
 mod keepass_tests;
 #[cfg(test)]
+mod online_sync_doc_chain_tests;
+#[cfg(test)]
 mod online_sync_doc_paths_tests;
 #[cfg(test)]
 mod online_sync_mock_attachments;

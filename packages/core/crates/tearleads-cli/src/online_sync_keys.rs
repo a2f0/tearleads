@@ -37,6 +37,7 @@ const ML_KEM1024_PUBLIC_KEY_OFFSET: usize = 1536;
 const ML_KEM1024_PUBLIC_KEY_BYTES: usize = 1568;
 
 /// Verified cryptographic state accumulated during one online CLI sync session.
+#[derive(Default)]
 pub(crate) struct SyncKeyContext {
     pub(crate) user_unwrap_keys: Vec<Zeroizing<Vec<u8>>>,
     pub(crate) own_epoch1_encryption_secret: Option<Zeroizing<[u8; 32]>>,

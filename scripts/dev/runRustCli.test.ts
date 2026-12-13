@@ -74,11 +74,12 @@ describe("runRustCli.sh", () => {
     ]);
   });
 
-  test("invokes locked release-native cargo build for tearleads-cli by default", () => {
+  test("invokes quiet locked release-native cargo build by default when non-interactive", () => {
     const {
       PATH = "",
       PWD: _inherited,
       TEARLEADS_CLI_BIN: _bin,
+      TEARLEADS_TRACE: _trace,
       ...env
     } = process.env;
     const result = Bun.spawnSync(["sh", SCRIPT, "--version"], {
@@ -89,7 +90,46 @@ describe("runRustCli.sh", () => {
     });
     expect(result.exitCode).toBe(42);
     expect(result.stdout.toString().trim()).toBe(
-      `cargo [build] [--locked] [--profile] [release-native] [--manifest-path] [${REPO_ROOT}/packages/core/Cargo.toml] [-p] [tearleads-cli]`,
+      `cargo [build] [--quiet] [--locked] [--profile] [release-native] [--manifest-path] [${REPO_ROOT}/packages/core/Cargo.toml] [-p] [tearleads-cli]`,
     );
+  });
+
+  test("omits --quiet when --trace or TEARLEADS_TRACE=1 is set and ignores --trace after --", () => {
+    const {
+      PATH = "",
+      PWD: _inherited,
+      TEARLEADS_CLI_BIN: _bin,
+      TEARLEADS_TRACE: _trace,
+      ...env
+    } = process.env;
+    const verboseCmd = `cargo [build] [--locked] [--profile] [release-native] [--manifest-path] [${REPO_ROOT}/packages/core/Cargo.toml] [-p] [tearleads-cli]`;
+    const quietCmd = `cargo [build] [--quiet] [--locked] [--profile] [release-native] [--manifest-path] [${REPO_ROOT}/packages/core/Cargo.toml] [-p] [tearleads-cli]`;
+
+    const viaFlag = Bun.spawnSync(["sh", SCRIPT, "--trace", "--version"], {
+      cwd: caller,
+      env: { ...env, PATH: `${binDir}:${PATH}` },
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(viaFlag.exitCode).toBe(42);
+    expect(viaFlag.stdout.toString().trim()).toBe(verboseCmd);
+
+    const viaEnv = Bun.spawnSync(["sh", SCRIPT, "--version"], {
+      cwd: caller,
+      env: { ...env, PATH: `${binDir}:${PATH}`, TEARLEADS_TRACE: "1" },
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(viaEnv.exitCode).toBe(42);
+    expect(viaEnv.stdout.toString().trim()).toBe(verboseCmd);
+
+    const afterDoubleDash = Bun.spawnSync(["sh", SCRIPT, "--", "--trace"], {
+      cwd: caller,
+      env: { ...env, PATH: `${binDir}:${PATH}` },
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(afterDoubleDash.exitCode).toBe(42);
+    expect(afterDoubleDash.stdout.toString().trim()).toBe(quietCmd);
   });
 });

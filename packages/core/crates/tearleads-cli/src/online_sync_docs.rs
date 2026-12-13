@@ -154,7 +154,7 @@ where
     Ok(doc_auth)
 }
 
-fn verify_document_manifest_chain<S, H, K>(
+pub(crate) fn verify_document_manifest_chain<S, H, K>(
     keys: &mut SyncKeyContext,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,

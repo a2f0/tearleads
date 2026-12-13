@@ -1,4 +1,4 @@
-//! Synthetic Continuity seed dataset fixture for [`live_api_cli`].
+//! Synthetic Continuity seed dataset fixture for `live_api_cli`.
 
 use std::fs;
 use std::path::Path;

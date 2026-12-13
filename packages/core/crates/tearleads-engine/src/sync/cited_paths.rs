@@ -220,18 +220,136 @@ pub fn build_authorizing_paths_evidence(
 }
 
 /// Extracts `manifestHash -> event.event.dependencyManifestHashes` for every
-/// container bundle present in a decoded `DocumentWriterProjection`.
+/// container bundle reachable from verified paths in a decoded
+/// `DocumentWriterProjection`.
 #[must_use]
 pub fn collect_projection_container_event_deps(
     doc_projection: &Value,
 ) -> BTreeMap<String, Vec<String>> {
-    let (_, ctrs) = super::executor_authz::index_verified_projection_manifests(doc_projection);
+    let (_, ctrs) = index_verified_projection_manifests(doc_projection);
     collect_container_event_dependencies(&ctrs)
 }
 
-/// Extracts string entries from `obj["dependencyManifestHashes"]`, returning an
-/// empty vector if the field is missing or not a JSON array (so the core
-/// verifier can report its own shape/citation refusal).
+/// Indexes verified document manifests and the transitive closure of container
+/// bundles reachable from verified path roots (`authorizingContainerPaths[*].path`
+/// and `documentManifestContainerPaths[*]`) along committed
+/// `previousManifestHash` and `parentManifestHash` edges. Stray unverified
+/// bundles in history arrays stay excluded.
+pub(super) fn index_verified_projection_manifests(
+    doc_projection: &Value,
+) -> (BTreeMap<String, &Value>, BTreeMap<String, &Value>) {
+    let mut docs = BTreeMap::new();
+    insert_bundle_by_hash(doc_projection.get("documentManifest"), &mut docs);
+    insert_bundle_array(doc_projection.get("documentManifestHistory"), &mut docs);
+
+    let mut pool: BTreeMap<String, &Value> = BTreeMap::new();
+    let mut roots: Vec<String> = Vec::new();
+    if let Some(paths) = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+    {
+        for p in paths {
+            for_each_bundle_with_hash(p.get("path"), |mh, b| {
+                let _ = pool.insert(mh.to_owned(), b);
+                roots.push(mh.to_owned());
+            });
+        }
+    }
+    if let Some(dep_paths) = doc_projection
+        .get("documentManifestContainerPaths")
+        .and_then(Value::as_array)
+    {
+        for p in dep_paths {
+            for_each_bundle_with_hash(Some(p), |mh, b| {
+                let _ = pool.insert(mh.to_owned(), b);
+                roots.push(mh.to_owned());
+            });
+        }
+    }
+    if let Some(paths) = doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+    {
+        for p in paths {
+            if let Some(keks) = p.get("containerKeks").and_then(Value::as_array) {
+                for lvl in keks {
+                    for_each_bundle_with_hash(lvl.get("containerManifestHistory"), |mh, b| {
+                        let _ = pool.entry(mh.to_owned()).or_insert(b);
+                    });
+                }
+            }
+        }
+    }
+    for_each_bundle_with_hash(
+        doc_projection.get("documentContainerManifestHistory"),
+        |mh, b| {
+            let _ = pool.entry(mh.to_owned()).or_insert(b);
+        },
+    );
+
+    let mut ctrs: BTreeMap<String, &Value> = BTreeMap::new();
+    let mut stack = roots;
+    while let Some(mh) = stack.pop() {
+        if ctrs.contains_key(&mh) {
+            continue;
+        }
+        let Some(&bundle) = pool.get(&mh) else {
+            continue;
+        };
+        let _ = ctrs.insert(mh, bundle);
+        for dep in container_bundle_commitment_edges(bundle) {
+            if !ctrs.contains_key(dep) {
+                stack.push(dep.to_owned());
+            }
+        }
+    }
+    (docs, ctrs)
+}
+
+fn container_bundle_commitment_edges(bundle: &Value) -> impl Iterator<Item = &str> {
+    [
+        bundle.pointer("/event/event/previousManifestHash"),
+        bundle.pointer("/state/previousManifestHash"),
+        bundle.pointer("/event/body/parentManifestHash"),
+        bundle.pointer("/state/parentManifestHash"),
+    ]
+    .into_iter()
+    .filter_map(|v| v.and_then(Value::as_str).filter(|s| !s.is_empty()))
+}
+
+fn insert_bundle_by_hash<'a>(bundle: Option<&'a Value>, map: &mut BTreeMap<String, &'a Value>) {
+    if let Some(b) = bundle
+        && let Some(mh) = b.get("manifestHash").and_then(Value::as_str)
+    {
+        let _ = map.insert(mh.to_owned(), b);
+    }
+}
+
+fn insert_bundle_array<'a>(arr: Option<&'a Value>, map: &mut BTreeMap<String, &'a Value>) {
+    for_each_bundle_with_hash(arr, |mh, b| {
+        let _ = map.insert(mh.to_owned(), b);
+    });
+}
+
+fn for_each_bundle_with_hash<'a>(arr: Option<&'a Value>, mut f: impl FnMut(&str, &'a Value)) {
+    if let Some(items) = arr.and_then(Value::as_array) {
+        for b in items {
+            if let Some(mh) = b
+                .get("manifestHash")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                f(mh, b);
+            }
+        }
+    }
+}
+
+/// Extracts non-empty string entries from `obj["dependencyManifestHashes"]`,
+/// returning an empty vector if the field is missing or not a JSON array.
+/// Non-string or empty entries are skipped only for pre-scoping container
+/// paths; `tearleads-core` still receives the raw header/event and rejects
+/// malformed or non-string `dependencyManifestHashes` entries.
 #[must_use]
 pub(crate) fn read_dependency_hash_strs(obj: &Value) -> Vec<&str> {
     obj.get("dependencyManifestHashes")
@@ -327,32 +445,4 @@ pub(super) fn intern_container_path_entry(
     containers.push(container_path_entry_from_bundle(bundle)?);
     let _ = index_by_hash.insert(mh.to_owned(), idx);
     Ok(idx)
-}
-
-pub(super) fn intern_cited_bundles_into_evidence(
-    deps: &[Value],
-    ctr_by_hash: &BTreeMap<String, &Value>,
-    evidence: &mut DocumentWriteAuthorizationEvidence,
-) -> Result<(), SyncError> {
-    let mut index_by_hash: BTreeMap<String, usize> = evidence
-        .containers
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, entry)| {
-            entry
-                .get("manifestHash")
-                .and_then(Value::as_str)
-                .map(|mh| (mh.to_owned(), idx))
-        })
-        .collect();
-    for dep in deps {
-        if let Some(mh) = dep.as_str().filter(|s| !s.is_empty())
-            && !index_by_hash.contains_key(mh)
-            && let Some(bundle) = ctr_by_hash.get(mh)
-        {
-            let _ =
-                intern_container_path_entry(bundle, &mut evidence.containers, &mut index_by_hash)?;
-        }
-    }
-    Ok(())
 }

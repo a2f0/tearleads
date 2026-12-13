@@ -118,13 +118,7 @@ fn single_path_doc_projection(
     })
 }
 
-#[test]
-fn header_citing_pre_revocation_ancestor_head_is_refused_as_rollback() {
-    let root_mh = "1".repeat(64);
-    let fam_v1_mh = "2".repeat(64);
-    let fam_v2_mh = "3".repeat(64);
-    let health_mh = "4".repeat(64);
-    let doc_mh = "5".repeat(64);
+fn health_target(health_mh: &str) -> (Value, String) {
     let target_obj = json!({
         "containerId": "ctr-health",
         "containerManifestHash": health_mh,
@@ -132,35 +126,61 @@ fn header_citing_pre_revocation_ancestor_head_is_refused_as_rollback() {
         "containerKeyEpoch": 1,
     });
     let target_hash = compute_document_content_key_target_hash(&json!([target_obj])).unwrap();
+    (target_obj, target_hash)
+}
 
-    let root_b = ctr_bundle(&root_mh, "ctr-root", 1, None, None, None, &[]);
-    let fam_v1_b = ctr_bundle(
-        &fam_v1_mh,
-        "ctr-family",
-        1,
-        None,
-        Some("ctr-root"),
-        Some(&root_mh),
-        &[&root_mh],
+fn assert_keying_code(err: &SyncError, expected: KeyingVerificationCode) {
+    assert!(
+        matches!(
+            err,
+            SyncError::Keying(r)
+                if matches!(r.kind, KeyingRefusalKind::Verification(code) if code == expected)
+        ),
+        "expected {expected:?} refusal, got {err:?}"
     );
-    let fam_v2_b = ctr_bundle(
-        &fam_v2_mh,
+}
+
+fn make_family_bundle(mh: &str, epoch: u64, prev_mh: Option<&str>, root_mh: &str) -> Value {
+    let mut deps = vec![root_mh];
+    if let Some(p) = prev_mh {
+        deps.push(p);
+    }
+    ctr_bundle(
+        mh,
         "ctr-family",
-        2,
-        Some(&fam_v1_mh),
+        epoch,
+        prev_mh,
         Some("ctr-root"),
-        Some(&root_mh),
-        &[&root_mh, &fam_v1_mh],
-    );
-    let health_b = ctr_bundle(
-        &health_mh,
+        Some(root_mh),
+        &deps,
+    )
+}
+
+fn make_health_bundle(mh: &str, root_mh: &str, fam_mh: &str) -> Value {
+    ctr_bundle(
+        mh,
         "ctr-health",
         1,
         None,
         Some("ctr-family"),
-        Some(&fam_v2_mh),
-        &[&root_mh, &fam_v2_mh],
-    );
+        Some(fam_mh),
+        &[root_mh, fam_mh],
+    )
+}
+
+#[test]
+fn header_citing_pre_revocation_ancestor_head_is_refused_as_rollback() {
+    let root_mh = "1".repeat(64);
+    let fam_v1_mh = "2".repeat(64);
+    let fam_v2_mh = "3".repeat(64);
+    let health_mh = "4".repeat(64);
+    let doc_mh = "5".repeat(64);
+    let (target_obj, target_hash) = health_target(&health_mh);
+
+    let root_b = ctr_bundle(&root_mh, "ctr-root", 1, None, None, None, &[]);
+    let fam_v1_b = make_family_bundle(&fam_v1_mh, 1, None, &root_mh);
+    let fam_v2_b = make_family_bundle(&fam_v2_mh, 2, Some(&fam_v1_mh), &root_mh);
+    let health_b = make_health_bundle(&health_mh, &root_mh, &fam_v2_mh);
     let doc_proj = single_path_doc_projection(
         &doc_mh,
         &[&root_mh, &fam_v2_mh, &health_mh],
@@ -192,14 +212,7 @@ fn header_citing_pre_revocation_ancestor_head_is_refused_as_rollback() {
         None,
     )
     .unwrap_err();
-    assert!(
-        matches!(
-            floor_err,
-            SyncError::Keying(ref r)
-                if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback))
-        ),
-        "expected Rollback refusal from lineage floors, got {floor_err:?}"
-    );
+    assert_keying_code(&floor_err, KeyingVerificationCode::Rollback);
 
     // Even with floor_manifest_hashes cleared, assert_cited_ancestors_do_not_regress
     // still refuses fam_v1 because Health pins/cites post-revocation fam_v2.
@@ -210,14 +223,7 @@ fn header_citing_pre_revocation_ancestor_head_is_refused_as_rollback() {
         None,
     )
     .unwrap_err();
-    assert!(
-        matches!(
-            anc_err,
-            SyncError::Keying(ref r)
-                if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback))
-        ),
-        "expected Rollback refusal from child ancestor non-regression, got {anc_err:?}"
-    );
+    assert_keying_code(&anc_err, KeyingVerificationCode::Rollback);
 }
 
 #[test]
@@ -278,4 +284,61 @@ fn second_update_sharing_key_with_tampered_targets_is_refused() {
             .contains("authorizationTargets hash disagrees with writeHeader targetHash"),
         "expected tampered target refusal on second duplicate-key update, got {err}"
     );
+}
+
+#[test]
+fn header_citing_unverified_stray_history_bundle_is_refused_as_missing_dependency() {
+    let root_mh = "1".repeat(64);
+    let fam_v2_mh = "2".repeat(64);
+    let fam_forged_doc_hist_mh = "9".repeat(64);
+    let fam_forged_kek_hist_mh = "8".repeat(64);
+    let health_mh = "4".repeat(64);
+    let doc_mh = "5".repeat(64);
+    let (target_obj, target_hash) = health_target(&health_mh);
+
+    let root_b = ctr_bundle(&root_mh, "ctr-root", 1, None, None, None, &[]);
+    let fam_v2_b = make_family_bundle(&fam_v2_mh, 2, None, &root_mh);
+    // Forged unsigned container bundles smuggled into documentContainerManifestHistory
+    // and containerKeks[].containerManifestHistory, each pointing previousManifestHash
+    // at real floor fam_v2 so they would pass descent if admitted without reachability.
+    let fam_forged_doc_b =
+        make_family_bundle(&fam_forged_doc_hist_mh, 3, Some(&fam_v2_mh), &root_mh);
+    let fam_forged_kek_b =
+        make_family_bundle(&fam_forged_kek_hist_mh, 3, Some(&fam_v2_mh), &root_mh);
+    let health_b = make_health_bundle(&health_mh, &root_mh, &fam_v2_mh);
+    let mut doc_proj = single_path_doc_projection(
+        &doc_mh,
+        &[&root_mh, &fam_v2_mh, &health_mh],
+        "ctr-health",
+        &target_hash,
+        &target_obj,
+        &[root_b, fam_v2_b, health_b],
+        vec![vec![], vec![fam_forged_kek_b], vec![]],
+    );
+    doc_proj["documentContainerManifestHistory"] = json!([fam_forged_doc_b]);
+
+    let forged_update = make_sync_update(
+        "u-forged-stray",
+        &doc_mh,
+        &target_hash,
+        &[&root_mh, &fam_forged_doc_hist_mh, &health_mh],
+        None,
+    );
+    let map = build_document_write_authorizations_for_updates(
+        &doc_proj,
+        &[],
+        &[forged_update],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let evidence = &map[&(doc_mh, target_hash)];
+    for stray_mh in [&fam_forged_doc_hist_mh, &fam_forged_kek_hist_mh] {
+        let err = build_authorization_json_for_dependencies(
+            evidence,
+            &[root_mh.as_str(), stray_mh.as_str(), health_mh.as_str()],
+            None,
+        )
+        .unwrap_err();
+        assert_keying_code(&err, KeyingVerificationCode::MissingDependency);
+    }
 }

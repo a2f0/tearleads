@@ -14,7 +14,7 @@ use tearleads_core::keying::read_artifacts;
 
 use super::cited_paths::{
     CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
-    container_path_entry_from_bundle, intern_cited_bundles_into_evidence,
+    container_path_entry_from_bundle, index_verified_projection_manifests,
     intern_container_path_entry, pack_container_paths, reconstruct_cited_container_paths,
 };
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
@@ -146,16 +146,9 @@ pub fn build_document_write_authorizations_for_updates(
         let access_hash = req_field(&update.write_header, "accessManifestHash", "writeHeader")?;
         let target_hash = req_field(&update.write_header, "targetHash", "writeHeader")?;
         let key = (access_hash.to_owned(), target_hash.to_owned());
-        if let Some(existing) = map.get_mut(&key) {
+        if map.contains_key(&key) {
             if update.authorization_targets.is_some() {
                 verify_update_target_hash(update, target_hash, doc_projection, &bundle_by_epoch)?;
-            }
-            if let Some(deps) = update
-                .write_header
-                .get("dependencyManifestHashes")
-                .and_then(Value::as_array)
-            {
-                intern_cited_bundles_into_evidence(deps, &ctr_by_hash, existing)?;
             }
             continue;
         }
@@ -342,57 +335,6 @@ pub(crate) fn build_optional_policies(
         None
     } else {
         Some(build_referenced_principal_policies_json(group_policies))
-    }
-}
-
-pub(super) fn index_verified_projection_manifests(
-    doc_projection: &Value,
-) -> (BTreeMap<String, &Value>, BTreeMap<String, &Value>) {
-    let mut docs = BTreeMap::new();
-    let mut ctrs = BTreeMap::new();
-    insert_bundle_by_hash(doc_projection.get("documentManifest"), &mut docs);
-    insert_bundle_array(doc_projection.get("documentManifestHistory"), &mut docs);
-    insert_bundle_array(
-        doc_projection.get("documentContainerManifestHistory"),
-        &mut ctrs,
-    );
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for p in paths {
-            insert_bundle_array(p.get("path"), &mut ctrs);
-            if let Some(keks) = p.get("containerKeks").and_then(Value::as_array) {
-                for lvl in keks {
-                    insert_bundle_array(lvl.get("containerManifestHistory"), &mut ctrs);
-                }
-            }
-        }
-    }
-    if let Some(dep_paths) = doc_projection
-        .get("documentManifestContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for p in dep_paths {
-            insert_bundle_array(Some(p), &mut ctrs);
-        }
-    }
-    (docs, ctrs)
-}
-
-fn insert_bundle_by_hash<'a>(bundle: Option<&'a Value>, map: &mut BTreeMap<String, &'a Value>) {
-    if let Some(b) = bundle
-        && let Some(mh) = b.get("manifestHash").and_then(Value::as_str)
-    {
-        let _ = map.insert(mh.to_owned(), b);
-    }
-}
-
-fn insert_bundle_array<'a>(arr: Option<&'a Value>, map: &mut BTreeMap<String, &'a Value>) {
-    if let Some(items) = arr.and_then(Value::as_array) {
-        for b in items {
-            insert_bundle_by_hash(Some(b), map);
-        }
     }
 }
 
