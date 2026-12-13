@@ -142,6 +142,8 @@ const cachedMembershipsByClient = new WeakMap<
   ReadonlyArray<OrganizationMembership>
 >();
 
+const membershipsRefreshSeqByClient = new WeakMap<EngineClient, number>();
+
 export function getCachedEngineUserOrganizations(
   client: EngineClient,
 ): ReadonlyArray<OrganizationMembership> | null {
@@ -194,7 +196,12 @@ function notifyEngineUserOrganizations(
 export async function refreshEngineUserOrganizations(
   client: EngineClient,
 ): Promise<OrganizationMembership[]> {
+  const seq = (membershipsRefreshSeqByClient.get(client) ?? 0) + 1;
+  membershipsRefreshSeqByClient.set(client, seq);
   const memberships = await listEngineUserOrganizations(client);
+  if (membershipsRefreshSeqByClient.get(client) !== seq) {
+    return [...(cachedMembershipsByClient.get(client) ?? memberships)];
+  }
   cachedMembershipsByClient.set(client, memberships);
   notifyEngineUserOrganizations(client, memberships);
   return memberships;

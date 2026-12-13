@@ -53,7 +53,7 @@ function buildTwoFactorPanelActions(input: {
     | null;
   readonly run: (
     action: TwoFactorAction,
-    work: () => Promise<TwoFactorPanelEvent>,
+    work: (isCurrent: () => boolean) => Promise<TwoFactorPanelEvent>,
   ) => Promise<boolean>;
   readonly setError: (message: string | null) => void;
   readonly setupChallengeRef: MutableRefObject<string>;
@@ -70,11 +70,13 @@ function buildTwoFactorPanelActions(input: {
   const { twoFactor } = tearleads;
   return {
     beginSetup: () =>
-      run("setup", async () => {
+      run("setup", async (isCurrent) => {
         setupChallengeRef.current = "";
         if (engineClient) {
           const res = await beginEngineTwoFactorSetup(engineClient, tearleads);
-          setupChallengeRef.current = res.setupChallenge;
+          if (isCurrent()) {
+            setupChallengeRef.current = res.setupChallenge;
+          }
           return { setup: res.setup, type: "setup-started" };
         }
         return {
@@ -158,21 +160,22 @@ export function useTwoFactorPanel() {
   const run = useCallback(
     async (
       action: TwoFactorAction,
-      work: () => Promise<TwoFactorPanelEvent>,
+      work: (isCurrent: () => boolean) => Promise<TwoFactorPanelEvent>,
     ): Promise<boolean> => {
       const tag = ++latest.current;
+      const isCurrent = () => tag === latest.current;
       setBusy(action);
       setError(null);
       try {
-        const event = await work();
-        if (tag !== latest.current) return false;
+        const event = await work(isCurrent);
+        if (!isCurrent()) return false;
         dispatch(event);
         return true;
       } catch (caught) {
-        if (tag === latest.current) setError(describeTwoFactorFailure(caught));
+        if (isCurrent()) setError(describeTwoFactorFailure(caught));
         return false;
       } finally {
-        if (tag === latest.current) setBusy(null);
+        if (isCurrent()) setBusy(null);
       }
     },
     [],

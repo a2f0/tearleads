@@ -129,10 +129,15 @@ function useEngineMembershipEffect(input: {
     void scopeKey;
     if (!engineClient) return undefined;
     let active = true;
+    let latestRefreshSeq = 0;
     const unsubscribeMemberships = subscribeEngineUserOrganizations(
       engineClient,
       (list) => {
-        if (active) dispatch({ list, type: "loaded" });
+        if (!active) return;
+        // Advance sequence so an earlier in-flight failure cannot stamp a
+        // stale `loadError` over a newer loaded membership list.
+        latestRefreshSeq += 1;
+        dispatch({ list, type: "loaded" });
       },
     );
     if (!canReachServer) {
@@ -142,22 +147,23 @@ function useEngineMembershipEffect(input: {
       dispatch({ type: "offline" });
       return () => {
         active = false;
+        latestRefreshSeq += 1;
         unsubscribeMemberships();
       };
     }
     const runRefresh = () => {
+      const seq = ++latestRefreshSeq;
       void refreshEngineUserOrganizations(engineClient).catch(
         (error: unknown) => {
+          if (!active || seq !== latestRefreshSeq) return;
           logErrorRef.current(
             "SharedWithMe: failed to load organization memberships from engine.",
             error,
           );
-          if (active) {
-            dispatch({
-              message: SHARED_WITH_ME_LABELS.loadMembershipsFailed,
-              type: "failed",
-            });
-          }
+          dispatch({
+            message: SHARED_WITH_ME_LABELS.loadMembershipsFailed,
+            type: "failed",
+          });
         },
       );
     };
@@ -175,6 +181,7 @@ function useEngineMembershipEffect(input: {
     runRefresh();
     return () => {
       active = false;
+      latestRefreshSeq += 1;
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       unsubscribeMemberships();
       unsubscribeSlice();

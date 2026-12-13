@@ -168,7 +168,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
     const totalCount =
       nextProcessed + result.remainingDocuments + result.remainingContainers;
     const nextCursor = result.nextDocumentCursor ?? undefined;
-    if (result.done || (nextCursor !== undefined && nextCursor === cursor)) {
+    if (result.done || nextCursor === undefined || nextCursor === cursor) {
       this.publishReady(nextProcessed, totalCount);
       return { done: true };
     }

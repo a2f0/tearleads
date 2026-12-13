@@ -116,10 +116,9 @@ function useOrganizationTwoFactorRequired(
         }
       })
       .catch((error: unknown) => {
+        if (!active) return;
         logError("Failed to load two-factor status", error);
-        if (active) {
-          dispatch({ scope, type: "failed" });
-        }
+        dispatch({ scope, type: "failed" });
       });
     return () => {
       active = false;
