@@ -40,6 +40,7 @@ export function decodeEnsureSystemContainer(res: Record<string, unknown>) {
     container: decodeProjectionContainerNode(prop(res, "container")),
     created: reqBoolean(res, "created", ctx),
     intentEnqueued: reqBoolean(res, "intentEnqueued", ctx),
+    metadataUpdated: reqBoolean(res, "metadataUpdated", ctx),
     promoted: reqBoolean(res, "promoted", ctx),
   };
 }

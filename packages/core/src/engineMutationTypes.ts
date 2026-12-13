@@ -37,6 +37,7 @@ export interface EngineEnsureSystemContainerResult {
   readonly created: boolean;
   readonly promoted: boolean;
   readonly intentEnqueued: boolean;
+  readonly metadataUpdated: boolean;
 }
 
 export interface EngineRenameContainerInput {

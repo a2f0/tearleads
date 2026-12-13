@@ -69,8 +69,9 @@ pub use self::carried_rekeys::{
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
-    delete_container_on_server, delete_local_only_container, is_trash_container,
-    purge_container_tree_local, purge_container_tree_remote, purge_requires_remote_sync,
+    delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
+    is_trash_container, purge_container_tree_local, purge_container_tree_remote,
+    purge_requires_remote_sync,
 };
 pub use self::move_intent_replay::{ContainerMoveReplayOutcome, replay_container_move_intent};
 pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};

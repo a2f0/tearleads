@@ -37,12 +37,16 @@ export class NativeEngineError extends Error {
 export interface NativeEngineOpenOptions {
   readonly blobEncryption?: EngineWasmBlobEncryption;
   readonly runtimePeerSeed?: string;
+  /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). Defaults to `false`. */
+  readonly allowLocalSeeding?: boolean;
 }
 
 export interface NativePersistentEngineOptions {
   /** Required persistent 32-byte AES-256-GCM key + namespace so disk blobs remain decryptable across reopens. */
   readonly blobEncryption: EngineWasmBlobEncryption;
   readonly runtimePeerSeed?: string;
+  /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). Defaults to `false`. */
+  readonly allowLocalSeeding?: boolean;
   /**
    * Optional write-lock guard invoked synchronously before SQLite/blob mutations.
    * Must NOT re-enter methods on the same {@link NativeEngineHost} handle (the
@@ -153,6 +157,34 @@ function defaultFillRandom(dest: Uint8Array): void {
   crypto.getRandomValues(dest);
 }
 
+function installInitialBlobKey(
+  callJson: (
+    method: string,
+    params?: Record<string, unknown>,
+  ) => Record<string, unknown>,
+  close: () => void,
+  options: NativeEngineOpenOptions,
+): void {
+  const blobEnc = resolveBlobEncryptionConfig(
+    options.blobEncryption,
+    defaultFillRandom,
+  );
+  try {
+    callJson("installBlobKey", {
+      ...(options.allowLocalSeeding === true
+        ? { allowLocalSeeding: true }
+        : {}),
+      blobKeyBase64: encodeBase64(blobEnc.key),
+      blobNamespace: blobEnc.namespace,
+    });
+  } catch (error) {
+    close();
+    throw error;
+  } finally {
+    blobEnc.key.fill(0);
+  }
+}
+
 function wrapEngineHandle(
   library: NativeLibrary,
   handle: bigint,
@@ -232,21 +264,7 @@ function wrapEngineHandle(
     }
   };
 
-  const blobEnc = resolveBlobEncryptionConfig(
-    options.blobEncryption,
-    defaultFillRandom,
-  );
-  try {
-    callJson("installBlobKey", {
-      blobKeyBase64: encodeBase64(blobEnc.key),
-      blobNamespace: blobEnc.namespace,
-    });
-  } catch (error) {
-    close();
-    throw error;
-  } finally {
-    blobEnc.key.fill(0);
-  }
+  installInitialBlobKey(callJson, close, options);
 
   const domain = createEngineDomainMethods(callJson, runtimePeerSeed);
   const sync = createEngineWasmSyncMethods(callJson, runtimePeerSeed);

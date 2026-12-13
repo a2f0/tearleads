@@ -286,6 +286,7 @@ impl WasmSyncRuntime {
                     watermark,
                     revalidation_revision,
                     root_crawl_id,
+                    started_refresh_epoch: self.root_refresh_epoch,
                     outcome: ParentLaneCrawlOutcome::default(),
                 },
             ))),
@@ -480,18 +481,5 @@ impl WasmSyncRuntime {
             .scheduler_mut()
             .settle_success(&page.admitted_key, page.admitted_token);
         self.engine.record_lane_refusal(&page.admitted_key, None);
-    }
-
-    fn fail_parent_lane(&mut self, page: &ParentLanePageState, now_ms: u64, err: &SyncError) {
-        if let Some(crawl_id) = page.root_crawl_id {
-            self.engine.realtime_mut().record_reconnect_crawl_finished(
-                crawl_id,
-                ReconnectRefreshOutcome::Retry,
-                false,
-                now_ms,
-            );
-        }
-        self.on_parent_lane_failed(page.parent_id.as_deref());
-        self.fail_live_lane(&page.admitted_key, page.admitted_token, now_ms, err);
     }
 }

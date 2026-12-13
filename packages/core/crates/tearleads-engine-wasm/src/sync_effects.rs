@@ -34,6 +34,7 @@ pub(crate) struct ParentLanePageState {
     pub(crate) watermark: Option<SyncWatermarkWire>,
     pub(crate) revalidation_revision: String,
     pub(crate) root_crawl_id: Option<u64>,
+    pub(crate) started_refresh_epoch: u64,
     pub(crate) outcome: ParentLaneCrawlOutcome,
 }
 

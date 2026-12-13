@@ -10,8 +10,8 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
-    delete_container_on_server, delete_local_only_container, purge_container_tree_local,
-    purge_container_tree_remote, purge_requires_remote_sync,
+    delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
+    purge_container_tree_local, purge_container_tree_remote, purge_requires_remote_sync,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
@@ -210,6 +210,11 @@ pub(crate) fn cmd_delete_container<H: EngineHostCallbacks>(
             "deleted": true,
             "deletedAt": null,
         }));
+    }
+    {
+        let mut storage = HostStoragePort::new(host);
+        let _ = ensure_container_locally_empty(&mut storage, container_id)
+            .map_err(|e| ("invalid_input", e.to_string()))?;
     }
     let now_ms = host.now_ms();
     let now_iso = format_epoch_ms_iso(now_ms);

@@ -83,7 +83,7 @@ fn minimal_continuity_assets() -> Value {
     })
 }
 
-fn install_blob_key(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+fn install_blob_key(host: &NativeCallbackHost, state: &mut WasmEngineState, allow_seed: bool) {
     let key = [0x3C_u8; 32];
     let _ = call_ok(
         host,
@@ -92,6 +92,7 @@ fn install_blob_key(host: &NativeCallbackHost, state: &mut WasmEngineState) {
         &json!({
             "blobKeyBase64": encode_canonical_base64(&key),
             "blobNamespace": "seed-test-ns",
+            "allowLocalSeeding": allow_seed,
         }),
     );
 }
@@ -372,33 +373,54 @@ fn container_move_structural_refusal_reverts_and_records_sync_notice() {
     assert_eq!(notices[0].refusal_code, "container_cycle");
 }
 
+fn assert_default_seed_blocked_and_non_escalatable(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    seed_params: &Value,
+) {
+    let denied = call_cmd(host, state, "seedLocalContinuity", seed_params);
+    assert_eq!(denied["ok"], false);
+    assert_eq!(denied["code"], "local_seeding_disabled");
+    let esc = call_cmd(
+        host,
+        state,
+        "installBlobKey",
+        &json!({ "blobKeyBase64": encode_canonical_base64(&[0x3C_u8; 32]), "blobNamespace": "seed-test-ns", "allowLocalSeeding": true }),
+    );
+    assert_eq!(esc["ok"], false);
+    assert_eq!(esc["code"], "local_seeding_disabled");
+}
+
 #[test]
 fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    install_blob_key(&host, &mut state);
+    install_blob_key(&host, &mut state, false);
     upsert_root(&host, &mut state);
 
     let actor = LiveActor::new(17, ORG_ID, USER_ID, "dev-seed-1");
     let signing_sk_b64 = encode_canonical_base64(&actor.author.signer_secret_key);
     let assets = minimal_continuity_assets();
+    let seed_params = json!({ "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID, "signingPrivateKeyBase64": signing_sk_b64, "assets": assets });
+    assert_default_seed_blocked_and_non_escalatable(&host, &mut state, &seed_params);
 
-    let seeded = call_ok(
-        &host,
-        &mut state,
-        "seedLocalContinuity",
-        &json!({
-            "organizationId": ORG_ID,
-            "rootId": ROOT_ID,
-            "writerUserId": USER_ID,
-            "signingPrivateKeyBase64": signing_sk_b64,
-            "assets": assets,
-        }),
+    let _ = call_ok(&host, &mut state, "clearSession", &json!({}));
+    install_blob_key(&host, &mut state, true);
+    state.primary_doc_cache.insert(
+        ROOT_ID.to_owned(),
+        "fp".to_owned(),
+        Some("stale".to_owned()),
     );
+
+    let seeded = call_ok(&host, &mut state, "seedLocalContinuity", &seed_params);
     assert!(seeded["documentsCreated"].as_u64().unwrap() >= 3);
     assert!(seeded["foldersCreated"].as_u64().unwrap() >= 1);
     assert_eq!(seeded["attachmentsWritten"], 1);
+    assert!(matches!(
+        state.primary_doc_cache.get(ROOT_ID, "fp"),
+        crate::session_state::PrimaryDocCacheLookup::Miss
+    ));
 
     // Verification passes against untampered seeded DB + encrypted blobs!
     let verified = call_ok(

@@ -53,7 +53,7 @@ pub(crate) fn dispatch_mutation_or_seed_method<H: EngineHostCallbacks>(
         "relinkDocument" => Some(cmd_relink_document(host, state, params)),
         "restoreDocumentContent" => Some(cmd_restore_document_content(host, state, params)),
         "seedLocalContinuity" => Some(cmd_seed_local_continuity(host, state, params)),
-        "seedLocalSyncRefusals" => Some(cmd_seed_local_sync_refusals(host, params)),
+        "seedLocalSyncRefusals" => Some(cmd_seed_local_sync_refusals(host, state, params)),
         "seedVerifyLocal" => Some(cmd_seed_verify_local(host, state, params)),
         _ => None,
     }
@@ -200,6 +200,7 @@ pub(crate) fn cmd_ensure_system_container<H: EngineHostCallbacks>(
         "created": res.action == EnsureSystemContainerAction::Created,
         "promoted": res.action == EnsureSystemContainerAction::Promoted,
         "intentEnqueued": res.intent_enqueued,
+        "metadataUpdated": res.metadata_updated,
     }))
 }
 

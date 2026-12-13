@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentSyncStatus, list_all_local_intents,
@@ -42,6 +42,21 @@ pub(crate) fn upsert_synced_ctr(
     );
 }
 
+fn empty_parent_page(lane: &str) -> Value {
+    json!({ "results": [{ "laneId": lane, "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null } }] })
+}
+
+fn first_http_body_utf8(status: &Value) -> String {
+    let b64 = status["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "sendHttp")
+        .and_then(|e| e["bodyBase64"].as_str())
+        .unwrap();
+    String::from_utf8(decode_canonical_base64(b64).unwrap()).unwrap()
+}
+
 #[test]
 fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
     let (host, mut state, _actor) = setup_authed_engine(false);
@@ -55,13 +70,7 @@ fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
     );
     assert_eq!(s1["rootRefreshInProgress"], true);
     let (req1, _, _, _) = find_http_effect(&s1).expect("root lane crawl");
-    let s2 = deliver_http_json(
-        &host,
-        &mut state,
-        req1,
-        200,
-        &json!({ "results": [{ "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null } }] }),
-    );
+    let s2 = deliver_http_json(&host, &mut state, req1, 200, &empty_parent_page("root"));
     assert_eq!(s2["rootListingConfirmed"], false);
     assert_eq!(s2["rootRefreshInProgress"], true);
     let (req2, _, _, _) = find_http_effect(&s2).expect("active root child lane crawl");
@@ -70,7 +79,7 @@ fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
         &mut state,
         req2,
         200,
-        &json!({ "results": [{ "laneId": format!("parent:{ROOT_ID}"), "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null } }] }),
+        &empty_parent_page(&format!("parent:{ROOT_ID}")),
     );
     assert_eq!(s3["rootListingConfirmed"], true);
     assert_eq!(s3["rootListingConfirmedGeneration"], 1);
@@ -309,14 +318,7 @@ fn fresh_device_root_refresh_discovers_root_and_crawls_child_listing() {
         url2.contains("/containers/parent-lanes/query"),
         "url={url2}"
     );
-    let body_b64 = s2["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "sendHttp")
-        .and_then(|e| e["bodyBase64"].as_str())
-        .unwrap();
-    let req2_body = String::from_utf8(decode_canonical_base64(body_b64).unwrap()).unwrap();
+    let req2_body = first_http_body_utf8(&s2);
     assert!(
         req2_body.contains(&format!("parent:{fresh_root}")),
         "expected parent:{fresh_root} in {req2_body}"
@@ -327,12 +329,7 @@ fn fresh_device_root_refresh_discovers_root_and_crawls_child_listing() {
         &mut state,
         req2,
         200,
-        &json!({
-            "results": [{
-                "laneId": format!("parent:{fresh_root}"),
-                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
-            }]
-        }),
+        &empty_parent_page(&format!("parent:{fresh_root}")),
     );
     assert_eq!(s3["rootListingConfirmed"], true);
     assert_eq!(s3["rootListingConfirmedGeneration"], 1);
@@ -404,14 +401,7 @@ fn cancel_move_and_structural_revert_refuse_cycles() {
         url.contains("/containers/writer-projections/query"),
         "url={url}"
     );
-    let b64 = cur["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "sendHttp")
-        .and_then(|e| e["bodyBase64"].as_str())
-        .unwrap();
-    let req_body = String::from_utf8(decode_canonical_base64(b64).unwrap()).unwrap();
+    let req_body = first_http_body_utf8(&cur);
     assert!(
         req_body.contains(a_id),
         "expected A projection fetch, got {req_body}"
@@ -447,4 +437,44 @@ fn cancel_move_and_structural_revert_refuse_cycles() {
         .expect("A move intent must stay parked rather than creating cycle");
     assert_eq!(a_intent.sync_status, LocalIntentSyncStatus::Blocked);
     assert_eq!(a_intent.failure_code.as_deref(), Some("path_too_deep"));
+}
+
+#[test]
+fn stale_inflight_root_crawl_ignored_by_refresh_epoch() {
+    for (stale_fails, confirm_child) in [(true, true), (false, false)] {
+        let (host, mut state, _actor) = setup_authed_engine(false);
+        upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
+        let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+        let (stale_req, _, _, _) =
+            find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({})))
+                .expect("epoch-0 root crawl");
+        let started = call_ok(
+            &host,
+            &mut state,
+            "syncRefreshRootLane",
+            &json!({ "confirmRootChildListing": confirm_child, "organizationId": ORG_ID }),
+        );
+        assert_eq!(started["rootRefreshInProgress"], true);
+        let (code, body) = if stale_fails {
+            (500, json!({ "error": "stale" }))
+        } else {
+            (200, empty_parent_page("root"))
+        };
+        let mut cur = deliver_http_json(&host, &mut state, stale_req, code, &body);
+        assert_eq!(cur["rootRefreshInProgress"], true);
+        assert_eq!(cur["rootListingConfirmed"], false);
+        for _ in 0..4 {
+            let Some((rid, _, _, _)) = find_http_effect(&cur) else {
+                break;
+            };
+            let lane = if first_http_body_utf8(&cur).contains(ROOT_ID) {
+                format!("parent:{ROOT_ID}")
+            } else {
+                "root".to_owned()
+            };
+            cur = deliver_http_json(&host, &mut state, rid, 200, &empty_parent_page(&lane));
+        }
+        assert_eq!(cur["rootListingConfirmed"], true);
+        assert_eq!(cur["rootRefreshInProgress"], false);
+    }
 }

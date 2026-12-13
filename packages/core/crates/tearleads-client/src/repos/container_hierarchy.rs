@@ -172,17 +172,24 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
            )"#,
         r#"DELETE FROM "local_intents"
            WHERE lane != 'document.placement' AND (subject_id = ?1 OR target_container_id = ?1)"#,
+        r#"UPDATE "local_intents" SET source_container_id = NULL WHERE source_container_id = ?1"#,
         r#"UPDATE "local_intents"
-           SET target_container_id = (
-             SELECT container_id FROM "document_intent_link_targets"
-             WHERE intent_id = "local_intents".id
-             ORDER BY CASE operation WHEN 'link' THEN 0 ELSE 1 END, container_id LIMIT 1
+           SET target_container_id = COALESCE(
+             (SELECT container_id FROM "document_intent_link_targets"
+              WHERE intent_id = "local_intents".id AND operation = 'link'
+              ORDER BY container_id LIMIT 1),
+             (SELECT container_id FROM "document_container_projection"
+              WHERE document_id = "local_intents".subject_id AND container_id != ?1
+              ORDER BY container_id LIMIT 1)
            )
            WHERE lane = 'document.placement' AND target_container_id = ?1
-             AND EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id)"#,
+             AND EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id)
+             AND (
+               EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id AND operation = 'link')
+               OR EXISTS (SELECT 1 FROM "document_container_projection" WHERE document_id = "local_intents".subject_id AND container_id != ?1)
+             )"#,
         r#"DELETE FROM "local_intents"
-           WHERE lane = 'document.placement' AND target_container_id = ?1
-             AND NOT EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id)"#,
+           WHERE lane = 'document.placement' AND target_container_id = ?1"#,
     ] {
         let _ = tx.exec(&SqlQuery {
             sql: sql.to_owned(),
@@ -196,6 +203,54 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
                       AND NOT EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = ?1)"#
                 .to_owned(),
             bindings: vec![SqlValue::Text(intent_id)],
+        })?;
+    }
+    Ok(())
+}
+
+/// Repoints `document_projection.container_id` and `contact_projection.container_id`
+/// for `local_id` to `surviving_container_id` whenever its current primary
+/// container is in `removed_containers` (e.g. after unlinking a multi-linked
+/// document from a subtree being purged or emptied from Trash).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] on SQLite failure.
+pub fn repoint_unlinked_doc_primary<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    removed_containers: &BTreeSet<String>,
+    surviving_container_id: &str,
+    now_iso: &str,
+) -> Result<(), RepoError> {
+    let current = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT container_id FROM "document_projection" WHERE local_id = ?1 LIMIT 1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(local_id.to_owned())],
+        })?
+        .rows
+        .first()
+        .and_then(|r| match r.columns.get("container_id") {
+            Some(SqlValue::Text(c)) => Some(c.clone()),
+            _ => None,
+        });
+    if current
+        .as_deref()
+        .is_some_and(|c| !removed_containers.contains(c))
+    {
+        return Ok(());
+    }
+    for sql in [
+        r#"UPDATE "document_projection" SET container_id = ?2, updated_at = ?3 WHERE local_id = ?1"#,
+        r#"UPDATE "contact_projection" SET container_id = ?2, updated_at = ?3 WHERE local_id = ?1"#,
+    ] {
+        let _ = storage.exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: vec![
+                SqlValue::Text(local_id.to_owned()),
+                SqlValue::Text(surviving_container_id.to_owned()),
+                SqlValue::Text(now_iso.to_owned()),
+            ],
         })?;
     }
     Ok(())

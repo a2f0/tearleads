@@ -67,6 +67,7 @@ mod sync_intent_lanes;
 mod sync_intent_select;
 mod sync_lanes;
 mod sync_realtime;
+mod sync_root_refresh;
 mod sync_runtime;
 mod sync_state;
 mod sync_step_lanes;

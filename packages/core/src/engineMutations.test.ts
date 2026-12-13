@@ -215,7 +215,25 @@ describe("@tearleads/core Wave 7A device-first mutations and local seed", () => 
   test.if(isNativeLibraryAvailable())(
     "executes relinkDocument, restoreDocumentContent, syncRefreshRootLane, and local seed + verify",
     () => {
+      const defaultEngine = openNativeMemoryEngine({
+        runtimePeerSeed: "ts-seed-default-denied",
+      });
+      try {
+        defaultEngine.migrateSchema();
+        expect(() =>
+          defaultEngine.seedLocalSyncRefusals({
+            organizationId: "11111111-2222-4333-8444-555555555555",
+            rootId: "10000000-0000-4000-8000-000000000001",
+            signingPrivateKeyBase64: encodeBase64(
+              new Uint8Array(64).fill(0x21),
+            ),
+          }),
+        ).toThrow(/local seeding commands are disabled/i);
+      } finally {
+        defaultEngine.close();
+      }
       const engine = openNativeMemoryEngine({
+        allowLocalSeeding: true,
         blobEncryption: {
           key: new Uint8Array(32).fill(0x6b),
           namespace: "ts-seed-ns",

@@ -29,6 +29,12 @@ export interface CreateEngineWasmHostOptions {
    * single random UUID for this host instance.
    */
   readonly runtimePeerSeed?: string;
+  /**
+   * Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`,
+   * `seedLocalSyncRefusals`) on this engine instance. Defaults to `false` and
+   * cannot be escalated to `true` after initialization.
+   */
+  readonly allowLocalSeeding?: boolean;
   readonly nowMs?: () => number;
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
 }

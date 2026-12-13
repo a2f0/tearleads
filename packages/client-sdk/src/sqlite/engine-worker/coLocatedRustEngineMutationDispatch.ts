@@ -12,6 +12,20 @@ import type {
 import { kickActiveSyncAfterWrite } from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
+export function assertLocalSeedingAllowed(
+  method: string,
+  allowLocalSeeding: boolean | undefined,
+): void {
+  if (
+    (method === "seedLocalContinuity" || method === "seedLocalSyncRefusals") &&
+    allowLocalSeeding !== true
+  ) {
+    throw new Error(
+      `Local seeding command '${method}' is disabled on this engine transport; opt in via allowLocalSeeding: true.`,
+    );
+  }
+}
+
 export type MutationDispatchResult =
   | CoLocatedRustEngineMutationResultPayload
   | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
@@ -102,7 +116,7 @@ function dispatchContainerMutation<M extends "sync" | "async">(
       return kickAndWrap(
         ops,
         engine.ensureSystemContainer(request.params),
-        (r) => r.intentEnqueued || !r.created,
+        (r) => r.intentEnqueued || r.promoted || r.metadataUpdated,
         (result) => ({ kind: "systemContainerEnsured", result }),
       );
     case "renameContainer":

@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort,
 };
-use tearleads_client::repos::container_hierarchy::cleanup_intents_for_deleted_container;
+use tearleads_client::repos::container_hierarchy::{
+    cleanup_intents_for_deleted_container, repoint_unlinked_doc_primary,
+};
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, delete_containers_cascade, get_container,
     list_all_containers, record_container_tombstone,
@@ -184,24 +186,20 @@ fn teardown_container_local<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Deletes a single local-only container (refusing if synced, root, or non-empty).
+/// Ensures `container_id` exists, is not a root container, and has no local
+/// child containers or local document links before deleting it.
 ///
 /// # Errors
-/// Returns [`SyncError`] if preconditions fail or SQLite errors.
-pub fn delete_local_only_container<S: StoragePort + ?Sized>(
+/// Returns [`SyncError`] if missing, root, non-empty, or SQLite fails.
+pub fn ensure_container_locally_empty<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
-) -> Result<DeleteContainerOutcome, SyncError> {
+) -> Result<ContainerRecord, SyncError> {
     let container = get_container(storage, container_id)?
         .ok_or_else(|| SyncError::Protocol(format!("container '{container_id}' not found")))?;
     if container.parent_id.is_none() {
         return Err(SyncError::Protocol(format!(
             "cannot delete root container '{container_id}'"
-        )));
-    }
-    if container.server_created_at.is_some() {
-        return Err(SyncError::Protocol(format!(
-            "container '{container_id}' is synced and requires remote deletion"
         )));
     }
     let (_, kids) = collect_subtree_containers_leaf_first(storage, container_id, true)?;
@@ -215,6 +213,23 @@ pub fn delete_local_only_container<S: StoragePort + ?Sized>(
     if !collect_documents_in_containers(storage, &scope)?.is_empty() {
         return Err(SyncError::Protocol(format!(
             "container '{container_id}' is not empty (has documents); use purgeContainer"
+        )));
+    }
+    Ok(container)
+}
+
+/// Deletes a single local-only container (refusing if synced, root, or non-empty).
+///
+/// # Errors
+/// Returns [`SyncError`] if preconditions fail or SQLite errors.
+pub fn delete_local_only_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<DeleteContainerOutcome, SyncError> {
+    let container = ensure_container_locally_empty(storage, container_id)?;
+    if container.server_created_at.is_some() {
+        return Err(SyncError::Protocol(format!(
+            "container '{container_id}' is synced and requires remote deletion"
         )));
     }
     teardown_container_local(storage, container_id, None)?;
@@ -242,6 +257,7 @@ pub fn delete_container_on_server<
     now_iso: &str,
 ) -> Result<DeleteContainerOutcome, SyncError> {
     validate_path_segment(container_id, "containerId")?;
+    let _ = ensure_container_locally_empty(storage, container_id)?;
     let path = match required_ancestor_id.filter(|s| !s.is_empty()) {
         Some(anc) => {
             validate_path_segment(anc, "requiredAncestorId")?;
@@ -442,6 +458,15 @@ where
             )?;
             purged_document_count += 1;
         } else {
+            if let Some(surviving) = outside.first() {
+                repoint_unlinked_doc_primary(
+                    storage,
+                    &doc.local_id,
+                    &doc_scope,
+                    surviving,
+                    now_iso,
+                )?;
+            }
             unlinked_document_count += 1;
         }
     }

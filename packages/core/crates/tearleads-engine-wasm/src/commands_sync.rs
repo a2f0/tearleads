@@ -59,7 +59,9 @@ pub(crate) fn cmd_install_blob_key(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
+    let allow_local_seeding = opt_bool(params, "allowLocalSeeding", false)?;
     let (key, namespace) = decode_blob_key_params(params)?;
+    state.latch_local_seeding_policy(allow_local_seeding)?;
     state.install_blob_encryption(key, namespace);
     Ok(json!({ "installed": true }))
 }

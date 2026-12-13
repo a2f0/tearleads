@@ -222,7 +222,10 @@ impl SyncEngine {
             SyncLaneKind::ContainerDocuments { container_id } => {
                 self.execute_document_lane(deps, container_id, now_iso)
             }
-            SyncLaneKind::LocalIntents => Ok(true),
+            SyncLaneKind::LocalIntents => Err(SyncError::Protocol(
+                "local-intents lane replay requires the step-driven intent replay runtime"
+                    .to_owned(),
+            )),
             SyncLaneKind::MetadataDocumentSync {
                 container_id,
                 document_id,

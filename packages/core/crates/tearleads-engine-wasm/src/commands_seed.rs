@@ -90,12 +90,25 @@ fn parse_memory_assets(params: &Value) -> Result<MemoryAssetSource, (&'static st
     Ok(source)
 }
 
+fn require_local_seeding_enabled(state: &WasmEngineState) -> Result<(), (&'static str, String)> {
+    if state.local_seeding_enabled() {
+        Ok(())
+    } else {
+        Err((
+            "local_seeding_disabled",
+            "local seeding commands are disabled on this engine instance; opt in via allowLocalSeeding: true"
+                .to_owned(),
+        ))
+    }
+}
+
 #[inline(never)]
 pub(crate) fn cmd_seed_local_continuity<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
+    require_local_seeding_enabled(state)?;
     let organization_id = req_str(params, "organizationId")?;
     let root_id = req_str(params, "rootId")?;
     let writer_user_id = req_str(params, "writerUserId")?;
@@ -124,6 +137,7 @@ pub(crate) fn cmd_seed_local_continuity<H: EngineHostCallbacks>(
         },
     )
     .map_err(|e| ("seed_error", e.to_string()))?;
+    state.primary_doc_cache.clear();
 
     let mut out = Map::with_capacity(11);
     out.insert("datasetSha256".to_owned(), Value::String(r.dataset_sha256));
@@ -154,8 +168,10 @@ pub(crate) fn cmd_seed_local_continuity<H: EngineHostCallbacks>(
 #[inline(never)]
 pub(crate) fn cmd_seed_local_sync_refusals<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
+    require_local_seeding_enabled(state)?;
     let organization_id = req_str(params, "organizationId")?;
     let root_id = req_str(params, "rootId")?;
     let target_folder_id = opt_str(params, "targetFolderId")?.unwrap_or(root_id);
@@ -176,6 +192,7 @@ pub(crate) fn cmd_seed_local_sync_refusals<H: EngineHostCallbacks>(
         },
     )
     .map_err(|e| ("seed_error", e.to_string()))?;
+    state.primary_doc_cache.clear();
 
     let mut out = Map::with_capacity(7);
     out.insert(

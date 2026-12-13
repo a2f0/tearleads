@@ -361,6 +361,8 @@ fn write_relink_projections<S: StoragePort + ?Sized>(
     if let Some(doc_id) = server_doc_id {
         replace_document_container_links(tx, doc_id, next_link_refs, now_iso)?;
     } else {
+        // Clear any legacy local_id-keyed link row written by `saveDocument` so
+        // the old container does not linger in `document_container_projection`.
         replace_document_container_links(tx, local_id, &[], now_iso)?;
     }
     Ok(())

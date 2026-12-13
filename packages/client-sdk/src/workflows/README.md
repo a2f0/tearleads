@@ -654,10 +654,11 @@ document mutations (`createChildContainer`, `ensureSystemContainer`,
 `renameContainer`, `setContainerIcon`, `moveContainer`, `cancelContainerMove`,
 `discardBlockedContainerCreate`, `deleteContainer`, `purgeContainer`,
 `emptyTrash`, `relinkDocument`, `restoreDocumentContent`), confirmed root
-listing refresh (`syncRefreshRootLane`), and local seeding/verification
-(`seedLocalContinuity`, `seedVerifyLocal`, plus dev/test-only
-`seedLocalSyncRefusals` which writes refusal fixtures directly into the open
-local SQLite store); `@tearleads/client-sdk/sqlite`
+listing refresh (`syncRefreshRootLane`), and opt-in local seeding/verification
+(`seedVerifyLocal`, plus `seedLocalContinuity` and `seedLocalSyncRefusals` which
+are disabled by default at both the transport boundary and Rust engine policy
+unless the host is constructed with `allowLocalSeeding: true`);
+`@tearleads/client-sdk/sqlite`
 exports `deleteBrowserRustEngineDatabase` (and
 `DeleteBrowserRustEngineDatabaseOptions`) for unopened OPFS vault purges.
 

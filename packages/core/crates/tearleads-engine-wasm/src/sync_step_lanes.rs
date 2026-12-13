@@ -167,11 +167,13 @@ impl WasmSyncRuntime {
         now_ms: u64,
     ) {
         if page.outcome.lane_failure.is_some() {
-            self.on_parent_lane_failed(page.parent_id.as_deref());
+            self.on_parent_lane_failed(page.parent_id.as_deref(), page.started_refresh_epoch);
             return;
         }
-        let crawl_discovered =
-            page.parent_id.is_none() && self.root_listing_refresh.should_crawl_discovered_roots();
+        let crawl_discovered = page.parent_id.is_none()
+            && self
+                .root_listing_refresh
+                .should_crawl_discovered_roots_for(page.started_refresh_epoch);
         let discovered_root_ids =
             if page.parent_id.is_none() && !page.outcome.hydrated_container_ids.is_empty() {
                 let org_filter = self
@@ -197,6 +199,7 @@ impl WasmSyncRuntime {
             };
         self.transition_root_refresh(RootListingRefreshEvent::ParentLaneSucceeded {
             parent_id: page.parent_id.clone(),
+            lane_refresh_epoch: page.started_refresh_epoch,
             discovered_root_ids: discovered_root_ids.clone(),
             confirmed_at: format_epoch_ms_iso(now_ms),
         });
@@ -211,10 +214,44 @@ impl WasmSyncRuntime {
         }
     }
 
-    pub(crate) fn on_parent_lane_failed(&mut self, parent_id: Option<&str>) {
+    pub(crate) fn on_parent_lane_failed(
+        &mut self,
+        parent_id: Option<&str>,
+        lane_refresh_epoch: u64,
+    ) {
         self.transition_root_refresh(RootListingRefreshEvent::ParentLaneFailed {
             parent_id: parent_id.map(str::to_owned),
+            lane_refresh_epoch,
         });
+    }
+
+    pub(crate) fn fail_parent_lane(
+        &mut self,
+        page: &crate::sync_effects::ParentLanePageState,
+        now_ms: u64,
+        err: &SyncError,
+    ) {
+        if let Some(crawl_id) = page.root_crawl_id {
+            self.engine.realtime_mut().record_reconnect_crawl_finished(
+                crawl_id,
+                tearleads_client::subsystems::containers::ReconnectRefreshOutcome::Retry,
+                false,
+                now_ms,
+            );
+        }
+        self.on_parent_lane_failed(page.parent_id.as_deref(), page.started_refresh_epoch);
+        if page.started_refresh_epoch < self.root_refresh_epoch
+            && self.root_listing_refresh.is_refresh_in_progress()
+        {
+            // Superseded pre-refresh crawl failed: release the token without
+            // imposing failure backoff on the fresh refresh epoch's crawl.
+            self.engine
+                .scheduler_mut()
+                .settle_success(&page.admitted_key, page.admitted_token);
+            self.engine.request_container_crawl(page.parent_id.clone());
+            return;
+        }
+        self.fail_live_lane(&page.admitted_key, page.admitted_token, now_ms, err);
     }
 
     pub(crate) fn refresh_root_lane<H: EngineHostCallbacks>(
@@ -244,7 +281,9 @@ impl WasmSyncRuntime {
                 }
             }
         }
+        self.root_refresh_epoch = self.root_refresh_epoch.saturating_add(1);
         self.transition_root_refresh(RootListingRefreshEvent::BeginRefresh {
+            refresh_epoch: self.root_refresh_epoch,
             confirm_child_listing: confirm_root_child_listing,
             include_child_listing: confirm_root_child_listing || include_active_root_child_lane,
             organization_id: organization_id.map(str::to_owned),

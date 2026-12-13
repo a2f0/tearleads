@@ -6,6 +6,7 @@ import {
   indexEngineSliceRevisions,
   unwrapEngineResponseEnvelope,
 } from "@tearleads/core/engine-wasm";
+import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type {
   CoLocatedRustSyncEffectRunner,
@@ -57,6 +58,8 @@ export interface CreateRemoteEngineTransportOptions {
    * Closes the transport and drains queued work before invoking the callback.
    */
   readonly deleteDatabase?: (() => Promise<void> | void) | undefined;
+  /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). Defaults to `false`. */
+  readonly allowLocalSeeding?: boolean | undefined;
 }
 
 const DEFAULT_CLOSE_TIMEOUT_MS = 5000;
@@ -236,16 +239,17 @@ export function createRemoteEngineTransport(
         }
       : {}),
     execute(command: EngineClientCommand): Promise<EngineClientCommandResult> {
-      return runSerialized(() =>
-        executeRemoteCommand(
+      return runSerialized(async () => {
+        assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);
+        return executeRemoteCommand(
           engine,
           command,
           pushHub,
           batcher,
           syncRunner,
           () => closed,
-        ),
-      );
+        );
+      });
     },
     subscribePushEvents(handlers) {
       return pushHub.subscribe(handlers);

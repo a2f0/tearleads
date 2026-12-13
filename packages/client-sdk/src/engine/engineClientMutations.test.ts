@@ -4,8 +4,10 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
+import { dispatchExtraEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineExtraDispatch";
 import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
+import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import { createEngineClient } from "./engineClient";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
@@ -278,15 +280,43 @@ describe("EngineClient Wave 7A mutations, seed, protocol validators, and direct/
 
       for (const mode of ["direct", "remote"] as const) {
         const host = openNativeMemoryEngine({
+          allowLocalSeeding: true,
           blobEncryption: {
             key: new Uint8Array(32).fill(0x77),
             namespace: `sdk-${mode}-ns`,
           },
           runtimePeerSeed: `sdk-${mode}-peer`,
         });
+        const defaultTransport =
+          mode === "direct"
+            ? createDirectEngineTransport(host)
+            : createRemoteEngineTransport(
+                { callRawJson: async (raw) => host.callRawJson(raw) },
+                { runtimePeerSeed: `sdk-${mode}-peer` },
+              );
+        const defaultClient = createEngineClient(defaultTransport);
+        try {
+          await expect(
+            defaultClient.dispatch({
+              method: "seedLocalContinuity",
+              params: {
+                assets,
+                organizationId: orgId,
+                rootId,
+                signingPrivateKeyBase64: signingKey,
+                writerUserId: "user-sdk-1",
+              },
+            }),
+          ).rejects.toThrow(/allowLocalSeeding/i);
+        } finally {
+          await defaultClient.close();
+        }
         const transport =
           mode === "direct"
-            ? createDirectEngineTransport(host, { closeHostOnClose: true })
+            ? createDirectEngineTransport(host, {
+                allowLocalSeeding: true,
+                closeHostOnClose: true,
+              })
             : createRemoteEngineTransport(
                 {
                   async callRawJson(raw) {
@@ -296,7 +326,10 @@ describe("EngineClient Wave 7A mutations, seed, protocol validators, and direct/
                     host.close();
                   },
                 },
-                { runtimePeerSeed: `sdk-${mode}-peer` },
+                {
+                  allowLocalSeeding: true,
+                  runtimePeerSeed: `sdk-${mode}-peer`,
+                },
               );
         const client = createEngineClient(transport);
         try {
@@ -358,6 +391,103 @@ describe("EngineClient Wave 7A mutations, seed, protocol validators, and direct/
         } finally {
           await client.close();
         }
+      }
+    },
+  );
+
+  test.skipIf(!isNativeLibraryAvailable())(
+    "routes co-located worker mutations, skips no-op ensureSystemContainer sync kick, and forwards syncRunner.applyStatus",
+    () => {
+      const host = openNativeMemoryEngine({
+        blobEncryption: {
+          key: new Uint8Array(32).fill(0x41),
+          namespace: "worker-dispatch-ns",
+        },
+        runtimePeerSeed: "worker-dispatch-peer",
+      });
+      try {
+        host.migrateSchema();
+        const orgId = "11111111-2222-4333-8444-555555555555";
+        const rootId = "10000000-0000-4000-8000-000000000001";
+        host.upsertContainer({
+          displayName: "Root",
+          effectiveAccessLevel: "admin",
+          id: rootId,
+          organizationId: orgId,
+          serverCreatedAt: "2026-04-07T00:00:00.000Z",
+        });
+        host.syncInit({
+          apiOrigin: "https://api.example",
+          deviceId: "dev-worker-1",
+          userId: "user-worker-1",
+        });
+        host.syncSetSession({
+          issuedAtMs: Date.now(),
+          token: "tok-worker-1",
+          userId: "user-worker-1",
+        });
+
+        const appliedStatuses: number[] = [];
+        const syncRunner = {
+          applyStatus(status: {
+            readonly rootListingConfirmedGeneration: number;
+          }) {
+            appliedStatuses.push(status.rootListingConfirmedGeneration);
+          },
+          isSyncActive: () => true,
+        } as unknown as CoLocatedRustSyncEffectRunner;
+
+        const created = dispatchExtraEngineCommand(
+          host,
+          {
+            method: "createChildContainer",
+            params: {
+              name: "WorkerFolder",
+              organizationId: orgId,
+              parentId: rootId,
+            },
+          },
+          syncRunner,
+        );
+        expect(created?.kind).toBe("childContainerCreated");
+        expect(appliedStatuses.length).toBeGreaterThanOrEqual(1);
+
+        const ensureParams = {
+          deferRemoteSync: true,
+          name: "Contacts",
+          organizationId: orgId,
+          parentId: rootId,
+          systemSlot: "contacts",
+        };
+        expect(
+          dispatchExtraEngineCommand(
+            host,
+            { method: "ensureSystemContainer", params: ensureParams },
+            syncRunner,
+          )?.kind,
+        ).toBe("systemContainerEnsured");
+        const countBeforeNoop = appliedStatuses.length;
+        expect(
+          dispatchExtraEngineCommand(
+            host,
+            { method: "ensureSystemContainer", params: ensureParams },
+            syncRunner,
+          )?.kind,
+        ).toBe("systemContainerEnsured");
+        expect(appliedStatuses.length).toBe(countBeforeNoop);
+
+        const refreshed = dispatchExtraEngineCommand(
+          host,
+          {
+            method: "syncRefreshRootLane",
+            options: { confirmRootChildListing: true },
+          },
+          syncRunner,
+        );
+        expect(refreshed?.kind).toBe("syncStatus");
+        expect(appliedStatuses.length).toBe(countBeforeNoop + 1);
+      } finally {
+        host.close();
       }
     },
   );

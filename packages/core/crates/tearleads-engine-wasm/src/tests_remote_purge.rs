@@ -7,7 +7,9 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::containers::{get_container, get_container_tombstone};
-use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_client::repos::documents::{
+    get_document_projection, replace_document_container_links,
+};
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
@@ -32,8 +34,8 @@ use crate::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
-    LiveActor, build_container_fixture, build_doc_projection_fixture, call_ok, deliver_http_json,
-    find_http_effect,
+    LiveActor, build_container_fixture, build_doc_projection_fixture, call_cmd, call_ok,
+    deliver_http_json, find_http_effect,
 };
 use crate::tests_mutations::ROOT_ID;
 
@@ -374,6 +376,16 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         [trash_id, keep_f, parent_f, child_f, doc_shared, doc_only],
     );
 
+    // Remote deleteContainer on a non-empty synced folder must refuse locally before HTTP.
+    let non_empty_del = call_cmd(
+        &host,
+        &mut state,
+        "deleteContainer",
+        &json!({ "containerId": parent_f }),
+    );
+    assert_eq!(non_empty_del["ok"], false);
+    assert_eq!(non_empty_del["code"], "invalid_input");
+
     let shared_proj =
         build_multi_ctr_doc_projection(&host, ORG_ID, &[child_f, keep_f], doc_shared, &actor);
     let only_proj = build_doc_projection_fixture(&host, ORG_ID, child_f, doc_only, &actor);
@@ -416,31 +428,55 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
     ));
     let mut storage = HostStoragePort::new(&host);
     assert!(get_container(&mut storage, trash_id).unwrap().is_some());
+    let shared_ctr = get_document_projection(&mut storage, "l-shared")
+        .unwrap()
+        .unwrap()
+        .container_id;
+    assert_eq!(shared_ctr.as_deref(), Some(keep_f));
     for id in [child_f, parent_f] {
         assert!(get_container(&mut storage, id).unwrap().is_none());
         assert!(get_container_tombstone(&mut storage, id).unwrap().is_some());
     }
     assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
-
-    // Also verify remote purgeContainer deletes the target container itself (not kept).
-    let purge_f = "20000000-0000-4000-8000-000000000054";
-    upsert_synced_ctr(&host, &mut state, purge_f, Some(ROOT_ID), "PurgeMe", None);
-    let p_start = call_ok(
+    assert_remote_purge_deletes_target(
         &host,
         &mut state,
+        &shared_proj,
+        &only_proj.projection,
+        &child_ctr_batch,
+        doc_shared,
+        doc_only,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assert_remote_purge_deletes_target(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    shared_proj: &Value,
+    only_proj: &Value,
+    child_ctr_batch: &Value,
+    doc_shared: &str,
+    doc_only: &str,
+) {
+    let purge_f = "20000000-0000-4000-8000-000000000054";
+    upsert_synced_ctr(host, state, purge_f, Some(ROOT_ID), "PurgeMe", None);
+    let p_start = call_ok(
+        host,
+        state,
         "purgeContainer",
         &json!({ "containerId": purge_f }),
     )["syncStatus"]
         .clone();
     let (p_end, p_ops) = drive_purge_tape(
-        &host,
-        &mut state,
+        host,
+        state,
         p_start,
         doc_shared,
         doc_only,
-        &shared_proj,
-        &only_proj.projection,
-        &child_ctr_batch,
+        shared_proj,
+        only_proj,
+        child_ctr_batch,
     );
     assert_eq!(p_end["lastWorkflowResult"]["ok"], true);
     assert!(
@@ -449,7 +485,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
             .any(|s| s.starts_with("DELETE:") && s.contains(purge_f))
     );
     assert!(
-        get_container(&mut HostStoragePort::new(&host), purge_f)
+        get_container(&mut HostStoragePort::new(host), purge_f)
             .unwrap()
             .is_none()
     );
