@@ -11,7 +11,7 @@ import {
   bootstrapInput,
   controlledRuns,
   renderController,
-} from "./systemBootstrapController.testUtils";
+} from "./systemBootstrapController.testFixtures";
 import type { SystemBootstrapRunInput } from "./systemBootstrapRun";
 
 afterEach(() => cleanup());

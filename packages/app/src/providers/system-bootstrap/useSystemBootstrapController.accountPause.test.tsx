@@ -4,7 +4,7 @@ import {
   bootstrapInput,
   controlledRuns,
   renderController,
-} from "./systemBootstrapController.testUtils";
+} from "./systemBootstrapController.testFixtures";
 
 afterEach(() => cleanup());
 
