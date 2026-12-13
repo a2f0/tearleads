@@ -102,6 +102,12 @@ pub(crate) fn apply_online_member_additions<
         folders,
         &mut targets,
     )?;
+    if !targets.is_empty() {
+        tracer.event(&format!(
+            "refreshing {} collaborative document(s)",
+            targets.len()
+        ));
+    }
     refresh_owner_collaborative_docs(
         store,
         owner_client,
@@ -139,7 +145,13 @@ pub(crate) fn apply_online_member_additions<
         file_edits: 0,
         moved_docs,
     };
-    for (author_contact_id, tasks) in tasks_by_author {
+    let total_authors = tasks_by_author.len();
+    for (idx, (author_contact_id, tasks)) in tasks_by_author.into_iter().enumerate() {
+        tracer.event(&format!(
+            "applying member additions for {author_contact_id} ({}/{total_authors}, {} task(s))",
+            idx + 1,
+            tasks.len()
+        ));
         let recovery_key = derive_member_recovery_key(scope.owner_signing_sk, &author_contact_id)?;
         let derived = derive_identity_from_phrase(&recovery_key)?;
         let (notes_done, files_done) =

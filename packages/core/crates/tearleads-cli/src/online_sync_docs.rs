@@ -8,6 +8,10 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_engine::crdt::encode_version_vector;
 use tearleads_engine::materializer::DocumentMaterializationInput;
+use tearleads_engine::sync::cited_paths::{
+    CitedPathFloors, build_authorizing_paths_evidence, collect_document_chain_genesis_first,
+    collect_projection_container_event_deps, record_document_chain_floors,
+};
 use tearleads_engine::sync::document_pull::{
     ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
     read_sendable_processed_cursor,
@@ -26,6 +30,7 @@ use tearleads_engine::sync::{SyncError, build_document_write_authorizations_for_
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
+use crate::online_sync_doc_paths::{build_doc_auth_evidence, resolve_document_event_paths};
 use crate::online_sync_keys::{SyncKeyContext, req_str};
 use crate::online_sync_wire::manifest_ref_obj;
 use crate::sync_transfer_folders::group_policy_refs_from_sync;
@@ -92,12 +97,42 @@ where
             },
             Ok,
         )?;
-    let doc_auth = build_doc_auth_evidence(
-        input.doc_manifest,
-        input.doc_kek_targets,
-        input.verified_paths,
-        keys.principal_policies_value(),
-    );
+    let group_policies = group_policy_refs_from_sync(keys);
+    let container_event_deps = collect_projection_container_event_deps(input.doc_projection);
+    let doc_auth = if input
+        .doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+    {
+        match build_document_write_authorizations_for_updates(
+            input.doc_projection,
+            &[],
+            &[],
+            &group_policies,
+        )?
+        .remove(&(mat.manifest_hash.clone(), target_hash.to_owned()))
+        {
+            Some(auth) => auth,
+            None => build_doc_auth_evidence(
+                input.doc_manifest,
+                input.doc_manifest_history,
+                input.doc_kek_targets,
+                input.verified_paths,
+                container_event_deps,
+                keys.principal_policies_value_at("referenced"),
+            )?,
+        }
+    } else {
+        build_doc_auth_evidence(
+            input.doc_manifest,
+            input.doc_manifest_history,
+            input.doc_kek_targets,
+            input.verified_paths,
+            container_event_deps,
+            keys.principal_policies_value_at("referenced"),
+        )?
+    };
     let mut auths = BTreeMap::new();
     let _ = auths.insert(
         (mat.manifest_hash.clone(), target_hash.to_owned()),
@@ -119,6 +154,72 @@ where
     Ok(doc_auth)
 }
 
+pub(crate) fn verify_document_manifest_chain<S, H, K>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    input: &PullVerifiedDocumentInput<'_>,
+) -> Result<tearleads_engine::sync::projections::VerifiedDocumentManifestSummary, CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let principal_policies = keys.principal_policies_value_at("referenced");
+    let chain =
+        collect_document_chain_genesis_first(input.doc_manifest, input.doc_manifest_history)?;
+    let container_event_deps = collect_projection_container_event_deps(input.doc_projection);
+    let mut floor_by_container_id: BTreeMap<String, Value> = BTreeMap::new();
+    let last_idx = chain.len().saturating_sub(1);
+    let mut prev_doc: Option<Value> = None;
+    let mut verified_head = None;
+    for (idx, bundle) in chain.into_iter().enumerate() {
+        let is_head = idx == last_idx;
+        let signer_pk = keys.resolve_event_signer(storage, client, bundle, input.now_iso)?;
+        let floors = CitedPathFloors {
+            floor_manifest_hashes: &[],
+            floor_by_container_id: Some(&floor_by_container_id),
+            container_event_dependencies: Some(&container_event_deps),
+        };
+        let resolved = resolve_document_event_paths(bundle, input.verified_paths, &floors)?;
+        let auth_paths = prev_doc.as_ref().map(|_| {
+            build_authorizing_paths_evidence(
+                &resolved.dependency_paths,
+                principal_policies.as_ref(),
+            )
+        });
+        let verified = verify_document_link_set_bundle(
+            storage,
+            &DocumentBundleVerificationContext {
+                bundle,
+                signer_public_key: &signer_pk,
+                target_container_path: &resolved.target_path,
+                previous_manifest: prev_doc.as_ref(),
+                authorizing_paths: auth_paths.as_ref(),
+                principal_policies: principal_policies.as_ref(),
+                historical: !is_head,
+                persist_checkpoint: is_head,
+                now_iso: input.now_iso,
+            },
+        )?;
+        record_document_chain_floors(&resolved.dependency_paths, &mut floor_by_container_id);
+        prev_doc = Some(manifest_ref_obj(bundle));
+        if is_head {
+            verified_head = Some(verified);
+        }
+    }
+    let verified_doc = verified_head.ok_or_else(|| {
+        SyncError::Protocol("document manifest chain produced no verified head".to_owned())
+    })?;
+    if verified_doc.document_id != input.document_id {
+        return Err(SyncError::Protocol(
+            "verified document manifest documentId mismatch".to_owned(),
+        )
+        .into());
+    }
+    Ok(verified_doc)
+}
+
 fn verify_document_manifest_and_deks<S, H, K, C>(
     keys: &mut SyncKeyContext,
     storage: &mut S,
@@ -133,50 +234,7 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let principal_policies = keys.principal_policies_value();
-    let mut prev_doc: Option<Value> = None;
-    for hist in input.doc_manifest_history {
-        let signer_pk = keys.resolve_event_signer(storage, client, hist, input.now_iso)?;
-        let target_path = pick_target_path(hist, input.verified_paths)?;
-        let _ = verify_document_link_set_bundle(
-            storage,
-            &DocumentBundleVerificationContext {
-                bundle: hist,
-                signer_public_key: &signer_pk,
-                target_container_path: &target_path,
-                previous_manifest: prev_doc.as_ref(),
-                authorizing_paths: None,
-                principal_policies: principal_policies.as_ref(),
-                historical: true,
-                persist_checkpoint: false,
-                now_iso: input.now_iso,
-            },
-        )?;
-        prev_doc = Some(manifest_ref_obj(hist));
-    }
-    let doc_signer_pk =
-        keys.resolve_event_signer(storage, client, input.doc_manifest, input.now_iso)?;
-    let target_path = pick_target_path(input.doc_manifest, input.verified_paths)?;
-    let verified_doc = verify_document_link_set_bundle(
-        storage,
-        &DocumentBundleVerificationContext {
-            bundle: input.doc_manifest,
-            signer_public_key: &doc_signer_pk,
-            target_container_path: &target_path,
-            previous_manifest: prev_doc.as_ref(),
-            authorizing_paths: None,
-            principal_policies: principal_policies.as_ref(),
-            historical: false,
-            persist_checkpoint: true,
-            now_iso: input.now_iso,
-        },
-    )?;
-    if verified_doc.document_id != input.document_id {
-        return Err(SyncError::Protocol(
-            "verified document manifest documentId mismatch".to_owned(),
-        )
-        .into());
-    }
+    let verified_doc = verify_document_manifest_chain(keys, storage, client, input)?;
     let ckb_signer_pk = keys.resolve_signed_bundle_signer(
         storage,
         client,
@@ -412,87 +470,4 @@ pub(crate) fn read_container_metadata_from_doc(doc: &LoroDoc) -> (Option<String>
         _ => None,
     };
     (read_str("name"), read_str("icon"))
-}
-
-fn pick_target_path(bundle: &Value, verified_paths: &[Vec<Value>]) -> Result<Value, CliError> {
-    let target_cid = bundle
-        .pointer("/event/body/containerId")
-        .and_then(Value::as_str);
-    let target_hash = bundle
-        .pointer("/event/body/containerManifestHash")
-        .and_then(Value::as_str);
-    if let Some(cid) = target_cid {
-        if let Some(mh) = target_hash {
-            for path in verified_paths {
-                if let Some(leaf) = path.last()
-                    && leaf.pointer("/state/containerId").and_then(Value::as_str) == Some(cid)
-                    && leaf.get("manifestHash").and_then(Value::as_str) == Some(mh)
-                {
-                    return Ok(Value::Array(path.clone()));
-                }
-            }
-        }
-        for path in verified_paths {
-            if path
-                .last()
-                .and_then(|leaf| leaf.pointer("/state/containerId"))
-                .and_then(Value::as_str)
-                == Some(cid)
-            {
-                return Ok(Value::Array(path.clone()));
-            }
-        }
-        return Err(SyncError::Protocol(format!(
-            "document projection references container {cid} with no verified authorizing path"
-        ))
-        .into());
-    }
-    verified_paths
-        .first()
-        .map(|p| Value::Array(p.clone()))
-        .ok_or_else(|| {
-            SyncError::Protocol("document projection has no verified authorizing path".to_owned())
-                .into()
-        })
-}
-
-fn build_doc_auth_evidence(
-    doc_manifest: &Value,
-    doc_kek_targets: &Value,
-    verified_paths: &[Vec<Value>],
-    principal_policies: Option<Value>,
-) -> DocumentWriteAuthorizationEvidence {
-    let mut containers = Vec::new();
-    let mut idx_by_hash = BTreeMap::new();
-    let mut chains = Vec::with_capacity(verified_paths.len());
-    let mut auth_paths = Vec::with_capacity(verified_paths.len() * 2);
-    for path in verified_paths {
-        let mut chain = Vec::with_capacity(path.len());
-        for entry in path {
-            let hash = entry
-                .get("manifestHash")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let pos = *idx_by_hash.entry(hash.to_owned()).or_insert_with(|| {
-                let next = containers.len();
-                containers.push(entry.clone());
-                next
-            });
-            chain.push(pos);
-        }
-        let chain_idx = chains.len();
-        let chain_len = chain.len();
-        chains.push(chain);
-        auth_paths.push(chain_idx);
-        auth_paths.push(chain_len);
-    }
-    DocumentWriteAuthorizationEvidence {
-        document_manifest: manifest_ref_obj(doc_manifest),
-        document_kek_targets: doc_kek_targets.clone(),
-        containers,
-        chains,
-        authorizing_container_paths: auth_paths,
-        principal_policies,
-        historical: false,
-    }
 }

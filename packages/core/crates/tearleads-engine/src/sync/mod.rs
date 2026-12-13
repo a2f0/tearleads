@@ -6,6 +6,13 @@
 pub mod attachments;
 /// Challenge-response authentication and immutable user-identity pinning.
 pub mod auth;
+/// Cited container-path reconstruction from signed `dependencyManifestHashes`.
+pub mod cited_paths;
+mod cited_paths_floors;
+#[cfg(test)]
+mod cited_paths_rollback_tests;
+#[cfg(test)]
+mod cited_paths_tests;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
 mod containers_apply;

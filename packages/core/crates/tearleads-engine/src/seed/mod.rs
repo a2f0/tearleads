@@ -48,6 +48,7 @@ mod runner_online;
 mod runner_online_attachments;
 mod runner_online_attachments_reconcile;
 mod runner_online_docs;
+mod runner_online_folders;
 mod runner_online_purge;
 mod spec_decode;
 mod validate_calendar;

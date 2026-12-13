@@ -21,20 +21,17 @@ use super::keys::BlobContentKeyTargetRef;
 use super::verify::VerifiedBlobKekProjection;
 use super::wire_types::BlobAttachmentSummaryWire;
 
-pub(super) fn assert_write_targets_anchored_to_document(
-    doc_auth_json: &Value,
-    write_header: &Value,
-    write_targets: &VerifiedBlobKekProjection,
+pub(super) fn assert_write_targets_anchored_to_document_manifest<'a>(
+    document_manifest: &Value,
+    write_targets: &'a VerifiedBlobKekProjection,
     document_id: &str,
     document_manifest_hash: &str,
-) -> Result<(), SyncError> {
-    let anchored_doc_hash = doc_auth_json
-        .get("documentManifest")
-        .and_then(|m| m.get("manifestHash"))
+) -> Result<Vec<&'a BlobContentKeyTargetRef>, SyncError> {
+    let anchored_doc_hash = document_manifest
+        .get("manifestHash")
         .and_then(Value::as_str);
-    let anchored_containers: BTreeSet<&str> = doc_auth_json
-        .get("documentManifest")
-        .and_then(|m| m.get("state"))
+    let anchored_containers: BTreeSet<&str> = document_manifest
+        .get("state")
         .and_then(|s| s.get("linkedContainerIds"))
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(Value::as_str).collect())
@@ -61,10 +58,10 @@ pub(super) fn assert_write_targets_anchored_to_document(
                 .to_owned(),
         ));
     }
-    assert_write_header_deps_anchored(doc_auth_json, write_header, &doc_targets)
+    Ok(doc_targets)
 }
 
-fn assert_write_header_deps_anchored(
+pub(super) fn assert_write_header_deps_anchored(
     doc_auth_json: &Value,
     write_header: &Value,
     anchored_targets: &[&BlobContentKeyTargetRef],

@@ -15,6 +15,7 @@ use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
 use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
+use super::cited_paths::{build_authorization_json_for_dependencies, read_dependency_hash_strs};
 use super::crypto_records::{
     CONTENT_RECORD_ENCRYPTION_SUITE, compute_document_content_record_ciphertext_hash,
     compute_document_content_record_metadata_hash,
@@ -417,7 +418,8 @@ pub(super) fn verify_update_write_header(
                 "missing verified documentAuthorization for writeHeader ({manifest_hash}, {target_hash})"
             ))
         })?;
-    let doc_auth_json = doc_auth.to_authorization_json();
+    let header_deps = read_dependency_hash_strs(&update.write_header);
+    let doc_auth_json = build_authorization_json_for_dependencies(doc_auth, &header_deps, None)?;
     let hdr_art = artifact_from_json(&update.write_header)?;
     let doc_auth_art = artifact_from_json(&doc_auth_json)?;
     let evi_art = artifact_from_json(&json!({

@@ -37,6 +37,7 @@ const ML_KEM1024_PUBLIC_KEY_OFFSET: usize = 1536;
 const ML_KEM1024_PUBLIC_KEY_BYTES: usize = 1568;
 
 /// Verified cryptographic state accumulated during one online CLI sync session.
+#[derive(Default)]
 pub(crate) struct SyncKeyContext {
     pub(crate) user_unwrap_keys: Vec<Zeroizing<Vec<u8>>>,
     pub(crate) own_epoch1_encryption_secret: Option<Zeroizing<[u8; 32]>>,
@@ -456,14 +457,20 @@ impl SyncKeyContext {
             .insert((principal_type.to_owned(), principal_id.to_owned()), entry);
     }
 
-    /// Returns inline `principalPolicies` directory evidence when any policies are loaded.
-    pub(crate) fn principal_policies_value(&self) -> Option<Value> {
+    /// Returns inline `principalPolicies` directory evidence evaluated at
+    /// `membership_at` (`"current"` or `"referenced"`) when any policies are loaded.
+    pub(crate) fn principal_policies_value_at(&self, membership_at: &str) -> Option<Value> {
         if self.principal_policy_entries.is_empty() {
             return None;
         }
         Some(json!({
-            "membershipAt": "current",
+            "membershipAt": membership_at,
             "policies": self.principal_policy_entries.values().cloned().collect::<Vec<_>>(),
         }))
+    }
+
+    /// Returns inline `principalPolicies` directory evidence when any policies are loaded.
+    pub(crate) fn principal_policies_value(&self) -> Option<Value> {
+        self.principal_policies_value_at("current")
     }
 }

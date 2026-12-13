@@ -9,7 +9,7 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::calendar_resolve::format_utc_iso_date;
 use tearleads_engine::seed::documents::{ContinuityFolder, continuity_folders};
 use tearleads_engine::seed::runner::{
-    SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
+    SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
 use tearleads_engine::seed::spec::load_continuity_assets;
 use tearleads_engine::sync::mutations::ContainerMutationContext;
@@ -63,6 +63,14 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     let assets = tracer.span("load Continuity dataset", || {
         load_continuity_assets(&mut asset_source).map_err(CliError::from)
     })?;
+    if global.key_stdin && !io.stdin_is_terminal() {
+        tracer.event("waiting for recovery key on stdin");
+    } else if !global.key_stdin {
+        tracer.event(&format!(
+            "loading saved identity from {}",
+            env.key_store.label()
+        ));
+    }
     let cred = resolve_credential(env, global, io)?;
     let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
@@ -73,7 +81,9 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     let root_docs_total =
         assets.spec.contacts.len() + assets.spec.notes.len() + assets.spec.files.len();
 
-    let mut store = open_sync_account_store(env, global, &cred)?;
+    let mut store = tracer.span("open local store", || {
+        open_sync_account_store(env, global, &cred)
+    })?;
     let http_factory = &env.http_factory;
     let target = global.target;
     let requested_org = global.org.as_deref();
@@ -290,6 +300,7 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
     );
     let seed_result = tracer.span("seed Continuity dataset", || {
         let (db, blobs) = store.split_mut();
+        let mut on_progress = |message: &str| tracer.event(message);
         if let Some(prepared) = prepared_roster {
             let mut roster_ctx = prepared.as_context(
                 &account.author.organization_id,
@@ -298,7 +309,7 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
                 params.derived,
                 params.now_iso,
             );
-            seed_continuity_online(
+            seed_continuity_online_with_progress(
                 db,
                 blobs,
                 client,
@@ -309,9 +320,10 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
                 held_citations,
                 online_input,
                 Some((admin_client, &mut registrar, &mut roster_ctx)),
+                &mut on_progress,
             )
         } else {
-            seed_continuity_online(
+            seed_continuity_online_with_progress(
                 db,
                 blobs,
                 client,
@@ -326,6 +338,7 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
                     &mut CliMemberRegistrar<'_, F, I>,
                     &mut tearleads_engine::seed::roster::RosterProvisioningContext<'_>,
                 )>,
+                &mut on_progress,
             )
         }
     });

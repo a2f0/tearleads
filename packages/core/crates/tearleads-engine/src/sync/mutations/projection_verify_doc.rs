@@ -80,7 +80,7 @@ pub fn verify_document_writer_projection(
         doc_manifest,
         document_id,
         &doc_org_id,
-        &collect_history_by_hash(doc_history),
+        doc_history,
         &history_by_hash,
         signer_public_keys,
         group_policies,

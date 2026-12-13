@@ -9,6 +9,9 @@ use tearleads_core::keying::document::access::{AttachmentEventInput, verify_atta
 use tearleads_core::keying::document::header::{WriteHeaderInput, verify_write_header};
 use tearleads_core::keying::{Obligations, read_artifacts};
 
+use super::super::cited_paths::{
+    build_authorization_json_for_dependencies, read_dependency_hash_strs,
+};
 use super::super::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
 use super::super::{
     SyncError, artifact_from_json, artifact_undefined, hex_lower, verify_obligations,
@@ -16,7 +19,9 @@ use super::super::{
 use super::keys::{
     BlobContentKeyTargetRef, compute_blob_access_manifest_hash, compute_blob_target_hash,
 };
-use super::verify_anchor::assert_write_targets_anchored_to_document;
+use super::verify_anchor::{
+    assert_write_header_deps_anchored, assert_write_targets_anchored_to_document_manifest,
+};
 
 /// Verified blob KEK target projection (`VerifiedBlobKekTargets` parity).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,7 +272,12 @@ fn verify_signed_attachment_bind_event(
         ("signerUserId", "signerDeviceId", "signerKeyFingerprint"),
         input.signer_public_keys,
     )?;
-    let doc_auth_json = input.document_authorization.to_authorization_json();
+    let event_deps = read_dependency_hash_strs(event);
+    let doc_auth_json = build_authorization_json_for_dependencies(
+        input.document_authorization,
+        &event_deps,
+        Some(input.document_manifest_hash),
+    )?;
     let doc_manifest = doc_auth_json
         .get("documentManifest")
         .ok_or_else(|| SyncError::Crypto("missing verified documentManifest".to_owned()))?;
@@ -345,14 +355,19 @@ fn verify_signed_blob_write_header(
         ("writerUserId", "writerDeviceId", "writerKeyFingerprint"),
         input.signer_public_keys,
     )?;
-    let doc_auth_json = input.document_authorization.to_authorization_json();
-    assert_write_targets_anchored_to_document(
-        &doc_auth_json,
-        input.write_header,
+    let anchored_targets = assert_write_targets_anchored_to_document_manifest(
+        &input.document_authorization.document_manifest,
         write_targets,
         input.document_id,
         input.document_manifest_hash,
     )?;
+    let header_deps = read_dependency_hash_strs(input.write_header);
+    let doc_auth_json = build_authorization_json_for_dependencies(
+        input.document_authorization,
+        &header_deps,
+        None,
+    )?;
+    assert_write_header_deps_anchored(&doc_auth_json, input.write_header, &anchored_targets)?;
     let blob_auth_json = json!({
         "blobKekTargets": write_targets.to_evidence_json(),
     });

@@ -1,6 +1,8 @@
 //! Wire types for document sync (`POST /documents/pulls/query`,
 //! `POST /documents/{id}/sync`, `POST /documents`, and `409` conflicts).
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value, json};
 
 use super::SyncError;
@@ -356,6 +358,13 @@ pub struct DocumentWriteAuthorizationEvidence {
     pub principal_policies: Option<Value>,
     /// Whether paths are evaluated as of their cited historical manifests.
     pub historical: bool,
+    /// Container manifest hashes cited by `document_manifest` and its verified
+    /// predecessors (`collectDocumentManifestFloorHashes`). Scoped write/bind
+    /// authorizations must cite container heads descending from these floors.
+    pub floor_manifest_hashes: Vec<String>,
+    /// Map from verified container `manifestHash` to that container event's
+    /// signed `dependencyManifestHashes`, used by ancestor non-regression checks.
+    pub container_event_dependencies: BTreeMap<String, Vec<String>>,
 }
 
 impl DocumentWriteAuthorizationEvidence {
@@ -363,43 +372,14 @@ impl DocumentWriteAuthorizationEvidence {
     /// `tearleads_core::keying::document::header::verify_write_header`.
     #[must_use]
     pub fn to_authorization_json(&self) -> Value {
-        let mut obj = Map::new();
-        obj.insert(
-            "documentManifest".to_owned(),
-            self.document_manifest.clone(),
-        );
-        obj.insert(
-            "documentKekTargets".to_owned(),
-            self.document_kek_targets.clone(),
-        );
-        obj.insert(
-            "containers".to_owned(),
-            Value::Array(self.containers.clone()),
-        );
-        obj.insert(
-            "chains".to_owned(),
-            Value::Array(
-                self.chains
-                    .iter()
-                    .map(|chain| {
-                        Value::Array(chain.iter().map(|&idx| Value::Number(idx.into())).collect())
-                    })
-                    .collect(),
-            ),
-        );
-        obj.insert(
-            "authorizingContainerPaths".to_owned(),
-            Value::Array(
-                self.authorizing_container_paths
-                    .iter()
-                    .map(|&n| Value::Number(n.into()))
-                    .collect(),
-            ),
-        );
-        if let Some(policies) = &self.principal_policies {
-            obj.insert("principalPolicies".to_owned(), policies.clone());
-        }
-        Value::Object(obj)
+        serialize_authorization_json(
+            &self.document_manifest,
+            &self.document_kek_targets,
+            &self.containers,
+            &self.chains,
+            &self.authorizing_container_paths,
+            self.principal_policies.as_ref(),
+        )
     }
 
     /// Test-only convenience constructor for a single-container direct-grant
@@ -453,6 +433,49 @@ impl DocumentWriteAuthorizationEvidence {
             authorizing_container_paths: vec![0, 1],
             principal_policies: None,
             historical,
+            floor_manifest_hashes: Vec::new(),
+            container_event_dependencies: BTreeMap::new(),
         }
     }
+}
+
+pub(super) fn serialize_authorization_json(
+    document_manifest: &Value,
+    document_kek_targets: &Value,
+    containers: &[Value],
+    chains: &[Vec<usize>],
+    authorizing_container_paths: &[usize],
+    principal_policies: Option<&Value>,
+) -> Value {
+    let mut obj = Map::new();
+    obj.insert("documentManifest".to_owned(), document_manifest.clone());
+    obj.insert(
+        "documentKekTargets".to_owned(),
+        document_kek_targets.clone(),
+    );
+    obj.insert("containers".to_owned(), Value::Array(containers.to_vec()));
+    obj.insert(
+        "chains".to_owned(),
+        Value::Array(
+            chains
+                .iter()
+                .map(|chain| {
+                    Value::Array(chain.iter().map(|&idx| Value::Number(idx.into())).collect())
+                })
+                .collect(),
+        ),
+    );
+    obj.insert(
+        "authorizingContainerPaths".to_owned(),
+        Value::Array(
+            authorizing_container_paths
+                .iter()
+                .map(|&n| Value::Number(n.into()))
+                .collect(),
+        ),
+    );
+    if let Some(policies) = principal_policies {
+        obj.insert("principalPolicies".to_owned(), policies.clone());
+    }
+    Value::Object(obj)
 }

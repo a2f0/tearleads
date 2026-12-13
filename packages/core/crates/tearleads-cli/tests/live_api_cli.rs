@@ -24,26 +24,17 @@
     unused_crate_dependencies
 )]
 
+mod common;
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use serde_json::json;
-use sha2::{Digest, Sha256};
+use common::{TINY_PNG, write_live_seed_dataset};
 use tearleads_core::identity::seed_phrase_from_entropy;
-use tearleads_engine::sync::hex_lower;
 
 const BIN: &str = env!("CARGO_BIN_EXE_tearleads");
-
-// Valid 1x1 transparent PNG (67 bytes).
-const TINY_PNG: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
-    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
-    0x42, 0x60, 0x82,
-];
 
 struct TempDir(PathBuf);
 
@@ -115,110 +106,6 @@ fn assert_ok(out: &CliOut, label: &str) {
 fn live_api_origin() -> String {
     std::env::var("TEARLEADS_LIVE_API_ORIGIN")
         .expect("TEARLEADS_LIVE_API_ORIGIN must be set; run via `bun run test:rust-live-api`")
-}
-
-fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
-    fs::create_dir_all(dir.join("tearleads")).expect("mkdir tearleads");
-    fs::write(dir.join("tearleads/avatar-bob.png"), TINY_PNG).expect("write avatar");
-
-    let seed = json!({
-        "schemaVersion": 8,
-        "identitySeedPhrase": seed_phrase,
-        "contacts": [
-            {
-                "id": "bob-builder",
-                "avatar": {
-                    "file": "avatar-bob.png",
-                    "mimeType": "image/png"
-                },
-                "fields": {
-                    "firstName": "Bob",
-                    "lastName": "Builder"
-                }
-            }
-        ],
-        "files": [
-            {
-                "kind": "json_file",
-                "fields": { "fileName": "config.json" },
-                "attachments": [],
-                "text": "{\"live\":true}\n"
-            }
-        ],
-        "groups": [
-            {
-                "name": "Family",
-                "members": ["bob-builder"]
-            }
-        ],
-        "folders": [
-            {
-                "name": "Family",
-                "grants": [
-                    {
-                        "group": "Family",
-                        "access": "write"
-                    }
-                ],
-                "notes": [
-                    {
-                        "text": "Shared family plan\n- Owner line",
-                        "additions": [
-                            {
-                                "author": "bob-builder",
-                                "text": "- Bob joined the shared note"
-                            }
-                        ]
-                    }
-                ],
-                "files": [
-                    {
-                        "kind": "json_file",
-                        "fields": { "fileName": "shared.json" },
-                        "attachments": [],
-                        "text": "{\"owner\":true}\n",
-                        "additions": []
-                    }
-                ]
-            }
-        ],
-        "notes": [
-            {
-                "text": "Owner Root Note\nSeeded against live API."
-            }
-        ]
-    });
-    let seed_bytes = serde_json::to_vec_pretty(&seed).expect("serialize seed.json");
-    let expectations_bytes = b"{}\n";
-    fs::write(dir.join("tearleads/seed.json"), &seed_bytes).expect("write seed.json");
-    fs::write(dir.join("tearleads/expectations.json"), expectations_bytes)
-        .expect("write expectations.json");
-
-    let manifest = json!({
-        "asOf": "2026-10-01",
-        "files": [
-            {
-                "bytes": TINY_PNG.len(),
-                "path": "tearleads/avatar-bob.png",
-                "sha256": hex_lower(&Sha256::digest(TINY_PNG))
-            },
-            {
-                "bytes": expectations_bytes.len(),
-                "path": "tearleads/expectations.json",
-                "sha256": hex_lower(&Sha256::digest(expectations_bytes))
-            },
-            {
-                "bytes": seed_bytes.len(),
-                "path": "tearleads/seed.json",
-                "sha256": hex_lower(&Sha256::digest(&seed_bytes))
-            }
-        ]
-    });
-    fs::write(
-        dir.join("manifest.json"),
-        serde_json::to_vec_pretty(&manifest).expect("serialize manifest.json"),
-    )
-    .expect("write manifest.json");
 }
 
 #[test]
@@ -384,8 +271,8 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     assert!(
         seed1.stdout.contains("Synced 3 Continuity documents")
             && seed1.stdout.contains("Seeded 1 roster members in 1 group.")
-            && seed1.stdout.contains("1 new group grant")
-            && seed1.stdout.contains("1 new member line"),
+            && seed1.stdout.contains("2 new group grants")
+            && seed1.stdout.contains("2 new member lines"),
         "unexpected first seed output:\n{}",
         seed1.stdout
     );
