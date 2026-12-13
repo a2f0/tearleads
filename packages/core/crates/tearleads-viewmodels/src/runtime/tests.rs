@@ -168,6 +168,84 @@ fn bootstrap_and_reset_gate_machines_enforce_guards() {
     assert!(sys.wake_pending);
 }
 
+fn system_bootstrap_step(
+    status: SystemBootstrapStatus,
+    event_kind: SystemBootstrapEventKind,
+    same_run: bool,
+) -> TransitionSystemBootstrapResponse {
+    call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionSystemBootstrap",
+        &TransitionSystemBootstrapRequest {
+            status: status.into(),
+            has_completed: true,
+            has_attempt: false,
+            busy_retry_pending: false,
+            wake_pending: false,
+            event_kind: event_kind.into(),
+            same_run,
+            input_missing: false,
+        },
+    )
+}
+
+#[test]
+fn system_bootstrap_pauses_for_an_account_it_could_not_ask() {
+    let awaiting = i32::from(SystemBootstrapStatus::AwaitingAccount);
+    let unknown = system_bootstrap_step(
+        SystemBootstrapStatus::Running,
+        SystemBootstrapEventKind::RunAccountUnknown,
+        true,
+    );
+    assert_eq!(unknown.status, awaiting);
+    assert!(unknown.use_event_run && unknown.has_completed && unknown.changed);
+    assert!(!unknown.has_attempt && !unknown.use_event_error);
+
+    // A run that is no longer current cannot start the pause.
+    let stale = system_bootstrap_step(
+        SystemBootstrapStatus::Running,
+        SystemBootstrapEventKind::RunAccountUnknown,
+        false,
+    );
+    assert!(!stale.changed);
+
+    let ended = system_bootstrap_step(
+        SystemBootstrapStatus::AwaitingAccount,
+        SystemBootstrapEventKind::AccountPauseEnded,
+        true,
+    );
+    assert_eq!(ended.status, i32::from(SystemBootstrapStatus::Waiting));
+    assert!(ended.changed && ended.has_completed && !ended.has_attempt);
+
+    // Neither an earlier pause's timer nor a result of the run that paused
+    // moves the state.
+    for (event_kind, same_run) in [
+        (SystemBootstrapEventKind::AccountPauseEnded, false),
+        (SystemBootstrapEventKind::RunSucceeded, true),
+        (SystemBootstrapEventKind::RunFailed, true),
+        (SystemBootstrapEventKind::ContactsPersisted, true),
+    ] {
+        let kept =
+            system_bootstrap_step(SystemBootstrapStatus::AwaitingAccount, event_kind, same_run);
+        assert!(!kept.changed);
+        assert_eq!(kept.status, awaiting);
+    }
+
+    let restarted = system_bootstrap_step(
+        SystemBootstrapStatus::AwaitingAccount,
+        SystemBootstrapEventKind::RunStarted,
+        false,
+    );
+    assert_eq!(restarted.status, i32::from(SystemBootstrapStatus::Running));
+    assert!(restarted.use_event_run && restarted.has_completed);
+
+    let missing = system_bootstrap_step(
+        SystemBootstrapStatus::AwaitingAccount,
+        SystemBootstrapEventKind::InputMissing,
+        false,
+    );
+    assert_eq!(missing.status, i32::from(SystemBootstrapStatus::Waiting));
+}
+
 #[test]
 fn connection_binding_pass_and_seed_runner_round_trip_and_reject_unspecified() {
     let conn: TransitionServerEventsConnectionResponse = call_rpc(

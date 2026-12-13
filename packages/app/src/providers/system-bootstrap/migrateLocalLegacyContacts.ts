@@ -207,6 +207,8 @@ export function planLocalContactsMigrations(input: {
   readonly systemContainers: ReadonlyArray<UserSystemContainer>;
 }): {
   readonly activeNode: ContainerNode;
+  /** The slot installs upload Contacts on. */
+  readonly currentSlot: UserSystemContainer["systemSlot"];
   readonly supersededNodes: ReadonlyArray<ContainerNode>;
 } | null {
   const contactsContainer = findUserSystemContainer(
@@ -224,6 +226,7 @@ export function planLocalContactsMigrations(input: {
   if (!activeNode || activeNode.syncState.status === "local-only") return null;
   return {
     activeNode,
+    currentSlot: contactsContainer.systemSlot,
     supersededNodes: findSupersededLocalContactsNodes({
       activeNode,
       contactsContainer,
@@ -232,6 +235,49 @@ export function planLocalContactsMigrations(input: {
       nodes: input.snapshotNodes,
     }),
   };
+}
+
+/**
+ * Brings a superseded copy's contacts into the account's folder. A copy made
+ * on the earlier slot beside an account folder on the current one is moved to
+ * that slot, where the SDK folds it into the folder as it folds any local
+ * copy of a slot: the folder takes the copy's place wherever the copy was
+ * shown, and the documents keep their ids, so the automatic self contact
+ * joins the account's instead of being discarded. Every other copy, and one
+ * that cannot move, is drained document by document.
+ */
+export async function foldOrDrainSupersededContacts(input: {
+  readonly activeNode: ContainerNode;
+  readonly currentSlot: UserSystemContainer["systemSlot"];
+  readonly isCurrent: () => boolean;
+  readonly legacyNode: ContainerNode;
+  readonly signingFingerprint: string | null;
+  readonly store: Pick<ContainerContentsStore, "reslotLocalSystemContainer">;
+  readonly tearleads: Tearleads;
+}): Promise<boolean> {
+  const { activeNode, currentSlot, legacyNode } = input;
+  // The move folds only into a sibling: under another parent it would leave
+  // a second copy on the current slot.
+  if (
+    activeNode.systemSlot === currentSlot &&
+    legacyNode.parentId === activeNode.parentId
+  ) {
+    const moved = await input.store.reslotLocalSystemContainer(
+      legacyNode.id,
+      currentSlot,
+    );
+    if (moved?.id === activeNode.id) return true;
+    // Moved without folding: the folder left the tree meanwhile. The copy now
+    // shares its slot, and the next listing folds it. Nothing is drained.
+    if (moved || !input.isCurrent()) return false;
+  }
+  return migrateLocalLegacyContactsContainer({
+    isCurrent: input.isCurrent,
+    localLegacyContainerId: legacyNode.id,
+    signingFingerprint: input.signingFingerprint,
+    targetContactsContainerId: activeNode.id,
+    tearleads: input.tearleads,
+  });
 }
 
 function startLegacyContactsMigrations(input: {
@@ -244,6 +290,7 @@ function startLegacyContactsMigrations(input: {
   readonly migratingKeys: Set<string>;
   readonly signingFingerprint: string | null;
   readonly snapshotNodes: ReadonlyArray<ContainerNode>;
+  readonly store: ContainerContentsStore;
   readonly systemContainers: ReadonlyArray<UserSystemContainer>;
   readonly tearleads: Tearleads;
 }): void {
@@ -259,11 +306,13 @@ function startLegacyContactsMigrations(input: {
       continue;
     }
     input.migratingKeys.add(migrationKey);
-    void migrateLocalLegacyContactsContainer({
+    void foldOrDrainSupersededContacts({
+      activeNode,
+      currentSlot: plan.currentSlot,
       isCurrent: input.isCurrent,
-      localLegacyContainerId: legacyNode.id,
+      legacyNode,
       signingFingerprint: input.signingFingerprint,
-      targetContactsContainerId: activeNode.id,
+      store: input.store,
       tearleads: input.tearleads,
     })
       .then((drained) => {
@@ -345,6 +394,7 @@ export function useMigrateLocalLegacyContacts(
       migratingKeys: migratingKeysRef.current,
       signingFingerprint,
       snapshotNodes,
+      store,
       systemContainers,
       tearleads,
     });

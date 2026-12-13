@@ -8,12 +8,7 @@ import { requestDocumentLaneListings } from "../../workflows/container-contents/
 import { getOrCreateDomainSyncCoordinator } from "../../workflows/sync/coordination";
 import { persistContainerState } from "./containerState/containerStatePersistence";
 import { createTreeRefreshMethods } from "./hydration/remoteHydrationRefresh";
-import {
-  deleteContainer,
-  ensureSystemContainer,
-  moveContainer,
-  renameContainer,
-} from "./operations";
+import { deleteContainer, moveContainer, renameContainer } from "./operations";
 import { createChildMethod } from "./operations/createChildMethod";
 import { emptyTrash } from "./operations/emptyTrashOperation";
 import {
@@ -29,6 +24,7 @@ import {
   shareContainerWithGroup,
   shareContainerWithUser,
 } from "./operations/shareOperations";
+import { createSystemContainerMethods } from "./operations/systemContainerMethods";
 import { chainContainerWrite } from "./remoteWrites/localWriteQueue";
 import { chainRemoteContainerTask } from "./remoteWrites/remoteWriteQueue";
 import { captureContainerWriteGeneration } from "./remoteWrites/writeGeneration";
@@ -46,7 +42,6 @@ import {
   prepareContainerContentsStoreSyncAgent,
 } from "./syncAgent";
 import { oweContainerMetadataRead } from "./syncAgent/metadataRevalidation";
-import { findRootContainerState } from "./systemContainers/systemContainerLookup";
 import type {
   ContainerContentsStore,
   ContainerContentsStoreOptions,
@@ -123,6 +118,7 @@ type ContainerWriteMethods = Pick<
   | "prepareGroupRewrap"
   | "purgeContainer"
   | "renameContainer"
+  | "reslotLocalSystemContainer"
   | "setContainerIcon"
   | "setContainerPrimaryDocument"
   | "shareWithGroup"
@@ -293,39 +289,13 @@ function createDeleteContainerMethod(
   };
 }
 
-function createEnsureSystemContainerMethod(
-  state: ContainerContentsStoreState,
-  syncAgent: ContainerContentsStoreSyncAgent,
-): ContainerContentsStore["ensureSystemContainer"] {
-  return (systemSlot, name, options) => {
-    const work = (isCurrent: () => boolean) =>
-      ensureSystemContainer(
-        state,
-        syncAgent,
-        systemSlot,
-        name,
-        options,
-        isCurrent,
-      );
-    const rootId = findRootContainerState(state)?.container.id;
-    return options?.deferRemoteBootstrap
-      ? chainContainerWrite(state, work, [])
-      : chainRemoteContainerTask(
-          state,
-          syncAgent,
-          null,
-          work,
-          rootId ? { rootId, systemSlot } : undefined,
-        );
-  };
-}
-
 export function createContainerWriteMethods(
   state: ContainerContentsStoreState,
   syncAgent: ReturnType<typeof createContainerContentsStoreSyncAgent>,
 ): ContainerWriteMethods {
   return {
     ...createContainerSharingMethods(state, syncAgent),
+    ...createSystemContainerMethods(state, syncAgent),
     createChild: createChildMethod(state, syncAgent),
     deleteContainer: createDeleteContainerMethod(state, syncAgent),
     purgeContainer: (containerId, options) =>
@@ -346,7 +316,6 @@ export function createContainerWriteMethods(
         (isCurrent) =>
           emptyTrash(state, syncAgent, trashContainerId, options, isCurrent),
       ),
-    ensureSystemContainer: createEnsureSystemContainerMethod(state, syncAgent),
     moveContainer: (containerId, parentId) =>
       chainContainerWrite(
         state,

@@ -197,8 +197,9 @@ See the [mapping](./local-trust/SystemSlotFold.md).
 [`local-trust/SystemSlotVersions.tla`](./local-trust/SystemSlotVersions.tla)
 models one system folder whose slot an account's installs derive in two
 versions: an install lists the account root before it makes or uploads the
-folder, a paired install waits for a listed folder's name, and every install
-ends in the account's one folder. See the
+folder, a paired install waits for a listed folder's name, every install
+uploads the current slot only, and installs that race the account's first
+folder still end in its one folder. See the
 [mapping](./local-trust/SystemSlotVersions.md).
 
 [`local-trust/ContainerMoveReplay.tla`](./local-trust/ContainerMoveReplay.tla)

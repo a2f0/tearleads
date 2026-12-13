@@ -48,7 +48,10 @@ import {
   resolveDeleteToTrashTarget,
 } from "../systemContainerTrash";
 import type { ContactsStore } from "./contactStore";
-import { resolveContactsProjectionRootContainerId } from "./contactsSystemSlot";
+import {
+  resolveContactsProjectionRootContainerId,
+  useContactsSlotHeldWhileDeriving,
+} from "./contactsSystemSlot";
 import type { ContactsContextValue } from "./types";
 import {
   mapEngineContactsToEntries,
@@ -158,6 +161,12 @@ function useContactsSystemContainerResolution(input: {
     appData.state.containerId,
     { allowLegacyPersonalContacts: true },
   );
+  // Shown by the held slot; created and uploaded by `contactsSystemSlot` only.
+  const shownContactsSystemSlot = useContactsSlotHeldWhileDeriving({
+    deriving: contactsSystemContainer === null,
+    identity: appData.crypto.signingFingerprint,
+    systemSlot: contactsSystemSlot,
+  });
   const contactsContainer = useMemo(() => {
     // Contacts is a personal system container. Activating a custom org changes
     // the tree runtime, but the Contacts projection must stay on the
@@ -188,14 +197,14 @@ function useContactsSystemContainerResolution(input: {
       nodes,
       organizationId,
       rootContainerId,
-      systemSlot: contactsSystemSlot,
+      systemSlot: shownContactsSystemSlot,
     });
   }, [
     appData.auth.isAuthenticated,
     appData.auth.defaultOrganizationId,
     appData.auth.organizationId,
     appData.state.containerId,
-    contactsSystemSlot,
+    shownContactsSystemSlot,
     nodes,
   ]);
 

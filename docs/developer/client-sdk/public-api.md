@@ -877,8 +877,8 @@ queries (`RecoverySummary`, `RecoveryOrganizationQueryInput`).
 `discardLocalOnlyDocument`, `cancelDocumentMove` (`CancelDocumentMoveInput`,
 `CancelDocumentMoveResult`), and `copyDocumentToContainer`
 (`CopyDocumentToContainerInput`, `CopyDocumentToContainerResult`), and
-`ContainerContentsStore` adds `cancelContainerMove` and
-`discardBlockedContainerCreate`.
+`ContainerContentsStore` adds `cancelContainerMove`,
+`discardBlockedContainerCreate` and `reslotLocalSystemContainer`.
 
 ## Encrypted Blob Storage
 

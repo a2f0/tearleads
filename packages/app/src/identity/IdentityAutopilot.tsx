@@ -15,6 +15,7 @@ import { useLog } from "../providers/logging/LogProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../providers/sdk/useTearleadsSubscription";
 import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";
+import { isSystemBootstrapHeld } from "../providers/system-bootstrap/systemBootstrapMachine";
 import { AccountNameContactSeeder } from "./AccountNameContactSeeder";
 import type { AccountNamingState } from "./accountNamingMachine";
 import {
@@ -318,7 +319,8 @@ function useAutoRegisterIdentity(
       // adopted instead of being re-registered as a duplicate on every reload.
       !sessionRestoreSettled ||
       // Bootstrap is a precondition for registration. While it is still
-      // settling ("waiting") there is nothing to register against yet; after a
+      // settling ("waiting", or "awaiting-account" between two asks of the
+      // account) there is nothing to register against yet; after a
       // failed run ("error") retrying immediately would hot-loop, since a failed
       // ensureBootstrapped() flips status running->error and re-fires this
       // effect. In both cases wait for a later input/status change (e.g. the
@@ -327,8 +329,7 @@ function useAutoRegisterIdentity(
       // A paired install's sign-in is what yields the keys bootstrap needs, so
       // it does not wait for bootstrap.
       (authentication !== "device-sign-in" &&
-        (systemBootstrapStatus === "waiting" ||
-          systemBootstrapStatus === "error")) ||
+        isSystemBootstrapHeld(systemBootstrapStatus)) ||
       // An already-registered identity finishing an interrupted first sign-in
       // and a paired install only log in, so neither waits on
       // registration-only inputs.
