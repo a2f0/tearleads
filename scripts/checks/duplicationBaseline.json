@@ -128,7 +128,7 @@
     "packages/app/src/mini-apps/system-monitor/report": 204,
     "packages/app/src/providers/crypto": 258,
     "packages/app/src/providers/db": 835,
-    "packages/app/src/providers/engine": 540,
+    "packages/app/src/providers/engine": 528,
     "packages/app/src/providers/identity": 400,
     "packages/app/src/providers/local-keyring": 290,
     "packages/app/src/providers/sdk": 983,
