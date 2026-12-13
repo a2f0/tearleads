@@ -242,18 +242,24 @@ export function DemoPeerRootShareSeeder({
   });
   const actions = useMemo<PeerRootShareSeedActions>(
     () => ({
-      loadContainerInfo: (containerId) =>
-        engineClient
+      loadContainerInfo: (containerId) => {
+        const containerOrgId =
+          containerStore
+            .getSnapshot()
+            .nodes.find((node) => node.id === containerId)?.organizationId ??
+          runtime.auth.organizationId;
+        return engineClient
           ? loadEngineContainerGrantsInfo({
               containerId,
               engineClient,
-              organizationId: runtime.auth.organizationId,
+              organizationId: containerOrgId,
               userId: runtime.auth.userId,
             })
           : tearleads.containerContents.loadContainerInfo({
               containerId,
               remoteInfoMode: "always",
-            }),
+            });
+      },
       shareWithUser: (containerId, userId, accessLevel) =>
         containerStore.shareWithUser(containerId, userId, accessLevel),
     }),

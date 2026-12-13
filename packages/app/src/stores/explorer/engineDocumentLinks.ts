@@ -130,9 +130,29 @@ async function cancelEngineDocumentMove(
   };
 }
 
+async function resolveCopyAttachmentStorageKey(
+  client: EngineClient,
+  att: { readonly contentSha256: string; readonly storageKey?: string },
+): Promise<string | null> {
+  if (att.storageKey) {
+    const direct = await client
+      .dispatch({ method: "readBlob", storageKey: att.storageKey })
+      .catch(() => null);
+    if (direct?.kind === "blobRead" && direct.bytes !== null) {
+      return att.storageKey;
+    }
+  }
+  const probe = await probeEngineAttachmentBlobKey(client, att.contentSha256);
+  return probe.status === "found" ? probe.storageKey : null;
+}
+
 async function copyEngineDocumentToContainer(
   client: EngineClient,
   input: CopyDocumentToContainerInput,
+  scope: {
+    readonly organizationId?: string | null | undefined;
+    readonly userId?: string | null | undefined;
+  },
 ): Promise<CopyDocumentToContainerResult | null> {
   const readRes = await client.dispatch({
     localId: input.sourceLocalId,
@@ -149,8 +169,8 @@ async function copyEngineDocumentToContainer(
   const copiedAttachments = [];
   const skippedAttachmentNames: string[] = [];
   for (const att of source.attachments) {
-    const probe = await probeEngineAttachmentBlobKey(client, att.contentSha256);
-    if (probe.status !== "found") {
+    const storageKey = await resolveCopyAttachmentStorageKey(client, att);
+    if (!storageKey) {
       skippedAttachmentNames.push(att.name);
       continue;
     }
@@ -160,7 +180,7 @@ async function copyEngineDocumentToContainer(
       ...(att.mimeType ? { mimeType: att.mimeType } : {}),
       name: att.name,
       slotId: crypto.randomUUID(),
-      storageKey: probe.storageKey,
+      storageKey,
     });
   }
   await client.dispatch({
@@ -173,8 +193,10 @@ async function copyEngineDocumentToContainer(
       documentKind: source.documentKind,
       fields,
       localId: newLocalId,
+      ...(scope.organizationId ? { organizationId: scope.organizationId } : {}),
       ...(source.rows.length > 0 ? { rows: source.rows } : {}),
       text: source.text,
+      ...(scope.userId ? { userId: scope.userId } : {}),
     },
   });
   const summary = await loadEngineDocumentSummary(client, newLocalId);
@@ -198,6 +220,10 @@ async function deleteEngineLocalDocument(
 
 function createEngineDocumentLinkMutations(
   client: EngineClient,
+  scope: {
+    readonly organizationId?: string | null | undefined;
+    readonly userId?: string | null | undefined;
+  },
 ): Pick<
   ContainerDocumentLinks,
   | "cancelDocumentMove"
@@ -213,7 +239,7 @@ function createEngineDocumentLinkMutations(
   return {
     cancelDocumentMove: (input) => cancelEngineDocumentMove(client, input),
     copyDocumentToContainer: (input) =>
-      copyEngineDocumentToContainer(client, input),
+      copyEngineDocumentToContainer(client, input, scope),
     discardLocalOnlyDocument: (localId) =>
       deleteEngineLocalDocument(client, localId),
     discardOrphanedDocument: (localId) =>
@@ -308,7 +334,10 @@ export function createEngineDocumentLinks(
   };
 
   return {
-    ...createEngineDocumentLinkMutations(client),
+    ...createEngineDocumentLinkMutations(client, {
+      organizationId: workflowRuntime.auth.organizationId,
+      userId: workflowRuntime.auth.userId,
+    }),
     apiClient: workflowRuntime.apiClient,
     auth: workflowRuntime.auth,
     canMutateDocumentLinks: canMutate,

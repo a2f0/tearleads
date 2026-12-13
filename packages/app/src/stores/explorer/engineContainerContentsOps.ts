@@ -252,9 +252,15 @@ function createEngineContainerDeleteAndShareOps(
         operation,
       );
       await ctx.refreshLocalContainers();
-      return outcome.mode === "local" && "deleted" in outcome.result
-        ? outcome.result.deleted
-        : true;
+      if (outcome.mode === "local") {
+        if ("deleted" in outcome.result) return outcome.result.deleted;
+        if (operation === "purgeContainer") {
+          return outcome.result.deletedContainerIds.includes(
+            outcome.result.rootContainerId,
+          );
+        }
+      }
+      return true;
     } catch (error) {
       ctx.logError(errorMessage, error);
       return false;

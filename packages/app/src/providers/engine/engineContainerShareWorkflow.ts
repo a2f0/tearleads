@@ -7,7 +7,7 @@ import type {
   EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
 import { toFingerprint } from "@tearleads/crypto";
-import { base64ToBytes } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   runEngineRemoteContainerMutation,
   runEngineSyncQueryContainerProjections,
@@ -121,14 +121,38 @@ async function resolveUserEncryptionTarget(
 }
 
 async function collectVerifiedPolicySigners(input: {
-  readonly callerSigner: EngineRemotePolicyHistorySignerInput;
+  readonly callerRootSigner: {
+    readonly signingKeyFingerprint: string;
+    readonly signingPublicKeyBase64: string | null;
+    readonly userId: string;
+  };
   readonly client: EngineClient;
   readonly directoryUsers: ReadonlyArray<EngineOrgDirectoryUserSummary>;
 }): Promise<ReadonlyArray<EngineRemotePolicyHistorySignerInput>> {
-  const byUserId = new Map<string, EngineRemotePolicyHistorySignerInput>([
-    [input.callerSigner.userId, input.callerSigner],
-  ]);
-  for (const user of input.directoryUsers) {
+  const byUserId = new Map<string, EngineRemotePolicyHistorySignerInput>();
+  const { callerRootSigner } = input;
+  if (callerRootSigner.signingPublicKeyBase64) {
+    byUserId.set(callerRootSigner.userId, {
+      signingKeyFingerprint: callerRootSigner.signingKeyFingerprint,
+      signingPublicKeyBase64: callerRootSigner.signingPublicKeyBase64,
+      userId: callerRootSigner.userId,
+    });
+  }
+  const candidates: ReadonlyArray<{
+    readonly signingKeyFingerprint: string | null;
+    readonly userId: string;
+  }> = [
+    ...(callerRootSigner.signingPublicKeyBase64
+      ? []
+      : [
+          {
+            signingKeyFingerprint: callerRootSigner.signingKeyFingerprint,
+            userId: callerRootSigner.userId,
+          },
+        ]),
+    ...input.directoryUsers,
+  ];
+  for (const user of candidates) {
     if (byUserId.has(user.userId)) continue;
     const expectedFingerprint = readNonEmptyString(user.signingKeyFingerprint);
     if (!expectedFingerprint) continue;
@@ -185,7 +209,11 @@ function parseGroupPolicyHead(
     !keyFingerprint ||
     !encapsulationPublicKeyBase64 ||
     typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version < 1 ||
     typeof keyEpoch !== "number" ||
+    !Number.isSafeInteger(keyEpoch) ||
+    keyEpoch < 1 ||
     !Array.isArray(rawMembers)
   ) {
     return null;
@@ -211,28 +239,49 @@ async function resolveShareAuthorContext(
     runtime.crypto,
     runtime.crypto.signingFingerprint,
   );
-  if (!callerUserId || !signer) return null;
+  const rootSigningKeyFingerprint =
+    readNonEmptyString(runtime.crypto.signingFingerprint) ??
+    (runtime.crypto.signingKeyPair
+      ? await toFingerprint(runtime.crypto.signingKeyPair.signingPublicKey)
+      : null);
+  if (!callerUserId || !signer || !rootSigningKeyFingerprint) return null;
   const credentials = await buildSyncCredentialsPayload({
     encryptionKeys: resolveEncryptionSecretKeys(runtime.crypto),
     organizationId,
     signer,
     userId: callerUserId,
   });
-  const signerKeyFingerprint = await toFingerprint(
+  const authorKeyFingerprint = await toFingerprint(
     base64ToBytes(credentials.author.signerPublicKeyBase64),
   );
+  const rootSigningPublicKeyBase64 = runtime.crypto.signingKeyPair
+    ? bytesToBase64(runtime.crypto.signingKeyPair.signingPublicKey)
+    : null;
+  const signerPublicKeys = [
+    {
+      deviceId: credentials.author.signerDeviceId,
+      keyFingerprint: authorKeyFingerprint,
+      publicKeyBase64: credentials.author.signerPublicKeyBase64,
+      userId: credentials.author.signerUserId,
+    },
+    ...(rootSigningPublicKeyBase64 &&
+    rootSigningKeyFingerprint !== authorKeyFingerprint
+      ? [
+          {
+            deviceId: "root",
+            keyFingerprint: rootSigningKeyFingerprint,
+            publicKeyBase64: rootSigningPublicKeyBase64,
+            userId: callerUserId,
+          },
+        ]
+      : []),
+  ];
   return {
     callerUserId,
     credentials,
-    signerKeyFingerprint,
-    signerPublicKeys: [
-      {
-        deviceId: credentials.author.signerDeviceId,
-        keyFingerprint: signerKeyFingerprint,
-        publicKeyBase64: credentials.author.signerPublicKeyBase64,
-        userId: credentials.author.signerUserId,
-      },
-    ],
+    rootSigningKeyFingerprint,
+    rootSigningPublicKeyBase64,
+    signerPublicKeys,
   };
 }
 
@@ -253,7 +302,7 @@ export async function runEngineShareContainerWithUser(input: {
 
   let expectedRecipientFp: string | null = null;
   if (userId === ctx.callerUserId) {
-    expectedRecipientFp = ctx.signerKeyFingerprint;
+    expectedRecipientFp = ctx.rootSigningKeyFingerprint;
   } else {
     let orgModelRes: Awaited<ReturnType<EngineClient["dispatch"]>>;
     try {
@@ -285,7 +334,7 @@ export async function runEngineShareContainerWithUser(input: {
       : await resolveUserEncryptionTarget(
           client,
           ctx.callerUserId,
-          ctx.signerKeyFingerprint,
+          ctx.rootSigningKeyFingerprint,
         );
   if (!callerTarget) return false;
   const userTargets =
@@ -341,9 +390,9 @@ export async function runEngineShareContainerWithGroup(input: {
   if (!targetGroup || targetGroup.name !== expectedGroupName) return false;
 
   const signers = await collectVerifiedPolicySigners({
-    callerSigner: {
-      signingKeyFingerprint: ctx.signerKeyFingerprint,
-      signingPublicKeyBase64: ctx.credentials.author.signerPublicKeyBase64,
+    callerRootSigner: {
+      signingKeyFingerprint: ctx.rootSigningKeyFingerprint,
+      signingPublicKeyBase64: ctx.rootSigningPublicKeyBase64,
       userId: ctx.callerUserId,
     },
     client,

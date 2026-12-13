@@ -312,26 +312,47 @@ interface RootRefreshTracker {
   sawInProgress: boolean;
 }
 
+function isRootListingConfirmedAfter(
+  status: EngineWasmSyncStatus,
+  baselineGeneration: number,
+): boolean {
+  return (
+    status.rootListingConfirmed === true &&
+    (status.rootListingConfirmedGeneration ?? 0) > baselineGeneration
+  );
+}
+
 function advanceRootRefreshTracker(
   tracker: RootRefreshTracker,
   status: EngineWasmSyncStatus,
   baselineGeneration: number,
 ): boolean | null {
-  if (status.lifecycle === "logged_out") {
-    return false;
-  }
-  if (
-    status.rootListingConfirmed === true &&
-    (status.rootListingConfirmedGeneration ?? 0) > baselineGeneration
-  ) {
-    return true;
-  }
+  if (status.lifecycle === "logged_out") return false;
+  if (isRootListingConfirmedAfter(status, baselineGeneration)) return true;
   if (status.rootRefreshInProgress === true) {
     tracker.sawInProgress = true;
     return null;
   }
-  if (tracker.sawInProgress && status.rootRefreshInProgress === false) {
-    return false;
+  return tracker.sawInProgress && status.rootRefreshInProgress === false
+    ? false
+    : null;
+}
+
+function replayStatusesAfterIndex(
+  statuses: ReadonlyArray<EngineWasmSyncStatus>,
+  startIndex: number,
+  baselineGeneration: number,
+  tracker: RootRefreshTracker,
+): boolean | null {
+  for (let i = startIndex; i < statuses.length; i += 1) {
+    const status = statuses[i];
+    if (!status) continue;
+    const settled = advanceRootRefreshTracker(
+      tracker,
+      status,
+      baselineGeneration,
+    );
+    if (settled !== null) return settled;
   }
   return null;
 }
@@ -342,27 +363,28 @@ function settleBufferedRootRefresh(
   baselineGeneration: number,
   tracker: RootRefreshTracker,
 ): boolean | null {
-  for (const buffered of bufferedStatuses) {
-    const settled = advanceRootRefreshTracker(
-      tracker,
-      buffered,
-      baselineGeneration,
-    );
-    if (settled !== null) return settled;
+  if (dispatchedStatus.lifecycle === "logged_out") return false;
+  if (
+    isRootListingConfirmedAfter(dispatchedStatus, baselineGeneration) ||
+    bufferedStatuses.some((s) =>
+      isRootListingConfirmedAfter(s, baselineGeneration),
+    )
+  ) {
+    return true;
   }
-  const fromDispatch = advanceRootRefreshTracker(
-    tracker,
-    dispatchedStatus,
-    baselineGeneration,
-  );
-  if (fromDispatch !== null) return fromDispatch;
-  // If `syncRefreshRootLane` itself returned `rootRefreshInProgress === false`
-  // without ever entering `inProgress` or advancing generation, no refresh was
-  // started (e.g. unauthenticated or offline); settle immediately as `false`.
-  return !tracker.sawInProgress &&
-    dispatchedStatus.rootRefreshInProgress === false
-    ? false
-    : null;
+  if (dispatchedStatus.rootRefreshInProgress === true) {
+    tracker.sawInProgress = true;
+    const dispatchedIndex = bufferedStatuses.lastIndexOf(dispatchedStatus);
+    return dispatchedIndex >= 0
+      ? replayStatusesAfterIndex(
+          bufferedStatuses,
+          dispatchedIndex + 1,
+          baselineGeneration,
+          tracker,
+        )
+      : null;
+  }
+  return dispatchedStatus.rootRefreshInProgress === false ? false : null;
 }
 
 /**

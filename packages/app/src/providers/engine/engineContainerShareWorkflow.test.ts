@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  ContainerContentsStoreRuntime,
-  EngineClientCommand,
-  EngineClientCommandResult,
-} from "@tearleads/client-sdk";
+import type { EngineClientCommand } from "@tearleads/client-sdk";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
@@ -11,171 +7,25 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
-  createWorkflowTransportHarness,
-  makeBaseSyncStatus,
-} from "../../../test/helpers/engineIntegrationHarness";
-import {
-  runEngineShareContainerWithGroup,
-  runEngineShareContainerWithUser,
-} from "./engineContainerShareWorkflow";
-
-async function createAuthorRuntime(userId: string) {
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const encapsulationKeyPair = generateKemSeedAndKeyPair();
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
-  const runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto"> = {
-    auth: {
-      isAuthenticated: true,
-      organizationId: "org-1",
-      rootContainerId: "root-1",
-      userId,
-    },
-    crypto: {
-      artifactSigner: null,
-      encapsulationKeyPair,
-      signingFingerprint,
-      signingKeyPair,
-      userEncryptionSecretKeys: [],
-    },
-  };
-  return { encapsulationKeyPair, runtime, signingFingerprint, signingKeyPair };
-}
-
-function makeOrgReadModelResult(input: {
-  readonly appliedCursor?: string | null;
-  readonly directoryUsers?: ReadonlyArray<{
-    readonly signingKeyFingerprint: string | null;
-    readonly userId: string;
-  }>;
-  readonly groups?: ReadonlyArray<{
-    readonly groupId: string;
-    readonly name: string;
-    readonly stateHash: string;
-  }>;
-}): EngineClientCommandResult {
-  return {
-    kind: "orgReadModel",
-    readModel: {
-      appliedCursor: input.appliedCursor ?? null,
-      directoryUsers: input.directoryUsers ?? [],
-      groups: input.groups ?? [],
-    },
-  } as unknown as EngineClientCommandResult;
-}
-
-function createShareWorkflowHarness(input: {
-  readonly containerId: string;
-  readonly directoryUsers?: ReadonlyArray<{
-    readonly signingKeyFingerprint: string | null;
-    readonly userId: string;
-  }>;
-  readonly onExtraCommand?: (
-    cmd: EngineClientCommand,
-  ) => EngineClientCommandResult;
-  readonly onWorkflow: NonNullable<
-    Parameters<typeof createWorkflowTransportHarness>[0]["onWorkflow"]
-  >;
-}) {
-  let reqId = 500;
-  const harness = createWorkflowTransportHarness({
-    onCommand(cmd) {
-      if (cmd.method === "syncQueryContainerProjections") {
-        const id = ++reqId;
-        queueMicrotask(() => {
-          harness.emitSyncStatus(
-            makeBaseSyncStatus({
-              lastWorkflowResult: {
-                kind: "containerProjectionsQuery",
-                ok: true,
-                requestId: id,
-                results: [
-                  {
-                    containerId: input.containerId,
-                    kind: "projection",
-                    metadataDocument: null,
-                    metadataDocumentFailure: null,
-                    projection: { containerId: input.containerId, version: 1 },
-                  },
-                ],
-              },
-              pendingHttpRequestId: null,
-            }),
-          );
-        });
-        return {
-          kind: "syncStatus",
-          status: makeBaseSyncStatus({ pendingHttpRequestId: id }),
-        };
-      }
-      if (input.onExtraCommand) return input.onExtraCommand(cmd);
-      if (cmd.method === "getOrgReadModel") {
-        return makeOrgReadModelResult({
-          directoryUsers: input.directoryUsers ?? [],
-        });
-      }
-      throw new Error(`Unexpected command: ${cmd.method}`);
-    },
-    onWorkflow: input.onWorkflow,
-  });
-  return harness;
-}
-
-async function createTestUserKeys() {
-  const signing = generateSigningSeedAndKeyPair();
-  const rootKem = generateKemSeedAndKeyPair();
-  const epochKem = generateKemSeedAndKeyPair();
-  return {
-    epochKemFp: await toFingerprint(epochKem.publicKey),
-    epochKemPkB64: bytesToBase64(epochKem.publicKey),
-    importData: {
-      encapsulationKeyFingerprint: await toFingerprint(rootKem.publicKey),
-      encapsulationPublicKey: bytesToBase64(rootKem.publicKey),
-      signingKeyFingerprint: await toFingerprint(signing.signingPublicKey),
-      signingPublicKey: bytesToBase64(signing.signingPublicKey),
-    },
-    signingFp: await toFingerprint(signing.signingPublicKey),
-  };
-}
-
-function makeDeviceStateData(
-  epoch: number,
-  stateHash: string,
-  kemFp: string,
-  kemPkB64: string,
-) {
-  return {
-    headKeyEpoch: epoch,
-    headStateHash: stateHash,
-    headUserEncryptionKeyFingerprint: kemFp,
-    headUserEncryptionPublicKey: kemPkB64,
-    present: true,
-  };
-}
-
-function shareWithBob(
-  client: ReturnType<typeof createShareWorkflowHarness>["client"],
-  runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">,
-  accessLevel: "read" | "write" = "read",
-) {
-  return runEngineShareContainerWithUser({
-    accessLevel,
-    client,
-    containerId: "folder-1",
-    organizationId: "org-1",
-    runtime,
-    userId: "user-bob",
-  });
-}
+  createAuthorRuntime,
+  createShareWorkflowHarness,
+  createTestUserKeys,
+  makeDeviceStateData,
+  makeOrgReadModelResult,
+  shareWithBob,
+} from "../../../test/helpers/engineContainerShareWorkflowTestHarness";
+import { runEngineShareContainerWithGroup } from "./engineContainerShareWorkflow";
 
 describe("engineContainerShareWorkflow", () => {
-  test("shareWithUser resolves rotated headKeyEpoch and active epoch encryption key (never hardcodes epoch 1 or root key)", async () => {
-    const alice = await createAuthorRuntime("user-alice");
+  test("shareWithUser resolves rotated headKeyEpoch, active epoch key, and pins root key when enrolled device signs", async () => {
+    const alice = await createAuthorRuntime("user-alice", {
+      enrolledDevice: true,
+    });
     const bob = await createTestUserKeys();
     const aliceEpoch2Kem = generateKemSeedAndKeyPair();
     const aliceEpoch2PkB64 = bytesToBase64(aliceEpoch2Kem.publicKey);
     const aliceEpoch2Fp = await toFingerprint(aliceEpoch2Kem.publicKey);
+    const expectedFpsByUser = new Map<string, string | undefined>();
 
     const harness = createShareWorkflowHarness({
       containerId: "folder-1",
@@ -183,8 +33,17 @@ describe("engineContainerShareWorkflow", () => {
         { signingKeyFingerprint: bob.signingFp, userId: "user-bob" },
       ],
       onWorkflow(kind, op, wfInput) {
-        const isBob = Reflect.get(wfInput, "userId") === "user-bob";
+        const uid = String(Reflect.get(wfInput, "userId") ?? "");
+        const isBob = uid === "user-bob";
         if (kind === "remoteOrgWorkflow" && op === "importVerifiedUser") {
+          const expectedFp = Reflect.get(
+            wfInput,
+            "expectedSigningKeyFingerprint",
+          );
+          expectedFpsByUser.set(
+            uid,
+            typeof expectedFp === "string" ? expectedFp : undefined,
+          );
           return {
             data: isBob
               ? bob.importData
@@ -226,6 +85,11 @@ describe("engineContainerShareWorkflow", () => {
     expect(await shareWithBob(harness.client, alice.runtime, "write")).toBe(
       true,
     );
+    expect(expectedFpsByUser.get("user-alice")).toBe(alice.signingFingerprint);
+    expect(expectedFpsByUser.get("user-alice")).not.toBe(
+      alice.deviceFingerprint,
+    );
+    expect(expectedFpsByUser.get("user-bob")).toBe(bob.signingFp);
     const shareCmd = harness.commands.find(
       (c) => c.method === "remoteContainerMutation",
     );
@@ -234,6 +98,10 @@ describe("engineContainerShareWorkflow", () => {
       shareCmd?.method === "remoteContainerMutation" &&
       shareCmd.input.operation === "share"
     ) {
+      expect(shareCmd.input.author.signerDeviceId).toBe("device-laptop-1");
+      expect(shareCmd.input.author.signerPublicKeyBase64).toBe(
+        alice.devicePublicKeyBase64 ?? "",
+      );
       expect(shareCmd.input.userTargets).toEqual([
         {
           keyFingerprint: aliceEpoch2Fp,
@@ -351,8 +219,10 @@ describe("engineContainerShareWorkflow", () => {
     ).toBe(false);
   });
 
-  test("shareWithGroup verifies group name, skips null-fingerprint directory users, parses policy head, and fails closed on mismatch", async () => {
-    const alice = await createAuthorRuntime("user-alice");
+  test("shareWithGroup verifies group name, uses root policy signer on enrolled device, skips unpinned users, and parses policy head", async () => {
+    const alice = await createAuthorRuntime("user-alice", {
+      enrolledDevice: true,
+    });
     const peerSigning = generateSigningSeedAndKeyPair();
     const peerSigningPkB64 = bytesToBase64(peerSigning.signingPublicKey);
     const peerSigningFp = await toFingerprint(peerSigning.signingPublicKey);
@@ -454,6 +324,13 @@ describe("engineContainerShareWorkflow", () => {
     ) {
       expect(loadHistoryCmd.input.pinnedStateHash).toBe("c".repeat(64));
       expect(loadHistoryCmd.input.signers).toHaveLength(2);
+      const aliceSigner = loadHistoryCmd.input.signers?.find(
+        (s) => s.userId === "user-alice",
+      );
+      expect(aliceSigner?.signingKeyFingerprint).toBe(alice.signingFingerprint);
+      expect(aliceSigner?.signingPublicKeyBase64).toBe(
+        bytesToBase64(alice.signingKeyPair.signingPublicKey),
+      );
       expect(loadHistoryCmd.input.signers?.map((s) => s.userId)).not.toContain(
         "user-unpinned",
       );

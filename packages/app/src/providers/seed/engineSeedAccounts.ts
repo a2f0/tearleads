@@ -118,7 +118,7 @@ async function loginSeedAccountWithEngine(
     const userId = readNonEmptyString(readRecordField(loginData, "userId"));
     const authToken = readNonEmptyString(readRecordField(loginData, "token"));
     if (!userId || !authToken) {
-      await opened.client.close().catch(() => undefined);
+      await logoutAndCloseSeedClient(opened.client);
       return null;
     }
     return {

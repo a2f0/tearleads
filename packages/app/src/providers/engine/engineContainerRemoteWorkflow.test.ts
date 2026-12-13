@@ -30,7 +30,15 @@ describe("runEngineRefreshRootLane", () => {
           };
         }
         if (command.method === "syncRefreshRootLane") {
-          // Stale background status arrives BEFORE syncRefreshRootLane starts!
+          // Stale background status pair from an earlier refresh arrives BEFORE
+          // syncRefreshRootLane starts!
+          emit(
+            makeBaseSyncStatus({
+              rootListingConfirmed: true,
+              rootListingConfirmedGeneration: 5,
+              rootRefreshInProgress: true,
+            }),
+          );
           emit(
             makeBaseSyncStatus({
               rootListingConfirmed: true,
