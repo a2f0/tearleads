@@ -90,49 +90,40 @@ export interface CoLocatedIfAvailableLockManager {
   ): Promise<void>;
 }
 
-function resolveNavigatorLocksRequest(): {
-  readonly locks: object;
-  readonly requestFn: (...args: unknown[]) => unknown;
-} | null {
+function resolveNavigatorLocksRequest():
+  | ((args: ReadonlyArray<unknown>) => Promise<void>)
+  | null {
   const nav = Reflect.get(globalThis, "navigator");
   const locks =
     typeof nav === "object" && nav !== null ? Reflect.get(nav, "locks") : null;
   if (typeof locks === "object" && locks !== null) {
     const requestFn = Reflect.get(locks, "request");
     if (typeof requestFn === "function") {
-      return {
-        locks,
-        requestFn: requestFn as (...args: unknown[]) => unknown,
-      };
+      return (args) =>
+        Promise.resolve(Reflect.apply(requestFn, locks, args)).then(
+          () => undefined,
+        );
     }
   }
   return null;
 }
 
 export function resolveOptionalIfAvailableLocks(): CoLocatedIfAvailableLockManager | null {
-  const resolved = resolveNavigatorLocksRequest();
-  if (!resolved) return null;
+  const invokeRequest = resolveNavigatorLocksRequest();
+  if (!invokeRequest) return null;
   return {
     request(name, options, callback) {
-      return Promise.resolve(
-        Reflect.apply(resolved.requestFn, resolved.locks, [
-          name,
-          options,
-          callback,
-        ]),
-      ).then(() => undefined);
+      return invokeRequest([name, options, callback]);
     },
   };
 }
 
 export function resolveDefaultLocks(): CoLocatedLockManager {
-  const resolved = resolveNavigatorLocksRequest();
-  if (resolved) {
+  const invokeRequest = resolveNavigatorLocksRequest();
+  if (invokeRequest) {
     return {
       request(name, callback) {
-        return Promise.resolve(
-          Reflect.apply(resolved.requestFn, resolved.locks, [name, callback]),
-        ).then(() => undefined);
+        return invokeRequest([name, callback]);
       },
     };
   }
