@@ -4,8 +4,11 @@
 use serde_json::{Value, json};
 use tearleads_client::backup::table::parse_iso_timestamp_ms;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::containers::{get_container, list_all_containers};
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent_link_targets};
+use tearleads_client::repos::intent_ops::{
+    RecordIntentErrorCas, record_local_intent_error_cas, record_local_intent_hold_cas,
+};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status_bounded,
@@ -231,5 +234,186 @@ where
             now_iso,
         )
         .map(|settled| json!({ "outcome": if settled { "settled" } else { "parked" } })),
+    }
+}
+
+/// Reconciles `container.create` intents held with `slot_taken` under `parent_id`
+/// after `parent_id`'s remote child listing finishes:
+/// - If a synced sibling now owns the same `system_slot`, transitions the local
+///   duplicate intent to `Blocked` (`system_slot_taken`) so it is visible and
+///   discardable instead of silently stuck `Pending`.
+/// - Otherwise clears the `slot_taken` hold so replay can retry cleanly,
+///   returning `true` when at least one intent became retry-eligible.
+#[inline(never)]
+pub(crate) fn reconcile_slot_taken_intents_for_parent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    parent_id: &str,
+    now_iso: &str,
+) -> bool {
+    let Ok(intents) = list_local_intents_by_lane_status_bounded(
+        storage,
+        LocalIntentLane::ContainerCreate,
+        LocalIntentSyncStatus::Pending,
+        MAX_INTENT_SCAN,
+    ) else {
+        return false;
+    };
+    let held_for_parent: Vec<LocalIntentRecord> = intents
+        .into_iter()
+        .filter(|i| {
+            i.target_container_id == parent_id
+                && matches!(
+                    i.hold,
+                    LocalIntentHold::Held { ref kind, .. } if kind == "slot_taken"
+                )
+        })
+        .collect();
+    if held_for_parent.is_empty() {
+        return false;
+    }
+    let all = list_all_containers(storage).unwrap_or_default();
+    let mut should_replay = false;
+    for intent in held_for_parent {
+        let slot = all
+            .iter()
+            .find(|c| c.id == intent.subject_id)
+            .and_then(|c| c.system_slot.as_deref());
+        let remote_owns_slot = slot.is_some_and(|want| {
+            all.iter().any(|c| {
+                c.id != intent.subject_id
+                    && c.parent_id.as_deref() == Some(parent_id)
+                    && c.server_created_at.is_some()
+                    && c.system_slot.as_deref() == Some(want)
+            })
+        });
+        if remote_owns_slot {
+            let _ = record_local_intent_error_cas(
+                storage,
+                &RecordIntentErrorCas {
+                    lane: LocalIntentLane::ContainerCreate,
+                    subject_id: &intent.subject_id,
+                    expected_id: &intent.id,
+                    expected_updated_at: &intent.updated_at,
+                    sync_status: LocalIntentSyncStatus::Blocked,
+                    failure_code: Some("system_slot_taken"),
+                    last_error: "A synced folder already owns this system slot under the parent.",
+                    hold: Some(&LocalIntentHold::None),
+                    now_iso,
+                },
+            );
+        } else if record_local_intent_hold_cas(
+            storage,
+            LocalIntentLane::ContainerCreate,
+            &intent.subject_id,
+            &intent.id,
+            &intent.updated_at,
+            &LocalIntentHold::None,
+            now_iso,
+        )
+        .unwrap_or(false)
+        {
+            should_replay = true;
+        }
+    }
+    should_replay
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
+    use tearleads_client::repos::intents::{list_all_local_intents, upsert_local_intent};
+
+    use crate::test_host::NativeCallbackHost;
+
+    fn make_ctr(id: &str, parent_id: &str, slot: &str, synced: bool, now: &str) -> ContainerRecord {
+        ContainerRecord {
+            id: id.to_owned(),
+            organization_id: "org-1".to_owned(),
+            parent_id: Some(parent_id.to_owned()),
+            metadata_document_id: Some(format!("meta-{id}")),
+            system_slot: Some(slot.to_owned()),
+            display_name: Some("Contacts".to_owned()),
+            icon: None,
+            effective_access_level: "admin".to_owned(),
+            root_lane_member: false,
+            local_created_at: now.to_owned(),
+            local_updated_at: now.to_owned(),
+            server_created_at: synced.then(|| now.to_owned()),
+            server_updated_at: synced.then(|| now.to_owned()),
+        }
+    }
+
+    fn seed_slot_intent(
+        storage: &mut HostStoragePort<'_, NativeCallbackHost>,
+        id: &str,
+        parent_id: &str,
+        slot: &str,
+    ) {
+        let now = "2026-04-07T00:00:00.000Z";
+        upsert_container(storage, &make_ctr(id, parent_id, slot, false, now)).unwrap();
+        upsert_local_intent(
+            storage,
+            &LocalIntentRecord {
+                id: format!("intent-{id}"),
+                lane: LocalIntentLane::ContainerCreate,
+                intent_type: "container.create".to_owned(),
+                subject_id: id.to_owned(),
+                local_id: None,
+                target_container_id: parent_id.to_owned(),
+                source_container_id: None,
+                replace_linked_containers: false,
+                remote_container_id: None,
+                remote_metadata_document_id: None,
+                remote_metadata_access_state_hash: None,
+                sync_status: LocalIntentSyncStatus::Pending,
+                hold: LocalIntentHold::Held {
+                    kind: "slot_taken".to_owned(),
+                    since: now.to_owned(),
+                },
+                failure_code: None,
+                last_error: None,
+                last_attempted_at: None,
+                created_at: now.to_owned(),
+                updated_at: now.to_owned(),
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn reconcile_slot_taken_blocks_duplicate_or_releases_transient_hold() {
+        let (host, _state) = crate::tests_mutations::setup_local_root();
+        let mut storage = HostStoragePort::new(&host);
+        let parent = "root-1";
+        let now = "2026-04-07T00:01:00.000Z";
+        seed_slot_intent(&mut storage, "local-free", parent, "contacts");
+        assert!(reconcile_slot_taken_intents_for_parent(
+            &mut storage,
+            parent,
+            now
+        ));
+        let all = list_all_local_intents(&mut storage, 64).unwrap();
+        let released = all.iter().find(|i| i.subject_id == "local-free").unwrap();
+        assert_eq!(released.sync_status, LocalIntentSyncStatus::Pending);
+        assert_eq!(released.hold, LocalIntentHold::None);
+
+        seed_slot_intent(&mut storage, "local-dup", parent, "contacts");
+        upsert_container(
+            &mut storage,
+            &make_ctr("remote-contacts", parent, "contacts", true, now),
+        )
+        .unwrap();
+        assert!(!reconcile_slot_taken_intents_for_parent(
+            &mut storage,
+            parent,
+            now
+        ));
+        let all2 = list_all_local_intents(&mut storage, 64).unwrap();
+        let blocked = all2.iter().find(|i| i.subject_id == "local-dup").unwrap();
+        assert_eq!(blocked.sync_status, LocalIntentSyncStatus::Blocked);
+        assert_eq!(blocked.failure_code.as_deref(), Some("system_slot_taken"));
+        assert_eq!(blocked.hold, LocalIntentHold::None);
     }
 }

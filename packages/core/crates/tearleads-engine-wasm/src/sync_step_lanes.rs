@@ -3,8 +3,6 @@
 //! [`DocumentSyncStepMachine`] and [`AttachmentSyncStepMachine`] directly across
 //! worker `fetch()` turns with zero HTTP replay.
 
-use std::collections::BTreeSet;
-
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
@@ -27,7 +25,7 @@ use crate::sync_effects::{
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
-use crate::sync_state::{DriverEvent, RootListingRefreshEvent};
+use crate::sync_state::DriverEvent;
 
 const LIVE_SYNC_INVALIDATION_SLICES: [&str; 6] = [
     "explorer",
@@ -158,138 +156,6 @@ impl WasmSyncRuntime {
             .scheduler_mut()
             .settle_success(&admitted.key, admitted.token);
         Ok(LaneStartOutcome::Settled)
-    }
-
-    pub(crate) fn on_parent_lane_completed<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        page: &crate::sync_effects::ParentLanePageState,
-        now_ms: u64,
-    ) {
-        if page.outcome.lane_failure.is_some() {
-            self.on_parent_lane_failed(page.parent_id.as_deref(), page.started_refresh_epoch);
-            return;
-        }
-        let crawl_discovered = page.parent_id.is_none()
-            && self
-                .root_listing_refresh
-                .should_crawl_discovered_roots_for(page.started_refresh_epoch);
-        let discovered_root_ids =
-            if page.parent_id.is_none() && !page.outcome.hydrated_container_ids.is_empty() {
-                let org_filter = self
-                    .root_listing_refresh
-                    .organization_filter()
-                    .map(str::to_owned);
-                let mut storage = HostStoragePort::new(host);
-                let mut roots = BTreeSet::new();
-                for cid in &page.outcome.hydrated_container_ids {
-                    if let Ok(Some(ctr)) =
-                        tearleads_client::repos::containers::get_container(&mut storage, cid)
-                        && ctr.parent_id.is_none()
-                        && org_filter
-                            .as_deref()
-                            .is_none_or(|o| ctr.organization_id == o)
-                    {
-                        roots.insert(ctr.id);
-                    }
-                }
-                roots
-            } else {
-                BTreeSet::new()
-            };
-        self.transition_root_refresh(RootListingRefreshEvent::ParentLaneSucceeded {
-            parent_id: page.parent_id.clone(),
-            lane_refresh_epoch: page.started_refresh_epoch,
-            discovered_root_ids: discovered_root_ids.clone(),
-            confirmed_at: format_epoch_ms_iso(now_ms),
-        });
-        if crawl_discovered {
-            for root_id in discovered_root_ids {
-                self.engine.request_container_crawl(Some(root_id));
-            }
-        }
-        if self.intent_replay_waiting_parent_listing {
-            self.intent_replay_waiting_parent_listing = false;
-            self.engine.request_local_intents_replay();
-        }
-    }
-
-    pub(crate) fn on_parent_lane_failed(
-        &mut self,
-        parent_id: Option<&str>,
-        lane_refresh_epoch: u64,
-    ) {
-        self.transition_root_refresh(RootListingRefreshEvent::ParentLaneFailed {
-            parent_id: parent_id.map(str::to_owned),
-            lane_refresh_epoch,
-        });
-    }
-
-    pub(crate) fn fail_parent_lane(
-        &mut self,
-        page: &crate::sync_effects::ParentLanePageState,
-        now_ms: u64,
-        err: &SyncError,
-    ) {
-        if let Some(crawl_id) = page.root_crawl_id {
-            self.engine.realtime_mut().record_reconnect_crawl_finished(
-                crawl_id,
-                tearleads_client::subsystems::containers::ReconnectRefreshOutcome::Retry,
-                false,
-                now_ms,
-            );
-        }
-        self.on_parent_lane_failed(page.parent_id.as_deref(), page.started_refresh_epoch);
-        if page.started_refresh_epoch < self.root_refresh_epoch
-            && self.root_listing_refresh.is_refresh_in_progress()
-        {
-            // Superseded pre-refresh crawl failed: release the token without
-            // imposing failure backoff on the fresh refresh epoch's crawl.
-            self.engine
-                .scheduler_mut()
-                .settle_success(&page.admitted_key, page.admitted_token);
-            self.engine.request_container_crawl(page.parent_id.clone());
-            return;
-        }
-        self.fail_live_lane(&page.admitted_key, page.admitted_token, now_ms, err);
-    }
-
-    pub(crate) fn refresh_root_lane<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
-        confirm_root_child_listing: bool,
-        include_active_root_child_lane: bool,
-        organization_id: Option<&str>,
-    ) -> Result<serde_json::Value, (&'static str, String)> {
-        self.engine
-            .ensure_active()
-            .map_err(|e| ("sync_error", e.to_string()))?;
-        self.engine.request_container_crawl(None);
-        let mut known_root_ids = BTreeSet::new();
-        if confirm_root_child_listing || include_active_root_child_lane {
-            let mut storage = HostStoragePort::new(host);
-            let containers = tearleads_client::repos::containers::list_all_containers(&mut storage)
-                .map_err(|e| ("repo_error", e.to_string()))?;
-            for ctr in containers {
-                if ctr.parent_id.is_none()
-                    && ctr.server_created_at.is_some()
-                    && organization_id.is_none_or(|org| ctr.organization_id == org)
-                {
-                    known_root_ids.insert(ctr.id.clone());
-                    self.engine.request_container_crawl(Some(ctr.id));
-                }
-            }
-        }
-        self.root_refresh_epoch = self.root_refresh_epoch.saturating_add(1);
-        self.transition_root_refresh(RootListingRefreshEvent::BeginRefresh {
-            refresh_epoch: self.root_refresh_epoch,
-            confirm_child_listing: confirm_root_child_listing,
-            include_child_listing: confirm_root_child_listing || include_active_root_child_lane,
-            organization_id: organization_id.map(str::to_owned),
-            known_root_ids,
-        });
-        Ok(self.step(host, blob_encryption))
     }
 
     #[allow(clippy::too_many_arguments)]

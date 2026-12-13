@@ -236,6 +236,7 @@ impl WasmSyncRuntime {
             {
                 self.engine
                     .park_lane(admitted.key.clone(), admitted.kind.clone());
+                self.on_parent_lane_failed(parent_id, self.root_refresh_epoch);
                 self.engine
                     .scheduler_mut()
                     .settle_success(&admitted.key, admitted.token);
@@ -245,6 +246,7 @@ impl WasmSyncRuntime {
                 .map_err(|e| ("repo_error", e.to_string()))?
                 .is_some_and(|t| !t.cleared)
             {
+                self.on_parent_lane_failed(parent_id, self.root_refresh_epoch);
                 self.engine
                     .scheduler_mut()
                     .settle_success(&admitted.key, admitted.token);
@@ -481,5 +483,10 @@ impl WasmSyncRuntime {
             .scheduler_mut()
             .settle_success(&page.admitted_key, page.admitted_token);
         self.engine.record_lane_refusal(&page.admitted_key, None);
+        if page.started_refresh_epoch < self.root_refresh_epoch
+            && self.root_listing_refresh.is_refresh_in_progress()
+        {
+            self.engine.request_container_crawl(page.parent_id.clone());
+        }
     }
 }

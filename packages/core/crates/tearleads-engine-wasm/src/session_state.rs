@@ -226,7 +226,9 @@ impl WasmEngineState {
         self.backup_sessions.clear_metadata_only();
         self.slice_badge_counts.clear();
         self.primary_doc_cache.clear();
-        self.local_seeding_policy = None;
+        // Deliberately preserve `local_seeding_policy` across `clearSession` so
+        // an instance initialized with `allowLocalSeeding: false` cannot be
+        // escalated to `true` via `clearSession` + `installBlobKey`.
     }
 
     /// Returns the monotonic revision counter for `slice`.

@@ -41,7 +41,7 @@ export interface CreateDirectEngineTransportOptions {
    */
   readonly deleteDatabase?: (() => Promise<void> | void) | undefined;
   /** Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`, `seedLocalSyncRefusals`). Defaults to `false`. */
-  readonly allowLocalSeeding?: boolean;
+  readonly allowLocalSeeding?: boolean | undefined;
 }
 
 function executeDirectCommand(

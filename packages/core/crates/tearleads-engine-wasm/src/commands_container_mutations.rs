@@ -14,6 +14,7 @@ use tearleads_engine::editing::{
     set_container_icon,
 };
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+use tearleads_engine::sync::document_write::random_uuid_v4;
 
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_container_delete_purge::{
@@ -117,10 +118,16 @@ pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
     let user_id = opt_str(params, "userId")?;
     let now_iso = format_epoch_ms_iso(host.now_ms());
 
-    let peer_key = container_id.or(system_slot).unwrap_or(parent_id);
-    let peer_id = derive_record_peer_id(runtime_seed, user_id, peer_key, None)?;
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
+    let generated_id = if container_id.is_none() && system_slot.is_none() {
+        Some(random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?)
+    } else {
+        None
+    };
+    let effective_container_id = container_id.or(generated_id.as_deref());
+    let peer_key = effective_container_id.or(system_slot).unwrap_or(parent_id);
+    let peer_id = derive_record_peer_id(runtime_seed, user_id, peer_key, None)?;
     let res = create_child_container(
         &mut storage,
         &mut rng,
@@ -130,7 +137,7 @@ pub(crate) fn cmd_create_child_container<H: EngineHostCallbacks>(
             name,
             icon,
             system_slot,
-            container_id,
+            container_id: effective_container_id,
             defer_remote_sync,
             await_parent_listing,
             peer_id,

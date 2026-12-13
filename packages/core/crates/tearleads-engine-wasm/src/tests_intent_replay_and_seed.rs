@@ -381,31 +381,33 @@ fn assert_default_seed_blocked_and_non_escalatable(
     let denied = call_cmd(host, state, "seedLocalContinuity", seed_params);
     assert_eq!(denied["ok"], false);
     assert_eq!(denied["code"], "local_seeding_disabled");
-    let esc = call_cmd(
-        host,
-        state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": encode_canonical_base64(&[0x3C_u8; 32]), "blobNamespace": "seed-test-ns", "allowLocalSeeding": true }),
-    );
-    assert_eq!(esc["ok"], false);
-    assert_eq!(esc["code"], "local_seeding_disabled");
+    let esc_params = json!({ "blobKeyBase64": encode_canonical_base64(&[0x3C_u8; 32]), "blobNamespace": "seed-test-ns", "allowLocalSeeding": true });
+    let esc1 = call_cmd(host, state, "installBlobKey", &esc_params);
+    assert_eq!(esc1["ok"], false);
+    assert_eq!(esc1["code"], "local_seeding_disabled");
+    // SECURITY: even after `clearSession`, the latched false policy cannot escalate!
+    let _ = call_ok(host, state, "clearSession", &json!({}));
+    let esc2 = call_cmd(host, state, "installBlobKey", &esc_params);
+    assert_eq!(esc2["ok"], false);
+    assert_eq!(esc2["code"], "local_seeding_disabled");
 }
 
 #[test]
 fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
     let host = NativeCallbackHost::open_memory().unwrap();
-    let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
-    install_blob_key(&host, &mut state, false);
-    upsert_root(&host, &mut state);
+    let mut default_state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut default_state, "migrateSchema", &json!({}));
+    install_blob_key(&host, &mut default_state, false);
+    upsert_root(&host, &mut default_state);
 
     let actor = LiveActor::new(17, ORG_ID, USER_ID, "dev-seed-1");
     let signing_sk_b64 = encode_canonical_base64(&actor.author.signer_secret_key);
     let assets = minimal_continuity_assets();
     let seed_params = json!({ "organizationId": ORG_ID, "rootId": ROOT_ID, "writerUserId": USER_ID, "signingPrivateKeyBase64": signing_sk_b64, "assets": assets });
-    assert_default_seed_blocked_and_non_escalatable(&host, &mut state, &seed_params);
+    assert_default_seed_blocked_and_non_escalatable(&host, &mut default_state, &seed_params);
 
-    let _ = call_ok(&host, &mut state, "clearSession", &json!({}));
+    // A fresh engine instance explicitly constructed with allowLocalSeeding: true succeeds.
+    let mut state = WasmEngineState::new();
     install_blob_key(&host, &mut state, true);
     state.primary_doc_cache.insert(
         ROOT_ID.to_owned(),

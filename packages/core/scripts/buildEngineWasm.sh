@@ -63,6 +63,9 @@ wasm-opt -Oz \
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
+# Wave 7A budget bump (2,150,000B -> 2,250,000B): linking tearleads-engine::seed
+# plus device-first container/document mutations and intent-replay lanes into
+# tearleads_engine_wasm.wasm raised default-zlib gzip from 2,102,385B to ~2.24MB.
 max_gzip_bytes="${TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES:-2250000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
   rm -f "$WASM_FILE"

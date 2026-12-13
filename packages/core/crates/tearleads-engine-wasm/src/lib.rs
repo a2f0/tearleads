@@ -131,6 +131,8 @@ mod tests_remote_pairing_recovery;
 #[cfg(test)]
 mod tests_remote_purge;
 #[cfg(test)]
+mod tests_remote_purge_fixtures;
+#[cfg(test)]
 mod tests_security;
 #[cfg(test)]
 mod tests_sessions;

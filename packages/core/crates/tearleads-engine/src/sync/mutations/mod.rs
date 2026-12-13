@@ -16,6 +16,7 @@ pub mod carried_rekeys;
 pub mod create_adoption;
 /// Remote and local container deletion, subtree purge, and Trash emptying.
 pub mod delete_container;
+mod delete_container_local;
 /// `container.move` local-intent replay with structural refusal reversion.
 pub mod move_intent_replay;
 mod plan_create;

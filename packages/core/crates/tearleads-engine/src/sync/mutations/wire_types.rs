@@ -284,3 +284,39 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
     )?;
     Ok(true)
 }
+
+/// Returns `true` when `err` reports that a document targeted by a user-initiated
+/// purge or unlink is already absent/purged on the server (making retry idempotent).
+#[must_use]
+pub fn is_already_purged_or_missing_doc_error(err: &SyncError) -> bool {
+    match err {
+        SyncError::HttpStatus {
+            status: 404, code, ..
+        } => matches!(
+            code.as_deref(),
+            None | Some(
+                "document_not_found" | "not_found" | "document_purged" | "document_already_purged"
+            )
+        ),
+        SyncError::HttpStatus {
+            status: 409 | 410,
+            code: Some(c),
+            ..
+        } => matches!(c.as_str(), "document_purged" | "document_already_purged"),
+        _ => false,
+    }
+}
+
+/// Returns `true` when `err` reports that a container targeted by unlink or
+/// delete is already absent on the server.
+#[must_use]
+pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus {
+            status: 404,
+            code,
+            ..
+        } if matches!(code.as_deref(), None | Some("container_not_found" | "not_found"))
+    )
+}
