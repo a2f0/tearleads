@@ -22,6 +22,9 @@ mod device_management_ops;
 pub mod device_pairing;
 mod device_pairing_approver;
 mod device_pairing_types;
+/// Seed-phrase identity recovery and fresh device enrollment workflow.
+pub mod device_recovery;
+mod device_recovery_enroll;
 mod device_state_author;
 mod device_state_envelopes;
 /// User registration and personal organization bootstrap (`POST /auth/register`).

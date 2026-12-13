@@ -5,19 +5,17 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::Zeroizing;
 
 use crate::commands::{opt_str, req_str};
-use crate::commands_remote_auth::{execute_auth_workflow, parse_auth_workflow_spec};
-use crate::commands_remote_containers::{
-    execute_container_mutation, parse_container_mutation_spec,
-};
-use crate::commands_remote_org::{execute_org_workflow, parse_org_workflow_spec};
-use crate::commands_remote_root::{execute_root_admin, parse_root_admin_spec};
+use crate::commands_remote_auth::parse_auth_workflow_spec;
+use crate::commands_remote_auth_login::AuthRuntimeScratch;
+use crate::commands_remote_containers::parse_container_mutation_spec;
+use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
+use crate::commands_remote_org::parse_org_workflow_spec;
+use crate::commands_remote_root::parse_root_admin_spec;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
@@ -71,7 +69,6 @@ fn start_tape_cmd<H: EngineHostCallbacks>(
     )
 }
 
-/// Command entry point: `remoteContainerMutation`.
 pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -81,24 +78,22 @@ pub(crate) fn cmd_remote_container_mutation<H: EngineHostCallbacks>(
     start_tape_cmd(host, state, params, spec, true)
 }
 
-/// Command entry point: `remoteAuthWorkflow`.
 pub(crate) fn cmd_remote_auth_workflow<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let parsed = parse_auth_workflow_spec(params)?;
-    let requires_session = parsed.requires_session();
+    let req_sess = parsed.requires_session();
     start_tape_cmd(
         host,
         state,
         params,
         RemoteTapeSpec::AuthWorkflow(Box::new(parsed)),
-        requires_session,
+        req_sess,
     )
 }
 
-/// Command entry point: `remoteOrgWorkflow`.
 pub(crate) fn cmd_remote_org_workflow<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -108,14 +103,17 @@ pub(crate) fn cmd_remote_org_workflow<H: EngineHostCallbacks>(
     if operation == "syncReadModel" {
         let now_iso = resolve_now_iso(params, host.now_ms())?;
         let org_id = req_str(params, "organizationId")?.to_owned();
-        let user_id = req_str(params, "requesterUserId")?;
-        return require_sync(state)?.start_org_read_model_sync(host, org_id, user_id, now_iso);
+        return require_sync(state)?.start_org_read_model_sync(
+            host,
+            org_id,
+            req_str(params, "requesterUserId")?,
+            now_iso,
+        );
     }
     let spec = RemoteTapeSpec::OrgWorkflow(Box::new(parse_org_workflow_spec(operation, params)?));
     start_tape_cmd(host, state, params, spec, true)
 }
 
-/// Command entry point: `remoteRootAdmin`.
 pub(crate) fn cmd_remote_root_admin<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -123,13 +121,6 @@ pub(crate) fn cmd_remote_root_admin<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let spec = RemoteTapeSpec::RootAdmin(Box::new(parse_root_admin_spec(params)?));
     start_tape_cmd(host, state, params, spec, true)
-}
-
-struct TapeStepInput<'a> {
-    spec: &'a RemoteTapeSpec,
-    now_ms: u64,
-    now_iso: &'a str,
-    initial_held: Option<&'a HeldProjectionCitations>,
 }
 
 impl WasmSyncRuntime {
@@ -397,6 +388,8 @@ impl WasmSyncRuntime {
         let api_origin = self.engine.config().api_origin.clone();
         let session_snapshot = self.engine.session().cloned();
         let mut held_scratch = input.initial_held.cloned().unwrap_or_default();
+        let mut auth_scratch = matches!(input.spec, RemoteTapeSpec::AuthWorkflow(_))
+            .then(|| AuthRuntimeScratch::from_runtime(self));
         let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|step| {
             step.response
                 .as_ref()
@@ -407,45 +400,18 @@ impl WasmSyncRuntime {
         let step_result = run_in_remote_savepoint(&mut storage, |tx| {
             let mut http = StepHttpPort::tape(std::mem::take(completed));
             let mut rng = HostRng::with_tape(host, rng_tape);
-            let exec_res = (|| -> Result<(Value, Vec<&'static str>), SyncError> {
-                let mut sync_client = SyncHttpClient::new(&api_origin, &mut http, &clock)?;
-                if let Some(ref s) = session_snapshot {
-                    sync_client.set_session(s.clone())?;
-                }
-                match input.spec {
-                    RemoteTapeSpec::ContainerMutation(s) => execute_container_mutation(
-                        tx,
-                        &mut sync_client,
-                        &mut rng,
-                        &mut held_scratch,
-                        s,
-                        input.now_iso,
-                    ),
-                    RemoteTapeSpec::AuthWorkflow(s) => {
-                        execute_auth_workflow(tx, &mut sync_client, &mut rng, s, input.now_iso)
-                    }
-                    RemoteTapeSpec::OrgWorkflow(s) => {
-                        let mut admin = AdminHttpClient::from_sync_client(sync_client);
-                        execute_org_workflow(
-                            tx,
-                            &mut admin,
-                            s,
-                            input.now_ms,
-                            input.now_iso,
-                            last_ok_body.as_deref().map(Vec::as_slice),
-                        )
-                    }
-                    RemoteTapeSpec::RootAdmin(s) => {
-                        let mut admin = AdminHttpClient::from_sync_client(sync_client);
-                        execute_root_admin(
-                            &mut admin,
-                            s,
-                            last_ok_body.as_deref().map(Vec::as_slice),
-                        )
-                    }
-                }
-            })();
-
+            let exec_res = dispatch_tape_spec(
+                tx,
+                &api_origin,
+                session_snapshot.as_ref(),
+                &mut http,
+                clock,
+                &mut rng,
+                &mut held_scratch,
+                auth_scratch.as_mut(),
+                input,
+                last_ok_body.as_deref().map(Vec::as_slice),
+            );
             let (returned_completed, phase) = http.into_tape_parts();
             let may_have_committed = returned_completed
                 .iter()
@@ -453,35 +419,35 @@ impl WasmSyncRuntime {
             let completed_len = returned_completed.len();
             *completed = returned_completed;
             match phase {
-                TapePhase::Captured(captured) => return RemoteStepOutcome::Yield(captured),
-                TapePhase::Replaying { cursor } if cursor >= completed_len => {}
-                TapePhase::Diverged | TapePhase::Replaying { .. } => {
-                    return RemoteStepOutcome::Diverged {
-                        message:
-                            "remote workflow aborted because local state changed between HTTP steps"
-                                .to_owned(),
-                        server_may_have_committed: may_have_committed,
-                    };
-                }
-            }
-            match exec_res {
-                Ok((data, slices)) => RemoteStepOutcome::Finished {
-                    ok: true,
-                    payload: data,
-                    invalidate_slices: slices,
+                TapePhase::Captured(captured) => RemoteStepOutcome::Yield(captured),
+                TapePhase::Replaying { cursor } if cursor >= completed_len => match exec_res {
+                    Ok((payload, invalidate_slices)) => RemoteStepOutcome::Finished {
+                        ok: true,
+                        payload,
+                        invalidate_slices,
+                    },
+                    Err(err) => RemoteStepOutcome::Finished {
+                        ok: false,
+                        payload: encode_sync_error_payload(&err, may_have_committed),
+                        invalidate_slices: Vec::new(),
+                    },
                 },
-                Err(err) => RemoteStepOutcome::Finished {
-                    ok: false,
-                    payload: encode_sync_error_payload(&err, may_have_committed),
-                    invalidate_slices: Vec::new(),
+                TapePhase::Diverged | TapePhase::Replaying { .. } => RemoteStepOutcome::Diverged {
+                    message:
+                        "remote workflow aborted because local state changed between HTTP steps"
+                            .to_owned(),
+                    server_may_have_committed: may_have_committed,
                 },
             }
         });
 
-        if matches!(step_result, RemoteStepOutcome::Finished { ok: true, .. })
-            && let Some(initial) = input.initial_held
-        {
-            apply_held_citations_delta(self.engine.held_citations_mut(), initial, held_scratch);
+        if matches!(step_result, RemoteStepOutcome::Finished { ok: true, .. }) {
+            if let Some(scratch) = auth_scratch {
+                scratch.commit_to_runtime(self);
+            }
+            if let Some(initial) = input.initial_held {
+                apply_held_citations_delta(self.engine.held_citations_mut(), initial, held_scratch);
+            }
         }
         step_result
     }

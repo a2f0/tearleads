@@ -130,6 +130,35 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
     }))
 }
 
+/// Reads the pinned `user_id` bound to `(identity_trust_domain, signing_key_fingerprint)`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_bound_user_id_for_signing_key<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    identity_trust_domain: &str,
+    signing_key_fingerprint: &str,
+) -> Result<Option<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT user_id FROM "trusted_user_identity_pins"
+           WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2
+           LIMIT 1"#,
+        vec![
+            SqlValue::Text(identity_trust_domain.to_owned()),
+            SqlValue::Text(signing_key_fingerprint.to_owned()),
+        ],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(req_text(
+        row,
+        "trusted_user_identity_pins",
+        "user_id",
+    )?))
+}
+
 /// Inserts a new `trusted_user_identity_pins` row or raises `provenance`
 /// monotonically (`observed -> link -> self`) while preserving `first_seen_at`
 /// and rejecting any change to suites, public keys, or fingerprints as
@@ -185,6 +214,20 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
                 return Ok(upgraded);
             }
             return Ok(existing);
+        }
+        if let Some(bound_user_id) = get_bound_user_id_for_signing_key(
+            tx,
+            &pin.identity_trust_domain,
+            &pin.signing_key_fingerprint,
+        )? && bound_user_id != pin.user_id
+        {
+            return Err(RepoError::EquivocationDetected {
+                scope: format!(
+                    "trusted_identity:{}/{}",
+                    pin.identity_trust_domain, pin.user_id
+                ),
+                detail: format!("signing key fingerprint already bound to user {bound_user_id}"),
+            });
         }
         let _ = exec_sql(
             tx,

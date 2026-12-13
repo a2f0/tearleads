@@ -33,6 +33,23 @@ export interface CreateEngineWasmHostOptions {
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
 }
 
+export interface EngineLocalIntentSummary {
+  readonly id: string;
+  readonly lane: string;
+  readonly intentType: string;
+  readonly subjectId: string;
+  readonly localId: string | null;
+  readonly targetContainerId: string;
+  readonly sourceContainerId: string | null;
+  readonly syncStatus: string;
+  readonly holdKind: string | null;
+  readonly holdSince: string | null;
+  readonly failureCode: string | null;
+  readonly lastError: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
 export interface EngineWasmVersionInfo {
   readonly version: string;
   readonly schemaVersion: number;
@@ -56,6 +73,12 @@ export interface EngineWasmContainerInput {
   readonly rootLaneMember?: boolean;
 }
 
+export type EngineWasmContainerSyncState =
+  | "local-only"
+  | "pending"
+  | "synced"
+  | "blocked";
+
 export interface EngineWasmContainerSummary {
   readonly id: string;
   readonly organizationId: string;
@@ -70,6 +93,8 @@ export interface EngineWasmContainerSummary {
   readonly localUpdatedAt: string;
   readonly serverCreatedAt?: string | null;
   readonly serverUpdatedAt?: string | null;
+  readonly primaryDocumentId?: string | null;
+  readonly syncState?: EngineWasmContainerSyncState;
 }
 
 export interface EngineWasmAttachmentInput {
@@ -88,6 +113,8 @@ export interface EngineWasmSaveDocumentInput {
   readonly containerId?: string;
   readonly organizationId?: string;
   readonly documentKind?: string;
+  readonly icon?: string;
+  readonly effectiveAccessLevel?: string;
   readonly text?: string;
   readonly fields?: Readonly<Record<string, string | null>>;
   readonly rows?: ReadonlyArray<{
@@ -132,12 +159,25 @@ export interface EngineWasmReadDocumentResult {
   readonly versionVector: string;
 }
 
+export interface EngineWasmDocumentAvatar {
+  readonly blobId: string | null;
+  readonly storageKey: string;
+  readonly mimeType: string | null;
+  readonly byteLength: number;
+}
+
 export interface EngineWasmDocumentSummary {
   readonly localId: string;
   readonly documentId: string | null;
+  readonly containerId?: string | null;
   readonly documentKind: string;
   readonly title: string;
+  readonly icon?: string | null;
+  readonly createdAt?: string | null;
   readonly updatedAt: string;
+  readonly effectiveAccessLevel?: string | null;
+  readonly accessStateHash?: string | null;
+  readonly avatar?: EngineWasmDocumentAvatar | null;
 }
 
 export interface EngineWasmCalendarItem {
@@ -151,6 +191,21 @@ export interface EngineWasmCalendarItem {
   readonly endDate: string;
   readonly endTime: string | null;
   readonly location: string;
+  readonly containerId?: string | null;
+  readonly documentId?: string | null;
+  readonly rowId?: string | null;
+  readonly canWrite?: boolean;
+  readonly notes?: string;
+  readonly timeZone?: string | null;
+  readonly repeat?: string;
+  readonly repeatRule?: string | null;
+  readonly repeatInterval?: number;
+  readonly repeatUntil?: string | null;
+  readonly exdates?: ReadonlyArray<string>;
+  readonly calendarColor?: string | null;
+  readonly documentKind?: string | null;
+  readonly documentTitle?: string | null;
+  readonly updatedAt?: string | null;
 }
 
 export interface EngineWasmBackupExportCommonOptions {

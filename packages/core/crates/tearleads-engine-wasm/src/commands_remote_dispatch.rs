@@ -1,0 +1,68 @@
+//! Tape-step spec dispatcher shared by `commands_remote`.
+
+use serde_json::Value;
+use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+
+use crate::commands_remote_auth::execute_auth_workflow;
+use crate::commands_remote_auth_login::AuthRuntimeScratch;
+use crate::commands_remote_containers::execute_container_mutation;
+use crate::commands_remote_org::execute_org_workflow;
+use crate::commands_remote_root::execute_root_admin;
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::remote_tape::RemoteTapeSpec;
+use crate::sync_effects::StepHttpPort;
+
+pub(crate) struct TapeStepInput<'a> {
+    pub(crate) spec: &'a RemoteTapeSpec,
+    pub(crate) now_ms: u64,
+    pub(crate) now_iso: &'a str,
+    pub(crate) initial_held: Option<&'a HeldProjectionCitations>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
+    tx: &mut HostStoragePort<'_, H>,
+    api_origin: &str,
+    session_snapshot: Option<&SessionContext>,
+    http: &mut StepHttpPort,
+    clock: FixedClock,
+    rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
+    auth: Option<&mut AuthRuntimeScratch>,
+    input: &TapeStepInput<'_>,
+    last_ok_body: Option<&[u8]>,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let mut sync_client = SyncHttpClient::new(api_origin, http, &clock)?;
+    if let Some(s) = session_snapshot {
+        sync_client.set_session(s.clone())?;
+    }
+    match input.spec {
+        RemoteTapeSpec::ContainerMutation(s) => {
+            execute_container_mutation(tx, &mut sync_client, rng, held, s, input.now_iso)
+        }
+        RemoteTapeSpec::AuthWorkflow(s) => {
+            let scratch =
+                auth.ok_or_else(|| SyncError::Protocol("missing auth runtime scratch".to_owned()))?;
+            execute_auth_workflow(tx, &mut sync_client, rng, scratch, s, input.now_iso)
+        }
+        RemoteTapeSpec::OrgWorkflow(s) => {
+            let mut admin = AdminHttpClient::from_sync_client(sync_client);
+            execute_org_workflow(
+                tx,
+                &mut admin,
+                rng,
+                s,
+                input.now_ms,
+                input.now_iso,
+                last_ok_body,
+            )
+        }
+        RemoteTapeSpec::RootAdmin(s) => {
+            let mut admin = AdminHttpClient::from_sync_client(sync_client);
+            execute_root_admin(&mut admin, s, last_ok_body)
+        }
+    }
+}

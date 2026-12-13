@@ -9,6 +9,8 @@ import type {
   CoLocatedRustEngineExtraCommand,
   CoLocatedRustEngineExtraResultPayload,
 } from "./coLocatedRustEngineExtraProtocol";
+import { dispatchQueryOrSyncExtraCommand } from "./coLocatedRustEngineQueryDispatch";
+import type { CoLocatedRustEngineQueryCommand } from "./coLocatedRustEngineQueryProtocol";
 import { dispatchWorkflowEngineCommand } from "./coLocatedRustEngineWorkflowDispatch";
 import type { CoLocatedRustEngineWorkflowCommand } from "./coLocatedRustEngineWorkflowProtocol";
 import { kickActiveSyncAfterWrite } from "./coLocatedRustSyncDispatch";
@@ -55,6 +57,7 @@ type OrgSliceExtraRequest = Exclude<
   CoLocatedRustEngineExtraCommand,
   | ContainerDocExtraRequest
   | SessionBackfillExtraRequest
+  | CoLocatedRustEngineQueryCommand
   | CoLocatedRustEngineWorkflowCommand
 >;
 
@@ -323,7 +326,17 @@ export function dispatchExtraEngineCommand(
     case "remoteRootAdmin":
     case "takeRemoteWorkflowResult":
       return dispatchWorkflowEngineCommand(engine, request, syncRunner);
-    default:
+    case "getOrgReadModel":
+    case "listOrgSyncPauses":
+    case "setOrgSyncPause":
+    case "listLocalIntents":
+    case "listLocalSyncNotices":
+    case "listSecurityIncidents":
+    case "getDeviceEnrollment":
+    case "listSliceRevisions":
+    case "getSliceSnapshot":
       return dispatchOrgSliceExtra(engine, request);
+    default:
+      return dispatchQueryOrSyncExtraCommand(engine, request, syncRunner);
   }
 }

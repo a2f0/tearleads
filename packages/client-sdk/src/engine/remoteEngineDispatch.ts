@@ -2,12 +2,14 @@ import {
   type AsyncEngineHost,
   dispatchAsyncEngineSliceSnapshot,
 } from "@tearleads/core/engine-wasm";
+import type { CoLocatedRustEngineQueryCommand } from "../sqlite/engine-worker/coLocatedRustEngineQueryProtocol";
 import type { CoLocatedRustEngineWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustEngineWorkflowProtocol";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "./engineClientTypes";
+import { dispatchAsyncQueryOrSyncCommand } from "./remoteEngineQueryDispatch";
 import {
   type AsyncSessionBackfillCommand,
   dispatchAsyncSessionCommand,
@@ -221,6 +223,7 @@ type OrgSliceExtraCommand = Exclude<
   ExtraRemoteCommand,
   | ContainerDocExtraCommand
   | AsyncSessionBackfillCommand
+  | CoLocatedRustEngineQueryCommand
   | CoLocatedRustEngineWorkflowCommand
 >;
 
@@ -435,8 +438,23 @@ function dispatchExtraCommand(
         syncRunner,
         isClosed,
       );
-    default:
+    case "getOrgReadModel":
+    case "listOrgSyncPauses":
+    case "setOrgSyncPause":
+    case "listLocalIntents":
+    case "listLocalSyncNotices":
+    case "listSecurityIncidents":
+    case "getDeviceEnrollment":
+    case "listSliceRevisions":
+    case "getSliceSnapshot":
       return dispatchOrgSliceExtra(engine, command);
+    default:
+      return dispatchAsyncQueryOrSyncCommand(
+        engine,
+        command,
+        syncRunner,
+        isClosed,
+      );
   }
 }
 

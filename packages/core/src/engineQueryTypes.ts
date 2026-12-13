@@ -1,0 +1,314 @@
+import type {
+  EngineLocalIntentSummary,
+  EngineWasmCalendarItem,
+  EngineWasmDocumentSummary,
+} from "./engineWasmTypes";
+
+export interface EngineBootstrapLocalRootResult {
+  readonly containerId: string;
+  readonly created: boolean;
+}
+
+export interface EngineSetIdentityAccountBindingInput {
+  readonly identityTrustDomain: string;
+  readonly userId: string;
+  readonly signingPublicKeyBase64: string;
+  readonly encapsulationPublicKeyBase64: string;
+  readonly provenance?: "observed" | "link" | "self";
+  readonly firstSeenAt?: string;
+}
+
+export interface EngineIdentityAccountBindingResult {
+  readonly identityTrustDomain: string;
+  readonly userId: string;
+  readonly signingKeyFingerprint: string;
+  readonly encapsulationKeyFingerprint: string;
+  readonly provenance: "observed" | "link" | "self";
+  readonly firstSeenAt: string;
+}
+
+export interface EngineDatabaseTableCharacteristic {
+  readonly name: string;
+  readonly rowCount: number;
+}
+
+export interface EngineDatabaseCharacteristicsResult {
+  readonly tableCount: number;
+  readonly totalRowCount: number;
+  readonly tables: ReadonlyArray<EngineDatabaseTableCharacteristic>;
+}
+
+export interface EngineLocalOrganizationSummary {
+  readonly organizationId: string;
+  readonly paused: boolean;
+  readonly profileDocumentId: string | null;
+  readonly memberGroupId: string | null;
+  readonly organizationStateVersion: number | null;
+  readonly organizationKeyEpoch: number | null;
+  readonly organizationMemberCount: number | null;
+  readonly containerCount: number;
+  readonly appliedCursor: string | null;
+  readonly updatedAt: string | null;
+}
+
+export type EngineListAllDocumentsSort =
+  | "updated_desc"
+  | "updated_asc"
+  | "modified_desc"
+  | "modified_asc"
+  | "title_asc"
+  | "title_desc"
+  | "name_asc"
+  | "name_desc"
+  | "kind_asc"
+  | "type_asc";
+
+export interface EngineListAllDocumentsOptions {
+  readonly containerId?: string;
+  readonly documentKind?: string;
+  readonly organizationId?: string;
+  readonly sort?: EngineListAllDocumentsSort;
+  readonly offset?: number;
+  readonly limit?: number;
+  readonly requireHydrated?: boolean;
+}
+
+export interface EngineListAllDocumentsResult {
+  readonly documents: ReadonlyArray<EngineWasmDocumentSummary>;
+  readonly totalCount: number;
+}
+
+export interface EngineQueryScopeInput {
+  readonly scope?:
+    | "global"
+    | "folder"
+    | {
+        readonly kind: "global" | "folder";
+        readonly containerId?: string;
+        readonly includeSubfolders?: boolean;
+        readonly includeTrash?: boolean;
+        readonly trashContainerIds?: ReadonlyArray<string>;
+        readonly organizationId?: string | null;
+      };
+  readonly containerId?: string;
+  readonly includeSubfolders?: boolean;
+  readonly includeTrash?: boolean;
+  readonly trashContainerIds?: ReadonlyArray<string>;
+  readonly organizationId?: string;
+  readonly currentOrganizationId?: string;
+  readonly visibleSystemSlots?: ReadonlyArray<string>;
+}
+
+export interface EngineSearchDocumentsDetailedInput
+  extends EngineQueryScopeInput {
+  readonly query: string;
+  readonly limit?: number;
+  readonly offset?: number;
+  readonly allowEmptyQuery?: boolean;
+  readonly documentKinds?: ReadonlyArray<string>;
+  readonly itemKinds?: ReadonlyArray<"container" | "document">;
+  readonly sort?:
+    | "relevance"
+    | "modified"
+    | "name"
+    | "type"
+    | {
+        readonly key: "relevance" | "modified" | "name" | "type";
+        readonly direction: "asc" | "desc";
+      };
+}
+
+export type EngineSearchResultItem =
+  | (EngineWasmDocumentSummary & { readonly itemKind: "document" })
+  | {
+      readonly itemKind: "container";
+      readonly id: string;
+      readonly parentId: string | null;
+      readonly organizationId: string;
+      readonly title: string;
+      readonly icon: string | null;
+      readonly updatedAt: string;
+    };
+
+export interface EngineSearchDocumentsDetailedResult {
+  readonly localIds: ReadonlyArray<string>;
+  readonly items: ReadonlyArray<EngineSearchResultItem>;
+  readonly totalCount: number;
+  readonly unhydratedDocumentCount: number;
+}
+
+export interface EngineCalendarSourceSummary {
+  readonly localId: string;
+  readonly documentId: string | null;
+  readonly containerId: string | null;
+  readonly containerName: string;
+  readonly organizationId: string;
+  readonly title: string;
+  readonly color: string | null;
+  readonly description: string | null;
+  readonly timeZone: string | null;
+  readonly canWrite: boolean;
+  readonly linkedContainerCount: number;
+  readonly updatedAt: string;
+}
+
+export interface EngineListCalendarSourcesInput extends EngineQueryScopeInput {
+  readonly documentKinds?: ReadonlyArray<string>;
+}
+
+export interface EngineListCalendarSourcesResult {
+  readonly sources: ReadonlyArray<EngineCalendarSourceSummary>;
+  readonly unhydratedDocumentCount: number;
+}
+
+export interface EngineQueryCalendarDetailedInput
+  extends EngineQueryScopeInput {
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly documentKinds?: ReadonlyArray<string>;
+  readonly categories?: ReadonlyArray<string>;
+  readonly sourceLocalIds?: ReadonlyArray<string>;
+  readonly excludedSourceLocalIds?: ReadonlyArray<string>;
+}
+
+export interface EngineQueryCalendarDetailedResult {
+  readonly items: ReadonlyArray<EngineWasmCalendarItem>;
+  readonly sources: ReadonlyArray<EngineCalendarSourceSummary>;
+  readonly unhydratedDocumentCount: number;
+}
+
+export interface EnginePendingQueuedUpdateItem {
+  readonly appKind: string;
+  readonly localId: string;
+  readonly documentId: string | null;
+  readonly containerId: string | null;
+  readonly documentKind: string | null;
+  readonly title: string | null;
+  readonly updateCount: number;
+  readonly oldestCreatedAt: string | null;
+  readonly newestCreatedAt: string | null;
+  readonly syncFailureCode: string | null;
+  readonly syncFailureMessage: string | null;
+}
+
+export interface EnginePendingAttachmentUploadItem {
+  readonly localId: string;
+  readonly slotId: string;
+  readonly name: string;
+  readonly mimeType: string | null;
+  readonly byteLength: number;
+  readonly createdAt: string;
+  readonly requeued: boolean;
+  readonly documentId: string | null;
+  readonly containerId: string | null;
+  readonly title: string | null;
+}
+
+export interface EnginePendingWritesResult {
+  readonly queuedUpdates: ReadonlyArray<EnginePendingQueuedUpdateItem>;
+  readonly pendingAttachments: ReadonlyArray<EnginePendingAttachmentUploadItem>;
+  readonly localIntents: ReadonlyArray<EngineLocalIntentSummary>;
+  readonly orphanedDocumentCount: number;
+  readonly orphanedDocumentIds: ReadonlyArray<string>;
+  readonly retainedRecoveryFolderCount: number;
+  readonly retainedRecoveryFolderIds: ReadonlyArray<string>;
+  readonly totalCount: number;
+}
+
+export interface EngineDismissLocalSyncNoticeResult {
+  readonly id: string;
+  readonly dismissed: boolean;
+}
+
+export type EngineBlobThumbnailStatus = "ready" | "unrenderable";
+
+export interface EngineBlobThumbnailRecord {
+  readonly storageKey: string;
+  readonly status: EngineBlobThumbnailStatus;
+  readonly mimeType: string | null;
+}
+
+export interface EngineBlobThumbnailCandidate {
+  readonly storageKey: string;
+  readonly mimeType: string;
+}
+
+export interface EngineBlobsNeedingThumbnailsResult {
+  readonly candidates: ReadonlyArray<EngineBlobThumbnailCandidate>;
+  readonly totalCount: number;
+}
+
+export interface EngineListContactIdentityCandidatesOptions {
+  readonly userId?: string;
+  readonly alias?: string;
+  readonly documentId?: string;
+  readonly localIds?: ReadonlyArray<string>;
+  readonly limit?: number;
+}
+
+export interface EngineContactIdentityCandidate {
+  readonly localId: string;
+  readonly documentId: string | null;
+  readonly containerId: string | null;
+  readonly recoveryDocumentId: string | null;
+  readonly userId: string | null;
+  readonly firstName: string | null;
+  readonly lastName: string | null;
+  readonly nickname: string | null;
+  readonly encapsulationPublicKey: string | null;
+  readonly isSelf: boolean;
+  readonly updatedAt: string | null;
+}
+
+export interface EngineQueryMethods {
+  bootstrapLocalRootContainer(options?: {
+    readonly containerId?: string;
+    readonly organizationId?: string;
+  }): EngineBootstrapLocalRootResult;
+  getBoundUserId(
+    identityTrustDomain: string,
+    signingKeyFingerprint: string,
+  ): string | null;
+  setIdentityAccountBinding(
+    input: EngineSetIdentityAccountBindingInput,
+  ): EngineIdentityAccountBindingResult;
+  getDatabaseCharacteristics(): EngineDatabaseCharacteristicsResult;
+  listLocalOrganizations(
+    requesterUserId?: string,
+  ): ReadonlyArray<EngineLocalOrganizationSummary>;
+  listAllDocuments(
+    options?: EngineListAllDocumentsOptions,
+  ): EngineListAllDocumentsResult;
+  loadDocumentSummary(
+    localId: string,
+    options?: { readonly requireHydrated?: boolean },
+  ): EngineWasmDocumentSummary | null;
+  searchDocumentsDetailed(
+    options: EngineSearchDocumentsDetailedInput,
+  ): EngineSearchDocumentsDetailedResult;
+  queryCalendarDetailed(
+    options: EngineQueryCalendarDetailedInput,
+  ): EngineQueryCalendarDetailedResult;
+  listCalendarSources(
+    options?: EngineListCalendarSourcesInput,
+  ): EngineListCalendarSourcesResult;
+  listPendingWrites(options?: {
+    readonly limit?: number;
+  }): EnginePendingWritesResult;
+  dismissLocalSyncNotice(id: string): EngineDismissLocalSyncNoticeResult;
+  getBlobThumbnail(storageKey: string): EngineBlobThumbnailRecord | null;
+  recordBlobThumbnail(
+    input: EngineBlobThumbnailRecord,
+  ): EngineBlobThumbnailRecord;
+  deleteBlobThumbnail(storageKey: string): {
+    readonly storageKey: string;
+    readonly deleted: boolean;
+  };
+  listBlobsNeedingThumbnails(options?: {
+    readonly after?: string | null;
+    readonly limit?: number;
+  }): EngineBlobsNeedingThumbnailsResult;
+  listContactIdentityCandidates(
+    options?: EngineListContactIdentityCandidatesOptions,
+  ): ReadonlyArray<EngineContactIdentityCandidate>;
+}

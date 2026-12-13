@@ -13,27 +13,40 @@ mod backup_stream_store;
 pub mod commands;
 mod commands_backup;
 mod commands_backup_stream;
+mod commands_bootstrap;
+mod commands_calendar_queries;
 mod commands_containers;
 mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_documents;
 mod commands_org;
+mod commands_pending_writes;
 mod commands_projection;
+mod commands_queries;
 mod commands_remote;
 mod commands_remote_auth;
 mod commands_remote_auth_devices;
+mod commands_remote_auth_login;
+mod commands_remote_auth_pairing;
 mod commands_remote_auth_parse;
 mod commands_remote_containers;
 mod commands_remote_containers_parse;
+mod commands_remote_dispatch;
 mod commands_remote_org;
+mod commands_remote_org_groups;
+mod commands_remote_org_groups_parse;
 mod commands_remote_org_local;
+mod commands_remote_org_mutations;
+mod commands_remote_org_parse;
 mod commands_remote_root;
+mod commands_search;
 mod commands_sessions;
 mod commands_sessions_encode;
 mod commands_sessions_parse;
 mod commands_slices;
 mod commands_sync;
 mod commands_sync_creds;
+mod commands_thumbnails;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
 mod remote_secrets;
@@ -96,6 +109,12 @@ mod tests_slices;
 mod tests_sync;
 #[cfg(test)]
 mod tests_sync_workflows;
+#[cfg(test)]
+mod tests_wave6b_org;
+#[cfg(test)]
+mod tests_wave6b_queries;
+#[cfg(test)]
+mod tests_wave6b_remote;
 #[cfg(test)]
 mod tests_workflows;
 

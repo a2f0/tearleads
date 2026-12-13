@@ -65,6 +65,10 @@ const SECRET_CONTAINER_OPS = new Set<string>([
   "revoke",
 ]);
 const SECRET_AUTH_OPS = new Set<string>([
+  "login",
+  "startDevicePairing",
+  "finishDevicePairing",
+  "recoverWithSeedPhrase",
   "twoFactorSetup",
   "twoFactorEnable",
   "twoFactorRegenerateRecoveryCodes",
@@ -108,6 +112,15 @@ const REMOTE_CONTAINER_OPS = new Set([
   "revoke",
 ]);
 const REMOTE_AUTH_OPS = new Set([
+  "login",
+  "logout",
+  "startDevicePairing",
+  "pollDevicePairingStatus",
+  "cancelDevicePairing",
+  "finishDevicePairing",
+  "inspectDevicePairing",
+  "approveDevicePairing",
+  "recoverWithSeedPhrase",
   "register",
   "deviceStateRead",
   "enrollDevice",
@@ -130,6 +143,19 @@ const REMOTE_ORG_OPS = new Set([
   "listPendingBlobDeletions",
   "billing",
   "policyJournalRecover",
+  "createOrganization",
+  "leaveOrganization",
+  "listUserOrganizations",
+  "createGroup",
+  "deleteGroup",
+  "addUserToGroup",
+  "removeUserFromGroup",
+  "revokeGrant",
+  "updateOrgProfile",
+  "updateRosterEntry",
+  "setRosterTwoFactorRequired",
+  "loadPolicyHistory",
+  "importVerifiedUser",
 ]);
 const REMOTE_ROOT_OPS = new Set([
   "listIdentities",

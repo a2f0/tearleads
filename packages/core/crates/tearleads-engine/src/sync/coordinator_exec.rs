@@ -67,8 +67,7 @@ impl SyncEngine {
         let expected_user_id = self.config().user_id.clone();
         let scoped_options = AuthenticateOptions {
             user_id: Some(expected_user_id.as_str()),
-            two_factor: options.two_factor.clone(),
-            two_factor_device_token: options.two_factor_device_token,
+            ..options.clone()
         };
         let mut client = self.http_client(deps.http, deps.clock)?;
         let authed = authenticate_with_signing_key(

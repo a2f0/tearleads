@@ -40,8 +40,64 @@ impl OwnedDeviceActor {
     }
 }
 
+/// Owned 2FA credential supplied to `login`, `finishDevicePairing`, or `recoverWithSeedPhrase`.
+pub(crate) struct OwnedTwoFactorInput {
+    pub(crate) code: Zeroizing<String>,
+    pub(crate) method: TwoFactorMethod,
+    pub(crate) remember_device: bool,
+    pub(crate) single_use_device_token: bool,
+}
+
 /// Parsed `remoteAuthWorkflow` operation specification (secrets zeroized on drop).
 pub(crate) enum AuthWorkflowSpec {
+    Login {
+        user_id: Option<String>,
+        root_signing_key_fingerprint: Option<String>,
+        use_enrolled_device_key: bool,
+        signing_public_key: Option<Vec<u8>>,
+        signing_secret_key: Option<Zeroizing<Vec<u8>>>,
+        challenge_hex: Option<String>,
+        two_factor: Option<OwnedTwoFactorInput>,
+        two_factor_device_token: Option<Zeroizing<String>>,
+        install_session: Option<bool>,
+    },
+    Logout,
+    StartDevicePairing {
+        descriptor: Option<UserDeviceDescriptor>,
+    },
+    PollDevicePairingStatus {
+        pairing_id: String,
+    },
+    CancelDevicePairing {
+        pairing_id: String,
+    },
+    FinishDevicePairing {
+        pairing_id: String,
+        two_factor: Option<OwnedTwoFactorInput>,
+        two_factor_device_token: Option<Zeroizing<String>>,
+        install_session: Option<bool>,
+    },
+    InspectDevicePairing {
+        pairing_token: Zeroizing<String>,
+    },
+    ApproveDevicePairing {
+        pairing_id: String,
+        user_id: String,
+        root_signing_public_key: Vec<u8>,
+        root_recovery_public_key: Vec<u8>,
+        actor: Option<OwnedDeviceActor>,
+        label: Option<String>,
+    },
+    RecoverWithSeedPhrase {
+        seed_phrase: Zeroizing<String>,
+        label: Option<String>,
+        descriptor: Option<UserDeviceDescriptor>,
+        remove_other_devices: bool,
+        two_factor: Option<OwnedTwoFactorInput>,
+        two_factor_device_token: Option<Zeroizing<String>>,
+        expected_root_fingerprint: Option<String>,
+        install_session: Option<bool>,
+    },
     Register {
         root_keys: RootKeyMaterial,
         accepted_legal_terms_version: String,
@@ -123,6 +179,15 @@ pub(crate) enum AuthWorkflowSpec {
 impl AuthWorkflowSpec {
     pub(crate) const fn operation_name(&self) -> &'static str {
         match self {
+            Self::Login { .. } => "login",
+            Self::Logout => "logout",
+            Self::StartDevicePairing { .. } => "startDevicePairing",
+            Self::PollDevicePairingStatus { .. } => "pollDevicePairingStatus",
+            Self::CancelDevicePairing { .. } => "cancelDevicePairing",
+            Self::FinishDevicePairing { .. } => "finishDevicePairing",
+            Self::InspectDevicePairing { .. } => "inspectDevicePairing",
+            Self::ApproveDevicePairing { .. } => "approveDevicePairing",
+            Self::RecoverWithSeedPhrase { .. } => "recoverWithSeedPhrase",
             Self::Register { .. } => "register",
             Self::DeviceStateRead { .. } => "deviceStateRead",
             Self::EnrollDevice { .. } => "enrollDevice",
@@ -148,7 +213,16 @@ impl AuthWorkflowSpec {
     }
 
     pub(crate) const fn requires_session(&self) -> bool {
-        !matches!(self, Self::Register { .. })
+        !matches!(
+            self,
+            Self::Register { .. }
+                | Self::Login { .. }
+                | Self::StartDevicePairing { .. }
+                | Self::PollDevicePairingStatus { .. }
+                | Self::CancelDevicePairing { .. }
+                | Self::FinishDevicePairing { .. }
+                | Self::RecoverWithSeedPhrase { .. }
+        )
     }
 }
 
@@ -170,7 +244,7 @@ fn parse_root_keys(params: &Value) -> Result<RootKeyMaterial, (&'static str, Str
     })
 }
 
-fn parse_descriptor(
+pub(crate) fn parse_descriptor(
     params: &Value,
     field: &str,
 ) -> Result<Option<UserDeviceDescriptor>, (&'static str, String)> {
@@ -192,7 +266,9 @@ fn parse_descriptor(
     }
 }
 
-fn parse_device_actor(params: &Value) -> Result<OwnedDeviceActor, (&'static str, String)> {
+pub(crate) fn parse_device_actor(
+    params: &Value,
+) -> Result<OwnedDeviceActor, (&'static str, String)> {
     let actor = params
         .get("actor")
         .ok_or_else(|| ("invalid_params", "missing 'actor' object".to_owned()))?;
@@ -259,10 +335,24 @@ fn parse_system_containers(
 }
 
 /// Parses and validates `remoteAuthWorkflow` command parameters.
+#[inline(never)]
 pub(crate) fn parse_auth_workflow_spec(
     params: &Value,
 ) -> Result<AuthWorkflowSpec, (&'static str, String)> {
     match req_str(params, "operation")? {
+        "login" => crate::commands_remote_auth_login::parse_login_spec(params),
+        "logout" => Ok(AuthWorkflowSpec::Logout),
+        op @ ("startDevicePairing"
+        | "pollDevicePairingStatus"
+        | "cancelDevicePairing"
+        | "finishDevicePairing"
+        | "inspectDevicePairing"
+        | "approveDevicePairing") => {
+            crate::commands_remote_auth_pairing::parse_pairing_spec(op, params)
+        }
+        "recoverWithSeedPhrase" => {
+            crate::commands_remote_auth_login::parse_recover_seed_phrase_spec(params)
+        }
         "register" => Ok(AuthWorkflowSpec::Register {
             root_keys: parse_root_keys(params)?,
             accepted_legal_terms_version: req_str(params, "acceptedLegalTermsVersion")?.to_owned(),
@@ -321,6 +411,26 @@ pub(crate) fn parse_auth_workflow_spec(
             root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
             actor: parse_device_actor(params)?,
         }),
+        op @ ("twoFactorStatus"
+        | "twoFactorSetup"
+        | "twoFactorEnable"
+        | "twoFactorDisable"
+        | "twoFactorRegenerateRecoveryCodes"
+        | "listSessions"
+        | "revokeSession") => parse_two_factor_or_session_spec(op, params),
+        other => Err((
+            "invalid_params",
+            format!("unknown remoteAuthWorkflow operation '{other}'"),
+        )),
+    }
+}
+
+#[inline(never)]
+fn parse_two_factor_or_session_spec(
+    op: &str,
+    params: &Value,
+) -> Result<AuthWorkflowSpec, (&'static str, String)> {
+    match op {
         "twoFactorStatus" => Ok(AuthWorkflowSpec::TwoFactorStatus),
         "twoFactorSetup" => Ok(AuthWorkflowSpec::TwoFactorSetup {
             root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,

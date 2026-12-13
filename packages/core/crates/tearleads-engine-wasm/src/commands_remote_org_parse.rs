@@ -1,0 +1,249 @@
+//! Parameter parsers for non-group extended `remoteOrgWorkflow` operations
+//! (`createOrganization`, `leaveOrganization`, `listUserOrganizations`,
+//! `revokeGrant`, `updateOrgProfile`, `updateRosterEntry`,
+//! `setRosterTwoFactorRequired`, `loadPolicyHistory`, `importVerifiedUser`).
+
+use serde_json::Value;
+use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_engine::admin::org_leave::OrganizationLeaveMembersHead;
+use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
+
+use crate::commands::{opt_bool, opt_str, req_str};
+use crate::commands_remote_org_groups_parse::{
+    OwnedPrincipalSigner, parse_head_ref, parse_org_group_spec, parse_owned_signer, req_obj_field,
+    req_u64_field,
+};
+use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::remote_tape::req_b64_bytes;
+
+pub(crate) enum LeaveOrgPayload {
+    Withdraw,
+    PreSigned(Value),
+    Sign {
+        members_head: OrganizationLeaveMembersHead,
+        signer: OwnedPrincipalSigner,
+    },
+}
+
+pub(crate) struct OwnedRetirementPin {
+    pub(crate) organization_id: String,
+    pub(crate) principal_id: String,
+    pub(crate) policy_state_hash: String,
+}
+
+#[inline(never)]
+pub(crate) fn parse_extended_org_workflow_spec(
+    operation: &str,
+    params: &Value,
+) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    match operation {
+        "createGroup" | "deleteGroup" | "addUserToGroup" | "removeUserFromGroup" => {
+            parse_org_group_spec(operation, params)
+        }
+        "createOrganization" => parse_create_org(params),
+        "leaveOrganization" => parse_leave_org(params),
+        "listUserOrganizations" => Ok(OrgWorkflowSpec::ListUserOrganizations),
+        "revokeGrant" => {
+            let retirement_pin = match params.get("retirementPin") {
+                None | Some(Value::Null) => None,
+                Some(obj) => Some(OwnedRetirementPin {
+                    organization_id: req_str(obj, "organizationId")?.to_owned(),
+                    principal_id: req_str(obj, "principalId")?.to_owned(),
+                    policy_state_hash: req_str(obj, "policyStateHash")?.to_owned(),
+                }),
+            };
+            Ok(OrgWorkflowSpec::RevokeGrant {
+                container_id: req_str(params, "containerId")?.to_owned(),
+                request: req_obj_field(params, "request")?.clone(),
+                retirement_pin,
+            })
+        }
+        "updateOrgProfile" => {
+            if params.get("profileDocumentId").is_none() {
+                return Err(("invalid_params", "missing 'profileDocumentId'".to_owned()));
+            }
+            Ok(OrgWorkflowSpec::UpdateOrgProfile {
+                organization_id: req_str(params, "organizationId")?.to_owned(),
+                profile_document_id: opt_str(params, "profileDocumentId")?.map(str::to_owned),
+            })
+        }
+        "updateRosterEntry" => {
+            if params.get("profileDocumentId").is_none() {
+                return Err(("invalid_params", "missing 'profileDocumentId'".to_owned()));
+            }
+            Ok(OrgWorkflowSpec::UpdateRosterEntry {
+                organization_id: req_str(params, "organizationId")?.to_owned(),
+                user_id: req_str(params, "userId")?.to_owned(),
+                profile_document_id: opt_str(params, "profileDocumentId")?.map(str::to_owned),
+            })
+        }
+        "setRosterTwoFactorRequired" => {
+            let required = params
+                .get("required")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| {
+                    (
+                        "invalid_params",
+                        "missing required boolean 'required'".to_owned(),
+                    )
+                })?;
+            Ok(OrgWorkflowSpec::SetRosterTwoFactorRequired {
+                organization_id: req_str(params, "organizationId")?.to_owned(),
+                user_id: req_str(params, "userId")?.to_owned(),
+                required,
+            })
+        }
+        "loadPolicyHistory" => parse_load_policy_history(params),
+        "importVerifiedUser" => {
+            let prov_raw = opt_str(params, "provenance")?.unwrap_or("observed");
+            let provenance = IdentityPinProvenance::parse(prov_raw).ok_or_else(|| {
+                (
+                    "invalid_params",
+                    format!("unsupported provenance '{prov_raw}'"),
+                )
+            })?;
+            Ok(OrgWorkflowSpec::ImportVerifiedUser {
+                user_id: req_str(params, "userId")?.to_owned(),
+                provenance,
+                expected_signing_key_fingerprint: opt_str(params, "expectedSigningKeyFingerprint")?
+                    .map(str::to_owned),
+                expected_encapsulation_key_fingerprint: opt_str(
+                    params,
+                    "expectedEncapsulationKeyFingerprint",
+                )?
+                .map(str::to_owned),
+            })
+        }
+        other => Err((
+            "invalid_params",
+            format!("unknown remoteOrgWorkflow operation '{other}'"),
+        )),
+    }
+}
+
+#[inline(never)]
+fn parse_create_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let finalize_replacement = opt_bool(params, "finalizeReplacement", false)?;
+    let replaces_organization_id = opt_str(params, "replacesOrganizationId")?.map(str::to_owned);
+    let replacement_signer_public_key = if params
+        .get("replacementSignerPublicKeyBase64")
+        .is_some_and(|v| !v.is_null())
+    {
+        Some(req_b64_bytes(params, "replacementSignerPublicKeyBase64")?)
+    } else {
+        None
+    };
+    if finalize_replacement {
+        let replaced = replaces_organization_id.ok_or_else(|| {
+            (
+                "invalid_params",
+                "finalizeReplacement requires 'replacesOrganizationId'".to_owned(),
+            )
+        })?;
+        let signer_pk = replacement_signer_public_key.ok_or_else(|| {
+            (
+                "invalid_params",
+                "finalizeReplacement requires 'replacementSignerPublicKeyBase64'".to_owned(),
+            )
+        })?;
+        return Ok(OrgWorkflowSpec::FinalizeOrganizationReplacement {
+            replaces_organization_id: replaced,
+            user_id: req_str(params, "userId")?.to_owned(),
+            signer_public_key: signer_pk,
+        });
+    }
+    Ok(OrgWorkflowSpec::CreateOrganization {
+        user_id: req_str(params, "userId")?.to_owned(),
+        organization_id: req_str(params, "organizationId")?.to_owned(),
+        root_container_id: req_str(params, "rootContainerId")?.to_owned(),
+        request_body: req_obj_field(params, "requestBody")?.clone(),
+        creation_intent: opt_str(params, "creationIntent")?.map(str::to_owned),
+        replaces_organization_id,
+        native_subscription_restore: opt_bool(params, "nativeSubscriptionRestore", false)?,
+        replacement_signer_public_key,
+    })
+}
+
+#[inline(never)]
+fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let organization_id = req_str(params, "organizationId")?.to_owned();
+    let payload = if opt_bool(params, "withdraw", false)? {
+        LeaveOrgPayload::Withdraw
+    } else if let Some(req_val) = params.get("leaveRequest").filter(|v| v.is_object()) {
+        LeaveOrgPayload::PreSigned(req_val.clone())
+    } else {
+        let mh = req_obj_field(params, "membersHead")?;
+        LeaveOrgPayload::Sign {
+            members_head: OrganizationLeaveMembersHead {
+                principal_id: req_str(mh, "principalId")?.to_owned(),
+                version: req_u64_field(mh, "version")?,
+                key_epoch: req_u64_field(mh, "keyEpoch")?,
+                state_hash: req_str(mh, "stateHash")?.to_owned(),
+                key_fingerprint: req_str(mh, "keyFingerprint")?.to_owned(),
+            },
+            signer: parse_owned_signer(params)?,
+        }
+    };
+    Ok(OrgWorkflowSpec::LeaveOrganization {
+        organization_id,
+        payload,
+    })
+}
+
+#[inline(never)]
+fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
+    let signers_arr = params
+        .get("signers")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ("invalid_params", "missing 'signers' array".to_owned()))?;
+    let mut signers = Vec::with_capacity(signers_arr.len());
+    for item in signers_arr {
+        let pk_field = if item.get("signingPublicKeyBase64").is_some() {
+            "signingPublicKeyBase64"
+        } else {
+            "publicKeyBase64"
+        };
+        let signing_public_key = req_b64_bytes(item, pk_field)?;
+        let derived_fp = hex_lower(&sha256_bytes(&signing_public_key));
+        let signing_key_fingerprint =
+            opt_str(item, "signingKeyFingerprint")?.map_or(derived_fp, str::to_owned);
+        signers.push(PrincipalPolicySignerKey {
+            user_id: req_str(item, "userId")?.to_owned(),
+            signing_key_fingerprint,
+            signing_public_key,
+        });
+    }
+    let expected_references = match params.get("expectedReferences") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .map(parse_head_ref)
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(_) => {
+            return Err((
+                "invalid_params",
+                "'expectedReferences' must be an array".to_owned(),
+            ));
+        }
+    };
+    Ok(OrgWorkflowSpec::LoadPolicyHistory {
+        organization_id: req_str(params, "organizationId")?.to_owned(),
+        principal_type: req_str(params, "principalType")?.to_owned(),
+        principal_id: req_str(params, "principalId")?.to_owned(),
+        pinned_state_hash: opt_str(params, "pinnedStateHash")?.map(str::to_owned),
+        grant: opt_str(params, "grant")?.map(str::to_owned),
+        known_current_state: params
+            .get("knownCurrentState")
+            .filter(|v| v.is_object())
+            .cloned(),
+        signers,
+        external_authority: params
+            .get("externalAuthority")
+            .filter(|v| v.is_object())
+            .cloned(),
+        expected_references,
+        stage_id: opt_str(params, "stageId")?.map(str::to_owned),
+    })
+}

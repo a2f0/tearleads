@@ -117,6 +117,7 @@ export interface EngineSyncQueuesSliceState {
   readonly notices: ReadonlyArray<EngineLocalSyncNoticeSummary>;
   readonly pendingDownloadCount?: number;
   readonly recoveryFolderCount?: number;
+  readonly orphanedDocumentCount?: number;
 }
 
 export interface EngineOrgManagerSliceParams {

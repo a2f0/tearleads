@@ -10,21 +10,22 @@ use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_limit, opt_str, req_str};
+use crate::commands_calendar_queries::cmd_query_calendar;
 use crate::commands_containers::{
-    cmd_list_containers, cmd_search_containers, encode_container_summary,
+    cmd_list_containers, cmd_search_containers, encode_container_summaries,
 };
 use crate::commands_doc_lifecycle::{
     cmd_list_contacts, cmd_list_document_container_links, cmd_list_document_history,
 };
-use crate::commands_documents::{
-    cmd_list_documents, cmd_query_calendar, cmd_read_document, cmd_search_documents,
-    encode_document_summary,
-};
+use crate::commands_documents::{cmd_list_documents, cmd_read_document};
 use crate::commands_org::{
     cmd_get_org_read_model, cmd_list_local_intents, cmd_list_local_sync_notices,
     cmd_list_org_sync_pauses, cmd_list_security_incidents,
 };
+use crate::commands_pending_writes::count_orphaned_documents;
 use crate::commands_projection::{count_pending_downloads, count_recovery_folders};
+use crate::commands_queries::encode_rich_document_summaries;
+use crate::commands_search::cmd_search_documents;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 pub(crate) use crate::slice_dirty::{dirty_slices_for_command, dirty_slices_for_save_document};
@@ -219,12 +220,14 @@ fn build_sync_queues_slice<H: EngineHostCallbacks>(
     let sync_status = state.sync.as_ref().map(|s| s.status_json(&[]));
     let (pending_download_count, recovery_folder_count) =
         resolve_slice_badge_counts(host, state, None)?;
+    let orphaned_document_count = count_orphaned_documents(host)?;
     Ok(json!({
         "syncStatus": sync_status,
         "intents": take_field(intents, "intents"),
         "notices": take_field(notices, "notices"),
         "pendingDownloadCount": pending_download_count,
         "recoveryFolderCount": recovery_folder_count,
+        "orphanedDocumentCount": orphaned_document_count,
     }))
 }
 
@@ -257,22 +260,24 @@ fn build_favorites_slice<H: EngineHostCallbacks>(
     let container_ids = parse_optional_id_list(slice_params, "containerIds")?;
     let doc_ids = parse_optional_id_list(slice_params, "documentLocalIds")?;
     let mut storage = HostStoragePort::new(host);
-    let mut containers = Vec::new();
+    let mut found_containers = Vec::new();
     for cid in container_ids {
         if let Some(c) =
             get_container(&mut storage, cid).map_err(|e| ("repo_error", e.to_string()))?
         {
-            containers.push(encode_container_summary(&c));
+            found_containers.push(c);
         }
     }
-    let mut documents = Vec::new();
+    let containers = encode_container_summaries(&mut storage, &found_containers);
+    let mut found_docs = Vec::new();
     for lid in doc_ids {
         if let Some(d) =
             get_document_projection(&mut storage, lid).map_err(|e| ("repo_error", e.to_string()))?
         {
-            documents.push(encode_document_summary(&d));
+            found_docs.push(d);
         }
     }
+    let documents = encode_rich_document_summaries(&mut storage, &found_docs);
     Ok(json!({ "containers": containers, "documents": documents }))
 }
 

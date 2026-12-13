@@ -265,33 +265,20 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
         json_resp(200, &json!({ "challenge": challenge })),
         json_resp(
             200,
-            &json!({
-                "authenticated": true,
-                "token": "tok-alice-1",
-                "userId": "user-alice",
-                "twoFactorDeviceToken": "dev-tok-new"
-            }),
+            &json!({ "authenticated": true, "token": "tok-alice-1", "userId": "user-alice", "twoFactorDeviceToken": "dev-tok-new" }),
         ),
         // 2) Recovery-code renewal for same actor (+ best-effort logout of old tok-alice-1)
         json_resp(200, &json!({ "challenge": challenge })),
         json_resp(
             200,
-            &json!({
-                "authenticated": true,
-                "token": "tok-alice-2",
-                "userId": "user-alice"
-            }),
+            &json!({ "authenticated": true, "token": "tok-alice-2", "userId": "user-alice" }),
         ),
         json_resp(200, &json!({ "loggedOut": true })),
         // 3) Unhinted renewal where server returns DIFFERENT actor -> must auto-logout rejected token!
         json_resp(200, &json!({ "challenge": challenge })),
         json_resp(
             200,
-            &json!({
-                "authenticated": true,
-                "token": "tok-leaked-bob",
-                "userId": "user-bob"
-            }),
+            &json!({ "authenticated": true, "token": "tok-leaked-bob", "userId": "user-bob" }),
         ),
         json_resp(200, &json!({ "loggedOut": true })),
     ]);
@@ -308,13 +295,18 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
         AuthenticateOptions {
             user_id: None,
             two_factor: Some(TwoFactorCredential::TotpCode("123456")),
+            remember_device: true,
             two_factor_device_token: Some("dev-tok-old"),
+            ..AuthenticateOptions::default()
         },
     )
     .unwrap();
     assert_eq!(res1.two_factor_device_token.as_deref(), Some("dev-tok-new"));
     let verify1: Value = serde_json::from_slice(&client.http().seen[1].body).unwrap();
-    assert_eq!(verify1["twoFactor"], json!({ "code": "123456" }));
+    assert_eq!(
+        verify1["twoFactor"],
+        json!({ "code": "123456", "method": "totp", "rememberDevice": true })
+    );
     assert_eq!(verify1["twoFactorDeviceToken"], "dev-tok-old");
 
     // Preflight actor conflict via user_id refuses BEFORE calling /auth/challenge.
@@ -323,8 +315,7 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
         &mut client,
         AuthenticateOptions {
             user_id: Some("user-bob"),
-            two_factor: None,
-            two_factor_device_token: None,
+            ..AuthenticateOptions::default()
         },
     )
     .unwrap_err();
@@ -343,12 +334,21 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
         AuthenticateOptions {
             user_id: Some("user-alice"),
             two_factor: Some(TwoFactorCredential::RecoveryCode("ABCD-1234")),
-            two_factor_device_token: None,
+            single_use_device_token: true,
+            ..AuthenticateOptions::default()
         },
     )
     .unwrap();
     let verify2: Value = serde_json::from_slice(&client.http().seen[3].body).unwrap();
-    assert_eq!(verify2["twoFactor"], json!({ "recoveryCode": "ABCD-1234" }));
+    assert_eq!(
+        verify2["twoFactor"],
+        json!({
+            "code": "ABCD-1234",
+            "method": "recovery_code",
+            "rememberDevice": false,
+            "singleUseDeviceToken": true
+        })
+    );
     assert_logout_sent(&client.http().seen[4], "tok-alice-1");
 
     // Unhinted renewal that returns user-bob fails AND best-effort revokes tok-leaked-bob.

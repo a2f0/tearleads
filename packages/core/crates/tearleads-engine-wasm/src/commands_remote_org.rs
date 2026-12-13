@@ -30,7 +30,7 @@ use tearleads_engine::sync::SyncError;
 pub(crate) use crate::commands_remote_org_local::{
     OrgBillingOp, OrgWorkflowSpec, parse_org_workflow_spec,
 };
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::{
     OrgReadModelSyncOpState, RemoteWorkflowOpState, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect,
@@ -190,6 +190,7 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
 pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    rng: &mut HostRng<'_, H>,
     spec: &OrgWorkflowSpec,
     now_ms: u64,
     now_iso: &str,
@@ -261,6 +262,9 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             };
             Ok((data, slices))
         }
+        other => crate::commands_remote_org_mutations::execute_extended_org_workflow(
+            storage, client, rng, other, now_ms, now_iso,
+        ),
     }
 }
 
@@ -400,25 +404,14 @@ const fn billing_status_str(status: OrganizationBillingStatus) -> &'static str {
 const fn ineligibility_reason_str(
     reason: OrganizationNativePurchaseIneligibilityReason,
 ) -> &'static str {
+    use OrganizationNativePurchaseIneligibilityReason as R;
     match reason {
-        OrganizationNativePurchaseIneligibilityReason::OrganizationAdminRequired => {
-            "organization_admin_required"
-        }
-        OrganizationNativePurchaseIneligibilityReason::PersonalOrganizationRequired => {
-            "personal_organization_required"
-        }
-        OrganizationNativePurchaseIneligibilityReason::TerminalOrganization => {
-            "terminal_organization"
-        }
-        OrganizationNativePurchaseIneligibilityReason::StripeSubscriptionConflict => {
-            "stripe_subscription_conflict"
-        }
-        OrganizationNativePurchaseIneligibilityReason::ExistingSubscriptionConflict => {
-            "existing_subscription_conflict"
-        }
-        OrganizationNativePurchaseIneligibilityReason::NativeSubscriptionBuyerMismatch => {
-            "native_subscription_buyer_mismatch"
-        }
+        R::OrganizationAdminRequired => "organization_admin_required",
+        R::PersonalOrganizationRequired => "personal_organization_required",
+        R::TerminalOrganization => "terminal_organization",
+        R::StripeSubscriptionConflict => "stripe_subscription_conflict",
+        R::ExistingSubscriptionConflict => "existing_subscription_conflict",
+        R::NativeSubscriptionBuyerMismatch => "native_subscription_buyer_mismatch",
     }
 }
 

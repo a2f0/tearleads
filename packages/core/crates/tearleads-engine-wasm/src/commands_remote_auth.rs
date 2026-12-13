@@ -15,6 +15,8 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use crate::commands_remote_auth_devices::{
     execute_device_enrollment, execute_device_list_or_update, execute_device_remove_or_rotate,
 };
+use crate::commands_remote_auth_login::{AuthRuntimeScratch, execute_login_logout_recovery};
+use crate::commands_remote_auth_pairing::execute_device_pairing;
 pub(crate) use crate::commands_remote_auth_parse::{AuthWorkflowSpec, parse_auth_workflow_spec};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
@@ -31,6 +33,7 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
+    auth_scratch: &mut AuthRuntimeScratch,
     spec: &AuthWorkflowSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
@@ -41,6 +44,19 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
         now_iso,
     };
     match spec {
+        AuthWorkflowSpec::Login { .. }
+        | AuthWorkflowSpec::Logout
+        | AuthWorkflowSpec::RecoverWithSeedPhrase { .. } => {
+            execute_login_logout_recovery(&mut ctx, auth_scratch, spec)
+        }
+        AuthWorkflowSpec::StartDevicePairing { .. }
+        | AuthWorkflowSpec::PollDevicePairingStatus { .. }
+        | AuthWorkflowSpec::CancelDevicePairing { .. }
+        | AuthWorkflowSpec::FinishDevicePairing { .. }
+        | AuthWorkflowSpec::InspectDevicePairing { .. }
+        | AuthWorkflowSpec::ApproveDevicePairing { .. } => {
+            execute_device_pairing(&mut ctx, auth_scratch, spec)
+        }
         AuthWorkflowSpec::Register { .. } => execute_register(&mut ctx, spec),
         AuthWorkflowSpec::DeviceStateRead { .. } | AuthWorkflowSpec::EnrollDevice { .. } => {
             execute_device_enrollment(&mut ctx, spec)

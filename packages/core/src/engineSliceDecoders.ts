@@ -266,12 +266,20 @@ const SLICE_SNAPSHOT_DECODERS: {
       "recoveryFolderCount",
       "syncQueuesSlice",
     );
+    const orphanedDocumentCount = optCount(
+      state,
+      "orphanedDocumentCount",
+      "syncQueuesSlice",
+    );
     return {
       revision,
       slice: "sync-queues",
       state: {
         intents: decodeIntents(state),
         notices: decodeNotices(state),
+        ...(orphanedDocumentCount !== undefined
+          ? { orphanedDocumentCount }
+          : {}),
         ...(pendingDownloadCount !== undefined ? { pendingDownloadCount } : {}),
         ...(recoveryFolderCount !== undefined ? { recoveryFolderCount } : {}),
         syncStatus: decodeOptionalSyncStatus(
