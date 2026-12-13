@@ -166,6 +166,10 @@ fn fresh_tty_registration_provisions_trash_verifies_signin_and_saves_keychain()
         Some(root_id)
     );
     assert_eq!(cli_device_descriptor().platform.as_str(), "cli");
+    let sealed_desc = body
+        .pointer("/initialUserDeviceState/link/state/devices/0/encryptedDescriptor")
+        .and_then(Value::as_str);
+    assert!(sealed_desc.is_some_and(|s| !s.is_empty()));
     drop(st);
 
     let out = io.stdout_str();

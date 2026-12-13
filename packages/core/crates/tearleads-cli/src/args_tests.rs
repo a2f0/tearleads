@@ -227,19 +227,19 @@ fn rejects_unsafe_and_misscoped_flag_combinations() {
     );
     assert_usage_err(
         &["login", "--key-stdin"],
-        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
+        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
     );
     assert_usage_err(
         &["fs", "ls", "--key-stdin"],
-        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
+        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
     );
     assert_usage_err(
         &["login", "--ephemeral"],
-        "--ephemeral is only supported on register, whoami, orgs, ls, backup, restore-keepass, and restore-matrix-secrets",
+        "--ephemeral is only supported on register, whoami, orgs, ls, backup, seed, restore-keepass, and restore-matrix-secrets",
     );
     assert_usage_err(
         &["restore", "a.tbu", "--ephemeral"],
-        "--ephemeral is only supported on register, whoami, orgs, ls, backup, restore-keepass, and restore-matrix-secrets",
+        "--ephemeral is only supported on register, whoami, orgs, ls, backup, seed, restore-keepass, and restore-matrix-secrets",
     );
     assert_usage_err(
         &["whoami", "--offline"],
@@ -290,7 +290,10 @@ fn rejects_unsafe_and_misscoped_flag_combinations() {
 fn rejects_misscoped_command_specific_flags_and_bad_operands() {
     assert_usage_err(&["whoami", "--label", "x"], "--label is only supported");
     assert_usage_err(&["ls", "--all"], "--all is only supported");
-    assert_usage_err(&["ls", "--no-password"], "--no-blobs and --no-password");
+    assert_usage_err(
+        &["ls", "--no-password"],
+        "--no-password is only supported on `backup` and `seed-sync-refusals`",
+    );
     assert_usage_err(&["backup", "--inspect"], "--inspect is only supported");
     assert_usage_err(
         &["restore", "a.tbu", "--inspect", "--force"],

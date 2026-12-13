@@ -141,14 +141,13 @@ deleted as soon as the default branch contains the new contract.
   apps, and product UI.
 - `packages/app-domain`: React-free headless domain layer (document definitions,
   SQLite client projections, Continuity dataset/seeding helpers, passcode
-  contract, and system container definitions) shared by `packages/app` and
-  `packages/cli`.
+  contract, and system container definitions) below `packages/app`.
 - `packages/app-web`, `packages/app-capacitor`, and `packages/app-electrobun`:
   deployment targets. Do not turn these into reusable libraries.
 - `packages/core`, `packages/crypto`, `packages/diagnostics`, `packages/encoding`,
-  `packages/keepass`, `packages/loro`, `packages/matrix-secrets`,
-  `packages/sqlite-instance`, `packages/sqlite-worker`, `packages/validators`:
-  lower-level support packages. Apps import these packages, never the reverse.
+  `packages/loro`, `packages/sqlite-instance`, `packages/sqlite-worker`,
+  `packages/validators`: lower-level support packages. Apps import these
+  packages, never the reverse.
 - `packages/test-utils`, `packages/bob-and-alice`, and
   `packages/chaos-monkey`: test support only. Production source must not
   depend on them.
@@ -170,8 +169,8 @@ deleted as soon as the default branch contains the new contract.
   `packages/metrics/data/apiSurface.json` at build time; no inbound imports and
   no TypeScript imports from `packages/performance`.
 - `packages/performance`: SDK/DB probes; no inbound imports or live CI runs.
-- `packages/cli`: the `tearleads` command line, an SDK host; no inbound
-  imports.
+- `packages/core/crates/tearleads-cli`: the standalone native Rust `tearleads`
+  command line (`bun run tearleads`).
 
 ## Dependency Direction
 
@@ -190,13 +189,11 @@ deleted as soon as the default branch contains the new contract.
   Follow [client SDK seams](docs/developer/client-sdk/client-sdk-seams.md) and the
   `isolate-sdk-component` skill.
 - `@tearleads/core`, `@tearleads/validators`, `@tearleads/diagnostics`,
-  `@tearleads/encoding`, `@tearleads/keepass`, `@tearleads/matrix-secrets`, and
-  `@tearleads/sqlite-instance` are leaf-level support packages.
+  `@tearleads/encoding`, and `@tearleads/sqlite-instance` are leaf-level support
+  packages.
 - `@tearleads/api-shared` stays below `packages/api` and `packages/api-cli`,
   which do not import each other.
-- `@tearleads/app-domain` stays React-free and below `packages/app` and
-  `packages/cli`; `packages/cli` consumes `@tearleads/app-domain` and never
-  imports `packages/app`.
+- `@tearleads/app-domain` stays React-free and below `packages/app`.
 - `@tearleads/sqlite-worker` may depend on `@tearleads/sqlite-instance`, but not
   app, API, SDK, UI, or other support implementation code.
 - `@tearleads/api-client` may share crypto and validator contracts, but must not

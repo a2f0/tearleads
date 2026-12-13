@@ -1,6 +1,5 @@
 //! Matrix-secrets directory reader, safe exporter, `.env` codec, and
-//! passcode/env document mappers (`packages/matrix-secrets` +
-//! `packages/cli/src/matrix-secrets` parity).
+//! passcode/env document mappers.
 
 use std::fmt;
 

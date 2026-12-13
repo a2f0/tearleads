@@ -88,6 +88,13 @@ pub(crate) trait HttpPortFactory {
     /// Concrete [`HttpPort`] produced by this factory.
     type Port: HttpPort;
 
+    /// Effective API origin used for `identityTrustDomain` binding and HTTP URLs
+    /// in loopback integration tests targeting a local API server with named targets.
+    #[cfg(test)]
+    fn effective_origin<'a>(&'a self, api_origin: &'a str) -> &'a str {
+        api_origin
+    }
+
     /// Constructs a transport bound to `api_origin`.
     ///
     /// # Errors
@@ -214,11 +221,22 @@ pub(crate) fn resolve_credential<K: KeychainBackend, F: HttpPortFactory, I: CliI
 
 /// Resolves the API origin for `global` (`--api-url` override or target default).
 #[must_use]
-pub(crate) fn resolve_api_origin(global: &GlobalOptions) -> &str {
-    global
+pub(crate) fn resolve_api_origin<'a, K: KeychainBackend, F: HttpPortFactory>(
+    #[cfg_attr(not(test), allow(unused_variables))] env: &'a CliEnv<K, F>,
+    global: &'a GlobalOptions,
+) -> &'a str {
+    let raw = global
         .api_url
         .as_deref()
-        .unwrap_or_else(|| global.target.api_origin())
+        .unwrap_or_else(|| global.target.api_origin());
+    #[cfg(test)]
+    {
+        env.http_factory.effective_origin(raw)
+    }
+    #[cfg(not(test))]
+    {
+        raw
+    }
 }
 
 /// Opens the identity's persistent lock-guarded [`NativeAccountStore`] in

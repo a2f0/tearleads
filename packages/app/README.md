@@ -117,9 +117,9 @@ the API in-process for its request mocks.
 
 The browser-safe document projectors, Continuity dataset loaders, shared
 seeding primitives, passcode contract, and provisioned system-container specs
-live in [`@tearleads/app-domain`](../app-domain/README.md) so the
-[CLI](../cli/README.md) and other headless hosts consume them directly without
-pulling in React or product UI. In the dual-pane demo profile, enabling peer
+live in [`@tearleads/app-domain`](../app-domain/README.md) so headless hosts
+and tests consume them directly without pulling in React or product UI. In the
+dual-pane demo profile, enabling peer
 folder sharing in the Seed tab also admits the verified peer to the owner's
 personal organization Members group when not already present.
 

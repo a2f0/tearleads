@@ -53,7 +53,7 @@ pub(crate) fn run_restore_matrix_secrets<K: KeychainBackend, F: HttpPortFactory,
     let cred = resolve_credential(env, global, io)?;
     // Read before signing in, so a wrong path costs no session.
     let tree = tracer.span("read matrix-secrets", || read_matrix_secrets(directory))?;
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let now_iso = env.clock.now_iso();
     let mut store = open_sync_account_store(env, global, &cred)?;
@@ -261,7 +261,7 @@ pub(crate) fn run_export_matrix_secrets<K: KeychainBackend, F: HttpPortFactory, 
     // Check before signing in, so a non-empty folder costs no session.
     let target = check_matrix_secrets_target(&abs_dir)?;
     let cred = resolve_credential(env, global, io)?;
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let now_iso = env.clock.now_iso();
     let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);

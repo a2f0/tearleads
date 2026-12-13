@@ -241,7 +241,6 @@ where
         }
         let verified_path =
             verify_and_unwrap_container_path(keys, storage, client, &crypto, &projection, now_iso)?;
-        let _ = projections.insert(container_id.clone(), projection);
         if let Some(meta_doc) = metadata_document
             && let Some(mut ctr) = get_container(storage, &container_id)?
             && let Some(meta_doc_id) = meta_doc
@@ -258,13 +257,15 @@ where
                 &PullContainerMetadataInput {
                     meta_doc_id,
                     meta_doc: &meta_doc,
+                    container_projection: &projection,
                     verified_paths: &[verified_path],
                     own_peer_id,
                     now_iso,
                 },
             )?;
-            let _ = metadata_ready.insert(container_id);
+            let _ = metadata_ready.insert(container_id.clone());
         }
+        let _ = projections.insert(container_id, projection);
     }
     Ok((projections, metadata_ready))
 }
@@ -418,7 +419,7 @@ pub(crate) fn api_label(global: &GlobalOptions) -> String {
         .unwrap_or_else(|| global.target.as_str().to_owned())
 }
 
-/// Formats singular/plural count strings (matching `packages/cli/src/plural.ts`).
+/// Formats singular/plural count strings.
 #[must_use]
 pub(crate) fn plural(count: usize, singular: &str, plural_form: Option<&str>) -> String {
     if count == 1 {

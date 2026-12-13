@@ -1,12 +1,13 @@
 # `tearleads-cli` (standalone native Rust CLI)
 
-A zero-Bun native Rust command-line client for Tearleads built over
-[`tearleads-host`](../tearleads-host/),
+The zero-Bun native Rust `tearleads` command-line client (backed by
+`bun run tearleads` via [`runRustCli.sh`](../../../../scripts/dev/runRustCli.sh)),
+built over [`tearleads-host`](../tearleads-host/),
 [`tearleads-engine`](../tearleads-engine/),
 [`tearleads-client`](../tearleads-client/), and
-[`tearleads-core`](../tearleads-core/). It shares the same encrypted on-disk
-store and native OS keychain layout as the TypeScript
-[`@tearleads/cli`](../../../cli/README.md) package, and adds a Virtual
+[`tearleads-core`](../tearleads-core/). It provides encrypted on-disk storage,
+native OS keychain credentials, `.tbu` v19 streaming backup/restore, KeePass
+and matrix-secrets transfer, Continuity seeding and verification, and a Virtual
 Filesystem (`fs`) command group for inspecting, exporting, and updating notes in
 place.
 
@@ -26,15 +27,16 @@ The release binary is emitted at
 
 Global flags (`--env production|staging|development`, `--identity <id>`,
 `--trace` / `TEARLEADS_TRACE=1`) and command-scoped flags (`--accept-terms` on
-`register`; `--label <label>` on `login` and `register`; `--ephemeral` on
-`register`, `whoami`, `orgs`, `ls`, `backup`, `restore-keepass`, and
-`restore-matrix-secrets`; `--key-stdin` and `--api-url <origin>` on online
-commands; `--offline` on `ls` and `backup`; `--org <id>` on `ls`,
-`backup`, and restore/export commands; `--name <folder>` on restore/export
-commands; `--key-file <path>` on `restore-keepass` and `export-keepass`) are
-parsed and validated in [`args.rs`](src/args.rs) (validation in
-[`args_validate.rs`](src/args_validate.rs), types in
-[`args_types.rs`](src/args_types.rs)):
+`register`, `seed --roster`, and `seed-sync-refusals`; `--label <label>` on
+`login` and `register`; `--ephemeral` on online commands; `--key-stdin` and
+`--api-url <origin>` on online commands; `--offline` on `ls` and `backup`;
+`--org <id>` on `ls`, `backup`, and restore/export commands; `--name <folder>`
+on restore/export commands; `--key-file <path>` on `restore-keepass` and
+`export-keepass`; `--roster` and `--dataset-dir <dir>` on `seed`;
+`--dataset-dir <dir>` on `verify-seed`; `--no-password`, `--force`, and
+`--skip-remote` on `seed-sync-refusals`) are parsed and validated in
+[`args.rs`](src/args.rs) (validation in [`args_validate.rs`](src/args_validate.rs),
+types in [`args_types.rs`](src/args_types.rs)):
 
 | Command | Role |
 | --- | --- |
@@ -52,6 +54,9 @@ parsed and validated in [`args.rs`](src/args.rs) (validation in
 | `export-matrix-secrets <dir> [--name <folder>]` | Sync a personal folder via an ephemeral store and write `.env` and `Contents` passcode files safely (`0700`/`0600`, non-overwriting, case+NFC collision guarded) |
 | `restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]` | Decrypt a KDBX 3.1/4 database (AES-256 / ChaCha20, Argon2d/Argon2id / AES-KDF, optional key file, skipping recycle bin) and upload groups and passcodes |
 | `export-keepass <file.kdbx> [--name <folder>] [--key-file <path>]` | Sync a personal folder via an ephemeral store and write a new `0600` KDBX 4 (AES-256, Argon2id) database without overwriting existing files |
+| `seed [--roster [--accept-terms]] [--dataset-dir <dir>]` | Idempotently seed the pinned `@a2f0/continuity` dataset (or a custom `--dataset-dir` / `TEARLEADS_CONTINUITY_DIR`) into the personal organization, optionally provisioning the roster, custom groups, folder grants, and collaborative member additions with `--roster` |
+| `verify-seed [--dataset-dir <dir>]` | Sync the personal organization into a fresh ephemeral store and verify every expected Continuity document, placement, and attachment byte-for-byte |
+| `seed-sync-refusals [output-file] [--no-password] [--force] [--skip-remote] [--accept-terms]` | Seed remote sync-refusal folders and the derived read-only collaborator share (unless `--skip-remote`), populate local SQLite refusal fixtures, and export a `.tbu` v19 backup archive |
 | `storage path\|status\|clear` | Show data directory path, inspect SQLite/blob sizes, or clear local data under `StoreLock` |
 | `fs ls [path]` | List entries in a VFS directory (default `/`) |
 | `fs stat <path>` | Show POSIX-style metadata for a VFS node |
@@ -62,17 +67,18 @@ parsed and validated in [`args.rs`](src/args.rs) (validation in
 
 Passing `--ephemeral`, `--key-stdin`, or `--api-url` runs online commands
 against an ephemeral in-memory store (`NativeAccountStore::open_ephemeral`)
-that never touches or locks the persistent account store on disk (`register`
-always uses an ephemeral in-memory database and accepts `--ephemeral` for flag
-consistency with other online commands). `export-matrix-secrets` and
-`export-keepass` always run against an ephemeral in-memory store so every
-folder listing is complete. Passing `--trace` or setting `TEARLEADS_TRACE=1`
-emits timestamped phase spans and per-endpoint HTTP timings/summaries to
-stderr.
+that never touches or locks the persistent account store on disk (`register`,
+`export-matrix-secrets`, `export-keepass`, `verify-seed`, and
+`seed-sync-refusals` always run against an ephemeral in-memory store). Passing
+`--trace` or setting `TEARLEADS_TRACE=1` emits timestamped phase spans and
+per-endpoint HTTP timings/summaries to stderr. Normal completion revokes the
+session via `POST /auth/logout` and cleans up temporary backup files; abrupt
+termination (`SIGINT`/`SIGTERM`) exits immediately without running session
+revocation or temp-file cleanup.
 
-## On-disk and keychain compatibility with `@tearleads/cli`
+## On-disk and keychain layout
 
-Both CLIs share:
+The CLI uses:
 
 - **Store root:** `TEARLEADS_DATA_DIR`, defaulting to
   `~/Library/Application Support/tearleads/cli` on macOS and
@@ -120,12 +126,8 @@ Platform runtime notes for packaged binaries:
   CLI sessions use `--key-stdin` (optionally with `--api-url`) rather than
   saved keychain identities.
 
-## Current parity differences vs `@tearleads/cli`
+## Backup archive streaming
 
-- **Added in Rust CLI:** `fs` VFS inspection, safe tree export, and in-place
-  note update (`tearleads-host` VFS seam).
-- **Only in TypeScript `@tearleads/cli`:** `seed`, `verify-seed`, and
-  `seed-sync-refusals`.
-- **Backup archive streaming:** Like `@tearleads/cli`, Rust `backup` and
-  `restore` stream `.tbu` v19 archives chunk by chunk (5 MiB parts) over
-  positional file I/O with no 256 MiB archive size cap.
+`backup`, `restore`, and `seed-sync-refusals` stream `.tbu` v19 archives chunk
+by chunk (5 MiB parts) over positional file I/O with no 256 MiB archive size
+cap.

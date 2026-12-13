@@ -105,8 +105,8 @@ async function main() {
           await runSeedProcess(
             command,
             [
-              process.execPath,
-              "src/index.ts",
+              "sh",
+              "scripts/dev/runRustCli.sh",
               command,
               "--key-stdin",
               "--env",

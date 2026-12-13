@@ -2,20 +2,28 @@
 //! (`selectTargetOrganizations` parity), and principal policy synchronization
 //! for [`crate::online_sync`].
 
-use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
 };
-use tearleads_engine::sync::SyncError;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_engine::admin::policy_types::parse_organization_authority_descriptor;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
 };
+use tearleads_engine::sync::{SyncError, validate_path_segment};
 
 use crate::error::CliError;
 use crate::online_sync_keys::SyncKeyContext;
+use crate::online_sync_wire::{
+    build_policy_directory_entry, extract_member_envelopes_array, json_array_field_str,
+    json_field_str, json_member_envelopes_str, parse_policy_snapshot,
+};
 
 /// Parsed organization membership row from `GET /organization-memberships`
 /// (or legacy `GET /organizations`).
@@ -111,8 +119,7 @@ pub(crate) fn parse_organizations_response(body: &Value) -> Vec<OrganizationMemb
     out
 }
 
-/// Selects target organizations for sync, matching `selectTargetOrganizations`
-/// in `packages/cli/src/syncAccountForBackup.ts`:
+/// Selects target organizations for sync:
 /// - Explicit `--org <id>` must belong to `memberships` and must not be paused
 ///   (unless personal owner).
 /// - Without `--org`, paused non-personal organizations are skipped and reported.
@@ -175,28 +182,17 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let signers = keys.collect_policy_signers();
-    let outcome = match sync_principal_policy(
+    let Some(outcome) = fetch_and_sync_principal_policy(
+        keys,
         storage,
         client,
-        &PrincipalPolicySyncRequest {
-            organization_id,
-            principal_type,
-            principal_id,
-            signers: &signers,
-            external_authority: None,
-            expected_reference: None,
-            now_iso,
-        },
-    ) {
-        Ok(outcome) => outcome,
-        Err(SyncError::HttpStatus { status: 404, .. })
-            if get_current_principal_policy_bundle(storage, principal_type, principal_id)?
-                .is_none() =>
-        {
-            return Ok(());
-        }
-        Err(err) => return Err(err.into()),
+        organization_id,
+        principal_type,
+        principal_id,
+        now_iso,
+    )?
+    else {
+        return Ok(());
     };
     match outcome {
         PrincipalPolicySyncOutcome::Updated { head, bundle, .. } => {
@@ -211,10 +207,10 @@ where
                 identity_bundle_format: 1,
                 current_state_json: json_field_str(&bundle, "currentState"),
                 current_payload_json: json_field_str(&bundle, "currentPayload"),
-                current_projection_json: json_field_str(&bundle, "currentProjection"),
-                current_grants_json: json_field_str(&bundle, "currentGrants"),
-                current_member_envelopes_json: json_field_str(&bundle, "currentMemberEnvelopes"),
-                previous_states_json: json_field_str(&bundle, "previousStates"),
+                current_projection_json: json_array_field_str(&bundle, "currentProjection"),
+                current_grants_json: json_array_field_str(&bundle, "currentGrants"),
+                current_member_envelopes_json: json_member_envelopes_str(&bundle),
+                previous_states_json: json_array_field_str(&bundle, "previousStates"),
                 updated_at: now_iso.to_owned(),
             };
             let _ = save_current_principal_policy_bundle(
@@ -225,10 +221,7 @@ where
                 Some((ver_i64, head.state_hash.as_str())),
                 &[],
             )?;
-            if let Some(envs) = bundle
-                .get("currentMemberEnvelopes")
-                .and_then(|m| m.get("envelopes"))
-                .and_then(Value::as_array)
+            if let Some(envs) = extract_member_envelopes_array(bundle.get("currentMemberEnvelopes"))
             {
                 keys.try_unwrap_principal_envelopes(&head.key_fingerprint, envs);
             }
@@ -238,96 +231,233 @@ where
                     principal_id,
                     build_policy_directory_entry(
                         state_val,
+                        &head.state_hash,
                         bundle.get("currentProjection").unwrap_or(&Value::Null),
                         bundle.get("previousStates"),
                     ),
                 );
+                if let Some(snap) = parse_policy_snapshot(
+                    state_val,
+                    &head.state_hash,
+                    bundle.get("currentPayload"),
+                    bundle.get("currentProjection"),
+                    bundle.get("currentGrants"),
+                    bundle.get("currentMemberEnvelopes"),
+                ) {
+                    let _ = keys
+                        .principal_policy_snapshots
+                        .insert((principal_type.to_owned(), principal_id.to_owned()), snap);
+                }
             }
         }
         PrincipalPolicySyncOutcome::Unchanged { .. } => {
-            if let Some(cached) =
-                get_current_principal_policy_bundle(storage, principal_type, principal_id)?
-                && let Ok(state_val) = serde_json::from_str::<Value>(&cached.current_state_json)
-            {
-                let proj_val = serde_json::from_str::<Value>(&cached.current_projection_json)
-                    .unwrap_or(Value::Null);
-                let prev_val = serde_json::from_str::<Value>(&cached.previous_states_json).ok();
-                keys.record_principal_policy(
-                    principal_type,
-                    principal_id,
-                    build_policy_directory_entry(&state_val, &proj_val, prev_val.as_ref()),
-                );
-                if let Ok(envs_val) =
-                    serde_json::from_str::<Value>(&cached.current_member_envelopes_json)
-                    && let (Some(key_fp), Some(envs)) = (
-                        state_val.get("keyFingerprint").and_then(Value::as_str),
-                        envs_val.get("envelopes").and_then(Value::as_array),
-                    )
-                {
-                    keys.try_unwrap_principal_envelopes(key_fp, envs);
-                }
-            }
+            hydrate_cached_principal_policy(keys, storage, principal_type, principal_id)?;
+        }
+    }
+    if principal_type == "organization" {
+        sync_organization_group_heads(
+            keys,
+            storage,
+            client,
+            organization_id,
+            principal_id,
+            now_iso,
+        )?;
+    }
+    Ok(())
+}
+
+fn hydrate_cached_principal_policy<S: StoragePort + ?Sized>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<(), CliError> {
+    if let Some(cached) =
+        get_current_principal_policy_bundle(storage, principal_type, principal_id)?
+        && let Ok(state_val) = serde_json::from_str::<Value>(&cached.current_state_json)
+    {
+        let payload_val = serde_json::from_str::<Value>(&cached.current_payload_json).ok();
+        let proj_val =
+            serde_json::from_str::<Value>(&cached.current_projection_json).unwrap_or(Value::Null);
+        let grants_val = serde_json::from_str::<Value>(&cached.current_grants_json).ok();
+        let envs_val = serde_json::from_str::<Value>(&cached.current_member_envelopes_json).ok();
+        let prev_val = serde_json::from_str::<Value>(&cached.previous_states_json).ok();
+        keys.record_principal_policy(
+            principal_type,
+            principal_id,
+            build_policy_directory_entry(
+                &state_val,
+                &cached.state_hash,
+                &proj_val,
+                prev_val.as_ref(),
+            ),
+        );
+        if let Some(snap) = parse_policy_snapshot(
+            &state_val,
+            &cached.state_hash,
+            payload_val.as_ref(),
+            Some(&proj_val),
+            grants_val.as_ref(),
+            envs_val.as_ref(),
+        ) {
+            let _ = keys
+                .principal_policy_snapshots
+                .insert((principal_type.to_owned(), principal_id.to_owned()), snap);
+        }
+        if let (Some(key_fp), Some(envs)) = (
+            state_val.get("keyFingerprint").and_then(Value::as_str),
+            extract_member_envelopes_array(envs_val.as_ref()),
+        ) {
+            keys.try_unwrap_principal_envelopes(key_fp, envs);
         }
     }
     Ok(())
 }
 
-fn policy_head_json(state: &Value) -> Value {
-    json!({
-        "principalType": state.get("principalType").cloned().unwrap_or(Value::Null),
-        "principalId": state.get("principalId").cloned().unwrap_or(Value::Null),
-        "version": state.get("version").cloned().unwrap_or(Value::Null),
-        "keyEpoch": state.get("keyEpoch").cloned().unwrap_or(Value::Null),
-        "stateHash": state.get("stateHash").cloned().unwrap_or(Value::Null),
-        "keyFingerprint": state.get("keyFingerprint").cloned().unwrap_or(Value::Null),
-    })
+fn sync_organization_group_heads<S, H, K>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: &str,
+    principal_id: &str,
+    now_iso: &str,
+) -> Result<(), CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    if let Some(org_snap) = keys
+        .principal_policy_snapshots
+        .get(&("organization".to_owned(), principal_id.to_owned()))
+        .cloned()
+        && let Ok(desc) = parse_organization_authority_descriptor(&org_snap.payload_ciphertext)
+    {
+        for group_head in desc.group_heads {
+            sync_principal_and_unwrap(
+                keys,
+                storage,
+                client,
+                organization_id,
+                "group",
+                &group_head.principal_id,
+                now_iso,
+            )?;
+        }
+    }
+    Ok(())
 }
 
-fn projection_member_ids(projection: &Value) -> Value {
-    Value::Array(
-        projection
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|m| m.get("userId").and_then(Value::as_str))
-                    .map(|uid| Value::String(uid.to_owned()))
-                    .collect()
-            })
-            .unwrap_or_default(),
-    )
+fn fetch_and_sync_principal_policy<S, H, K>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+    now_iso: &str,
+) -> Result<Option<PrincipalPolicySyncOutcome>, CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let signers = keys.collect_policy_signers();
+    match sync_principal_policy(
+        storage,
+        client,
+        &PrincipalPolicySyncRequest {
+            organization_id,
+            principal_type,
+            principal_id,
+            signers: &signers,
+            external_authority: None,
+            expected_reference: None,
+            now_iso,
+        },
+    ) {
+        Ok(outcome) => Ok(Some(outcome)),
+        Err(SyncError::HttpStatus { status: 404, .. })
+            if get_current_principal_policy_bundle(storage, principal_type, principal_id)?
+                .is_none() =>
+        {
+            Ok(None)
+        }
+        Err(SyncError::Keying(refusal))
+            if matches!(
+                refusal.kind,
+                KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency)
+            ) =>
+        {
+            resolve_unknown_policy_signers(
+                keys,
+                storage,
+                client,
+                principal_type,
+                principal_id,
+                now_iso,
+            )?;
+            let refreshed_signers = keys.collect_policy_signers();
+            let outcome = sync_principal_policy(
+                storage,
+                client,
+                &PrincipalPolicySyncRequest {
+                    organization_id,
+                    principal_type,
+                    principal_id,
+                    signers: &refreshed_signers,
+                    external_authority: None,
+                    expected_reference: None,
+                    now_iso,
+                },
+            )?;
+            Ok(Some(outcome))
+        }
+        Err(err) => Err(err.into()),
+    }
 }
 
-fn build_policy_directory_entry(
-    state: &Value,
-    projection: &Value,
-    previous_states: Option<&Value>,
-) -> Value {
-    let history: Vec<Value> = previous_states
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let st = item.get("state")?;
-                    Some(json!({
-                        "head": policy_head_json(st),
-                        "members": projection_member_ids(
-                            item.get("projection").unwrap_or(&Value::Null),
-                        ),
-                    }))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    json!({
-        "current": policy_head_json(state),
-        "currentMembers": projection_member_ids(projection),
-        "history": history,
-    })
-}
-
-fn json_field_str(obj: &Value, field: &str) -> String {
-    obj.get(field)
-        .map_or_else(|| "null".to_owned(), Value::to_string)
+fn resolve_unknown_policy_signers<S, H, K>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    principal_type: &str,
+    principal_id: &str,
+    now_iso: &str,
+) -> Result<(), CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    validate_path_segment(principal_type, "principalType")?;
+    validate_path_segment(principal_id, "principalId")?;
+    let raw = client.get_json(
+        &format!("/principals/{principal_type}/{principal_id}/policy"),
+        true,
+    )?;
+    let mut signer_ids = BTreeSet::new();
+    if let Some(uid) = raw
+        .pointer("/currentState/signerUserId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = signer_ids.insert(uid.to_owned());
+    }
+    if let Some(prevs) = raw.get("previousStates").and_then(Value::as_array) {
+        for prev in prevs {
+            if let Some(uid) = prev
+                .pointer("/state/signerUserId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                let _ = signer_ids.insert(uid.to_owned());
+            }
+        }
+    }
+    for uid in signer_ids {
+        keys.ensure_user_chain_resolved(storage, client, &uid, now_iso)?;
+    }
+    Ok(())
 }

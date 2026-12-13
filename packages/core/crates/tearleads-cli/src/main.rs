@@ -12,7 +12,14 @@ mod cmd_keepass_export;
 mod cmd_keepass_restore;
 mod cmd_matrix_secrets;
 mod cmd_register;
+mod cmd_seed;
+mod cmd_seed_additions;
+mod cmd_seed_additions_doc;
+mod cmd_seed_refusals;
+mod cmd_seed_refusals_remote;
+mod cmd_seed_roster;
 mod cmd_storage;
+mod cmd_verify_seed;
 mod error;
 mod io_ctx;
 mod io_format;
@@ -21,10 +28,14 @@ mod online_sync;
 mod online_sync_attachments;
 mod online_sync_containers;
 mod online_sync_docs;
+mod online_sync_graph;
 mod online_sync_keys;
 mod online_sync_orgs;
+mod online_sync_wire;
 mod runner;
 mod secrets;
+mod seed_assets;
+mod seed_registrar;
 mod sync_transfer;
 mod sync_transfer_doc_create;
 mod sync_transfer_doc_read;
@@ -40,6 +51,10 @@ mod cli_backup_fs_tests;
 mod cli_backup_stream_tests;
 #[cfg(test)]
 mod cli_fs_tests;
+#[cfg(test)]
+mod cli_live_keepass_auth_tests;
+#[cfg(test)]
+mod cli_live_seed_persistence_tests;
 #[cfg(test)]
 mod cli_online_sync_failure_tests;
 #[cfg(test)]
@@ -60,6 +75,8 @@ mod cli_transfer_tests;
 mod cmd_register_mock_server;
 #[cfg(test)]
 mod cmd_register_tests;
+#[cfg(test)]
+mod cmd_seed_tests;
 #[cfg(test)]
 mod keepass_compat_tests;
 #[cfg(test)]

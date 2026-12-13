@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::org_read_model::{
     OrgDirectoryUserRow, OrgDirectoryUserStatus, OrgGroupMemberRole, OrgGroupMemberRow,
 };
@@ -30,11 +30,15 @@ pub use super::group_metadata::{
     GROUP_METADATA_FORMAT, GroupMetadataKey, decrypt_group_metadata, encrypt_group_metadata,
     is_forbidden_group_name_char,
 };
+pub use super::roster_commit::admit_member_to_roster_online;
 use super::roster_grants::{
     collect_projection_targets, ensure_custom_group_with_members, extract_encapsulation_public_key,
     extract_member_envelopes,
 };
 pub use super::roster_grants::{folder_grant_already_held, grant_folder_groups};
+use super::roster_rematerialize::{
+    RosterRematContext, commit_group_policy_with_rematerialization, snapshot_to_policy_ref,
+};
 
 /// Registered member identity returned by [`MemberRegistrar::register_member`].
 #[derive(Clone, PartialEq, Eq)]
@@ -49,8 +53,12 @@ pub struct RegisteredSeedMember {
     pub device_id: String,
     /// Member ML-DSA-87 signing public key (`2,592` bytes).
     pub signing_public_key: Vec<u8>,
-    /// Member ML-KEM-1024 encapsulation public key (`1,568` bytes).
+    /// Member root identity ML-KEM-1024 encapsulation public key (`1,568` bytes,
+    /// committed in `user_identity_bundle_fingerprint`).
     pub encapsulation_public_key: Vec<u8>,
+    /// Member current user-key-epoch ML-KEM-1024 public key (`1,568` bytes,
+    /// used to wrap principal `memberEnvelopes`).
+    pub user_encryption_public_key: Vec<u8>,
     /// Member device-chain state hash (64-char hex).
     pub user_device_state_hash: String,
     /// Member current user key epoch (`>= 1`).
@@ -89,7 +97,7 @@ impl RegisteredSeedMember {
             user_id: self.user_id.clone(),
             user_device_state_hash: self.user_device_state_hash.clone(),
             user_key_epoch: self.user_key_epoch,
-            public_key: self.encapsulation_public_key.clone(),
+            public_key: self.user_encryption_public_key.clone(),
         }
     }
 
@@ -274,6 +282,30 @@ where
     R: RngPort + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
+    provision_roster_groups_with_remat::<dyn StoragePort, H, H, K, C, R, M>(
+        client, None, crypto, rng, registrar, groups, ctx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn provision_roster_groups_with_remat<S, HS, H, K, C, R, M>(
+    client: &mut AdminHttpClient<'_, H, K>,
+    mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
+    crypto: &C,
+    rng: &mut R,
+    registrar: &mut M,
+    groups: &[ContinuityGroup],
+    ctx: &mut RosterProvisioningContext<'_>,
+) -> Result<RosterSeedReport, SeedError>
+where
+    S: StoragePort + ?Sized,
+    HS: HttpPort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+    M: MemberRegistrar + ?Sized,
+{
     validate_path_segment(ctx.organization_id, "organizationId")?;
     let mut report = RosterSeedReport {
         groups: groups.len(),
@@ -291,7 +323,16 @@ where
                 let recovery_key =
                     derive_member_recovery_key(ctx.owner_signing_private_key, &member.contact_id)?;
                 let reg = registrar.register_member(&recovery_key)?;
-                admit_member_to_roster(client, rng, &reg, &member.contact_id, ctx, &mut report)?;
+                admit_member_to_roster(
+                    client,
+                    remat_opt.as_deref_mut(),
+                    crypto,
+                    rng,
+                    &reg,
+                    &member.contact_id,
+                    ctx,
+                    &mut report,
+                )?;
                 ctx.known_member_targets
                     .insert(reg.user_id.clone(), reg.to_encryption_target());
                 report
@@ -304,6 +345,7 @@ where
 
         let policy_ref = ensure_custom_group_with_members(
             client,
+            remat_opt.as_deref_mut(),
             crypto,
             rng,
             &group.name,
@@ -319,8 +361,11 @@ where
     Ok(report)
 }
 
-fn admit_member_to_roster<H, K, R>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn admit_member_to_roster<S, HS, H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
+    remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
+    crypto: &C,
     rng: &mut R,
     member: &RegisteredSeedMember,
     contact_id: &str,
@@ -328,8 +373,11 @@ fn admit_member_to_roster<H, K, R>(
     report: &mut RosterSeedReport,
 ) -> Result<(), SeedError>
 where
+    S: StoragePort + ?Sized,
+    HS: HttpPort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
     let plan = plan_roster_admission(
@@ -351,7 +399,8 @@ where
         )?;
         let target_proj = member.to_member_projection(ctx.identity_trust_domain);
         let target_enc = member.to_encryption_target();
-        let signed = build_add_group_member_policy(
+        let prev_key_epoch = ctx.member_group_policy.head.key_epoch;
+        let mut signed = build_add_group_member_policy(
             rng,
             &ctx.signer,
             &AddGroupMemberInput {
@@ -367,16 +416,30 @@ where
                 signer_encryption_secret_key: ctx.owner_encryption_secret_key,
             },
         )?;
-        let path = format!(
-            "/organizations/{}/groups/{member_group_id}/policies",
-            ctx.organization_id
-        );
-        let _ = client.post_json(&path, Some(&signed.request_json), true)?;
+        let next_pk = extract_encapsulation_public_key(&signed.request_json)?;
+        let next_envs = extract_member_envelopes(&signed.request_json)?;
+        let mut next_snap = ctx.member_group_policy.clone();
+        next_snap.head = signed.head.clone();
+        next_snap.encapsulation_public_key.clone_from(&next_pk);
+        next_snap.projection.push(target_proj.clone());
+        let next_ref = snapshot_to_policy_ref(&next_snap);
+        let grants = ctx.member_group_policy.grants.clone();
+        let _ = commit_group_policy_with_rematerialization(
+            client,
+            remat_opt,
+            crypto,
+            rng,
+            &member_group_id,
+            prev_key_epoch,
+            &next_ref,
+            &grants,
+            &mut signed,
+            ctx,
+        )?;
         let next_state_hash = signed.head.state_hash.clone();
         ctx.member_group_policy.head = signed.head;
-        ctx.member_group_policy.encapsulation_public_key =
-            extract_encapsulation_public_key(&signed.request_json)?;
-        ctx.member_group_policy.member_envelopes = extract_member_envelopes(&signed.request_json)?;
+        ctx.member_group_policy.encapsulation_public_key = next_pk;
+        ctx.member_group_policy.member_envelopes = next_envs;
         ctx.member_group_policy.projection.push(target_proj);
         let sort_order = i64::try_from(ctx.group_members.len()).unwrap_or(i64::MAX);
         ctx.group_members.push(OrgGroupMemberRow {

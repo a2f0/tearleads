@@ -13,7 +13,9 @@ import { seedIdentity } from "./continuity";
 // tracker, and to-do list each have several authors. The capture then signs a
 // new browser in as that identity, like a second device, and the app
 // downloads what was seeded.
-const CLI = fileURLToPath(new URL("../../cli/src/index.ts", import.meta.url));
+const CLI = fileURLToPath(
+  new URL("../../../scripts/dev/runRustCli.sh", import.meta.url),
+);
 
 // The CLI's own deadline is far longer; a seed of the local API takes about a
 // minute.
@@ -22,7 +24,7 @@ const COMMAND_TIMEOUT_MS = 5 * 60_000;
 /** Runs one CLI command with the recovery key on stdin; rejects on failure. */
 function tearleads(args: readonly string[], recoveryKey: string) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn("bun", [CLI, ...args, "--key-stdin"], {
+    const child = spawn("sh", [CLI, ...args, "--key-stdin"], {
       stdio: ["pipe", "pipe", "pipe"],
       timeout: COMMAND_TIMEOUT_MS,
     });

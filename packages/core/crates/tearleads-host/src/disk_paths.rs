@@ -1,6 +1,5 @@
 //! Platform-aware local data directory resolution, private (`0700`) directory
-//! creation with symlink refusal, store inventory, and store clearing matching
-//! `packages/cli/src/storage/storagePaths.ts`.
+//! creation with symlink refusal, store inventory, and store clearing.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -41,8 +40,7 @@ impl DataDirEnv {
     }
 }
 
-/// Resolves the local Tearleads CLI data directory for `env`, matching
-/// `resolveDataDir` in `packages/cli/src/storage/storagePaths.ts`.
+/// Resolves the local Tearleads CLI data directory for `env`.
 ///
 /// # Errors
 /// Returns [`HostError::InvalidInput`] if `TEARLEADS_DATA_DIR` is relative or
@@ -366,8 +364,8 @@ pub fn inspect_store(location: &StoreLocation) -> Result<StoreInventory, HostErr
 }
 
 /// Removes one identity's local store directory under its exclusive
-/// [`StoreLock`] (matching `packages/cli/src/storage/storageInventory.ts`) so
-/// a live writer finishes before cleanup begins. Returns `true` if removed.
+/// [`StoreLock`] so a live writer finishes before cleanup begins. Returns `true`
+/// if removed.
 ///
 /// # Errors
 /// Returns [`HostError::StoreBusy`] if another process holds the store,

@@ -142,8 +142,7 @@ store as the [realtime probe](README.md#realtime-hub-interest-authorization)
 creates them, so seeding is as slow as it is there.
 
 Then, `--samples` times (default 3), a new device signs in with the account's
-keys over an empty in-memory database and pulls the tree as the command
-line's [`loadFolderTree`](../cli/src/folderTree.ts) does: it reads the
+keys over an empty in-memory database and pulls the folder tree: it reads the
 memberships, opens the folder store and refreshes it, and waits until the
 sync coordinator is idle and no request is in flight. A pull is refused, not
 measured, if a request failed, if the SDK logged an error, if the device

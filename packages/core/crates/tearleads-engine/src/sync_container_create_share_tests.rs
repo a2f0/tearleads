@@ -207,6 +207,7 @@ fn verify_created_container_and_persistence(
             target_container_path: &child_path_ev,
             previous_manifest: None,
             authorizing_paths: None,
+            principal_policies: None,
             historical: false,
             persist_checkpoint: false,
             now_iso,
@@ -490,11 +491,6 @@ fn verify_group_share_and_bob_revoke(
     assert_eq!(revoked.ack.primary.manifest_epoch, 3);
     assert_eq!(revoked.ack.primary.container_kek.container_key_epoch, 2);
     let rev_sent = http_rev.requests[0].body.clone().unwrap();
-    assert!(
-        !rev_sent["wraps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|w| w["recipientId"] == "bob")
-    );
+    let wraps = rev_sent["wraps"].as_array().unwrap();
+    assert!(!wraps.iter().any(|w| w["recipientId"] == "bob"));
 }

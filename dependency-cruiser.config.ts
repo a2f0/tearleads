@@ -57,8 +57,6 @@ const leafSupportSourceRoots = [
   sourceRoot.crypto,
   sourceRoot.loro,
   sourceRoot.encoding,
-  sourceRoot.keepass,
-  sourceRoot.matrixSecrets,
   sourceRoot.diagnostics,
   sourceRoot.validators,
   sourceRoot.sqliteInstance,
@@ -341,16 +339,6 @@ const corePackageRules = [
     "Encoding helpers are leaf-level primitives and must not depend on other source packages.",
   ),
   leafPackageRule(
-    "keepass-stays-leaf",
-    sourceRoot.keepass,
-    "The KeePass reader only decodes .kdbx files into plain records and must not depend on other source packages, so it can be removed or reused on its own.",
-  ),
-  leafPackageRule(
-    "matrix-secrets-stays-leaf",
-    sourceRoot.matrixSecrets,
-    "The matrix-secrets reader only reads a secrets folder into plain records and must not depend on other source packages, so it can be removed or reused on its own.",
-  ),
-  leafPackageRule(
     "sqlite-instance-stays-leaf",
     sourceRoot.sqliteInstance,
     "The SQLite instance package only wraps the wasm distribution and must not depend on higher-level source packages.",
@@ -491,7 +479,7 @@ const appDomainRules = [
     name: "app-domain-stays-headless",
     severity: "error",
     comment:
-      "The headless app-domain package is shared by the React app and the CLI, so it must stay below app, UI, windowing, server, and deployment packages.",
+      "The headless app-domain package stays React-free and below app, UI, windowing, server, and deployment packages.",
     from: {
       path: sourceRoot.appDomain,
       pathNot: testFilesPattern,
@@ -499,7 +487,6 @@ const appDomainRules = [
     to: {
       path: [
         sourceRoot.app,
-        sourceRoot.cli,
         sourceRoot.ui,
         sourceRoot.windowing,
         sourceRoot.api,
@@ -507,18 +494,6 @@ const appDomainRules = [
         sourceRoot.apiShared,
         ...deploymentTargetSourceRoots,
       ],
-    },
-  },
-  {
-    name: "cli-does-not-depend-on-app",
-    severity: "error",
-    comment:
-      "The CLI shares headless domain logic through @tearleads/app-domain and must not depend on the React application package.",
-    from: {
-      path: sourceRoot.cli,
-    },
-    to: {
-      path: sourceRoot.app,
     },
   },
 ] satisfies ForbiddenRules;

@@ -23,6 +23,7 @@ use crate::online_sync_containers::verify_and_unwrap_container_path;
 use crate::online_sync_docs::{
     PullVerifiedDocumentInput, read_container_metadata_from_doc, verify_and_pull_document,
 };
+use crate::online_sync_graph::verify_raw_manifest_path;
 use crate::online_sync_keys::SyncKeyContext;
 use crate::trace::Tracer;
 
@@ -73,6 +74,14 @@ where
             input.now_iso,
         )?);
     }
+    append_doc_manifest_container_paths(
+        keys,
+        store.db_mut(),
+        client,
+        input.projection,
+        input.now_iso,
+        &mut verified_paths,
+    )?;
     let doc_manifest = input.projection.get("documentManifest").ok_or_else(|| {
         SyncError::Protocol("document projection missing documentManifest".to_owned())
     })?;
@@ -104,6 +113,7 @@ where
             doc_manifest_history: history,
             doc_kek_targets,
             content_key_bundle,
+            doc_projection: input.projection,
             verified_paths: &verified_paths,
             materialize: true,
             now_iso: input.now_iso,
@@ -216,6 +226,7 @@ const CONTAINER_METADATA_APP_KIND: &str = "container-metadata";
 pub(crate) struct PullContainerMetadataInput<'a> {
     pub(crate) meta_doc_id: &'a str,
     pub(crate) meta_doc: &'a Value,
+    pub(crate) container_projection: &'a Value,
     pub(crate) verified_paths: &'a [Vec<Value>],
     pub(crate) own_peer_id: u64,
     pub(crate) now_iso: &'a str,
@@ -249,6 +260,27 @@ where
         .get("documentManifestHistory")
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice);
+    let mut all_paths = input.verified_paths.to_vec();
+    append_doc_manifest_container_paths(
+        keys,
+        storage,
+        client,
+        input.meta_doc,
+        input.now_iso,
+        &mut all_paths,
+    )?;
+    let mut meta_doc_with_paths = input.meta_doc.clone();
+    if let Some(obj) = meta_doc_with_paths.as_object_mut()
+        && obj
+            .get("authorizingContainerPaths")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+    {
+        let _ = obj.insert(
+            "authorizingContainerPaths".to_owned(),
+            Value::Array(vec![input.container_projection.clone()]),
+        );
+    }
     let _ = verify_and_pull_document(
         keys,
         storage,
@@ -265,7 +297,8 @@ where
             doc_manifest_history: history,
             doc_kek_targets,
             content_key_bundle,
-            verified_paths: input.verified_paths,
+            doc_projection: &meta_doc_with_paths,
+            verified_paths: &all_paths,
             materialize: false,
             now_iso: input.now_iso,
         },
@@ -286,6 +319,41 @@ where
         }
         input.now_iso.clone_into(&mut ctr.local_updated_at);
         upsert_container(storage, ctr)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn append_doc_manifest_container_paths<S, H, K>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    doc_projection: &Value,
+    now_iso: &str,
+    verified_paths: &mut Vec<Vec<Value>>,
+) -> Result<(), CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let Some(raw_paths) = doc_projection
+        .get("documentManifestContainerPaths")
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+    let history: &[Value] = doc_projection
+        .get("documentContainerManifestHistory")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice);
+    for raw_path in raw_paths {
+        if let Some(arr) = raw_path.as_array()
+            && !arr.is_empty()
+        {
+            verified_paths.push(verify_raw_manifest_path(
+                keys, storage, client, arr, history, now_iso,
+            )?);
+        }
     }
     Ok(())
 }

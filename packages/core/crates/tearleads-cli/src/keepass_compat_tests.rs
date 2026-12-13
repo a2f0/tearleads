@@ -11,8 +11,7 @@ use crate::keepass::{
 };
 use crate::secrets::{MatrixSecretsFileContent, MatrixSecretsOutputContent};
 
-/// Real KDBX 3.1 database produced by `KeePassXC` 2.7.4 (`keepassxc-cli import`),
-/// mirrored verbatim from `packages/keepass/src/keepassxcFixture.testUtils.ts`.
+/// Real KDBX 3.1 database produced by `KeePassXC` 2.7.4 (`keepassxc-cli import`).
 const KEEPASSXC_274_KDBX31_B64: &str = concat!(
     "A9mimmf7S7UBAAMAAhAAMcHy5r9xQ1C+WAUhavxa/wMEAAEAAAAEIABeHryiqizjbhkKgNUI",
     "Yb7c6P5DKWxpEJDyAqtukBxaVAUgAHQzhax+GlahYEDUN9co/puESlA/rREp/wJAwA6YuUPz",
