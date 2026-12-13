@@ -4,9 +4,9 @@ import {
   type EngineSliceView,
 } from "@tearleads/client-sdk";
 import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
-import type { ContainerAccessLevel } from "@tearleads/crypto";
 import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { mapEngineDocumentSummary } from "../../../providers/engine/engineDocumentQueries";
+import { parseEngineAccessLevel } from "../../../providers/engine/engineDocumentQueryMappers";
 import {
   documentSummaryToFavoriteRow,
   type FavoriteDocumentRow,
@@ -14,16 +14,13 @@ import {
 } from "../model/favoritesItemModel";
 import type { FavoritesDocumentLoadState } from "../model/favoritesLoadMachine";
 
-function parseAccessLevel(level: string): ContainerAccessLevel {
-  return level === "admin" || level === "write" ? level : "read";
-}
-
 function mapEngineContainerToNode(
   container: EngineWasmContainerSummary,
 ): ContainerNode {
   return {
     createdAt: container.localCreatedAt ?? container.localUpdatedAt,
-    effectiveAccessLevel: parseAccessLevel(container.effectiveAccessLevel),
+    effectiveAccessLevel:
+      parseEngineAccessLevel(container.effectiveAccessLevel) ?? "read",
     icon: container.icon ?? null,
     id: container.id,
     kind: "container",

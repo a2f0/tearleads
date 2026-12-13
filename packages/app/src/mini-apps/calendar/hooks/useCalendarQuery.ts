@@ -208,83 +208,159 @@ function useLegacyCalendarDataQuery(
   return queryState;
 }
 
+function runEngineCalendarRangeQuery(input: {
+  readonly dispatchQuery: Dispatch<CalendarQueryEvent>;
+  readonly engineClient: EngineClient;
+  readonly isCancelled: () => boolean;
+  readonly logError: (message: string, error: unknown) => void;
+  readonly onSupportResolved: (supported: boolean) => void;
+  readonly params: CalendarDataQueryParams;
+  readonly requestId: number;
+}): void {
+  const {
+    dispatchQuery,
+    engineClient,
+    isCancelled,
+    logError,
+    onSupportResolved,
+    params,
+    requestId,
+  } = input;
+  const { rangeEnd, rangeStart } = params;
+  void queryEngineCalendarData(engineClient, {
+    categories: params.categories,
+    currentOrganizationId: params.currentOrganizationId,
+    documentKinds: APP_CALENDAR_DOCUMENT_KINDS,
+    rangeEnd,
+    rangeStart,
+    scope: {
+      includeTrash: false,
+      kind: "global",
+      trashContainerIds: params.trashContainerIds,
+    },
+    visibleForeignSystemContainerNames:
+      params.visibleForeignSystemContainerNames,
+    visibleSystemSlots: params.visibleSystemSlotList,
+  })
+    .then((result) => {
+      if (isCancelled()) return;
+      if (!result) {
+        onSupportResolved(false);
+        dispatchQuery({ requestId, type: "reset" });
+        return;
+      }
+      onSupportResolved(true);
+      dispatchQuery({
+        items: result.items,
+        range: { rangeEnd, rangeStart },
+        requestId,
+        sources: result.sources,
+        type: "succeed",
+        unhydratedDocumentCount: result.unhydratedDocumentCount,
+      });
+    })
+    .catch((error: unknown) => {
+      if (isCancelled() || isDatabaseUnavailableError(error)) return;
+      logError("Calendar: failed to query calendar data from engine.", error);
+      dispatchQuery({
+        message: unknownErrorMessage(error),
+        requestId,
+        type: "fail",
+      });
+    });
+}
+
 function useDetailedEngineCalendarQuery(
   params: CalendarDataQueryParams,
   engineClient: EngineClient | null,
   sliceRevision: number,
-): CalendarQueryState | null {
-  const {
-    categories,
-    currentOrganizationId,
-    rangeEnd,
-    rangeStart,
-    refreshRevision,
-    trashContainerIds,
-    visibleSystemSlotList,
-  } = params;
-  const [detailedState, setDetailedState] = useState<CalendarQueryState | null>(
-    null,
+): {
+  readonly state: CalendarQueryState;
+  readonly support: "supported" | "unknown" | "unsupported";
+} {
+  const appData = useTearleadsRuntime();
+  const [state, dispatchQuery] = useReducer(
+    transitionCalendarQueryState,
+    INITIAL_CALENDAR_QUERY_STATE,
   );
+  const [support, setSupport] = useState<
+    "supported" | "unknown" | "unsupported"
+  >("unknown");
   const requestIdRef = useRef(0);
+  const lastScopeRef = useRef({
+    currentOrganizationId: params.currentOrganizationId,
+    domainScope: params.domainScope,
+    engineClient,
+  });
+
+  const { currentOrganizationId, domainScope, containersReady } = params;
+  const latestParamsRef = useRef(params);
+  latestParamsRef.current = params;
 
   useEffect(() => {
-    void refreshRevision;
+    void params.refreshRevision;
     void sliceRevision;
-    if (!engineClient) {
-      setDetailedState(null);
-      return;
-    }
+    void params.categories;
+    void params.rangeEnd;
+    void params.rangeStart;
+    void params.trashContainerIds;
+    void params.visibleForeignSystemContainerNames;
+    void params.visibleSystemSlotList;
     let cancelled = false;
+    const prev = lastScopeRef.current;
+    const clientChanged = prev.engineClient !== engineClient;
+    const scopeChanged =
+      clientChanged ||
+      prev.domainScope !== domainScope ||
+      prev.currentOrganizationId !== currentOrganizationId;
+    if (scopeChanged) {
+      lastScopeRef.current = {
+        currentOrganizationId,
+        domainScope,
+        engineClient,
+      };
+    }
+    if (clientChanged) setSupport("unknown");
     const requestId = ++requestIdRef.current;
-    void queryEngineCalendarData(engineClient, {
-      categories,
-      currentOrganizationId,
-      documentKinds: APP_CALENDAR_DOCUMENT_KINDS,
-      rangeEnd,
-      rangeStart,
-      scope: {
-        includeTrash: false,
-        kind: "global",
-        trashContainerIds,
-      },
-      visibleSystemSlots: visibleSystemSlotList,
-    })
-      .then((result) => {
-        if (cancelled || requestId !== requestIdRef.current) return;
-        if (!result) {
-          setDetailedState(null);
-          return;
-        }
-        setDetailedState({
-          items: result.items,
-          loadedRange: { rangeEnd, rangeStart },
-          requestId: sliceRevision > 0 ? sliceRevision : requestId,
-          sources: result.sources,
-          status: "ready",
-          unhydratedDocumentCount: result.unhydratedDocumentCount,
-        });
-      })
-      .catch(() => {
-        if (!cancelled && requestId === requestIdRef.current) {
-          setDetailedState(null);
-        }
-      });
+    if (
+      !engineClient ||
+      appData.infra.dbStatus !== "ready" ||
+      !containersReady
+    ) {
+      dispatchQuery({ requestId, type: "reset" });
+      return undefined;
+    }
+    dispatchQuery({ requestId, type: scopeChanged ? "reset" : "start" });
+    runEngineCalendarRangeQuery({
+      dispatchQuery,
+      engineClient,
+      isCancelled: () => cancelled,
+      logError: appData.util.logError,
+      onSupportResolved: (ok) => setSupport(ok ? "supported" : "unsupported"),
+      params: latestParamsRef.current,
+      requestId,
+    });
     return () => {
       cancelled = true;
     };
   }, [
-    categories,
+    appData.infra.dbStatus,
+    appData.util.logError,
+    containersReady,
     currentOrganizationId,
+    domainScope,
     engineClient,
-    rangeEnd,
-    rangeStart,
-    refreshRevision,
+    params.categories,
+    params.rangeEnd,
+    params.rangeStart,
+    params.refreshRevision,
+    params.trashContainerIds,
+    params.visibleForeignSystemContainerNames,
+    params.visibleSystemSlotList,
     sliceRevision,
-    trashContainerIds,
-    visibleSystemSlotList,
   ]);
 
-  return engineClient ? detailedState : null;
+  return { state, support: engineClient ? support : "unsupported" };
 }
 
 /**
@@ -303,7 +379,7 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   const queryState = useLegacyCalendarDataQuery(params, engineSlice !== null);
   const sliceRevision =
     engineSlice?.status === "ready" ? engineSlice.revision : 0;
-  const detailedEngineState = useDetailedEngineCalendarQuery(
+  const detailedEngine = useDetailedEngineCalendarQuery(
     params,
     engineClient,
     sliceRevision,
@@ -316,5 +392,8 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
     [categories, engineSlice],
   );
 
-  return detailedEngineState ?? engineQueryState ?? queryState;
+  if (detailedEngine.support === "supported") {
+    return detailedEngine.state;
+  }
+  return engineQueryState ?? queryState;
 }

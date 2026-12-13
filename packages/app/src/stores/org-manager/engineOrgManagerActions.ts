@@ -356,6 +356,11 @@ export function createEngineOrgManagerActions({
     ...createEngineOrgDirectoryReadActions(client, tearleads),
     ...createEngineOrgUsageAndHistoryActions(client, tearleads),
     ...createEngineOrgProfileActions(client, tearleads),
+    // Known Wave 7B boundary: group-policy and container-grant mutations
+    // require multi-container key-epoch rekeying authored in `client-sdk`.
+    // Keep delegating them to `tearleads.organizations` until container-keying
+    // authoring moves to Rust (Wave 7A/8); when legacy SQLite is disabled they
+    // fail closed cleanly via the SDK's database-readiness guard.
     addUserToGroup: (groupId, targetUserId, expectedGroupName) =>
       tearleads.organizations.addUserToGroup({
         expectedGroupName,

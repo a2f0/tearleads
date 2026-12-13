@@ -275,7 +275,7 @@ function useAutoAuthentication(pending: PendingRegistration) {
     dbClient !== null ||
     (Boolean(rustEngineBacked) &&
       dbStatus === "ready" &&
-      engineHost?.client !== null);
+      (engineHost?.client ?? null) !== null);
   const authentication = resolveAutoAuthentication({
     canRegisterCurrentIdentity,
     identityTransitionInFlight,

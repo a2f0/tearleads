@@ -164,6 +164,13 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
   const { encapsulationKeyPair, signingKeyPair } = useIdentity();
   const tearleads = useTearleads();
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
+  // Demo-only: name each pane's bootstrapped personal org after its peer label
+  // ("Peer 1's Org") and its own roster entry "Peer 1 (You)", matching the
+  // peer-labeled self contact. usePaneSideOptional stays null in the regular
+  // app (whose runtime mounts outside any PaneSideProvider). There a manual
+  // Register (say, after an offline first launch) keeps the name the user
+  // already gave; the autopilot, which provides that name, passes it
+  // explicitly.
   const hostConfig = useAppHostConfig();
   const { seedPeerIdentities } = hostConfig.profile.features;
   const paneSide = usePaneSideOptional();
@@ -196,6 +203,11 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
     async (options?: RegisterCurrentIdentityOptions): Promise<boolean> => {
       if (!canRegisterCurrentIdentity) return false;
 
+      // Detection awaits, so the gate above, read at render, may be stale by
+      // the time it resolves. The SDK (and engine binding check) reads its
+      // keys, container, and database again when called and refuses a key
+      // already bound, and the identity and its agreement below are read with
+      // no wait between them and the registration that carries them.
       const deviceDescriptor = await detectDeviceDescriptor();
       const identitySnapshot = tearleads.identity.snapshot;
       const response = await registerWithAgreement(

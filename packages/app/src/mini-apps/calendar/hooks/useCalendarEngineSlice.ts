@@ -1,25 +1,18 @@
-import {
-  type CalendarItemRow,
-  DOCUMENT_CALENDAR_CATEGORIES,
-  type DocumentCalendarCategory,
-  type EngineSliceParamsMap,
-  type EngineSliceView,
+import type {
+  CalendarItemRow,
+  DocumentCalendarCategory,
+  EngineSliceParamsMap,
+  EngineSliceView,
 } from "@tearleads/client-sdk";
-import { mapEngineCalendarItemFull } from "../../../providers/engine/engineSearchAndCalendar";
+import {
+  mapEngineCalendarItemFull,
+  parseEngineCalendarCategory,
+} from "../../../providers/engine/engineSearchAndCalendar";
 import { useOptionalEngineSlice } from "../../../providers/engine/useEngineSlice";
 import {
   type CalendarQueryState,
   INITIAL_CALENDAR_QUERY_STATE,
 } from "../model/calendarQueryMachine";
-
-const CALENDAR_CATEGORY_BY_NAME: ReadonlyMap<string, DocumentCalendarCategory> =
-  new Map(DOCUMENT_CALENDAR_CATEGORIES.map((category) => [category, category]));
-
-function parseCalendarCategory(
-  value: string,
-): DocumentCalendarCategory | undefined {
-  return CALENDAR_CATEGORY_BY_NAME.get(value);
-}
 
 /**
  * Projects a live Rust `"calendar"` ViewModel slice view into the
@@ -49,7 +42,7 @@ export function projectCalendarEngineSliceToQueryState(
   const allowedCategories = new Set(categories);
   const items: CalendarItemRow[] = [];
   for (const item of slice.state.items) {
-    const category = parseCalendarCategory(item.category);
+    const category = parseEngineCalendarCategory(item.category);
     if (category === undefined || !allowedCategories.has(category)) {
       continue;
     }

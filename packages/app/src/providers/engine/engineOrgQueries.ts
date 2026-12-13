@@ -118,6 +118,26 @@ function parseOrganizationMembership(
   };
 }
 
+const membershipsListenersByClient = new WeakMap<
+  EngineClient,
+  Set<(memberships: ReadonlyArray<OrganizationMembership>) => void>
+>();
+
+export function subscribeEngineUserOrganizations(
+  client: EngineClient,
+  listener: (memberships: ReadonlyArray<OrganizationMembership>) => void,
+): () => void {
+  let listeners = membershipsListenersByClient.get(client);
+  if (!listeners) {
+    listeners = new Set();
+    membershipsListenersByClient.set(client, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export async function listEngineUserOrganizations(
   client: EngineClient,
 ): Promise<OrganizationMembership[]> {
@@ -129,6 +149,23 @@ export async function listEngineUserOrganizations(
   return memberships
     .map(parseOrganizationMembership)
     .filter((item): item is OrganizationMembership => item !== null);
+}
+
+export async function refreshEngineUserOrganizations(
+  client: EngineClient,
+): Promise<OrganizationMembership[]> {
+  const memberships = await listEngineUserOrganizations(client);
+  const listeners = membershipsListenersByClient.get(client);
+  if (listeners) {
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener(memberships);
+      } catch {
+        // Listener errors must not break sibling subscribers.
+      }
+    }
+  }
+  return memberships;
 }
 
 function resolveEnginePrincipalSigner(

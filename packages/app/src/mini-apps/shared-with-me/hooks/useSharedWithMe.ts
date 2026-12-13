@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   listEngineLocalOrganizations,
-  listEngineUserOrganizations,
+  refreshEngineUserOrganizations,
 } from "../../../providers/engine/engineOrgQueries";
 import {
   useTearleads,
@@ -77,7 +77,7 @@ export function useSharedWithMe(): SharedWithMeModel {
   const refreshMemberships = useCallback(
     () =>
       engineClient
-        ? listEngineUserOrganizations(engineClient).catch(() => null)
+        ? refreshEngineUserOrganizations(engineClient)
         : tearleads.organizations.memberships.refresh(),
     [engineClient, tearleads],
   );

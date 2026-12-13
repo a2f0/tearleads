@@ -20,6 +20,7 @@ import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
   isPlainRecord,
+  readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "./engineRemoteWorkflow";
@@ -30,10 +31,6 @@ const TWO_FACTOR_LOGIN_CODE_MAP: ReadonlyMap<string, TwoFactorLoginErrorCode> =
     ["two_factor_locked", "two_factor_locked"],
     ["two_factor_required", "two_factor_required"],
   ]);
-
-function asOptionalString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
 
 function asStringArray(value: unknown): string[] {
   return Array.isArray(value)
@@ -169,19 +166,19 @@ export function applyAuthenticatedEngineSession(
   tearleads: Tearleads,
   data: Readonly<Record<string, unknown>>,
 ): boolean {
-  const token = asOptionalString(readRecordField(data, "token"));
-  const userId = asOptionalString(readRecordField(data, "userId"));
+  const token = readNonEmptyString(readRecordField(data, "token"));
+  const userId = readNonEmptyString(readRecordField(data, "userId"));
   if (!token || !userId) {
     return false;
   }
-  const organizationId = asOptionalString(
+  const organizationId = readNonEmptyString(
     readRecordField(data, "organizationId"),
   );
-  const rootContainerId = asOptionalString(
+  const rootContainerId = readNonEmptyString(
     readRecordField(data, "rootContainerId"),
   );
   const isRoot = readRecordField(data, "isRoot") === true;
-  const twoFactorDeviceToken = asOptionalString(
+  const twoFactorDeviceToken = readNonEmptyString(
     readRecordField(data, "twoFactorDeviceToken"),
   );
   const previous = tearleads.session.snapshot;
@@ -327,7 +324,7 @@ export async function loginViaEngine(
     return false;
   }
   const applied = applyAuthenticatedEngineSession(tearleads, data);
-  const resolvedUserId = asOptionalString(readRecordField(data, "userId"));
+  const resolvedUserId = readNonEmptyString(readRecordField(data, "userId"));
   if (applied && resolvedUserId) {
     await recordEngineIdentityAccountBinding(
       client,
@@ -405,10 +402,10 @@ export async function registerViaEngine(
     })),
   });
 
-  const outcome = asOptionalString(readRecordField(data, "outcome"));
+  const outcome = readNonEmptyString(readRecordField(data, "outcome"));
   if (outcome === "legal_terms_outdated") {
     throw new LegalTermsOutdatedError(
-      asOptionalString(readRecordField(data, "acceptedVersion")) ??
+      readNonEmptyString(readRecordField(data, "acceptedVersion")) ??
         input.acceptedLegalTermsVersion,
     );
   }
@@ -418,14 +415,14 @@ export async function registerViaEngine(
   if (outcome !== "registered") {
     return null;
   }
-  const userId = asOptionalString(readRecordField(data, "userId"));
-  const organizationId = asOptionalString(
+  const userId = readNonEmptyString(readRecordField(data, "userId"));
+  const organizationId = readNonEmptyString(
     readRecordField(data, "organizationId"),
   );
-  const registeredRootId = asOptionalString(
+  const registeredRootId = readNonEmptyString(
     readRecordField(data, "rootContainerId"),
   );
-  const loginChallenge = asOptionalString(
+  const loginChallenge = readNonEmptyString(
     readRecordField(data, "loginChallenge"),
   );
   if (!userId || !loginChallenge) {
@@ -458,19 +455,20 @@ export async function listEngineSessions(
   const sessions: UserSession[] = [];
   for (const entry of raw) {
     if (!isPlainRecord(entry)) continue;
-    const id = asOptionalString(readRecordField(entry, "id"));
+    const id = readNonEmptyString(readRecordField(entry, "id"));
     if (!id) continue;
     sessions.push({
-      createdAt: asOptionalString(readRecordField(entry, "createdAt")) ?? "",
-      deviceId: asOptionalString(readRecordField(entry, "deviceId")),
+      createdAt: readNonEmptyString(readRecordField(entry, "createdAt")) ?? "",
+      deviceId: readNonEmptyString(readRecordField(entry, "deviceId")),
       id,
       ipAddresses: asStringArray(readRecordField(entry, "ipAddresses")),
       isCurrent: readRecordField(entry, "isCurrent") === true,
       lastActiveAt:
-        asOptionalString(readRecordField(entry, "lastActiveAt")) ?? "",
-      lastActiveIp: asOptionalString(readRecordField(entry, "lastActiveIp")),
+        readNonEmptyString(readRecordField(entry, "lastActiveAt")) ?? "",
+      lastActiveIp: readNonEmptyString(readRecordField(entry, "lastActiveIp")),
       signingKeyFingerprint:
-        asOptionalString(readRecordField(entry, "signingKeyFingerprint")) ?? "",
+        readNonEmptyString(readRecordField(entry, "signingKeyFingerprint")) ??
+        "",
     });
   }
   return sessions;

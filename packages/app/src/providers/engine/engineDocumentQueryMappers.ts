@@ -25,7 +25,7 @@ export function parseSyncRefusalCode(
   return SYNC_REFUSAL_CODES.find((code) => code === value) ?? null;
 }
 
-function parseAccessLevel(
+export function parseEngineAccessLevel(
   value: string | null | undefined,
 ): ContainerAccessLevel | undefined {
   return value === "read" || value === "write" || value === "admin"
@@ -36,7 +36,9 @@ function parseAccessLevel(
 export function mapEngineDocumentSummary(
   summary: EngineWasmDocumentSummary,
 ): DocumentSummary {
-  const effectiveAccessLevel = parseAccessLevel(summary.effectiveAccessLevel);
+  const effectiveAccessLevel = parseEngineAccessLevel(
+    summary.effectiveAccessLevel,
+  );
   return {
     ...(summary.accessStateHash !== undefined
       ? { accessStateHash: summary.accessStateHash }

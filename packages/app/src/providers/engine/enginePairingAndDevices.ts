@@ -22,16 +22,43 @@ import {
 } from "./engineAuthActions";
 import {
   parseEngineDeviceDescriptor,
-  readNonEmptyString,
   resolveMutationActor,
   resolveRootPublicKeys,
 } from "./engineDevicesAndTwoFactor";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
+  readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "./engineRemoteWorkflow";
+
+/**
+ * Tracks the commitment verified by `inspectEngineDevicePairing` per client so
+ * `approveEngineDevicePairing` refuses mismatched candidates before dispatch.
+ * Inside the Rust engine, `exec_inspect_pairing` performs full local
+ * self-signature, commitment, and SAS verification against the scanned
+ * `pairingToken` and pins the verified candidate (with full public keys and
+ * nonce) in `AuthRuntimeScratch`; `exec_approve_pairing` approves solely from
+ * that pinned scratch entry and never re-fetches keys from the server.
+ */
+const inspectedCommitmentsByClient = new WeakMap<
+  EngineClient,
+  Map<string, string>
+>();
+
+function rememberInspectedCommitment(
+  client: EngineClient,
+  pairingId: string,
+  commitmentHex: string,
+): void {
+  let map = inspectedCommitmentsByClient.get(client);
+  if (!map) {
+    map = new Map();
+    inspectedCommitmentsByClient.set(client, map);
+  }
+  map.set(pairingId, commitmentHex);
+}
 
 export async function startEngineDevicePairing(
   client: EngineClient,
@@ -165,6 +192,10 @@ export async function inspectEngineDevicePairing(
     if (!pairingId || !deviceId || !commitmentHex || !sasCode || !expiresAt) {
       return { status: "invalid_token" };
     }
+    // The Rust engine verified the candidate's self-signature, commitment, and
+    // SAS locally and pinned the full keys and pairing nonce in its scratch
+    // map; the UI only renders `sasCode`, `reportedDescriptor`, and expiry.
+    rememberInspectedCommitment(client, pairingId, commitmentHex);
     const candidate: DevicePairingCandidate = {
       commitmentHex,
       deviceId,
@@ -211,6 +242,18 @@ export async function approveEngineDevicePairing(
       status: "unavailable",
     };
   }
+  const expectedCommitment = inspectedCommitmentsByClient
+    .get(client)
+    ?.get(candidate.pairingId);
+  if (
+    expectedCommitment !== undefined &&
+    expectedCommitment !== candidate.commitmentHex
+  ) {
+    return {
+      reason: "Pairing candidate commitment does not match inspected token.",
+      status: "unavailable",
+    };
+  }
   const rootActor = resolveMutationActor(tearleads.identity);
   try {
     const data = await runEngineRemoteAuthWorkflow(client, {
@@ -222,6 +265,7 @@ export async function approveEngineDevicePairing(
       rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
       userId,
     });
+    inspectedCommitmentsByClient.get(client)?.delete(candidate.pairingId);
     return {
       deviceId:
         readNonEmptyString(readRecordField(data, "deviceId")) ??

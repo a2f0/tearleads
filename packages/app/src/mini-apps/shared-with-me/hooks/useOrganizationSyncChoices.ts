@@ -6,9 +6,10 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
-  listEngineUserOrganizations,
+  refreshEngineUserOrganizations,
   setEngineOrganizationLeaveRequested,
   setEngineOrgSyncPause,
+  subscribeEngineUserOrganizations,
 } from "../../../providers/engine/engineOrgQueries";
 import {
   useTearleads,
@@ -65,19 +66,48 @@ function useMembershipState() {
     string,
     OrganizationMembership
   > | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     setMemberships(null);
+    setLoadError(null);
     if (engineClient) {
       if (!canReachServer) return;
-      void listEngineUserOrganizations(engineClient)
-        .then((list) => {
-          if (active) setMemberships(byOrganizationId(list));
-        })
-        .catch(() => undefined);
+      const runRefresh = () => {
+        void refreshEngineUserOrganizations(engineClient)
+          .then(() => {
+            if (active) setLoadError(null);
+          })
+          .catch((error: unknown) => {
+            runtime.util?.logError?.(
+              "SharedWithMe: failed to load organization memberships from engine.",
+              error,
+            );
+            if (active) {
+              setLoadError(SHARED_WITH_ME_LABELS.syncChangeFailed);
+            }
+          });
+      };
+      const unsubscribeMemberships = subscribeEngineUserOrganizations(
+        engineClient,
+        (list) => {
+          if (active) {
+            setMemberships(byOrganizationId(list));
+            setLoadError(null);
+          }
+        },
+      );
+      // Refresh whenever the engine invalidates `org-manager` (including
+      // server-pushed membership hints after changes on another device).
+      const unsubscribeSlice = engineClient.subscribe("org-manager", () => {
+        if (active) runRefresh();
+      });
+      runRefresh();
       return () => {
         active = false;
+        unsubscribeMemberships();
+        unsubscribeSlice();
       };
     }
     const membershipConduit = tearleads.organizations.memberships;
@@ -93,10 +123,11 @@ function useMembershipState() {
       active = false;
       unsubscribeMemberships();
     };
-  }, [canReachServer, engineClient, scopeKey, tearleads]);
+  }, [canReachServer, engineClient, runtime.util, scopeKey, tearleads]);
 
   return {
     engineClient,
+    loadError,
     memberships,
     pausedOrganizationIds,
     scopeKey,
@@ -164,6 +195,7 @@ function useScopedChange(scopeKey: unknown) {
 export function useOrganizationSyncChoices(): OrganizationSyncChoices {
   const {
     engineClient,
+    loadError,
     memberships,
     pausedOrganizationIds,
     scopeKey,
@@ -214,7 +246,7 @@ export function useOrganizationSyncChoices(): OrganizationSyncChoices {
 
   return {
     changingOrganizationId,
-    error,
+    error: error ?? loadError,
     memberships,
     pausedOrganizationIds,
     setLeaveRequested,

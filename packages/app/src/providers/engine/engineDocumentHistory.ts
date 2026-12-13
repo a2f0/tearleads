@@ -16,6 +16,7 @@ import type {
   EngineWasmDocumentPullResponse,
   EngineWasmPullDocumentPageInput,
 } from "@tearleads/core/engine-wasm";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import {
   type EngineRemoteWorkflowOptions,
   runEngineSyncPullDocumentPage,
@@ -186,7 +187,7 @@ class EngineDocumentHistory implements AsyncLoadableDocumentHistory {
       }
     }
     return Array.from(maxByPeer.entries())
-      .sort(([left], [right]) => left.localeCompare(right))
+      .sort(([left], [right]) => compareCanonicalStrings(left, right))
       .map(([peerId, counter]) => ({ counter, peerId }));
   }
 

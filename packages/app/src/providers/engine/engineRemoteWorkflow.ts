@@ -70,6 +70,10 @@ export function readRecordField(
   return record[key];
 }
 
+export function readNonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 export function generateEngineClaimToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
@@ -142,19 +146,48 @@ type MatchingWorkflowPredicate<TResult extends EngineWasmSyncWorkflowResult> = (
   expectedWorkflowId: number | null,
 ) => result is TResult;
 
+interface ObservedWorkflowResult {
+  readonly ref: EngineWasmSyncWorkflowResult;
+  readonly requestId: number | null;
+}
+
+const lastObservedResultByClient = new WeakMap<
+  EngineClient,
+  ObservedWorkflowResult
+>();
+
+function isFreshWorkflowResult(
+  result: EngineWasmSyncWorkflowResult,
+  expectedWorkflowId: number | null,
+  prior: ObservedWorkflowResult | null,
+): boolean {
+  if (expectedWorkflowId !== null) {
+    return result.requestId === expectedWorkflowId;
+  }
+  if (!prior) return true;
+  if (result === prior.ref) return false;
+  if (result.requestId !== null && prior.requestId !== null) {
+    return result.requestId !== prior.requestId;
+  }
+  return true;
+}
+
 function findMatchingBufferedResult<
   TResult extends EngineWasmSyncWorkflowResult,
 >(
   bufferedStatuses: ReadonlyArray<EngineWasmSyncStatus>,
   expectedWorkflowId: number | null,
+  prior: ObservedWorkflowResult | null,
   match: MatchingWorkflowPredicate<TResult>,
 ): TResult | null {
   for (const buffered of bufferedStatuses) {
+    const candidate = buffered.lastWorkflowResult;
     if (
-      buffered.lastWorkflowResult &&
-      match(buffered.lastWorkflowResult, expectedWorkflowId)
+      candidate &&
+      isFreshWorkflowResult(candidate, expectedWorkflowId, prior) &&
+      match(candidate, expectedWorkflowId)
     ) {
-      return buffered.lastWorkflowResult;
+      return candidate;
     }
   }
   return null;
@@ -213,19 +246,29 @@ async function runSingleWorkflowAttempt<
   readonly timeoutMs: number;
 }): Promise<TResult> {
   const { client, command, match, operationLabel, signal, timeoutMs } = input;
+  const prior = lastObservedResultByClient.get(client) ?? null;
   const bufferedStatuses: EngineWasmSyncStatus[] = [];
   let expectedWorkflowId: number | null = null;
   let resolvePending: ((result: TResult) => void) | null = null;
+  const recordAccepted = (result: TResult): TResult => {
+    lastObservedResultByClient.set(client, {
+      ref: result,
+      requestId: result.requestId,
+    });
+    return result;
+  };
 
   const unsubscribe = client.onSyncStatus((status) => {
+    const candidate = status.lastWorkflowResult;
     if (
       resolvePending &&
-      status.lastWorkflowResult &&
-      match(status.lastWorkflowResult, expectedWorkflowId)
+      candidate &&
+      isFreshWorkflowResult(candidate, expectedWorkflowId, prior) &&
+      match(candidate, expectedWorkflowId)
     ) {
       const resolve = resolvePending;
       resolvePending = null;
-      resolve(status.lastWorkflowResult);
+      resolve(recordAccepted(candidate));
       return;
     }
     bufferedStatuses.push(status);
@@ -248,23 +291,29 @@ async function runSingleWorkflowAttempt<
 
   const { status } = dispatched;
   expectedWorkflowId = extractStartedWorkflowId(status);
+  // Only accept an immediate `lastWorkflowResult` when no HTTP work is pending
+  // and the result is demonstrably newer than the prior workflow on this client
+  // (preventing sticky pre-dispatch results from resolving the new call).
   if (
     expectedWorkflowId === null &&
+    status.pendingHttpRequestId === null &&
     status.lastWorkflowResult &&
+    isFreshWorkflowResult(status.lastWorkflowResult, null, prior) &&
     match(status.lastWorkflowResult, null)
   ) {
     unsubscribe();
-    return status.lastWorkflowResult;
+    return recordAccepted(status.lastWorkflowResult);
   }
 
   const bufferedMatch = findMatchingBufferedResult(
     bufferedStatuses,
     expectedWorkflowId,
+    prior,
     match,
   );
   if (bufferedMatch) {
     unsubscribe();
-    return bufferedMatch;
+    return recordAccepted(bufferedMatch);
   }
 
   return awaitWorkflowCompletion({

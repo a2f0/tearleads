@@ -4,6 +4,7 @@ import type {
   EngineSliceView,
   RecoverySummary,
 } from "@tearleads/client-sdk";
+import { countOrgScopedItems } from "../../providers/engine/engineDocumentQueries";
 import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 
 /**
@@ -25,22 +26,6 @@ function isPendingFolderMoveIntent(
   const isActive =
     intent.syncStatus === "pending" || intent.syncStatus === "blocked";
   return isContainerMove && isActive;
-}
-
-function countOrgScopedItems(
-  organizationIds: ReadonlyArray<string | null>,
-  accessibleSet: ReadonlySet<string> | null,
-): { readonly active: number; readonly detached: number } {
-  let active = 0;
-  let detached = 0;
-  for (const orgId of organizationIds) {
-    if (accessibleSet && orgId && !accessibleSet.has(orgId)) {
-      detached += 1;
-    } else {
-      active += 1;
-    }
-  }
-  return { active, detached };
 }
 
 /**
@@ -79,6 +64,10 @@ export function projectSyncQueuesEngineRecoverySummary(
   const noticeCount = notices.active + notices.detached;
   const orphanedDocumentCount =
     input.orphanedDocumentCount ?? state.orphanedDocumentCount ?? 0;
+  // The compact `"sync-queues"` slice carries an aggregate `recoveryFolderCount`
+  // without per-folder organization IDs; when the caller has not yet fetched
+  // `listRecoveryFolders`, keep `retainedFolderCount` visible under the partial
+  // summary without misclassifying unknown-org folders as detached.
   const sliceRecoveryFolders =
     input.recoveryFolders === undefined ? (state.recoveryFolderCount ?? 0) : 0;
   const retainedFolderCount =

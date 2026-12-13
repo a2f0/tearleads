@@ -64,7 +64,7 @@ function buildAccessibleOrgSet(
     : null;
 }
 
-function partitionByAccessibleOrg(
+export function countOrgScopedItems(
   organizationIds: ReadonlyArray<string | null>,
   accessibleSet: ReadonlySet<string> | null,
 ): { readonly active: number; readonly detached: number } {
@@ -108,11 +108,11 @@ export async function loadEngineRecoverySummary(
   const notices =
     noticesRes.kind === "localSyncNotices" ? noticesRes.notices : [];
   const intents = intentsRes.kind === "localIntents" ? intentsRes.intents : [];
-  const noticeCounts = partitionByAccessibleOrg(
+  const noticeCounts = countOrgScopedItems(
     notices.map((n) => n.organizationId),
     accessibleSet,
   );
-  const folderCounts = partitionByAccessibleOrg(
+  const folderCounts = countOrgScopedItems(
     foldersRes.recoveryFolders.map((f) => f.organizationId),
     accessibleSet,
   );

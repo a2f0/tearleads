@@ -228,6 +228,7 @@ function useFullEngineRecoverySummary(params: {
   readonly accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   readonly currentOrganizationId: string | null;
   readonly dbReady: boolean;
+  readonly domainScope: DomainScope;
   readonly engineClient: EngineClient | null;
   readonly engineRevision: number | null;
   readonly revision: number;
@@ -236,31 +237,57 @@ function useFullEngineRecoverySummary(params: {
     accessibleOrganizationIds,
     currentOrganizationId,
     dbReady,
+    domainScope,
     engineClient,
     engineRevision,
     revision,
   } = params;
-  const [summary, setSummary] = useState<RecoverySummary | null>(null);
+  const scopeKey = `${currentOrganizationId ?? ""}\u0000${(accessibleOrganizationIds ?? []).join(",")}`;
+  const [scopedSummary, setScopedSummary] = useState<{
+    readonly domainScope: DomainScope;
+    readonly engineClient: EngineClient | null;
+    readonly scopeKey: string;
+    readonly summary: RecoverySummary | null;
+  }>({ domainScope, engineClient, scopeKey, summary: null });
 
   useEffect(() => {
     void engineRevision;
     void revision;
     if (dbReady || !engineClient) {
-      setSummary(null);
+      setScopedSummary({ domainScope, engineClient, scopeKey, summary: null });
       return;
     }
     let cancelled = false;
+    setScopedSummary((current) =>
+      current.domainScope === domainScope &&
+      current.engineClient === engineClient &&
+      current.scopeKey === scopeKey
+        ? current
+        : { domainScope, engineClient, scopeKey, summary: null },
+    );
     void loadEngineRecoverySummary(engineClient, {
       ...(accessibleOrganizationIds ? { accessibleOrganizationIds } : {}),
       currentOrganizationId,
     })
       .then((next) => {
         if (!cancelled) {
-          setSummary(next);
+          setScopedSummary({
+            domainScope,
+            engineClient,
+            scopeKey,
+            summary: next,
+          });
         }
       })
       .catch(() => {
-        if (!cancelled) setSummary(null);
+        if (!cancelled) {
+          setScopedSummary({
+            domainScope,
+            engineClient,
+            scopeKey,
+            summary: null,
+          });
+        }
       });
     return () => {
       cancelled = true;
@@ -269,12 +296,23 @@ function useFullEngineRecoverySummary(params: {
     accessibleOrganizationIds,
     currentOrganizationId,
     dbReady,
+    domainScope,
     engineClient,
     engineRevision,
     revision,
+    scopeKey,
   ]);
 
-  return !dbReady && engineClient ? summary : null;
+  if (
+    dbReady ||
+    !engineClient ||
+    scopedSummary.domainScope !== domainScope ||
+    scopedSummary.engineClient !== engineClient ||
+    scopedSummary.scopeKey !== scopeKey
+  ) {
+    return null;
+  }
+  return scopedSummary.summary;
 }
 
 /**
@@ -334,6 +372,7 @@ export function useRecoverySummary(params: {
     accessibleOrganizationIds: resolvedAccessible,
     currentOrganizationId,
     dbReady,
+    domainScope,
     engineClient,
     engineRevision,
     revision,

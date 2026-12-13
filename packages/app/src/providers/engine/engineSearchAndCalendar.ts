@@ -19,6 +19,7 @@ import type {
   EngineSearchResultItem,
   EngineWasmCalendarItem,
 } from "@tearleads/core/engine-wasm";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 
 const CALENDAR_CATEGORY_BY_NAME: ReadonlyMap<string, DocumentCalendarCategory> =
   new Map(DOCUMENT_CALENDAR_CATEGORIES.map((category) => [category, category]));
@@ -33,7 +34,7 @@ const RECURRENCE_MAP: ReadonlyMap<string, DocumentCalendarRecurrence> = new Map(
   ],
 );
 
-function parseCalendarCategory(
+export function parseEngineCalendarCategory(
   value: string,
 ): DocumentCalendarCategory | undefined {
   return CALENDAR_CATEGORY_BY_NAME.get(value);
@@ -111,12 +112,55 @@ function tokenizeQuery(query: string): string[] {
     .filter((token) => token.length > 0);
 }
 
-function mapScopeInput(input: {
-  readonly currentOrganizationId?: string | null | undefined;
-  readonly scope: CalendarQueryScope;
-  readonly visibleSystemSlots?: ReadonlyArray<string> | undefined;
-}): EngineQueryScopeInput {
-  const { currentOrganizationId, scope, visibleSystemSlots } = input;
+async function resolveVisibleSystemSlots(
+  client: EngineClient,
+  input: {
+    readonly currentOrganizationId?: string | null | undefined;
+    readonly visibleForeignSystemContainerNames?:
+      | ReadonlyArray<string>
+      | undefined;
+    readonly visibleSystemSlots?: ReadonlyArray<string> | undefined;
+  },
+): Promise<ReadonlyArray<string> | undefined> {
+  const foreignNames = new Set(input.visibleForeignSystemContainerNames ?? []);
+  const currentOrgId = input.currentOrganizationId ?? null;
+  if (foreignNames.size === 0 || !currentOrgId) {
+    return input.visibleSystemSlots;
+  }
+  const listed = await client.dispatch({ method: "listContainers" });
+  if (listed.kind !== "containers") {
+    return input.visibleSystemSlots;
+  }
+  const viewerTrashSlot = deriveOrganizationTrashSystemSlot(currentOrgId);
+  const merged = new Set(input.visibleSystemSlots ?? []);
+  for (const container of listed.containers) {
+    if (
+      container.organizationId.length > 0 &&
+      container.organizationId !== currentOrgId &&
+      container.systemSlot !== null &&
+      container.systemSlot !== viewerTrashSlot &&
+      container.displayName !== null &&
+      foreignNames.has(container.displayName)
+    ) {
+      merged.add(container.systemSlot);
+    }
+  }
+  return Array.from(merged);
+}
+
+async function mapScopeInput(
+  client: EngineClient,
+  input: {
+    readonly currentOrganizationId?: string | null | undefined;
+    readonly scope: CalendarQueryScope;
+    readonly visibleForeignSystemContainerNames?:
+      | ReadonlyArray<string>
+      | undefined;
+    readonly visibleSystemSlots?: ReadonlyArray<string> | undefined;
+  },
+): Promise<EngineQueryScopeInput> {
+  const { currentOrganizationId, scope } = input;
+  const visibleSystemSlots = await resolveVisibleSystemSlots(client, input);
   return {
     ...(currentOrganizationId ? { currentOrganizationId } : {}),
     scope:
@@ -194,10 +238,11 @@ export async function searchEngineDocuments(
   client: EngineClient,
   input: DocumentSearchInput,
 ): Promise<DocumentSearchResult> {
+  const scopeInput = await mapScopeInput(client, input);
   const response = await client.dispatch({
     method: "searchDocumentsDetailed",
     options: {
-      ...mapScopeInput(input),
+      ...scopeInput,
       ...(input.allowEmptyQuery ? { allowEmptyQuery: true } : {}),
       ...(input.documentKinds ? { documentKinds: input.documentKinds } : {}),
       ...(input.itemKinds ? { itemKinds: input.itemKinds } : {}),
@@ -250,7 +295,8 @@ export function mapEngineCalendarItemFull(
   item: EngineWasmCalendarItem,
   categoryOverride?: DocumentCalendarCategory,
 ): CalendarItemRow | null {
-  const category = categoryOverride ?? parseCalendarCategory(item.category);
+  const category =
+    categoryOverride ?? parseEngineCalendarCategory(item.category);
   if (!category) return null;
   return {
     allDay: item.allDay,
@@ -296,6 +342,9 @@ export async function queryEngineCalendarData(
     readonly rangeEnd: string;
     readonly rangeStart: string;
     readonly scope: CalendarQueryScope;
+    readonly visibleForeignSystemContainerNames?:
+      | ReadonlyArray<string>
+      | undefined;
     readonly visibleSystemSlots: ReadonlyArray<string>;
   },
 ): Promise<{
@@ -303,7 +352,7 @@ export async function queryEngineCalendarData(
   readonly sources: ReadonlyArray<CalendarSourceRow>;
   readonly unhydratedDocumentCount: number;
 } | null> {
-  const scopeInput = mapScopeInput(input);
+  const scopeInput = await mapScopeInput(client, input);
   const [detailedRes, sourcesRes] = await Promise.all([
     client.dispatch({
       method: "queryCalendarDetailed",
@@ -358,6 +407,9 @@ export async function searchEngineCalendarItems(
     readonly limit: number;
     readonly query: string;
     readonly scope: CalendarQueryScope;
+    readonly visibleForeignSystemContainerNames?:
+      | ReadonlyArray<string>
+      | undefined;
     readonly visibleSystemSlots: ReadonlyArray<string>;
   },
 ): Promise<{
@@ -369,10 +421,11 @@ export async function searchEngineCalendarItems(
   if (tokens.length === 0) {
     return { items: [], totalCount: 0, unhydratedDocumentCount: 0 };
   }
+  const scopeInput = await mapScopeInput(client, input);
   const response = await client.dispatch({
     method: "queryCalendarDetailed",
     options: {
-      ...mapScopeInput(input),
+      ...scopeInput,
       categories: input.categories,
       documentKinds: input.documentKinds,
       endDate: "9999-12-31",

@@ -83,15 +83,13 @@ function executeCalendarSearchRequest(input: {
       kind: "global" as const,
       trashContainerIds: input.trashContainerIds,
     },
+    visibleForeignSystemContainerNames:
+      input.visibleForeignSystemContainerNames,
     visibleSystemSlots: input.visibleSystemSlotList,
   };
   const searchPromise = input.engineClient
     ? searchEngineCalendarItems(input.engineClient, queryParams)
-    : input.tearleads.containerContents.searchCalendarItems({
-        ...queryParams,
-        visibleForeignSystemContainerNames:
-          input.visibleForeignSystemContainerNames,
-      });
+    : input.tearleads.containerContents.searchCalendarItems(queryParams);
   void searchPromise
     .then((result) => {
       if (!input.isCurrent()) return;

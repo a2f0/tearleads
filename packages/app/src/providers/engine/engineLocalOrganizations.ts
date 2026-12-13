@@ -7,6 +7,7 @@ import {
   readOrganizationProfileName,
 } from "@tearleads/client-sdk";
 import type { EngineWasmContainerSummary } from "@tearleads/core/engine-wasm";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 
 interface LocalOrgContainerGroup {
   readonly containers: EngineWasmContainerSummary[];
@@ -51,17 +52,22 @@ function compareLocalOrgEntries(
 ): number {
   if (left.root && right.root) {
     return (
-      left.root.localCreatedAt.localeCompare(right.root.localCreatedAt) ||
-      leftId.localeCompare(rightId) ||
-      left.root.id.localeCompare(right.root.id)
+      compareCanonicalStrings(
+        left.root.localCreatedAt,
+        right.root.localCreatedAt,
+      ) ||
+      compareCanonicalStrings(leftId, rightId) ||
+      compareCanonicalStrings(left.root.id, right.root.id)
     );
   }
   if (left.root || right.root) {
     return left.root ? -1 : 1;
   }
   return (
-    left.earliestLocalCreatedAt.localeCompare(right.earliestLocalCreatedAt) ||
-    leftId.localeCompare(rightId)
+    compareCanonicalStrings(
+      left.earliestLocalCreatedAt,
+      right.earliestLocalCreatedAt,
+    ) || compareCanonicalStrings(leftId, rightId)
   );
 }
 

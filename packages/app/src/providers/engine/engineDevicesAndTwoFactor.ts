@@ -21,6 +21,7 @@ import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,
   isPlainRecord,
+  readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "./engineRemoteWorkflow";
@@ -31,10 +32,6 @@ type UpdateDeviceDescriptorOutcome = Awaited<
   ReturnType<Tearleads["devices"]["updateDescriptor"]>
 >;
 type RemoveDeviceOutcome = Awaited<ReturnType<Tearleads["devices"]["remove"]>>;
-
-export function readNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
 
 export function parseEngineDeviceDescriptor(
   value: unknown,
