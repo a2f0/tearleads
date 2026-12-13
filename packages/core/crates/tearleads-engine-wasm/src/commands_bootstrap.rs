@@ -33,11 +33,13 @@ use tearleads_engine::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
 };
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
+use tearleads_engine::sync::derive_record_peer_id as engine_derive_record_peer_id;
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
 use crate::commands::{opt_str, req_str};
+use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::remote_tape::req_b64_bytes;
 
@@ -59,12 +61,22 @@ fn is_virtual_table_sql(sql: &str) -> bool {
 fn ensure_container_metadata_doc<S: tearleads_client::ports::StoragePort + ?Sized>(
     tx: &mut S,
     container: &ContainerRecord,
+    runtime_peer_seed: &str,
+    user_id: Option<&str>,
     now_iso: &str,
 ) -> Result<(), RepoError> {
+    // Only synthesize a local metadata doc for local-only containers. Synced
+    // containers carry a server-assigned `metadata_document_id` whose history
+    // must be pulled rather than forged with a placeholder local snapshot.
+    if container.metadata_document_id.is_some() {
+        return Ok(());
+    }
     if get_document(tx, CONTAINER_METADATA_APP_KIND, &container.id)?.is_some() {
         return Ok(());
     }
-    let doc = create_document_with_peer_id(1)
+    let peer_id = engine_derive_record_peer_id(runtime_peer_seed, user_id, &container.id, None)
+        .map_err(|e| RepoError::InvalidInput(format!("failed to derive metadata peer id: {e}")))?;
+    let doc = create_document_with_peer_id(peer_id)
         .map_err(|e| RepoError::InvalidInput(format!("failed to create metadata doc: {e}")))?;
     let map = doc.get_map("container");
     let display = container
@@ -112,16 +124,9 @@ fn ensure_container_metadata_doc<S: tearleads_client::ports::StoragePort + ?Size
     Ok(())
 }
 
-/// Idempotently ensures the local root container (`parent_id IS NULL` without
-/// `system_slot`) and its `container-metadata` document exist in SQLite.
-///
-/// Honors explicit `containerId` and `organizationId`:
-/// - When `containerId` is given, looks up that exact container (refusing if
-///   it is non-root, a system slot, or belongs to a different explicit
-///   `organizationId`) or creates it if absent.
-/// - Otherwise matches only a root container with the requested `organizationId`
-///   (defaulting to `""` for local-only pre-sync roots so synced organization
-///   roots are never silently adopted).
+/// Idempotently ensures a local root container (`parent_id IS NULL`, no
+/// `system_slot`) and (for local-only roots) its `container-metadata` document.
+/// Honors explicit `containerId` and `organizationId` (defaulting to `""`).
 #[inline(never)]
 pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
     host: &H,
@@ -129,10 +134,16 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let explicit_id = opt_str(params, "containerId")?.map(str::to_owned);
     let explicit_org_id = opt_str(params, "organizationId")?.map(str::to_owned);
+    let explicit_peer_seed = opt_str(params, "runtimePeerSeed")?.map(str::to_owned);
+    let user_id = opt_str(params, "userId")?.map(str::to_owned);
     let target_org_id = explicit_org_id.as_deref().unwrap_or("");
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
+    let runtime_peer_seed = match explicit_peer_seed {
+        Some(seed) => seed,
+        None => random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?,
+    };
     let candidate_id = match explicit_id.as_ref() {
         Some(id) => id.clone(),
         None => random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?,
@@ -158,7 +169,13 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
                         existing.organization_id
                     )));
                 }
-                ensure_container_metadata_doc(tx, &existing, &now_iso)?;
+                ensure_container_metadata_doc(
+                    tx,
+                    &existing,
+                    &runtime_peer_seed,
+                    user_id.as_deref(),
+                    &now_iso,
+                )?;
                 return Ok((existing.id, false));
             }
         } else {
@@ -168,7 +185,13 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
                     && c.system_slot.as_deref().is_none_or(str::is_empty)
                     && c.organization_id == target_org_id
             }) {
-                ensure_container_metadata_doc(tx, existing, &now_iso)?;
+                ensure_container_metadata_doc(
+                    tx,
+                    existing,
+                    &runtime_peer_seed,
+                    user_id.as_deref(),
+                    &now_iso,
+                )?;
                 return Ok((existing.id.clone(), false));
             }
         }
@@ -190,7 +213,13 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
         upsert_container(tx, &record)?;
         let normalized = normalize_document_search_text("/", 512);
         upsert_container_search_entry(tx, &record.id, "/", &normalized)?;
-        ensure_container_metadata_doc(tx, &record, &now_iso)?;
+        ensure_container_metadata_doc(
+            tx,
+            &record,
+            &runtime_peer_seed,
+            user_id.as_deref(),
+            &now_iso,
+        )?;
         Ok((record.id, true))
     })
     .map_err(|e| match e {
@@ -326,15 +355,7 @@ pub(crate) fn cmd_get_database_characteristics<H: EngineHostCallbacks>(
                 bindings: Vec::new(),
             })
             .map_err(|e| ("repo_error", e.to_string()))?;
-        let row_count = count_res
-            .rows
-            .first()
-            .and_then(|r| r.columns.get("cnt"))
-            .and_then(|v| match v {
-                SqlValue::Integer(n) => u64::try_from(*n).ok(),
-                _ => None,
-            })
-            .unwrap_or(0);
+        let row_count = count_res.rows.first().map_or(0, |r| sql_u64(r, "cnt"));
         total_row_count = total_row_count.saturating_add(row_count);
         tables.push(json!({
             "name": name,
@@ -384,27 +405,20 @@ pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
         })
         .map_err(|e| ("repo_error", e.to_string()))?;
     for row in &rm_rows.rows {
-        let Some(SqlValue::Text(org_id)) = row.columns.get("organization_id") else {
+        let Some(org_id) = sql_str(row, "organization_id") else {
             continue;
-        };
-        if org_id.is_empty() {
-            continue;
-        }
-        let get_s = |k: &str| match row.columns.get(k) {
-            Some(SqlValue::Text(s)) if !s.is_empty() => Some(s.clone()),
-            _ => None,
         };
         let get_i = |k: &str| match row.columns.get(k) {
             Some(SqlValue::Integer(n)) => Some(*n),
             _ => None,
         };
-        let entry = orgs.entry(org_id.clone()).or_default();
-        entry.profile_document_id = get_s("profile_document_id");
-        entry.member_group_id = get_s("member_group_id");
+        let entry = orgs.entry(org_id).or_default();
+        entry.profile_document_id = sql_str(row, "profile_document_id");
+        entry.member_group_id = sql_str(row, "member_group_id");
         entry.organization_state_version = get_i("organization_state_version");
         entry.organization_key_epoch = get_i("organization_key_epoch");
         entry.organization_member_count = get_i("organization_member_count");
-        entry.updated_at = get_s("updated_at");
+        entry.updated_at = sql_str(row, "updated_at");
     }
 
     let ctr_rows = storage
@@ -418,12 +432,8 @@ pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
         })
         .map_err(|e| ("repo_error", e.to_string()))?;
     for row in &ctr_rows.rows {
-        if let Some(SqlValue::Text(org_id)) = row.columns.get("organization_id") {
-            let cnt = match row.columns.get("cnt") {
-                Some(SqlValue::Integer(n)) => u64::try_from(*n).unwrap_or(0),
-                _ => 0,
-            };
-            orgs.entry(org_id.clone()).or_default().container_count = cnt;
+        if let Some(org_id) = sql_str(row, "organization_id") {
+            orgs.entry(org_id).or_default().container_count = sql_u64(row, "cnt");
         }
     }
 
@@ -436,8 +446,8 @@ pub(crate) fn cmd_list_local_organizations<H: EngineHostCallbacks>(
         })
         .map_err(|e| ("repo_error", e.to_string()))?;
     for row in &founder_rows.rows {
-        if let Some(SqlValue::Text(org_id)) = row.columns.get("organization_id") {
-            let _ = orgs.entry(org_id.clone()).or_default();
+        if let Some(org_id) = sql_str(row, "organization_id") {
+            let _ = orgs.entry(org_id).or_default();
         }
     }
     for paused_org in &pauses.paused {

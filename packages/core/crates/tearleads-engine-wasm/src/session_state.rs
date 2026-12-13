@@ -102,19 +102,21 @@ impl ContainerPrimaryDocCache {
     }
 }
 
-/// Revision-keyed cache for `(pendingDownloadCount, recoveryFolderCount)` so
-/// hot `explorer` and `sync-queues` snapshots skip repeated `COUNT(*)` scans
-/// while their revisions remain unchanged.
+/// Revision-keyed cache for `(pendingDownloadCount, recoveryFolderCount)` and
+/// `orphanedDocumentCount` so hot `explorer` and `sync-queues` snapshots skip
+/// repeated `COUNT(*)` scans while their revisions remain unchanged.
 #[derive(Debug, Default)]
 pub(crate) struct SliceBadgeCountCache {
     revision_key: Option<(u64, u64, u64)>,
     by_org: BTreeMap<Option<String>, (usize, usize)>,
+    orphaned_document_count: Option<usize>,
 }
 
 impl SliceBadgeCountCache {
     pub(crate) fn clear(&mut self) {
         self.revision_key = None;
         self.by_org.clear();
+        self.orphaned_document_count = None;
     }
 
     pub(crate) fn get(
@@ -137,10 +139,25 @@ impl SliceBadgeCountCache {
         if self.revision_key != Some(rev_key) {
             self.revision_key = Some(rev_key);
             self.by_org.clear();
+            self.orphaned_document_count = None;
         } else if self.by_org.len() >= MAX_CACHED_BADGE_ORGS {
             self.by_org.clear();
         }
         self.by_org.insert(org.map(str::to_owned), counts);
+    }
+
+    pub(crate) fn get_orphaned(&self, rev_key: (u64, u64, u64)) -> Option<usize> {
+        (self.revision_key == Some(rev_key))
+            .then_some(self.orphaned_document_count)
+            .flatten()
+    }
+
+    pub(crate) fn set_orphaned(&mut self, rev_key: (u64, u64, u64), count: usize) {
+        if self.revision_key != Some(rev_key) {
+            self.revision_key = Some(rev_key);
+            self.by_org.clear();
+        }
+        self.orphaned_document_count = Some(count);
     }
 }
 

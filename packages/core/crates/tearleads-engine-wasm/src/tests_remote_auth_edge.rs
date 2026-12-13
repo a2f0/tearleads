@@ -209,3 +209,53 @@ fn remote_auth_recover_with_seed_phrase_succeeds_redacts_secrets_and_enrolls_dev
         .unwrap();
     assert_eq!(row.status, DeviceEnrollmentStatus::Enrolled);
 }
+
+#[test]
+fn login_reports_session_install_skipped_on_user_id_mismatch() {
+    let (host, mut state) = setup_sync(false);
+    let (pk, sk) = ml_dsa87_keygen(&[0x55_u8; 32]).unwrap();
+    let start = call_ok(
+        &host,
+        &mut state,
+        "remoteAuthWorkflow",
+        &json!({
+            "operation": "login",
+            "userId": "usr-different-account",
+            "signingPublicKeyBase64": encode_canonical_base64(&pk),
+            "signingSecretKeyBase64": encode_canonical_base64(&sk),
+            "installSession": true,
+            "claimToken": CLAIM_TOKEN,
+        }),
+    );
+    let (ch_id, _, _, _) = first_http(&start);
+    let after_ch = deliver_json(
+        &host,
+        &mut state,
+        ch_id,
+        200,
+        &json!({ "challenge": "bb".repeat(32) }),
+    );
+    let (vf_id, _, _, _) = first_http(&after_ch);
+    let done = deliver_json(
+        &host,
+        &mut state,
+        vf_id,
+        200,
+        &json!({
+            "authenticated": true,
+            "token": "tok-other-account",
+            "userId": "usr-different-account",
+            "organizationId": "org-other",
+            "rootContainerId": "ctr-other",
+            "isRoot": true,
+        }),
+    );
+    let wf = &done["lastWorkflowResult"];
+    assert_eq!(wf["ok"], true);
+    assert_eq!(wf["data"]["sessionInstalled"], false);
+    assert_eq!(
+        wf["data"]["sessionInstallSkippedReason"],
+        "user_id_mismatch"
+    );
+    assert_eq!(done["authenticated"], false);
+}

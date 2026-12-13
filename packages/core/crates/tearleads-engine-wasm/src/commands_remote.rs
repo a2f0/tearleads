@@ -388,8 +388,13 @@ impl WasmSyncRuntime {
         let api_origin = self.engine.config().api_origin.clone();
         let session_snapshot = self.engine.session().cloned();
         let mut held_scratch = input.initial_held.cloned().unwrap_or_default();
-        let mut auth_scratch = matches!(input.spec, RemoteTapeSpec::AuthWorkflow(_))
-            .then(|| AuthRuntimeScratch::from_runtime(self));
+        let mut auth_scratch = match input.spec {
+            RemoteTapeSpec::AuthWorkflow(spec) => Some(AuthRuntimeScratch::from_runtime(
+                self,
+                spec.uses_pairing_sessions(),
+            )),
+            _ => None,
+        };
         let last_ok_body: Option<Zeroizing<Vec<u8>>> = completed.iter().rev().find_map(|step| {
             step.response
                 .as_ref()
@@ -446,9 +451,11 @@ impl WasmSyncRuntime {
             RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, crate::commands_remote_auth_parse::AuthWorkflowSpec::Logout)
         );
         match &mut step_result {
-            RemoteStepOutcome::Finished { ok: true, .. } => {
+            RemoteStepOutcome::Finished {
+                ok: true, payload, ..
+            } => {
                 if let Some(scratch) = auth_scratch {
-                    scratch.commit_to_runtime(self);
+                    scratch.commit_to_runtime(self).apply_to_payload(payload);
                 }
                 if let Some(initial) = input.initial_held {
                     apply_held_citations_delta(

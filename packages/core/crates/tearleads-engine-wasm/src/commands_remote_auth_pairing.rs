@@ -290,6 +290,7 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
             "chainVersion": finished.chain_version,
             "chainStateHash": finished.chain_state_hash,
             "keyEpochCount": finished.key_epoch_secrets.len(),
+            "sessionInstalled": false,
         }),
         vec!["runtime", "sync-queues", "system-monitor"],
     ))

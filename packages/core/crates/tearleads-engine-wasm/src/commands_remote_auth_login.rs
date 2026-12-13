@@ -60,30 +60,79 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) mutated_pairings: bool,
 }
 
+/// Outcome of committing an [`AuthRuntimeScratch`] session transition.
+pub(crate) enum SessionInstallOutcome {
+    NotRequested,
+    Installed,
+    Skipped { reason: &'static str },
+}
+
+impl SessionInstallOutcome {
+    pub(crate) fn apply_to_payload(self, payload: &mut Value) {
+        let Some(obj) = payload.as_object_mut() else {
+            return;
+        };
+        match self {
+            Self::Installed => {
+                obj.insert("sessionInstalled".to_owned(), Value::Bool(true));
+            }
+            Self::Skipped { reason } => {
+                obj.insert("sessionInstalled".to_owned(), Value::Bool(false));
+                obj.insert(
+                    "sessionInstallSkippedReason".to_owned(),
+                    Value::String(reason.to_owned()),
+                );
+            }
+            Self::NotRequested => {}
+        }
+    }
+}
+
 impl AuthRuntimeScratch {
-    pub(crate) fn from_runtime(rt: &WasmSyncRuntime) -> Self {
+    pub(crate) fn from_runtime(rt: &WasmSyncRuntime, copy_pairings: bool) -> Self {
         Self {
-            initiator_pairings: rt.initiator_pairings.clone(),
-            inspected_pairings: rt.inspected_pairings.clone(),
+            initiator_pairings: if copy_pairings {
+                rt.initiator_pairings.clone()
+            } else {
+                BTreeMap::new()
+            },
+            inspected_pairings: if copy_pairings {
+                rt.inspected_pairings.clone()
+            } else {
+                BTreeMap::new()
+            },
             session_transition: AuthSessionTransition::Unchanged,
             mutated_pairings: false,
         }
     }
 
-    pub(crate) fn commit_to_runtime(self, rt: &mut WasmSyncRuntime) {
+    pub(crate) fn commit_to_runtime(self, rt: &mut WasmSyncRuntime) -> SessionInstallOutcome {
         if matches!(self.session_transition, AuthSessionTransition::Clear) {
             rt.finalize_remote_logout();
-            return;
+            return SessionInstallOutcome::NotRequested;
         }
         if self.mutated_pairings {
             rt.initiator_pairings = self.initiator_pairings;
             rt.inspected_pairings = self.inspected_pairings;
         }
-        if let AuthSessionTransition::Install(session) = self.session_transition
-            && rt.engine.lifecycle() == SyncEngineLifecycle::Active
-            && rt.engine.config().user_id == session.user_id
-        {
-            let _ = rt.set_session(*session);
+        match self.session_transition {
+            AuthSessionTransition::Install(session) => {
+                if rt.engine.lifecycle() != SyncEngineLifecycle::Active {
+                    return SessionInstallOutcome::Skipped {
+                        reason: "sync_engine_not_active",
+                    };
+                }
+                if rt.engine.config().user_id != session.user_id {
+                    return SessionInstallOutcome::Skipped {
+                        reason: "user_id_mismatch",
+                    };
+                }
+                let _ = rt.set_session(*session);
+                SessionInstallOutcome::Installed
+            }
+            AuthSessionTransition::Unchanged | AuthSessionTransition::Clear => {
+                SessionInstallOutcome::NotRequested
+            }
         }
     }
 }
@@ -328,6 +377,7 @@ fn exec_login<H: EngineHostCallbacks>(
             "signingKeyFingerprint": signing_fp,
             "usedEnrolledDeviceKey": *use_enrolled_device_key,
             "deviceId": device_id,
+            "sessionInstalled": false,
         }),
         vec!["runtime", "sync-queues", "system-monitor"],
     ))
@@ -414,6 +464,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
                     "rootSigningKeyFingerprint": rec.root_signing_key_fingerprint,
                     "rootRecoveryKeyFingerprint": rec.root_recovery_key_fingerprint,
                     "keyEpochCount": rec.key_epoch_secrets.len(),
+                    "sessionInstalled": false,
                 }),
                 vec!["runtime", "sync-queues", "system-monitor"],
             ))

@@ -289,3 +289,138 @@ pub(crate) fn cmd_load_document_summary<H: EngineHostCallbacks>(
     };
     Ok(json!({ "document": document }))
 }
+
+fn escape_sql_like(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Queries contact & document identity candidates by `userId`, `alias`,
+/// `documentId`, or `localIds`.
+#[inline(never)]
+pub(crate) fn cmd_list_contact_identity_candidates<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let user_id = opt_str(params, "userId")?;
+    let alias = opt_str(params, "alias")?;
+    let document_id = opt_str(params, "documentId")?;
+    let local_ids = parse_opt_str_list(params, "localIds")?;
+    let limit = opt_limit(params, "limit", 100, 500)?;
+    let lim_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut storage = HostStoragePort::new(host);
+
+    if document_id.is_some() || local_ids.is_some() {
+        let mut or_parts = Vec::new();
+        let mut bindings = Vec::new();
+        if let Some(ref lids) = local_ids
+            && !lids.is_empty()
+        {
+            let ph =
+                crate::commands_query_scope::sql_placeholders_from(bindings.len() + 1, lids.len());
+            or_parts.push(format!("d.local_id IN ({ph})"));
+            for lid in lids {
+                bindings.push(SqlValue::Text(lid.clone()));
+            }
+        }
+        if let Some(did) = document_id {
+            let idx = bindings.len() + 1;
+            or_parts.push(format!(
+                "(d.document_id = ?{idx} OR (d.document_id IS NULL AND d.recovery_document_id = ?{idx}))"
+            ));
+            bindings.push(SqlValue::Text(did.to_owned()));
+        }
+        if or_parts.is_empty() {
+            return Ok(json!({ "candidates": [] }));
+        }
+        let lim_idx = bindings.len() + 1;
+        bindings.push(SqlValue::Integer(lim_i64));
+        let res = storage
+            .exec(&SqlQuery {
+                sql: format!(
+                    r#"SELECT d.local_id, d.document_id, d.recovery_document_id,
+                              p.container_id, p.updated_at,
+                              c.user_id, c.first_name, c.last_name, c.nickname,
+                              c.encapsulation_public_key, c.is_self
+                       FROM "documents" d
+                       LEFT JOIN "document_projection" p ON p.local_id = d.local_id
+                       LEFT JOIN "contact_projection" c ON c.local_id = d.local_id
+                       WHERE d.app_kind = 'documents' AND ({})
+                       ORDER BY p.updated_at DESC, d.local_id DESC
+                       LIMIT ?{lim_idx}"#,
+                    or_parts.join(" OR ")
+                ),
+                bindings,
+            })
+            .map_err(|e| ("repo_error", e.to_string()))?;
+        let candidates = res
+            .rows
+            .iter()
+            .map(encode_identity_candidate_row)
+            .collect::<Vec<_>>();
+        return Ok(json!({ "candidates": candidates }));
+    }
+
+    let mut clauses = Vec::new();
+    let mut bindings = Vec::new();
+    if let Some(uid) = user_id {
+        let idx = bindings.len() + 1;
+        clauses.push(format!("c.user_id = ?{idx}"));
+        bindings.push(SqlValue::Text(uid.to_owned()));
+    }
+    if let Some(al) = alias {
+        let idx = bindings.len() + 1;
+        let pat = format!("%{}%", escape_sql_like(&al.trim().to_lowercase()));
+        clauses.push(format!(
+            "(lower(c.nickname) LIKE ?{idx} ESCAPE '\\' OR lower(c.first_name) LIKE ?{idx} ESCAPE '\\' OR lower(c.last_name) LIKE ?{idx} ESCAPE '\\')"
+        ));
+        bindings.push(SqlValue::Text(pat));
+    }
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    let lim_idx = bindings.len() + 1;
+    bindings.push(SqlValue::Integer(lim_i64));
+    let res = storage
+        .exec(&SqlQuery {
+            sql: format!(
+                r#"SELECT c.local_id, c.document_id, d.recovery_document_id,
+                          c.container_id, c.updated_at, c.user_id, c.first_name,
+                          c.last_name, c.nickname, c.encapsulation_public_key, c.is_self
+                   FROM "contact_projection" c
+                   LEFT JOIN "documents" d
+                     ON d.app_kind = 'documents' AND d.local_id = c.local_id
+                   {where_sql}
+                   ORDER BY c.is_self DESC, c.updated_at DESC, c.local_id ASC
+                   LIMIT ?{lim_idx}"#
+            ),
+            bindings,
+        })
+        .map_err(|e| ("repo_error", e.to_string()))?;
+    let candidates: Vec<Value> = res.rows.iter().map(encode_identity_candidate_row).collect();
+    Ok(json!({ "candidates": candidates }))
+}
+
+fn encode_identity_candidate_row(row: &SqlRow) -> Value {
+    json!({
+        "localId": sql_raw_str(row, "local_id"),
+        "documentId": sql_str(row, "document_id"),
+        "containerId": sql_str(row, "container_id"),
+        "recoveryDocumentId": sql_str(row, "recovery_document_id"),
+        "userId": sql_str(row, "user_id"),
+        "firstName": sql_str(row, "first_name"),
+        "lastName": sql_str(row, "last_name"),
+        "nickname": sql_str(row, "nickname"),
+        "encapsulationPublicKey": sql_str(row, "encapsulation_public_key"),
+        "isSelf": sql_u64(row, "is_self") != 0,
+        "updatedAt": sql_str(row, "updated_at"),
+    })
+}

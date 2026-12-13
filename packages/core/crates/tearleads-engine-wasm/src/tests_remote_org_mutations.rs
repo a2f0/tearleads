@@ -21,7 +21,7 @@ use tearleads_engine::admin::policy_mutations::{
 use tearleads_engine::sync::hex_lower;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
-use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
 
 const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const OLD_ORG_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -437,6 +437,26 @@ fn remote_org_load_verified_merkle_policy_history() {
         );
         st
     };
+    let bad_fp = call_raw(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "loadPolicyHistory",
+            "organizationId": ORG_ID,
+            "principalType": "group",
+            "principalId": GROUP_ID,
+            "pinnedStateHash": g2.head.state_hash,
+            "signers": [{
+                "userId": USER_ID,
+                "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
+                "signingKeyFingerprint": "0".repeat(64)
+            }],
+        }),
+    );
+    assert_eq!(bad_fp["ok"], false);
+    assert_eq!(bad_fp["code"], "invalid_params");
+
     let hist_start = call_ok(
         &host,
         &mut state,

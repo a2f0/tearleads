@@ -158,154 +158,74 @@ const QUERY_RPC_SPECS: QueryRpcTable = {
   },
 };
 
-function bindSyncSpec<A extends readonly unknown[], R>(
+type CallMode = "sync" | "async";
+type ModeValue<M extends CallMode, T> = M extends "async" ? Promise<T> : T;
+type CallJsonForMode<M extends CallMode> = (
+  method: string,
+  params: Record<string, unknown>,
+) => ModeValue<M, Record<string, unknown>>;
+type RpcFinisher<M extends CallMode> = <R>(
+  raw: ModeValue<M, Record<string, unknown>>,
+  decode: (value: Record<string, unknown>) => R,
+) => ModeValue<M, R>;
+
+const finishSyncRpc: RpcFinisher<"sync"> = (raw, decode) => decode(raw);
+const finishAsyncRpc: RpcFinisher<"async"> = async (raw, decode) =>
+  decode(await raw);
+
+function bindQuerySpec<M extends CallMode, A extends readonly unknown[], R>(
   spec: QueryRpcSpec<A, R>,
-  callJson: SyncCallJson,
-): (...args: A) => R {
+  callJson: CallJsonForMode<M>,
+  finish: RpcFinisher<M>,
+): (...args: A) => ModeValue<M, R> {
   return (...args: A) => {
     const [method, params] = spec.call(...args);
-    return spec.decode(callJson(method, params));
+    return finish(callJson(method, params), spec.decode);
   };
 }
 
-function bindAsyncSpec<A extends readonly unknown[], R>(
-  spec: QueryRpcSpec<A, R>,
-  callJson: AsyncCallJson,
-): (...args: A) => Promise<R> {
-  return async (...args: A) => {
-    const [method, params] = spec.call(...args);
-    return spec.decode(await callJson(method, params));
+type QueryMethodsForMode<M extends CallMode> = {
+  readonly [K in keyof EngineQueryMethods]: (
+    ...args: Parameters<EngineQueryMethods[K]>
+  ) => ModeValue<M, ReturnType<EngineQueryMethods[K]>>;
+};
+
+function buildQueryMethods<M extends CallMode>(
+  callJson: CallJsonForMode<M>,
+  finish: RpcFinisher<M>,
+): QueryMethodsForMode<M> {
+  const s = QUERY_RPC_SPECS;
+  const b = <A extends readonly unknown[], R>(spec: QueryRpcSpec<A, R>) =>
+    bindQuerySpec(spec, callJson, finish);
+  return {
+    bootstrapLocalRootContainer: b(s.bootstrapLocalRootContainer),
+    deleteBlobThumbnail: b(s.deleteBlobThumbnail),
+    dismissLocalSyncNotice: b(s.dismissLocalSyncNotice),
+    getBlobThumbnail: b(s.getBlobThumbnail),
+    getBoundUserId: b(s.getBoundUserId),
+    getDatabaseCharacteristics: b(s.getDatabaseCharacteristics),
+    listAllDocuments: b(s.listAllDocuments),
+    listBlobsNeedingThumbnails: b(s.listBlobsNeedingThumbnails),
+    listCalendarSources: b(s.listCalendarSources),
+    listContactIdentityCandidates: b(s.listContactIdentityCandidates),
+    listLocalOrganizations: b(s.listLocalOrganizations),
+    listPendingWrites: b(s.listPendingWrites),
+    loadDocumentSummary: b(s.loadDocumentSummary),
+    queryCalendarDetailed: b(s.queryCalendarDetailed),
+    recordBlobThumbnail: b(s.recordBlobThumbnail),
+    searchDocumentsDetailed: b(s.searchDocumentsDetailed),
+    setIdentityAccountBinding: b(s.setIdentityAccountBinding),
   };
 }
 
 export function createEngineQueryMethods(
   callJson: SyncCallJson,
 ): EngineQueryMethods {
-  return {
-    bootstrapLocalRootContainer: bindSyncSpec(
-      QUERY_RPC_SPECS.bootstrapLocalRootContainer,
-      callJson,
-    ),
-    deleteBlobThumbnail: bindSyncSpec(
-      QUERY_RPC_SPECS.deleteBlobThumbnail,
-      callJson,
-    ),
-    dismissLocalSyncNotice: bindSyncSpec(
-      QUERY_RPC_SPECS.dismissLocalSyncNotice,
-      callJson,
-    ),
-    getBlobThumbnail: bindSyncSpec(QUERY_RPC_SPECS.getBlobThumbnail, callJson),
-    getBoundUserId: bindSyncSpec(QUERY_RPC_SPECS.getBoundUserId, callJson),
-    getDatabaseCharacteristics: bindSyncSpec(
-      QUERY_RPC_SPECS.getDatabaseCharacteristics,
-      callJson,
-    ),
-    listAllDocuments: bindSyncSpec(QUERY_RPC_SPECS.listAllDocuments, callJson),
-    listBlobsNeedingThumbnails: bindSyncSpec(
-      QUERY_RPC_SPECS.listBlobsNeedingThumbnails,
-      callJson,
-    ),
-    listCalendarSources: bindSyncSpec(
-      QUERY_RPC_SPECS.listCalendarSources,
-      callJson,
-    ),
-    listContactIdentityCandidates: bindSyncSpec(
-      QUERY_RPC_SPECS.listContactIdentityCandidates,
-      callJson,
-    ),
-    listLocalOrganizations: bindSyncSpec(
-      QUERY_RPC_SPECS.listLocalOrganizations,
-      callJson,
-    ),
-    listPendingWrites: bindSyncSpec(
-      QUERY_RPC_SPECS.listPendingWrites,
-      callJson,
-    ),
-    loadDocumentSummary: bindSyncSpec(
-      QUERY_RPC_SPECS.loadDocumentSummary,
-      callJson,
-    ),
-    queryCalendarDetailed: bindSyncSpec(
-      QUERY_RPC_SPECS.queryCalendarDetailed,
-      callJson,
-    ),
-    recordBlobThumbnail: bindSyncSpec(
-      QUERY_RPC_SPECS.recordBlobThumbnail,
-      callJson,
-    ),
-    searchDocumentsDetailed: bindSyncSpec(
-      QUERY_RPC_SPECS.searchDocumentsDetailed,
-      callJson,
-    ),
-    setIdentityAccountBinding: bindSyncSpec(
-      QUERY_RPC_SPECS.setIdentityAccountBinding,
-      callJson,
-    ),
-  };
+  return buildQueryMethods<"sync">(callJson, finishSyncRpc);
 }
 
 export function createAsyncQueryMethods(
   callJson: AsyncCallJson,
 ): Asyncify<EngineQueryMethods> {
-  return {
-    bootstrapLocalRootContainer: bindAsyncSpec(
-      QUERY_RPC_SPECS.bootstrapLocalRootContainer,
-      callJson,
-    ),
-    deleteBlobThumbnail: bindAsyncSpec(
-      QUERY_RPC_SPECS.deleteBlobThumbnail,
-      callJson,
-    ),
-    dismissLocalSyncNotice: bindAsyncSpec(
-      QUERY_RPC_SPECS.dismissLocalSyncNotice,
-      callJson,
-    ),
-    getBlobThumbnail: bindAsyncSpec(QUERY_RPC_SPECS.getBlobThumbnail, callJson),
-    getBoundUserId: bindAsyncSpec(QUERY_RPC_SPECS.getBoundUserId, callJson),
-    getDatabaseCharacteristics: bindAsyncSpec(
-      QUERY_RPC_SPECS.getDatabaseCharacteristics,
-      callJson,
-    ),
-    listAllDocuments: bindAsyncSpec(QUERY_RPC_SPECS.listAllDocuments, callJson),
-    listBlobsNeedingThumbnails: bindAsyncSpec(
-      QUERY_RPC_SPECS.listBlobsNeedingThumbnails,
-      callJson,
-    ),
-    listCalendarSources: bindAsyncSpec(
-      QUERY_RPC_SPECS.listCalendarSources,
-      callJson,
-    ),
-    listContactIdentityCandidates: bindAsyncSpec(
-      QUERY_RPC_SPECS.listContactIdentityCandidates,
-      callJson,
-    ),
-    listLocalOrganizations: bindAsyncSpec(
-      QUERY_RPC_SPECS.listLocalOrganizations,
-      callJson,
-    ),
-    listPendingWrites: bindAsyncSpec(
-      QUERY_RPC_SPECS.listPendingWrites,
-      callJson,
-    ),
-    loadDocumentSummary: bindAsyncSpec(
-      QUERY_RPC_SPECS.loadDocumentSummary,
-      callJson,
-    ),
-    queryCalendarDetailed: bindAsyncSpec(
-      QUERY_RPC_SPECS.queryCalendarDetailed,
-      callJson,
-    ),
-    recordBlobThumbnail: bindAsyncSpec(
-      QUERY_RPC_SPECS.recordBlobThumbnail,
-      callJson,
-    ),
-    searchDocumentsDetailed: bindAsyncSpec(
-      QUERY_RPC_SPECS.searchDocumentsDetailed,
-      callJson,
-    ),
-    setIdentityAccountBinding: bindAsyncSpec(
-      QUERY_RPC_SPECS.setIdentityAccountBinding,
-      callJson,
-    ),
-  };
+  return buildQueryMethods<"async">(callJson, finishAsyncRpc);
 }

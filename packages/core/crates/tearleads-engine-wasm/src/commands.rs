@@ -42,7 +42,9 @@ use crate::commands_projection::{
     cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
     cmd_list_recovery_folders, cmd_set_container_primary_document,
 };
-use crate::commands_queries::{cmd_list_all_documents, cmd_load_document_summary};
+use crate::commands_queries::{
+    cmd_list_all_documents, cmd_list_contact_identity_candidates, cmd_load_document_summary,
+};
 use crate::commands_remote::{
     cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     cmd_remote_root_admin,
@@ -51,7 +53,7 @@ use crate::commands_remote_org_local::{
     cmd_abandon_policy_journal, cmd_discard_unreadable_policy_journal,
     cmd_get_policy_journal_status, cmd_measure_org_device_data_usage,
 };
-use crate::commands_search::{cmd_list_contact_identity_candidates, cmd_search_documents};
+use crate::commands_search::cmd_search_documents;
 use crate::commands_sessions::{
     cmd_apply_document_session_edit, cmd_close_document_session, cmd_inspect_document_history,
     cmd_open_document_session, cmd_run_index_backfill_batch,

@@ -177,6 +177,18 @@ pub(crate) enum AuthWorkflowSpec {
 }
 
 impl AuthWorkflowSpec {
+    pub(crate) const fn uses_pairing_sessions(&self) -> bool {
+        matches!(
+            self,
+            Self::StartDevicePairing { .. }
+                | Self::PollDevicePairingStatus { .. }
+                | Self::CancelDevicePairing { .. }
+                | Self::FinishDevicePairing { .. }
+                | Self::InspectDevicePairing { .. }
+                | Self::ApproveDevicePairing { .. }
+        )
+    }
+
     pub(crate) const fn operation_name(&self) -> &'static str {
         match self {
             Self::Login { .. } => "login",

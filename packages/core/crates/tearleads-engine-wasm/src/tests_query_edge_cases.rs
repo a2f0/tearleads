@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult};
 
 use crate::commands::dispatch_engine_command_with_state;
-use crate::host_bridge::EngineHostCallbacks;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 
@@ -297,4 +297,167 @@ fn list_pending_writes_total_count_reflects_uncapped_counts_under_small_limit() 
     );
     assert_eq!(pending["queuedUpdates"].as_array().unwrap().len(), 1);
     assert_eq!(pending["totalCount"], 3);
+}
+
+#[test]
+fn bootstrap_skips_metadata_doc_for_synced_root_and_derives_distinct_peer_ids() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+
+    // Existing synced root with server-assigned metadata_document_id and NO
+    // local container-metadata row yet: bootstrap must NOT fabricate one.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "upsertContainer",
+        &json!({
+            "id": "synced-root",
+            "organizationId": "org-synced",
+            "metadataDocumentId": "srv-meta-1",
+            "displayName": "Synced Root"
+        }),
+    );
+    let res = call_ok(
+        &host,
+        &mut state,
+        "bootstrapLocalRootContainer",
+        &json!({ "containerId": "synced-root", "organizationId": "org-synced" }),
+    );
+    assert_eq!(res["containerId"], "synced-root");
+    assert_eq!(res["created"], false);
+    let mut storage = HostStoragePort::new(&host);
+    assert!(
+        tearleads_client::repos::documents::get_document(
+            &mut storage,
+            "container-metadata",
+            "synced-root"
+        )
+        .unwrap()
+        .is_none(),
+        "must not synthesize local metadata doc for unhydrated synced root"
+    );
+
+    // Local-only root bootstrap derives a non-hardcoded Loro peer ID from runtimePeerSeed.
+    let r1 = call_ok(
+        &host,
+        &mut state,
+        "bootstrapLocalRootContainer",
+        &json!({ "containerId": "local-r1", "runtimePeerSeed": "seed-device-a" }),
+    );
+    assert_eq!(r1["created"], true);
+    let r2 = call_ok(
+        &host,
+        &mut state,
+        "bootstrapLocalRootContainer",
+        &json!({ "containerId": "local-r2", "runtimePeerSeed": "seed-device-b" }),
+    );
+    assert_eq!(r2["created"], true);
+    let d1 = tearleads_client::repos::documents::get_document(
+        &mut storage,
+        "container-metadata",
+        "local-r1",
+    )
+    .unwrap()
+    .unwrap();
+    let d2 = tearleads_client::repos::documents::get_document(
+        &mut storage,
+        "container-metadata",
+        "local-r2",
+    )
+    .unwrap()
+    .unwrap();
+    assert_ne!(d1.snapshot_end_version, d2.snapshot_end_version);
+}
+
+#[test]
+fn alias_like_escapes_wildcards_and_scope_validates_folder_and_org() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "upsertContainer",
+        &json!({ "id": "org-a-root", "organizationId": "org-a", "displayName": "A" }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "c-pct",
+            "containerId": "org-a-root",
+            "organizationId": "org-a",
+            "documentKind": "contact",
+            "fields": { "firstName": "100% Real", "nickname": "100% Real", "userId": "u-pct" },
+            "runtimePeerSeed": "s1"
+        }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "c-num",
+            "containerId": "org-a-root",
+            "organizationId": "org-a",
+            "documentKind": "contact",
+            "fields": { "firstName": "1000 Real", "nickname": "1000 Real", "userId": "u-num" },
+            "runtimePeerSeed": "s1"
+        }),
+    );
+    let alias_hit = call_ok(
+        &host,
+        &mut state,
+        "listContactIdentityCandidates",
+        &json!({ "alias": "100%" }),
+    );
+    let cands = alias_hit["candidates"].as_array().unwrap();
+    assert_eq!(cands.len(), 1);
+    assert_eq!(cands[0]["localId"], "c-pct");
+
+    // scope.kind == "folder" without containerId must be refused.
+    let bad_folder = call(
+        &host,
+        &mut state,
+        "searchDocuments",
+        &json!({ "query": "", "allowEmptyQuery": true, "scope": { "kind": "folder" } }),
+    );
+    assert_eq!(bad_folder["ok"], false);
+    assert_eq!(bad_folder["code"], "invalid_params");
+
+    // containerId + mismatched organizationId must intersect (yielding 0), not ignore org.
+    let mismatch = call_ok(
+        &host,
+        &mut state,
+        "searchDocuments",
+        &json!({
+            "query": "",
+            "allowEmptyQuery": true,
+            "itemKinds": ["document"],
+            "scope": { "kind": "folder", "containerId": "org-a-root", "organizationId": "org-b" }
+        }),
+    );
+    assert_eq!(mismatch["totalCount"], 0);
+    assert_eq!(mismatch["localIds"], json!([]));
+
+    // Empty-query SQL paging + sort returns exact slice and accurate totalCount.
+    let page = call_ok(
+        &host,
+        &mut state,
+        "searchDocuments",
+        &json!({
+            "query": "",
+            "allowEmptyQuery": true,
+            "itemKinds": ["document"],
+            "documentKinds": ["contact"],
+            "sort": { "key": "name", "direction": "asc" },
+            "offset": 1,
+            "limit": 1,
+            "scope": { "kind": "folder", "containerId": "org-a-root", "organizationId": "org-a" }
+        }),
+    );
+    assert_eq!(page["totalCount"], 2);
+    assert_eq!(page["localIds"].as_array().unwrap().len(), 1);
 }

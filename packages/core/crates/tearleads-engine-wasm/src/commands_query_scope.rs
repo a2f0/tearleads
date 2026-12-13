@@ -5,8 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use tearleads_client::ports::{SqlRow, SqlValue, StoragePort};
+use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
+use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 use crate::commands::{opt_bool, opt_str};
 
@@ -31,11 +32,74 @@ pub(crate) fn sql_u64(row: &SqlRow, key: &str) -> u64 {
     }
 }
 
-pub(crate) fn sql_placeholders(len: usize) -> String {
-    (1..=len)
+pub(crate) fn sql_placeholders_from(start: usize, len: usize) -> String {
+    (start..start + len)
         .map(|i| format!("?{i}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+pub(crate) fn sql_placeholders(len: usize) -> String {
+    sql_placeholders_from(1, len)
+}
+
+/// Counts unhydrated visible documents matching optional scope & kind filters
+/// directly in SQL without materializing projection rows into Rust.
+#[inline(never)]
+pub(crate) fn count_unhydrated_documents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    allowed_containers: Option<&BTreeSet<String>>,
+    document_kinds: Option<&[String]>,
+) -> Result<u64, (&'static str, String)> {
+    if allowed_containers.is_some_and(BTreeSet::is_empty)
+        || document_kinds.is_some_and(<[String]>::is_empty)
+    {
+        return Ok(0);
+    }
+    let exec_chunk =
+        |st: &mut S, cids: Option<&[&String]>| -> Result<u64, (&'static str, String)> {
+            let mut clauses = vec![
+                "d.document_id IS NOT NULL".to_owned(),
+                "COALESCE(d.snapshot_end_version, '') = ''".to_owned(),
+                "p.document_kind <> ?1".to_owned(),
+            ];
+            let mut bindings = vec![SqlValue::Text(
+                ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
+            )];
+            if let Some(kinds) = document_kinds {
+                let ph = sql_placeholders_from(bindings.len() + 1, kinds.len());
+                clauses.push(format!("p.document_kind IN ({ph})"));
+                bindings.extend(kinds.iter().cloned().map(SqlValue::Text));
+            }
+            if let Some(chunk) = cids {
+                let ph = sql_placeholders_from(bindings.len() + 1, chunk.len());
+                clauses.push(format!("p.container_id IN ({ph})"));
+                bindings.extend(chunk.iter().map(|s| SqlValue::Text((*s).clone())));
+            }
+            let res = st
+                .exec(&SqlQuery {
+                    sql: format!(
+                        r#"SELECT COUNT(*) AS cnt
+                       FROM "document_projection" p
+                       INNER JOIN "documents" d
+                         ON d.app_kind = 'documents' AND d.local_id = p.local_id
+                       WHERE {}"#,
+                        clauses.join(" AND ")
+                    ),
+                    bindings,
+                })
+                .map_err(|e| ("repo_error", e.to_string()))?;
+            Ok(res.rows.first().map_or(0, |r| sql_u64(r, "cnt")))
+        };
+    let Some(allowed) = allowed_containers else {
+        return exec_chunk(storage, None);
+    };
+    let all_cids: Vec<&String> = allowed.iter().collect();
+    let mut total = 0_u64;
+    for chunk in all_cids.chunks(200) {
+        total = total.saturating_add(exec_chunk(storage, Some(chunk))?);
+    }
+    Ok(total)
 }
 
 pub(crate) fn parse_opt_str_list(
@@ -178,6 +242,12 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
     let all_containers: BTreeMap<String, ContainerRecord> =
         all_vec.iter().map(|c| (c.id.clone(), c.clone())).collect();
     let parsed = parse_scope_params(params)?;
+    if parsed.scope_kind == Some("folder") && parsed.folder_cid.is_none() {
+        return Err((
+            "invalid_params",
+            "scope.kind 'folder' requires 'containerId'".to_owned(),
+        ));
+    }
     let has_any_scope = parsed.scope_kind.is_some()
         || parsed.folder_cid.is_some()
         || parsed.org_id.is_some()
@@ -208,34 +278,13 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
         }
     }
 
-    let mut excluded_containers = BTreeSet::new();
-    if !parsed.include_trash && !trash_roots.is_empty() {
-        collect_descendants(
-            &children_by_parent,
-            trash_roots.iter().cloned().collect(),
-            None,
-            &mut excluded_containers,
-        );
-    }
-    if let Some(ref slots) = visible_slot_set {
-        let hidden_slot_roots: Vec<String> = all_vec
-            .iter()
-            .filter(|c| {
-                c.system_slot
-                    .as_deref()
-                    .is_some_and(|s| !s.is_empty() && !slots.contains(s))
-            })
-            .map(|c| c.id.clone())
-            .collect();
-        if !hidden_slot_roots.is_empty() {
-            collect_descendants(
-                &children_by_parent,
-                hidden_slot_roots,
-                None,
-                &mut excluded_containers,
-            );
-        }
-    }
+    let excluded_containers = build_excluded_containers(
+        &all_vec,
+        &children_by_parent,
+        parsed.include_trash,
+        &trash_roots,
+        visible_slot_set.as_ref(),
+    );
 
     let mut allowed = BTreeSet::new();
     if let Some(root_cid) = parsed.folder_cid {
@@ -249,6 +298,13 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
             );
         } else {
             allowed.insert(root_cid.to_owned());
+        }
+        if let Some(org) = parsed.org_id {
+            allowed.retain(|cid| {
+                all_containers
+                    .get(cid)
+                    .is_some_and(|c| c.organization_id.is_empty() || c.organization_id == org)
+            });
         }
     } else {
         for c in &all_vec {
@@ -269,6 +325,39 @@ pub(crate) fn resolve_scope_filter<S: StoragePort + ?Sized>(
         allowed_container_ids: Some(allowed),
         all_containers,
     })
+}
+
+fn build_excluded_containers(
+    all_vec: &[ContainerRecord],
+    children_by_parent: &BTreeMap<String, Vec<String>>,
+    include_trash: bool,
+    trash_roots: &BTreeSet<String>,
+    visible_slot_set: Option<&BTreeSet<String>>,
+) -> BTreeSet<String> {
+    let mut excluded = BTreeSet::new();
+    if !include_trash && !trash_roots.is_empty() {
+        collect_descendants(
+            children_by_parent,
+            trash_roots.iter().cloned().collect(),
+            None,
+            &mut excluded,
+        );
+    }
+    if let Some(slots) = visible_slot_set {
+        let hidden_slot_roots: Vec<String> = all_vec
+            .iter()
+            .filter(|c| {
+                c.system_slot
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty() && !slots.contains(s))
+            })
+            .map(|c| c.id.clone())
+            .collect();
+        if !hidden_slot_roots.is_empty() {
+            collect_descendants(children_by_parent, hidden_slot_roots, None, &mut excluded);
+        }
+    }
+    excluded
 }
 
 fn collect_descendants(

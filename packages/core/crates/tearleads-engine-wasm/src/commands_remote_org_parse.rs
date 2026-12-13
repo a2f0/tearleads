@@ -205,13 +205,22 @@ fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'stati
         } else {
             "publicKeyBase64"
         };
+        let user_id = req_str(item, "userId")?.to_owned();
         let signing_public_key = req_b64_bytes(item, pk_field)?;
         let derived_fp = hex_lower(&sha256_bytes(&signing_public_key));
-        let signing_key_fingerprint =
-            opt_str(item, "signingKeyFingerprint")?.map_or(derived_fp, str::to_owned);
+        if let Some(provided_fp) = opt_str(item, "signingKeyFingerprint")?
+            && !provided_fp.eq_ignore_ascii_case(&derived_fp)
+        {
+            return Err((
+                "invalid_params",
+                format!(
+                    "signer '{user_id}' signingKeyFingerprint '{provided_fp}' does not match {pk_field}"
+                ),
+            ));
+        }
         signers.push(PrincipalPolicySignerKey {
-            user_id: req_str(item, "userId")?.to_owned(),
-            signing_key_fingerprint,
+            user_id,
+            signing_key_fingerprint: derived_fp,
             signing_public_key,
         });
     }

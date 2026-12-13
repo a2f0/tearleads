@@ -105,16 +105,20 @@ fn build_runtime_slice<H: EngineHostCallbacks>(
     }))
 }
 
+fn badge_revision_key(state: &WasmEngineState) -> (u64, u64, u64) {
+    (
+        state.slice_revision(SliceId::Explorer).0,
+        state.slice_revision(SliceId::SyncQueues).0,
+        state.slice_revision(SliceId::DocumentSession).0,
+    )
+}
+
 fn resolve_slice_badge_counts<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     org_filter: Option<&str>,
 ) -> Result<(usize, usize), (&'static str, String)> {
-    let rev_key = (
-        state.slice_revision(SliceId::Explorer).0,
-        state.slice_revision(SliceId::SyncQueues).0,
-        state.slice_revision(SliceId::DocumentSession).0,
-    );
+    let rev_key = badge_revision_key(state);
     if let Some(cached) = state.slice_badge_counts.get(rev_key, org_filter) {
         return Ok(cached);
     }
@@ -124,6 +128,19 @@ fn resolve_slice_badge_counts<H: EngineHostCallbacks>(
         .slice_badge_counts
         .insert(rev_key, org_filter, (pending, recovery));
     Ok((pending, recovery))
+}
+
+fn resolve_orphaned_document_count<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+) -> Result<usize, (&'static str, String)> {
+    let rev_key = badge_revision_key(state);
+    if let Some(cached) = state.slice_badge_counts.get_orphaned(rev_key) {
+        return Ok(cached);
+    }
+    let count = count_orphaned_documents(host)?;
+    state.slice_badge_counts.set_orphaned(rev_key, count);
+    Ok(count)
 }
 
 fn build_explorer_slice<H: EngineHostCallbacks>(
@@ -220,7 +237,7 @@ fn build_sync_queues_slice<H: EngineHostCallbacks>(
     let sync_status = state.sync.as_ref().map(|s| s.status_json(&[]));
     let (pending_download_count, recovery_folder_count) =
         resolve_slice_badge_counts(host, state, None)?;
-    let orphaned_document_count = count_orphaned_documents(host)?;
+    let orphaned_document_count = resolve_orphaned_document_count(host, state)?;
     Ok(json!({
         "syncStatus": sync_status,
         "intents": take_field(intents, "intents"),

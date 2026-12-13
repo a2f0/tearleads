@@ -28,6 +28,17 @@ fn count_sql_rows<H: EngineHostCallbacks>(
         .map_or(0, |r| usize::try_from(sql_u64(r, "cnt")).unwrap_or(0)))
 }
 
+const ORPHANED_DOCUMENTS_FROM_WHERE: &str = r#"FROM "documents" d
+LEFT JOIN "document_projection" p ON p.local_id = d.local_id
+WHERE d.app_kind = 'documents'
+  AND (p.document_kind IS NULL OR p.document_kind <> ?1)
+  AND (p.container_id IS NULL OR p.container_id = '')
+  AND NOT EXISTS (
+    SELECT 1 FROM "document_container_projection" l
+    WHERE l.document_id = d.local_id
+       OR (d.document_id IS NOT NULL AND l.document_id = d.document_id)
+  )"#;
+
 /// Counts orphaned local documents (no container assignment and no linked
 /// `document_container_projection` row, excluding system profile kinds).
 #[inline(never)]
@@ -37,18 +48,7 @@ pub(crate) fn count_orphaned_documents<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let res = storage
         .exec(&SqlQuery {
-            sql: r#"SELECT COUNT(*) AS cnt
-                    FROM "documents" d
-                    LEFT JOIN "document_projection" p ON p.local_id = d.local_id
-                    WHERE d.app_kind = 'documents'
-                      AND (p.document_kind IS NULL OR p.document_kind <> ?1)
-                      AND (p.container_id IS NULL OR p.container_id = '')
-                      AND NOT EXISTS (
-                        SELECT 1 FROM "document_container_projection" l
-                        WHERE l.document_id = d.local_id
-                           OR (d.document_id IS NOT NULL AND l.document_id = d.document_id)
-                      )"#
-            .to_owned(),
+            sql: format!("SELECT COUNT(*) AS cnt {ORPHANED_DOCUMENTS_FROM_WHERE}"),
             bindings: vec![SqlValue::Text(
                 ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
             )],
@@ -240,20 +240,9 @@ fn query_orphaned_document_ids<H: EngineHostCallbacks>(
 ) -> Result<Vec<String>, (&'static str, String)> {
     let orphan_res = storage
         .exec(&SqlQuery {
-            sql: r#"SELECT d.local_id
-                    FROM "documents" d
-                    LEFT JOIN "document_projection" p ON p.local_id = d.local_id
-                    WHERE d.app_kind = 'documents'
-                      AND (p.document_kind IS NULL OR p.document_kind <> ?1)
-                      AND (p.container_id IS NULL OR p.container_id = '')
-                      AND NOT EXISTS (
-                        SELECT 1 FROM "document_container_projection" l
-                        WHERE l.document_id = d.local_id
-                           OR (d.document_id IS NOT NULL AND l.document_id = d.document_id)
-                      )
-                    ORDER BY d.updated_at DESC, d.local_id ASC
-                    LIMIT ?2"#
-                .to_owned(),
+            sql: format!(
+                "SELECT d.local_id {ORPHANED_DOCUMENTS_FROM_WHERE} ORDER BY d.updated_at DESC, d.local_id ASC LIMIT ?2"
+            ),
             bindings: vec![
                 SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
                 SqlValue::Integer(lim_i64),

@@ -55,26 +55,31 @@ type QueueOrThumbnailCommand = Exclude<
   IdentityOrQueryCommand
 >;
 
-type SyncEngine = EngineDomainMethods & EngineWasmSyncMethods;
+type QueryAndSyncMethods = EngineQueryMethods & EngineWasmSyncMethods;
 type DispatchMode = "sync" | "async";
 type ModeValue<M extends DispatchMode, T> = M extends "async" ? Promise<T> : T;
-type QueryEngineForMode<M extends DispatchMode> = {
-  readonly [K in keyof EngineQueryMethods]: (
-    ...args: Parameters<EngineQueryMethods[K]>
-  ) => ModeValue<M, ReturnType<EngineQueryMethods[K]>>;
+type EngineForMode<M extends DispatchMode> = {
+  readonly [K in keyof QueryAndSyncMethods]: (
+    ...args: Parameters<QueryAndSyncMethods[K]>
+  ) => ModeValue<M, ReturnType<QueryAndSyncMethods[K]>>;
 };
+type ModeChain<M extends DispatchMode> = <A, B>(
+  val: ModeValue<M, A>,
+  next: (resolved: A) => ModeValue<M, B>,
+) => ModeValue<M, B>;
 type QueryFinisher<M extends DispatchMode> = <T>(
   val: ModeValue<M, T>,
   wrap: (resolved: T) => QueryOrSyncDispatchResult,
 ) => ModeValue<M, QueryOrSyncDispatchResult>;
 
 const finishSync: QueryFinisher<"sync"> = (value, wrap) => wrap(value);
-
 const finishAsync: QueryFinisher<"async"> = async (value, wrap) =>
   wrap(await value);
+const chainSync: ModeChain<"sync"> = (value, next) => next(value);
+const chainAsync: ModeChain<"async"> = async (value, next) => next(await value);
 
 function dispatchIdentityOrQuery<M extends DispatchMode>(
-  engine: QueryEngineForMode<M>,
+  engine: EngineForMode<M>,
   request: IdentityOrQueryCommand,
   finish: QueryFinisher<M>,
 ): ModeValue<M, QueryOrSyncDispatchResult> {
@@ -154,7 +159,7 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
 }
 
 function dispatchQueueOrThumbnail<M extends DispatchMode>(
-  engine: QueryEngineForMode<M>,
+  engine: EngineForMode<M>,
   request: QueueOrThumbnailCommand,
   finish: QueryFinisher<M>,
 ): ModeValue<M, QueryOrSyncDispatchResult> {
@@ -214,7 +219,7 @@ function dispatchQueueOrThumbnail<M extends DispatchMode>(
 }
 
 function dispatchLocalQuery<M extends DispatchMode>(
-  engine: QueryEngineForMode<M>,
+  engine: EngineForMode<M>,
   request: LocalQueryCommand,
   finish: QueryFinisher<M>,
 ): ModeValue<M, QueryOrSyncDispatchResult> {
@@ -232,44 +237,73 @@ function dispatchLocalQuery<M extends DispatchMode>(
   }
 }
 
-function dispatchExtraSyncCommand(
-  engine: EngineWasmSyncMethods,
+function dispatchExtraSyncCommand<M extends DispatchMode>(
+  engine: EngineForMode<M>,
   request: SyncExtraCommand,
+  chain: ModeChain<M>,
+  finish: QueryFinisher<M>,
   syncRunner?: CoLocatedRustSyncEffectRunner,
-): QueryOrSyncDispatchResult {
-  const status = (() => {
-    switch (request.method) {
-      case "syncRequestDocumentSync":
-        engine.syncRequestDocumentSync(request.localId, request.documentId);
-        return engine.syncStep();
-      case "syncRequestAttachmentSync":
-        engine.syncRequestAttachmentSync(request.localId, request.documentId);
-        return engine.syncStep();
-      case "syncPullDocumentPage":
-        return engine.syncPullDocumentPage(request.frontier);
-      case "syncFetchPurgeProof":
-        return engine.syncFetchPurgeProof(
+  isClosed?: () => boolean,
+): ModeValue<M, QueryOrSyncDispatchResult> {
+  const wrapStatus = (
+    status: EngineWasmSyncStatus,
+  ): QueryOrSyncDispatchResult => {
+    if (!isClosed?.()) {
+      syncRunner?.applyStatus(status);
+    }
+    return { kind: "syncStatus", status };
+  };
+  switch (request.method) {
+    case "syncRequestDocumentSync":
+      return finish(
+        chain(
+          engine.syncRequestDocumentSync(request.localId, request.documentId),
+          () => engine.syncStep(),
+        ),
+        wrapStatus,
+      );
+    case "syncRequestAttachmentSync":
+      return finish(
+        chain(
+          engine.syncRequestAttachmentSync(request.localId, request.documentId),
+          () => engine.syncStep(),
+        ),
+        wrapStatus,
+      );
+    case "syncPullDocumentPage":
+      return finish(engine.syncPullDocumentPage(request.frontier), wrapStatus);
+    case "syncFetchPurgeProof":
+      return finish(
+        engine.syncFetchPurgeProof(
           request.documentId,
           request.checkpointManifestHash,
-        );
-      case "syncQueryContainerProjections":
-        return engine.syncQueryContainerProjections(
+        ),
+        wrapStatus,
+      );
+    case "syncQueryContainerProjections":
+      return finish(
+        engine.syncQueryContainerProjections(
           request.containerIds,
           request.includeMetadataDocument,
-        );
-      case "syncListDocumentAttachments":
-        return engine.syncListDocumentAttachments(request.documentId);
-    }
-  })();
-  syncRunner?.applyStatus(status);
-  return { kind: "syncStatus", status };
+        ),
+        wrapStatus,
+      );
+    case "syncListDocumentAttachments":
+      return finish(
+        engine.syncListDocumentAttachments(request.documentId),
+        wrapStatus,
+      );
+  }
 }
 
-export function dispatchQueryOrSyncExtraCommand(
-  engine: SyncEngine,
+function dispatchQueryOrSyncShared<M extends DispatchMode>(
+  engine: EngineForMode<M>,
   request: CoLocatedRustEngineQueryCommand,
+  chain: ModeChain<M>,
+  finish: QueryFinisher<M>,
   syncRunner?: CoLocatedRustSyncEffectRunner,
-): QueryOrSyncDispatchResult {
+  isClosed?: () => boolean,
+): ModeValue<M, QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "syncRequestDocumentSync":
     case "syncRequestAttachmentSync":
@@ -277,15 +311,45 @@ export function dispatchQueryOrSyncExtraCommand(
     case "syncFetchPurgeProof":
     case "syncQueryContainerProjections":
     case "syncListDocumentAttachments":
-      return dispatchExtraSyncCommand(engine, request, syncRunner);
+      return dispatchExtraSyncCommand(
+        engine,
+        request,
+        chain,
+        finish,
+        syncRunner,
+        isClosed,
+      );
     default:
-      return dispatchLocalQuery(engine, request, finishSync);
+      return dispatchLocalQuery(engine, request, finish);
   }
 }
 
-export function dispatchAsyncLocalQueryShared(
+export function dispatchQueryOrSyncExtraCommand(
+  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  request: CoLocatedRustEngineQueryCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): QueryOrSyncDispatchResult {
+  return dispatchQueryOrSyncShared<"sync">(
+    engine,
+    request,
+    chainSync,
+    finishSync,
+    syncRunner,
+  );
+}
+
+export function dispatchAsyncQueryOrSyncExtraShared(
   engine: AsyncEngineHost,
-  request: LocalQueryCommand,
+  request: CoLocatedRustEngineQueryCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
 ): Promise<QueryOrSyncDispatchResult> {
-  return dispatchLocalQuery(engine, request, finishAsync);
+  return dispatchQueryOrSyncShared<"async">(
+    engine,
+    request,
+    chainAsync,
+    finishAsync,
+    syncRunner,
+    isClosed,
+  );
 }
