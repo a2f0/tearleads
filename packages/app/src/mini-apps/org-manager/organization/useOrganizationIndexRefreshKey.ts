@@ -8,7 +8,7 @@ import { useEffect, useMemo, useReducer } from "react";
 import { subscribeEngineSliceUpdates } from "../../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
-import { useOptionalDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
+import { useDeviceFirstContextIfMounted } from "../../../stores/device-first/DeviceFirstProvider";
 
 function organizationRootSetKey(nodes: ReadonlyArray<ContainerNode>): string {
   return nodes
@@ -30,8 +30,12 @@ export function useOrganizationIndexRefreshKey(input: {
   readonly tearleads: Tearleads;
 }): string {
   const engineClient = useIdentityEngineClient();
-  const { containerStore: tree } = useOptionalDeviceFirstContainerContents(
-    input.tearleads,
+  const deviceFirst = useDeviceFirstContextIfMounted();
+  const tree = useMemo(
+    () =>
+      deviceFirst?.containerStore ??
+      input.tearleads.deviceFirst.open().containerStore,
+    [deviceFirst, input.tearleads],
   );
   const snapshot = useTearleadsExternalStoreSnapshot(tree);
   const [profileRevision, bumpProfileRevision] = useReducer(
