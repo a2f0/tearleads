@@ -11,6 +11,9 @@ export interface EngineLiveSyncTarget extends EngineLiveSyncConfigKey {
   readonly organizationId: string;
 }
 
+export const DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS = 2_000;
+const MAX_LIVE_SYNC_RETRY_DELAY_MS = 30_000;
+
 export type EngineLiveSyncState =
   | {
       readonly generation: number;
@@ -19,8 +22,15 @@ export type EngineLiveSyncState =
   | {
       readonly generation: number;
       readonly pendingTarget: EngineLiveSyncTarget | null;
+      readonly retryAttempt: number;
       readonly startedConfig: EngineLiveSyncConfigKey;
       readonly status: "starting";
+      readonly target: EngineLiveSyncTarget;
+    }
+  | {
+      readonly generation: number;
+      readonly retryAttempt: number;
+      readonly status: "retrying";
       readonly target: EngineLiveSyncTarget;
     }
   | {
@@ -38,7 +48,12 @@ export type EngineLiveSyncEvent =
       readonly type: "inputs-changed";
     }
   | { readonly generation: number; readonly type: "start-succeeded" }
-  | { readonly generation: number; readonly type: "start-failed" }
+  | {
+      readonly baseRetryDelayMs?: number | undefined;
+      readonly generation: number;
+      readonly type: "start-failed";
+    }
+  | { readonly generation: number; readonly type: "retry-start" }
   | {
       readonly credentialsFingerprint: string;
       readonly generation: number;
@@ -50,6 +65,11 @@ export type EngineLiveSyncEffect =
       readonly generation: number;
       readonly target: EngineLiveSyncTarget;
       readonly type: "start";
+    }
+  | {
+      readonly delayMs: number;
+      readonly generation: number;
+      readonly type: "schedule-retry";
     }
   | {
       readonly generation: number;
@@ -97,17 +117,27 @@ function sameConfigKey(
 function startTarget(
   generation: number,
   target: EngineLiveSyncTarget,
+  retryAttempt = 0,
 ): EngineLiveSyncTransition {
   return {
     effects: [{ generation, target, type: "start" }],
     state: {
       generation,
       pendingTarget: null,
+      retryAttempt,
       startedConfig: configKeyOf(target),
       status: "starting",
       target,
     },
   };
+}
+
+function retryDelayMsForAttempt(
+  attempt: number,
+  baseDelayMs = DEFAULT_LIVE_SYNC_RETRY_BASE_DELAY_MS,
+): number {
+  const scaled = baseDelayMs * 2 ** Math.min(attempt, 10);
+  return Math.min(MAX_LIVE_SYNC_RETRY_DELAY_MS, scaled);
 }
 
 function stopWithLogout(generation: number): EngineLiveSyncTransition {
@@ -176,6 +206,13 @@ function transitionInputsChanged(
       return target
         ? { effects: [], state: { ...state, pendingTarget: target } }
         : stopWithLogout(state.generation);
+    case "retrying":
+      return target
+        ? startTarget(state.generation + 1, target)
+        : {
+            effects: [],
+            state: { generation: state.generation + 1, status: "stopped" },
+          };
     case "active":
       return transitionActiveInputs(state, target);
     default:
@@ -245,17 +282,46 @@ export function transitionEngineLiveSyncState(
       return transitionInputsChanged(state, event.target);
     case "start-succeeded":
       return transitionStartSucceeded(state, event.generation);
-    case "start-failed":
+    case "start-failed": {
       if (
         state.status !== "starting" ||
         state.generation !== event.generation
       ) {
         return { effects: [], state };
       }
+      const nextTarget = state.pendingTarget ?? state.target;
+      const delayMs = retryDelayMsForAttempt(
+        state.retryAttempt,
+        event.baseRetryDelayMs,
+      );
       return {
-        effects: [],
-        state: { generation: state.generation, status: "stopped" },
+        effects: [
+          {
+            delayMs,
+            generation: state.generation,
+            type: "schedule-retry",
+          },
+        ],
+        state: {
+          generation: state.generation,
+          retryAttempt: state.retryAttempt + 1,
+          status: "retrying",
+          target: nextTarget,
+        },
       };
+    }
+    case "retry-start":
+      if (
+        state.status !== "retrying" ||
+        state.generation !== event.generation
+      ) {
+        return { effects: [], state };
+      }
+      return startTarget(
+        state.generation + 1,
+        state.target,
+        state.retryAttempt,
+      );
     case "credentials-install-failed":
       if (
         state.status !== "active" ||

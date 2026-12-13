@@ -1,5 +1,6 @@
 import type { DatabasePersistenceMode } from "@tearleads/sqlite-worker/types";
 import { DEFAULT_RUST_COMMAND_TIMEOUT_MS } from "./coLocatedRustCoordinatorTypes";
+import { defaultRustLockName } from "./coLocatedRustCrossTab";
 import {
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustEngineCoordinator,
@@ -8,6 +9,10 @@ import {
 } from "./coLocatedRustEngineCoordinator";
 import type { CoLocatedRustEngineResponse } from "./coLocatedRustEngineProtocol";
 import type { EngineWorkerLeaderState } from "./engineWorkerLeaderMachine";
+import {
+  type CoLocatedIfAvailableLockManager,
+  resolveOptionalIfAvailableLocks,
+} from "./protocol";
 
 export const DEFAULT_RUST_ENGINE_WORKER_URL = "/engine-worker.js";
 const UNOPENED_DELETE_PLACEHOLDER_KEY = "0".repeat(64);
@@ -30,6 +35,7 @@ export interface DeleteBrowserRustEngineDatabaseOptions {
   readonly commandTimeoutMs?: number | undefined;
   readonly dbName: string;
   readonly key?: string | undefined;
+  readonly locks?: CoLocatedIfAvailableLockManager | undefined;
   readonly persistence: DatabasePersistenceMode;
   readonly scopeKey: string;
   readonly workerConstructor?:
@@ -143,17 +149,9 @@ export function createBrowserRustEngineCoordinator(
   });
 }
 
-/**
- * Deletes an unopened (non-active) browser Rust engine database and its OPFS
- * dual-pack blob directory by spawning a short-lived `/engine-worker.js`
- * Dedicated Worker and issuing `{ method: "delete", options }`.
- */
-export async function deleteBrowserRustEngineDatabase(
+async function runUnopenedDeleteWorker(
   options: DeleteBrowserRustEngineDatabaseOptions,
 ): Promise<void> {
-  if (options.persistence === "memory") {
-    return;
-  }
   const ResolvedWorker = resolveWorkerConstructor(options.workerConstructor);
   const workerUrl = options.workerUrl ?? DEFAULT_RUST_ENGINE_WORKER_URL;
   const timeoutMs = options.commandTimeoutMs ?? DEFAULT_RUST_COMMAND_TIMEOUT_MS;
@@ -219,4 +217,35 @@ export async function deleteBrowserRustEngineDatabase(
   } finally {
     worker.terminate();
   }
+}
+
+/**
+ * Deletes an unopened (non-active) browser Rust engine database and its OPFS
+ * dual-pack blob directory by spawning a short-lived `/engine-worker.js`
+ * Dedicated Worker and issuing `{ method: "delete", options }`.
+ *
+ * When Web Locks are available, acquires `defaultRustLockName` with
+ * `{ ifAvailable: true }` so deleting a database currently open in another tab
+ * fails immediately with a clear error instead of racing OPFS access handles.
+ */
+export async function deleteBrowserRustEngineDatabase(
+  options: DeleteBrowserRustEngineDatabaseOptions,
+): Promise<void> {
+  if (options.persistence === "memory") {
+    return;
+  }
+  const locks = options.locks ?? resolveOptionalIfAvailableLocks();
+  if (!locks) {
+    await runUnopenedDeleteWorker(options);
+    return;
+  }
+  const lockName = defaultRustLockName({ dbName: options.dbName });
+  await locks.request(lockName, { ifAvailable: true }, async (lock) => {
+    if (lock === null) {
+      throw new Error(
+        `Cannot delete Rust engine database "${options.dbName}" while it is in use by another tab.`,
+      );
+    }
+    await runUnopenedDeleteWorker(options);
+  });
 }

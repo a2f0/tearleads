@@ -157,6 +157,19 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
       // Defensive copy: mutating resolved must not mutate openOptions.blobKey.
       resolved.fill(0);
       expect(openReq.options.blobKey).toEqual(new Uint8Array(32).fill(0xab));
+
+      // Omitting openOptions.blobKey falls back deterministically to HKDF(key, scopeKey).
+      const { blobKey: _omitted, ...withoutBlobKey } = openReq.options;
+      const fallbackA = await resolveWorkerBlobEncryptionKey(
+        withoutBlobKey,
+        undefined,
+      );
+      const fallbackB = await resolveWorkerBlobEncryptionKey(
+        withoutBlobKey,
+        undefined,
+      );
+      expect(fallbackA).toEqual(fallbackB);
+      expect(fallbackA).not.toEqual(new Uint8Array(32).fill(0xab));
     }
 
     coordinator.terminateNow?.();
@@ -288,6 +301,21 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
     ).rejects.toThrow("OPFS locked");
     expect(failingWorkers).toHaveLength(1);
     expect(failingWorkers[0]?.terminated).toBe(true);
+
+    // Unopened delete fails fast with a clear message when another tab holds the leader lock.
+    const busyLocks = new TestLockManager();
+    busyLocks.held.add(
+      defaultRustLockName({ dbName: "/app-identity-fp-busy.db" }),
+    );
+    await expect(
+      deleteBrowserRustEngineDatabase({
+        dbName: "/app-identity-fp-busy.db",
+        locks: busyLocks,
+        persistence: "opfs-sahpool",
+        scopeKey: "ns:fp-busy",
+        workerConstructor: TrackedOkWorker,
+      }),
+    ).rejects.toThrow("in use by another tab");
   });
 
   test("createBrowserRustEngineCoordinator emits onWaitingForAnotherTab while electing/waiting behind another tab", async () => {

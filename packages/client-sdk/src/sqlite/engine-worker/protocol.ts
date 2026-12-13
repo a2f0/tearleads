@@ -67,7 +67,19 @@ export interface CoLocatedLockManager {
   ): Promise<void>;
 }
 
-export function resolveDefaultLocks(): CoLocatedLockManager {
+/** Optional Web Locks subset supporting non-blocking `{ ifAvailable: true }` acquisition. */
+export interface CoLocatedIfAvailableLockManager {
+  request(
+    name: string,
+    options: { readonly ifAvailable: true },
+    callback: (lock: unknown) => Promise<void> | void,
+  ): Promise<void>;
+}
+
+function resolveNavigatorLocksRequest(): {
+  readonly locks: object;
+  readonly requestFn: (...args: unknown[]) => unknown;
+} | null {
   const nav = Reflect.get(globalThis, "navigator");
   const locks =
     typeof nav === "object" && nav !== null ? Reflect.get(nav, "locks") : null;
@@ -75,13 +87,40 @@ export function resolveDefaultLocks(): CoLocatedLockManager {
     const requestFn = Reflect.get(locks, "request");
     if (typeof requestFn === "function") {
       return {
-        request(name, callback) {
-          return Promise.resolve(
-            Reflect.apply(requestFn, locks, [name, callback]),
-          ).then(() => undefined);
-        },
+        locks,
+        requestFn: requestFn as (...args: unknown[]) => unknown,
       };
     }
+  }
+  return null;
+}
+
+export function resolveOptionalIfAvailableLocks(): CoLocatedIfAvailableLockManager | null {
+  const resolved = resolveNavigatorLocksRequest();
+  if (!resolved) return null;
+  return {
+    request(name, options, callback) {
+      return Promise.resolve(
+        Reflect.apply(resolved.requestFn, resolved.locks, [
+          name,
+          options,
+          callback,
+        ]),
+      ).then(() => undefined);
+    },
+  };
+}
+
+export function resolveDefaultLocks(): CoLocatedLockManager {
+  const resolved = resolveNavigatorLocksRequest();
+  if (resolved) {
+    return {
+      request(name, callback) {
+        return Promise.resolve(
+          Reflect.apply(resolved.requestFn, resolved.locks, [name, callback]),
+        ).then(() => undefined);
+      },
+    };
   }
   throw new Error(
     "Web Locks API (navigator.locks) is required for multi-tab engine worker coordination.",

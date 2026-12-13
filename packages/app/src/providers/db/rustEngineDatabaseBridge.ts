@@ -288,12 +288,24 @@ export function useRustEngineDatabaseBridge(
 
   const purgeWorker = useCallback(
     async (current: () => boolean = () => true) => {
+      if (!current()) return;
       const snapshot = engineHost.getHostSnapshot();
-      const hadDatabase =
-        snapshot.engineState.status !== "idle" ||
-        snapshot.lifecycle.activeDbName !== null;
+      if (snapshot.engineState.status !== "idle") {
+        await engineHost.deleteDatabase(current);
+        if (current()) logActions?.log("Local database wiped");
+        return;
+      }
+      // Engine is idle (e.g. locked or closed after `close_engine`), so its
+      // active target was cleared; fall back to deleting the active identity's
+      // persisted vault directly via the host so forced-logout wipes while
+      // locked never leave encrypted data on disk.
+      const activeFp = snapshot.lifecycle.activeSigningFingerprint;
+      if (activeFp !== null) {
+        await engineHost.purgeIdentityDatabase(activeFp);
+        if (current()) logActions?.log("Local database wiped");
+        return;
+      }
       await engineHost.deleteDatabase(current);
-      if (hadDatabase && current()) logActions?.log("Local database wiped");
     },
     [engineHost, logActions],
   );

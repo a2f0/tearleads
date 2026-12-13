@@ -7,6 +7,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import {
   type EngineLiveSyncTarget,
   INITIAL_ENGINE_LIVE_SYNC_STATE,
@@ -19,6 +20,98 @@ import {
 } from "./useEngineLiveSync";
 
 afterEach(cleanup);
+
+function LiveSyncHarness({
+  input,
+}: {
+  readonly input: UseEngineLiveSyncInput;
+}) {
+  useEngineLiveSync(input);
+  return null;
+}
+
+function makeLiveSyncFixture(options?: {
+  readonly failFirstStart?: boolean;
+  readonly startRetryBaseDelayMs?: number;
+}) {
+  const dispatched: EngineClientCommand[] = [];
+  let emitSyncError: ((message: string) => void) | undefined;
+  const loggedErrors: string[] = [];
+  let startAttempts = 0;
+
+  const { client: baseClient } = createFakeEngineClient({
+    async dispatch(command) {
+      dispatched.push(command);
+      if (command.method === "syncStart") {
+        startAttempts += 1;
+        if (options?.failFirstStart && startAttempts === 1) {
+          throw new Error("transient network glitch");
+        }
+      }
+      return {
+        kind: "syncStatus",
+        status: {
+          authenticated: true,
+          credentialsInstalled: command.method === "syncInstallCredentials",
+          effects: [],
+          lastWorkflowResult: null,
+          lifecycle: command.method === "syncLogout" ? "logged_out" : "active",
+          pendingAttachmentSyncs: [],
+          pendingDocumentSyncs: [],
+          pendingHttpRequestId: null,
+          primaryAttention: null,
+          realtimeState: "disconnected",
+          treeReady: false,
+        },
+      };
+    },
+  });
+  const client: EngineClient = {
+    ...baseClient,
+    onSyncError(listener) {
+      emitSyncError = listener;
+      return () => {
+        emitSyncError = undefined;
+      };
+    },
+  };
+
+  const signingKeyPair = generateSigningSeedAndKeyPair();
+  const kemKeyPair = generateKemSeedAndKeyPair();
+  const baseInput: UseEngineLiveSyncInput = {
+    apiBaseUrl: "https://api.tearleads.com/v1",
+    authToken: "token-a",
+    crypto: {
+      artifactSigner: null,
+      encapsulationKeyPair: kemKeyPair,
+      signingFingerprint: "fp-user-1",
+      signingKeyPair,
+      userEncryptionSecretKeys: [kemKeyPair.secretKey],
+    },
+    enabled: true,
+    engineClient: client,
+    isAuthenticated: true,
+    logError: (msg) =>
+      loggedErrors.push(msg instanceof Error ? msg.message : msg),
+    online: true,
+    organizationId: "org-1",
+    signingFingerprint: "fp-user-1",
+    ...(options?.startRetryBaseDelayMs !== undefined
+      ? { startRetryBaseDelayMs: options.startRetryBaseDelayMs }
+      : {}),
+    syncEnabled: true,
+    userId: "user-1",
+  };
+
+  return {
+    baseInput,
+    dispatched,
+    emitError: (msg: string) => emitSyncError?.(msg),
+    kemKeyPair,
+    loggedErrors,
+    signingKeyPair,
+  };
+}
 
 function makeTarget(
   overrides: Partial<EngineLiveSyncTarget> = {},
@@ -117,84 +210,19 @@ test("resolveCanonicalApiOrigin normalizes absolute and origin-relative API URLs
 });
 
 test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving live keys), syncSetSession, onSyncError, and syncLogout", async () => {
-  const dispatched: EngineClientCommand[] = [];
-  let emitSyncError: ((message: string) => void) | undefined;
-  const loggedErrors: string[] = [];
-
-  const client: EngineClient = {
-    async close() {},
-    async dispatch(command) {
-      dispatched.push(command);
-      return {
-        kind: "syncStatus",
-        status: {
-          authenticated: true,
-          credentialsInstalled: command.method === "syncInstallCredentials",
-          effects: [],
-          lastWorkflowResult: null,
-          lifecycle: command.method === "syncLogout" ? "logged_out" : "active",
-          pendingAttachmentSyncs: [],
-          pendingDocumentSyncs: [],
-          pendingHttpRequestId: null,
-          primaryAttention: null,
-          realtimeState: "disconnected",
-          treeReady: false,
-        },
-      };
-    },
-    async getRevisions() {
-      return [];
-    },
-    getSnapshot() {
-      throw new Error("not used");
-    },
-    onSyncError(listener) {
-      emitSyncError = listener;
-      return () => {
-        emitSyncError = undefined;
-      };
-    },
-    onSyncStatus: () => () => undefined,
-    async refreshSlice() {
-      throw new Error("not used");
-    },
-    subscribe: () => () => undefined,
-  };
-
-  const signingKeyPair = generateSigningSeedAndKeyPair();
-  const kemKeyPair = generateKemSeedAndKeyPair();
+  const {
+    baseInput,
+    dispatched,
+    emitError,
+    kemKeyPair,
+    loggedErrors,
+    signingKeyPair,
+  } = makeLiveSyncFixture();
   const expectedKemFp = await toFingerprint(kemKeyPair.publicKey);
   const signingSecretBefore = signingKeyPair.signingPrivateKey.slice();
   const kemSecretBefore = kemKeyPair.secretKey.slice();
 
-  function Harness({ input }: { readonly input: UseEngineLiveSyncInput }) {
-    useEngineLiveSync(input);
-    return null;
-  }
-
-  const baseInput: UseEngineLiveSyncInput = {
-    apiBaseUrl: "https://api.tearleads.com/v1",
-    authToken: "token-a",
-    crypto: {
-      artifactSigner: null,
-      encapsulationKeyPair: kemKeyPair,
-      signingFingerprint: "fp-user-1",
-      signingKeyPair,
-      userEncryptionSecretKeys: [kemKeyPair.secretKey],
-    },
-    enabled: true,
-    engineClient: client,
-    isAuthenticated: true,
-    logError: (msg) =>
-      loggedErrors.push(msg instanceof Error ? msg.message : msg),
-    online: true,
-    organizationId: "org-1",
-    signingFingerprint: "fp-user-1",
-    syncEnabled: true,
-    userId: "user-1",
-  };
-
-  const view = render(<Harness input={baseInput} />);
+  const view = render(<LiveSyncHarness input={baseInput} />);
 
   await waitFor(() => {
     expect(dispatched.map((c) => c.method)).toEqual([
@@ -216,11 +244,7 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   if (credsCmd?.method === "syncInstallCredentials") {
     expect(credsCmd.credentials.author.organizationId).toBe("org-1");
     expect(credsCmd.credentials.author.signerPublicKeyBase64).toBe(
-      bytesToBase64(
-        signingSecretBefore.length > 0
-          ? signingKeyPair.signingPublicKey
-          : new Uint8Array(),
-      ),
+      bytesToBase64(signingKeyPair.signingPublicKey),
     );
     expect(
       credsCmd.credentials.callerKeys?.userSecretKeysByFingerprint?.[
@@ -234,12 +258,14 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
 
   // Push sync errors route to logError.
   act(() => {
-    emitSyncError?.("ws backoff exceeded");
+    emitError("ws backoff exceeded");
   });
   expect(loggedErrors).toContain("Rust engine sync error: ws backoff exceeded");
 
   // Token refresh sends syncSetSession without restarting.
-  view.rerender(<Harness input={{ ...baseInput, authToken: "token-b" }} />);
+  view.rerender(
+    <LiveSyncHarness input={{ ...baseInput, authToken: "token-b" }} />,
+  );
   await waitFor(() => {
     expect(dispatched.map((c) => c.method)).toEqual([
       "syncStart",
@@ -253,7 +279,7 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   if (!baseCrypto) return;
   const deviceKeyPair = generateSigningSeedAndKeyPair();
   view.rerender(
-    <Harness
+    <LiveSyncHarness
       input={{
         ...baseInput,
         authToken: "token-b",
@@ -284,10 +310,32 @@ test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving
   }
 
   // Disabling sync stops live sync via syncLogout.
-  view.rerender(<Harness input={{ ...baseInput, syncEnabled: false }} />);
+  view.rerender(
+    <LiveSyncHarness input={{ ...baseInput, syncEnabled: false }} />,
+  );
   await waitFor(() => {
     expect(dispatched.at(-1)?.method).toBe("syncLogout");
   });
+
+  view.unmount();
+});
+
+test("useEngineLiveSync retries after a transient syncStart failure and installs credentials once recovered", async () => {
+  const { baseInput, dispatched, loggedErrors } = makeLiveSyncFixture({
+    failFirstStart: true,
+    startRetryBaseDelayMs: 10,
+  });
+
+  const view = render(<LiveSyncHarness input={baseInput} />);
+
+  await waitFor(() => {
+    expect(dispatched.map((c) => c.method)).toEqual([
+      "syncStart",
+      "syncStart",
+      "syncInstallCredentials",
+    ]);
+  });
+  expect(loggedErrors).toContain("Failed to start Rust engine sync");
 
   view.unmount();
 });

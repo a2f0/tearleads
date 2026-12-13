@@ -19,6 +19,7 @@ import {
 import type { AppRuntimeEngineKeyResolver } from "./appRuntimeEngineKeys";
 import type { AppRuntimeEvent } from "./appRuntimeMachine";
 import type { EngineHostContextValue } from "./EngineProvider";
+import { scopeKeyForIdentity } from "./engineProviderTeardown";
 
 const STORAGE_WIPE_ROUNDTRIP_TIMEOUT_MS = 15_000;
 
@@ -49,13 +50,6 @@ export interface BridgeDynamicRefs {
   readonly wipeOpfs: MutableRefObject<
     (() => Promise<WipeOpfsStorageResult>) | undefined
   >;
-}
-
-function scopeKeyForIdentity(
-  namespace: string | null,
-  signingFingerprint: string,
-): string {
-  return namespace ? `${namespace}:${signingFingerprint}` : signingFingerprint;
 }
 
 function peerSeedScopeForNamespace(namespace: string | null): string {

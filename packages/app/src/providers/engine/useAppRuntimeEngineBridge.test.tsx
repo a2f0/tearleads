@@ -412,6 +412,7 @@ test("useAppRuntimeEngineBridge handles delayed client commit and logs close() r
     const noop = () => undefined;
     const lifecycle = {
       activeDbName: null,
+      activeSigningFingerprint: null,
       hasLifecycleOwner: false,
       runtimeState: null,
     };

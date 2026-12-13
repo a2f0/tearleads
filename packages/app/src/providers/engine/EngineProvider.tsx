@@ -274,7 +274,6 @@ export function EngineProvider({ children }: PropsWithChildren) {
   });
   const { deleteDatabase, purgeIdentityDatabase } = useEngineDeleteActions({
     applyEvent,
-    close,
     deleteViaHost,
     localIdentityNamespace,
     refs,

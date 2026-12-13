@@ -228,3 +228,81 @@ test("EngineProvider wires deleteDatabase, purgeIdentityDatabase (active and uno
 
   view.unmount();
 });
+
+test("EngineProvider tracks opening-state deleteDatabase as deleting and blocks concurrent open until host delete finishes", async () => {
+  const events: string[] = [];
+  let resolveFirstOpen!: (client: EngineClient) => void;
+  let resolveHostDelete!: () => void;
+  let openCalls = 0;
+  const firstClient = makeFakeClient();
+  const secondClient = makeFakeClient();
+
+  const { captured, view } = renderEngineHost(
+    createHostConfigForTest({
+      apiBaseUrl: "http://localhost:3001",
+      createEngineClient: () => {
+        openCalls += 1;
+        events.push(`open:${openCalls}`);
+        if (openCalls === 1) {
+          return new Promise<EngineClient>((resolve) => {
+            resolveFirstOpen = resolve;
+          });
+        }
+        return Promise.resolve(secondClient.client);
+      },
+      deleteEngineDatabase: () => {
+        events.push("delete-start");
+        return new Promise<void>((resolve) => {
+          resolveHostDelete = () => {
+            events.push("delete-done");
+            resolve();
+          };
+        });
+      },
+      wsUrl: "ws://localhost:3001/events",
+    }),
+  );
+
+  let firstOpenPromise: Promise<EngineClient> | undefined;
+  const raceOptions = {
+    dbName: "/app-identity-fp-race.db",
+    key: "k-race",
+    persistence: "opfs-sahpool" as const,
+    scopeKey: "fp-race",
+  };
+  await act(async () => {
+    firstOpenPromise = captured.host?.open(raceOptions);
+  });
+  expect(captured.host?.state.status).toBe("opening");
+
+  let deletePromise: Promise<void> | undefined;
+  act(() => {
+    deletePromise = captured.host?.deleteDatabase();
+  });
+  expect(captured.host?.state.status).toBe("deleting");
+
+  // Late first open resolves and closes cleanly before host delete runs.
+  await act(async () => {
+    resolveFirstOpen(firstClient.client);
+    await expect(firstOpenPromise).rejects.toThrow("superseded");
+  });
+  expect(firstClient.closed()).toBe(true);
+  expect(events).toEqual(["open:1", "delete-start"]);
+
+  // A concurrent open waits behind the in-flight host delete.
+  let secondOpenPromise: Promise<EngineClient> | undefined;
+  act(() => {
+    secondOpenPromise = captured.host?.open(raceOptions);
+  });
+  expect(openCalls).toBe(1);
+
+  await act(async () => {
+    resolveHostDelete();
+    await deletePromise;
+    await secondOpenPromise;
+  });
+  expect(events).toEqual(["open:1", "delete-start", "delete-done", "open:2"]);
+  expect(captured.host?.client).toBe(secondClient.client);
+
+  view.unmount();
+});

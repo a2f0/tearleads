@@ -143,8 +143,10 @@ function makeStreamingBackupClient(options?: {
   return { client, commands, restoredChunks };
 }
 
-test("useLocalBackupOperations streams export and multi-chunk restore through EngineClient in rust-engine mode", async () => {
-  const fake = makeStreamingBackupClient();
+async function renderBackupHarness(
+  fake: ReturnType<typeof makeStreamingBackupClient>,
+  apiBaseUrl: string,
+) {
   const captured: {
     backup: ReturnType<typeof useLocalBackupOperations> | null;
     generateKey: (() => Promise<boolean>) | null;
@@ -157,7 +159,7 @@ test("useLocalBackupOperations streams export and multi-chunk restore through En
   }
 
   const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "https://api.tearleads.com/v1",
+    apiBaseUrl,
     createBlobStore: () => createMemoryBlobStore(),
     createEngineClient: async () => fake.client,
     disableLocalIdentityPersistence: true,
@@ -165,7 +167,7 @@ test("useLocalBackupOperations streams export and multi-chunk restore through En
       databasePersistence: "memory",
       requestPersistentStorage: false,
     },
-    wsUrl: "wss://api.tearleads.com/events",
+    wsUrl: apiBaseUrl.replace(/^http/, "ws"),
   });
 
   const view = render(
@@ -184,9 +186,17 @@ test("useLocalBackupOperations streams export and multi-chunk restore through En
   await waitFor(() => {
     expect(fake.commands.some((c) => c.method === "migrateSchema")).toBe(true);
   });
-
   const backup = captured.backup;
   expect(backup).not.toBeNull();
+  return { backup, view };
+}
+
+test("useLocalBackupOperations streams export and multi-chunk restore through EngineClient in rust-engine mode", async () => {
+  const fake = makeStreamingBackupClient();
+  const { backup, view } = await renderBackupHarness(
+    fake,
+    "https://api.tearleads.com/v1",
+  );
   if (!backup) return;
 
   // Unencrypted streaming export passes allowUnencrypted: true and reassembles chunks.
@@ -253,48 +263,10 @@ test("useLocalBackupOperations calls abortBackupSession when streaming export or
     failOnAppendChunkIndex: 0,
     failOnReadChunkIndex: 1,
   });
-  const captured: {
-    backup: ReturnType<typeof useLocalBackupOperations> | null;
-    generateKey: (() => Promise<boolean>) | null;
-  } = { backup: null, generateKey: null };
-
-  function Probe() {
-    captured.backup = useLocalBackupOperations();
-    captured.generateKey = useIdentity().generateKey;
-    return null;
-  }
-
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createBlobStore: () => createMemoryBlobStore(),
-    createEngineClient: async () => fake.client,
-    disableLocalIdentityPersistence: true,
-    storagePersistence: {
-      databasePersistence: "memory",
-      requestPersistentStorage: false,
-    },
-    wsUrl: "ws://localhost:3001/events",
-  });
-
-  const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="rust-engine"
-      hostConfig={hostConfig}
-    >
-      <Probe />
-    </AppRuntimeProvider>,
+  const { backup, view } = await renderBackupHarness(
+    fake,
+    "http://localhost:3001",
   );
-
-  await act(async () => {
-    await captured.generateKey?.();
-  });
-  await waitFor(() => {
-    expect(fake.commands.some((c) => c.method === "migrateSchema")).toBe(true);
-  });
-
-  const backup = captured.backup;
-  expect(backup).not.toBeNull();
   if (!backup) return;
 
   await expect(

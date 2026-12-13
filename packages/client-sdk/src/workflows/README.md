@@ -645,9 +645,12 @@ moves. Refusal state surfaces through `PendingWriteQueueItem` (`category`,
 
 The root entry point also exports the host-agnostic reactive
 [`EngineClient`](../engine/engineClientTypes.ts) (`createEngineClient`,
-`createWorkerEngineTransport`, `createDirectEngineTransport`,
-`createRemoteEngineTransport`, `deriveRemoteEngineBlobKey`) over the Rust
-engine ViewModel slice protocol, keeping worker, remote native bridge, and
-in-process native hosts behind one command and slice-subscription contract.
+`createBrowserRustEngineClient`, `createWorkerEngineTransport`,
+`createDirectEngineTransport`, `createRemoteEngineTransport`,
+`deriveRemoteEngineBlobKey`) over the Rust engine ViewModel slice protocol,
+keeping worker, remote native bridge, and in-process native hosts behind one
+command and slice-subscription contract; `@tearleads/client-sdk/sqlite`
+exports `deleteBrowserRustEngineDatabase` (and
+`DeleteBrowserRustEngineDatabaseOptions`) for unopened OPFS vault purges.
 
 [file-1]: ../../../../formal/tla/local-trust/ContainerMoveReplay.tla

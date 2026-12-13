@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isNativeLibraryAvailable } from "@tearleads/core/native";
@@ -257,6 +257,22 @@ describe("NativeEngineManager (stub backend)", () => {
       }),
     ).toEqual({ ok: true });
 
+    const vaultFiles = (name: string) => {
+      const hash = createHash("sha256").update(name, "utf8").digest("hex");
+      return {
+        blobDir: join(engineDir, `${hash}.blobs`),
+        dbFile: join(engineDir, `${hash}.sqlite3`),
+      };
+    };
+    const active = vaultFiles("active-identity");
+    const inactive = vaultFiles("inactive-identity");
+    for (const target of [active, inactive]) {
+      await writeFile(target.dbFile, "db-bytes");
+      await writeFile(join(target.blobDir, "blob.bin"), "blob-bytes");
+    }
+    expect(existsSync(inactive.dbFile)).toBe(true);
+    expect(existsSync(inactive.blobDir)).toBe(true);
+
     // Delete inactive-identity from a fresh connection ID using params.dbName.
     expect(
       await manager.handleRequest({
@@ -265,6 +281,10 @@ describe("NativeEngineManager (stub backend)", () => {
         params: { dbName: "inactive-identity" },
       }),
     ).toEqual({ ok: true });
+    expect(existsSync(inactive.dbFile)).toBe(false);
+    expect(existsSync(inactive.blobDir)).toBe(false);
+    expect(existsSync(active.dbFile)).toBe(true);
+    expect(existsSync(active.blobDir)).toBe(true);
 
     // Active connection stays open and callable.
     expect(

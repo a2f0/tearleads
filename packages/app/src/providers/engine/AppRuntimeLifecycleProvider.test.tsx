@@ -2,10 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import {
   createMemoryBlobStore,
   type EngineClient,
-  type EngineSliceId,
-  type EngineSliceView,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
@@ -23,13 +22,8 @@ function makeFakeEngineClient(): {
   readonly dispatchedMethods: Array<string>;
   closed: () => boolean;
 } {
-  let isClosed = false;
   const dispatchedMethods: Array<string> = [];
-  const cachedLoadingViews = new Map<EngineSliceId, EngineSliceView>();
-  const client: EngineClient = {
-    async close() {
-      isClosed = true;
-    },
+  const handle = createFakeEngineClient({
     async dispatch(command) {
       dispatchedMethods.push(command.method);
       if (command.method === "migrateSchema") {
@@ -40,31 +34,8 @@ function makeFakeEngineClient(): {
       }
       throw new Error(`unexpected command: ${command.method}`);
     },
-    async getRevisions() {
-      return [];
-    },
-    getSnapshot<K extends EngineSliceId>(slice: K): EngineSliceView<K> {
-      let view = cachedLoadingViews.get(slice);
-      if (!view) {
-        view = {
-          error: null,
-          revision: null,
-          slice,
-          state: null,
-          status: "loading",
-        };
-        cachedLoadingViews.set(slice, view);
-      }
-      return view as EngineSliceView<K>;
-    },
-    onSyncError: () => () => undefined,
-    onSyncStatus: () => () => undefined,
-    async refreshSlice() {
-      throw new Error("not used in lifecycle test");
-    },
-    subscribe: () => () => undefined,
-  };
-  return { client, closed: () => isClosed, dispatchedMethods };
+  });
+  return { client: handle.client, closed: handle.closed, dispatchedMethods };
 }
 
 function renderRustLifecycleProbe(

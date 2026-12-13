@@ -112,14 +112,20 @@ async function deleteActiveReadyClient(input: {
 
 async function performDeleteDatabase(input: {
   readonly applyEvent: ApplyEngineEvent;
-  readonly close: () => Promise<void>;
   readonly current: (() => boolean) | undefined;
   readonly deleteViaHost: DeleteViaHostFn;
   readonly refs: EngineProviderRefs;
+  readonly resolveKey?: (() => Promise<string | undefined>) | undefined;
   readonly setWaitingSafely: (waiting: boolean) => void;
 }): Promise<void> {
-  const { applyEvent, close, current, deleteViaHost, refs, setWaitingSafely } =
-    input;
+  const {
+    applyEvent,
+    current,
+    deleteViaHost,
+    refs,
+    resolveKey,
+    setWaitingSafely,
+  } = input;
   if (current && !current()) return;
   const tracker = refs.teardownRef.current;
   const snapshot = refs.stateRef.current;
@@ -139,7 +145,7 @@ async function performDeleteDatabase(input: {
     const operation = deleteActiveReadyClient({
       activeClient: snapshot.client,
       activeTarget: snapshot.target,
-      deleteViaHost,
+      deleteViaHost: (target) => deleteViaHost(target, resolveKey),
       tracker,
     }).finally(() => {
       applyEvent({ requestId, type: "DELETE_FINISHED" });
@@ -148,11 +154,28 @@ async function performDeleteDatabase(input: {
     return;
   }
   if (snapshot.status === "opening" || snapshot.status === "error") {
-    await close();
-    if (current && !current()) return;
-    if (snapshot.target && snapshot.target.persistence !== "memory") {
-      await deleteViaHost(snapshot.target);
-    }
+    const requestId = refs.requestIdRef.current + 1;
+    refs.requestIdRef.current = requestId;
+    setWaitingSafely(false);
+    // Capture prior teardowns / superseded open cleanup before registering this
+    // tracked delete operation so `trackTeardown` never awaits itself, while
+    // `DELETE_STARTED` blocks any concurrent `open()` until deletion finishes.
+    const priorTeardowns = tracker.awaitPendingTeardowns();
+    applyEvent({
+      requestId,
+      ...(snapshot.target ? { target: snapshot.target } : {}),
+      type: "DELETE_STARTED",
+    });
+    const operation = (async () => {
+      await priorTeardowns;
+      if (current && !current()) return;
+      if (snapshot.target && snapshot.target.persistence !== "memory") {
+        await deleteViaHost(snapshot.target, resolveKey);
+      }
+    })().finally(() => {
+      applyEvent({ requestId, type: "DELETE_FINISHED" });
+    });
+    await tracker.trackTeardown(operation);
     return;
   }
   await tracker.awaitPendingTeardowns();
@@ -228,7 +251,6 @@ export function useEngineOpenAction(input: {
 
 export function useEngineDeleteActions(input: {
   readonly applyEvent: ApplyEngineEvent;
-  readonly close: () => Promise<void>;
   readonly deleteViaHost: DeleteViaHostFn;
   readonly localIdentityNamespace: string | undefined;
   readonly refs: EngineProviderRefs;
@@ -237,7 +259,6 @@ export function useEngineDeleteActions(input: {
 }) {
   const {
     applyEvent,
-    close,
     deleteViaHost,
     localIdentityNamespace,
     refs,
@@ -249,13 +270,12 @@ export function useEngineDeleteActions(input: {
     (current?: () => boolean) =>
       performDeleteDatabase({
         applyEvent,
-        close,
         current,
         deleteViaHost,
         refs,
         setWaitingSafely,
       }),
-    [applyEvent, close, deleteViaHost, refs, setWaitingSafely],
+    [applyEvent, deleteViaHost, refs, setWaitingSafely],
   );
 
   const purgeIdentityDatabase = useCallback(
@@ -271,8 +291,20 @@ export function useEngineDeleteActions(input: {
         signingFingerprint,
       );
       const snapshot = refs.stateRef.current;
-      if (snapshot.status === "ready" && snapshot.target?.dbName === dbName) {
-        await deleteDatabase();
+      if (
+        (snapshot.status === "ready" ||
+          snapshot.status === "opening" ||
+          snapshot.status === "error") &&
+        snapshot.target?.dbName === dbName
+      ) {
+        await performDeleteDatabase({
+          applyEvent,
+          current: undefined,
+          deleteViaHost,
+          refs,
+          resolveKey: options?.resolveKey,
+          setWaitingSafely,
+        });
         return;
       }
       if (
@@ -283,22 +315,18 @@ export function useEngineDeleteActions(input: {
           Promise.resolve());
         return;
       }
-      if (snapshot.status === "opening" && snapshot.target?.dbName === dbName) {
-        await close();
-      } else {
-        await refs.teardownRef.current.awaitPendingTeardowns();
-      }
+      await refs.teardownRef.current.awaitPendingTeardowns();
       await deleteViaHost(
         { dbName, persistence, scopeKey },
         options?.resolveKey,
       );
     },
     [
-      close,
-      deleteDatabase,
+      applyEvent,
       deleteViaHost,
       localIdentityNamespace,
       refs,
+      setWaitingSafely,
       storagePersistence,
     ],
   );

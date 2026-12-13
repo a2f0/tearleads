@@ -87,8 +87,11 @@ async function resolveBackupRuntime(input: {
     throw new Error("Local identity changed during backup or restore.");
   }
 
-  const activeEngineClient = resolveActiveEngineClient(engineHost);
-  if (activeEngineClient) {
+  if (database.rustEngineBacked) {
+    const activeEngineClient = resolveActiveEngineClient(engineHost);
+    if (!activeEngineClient) {
+      throw new Error("Rust engine client is not ready for backup or restore.");
+    }
     const trustDomain = hostConfig
       ? (resolveCanonicalApiOrigin(hostConfig.apiBaseUrl) ?? undefined)
       : undefined;
@@ -99,9 +102,6 @@ async function resolveBackupRuntime(input: {
       signingFingerprint,
       trustDomain,
     };
-  }
-  if (database.rustEngineBacked) {
-    throw new Error("Rust engine client is not ready for backup or restore.");
   }
 
   return {
@@ -164,6 +164,10 @@ export function useLocalBackupOperations() {
     }: RestoreLocalBackupInput): Promise<BackupSummary> => {
       const runtime = await resolveRuntime();
       if (runtime.mode === "rust-engine") {
+        // The Rust engine records `security_incidents` directly inside SQLite
+        // using `trustDomain` on purge-checkpoint conflicts; like the legacy
+        // `restoreLocalBackupFromSource` path, `signingFingerprint` is source
+        // metadata rather than a cross-identity rejection gate.
         return restoreLocalBackupViaEngineClient(runtime.engineClient, {
           onProgress,
           password,

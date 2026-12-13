@@ -97,7 +97,19 @@ describe("createWebEngineClient", () => {
       configurable: true,
       value: {
         locks: {
-          request: (_name: string, callback: () => Promise<void>) => callback(),
+          request: (
+            name: string,
+            optionsOrCallback:
+              | { readonly ifAvailable?: boolean }
+              | ((lock: unknown) => Promise<void>),
+            maybeCallback?: (lock: unknown) => Promise<void>,
+          ) => {
+            const cb =
+              typeof optionsOrCallback === "function"
+                ? optionsOrCallback
+                : maybeCallback;
+            return cb?.({ name });
+          },
         },
       },
       writable: true,

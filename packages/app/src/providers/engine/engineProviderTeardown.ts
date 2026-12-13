@@ -8,6 +8,7 @@ import type {
 
 export interface EngineLifecycleSnapshot {
   readonly activeDbName: string | null;
+  readonly activeSigningFingerprint: string | null;
   readonly hasLifecycleOwner: boolean;
   readonly runtimeState: AppRuntimeState | null;
 }
@@ -28,6 +29,7 @@ export interface EngineLifecycleControls {
 
 export const INITIAL_LIFECYCLE_SNAPSHOT: EngineLifecycleSnapshot = {
   activeDbName: null,
+  activeSigningFingerprint: null,
   hasLifecycleOwner: false,
   runtimeState: null,
 };
@@ -38,13 +40,14 @@ export function sameLifecycleSnapshot(
 ): boolean {
   return (
     a.activeDbName === b.activeDbName &&
+    a.activeSigningFingerprint === b.activeSigningFingerprint &&
     a.hasLifecycleOwner === b.hasLifecycleOwner &&
     a.runtimeState === b.runtimeState
   );
 }
 
 export function scopeKeyForIdentity(
-  namespace: string | undefined,
+  namespace: string | null | undefined,
   signingFingerprint: string,
 ): string {
   return namespace ? `${namespace}:${signingFingerprint}` : signingFingerprint;
@@ -168,10 +171,17 @@ export async function deleteEngineTargetViaHost(input: {
       "Deleting an unopened Rust engine database is unavailable in this host configuration.",
     );
   }
-  const key =
-    target.persistence !== "memory" && resolveKey
-      ? await resolveKey()
-      : undefined;
+  let key: string | undefined;
+  if (target.persistence !== "memory" && resolveKey) {
+    try {
+      key = await resolveKey();
+    } catch {
+      // Web OPFS and Electrobun delete persistent vaults by dbName without a
+      // key (including while the local keyring is locked). Native hosts that
+      // require a cipher key (e.g. Capacitor) fail loudly when `key` is absent.
+      key = undefined;
+    }
+  }
   await deleteEngineDatabase({
     dbName: target.dbName,
     ...(key !== undefined ? { key } : {}),

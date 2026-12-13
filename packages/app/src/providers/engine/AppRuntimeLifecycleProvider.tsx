@@ -78,36 +78,43 @@ function useRustEnginePersistentStorageRequest(
   }, [engineRuntimeMode, log, persistencePolicy]);
 }
 
+interface EngineLifecyclePublisherInput {
+  readonly activeDbName: string | null;
+  readonly activeSigningFingerprint: string | null;
+  readonly engineRuntimeMode: AppEngineRuntimeMode;
+  readonly publishLifecycle:
+    | EngineHostContextValue["publishLifecycle"]
+    | undefined;
+  readonly resolveSqliteKey: (() => Promise<string | undefined>) | null;
+}
+
 interface LifecyclePublisherRefs {
   activeDbName: string | null;
+  activeSigningFingerprint: string | null;
   engineRuntimeMode: AppEngineRuntimeMode;
   publishLifecycle: EngineHostContextValue["publishLifecycle"] | undefined;
   resolveSqliteKey: (() => Promise<string | undefined>) | null;
   retry: () => void;
 }
 
-function useEngineLifecyclePublisher(input: {
-  readonly activeDbName: string | null;
-  readonly engineRuntimeMode: AppEngineRuntimeMode;
-  readonly publishLifecycle:
-    | EngineHostContextValue["publishLifecycle"]
-    | undefined;
-  readonly resolveSqliteKey: (() => Promise<string | undefined>) | null;
-}) {
+function useEngineLifecyclePublisher(input: EngineLifecyclePublisherInput) {
   const {
     activeDbName,
+    activeSigningFingerprint,
     engineRuntimeMode,
     publishLifecycle,
     resolveSqliteKey,
   } = input;
   const refs = useRef<LifecyclePublisherRefs>({
     activeDbName,
+    activeSigningFingerprint,
     engineRuntimeMode,
     publishLifecycle,
     resolveSqliteKey,
     retry: () => undefined,
   });
   refs.current.activeDbName = activeDbName;
+  refs.current.activeSigningFingerprint = activeSigningFingerprint;
   refs.current.engineRuntimeMode = engineRuntimeMode;
   refs.current.publishLifecycle = publishLifecycle;
   refs.current.resolveSqliteKey = resolveSqliteKey;
@@ -121,6 +128,7 @@ function useEngineLifecyclePublisher(input: {
       cur.publishLifecycle(
         {
           activeDbName: cur.activeDbName,
+          activeSigningFingerprint: cur.activeSigningFingerprint,
           hasLifecycleOwner: true,
           runtimeState: nextState,
         },
@@ -133,18 +141,15 @@ function useEngineLifecyclePublisher(input: {
   return { onStateChange, refs };
 }
 
-function useCommitEngineLifecycleSnapshot(input: {
-  readonly activeDbName: string | null;
-  readonly engineRuntimeMode: AppEngineRuntimeMode;
-  readonly publishLifecycle:
-    | EngineHostContextValue["publishLifecycle"]
-    | undefined;
-  readonly refs: { current: LifecyclePublisherRefs };
-  readonly resolveSqliteKey: (() => Promise<string | undefined>) | null;
-  readonly value: AppRuntimeLifecycleContextValue;
-}): void {
+function useCommitEngineLifecycleSnapshot(
+  input: EngineLifecyclePublisherInput & {
+    readonly refs: { current: LifecyclePublisherRefs };
+    readonly value: AppRuntimeLifecycleContextValue;
+  },
+): void {
   const {
     activeDbName,
+    activeSigningFingerprint,
     engineRuntimeMode,
     publishLifecycle,
     refs,
@@ -157,17 +162,28 @@ function useCommitEngineLifecycleSnapshot(input: {
     if (!publishLifecycle) return;
     if (engineRuntimeMode !== "rust-engine") {
       publishLifecycle(
-        { activeDbName: null, hasLifecycleOwner: false, runtimeState: null },
+        {
+          activeDbName: null,
+          activeSigningFingerprint: null,
+          hasLifecycleOwner: false,
+          runtimeState: null,
+        },
         { resolveSqliteKey: null, retry: null },
       );
       return;
     }
     publishLifecycle(
-      { activeDbName, hasLifecycleOwner: true, runtimeState: value.state },
+      {
+        activeDbName,
+        activeSigningFingerprint,
+        hasLifecycleOwner: true,
+        runtimeState: value.state,
+      },
       { resolveSqliteKey, retry: value.retry },
     );
   }, [
     activeDbName,
+    activeSigningFingerprint,
     engineRuntimeMode,
     publishLifecycle,
     resolveSqliteKey,
@@ -178,7 +194,12 @@ function useCommitEngineLifecycleSnapshot(input: {
   useEffect(
     () => () => {
       publishLifecycle?.(
-        { activeDbName: null, hasLifecycleOwner: false, runtimeState: null },
+        {
+          activeDbName: null,
+          activeSigningFingerprint: null,
+          hasLifecycleOwner: false,
+          runtimeState: null,
+        },
         { resolveSqliteKey: null, retry: null },
       );
     },
@@ -267,12 +288,14 @@ export function AppRuntimeLifecycleProvider({
   const activeDbName = signingFingerprint
     ? sqliteDbNameForSigningFingerprint(signingFingerprint)
     : null;
-  const publisher = useEngineLifecyclePublisher({
+  const lifecycleInput = {
     activeDbName,
+    activeSigningFingerprint: signingFingerprint,
     engineRuntimeMode,
     publishLifecycle: engineHost?.publishLifecycle,
     resolveSqliteKey,
-  });
+  };
+  const publisher = useEngineLifecyclePublisher(lifecycleInput);
   const value = useAppRuntimeEngineBridge({
     bootstrapSystem:
       engineRuntimeMode === "rust-engine"
@@ -295,11 +318,8 @@ export function AppRuntimeLifecycleProvider({
     systemBootstrapStatus: systemBootstrap.status,
   });
   useCommitEngineLifecycleSnapshot({
-    activeDbName,
-    engineRuntimeMode,
-    publishLifecycle: engineHost?.publishLifecycle,
+    ...lifecycleInput,
     refs: publisher.refs,
-    resolveSqliteKey,
     value,
   });
   useAppEngineLiveSyncBridge({

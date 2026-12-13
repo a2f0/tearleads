@@ -22,9 +22,25 @@ export class TestLockManager implements CoLocatedLockManager {
 
   async request(
     name: string,
-    callback: (lock: unknown) => Promise<void> | void,
+    optionsOrCallback:
+      | { readonly ifAvailable?: boolean }
+      | ((lock: unknown) => Promise<void> | void),
+    maybeCallback?: (lock: unknown) => Promise<void> | void,
   ): Promise<void> {
+    const options =
+      typeof optionsOrCallback === "function" ? undefined : optionsOrCallback;
+    const callback =
+      typeof optionsOrCallback === "function"
+        ? optionsOrCallback
+        : maybeCallback;
+    if (!callback) {
+      throw new Error("TestLockManager.request requires a callback.");
+    }
     if (this.held.has(name)) {
+      if (options?.ifAvailable) {
+        await callback(null);
+        return;
+      }
       await new Promise<void>((resolve) => {
         const list = this.waiters.get(name) ?? [];
         list.push(resolve);

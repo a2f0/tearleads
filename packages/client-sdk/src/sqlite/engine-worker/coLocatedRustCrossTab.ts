@@ -86,7 +86,7 @@ export function defaultRustChannelName(
 }
 
 export function defaultRustLockName(
-  openOptions: CoLocatedEngineOpenOptions,
+  openOptions: Pick<CoLocatedEngineOpenOptions, "dbName">,
 ): string {
   // Key the exclusive leader lock by dbName to match SAHPool's per-dbName OPFS
   // directory so two tabs can never contend on the same SQLite handles.

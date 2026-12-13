@@ -8,6 +8,7 @@ import {
   createFakeEngineClient,
   type FakeEngineClientHandle,
 } from "../../../test/helpers/fakeEngineClient";
+import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useIdentity } from "../identity/IdentityProvider";
@@ -33,16 +34,9 @@ function makeTestEngineClient(options?: {
   });
 }
 
-test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityReady, purgeWorker, purgeIdentityDatabase, waitingForAnotherTab, and pagehide/pageshow", async () => {
-  let releaseMigrate!: () => void;
-  const deferMigrate = new Promise<void>((resolve) => {
-    releaseMigrate = resolve;
-  });
-  let emitWaiting: ((waiting: boolean) => void) | undefined;
-  let releaseOpen!: (client: EngineClient) => void;
-  const unopenedDeletes: string[] = [];
-  const fake = makeTestEngineClient({ deferMigrate });
-
+function renderRustEngineDatabaseHarness(
+  overrides: Partial<Parameters<typeof createHostConfigForTest>[0]>,
+) {
   const captured: {
     db: ReturnType<typeof useDatabase> | null;
     generateKey: (() => Promise<boolean>) | null;
@@ -60,21 +54,13 @@ test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityRea
   const hostConfig = createHostConfigForTest({
     apiBaseUrl: "http://localhost:3001",
     createBlobStore: () => createMemoryBlobStore(),
-    createEngineClient: (options) => {
-      emitWaiting = options.onWaitingForAnotherTab;
-      return new Promise<EngineClient>((resolve) => {
-        releaseOpen = resolve;
-      });
-    },
-    deleteEngineDatabase: async (options) => {
-      unopenedDeletes.push(options.dbName);
-    },
     disableLocalIdentityPersistence: true,
     storagePersistence: {
       databasePersistence: "memory",
       requestPersistentStorage: false,
     },
     wsUrl: "ws://localhost:3001/events",
+    ...overrides,
   });
 
   const view = render(
@@ -86,6 +72,31 @@ test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityRea
       <Probe />
     </AppRuntimeProvider>,
   );
+
+  return { captured, view };
+}
+
+test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityReady, purgeWorker, purgeIdentityDatabase, waitingForAnotherTab, and pagehide/pageshow", async () => {
+  let releaseMigrate!: () => void;
+  const deferMigrate = new Promise<void>((resolve) => {
+    releaseMigrate = resolve;
+  });
+  let emitWaiting: ((waiting: boolean) => void) | undefined;
+  let releaseOpen!: (client: EngineClient) => void;
+  const unopenedDeletes: string[] = [];
+  const fake = makeTestEngineClient({ deferMigrate });
+
+  const { captured, view } = renderRustEngineDatabaseHarness({
+    createEngineClient: (options) => {
+      emitWaiting = options.onWaitingForAnotherTab;
+      return new Promise<EngineClient>((resolve) => {
+        releaseOpen = resolve;
+      });
+    },
+    deleteEngineDatabase: async (options) => {
+      unopenedDeletes.push(options.dbName);
+    },
+  });
 
   expect(captured.db?.rustEngineBacked).toBe(true);
   expect(captured.db?.status).toBe("idle");
@@ -162,23 +173,8 @@ test("DatabaseProvider in rust-engine mode wires purgeWorker to EngineClient.del
   let allowOpen = false;
   let attempt = 0;
   const recoveredClient = makeTestEngineClient();
-  const captured: {
-    db: ReturnType<typeof useDatabase> | null;
-    generateKey: (() => Promise<boolean>) | null;
-    signingFingerprint: string | null;
-  } = { db: null, generateKey: null, signingFingerprint: null };
 
-  function Probe() {
-    captured.db = useDatabase();
-    const identity = useIdentity();
-    captured.generateKey = identity.generateKey;
-    captured.signingFingerprint = identity.signingFingerprint;
-    return null;
-  }
-
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createBlobStore: () => createMemoryBlobStore(),
+  const { captured, view } = renderRustEngineDatabaseHarness({
     createEngineClient: async () => {
       attempt += 1;
       if (!allowOpen) {
@@ -186,23 +182,7 @@ test("DatabaseProvider in rust-engine mode wires purgeWorker to EngineClient.del
       }
       return recoveredClient.client;
     },
-    disableLocalIdentityPersistence: true,
-    storagePersistence: {
-      databasePersistence: "memory",
-      requestPersistentStorage: false,
-    },
-    wsUrl: "ws://localhost:3001/events",
   });
-
-  const view = render(
-    <AppRuntimeProvider
-      autoProvisionEnabled={false}
-      engineRuntimeMode="rust-engine"
-      hostConfig={hostConfig}
-    >
-      <Probe />
-    </AppRuntimeProvider>,
-  );
 
   await act(async () => {
     await captured.generateKey?.();
@@ -225,6 +205,55 @@ test("DatabaseProvider in rust-engine mode wires purgeWorker to EngineClient.del
     await captured.db?.purgeWorker();
   });
   expect(recoveredClient.deleted()).toBe(true);
+
+  view.unmount();
+});
+
+test("DatabaseProvider in rust-engine mode deletes persisted DB via host when purgeWorker runs while engine is idle (locked/closed) and fails loudly if key is missing", async () => {
+  const hostDeletes: string[] = [];
+  let failHostDelete = false;
+  const fake = makeTestEngineClient();
+
+  const { captured, view } = renderRustEngineDatabaseHarness({
+    createEngineClient: async () => fake.client,
+    createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
+    deleteEngineDatabase: async (options) => {
+      if (failHostDelete) {
+        throw new Error("missing SQLite cipher key while locked");
+      }
+      hostDeletes.push(options.dbName);
+    },
+    storagePersistence: {
+      databasePersistence: "opfs-sahpool",
+      requestPersistentStorage: false,
+    },
+  });
+
+  await act(async () => {
+    await captured.generateKey?.();
+  });
+  const fp = captured.signingFingerprint;
+  expect(fp).toBeString();
+  if (!fp) return;
+  await waitFor(() => expect(captured.db?.status).toBe("ready"));
+
+  // Close the active engine to `idle` (simulating a locked / closed engine).
+  act(() => {
+    captured.db?.clearWorker();
+  });
+  await waitFor(() => expect(captured.db?.status).toBe("idle"));
+
+  await act(async () => {
+    await captured.db?.purgeWorker();
+  });
+  expect(hostDeletes).toEqual([sqliteDbNameForSigningFingerprint(fp)]);
+
+  // When a host delete fails (e.g. native Capacitor host missing key while locked),
+  // purgeWorker rejects loudly rather than reporting success.
+  failHostDelete = true;
+  await expect(captured.db?.purgeWorker()).rejects.toThrow(
+    "missing SQLite cipher key while locked",
+  );
 
   view.unmount();
 });
