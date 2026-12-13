@@ -77,6 +77,14 @@ function isDeleteWorkerResponse(
   );
 }
 
+type WaitingNoticeState =
+  | { readonly status: "not-waiting" }
+  | {
+      readonly status: "pending-notice";
+      readonly timer: ReturnType<typeof setTimeout>;
+    }
+  | { readonly status: "waiting" };
+
 function composeWaitingForAnotherTabStateHandler(
   onStateChange: ((state: EngineWorkerLeaderState) => void) | undefined,
   onWaitingForAnotherTab: ((waiting: boolean) => void) | undefined,
@@ -84,37 +92,38 @@ function composeWaitingForAnotherTabStateHandler(
   if (!onWaitingForAnotherTab) {
     return onStateChange;
   }
-  let reportedWaiting = false;
-  let electingTimer: ReturnType<typeof setTimeout> | null = null;
-  const clearTimer = () => {
-    if (electingTimer !== null) {
-      clearTimeout(electingTimer);
-      electingTimer = null;
+  let notice: WaitingNoticeState = { status: "not-waiting" };
+  const cancelPendingTimer = () => {
+    if (notice.status === "pending-notice") {
+      clearTimeout(notice.timer);
+      notice = { status: "not-waiting" };
     }
   };
-  const setWaiting = (next: boolean) => {
-    if (reportedWaiting === next) return;
-    reportedWaiting = next;
-    onWaitingForAnotherTab(next);
+  const emitWaiting = (next: boolean) => {
+    cancelPendingTimer();
+    const wasWaiting = notice.status === "waiting";
+    notice = next ? { status: "waiting" } : { status: "not-waiting" };
+    if (wasWaiting !== next) {
+      onWaitingForAnotherTab(next);
+    }
   };
   return (state) => {
     onStateChange?.(state);
     if (state.status === "follower" && state.leaderId === null) {
-      clearTimer();
-      setWaiting(true);
+      emitWaiting(true);
       return;
     }
     if (state.status === "electing") {
-      if (electingTimer === null && !reportedWaiting) {
-        electingTimer = setTimeout(() => {
-          electingTimer = null;
-          setWaiting(true);
+      if (notice.status === "not-waiting") {
+        const timer = setTimeout(() => {
+          notice = { status: "waiting" };
+          onWaitingForAnotherTab(true);
         }, ELECTING_WAIT_NOTICE_DELAY_MS);
+        notice = { status: "pending-notice", timer };
       }
       return;
     }
-    clearTimer();
-    setWaiting(false);
+    emitWaiting(false);
   };
 }
 

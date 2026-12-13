@@ -89,9 +89,12 @@ async function deleteActiveReadyClient(input: {
   readonly tracker: EngineTeardownTracker;
 }): Promise<void> {
   const { activeClient, activeTarget, deleteViaHost, tracker } = input;
-  if (typeof activeClient.deleteDatabase === "function") {
+  const deleteActive = activeClient.deleteDatabase;
+  if (typeof deleteActive === "function") {
     try {
-      await activeClient.deleteDatabase();
+      await tracker.runWithClosingClient(activeClient, () =>
+        deleteActive.call(activeClient),
+      );
     } catch (error) {
       await tracker.closeClientsBestEffort([activeClient]);
       throw error;

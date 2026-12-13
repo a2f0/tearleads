@@ -250,6 +250,34 @@ function useEnsureRustEngineIdentityReady(
   );
 }
 
+async function purgeRustEngineWorker(
+  engineHost: EngineHostContextValue,
+  log: ((message: string) => void) | undefined,
+  current: () => boolean,
+): Promise<void> {
+  if (!current()) return;
+  const snapshot = engineHost.getHostSnapshot();
+  if (snapshot.engineState.status !== "idle") {
+    await engineHost.deleteDatabase(current);
+    if (current()) log?.("Local database wiped");
+    return;
+  }
+  // Engine is idle (e.g. locked or closed after `close_engine`), so its
+  // active target was cleared; fall back to deleting the active identity's
+  // persisted vault directly via the host so forced-logout wipes while
+  // locked never leave encrypted data on disk.
+  const activeFp = snapshot.lifecycle.activeSigningFingerprint;
+  if (activeFp !== null) {
+    await engineHost.purgeIdentityDatabase(activeFp);
+    if (current()) log?.("Local database wiped");
+    return;
+  }
+  await engineHost.deleteDatabase(current);
+  if (current()) {
+    log?.("Local database wipe skipped: no active identity database");
+  }
+}
+
 /**
  * Bridges {@link DatabaseContextValue} onto {@link EngineProvider} when
  * `DatabaseProvider` is mounted with `disabled={true}` (i.e.
@@ -297,26 +325,8 @@ export function useRustEngineDatabaseBridge(
   }, [engineHost]);
 
   const purgeWorker = useCallback(
-    async (current: () => boolean = () => true) => {
-      if (!current()) return;
-      const snapshot = engineHost.getHostSnapshot();
-      if (snapshot.engineState.status !== "idle") {
-        await engineHost.deleteDatabase(current);
-        if (current()) logActions?.log("Local database wiped");
-        return;
-      }
-      // Engine is idle (e.g. locked or closed after `close_engine`), so its
-      // active target was cleared; fall back to deleting the active identity's
-      // persisted vault directly via the host so forced-logout wipes while
-      // locked never leave encrypted data on disk.
-      const activeFp = snapshot.lifecycle.activeSigningFingerprint;
-      if (activeFp !== null) {
-        await engineHost.purgeIdentityDatabase(activeFp);
-        if (current()) logActions?.log("Local database wiped");
-        return;
-      }
-      await engineHost.deleteDatabase(current);
-    },
+    (current: () => boolean = () => true) =>
+      purgeRustEngineWorker(engineHost, logActions?.log, current),
     [engineHost, logActions],
   );
 

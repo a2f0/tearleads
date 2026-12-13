@@ -440,6 +440,14 @@ export class NativeEngineManager {
     let target: PersistentEngineTarget | null;
     if (explicitDbName !== undefined) {
       target = this.resolvePersistentTarget(explicitDbName);
+      for (const active of this.connections.values()) {
+        if (active.target?.dbFile === target.dbFile) {
+          return {
+            message: `Cannot delete native Rust engine database "${explicitDbName}" while it is currently open.`,
+            ok: false,
+          };
+        }
+      }
     } else {
       const closed = this.closeConnection(connectionId);
       target =

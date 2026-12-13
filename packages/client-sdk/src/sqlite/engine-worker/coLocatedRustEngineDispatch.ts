@@ -104,6 +104,12 @@ export async function deleteReopenedDatabase(
   backend: CoLocatedDatabaseBackend,
   openOptions: CoLocatedEngineOpenOptions,
 ): Promise<void> {
+  if (openOptions.persistence === "opfs-sahpool") {
+    // Persistent OPFS SQLite deletion removes files directly by `dbName`
+    // without reopening SQLite with a cipher key.
+    await backend.delete(null, openOptions);
+    return;
+  }
   let db: CoLocatedSqliteDatabase | null = null;
   try {
     db = await backend.open(openOptions);

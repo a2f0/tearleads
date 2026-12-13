@@ -63,7 +63,7 @@
     "packages/app-domain/src/document-types/license": 109,
     "packages/app-domain/src/providers/seed": 289,
     "packages/app-electrobun/scripts": 568,
-    "packages/app-electrobun/src": 385,
+    "packages/app-electrobun/src": 369,
     "packages/app-electrobun/src/renderer": 259,
     "packages/app-web/e2e": 841,
     "packages/app-web/scripts": 596,

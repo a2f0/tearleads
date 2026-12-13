@@ -286,7 +286,14 @@ describe("NativeEngineManager (stub backend)", () => {
     expect(existsSync(active.dbFile)).toBe(true);
     expect(existsSync(active.blobDir)).toBe(true);
 
-    // Active connection stays open and callable.
+    // Active connection stays open and callable; attempting an unopened delete
+    // targeting the currently open database is refused cleanly.
+    const activeDelete = await manager.handleRequest({
+      connectionId: "c-delete-active",
+      method: "delete",
+      params: { dbName: "active-identity" },
+    });
+    expect(activeDelete.ok).toBe(false);
     expect(
       await manager.handleRequest({
         connectionId: "c-active",

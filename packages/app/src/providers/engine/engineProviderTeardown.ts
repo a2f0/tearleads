@@ -75,6 +75,10 @@ export interface EngineTeardownTracker {
   ) => Promise<void>;
   readonly getPendingTeardown: () => Promise<void> | null;
   readonly recordOpenAttempt: (attempt: Promise<unknown>) => void;
+  readonly runWithClosingClient: (
+    client: EngineClient,
+    operation: () => Promise<void>,
+  ) => Promise<void>;
   readonly terminateClients: (clients: ReadonlyArray<EngineClient>) => void;
   readonly trackTeardown: (operation: Promise<void>) => Promise<void>;
 }
@@ -130,6 +134,14 @@ export function createEngineTeardownTracker(): EngineTeardownTracker {
           pendingOpenCleanup = null;
         }
       });
+    },
+    async runWithClosingClient(client, operation) {
+      closingClients.add(client);
+      try {
+        await operation();
+      } finally {
+        closingClients.delete(client);
+      }
     },
     terminateClients(clients) {
       for (const client of clients) {

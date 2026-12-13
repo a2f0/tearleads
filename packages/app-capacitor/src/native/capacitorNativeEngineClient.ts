@@ -200,7 +200,7 @@ export async function deleteCapacitorNativeEngineDatabase(
     }
     throw deleteError;
   } finally {
-    if (!deleted && openError === undefined) {
+    if (!deleted) {
       await plugin
         .engineRpc({ connectionId, method: "close" })
         .catch(() => undefined);

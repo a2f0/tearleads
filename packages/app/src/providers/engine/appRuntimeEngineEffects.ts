@@ -83,6 +83,22 @@ async function finishRustEngineDeviceResetStorageWipe(
   persistence: DatabasePersistenceMode,
 ): Promise<void> {
   const wipeOpfs = refs.wipeOpfs.current ?? wipeOpfsStorage;
+  const clearNativeCache = refs.clearNativeCache.current;
+  if (clearNativeCache) {
+    // Native desktop (Electrobun) and mobile (Capacitor) hosts store SQLite,
+    // blobs, and Rust engine vaults outside WebView OPFS. Always wipe the
+    // native storage backend first and only clear the pending flag after both
+    // native storage and any stray WebView OPFS state have been wiped.
+    await clearNativeCache();
+    try {
+      await wipeOpfs();
+    } catch {
+      // Best-effort cleanup of any stray WebView OPFS files on native hosts.
+    }
+    clearWorkerStorageWipePending();
+    refs.log.current?.("Wiped storage for the device reset");
+    return;
+  }
   const opfsResult = await wipeOpfs();
   if (opfsResult === "wiped") {
     clearWorkerStorageWipePending();
@@ -101,13 +117,6 @@ async function finishRustEngineDeviceResetStorageWipe(
     } finally {
       runtime.terminateNow();
     }
-    clearWorkerStorageWipePending();
-    refs.log.current?.("Wiped storage for the device reset");
-    return;
-  }
-  const clearNativeCache = refs.clearNativeCache.current;
-  if (clearNativeCache) {
-    await clearNativeCache();
     clearWorkerStorageWipePending();
     refs.log.current?.("Wiped storage for the device reset");
     return;
