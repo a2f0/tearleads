@@ -30,7 +30,7 @@ use super::step_doc_push::{
     PendingPushMeta, build_current_dek_push_request, build_stale_heal_push_request,
     init_stale_heal_state, settle_push_http_response,
 };
-use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
@@ -41,12 +41,45 @@ const MAX_PEER_REBASE_RETRIES: u32 = 3;
 const MAX_CONFLICT_RETRIES: u32 = 3;
 
 impl DocumentSyncStepMachine {
+    pub(super) fn step_hydrate_push_keks<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut state: Box<HydratePushKeksState>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        match state.sub.step(deps, incoming)? {
+            SyncStepProgress::NeedHttp(req) => {
+                self.phase = DocSyncPhase::HydratePushKeks(state);
+                Ok(Some(req))
+            }
+            SyncStepProgress::Done(()) => {
+                let proj = self.current_projection()?.clone();
+                let (req, meta) = build_current_dek_push_request(
+                    deps,
+                    &self.app_kind,
+                    &self.local_id,
+                    &self.document_id,
+                    &proj,
+                    self.budget.rekey_passes,
+                    &state.base_frontier,
+                    state.sent_cursor,
+                    &state.queued,
+                    state.after_409_repair,
+                    true,
+                )?;
+                self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
+                Ok(Some(req))
+            }
+        }
+    }
+
     pub(super) fn enter_push_or_pull_pass<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         after_409_repair: bool,
+        repaired_ancestors: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        if !after_409_repair {
+        if !after_409_repair && !repaired_ancestors {
             if self.pass_count >= MAX_DOCUMENT_SYNC_PASSES {
                 return Err(SyncError::Protocol(format!(
                     "document sync exceeded {MAX_DOCUMENT_SYNC_PASSES} passes for {}",
@@ -61,7 +94,7 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
-        if first_stale_document_container(&proj).is_some() {
+        if !repaired_ancestors && first_stale_document_container(&proj).is_some() {
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {
                 after_409_repair,
@@ -269,6 +302,7 @@ impl DocumentSyncStepMachine {
                 if settlement.should_rearm {
                     self.phase = DocSyncPhase::StartPass {
                         after_409_repair: false,
+                        repaired_ancestors: false,
                     };
                     Ok(())
                 } else {
@@ -332,6 +366,7 @@ impl DocumentSyncStepMachine {
                     deps.exec.stats_mut().incr_peer_rebase();
                     self.phase = DocSyncPhase::StartPass {
                         after_409_repair: false,
+                        repaired_ancestors: false,
                     };
                     return Ok(());
                 }

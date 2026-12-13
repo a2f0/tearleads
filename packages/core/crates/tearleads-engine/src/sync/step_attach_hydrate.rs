@@ -17,16 +17,19 @@ use crate::crdt::document_shape::list_document_attachments;
 
 use super::attachments::{
     AttachmentBindingVerifyInput, BlobAttachmentSummaryWire, BlobDownloadDescriptorWire,
-    BlobDownloadSourceWire, DocumentAttachmentSlotIntent, HydrateAttachmentsInput,
-    decrypt_verified_binding_bytes, parse_document_attachments_list, parse_download_descriptor,
-    should_hydrate_slot, verify_attachment_binding_and_write_header,
+    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, decrypt_verified_binding_bytes,
+    parse_document_attachments_list, parse_download_descriptor, should_hydrate_slot,
+    verify_attachment_binding_and_write_header,
 };
 use super::document_stale_heal_support::req_field;
 use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
-use super::error::find_header;
 use super::executor_authz::build_current_document_authorization;
 use super::executor_peer_collect::collect_missing_attachment_signer_users;
 use super::executor_peer_warmup::PeerChainWarmupStep;
+use super::step_attach_hydrate_download::{
+    BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, advance_blob_download,
+    start_blob_download,
+};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     decode_step_raw_response, require_incoming_response,
@@ -69,6 +72,7 @@ enum HydratePhase {
         slot: DocumentAttachmentSlotIntent,
         binding: Box<BlobAttachmentSummaryWire>,
         desc: BlobDownloadDescriptorWire,
+        mode: BlobDownloadMode,
     },
     Done,
 }
@@ -78,6 +82,7 @@ pub(super) struct HydrateAttachmentsStep {
     local_id: String,
     document_id: String,
     doc_projection: Value,
+    limits: HydrateDownloadLimits,
     phase: HydratePhase,
 }
 
@@ -92,11 +97,17 @@ impl fmt::Debug for HydrateAttachmentsStep {
 
 impl HydrateAttachmentsStep {
     #[must_use]
-    pub(super) fn new(local_id: String, document_id: String, doc_projection: Value) -> Self {
+    pub(super) fn new(
+        local_id: String,
+        document_id: String,
+        doc_projection: Value,
+        limits: HydrateDownloadLimits,
+    ) -> Self {
         Self {
             local_id,
             document_id,
             doc_projection,
+            limits,
             phase: HydratePhase::Init,
         }
     }
@@ -183,13 +194,53 @@ impl HydrateAttachmentsStep {
                     slot,
                     binding,
                     desc,
+                    mode,
                 } => {
-                    let raw = require_incoming_response(incoming.take(), "hydrate_download_bytes")?;
-                    let resp = decode_step_raw_response(raw)?;
-                    self.finish_hydrate_slot(deps, &state, &slot, &binding, &desc, &resp)?;
-                    self.phase = HydratePhase::DriveSlots(state);
+                    if let Some(req) = self.step_download_bytes(
+                        deps,
+                        state,
+                        slot,
+                        binding,
+                        desc,
+                        mode,
+                        incoming.take(),
+                    )? {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
                 }
                 HydratePhase::Done => return Ok(SyncStepProgress::Done(())),
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_download_bytes<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        state: Box<HydrateWorkState>,
+        slot: DocumentAttachmentSlotIntent,
+        binding: Box<BlobAttachmentSummaryWire>,
+        desc: BlobDownloadDescriptorWire,
+        mode: BlobDownloadMode,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<HttpRequest>, SyncError> {
+        let raw = require_incoming_response(incoming, "hydrate_download_bytes")?;
+        let resp = decode_step_raw_response(raw)?;
+        match advance_blob_download(deps, self.limits, &slot, &binding, &desc, mode, resp)? {
+            BlobDownloadStep::NeedNextChunk { req, mode } => {
+                self.phase = HydratePhase::AwaitDownloadBytes {
+                    state,
+                    slot,
+                    binding,
+                    desc,
+                    mode,
+                };
+                Ok(Some(req))
+            }
+            BlobDownloadStep::Done(ciphertext) => {
+                self.finish_hydrate_slot(deps, &state, &slot, &binding, &ciphertext)?;
+                self.phase = HydratePhase::DriveSlots(state);
+                Ok(None)
             }
         }
     }
@@ -316,27 +367,13 @@ impl HydrateAttachmentsStep {
     ) -> Result<HttpRequest, SyncError> {
         let resp = decode_step_json_response(raw)?;
         let desc = parse_download_descriptor(&resp, &binding.blob_id)?;
-        if let Some(limit) = slot.max_encrypted_bytes
-            && desc.byte_length > limit
-        {
-            return Err(SyncError::Protocol(format!(
-                "blob {} size {} exceeds max expected encrypted bytes {limit}",
-                binding.blob_id, desc.byte_length
-            )));
-        }
-        let req = match &desc.source {
-            BlobDownloadSourceWire::SignedUrl { url, .. } => {
-                deps.env.build_get_raw_bytes(url, false)?
-            }
-            BlobDownloadSourceWire::Api => deps
-                .env
-                .build_get_raw_bytes(&format!("/blobs/{}/bytes", binding.blob_id), true)?,
-        };
+        let (req, mode) = start_blob_download(deps, self.limits, &slot, &binding, &desc)?;
         self.phase = HydratePhase::AwaitDownloadBytes {
             state,
             slot,
             binding,
             desc,
+            mode,
         };
         Ok(req)
     }
@@ -380,10 +417,8 @@ impl HydrateAttachmentsStep {
         state: &HydrateWorkState,
         slot: &DocumentAttachmentSlotIntent,
         binding: &BlobAttachmentSummaryWire,
-        desc: &BlobDownloadDescriptorWire,
-        raw_resp: &HttpResponse,
+        ciphertext: &[u8],
     ) -> Result<(), SyncError> {
-        validate_downloaded_ciphertext(slot, binding, desc, raw_resp)?;
         let signers = deps.exec.signer_public_keys().clone();
         let keks = deps.exec.known_container_keks().clone();
         let input = HydrateAttachmentsInput {
@@ -398,8 +433,7 @@ impl HydrateAttachmentsStep {
             rejected_served_bindings: deps.exec.rejected_served_bindings_mut(),
             now_iso: deps.env.now_iso,
         };
-        let plaintext =
-            decrypt_verified_binding_bytes(deps.crypto, binding, &input, &raw_resp.body)?;
+        let plaintext = decrypt_verified_binding_bytes(deps.crypto, binding, &input, ciphertext)?;
         let content_sha256 = hex_lower(&sha256_bytes(&plaintext));
         if content_sha256 != slot.content_sha256 && state.held_slots.contains_key(&slot.slot_id) {
             deps.exec.rejected_served_bindings_mut().insert((
@@ -448,53 +482,4 @@ impl HydrateAttachmentsStep {
         }
         Ok(())
     }
-}
-
-fn validate_downloaded_ciphertext(
-    slot: &DocumentAttachmentSlotIntent,
-    binding: &BlobAttachmentSummaryWire,
-    desc: &BlobDownloadDescriptorWire,
-    raw_resp: &HttpResponse,
-) -> Result<(), SyncError> {
-    let actual_len = u64::try_from(raw_resp.body.len()).unwrap_or(u64::MAX);
-    if let Some(limit) = slot.max_encrypted_bytes
-        && actual_len > limit
-    {
-        return Err(SyncError::Protocol(format!(
-            "downloaded blob {} size {actual_len} exceeds max expected encrypted bytes {limit}",
-            binding.blob_id
-        )));
-    }
-    if actual_len != desc.byte_length {
-        return Err(SyncError::Protocol(format!(
-            "downloaded blob {} byte length mismatch",
-            binding.blob_id
-        )));
-    }
-    if matches!(desc.source, BlobDownloadSourceWire::Api)
-        && let Some(hdr_sha) = find_header(&raw_resp.headers, "x-tearleads-blob-sha256")
-        && hdr_sha.trim() != desc.sha256
-    {
-        return Err(SyncError::Protocol(
-            "X-Tearleads-Blob-Sha256 mismatch".to_owned(),
-        ));
-    }
-    let actual_ct_sha = hex_lower(&sha256_bytes(&raw_resp.body));
-    if actual_ct_sha != desc.sha256 {
-        return Err(SyncError::Crypto(format!(
-            "downloaded blob {} sha256 mismatch",
-            binding.blob_id
-        )));
-    }
-    if binding
-        .write_header
-        .get("ciphertextHash")
-        .and_then(Value::as_str)
-        != Some(actual_ct_sha.as_str())
-    {
-        return Err(SyncError::Crypto(
-            "attachment writeHeader ciphertextHash does not match downloaded blob".to_owned(),
-        ));
-    }
-    Ok(())
 }

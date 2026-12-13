@@ -145,6 +145,39 @@ impl WasmSyncDriverState {
         }
     }
 
+    /// Returns `true` when `request_id` belongs to an in-flight `AttachmentSync`
+    /// step machine (which may receive raw binary blob downloads up to
+    /// `MAX_SYNC_HTTP_BLOB_BODY_BYTES`).
+    #[must_use]
+    pub(crate) fn is_attachment_sync_request(&self, request_id: u64) -> bool {
+        matches!(
+            &self.http,
+            PendingHttpState::InFlight(PendingHttpOp::AttachmentSync(op))
+                if op.request_id == request_id
+        )
+    }
+
+    /// Marks an in-flight `DocumentSync` or `AttachmentSync` operation as
+    /// cancelled when credentials are replaced mid-pass, returning
+    /// `(is_attachment, local_id, document_id)` so the lane can be cleanly
+    /// re-queued under the new executor.
+    pub(crate) fn cancel_inflight_live_sync(&mut self) -> Option<(bool, String, String)> {
+        let PendingHttpState::InFlight(op) = &mut self.http else {
+            return None;
+        };
+        match op {
+            PendingHttpOp::DocumentSync(doc_op) => {
+                doc_op.cancelled = true;
+                Some((false, doc_op.local_id.clone(), doc_op.document_id.clone()))
+            }
+            PendingHttpOp::AttachmentSync(att_op) => {
+                att_op.cancelled = true;
+                Some((true, att_op.local_id.clone(), att_op.document_id.clone()))
+            }
+            _ => None,
+        }
+    }
+
     /// Marks an in-flight document pull or attachment-list workflow as cancelled
     /// if it targets `local_id` or `server_doc_id` so late delivery cannot return
     /// stale data for a locally deleted document.

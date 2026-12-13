@@ -143,24 +143,42 @@ struct PendingKekPathRecovery {
     record_recovered_epoch: bool,
 }
 
+struct HydrateKeksWork {
+    queue: VecDeque<Value>,
+    any_ok: bool,
+    first_err: Option<SyncError>,
+}
+
+enum HydrateKeksPhase {
+    Init(Value),
+    NextPath(HydrateKeksWork),
+    FetchLog {
+        work: HydrateKeksWork,
+        rec: Box<PendingKekPathRecovery>,
+        fetch: Box<KeyLogFetchStep>,
+    },
+    Done,
+}
+
 /// Resumable step sub-machine unwrapping current container KEKs along a
 /// verified document projection's `authorizingContainerPaths` and optionally
 /// fetching `/containers/{cid}/kek-log` history pages.
 pub(super) struct HydrateContainerKeksStep {
-    doc_projection: Value,
     mode: KekHydrationMode,
-    initialized: bool,
-    queue: VecDeque<Value>,
-    any_ok: bool,
-    first_err: Option<SyncError>,
-    active: Option<(PendingKekPathRecovery, KeyLogFetchStep)>,
+    phase: HydrateKeksPhase,
 }
 
 impl fmt::Debug for HydrateContainerKeksStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let remaining = match &self.phase {
+            HydrateKeksPhase::Init(_) | HydrateKeksPhase::Done => 0,
+            HydrateKeksPhase::NextPath(w) | HydrateKeksPhase::FetchLog { work: w, .. } => {
+                w.queue.len()
+            }
+        };
         f.debug_struct("HydrateContainerKeksStep")
             .field("mode", &self.mode)
-            .field("remaining_paths", &self.queue.len())
+            .field("remaining_paths", &remaining)
             .finish_non_exhaustive()
     }
 }
@@ -176,13 +194,8 @@ impl HydrateContainerKeksStep {
             KekHydrationMode::CurrentOnly
         };
         Self {
-            doc_projection,
             mode,
-            initialized: false,
-            queue: VecDeque::new(),
-            any_ok: false,
-            first_err: None,
-            active: None,
+            phase: HydrateKeksPhase::Init(doc_projection),
         }
     }
 
@@ -192,85 +205,118 @@ impl HydrateContainerKeksStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<()>, SyncError> {
-        if !self.initialized {
-            self.initialized = true;
-            let collected = collect_document_container_keks(
-                deps.crypto,
-                &self.doc_projection,
-                deps.exec.caller_keys(),
-                deps.exec.known_container_keks(),
-            )?;
-            for (k, v) in collected {
-                let _ = deps.exec.known_container_keks_mut().insert(k, v);
-            }
-            if let Some(paths) = self
-                .doc_projection
-                .get("authorizingContainerPaths")
-                .and_then(Value::as_array)
-            {
-                for p in paths {
-                    self.queue.push_back(p.clone());
-                }
-            }
-        }
         loop {
-            if let Some((rec, mut fetch)) = self.active.take() {
-                match fetch.step(deps, incoming.take()) {
+            match std::mem::replace(&mut self.phase, HydrateKeksPhase::Done) {
+                HydrateKeksPhase::Init(doc_projection) => {
+                    let collected = collect_document_container_keks(
+                        deps.crypto,
+                        &doc_projection,
+                        deps.exec.caller_keys(),
+                        deps.exec.known_container_keks(),
+                    )?;
+                    for (k, v) in collected {
+                        let _ = deps.exec.known_container_keks_mut().insert(k, v);
+                    }
+                    let mut queue = VecDeque::new();
+                    if let Some(paths) = doc_projection
+                        .get("authorizingContainerPaths")
+                        .and_then(Value::as_array)
+                    {
+                        queue.extend(paths.iter().cloned());
+                    }
+                    self.phase = HydrateKeksPhase::NextPath(HydrateKeksWork {
+                        queue,
+                        any_ok: false,
+                        first_err: None,
+                    });
+                }
+                HydrateKeksPhase::FetchLog {
+                    mut work,
+                    rec,
+                    mut fetch,
+                } => match fetch.step(deps, incoming.take()) {
                     Ok(SyncStepProgress::NeedHttp(req)) => {
-                        self.active = Some((rec, fetch));
+                        self.phase = HydrateKeksPhase::FetchLog { work, rec, fetch };
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(log_epochs)) => {
-                        match recover_container_kek_epochs(
-                            deps.crypto,
-                            &rec.container_id,
-                            rec.leaf_ep,
-                            &rec.leaf_ep_id,
-                            &rec.leaf_kek,
-                            rec.leaf_keyring.as_ref(),
-                            &log_epochs,
-                            &rec.parent_keks,
-                        ) {
-                            Ok(recovered) => {
-                                for (ep, kek) in recovered.by_epoch {
-                                    let ep_id = compute_container_kek_material_id(
-                                        &rec.container_id,
-                                        ep,
-                                        &kek,
-                                    )?;
-                                    let _ = deps.exec.known_container_keks_mut().insert(ep_id, kek);
-                                }
-                                if rec.record_recovered_epoch {
-                                    let _ = deps
-                                        .exec
-                                        .recovered_kek_log_epochs_mut()
-                                        .insert(rec.container_id, rec.leaf_ep);
-                                }
-                                self.any_ok = true;
+                        Self::apply_recovered_log(deps, &mut work, &rec, &log_epochs)?;
+                        self.phase = HydrateKeksPhase::NextPath(work);
+                    }
+                    Err(err) => {
+                        if work.first_err.is_none() {
+                            work.first_err = Some(err);
+                        }
+                        self.phase = HydrateKeksPhase::NextPath(work);
+                    }
+                },
+                HydrateKeksPhase::NextPath(mut work) => {
+                    let Some(path_proj) = work.queue.pop_front() else {
+                        if !work.any_ok
+                            && let Some(err) = work.first_err.take()
+                        {
+                            return Err(err);
+                        }
+                        return Ok(SyncStepProgress::Done(()));
+                    };
+                    match self.process_one_path(deps, &path_proj) {
+                        Ok(Some((rec, fetch))) => {
+                            self.phase = HydrateKeksPhase::FetchLog {
+                                work,
+                                rec: Box::new(rec),
+                                fetch: Box::new(fetch),
+                            };
+                        }
+                        Ok(None) => {
+                            work.any_ok = true;
+                            self.phase = HydrateKeksPhase::NextPath(work);
+                        }
+                        Err(err) => {
+                            if work.first_err.is_none() {
+                                work.first_err = Some(err);
                             }
-                            Err(err) if self.first_err.is_none() => self.first_err = Some(err),
-                            Err(_) => {}
+                            self.phase = HydrateKeksPhase::NextPath(work);
                         }
                     }
-                    Err(err) if self.first_err.is_none() => self.first_err = Some(err),
-                    Err(_) => {}
                 }
-            }
-            let Some(path_proj) = self.queue.pop_front() else {
-                if !self.any_ok
-                    && let Some(err) = self.first_err.take()
-                {
-                    return Err(err);
-                }
-                return Ok(SyncStepProgress::Done(()));
-            };
-            match self.process_one_path(deps, &path_proj) {
-                Ok(Some((rec, fetch))) => self.active = Some((rec, fetch)),
-                Ok(None) => self.any_ok = true,
-                Err(err) if self.first_err.is_none() => self.first_err = Some(err),
-                Err(_) => {}
+                HydrateKeksPhase::Done => return Ok(SyncStepProgress::Done(())),
             }
         }
+    }
+
+    fn apply_recovered_log<P: StepPorts>(
+        deps: &mut StepRuntimeDeps<'_, P>,
+        work: &mut HydrateKeksWork,
+        rec: &PendingKekPathRecovery,
+        log_epochs: &[Value],
+    ) -> Result<(), SyncError> {
+        match recover_container_kek_epochs(
+            deps.crypto,
+            &rec.container_id,
+            rec.leaf_ep,
+            &rec.leaf_ep_id,
+            &rec.leaf_kek,
+            rec.leaf_keyring.as_ref(),
+            log_epochs,
+            &rec.parent_keks,
+        ) {
+            Ok(recovered) => {
+                for (ep, kek) in recovered.by_epoch {
+                    let ep_id = compute_container_kek_material_id(&rec.container_id, ep, &kek)?;
+                    let _ = deps.exec.known_container_keks_mut().insert(ep_id, kek);
+                }
+                if rec.record_recovered_epoch {
+                    let _ = deps
+                        .exec
+                        .recovered_kek_log_epochs_mut()
+                        .insert(rec.container_id.clone(), rec.leaf_ep);
+                }
+                work.any_ok = true;
+            }
+            Err(err) if work.first_err.is_none() => work.first_err = Some(err),
+            Err(_) => {}
+        }
+        Ok(())
     }
 
     fn process_one_path<P: StepPorts>(

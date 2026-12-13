@@ -136,6 +136,21 @@ impl StepHttpEnv<'_> {
         url_or_path: &str,
         authenticated: bool,
     ) -> Result<HttpRequest, SyncError> {
+        self.build_get_raw_bytes_range(url_or_path, authenticated, None)
+    }
+
+    /// Builds a raw binary `GET` request with an optional HTTP `Range` header
+    /// (for chunked `206 Partial Content` downloads from signed object-storage URLs),
+    /// refusing cross-origin Bearer token attachment.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] on cross-origin credential refusal or invalid URL.
+    pub fn build_get_raw_bytes_range(
+        &self,
+        url_or_path: &str,
+        authenticated: bool,
+        range_header: Option<&str>,
+    ) -> Result<HttpRequest, SyncError> {
         let trimmed = url_or_path.trim();
         let url = if is_absolute_url(trimmed) {
             let target_origin = canonical_auth_origin(trimmed)?;
@@ -151,6 +166,12 @@ impl StepHttpEnv<'_> {
         let mut headers = Vec::new();
         if authenticated {
             headers.push(self.bearer_header()?);
+        }
+        if let Some(range) = range_header {
+            headers.push(HttpHeader {
+                name: "Range".to_owned(),
+                value: range.to_owned(),
+            });
         }
         Ok(HttpRequest {
             method: HttpMethod::Get,
@@ -445,7 +466,7 @@ where
         };
         match progress {
             SyncStepProgress::NeedHttp(request) => {
-                incoming = Some(client.send_step_http_request(&request));
+                incoming = Some(client.send_step_http_request(&request)?);
             }
             SyncStepProgress::Done(val) => return Ok(val),
         }

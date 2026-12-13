@@ -301,10 +301,13 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
     pub(super) fn send_step_http_request(
         &mut self,
         request: &HttpRequest,
-    ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
+    ) -> Result<Result<HttpResponse, tearleads_client::ports::PortError>, SyncError> {
         let mut prep_state = PrepAttemptState::Initial;
         loop {
-            let resp = self.http.send(request)?;
+            let resp = match self.http.send(request) {
+                Ok(resp) => resp,
+                Err(err) => return Ok(Err(err)),
+            };
             self.record_api_version(&resp);
             if resp.status == 202
                 && let Ok(parsed) = parse_json_body(&resp.body)
@@ -323,8 +326,23 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                     };
                     continue;
                 }
+                let progress_token = parsed
+                    .get("progressToken")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                return Err(SyncError::PreparationExhausted {
+                    attempts: attempt,
+                    progress_token,
+                    retry_after_ms: Some(delay_ms),
+                });
             }
-            return Ok(resp);
+            if prep_state.saw_preparation() && resp.status == 503 {
+                let err = classify_http_error(&resp);
+                if !err.proves_preparation_rollback() {
+                    return Err(SyncError::AmbiguousPreparationOutcome(Box::new(err)));
+                }
+            }
+            return Ok(Ok(resp));
         }
     }
 

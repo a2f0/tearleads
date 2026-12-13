@@ -82,7 +82,7 @@ pub(super) fn resolve_document_peer_id_with_seed<S: StoragePort + ?Sized>(
 /// Derives the deterministic per-document Loro peer ID when `documents.peer_salt`
 /// is persisted (after a `409` peer-refusal rebase), falling back to `base_peer_id`
 /// while `peer_salt` is `None`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(super) fn resolve_document_peer_id<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -105,8 +105,6 @@ pub(super) fn derive_salted_peer_id(
     Ok(derive_peer_id(seed.as_bytes()))
 }
 
-/// Runs [`plan_peer_refusal_recovery`] with a CSPRNG-sampled per-document
-/// `peer_salt` (persisted atomically in `documents.peer_salt` only when the
 fn collect_queued_range_bounds(queued: &[DocumentHistoryUpdate]) -> Vec<QueuedRangeBounds> {
     queued
         .iter()
@@ -125,7 +123,8 @@ fn collect_queued_range_bounds(queued: &[DocumentHistoryUpdate]) -> Vec<QueuedRa
         .collect()
 }
 
-/// Replays peer-refusal recovery (if `recon.doc` holds recoverable work and the
+/// Runs [`plan_peer_refusal_recovery`] with a CSPRNG-sampled per-document
+/// `peer_salt` (persisted atomically in `documents.peer_salt` only when the
 /// history checkpoint CAS succeeds) and commits either a `Rebase` or `Relay`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_peer_refusal_recovery<S: StoragePort + ?Sized, R: RngPort + ?Sized>(

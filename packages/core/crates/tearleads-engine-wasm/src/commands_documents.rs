@@ -175,13 +175,13 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     )?;
 
     let doc_id = doc_record.document_id.as_deref();
-    auto_enqueue_saved_document_sync(
+    auto_enqueue_document_sync(
         state,
         &mut storage,
         local_id,
         doc_id,
         !attachments_meta.is_empty(),
-    );
+    )?;
 
     Ok(json!({
         "localId": local_id,
@@ -248,26 +248,27 @@ fn persist_saved_document<H: EngineHostCallbacks>(
     .map_err(|e| ("repo_error", e.to_string()))
 }
 
-fn auto_enqueue_saved_document_sync<H: EngineHostCallbacks>(
+pub(crate) fn auto_enqueue_document_sync<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
     document_id: Option<&str>,
-    has_attached_meta: bool,
-) {
+    attachment_touched: bool,
+) -> Result<(), (&'static str, String)> {
     if let Some(ref mut sync) = state.sync
         && sync.engine.lifecycle() == SyncEngineLifecycle::Active
         && let Some(doc_id) = document_id
     {
         sync.request_document_sync(local_id.to_owned(), doc_id.to_owned());
-        let has_pending_att = has_attached_meta
+        let has_pending_att = attachment_touched
             || !list_pending_attachments(storage, local_id)
-                .unwrap_or_default()
+                .map_err(|e| ("repo_error", e.to_string()))?
                 .is_empty();
         if has_pending_att {
             sync.request_attachment_sync(local_id.to_owned(), doc_id.to_owned());
         }
     }
+    Ok(())
 }
 
 pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(

@@ -9,7 +9,7 @@ import {
 import {
   DEFAULT_SYNC_HTTP_TIMEOUT_MS,
   extractHeaders,
-  MAX_SYNC_HTTP_BODY_BYTES,
+  maxSyncHttpBodyBytesForRequest,
   readBoundedResponseBody,
 } from "./coLocatedRustSyncHttp";
 
@@ -261,7 +261,18 @@ export class CoLocatedRustSyncEffectRunner {
     if (effect.body !== null) {
       init.body = new Uint8Array(effect.body);
     }
-    void this.runHttpFetch(effect.requestId, effect.url, init, controller, gen);
+    const maxBodyBytes = maxSyncHttpBodyBytesForRequest(
+      effect.method,
+      effect.headers,
+    );
+    void this.runHttpFetch(
+      effect.requestId,
+      effect.url,
+      init,
+      controller,
+      gen,
+      maxBodyBytes,
+    );
   }
 
   private releaseController(
@@ -279,6 +290,7 @@ export class CoLocatedRustSyncEffectRunner {
     init: RequestInit,
     controller: AbortController,
     gen: number,
+    maxBodyBytes: number,
   ): Promise<void> {
     let timedOut = false;
     const timeoutHandle = this.setTimeoutImpl(() => {
@@ -287,10 +299,7 @@ export class CoLocatedRustSyncEffectRunner {
     }, this.httpTimeoutMs);
     try {
       const response = await this.fetchImpl(url, init);
-      const rawBody = await readBoundedResponseBody(
-        response,
-        MAX_SYNC_HTTP_BODY_BYTES,
-      );
+      const rawBody = await readBoundedResponseBody(response, maxBodyBytes);
       this.clearTimeoutImpl(timeoutHandle);
       this.releaseController(requestId, controller);
       if (this.generation !== gen) {

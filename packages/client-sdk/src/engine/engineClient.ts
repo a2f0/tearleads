@@ -86,7 +86,14 @@ class EngineClientImpl implements EngineClient {
         if (this.closed) {
           throw new Error("EngineClient is closed.");
         }
-        await deleteDb();
+        try {
+          await deleteDb();
+        } catch (error: unknown) {
+          if (this.transport.isClosed?.()) {
+            await this.close();
+          }
+          throw error;
+        }
         await this.close();
       };
     }

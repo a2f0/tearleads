@@ -136,9 +136,10 @@ impl PendingHttpOp {
     }
 }
 
-/// Hard upper bound on sync HTTP response bodies decoded across the WASM boundary (`16 MiB`).
+/// Hard upper bound on JSON sync HTTP response bodies across the WASM boundary (`16 MiB`).
 pub(crate) const MAX_SYNC_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
-const MAX_SYNC_HTTP_BASE64_LEN: usize = MAX_SYNC_HTTP_BODY_BYTES.div_ceil(3) * 4;
+/// Hard upper bound on raw binary attachment-sync HTTP response bodies (`64 MiB`).
+pub(crate) const MAX_SYNC_HTTP_BLOB_BODY_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const STEP_HTTP_YIELD_MARKER: &str = "__tearleads_step_http_yield__";
 
 /// Explicit phase state machine for [`StepHttpPort::Tape`].
@@ -386,7 +387,10 @@ pub(crate) fn encode_host_effects(effects: &[HostEffect]) -> Vec<Value> {
 ///
 /// # Errors
 /// Returns `("invalid_params", message)` on invalid status, headers, or body.
-pub(crate) fn decode_http_response(params: &Value) -> Result<HttpResponse, (&'static str, String)> {
+pub(crate) fn decode_http_response(
+    params: &Value,
+    max_body_bytes: usize,
+) -> Result<HttpResponse, (&'static str, String)> {
     let status_u64 = params
         .get("status")
         .and_then(Value::as_u64)
@@ -427,14 +431,15 @@ pub(crate) fn decode_http_response(params: &Value) -> Result<HttpResponse, (&'st
             });
         }
     }
+    let max_b64_len = max_body_bytes.div_ceil(3).saturating_mul(4);
     let body = match params.get("bodyBase64") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::String(s)) if s.is_empty() => Vec::new(),
         Some(Value::String(b64)) => {
-            if b64.len() > MAX_SYNC_HTTP_BASE64_LEN {
+            if b64.len() > max_b64_len {
                 return Err((
                     "invalid_params",
-                    format!("HTTP response body exceeds {MAX_SYNC_HTTP_BODY_BYTES}-byte limit"),
+                    format!("HTTP response body exceeds {max_body_bytes}-byte limit"),
                 ));
             }
             let bytes = decode_canonical_base64(b64).ok_or_else(|| {
@@ -443,10 +448,10 @@ pub(crate) fn decode_http_response(params: &Value) -> Result<HttpResponse, (&'st
                     "HTTP response 'bodyBase64' must be canonical base64".to_owned(),
                 )
             })?;
-            if bytes.len() > MAX_SYNC_HTTP_BODY_BYTES {
+            if bytes.len() > max_body_bytes {
                 return Err((
                     "invalid_params",
-                    format!("HTTP response body exceeds {MAX_SYNC_HTTP_BODY_BYTES}-byte limit"),
+                    format!("HTTP response body exceeds {max_body_bytes}-byte limit"),
                 ));
             }
             bytes

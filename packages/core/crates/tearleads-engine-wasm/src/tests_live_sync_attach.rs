@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_attachment_blob_projections, upsert_pending_attachment,
 };
+use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -250,4 +251,131 @@ fn live_attachment_sync_uploads_binds_and_hydrates_over_encrypted_blob_store() {
         Some(trace.expected_blob_id.as_str())
     );
     assert_eq!(projections[0].content_sha256, sha);
+}
+
+#[test]
+fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
+    let plaintext = b"Attachment to be removed via session edit";
+    let sha = hex_lower(&sha256_bytes(plaintext));
+
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "installBlobKey",
+        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-rm" }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "writeBlob",
+        &json!({ "storageKey": "att-rm-1", "dataBase64": encode_canonical_base64(plaintext) }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "appKind": "documents", "localId": "local-rm-1", "documentId": DOC_ID,
+            "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
+            "title": "Remove Attachment", "text": "Initial",
+            "runtimePeerSeed": RUNTIME_SEED,
+            "attachments": [{
+                "slotId": "slot-rm", "name": "drop.txt", "mimeType": "text/plain",
+                "byteLength": plaintext.len(), "contentSha256": sha,
+            }],
+            "attachmentProjections": [{
+                "slotId": "slot-rm", "storageKey": "att-rm-1", "blobId": "blob-rm-1",
+                "name": "drop.txt", "mimeType": "text/plain",
+                "byteLength": plaintext.len(), "contentSha256": sha,
+            }],
+        }),
+    );
+
+    {
+        let mut storage = HostStoragePort::new(&host);
+        assert!(
+            record_attachment_slots(
+                &mut storage,
+                "documents",
+                "local-rm-1",
+                DOC_ID,
+                &["slot-rm".to_owned()],
+                "2026-04-07T00:00:00.000Z",
+            )
+            .unwrap()
+        );
+    }
+
+    let att_syncs = |st: &WasmEngineState| {
+        st.sync
+            .as_ref()
+            .unwrap()
+            .executor
+            .as_ref()
+            .unwrap()
+            .stats()
+            .attachment_syncs_run
+    };
+    let (_trace0, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
+    let att_syncs_before = att_syncs(&state);
+
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "openDocumentSession",
+        &json!({ "appKind": "documents", "localId": "local-rm-1", "runtimePeerSeed": RUNTIME_SEED }),
+    );
+    let snap = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": "local-rm-1",
+            "commitMode": "immediate",
+            "edit": {
+                "kind": "batch",
+                "edits": [{ "kind": "removeAttachments", "slotIds": ["slot-rm"] }],
+            },
+        }),
+    );
+    assert_eq!(snap["persisted"], true);
+    assert_eq!(snap["attachments"].as_array().unwrap().len(), 0);
+
+    let (trace1, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
+    assert_eq!(
+        att_syncs(&state),
+        att_syncs_before + 1,
+        "session removeAttachments must execute AttachmentSync"
+    );
+    assert!(
+        trace1.seen_steps.contains(&"list_attachments"),
+        "session removeAttachments must auto-enqueue AttachmentSync to detach removed slot, saw {:?}",
+        trace1.seen_steps
+    );
+}
+
+#[test]
+fn large_attachment_sync_body_cap_allows_over_16_mib_while_json_cap_stays_16_mib() {
+    use crate::sync_effects::{
+        MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
+    };
+    assert_eq!(MAX_SYNC_HTTP_BODY_BYTES, 16 * 1024 * 1024);
+    assert_eq!(MAX_SYNC_HTTP_BLOB_BODY_BYTES, 64 * 1024 * 1024);
+
+    // A 17 MiB payload is rejected under the 16 MiB JSON cap, accepted under the 64 MiB blob cap.
+    let big = vec![0xA5_u8; 17 * 1024 * 1024];
+    let params = json!({
+        "status": 200,
+        "headers": [],
+        "bodyBase64": encode_canonical_base64(&big),
+    });
+    assert!(
+        decode_http_response(&params, MAX_SYNC_HTTP_BODY_BYTES).is_err(),
+        "JSON lanes must still reject > 16 MiB responses"
+    );
+    let decoded = decode_http_response(&params, MAX_SYNC_HTTP_BLOB_BODY_BYTES)
+        .expect("AttachmentSync lane must accept > 16 MiB blob responses up to 64 MiB");
+    assert_eq!(decoded.body.len(), 17 * 1024 * 1024);
 }

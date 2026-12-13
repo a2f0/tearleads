@@ -370,8 +370,8 @@ fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
     );
     let body_text = read["text"].as_str().unwrap_or("");
     assert!(
-        body_text.contains("Committed edit") || body_text.contains("Remote peer note"),
-        "expected synced text, got {body_text:?}"
+        body_text.contains("Remote peer note") && body_text.contains("Committed edit"),
+        "expected both local committed edit and pulled remote peer note, got {body_text:?}"
     );
 }
 
@@ -422,7 +422,7 @@ fn live_document_sync_rebases_on_409_peer_refusal_and_persists_peer_salt() {
 }
 
 #[test]
-fn cancel_on_delete_and_logout_zeroizes_credentials_and_ignores_stale_responses() {
+fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     let (host, mut state, actor) = setup_authed_engine(true);
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
     seed_synced_note(&host, &mut state, "local-del", "Delete in flight");
@@ -442,10 +442,41 @@ fn cancel_on_delete_and_logout_zeroizes_credentials_and_ignores_stale_responses(
     let late = deliver_http_json(&host, &mut state, rid1, 200, &fixture.projection);
     assert!(late["pendingHttpRequestId"].is_null());
 
-    // Logout clears credentials and refuses further authenticated sync steps
+    // Re-installing credentials while a DocumentSync op is in flight cancels the old op and re-enqueues it.
+    seed_synced_note(&host, &mut state, "local-swap", "Swap in flight");
+    let swap1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let (swap_rid, _, _, _) = find_http_effect(&swap1).expect("expected in-flight projection POST");
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncInstallCredentials",
+        &actor.credentials_json(RUNTIME_SEED),
+    );
+    let after_swap = deliver_http_json(&host, &mut state, swap_rid, 200, &fixture.projection);
+    let (_restarted_rid, restarted_method, restarted_url, _) =
+        find_http_effect(&after_swap).expect("cancelled lane must restart under new executor");
+    assert_eq!(restarted_method, "POST");
+    assert!(restarted_url.ends_with("/documents/writer-projections/query"));
+
+    // Missing runtimePeerSeed & peerId or peerId=0 must be rejected.
+    let mut no_seed = actor.credentials_json(RUNTIME_SEED);
+    no_seed.as_object_mut().unwrap().remove("runtimePeerSeed");
+    let err_missing = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
+    assert_eq!(err_missing["ok"], false);
+    assert_eq!(err_missing["code"], "invalid_params");
+    no_seed["peerId"] = json!(0);
+    let err_zero = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
+    assert_eq!(err_zero["ok"], false);
+    assert_eq!(err_zero["code"], "invalid_params");
+
+    // Logout drops the executor (zeroizing keys on drop) and refuses further authenticated steps.
     let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
     assert_eq!(logged_out["lifecycle"], "logged_out");
     assert_eq!(logged_out["credentialsInstalled"], false);
+    assert!(
+        state.sync.as_ref().unwrap().executor.is_none(),
+        "syncLogout must drop the installed DefaultSyncLaneExecutor"
+    );
 
     // clearSession wipes sync state completely
     let _ = call_ok(&host, &mut state, "clearSession", &json!({}));

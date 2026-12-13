@@ -58,13 +58,13 @@ const DEFAULT_CLOSE_TIMEOUT_MS = 5000;
 async function drainQueueWithTimeout(
   queue: Promise<void>,
   timeoutMs: number,
-): Promise<void> {
+): Promise<boolean> {
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
-      queue,
-      new Promise<void>((resolve) => {
-        timeoutHandle = setTimeout(resolve, timeoutMs);
+    return await Promise.race([
+      queue.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timeoutHandle = setTimeout(() => resolve(false), timeoutMs);
       }),
     ]);
   } finally {
@@ -258,25 +258,35 @@ export function createRemoteEngineTransport(
       )
     : undefined;
 
-  const closeTransport = async (): Promise<void> => {
-    if (closed) {
-      return;
-    }
-    closed = true;
-    syncRunner?.stop();
-    pushHub.clear();
-    await drainQueueWithTimeout(queue, closeTimeoutMs);
-    if (closeChannelOnClose) {
-      await channel.close?.();
-    }
+  let closePromise: Promise<boolean> | null = null;
+  const closeTransportAndDrain = (): Promise<boolean> => {
+    closePromise ??= (async () => {
+      closed = true;
+      syncRunner?.stop();
+      pushHub.clear();
+      const drained = await drainQueueWithTimeout(queue, closeTimeoutMs);
+      if (closeChannelOnClose) {
+        await channel.close?.();
+      }
+      return drained;
+    })();
+    return closePromise;
   };
 
   return {
-    close: closeTransport,
+    async close() {
+      await closeTransportAndDrain();
+    },
+    isClosed: () => closed,
     ...(options.deleteDatabase
       ? {
           async deleteDatabase() {
-            await closeTransport();
+            const drained = await closeTransportAndDrain();
+            if (!drained) {
+              throw new Error(
+                `Timed out after ${closeTimeoutMs}ms waiting for in-flight remote engine RPCs to drain before deleting database.`,
+              );
+            }
             await options.deleteDatabase?.();
           },
         }

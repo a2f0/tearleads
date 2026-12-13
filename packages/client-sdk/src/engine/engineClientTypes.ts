@@ -60,6 +60,7 @@ export interface EngineTransport {
   execute(command: EngineClientCommand): Promise<EngineClientCommandResult>;
   subscribePushEvents?(handlers: EngineTransportPushHandlers): () => void;
   deleteDatabase?(): Promise<void>;
+  isClosed?(): boolean;
   close?(): Promise<void> | void;
 }
 

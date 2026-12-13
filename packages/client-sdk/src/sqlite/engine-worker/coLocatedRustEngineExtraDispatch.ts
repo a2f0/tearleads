@@ -58,6 +58,33 @@ type OrgSliceExtraRequest = Exclude<
   | CoLocatedRustEngineWorkflowCommand
 >;
 
+export function shouldKickSyncAfterSessionEdit(
+  params: Parameters<EngineDomainMethods["applyDocumentSessionEdit"]>[0],
+  snapshot: ReturnType<EngineDomainMethods["applyDocumentSessionEdit"]>,
+): boolean {
+  const isDeferred =
+    "edit" in params && params.commitMode === "deferRemoteSync";
+  return (
+    snapshot.persisted === true && snapshot.documentId !== null && !isDeferred
+  );
+}
+
+export function buildIndexBackfillParams(request: {
+  readonly batchLimit?: number | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly afterDocumentLocalId?: string | undefined;
+}): NonNullable<Parameters<EngineDomainMethods["runIndexBackfillBatch"]>[0]> {
+  return {
+    ...(request.batchLimit !== undefined
+      ? { batchLimit: request.batchLimit }
+      : {}),
+    ...(request.readOnly !== undefined ? { readOnly: request.readOnly } : {}),
+    ...(request.afterDocumentLocalId !== undefined
+      ? { afterDocumentLocalId: request.afterDocumentLocalId }
+      : {}),
+  };
+}
+
 function dispatchSessionBackfillExtra(
   engine: EngineDomainMethods & EngineWasmSyncMethods,
   request: SessionBackfillExtraRequest,
@@ -71,10 +98,7 @@ function dispatchSessionBackfillExtra(
       };
     case "applyDocumentSessionEdit": {
       const snapshot = engine.applyDocumentSessionEdit(request.params);
-      const isDeferred =
-        "edit" in request.params &&
-        request.params.commitMode === "deferRemoteSync";
-      if (snapshot.persisted && snapshot.documentId !== null && !isDeferred) {
+      if (shouldKickSyncAfterSessionEdit(request.params, snapshot)) {
         kickActiveSyncAfterWrite(engine, syncRunner);
       }
       return { kind: "documentSessionSnapshot", snapshot };
@@ -97,17 +121,7 @@ function dispatchSessionBackfillExtra(
     case "runIndexBackfillBatch":
       return {
         kind: "indexBackfillBatch",
-        result: engine.runIndexBackfillBatch({
-          ...(request.batchLimit !== undefined
-            ? { batchLimit: request.batchLimit }
-            : {}),
-          ...(request.readOnly !== undefined
-            ? { readOnly: request.readOnly }
-            : {}),
-          ...(request.afterDocumentLocalId !== undefined
-            ? { afterDocumentLocalId: request.afterDocumentLocalId }
-            : {}),
-        }),
+        result: engine.runIndexBackfillBatch(buildIndexBackfillParams(request)),
       };
   }
 }

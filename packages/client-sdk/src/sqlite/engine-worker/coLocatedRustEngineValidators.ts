@@ -239,7 +239,10 @@ function isValidSyncCredentials(credentials: unknown): boolean {
   if (!isPlainRecord(credentials)) {
     return false;
   }
-  if (prop(credentials, "runtimePeerSeed") !== undefined) {
+  if (
+    prop(credentials, "runtimePeerSeed") !== undefined ||
+    prop(credentials, "peerId") !== undefined
+  ) {
     return false;
   }
   const author = prop(credentials, "author");
@@ -253,17 +256,12 @@ function isValidSyncCredentials(credentials: unknown): boolean {
   ) {
     return false;
   }
-  const peerId = prop(credentials, "peerId");
-  const validPeerId =
-    peerId === undefined ||
-    (typeof peerId === "number" && Number.isSafeInteger(peerId) && peerId >= 0);
   const callerKeys = prop(credentials, "callerKeys");
   const knownKeks = prop(credentials, "knownKeks");
   const userTargets = prop(credentials, "userTargets");
   const groupPolicies = prop(credentials, "groupPolicies");
   const signerPublicKeys = prop(credentials, "signerPublicKeys");
   return (
-    validPeerId &&
     (callerKeys === undefined || isPlainRecord(callerKeys)) &&
     (knownKeks === undefined || isPlainRecord(knownKeks)) &&
     (userTargets === undefined || Array.isArray(userTargets)) &&

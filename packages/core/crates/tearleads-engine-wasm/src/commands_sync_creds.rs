@@ -58,10 +58,10 @@ pub(crate) fn cmd_sync_install_credentials(
     let runtime_peer_seed = opt_str(params, "runtimePeerSeed")?;
     let explicit_peer_id = match params.get("peerId") {
         None | Some(Value::Null) => None,
-        Some(raw) => Some(raw.as_u64().ok_or_else(|| {
+        Some(raw) => Some(raw.as_u64().filter(|&id| id > 0).ok_or_else(|| {
             (
                 "invalid_params",
-                "'peerId' must be a non-negative integer".to_owned(),
+                "'peerId' must be a positive integer".to_owned(),
             )
         })?),
     };
@@ -71,7 +71,13 @@ pub(crate) fn cmd_sync_install_credentials(
             derive_record_peer_id(seed, Some(&author.signer_user_id), "__executor__", None)
                 .map_err(|e| ("crdt_error", e.to_string()))?
         }
-        (None, None) => 1,
+        (None, None) => {
+            return Err((
+                "invalid_params",
+                "syncInstallCredentials requires non-empty 'runtimePeerSeed' or positive 'peerId'"
+                    .to_owned(),
+            ));
+        }
     };
 
     let mut executor =

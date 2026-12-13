@@ -68,9 +68,10 @@ impl WasmSyncRuntime {
     ) {
         self.engine
             .record_lane_refusal(admitted_key, Some(classify_sync_error(err)));
+        let requeue = !matches!(err, SyncError::BlobExceedsHydrationLimit { .. });
         self.engine
             .scheduler_mut()
-            .settle_failure(admitted_key, admitted_token, now_ms, true);
+            .settle_failure(admitted_key, admitted_token, now_ms, requeue);
     }
 
     fn fail_admitted_lane(&mut self, admitted: &AdmittedLane, now_ms: u64, err: &SyncError) {

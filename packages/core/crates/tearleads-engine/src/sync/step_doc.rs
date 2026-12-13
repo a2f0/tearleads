@@ -24,8 +24,7 @@ use super::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use super::peer_rebase::PeerRefusalKind;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_push::{
-    PendingPushMeta, StaleHealDekFetchState, build_current_dek_push_request,
-    build_stale_heal_push_request,
+    PendingPushMeta, StaleHealDekFetchState, build_stale_heal_push_request,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
@@ -69,6 +68,7 @@ pub(super) enum DocSyncPhase {
     FetchInitialProjection(Box<FetchVerifiedProjectionStep>),
     StartPass {
         after_409_repair: bool,
+        repaired_ancestors: bool,
     },
     RepairAncestors {
         after_409_repair: bool,
@@ -171,12 +171,18 @@ impl DocumentSyncStepMachine {
                             self.doc_projection = Some(proj);
                             self.phase = DocSyncPhase::StartPass {
                                 after_409_repair: false,
+                                repaired_ancestors: false,
                             };
                         }
                     }
                 }
-                DocSyncPhase::StartPass { after_409_repair } => {
-                    if let Some(req) = self.enter_push_or_pull_pass(deps, after_409_repair)? {
+                DocSyncPhase::StartPass {
+                    after_409_repair,
+                    repaired_ancestors,
+                } => {
+                    if let Some(req) =
+                        self.enter_push_or_pull_pass(deps, after_409_repair, repaired_ancestors)?
+                    {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
@@ -193,7 +199,10 @@ impl DocumentSyncStepMachine {
                     }
                     SyncStepProgress::Done(refreshed) => {
                         self.doc_projection = Some(refreshed);
-                        self.phase = DocSyncPhase::StartPass { after_409_repair };
+                        self.phase = DocSyncPhase::StartPass {
+                            after_409_repair,
+                            repaired_ancestors: true,
+                        };
                     }
                 },
                 DocSyncPhase::HydratePushKeks(state) => {
@@ -234,38 +243,6 @@ impl DocumentSyncStepMachine {
                     }
                 }
                 DocSyncPhase::Done => return Ok(SyncStepProgress::Done(())),
-            }
-        }
-    }
-
-    fn step_hydrate_push_keks<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        mut state: Box<HydratePushKeksState>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<Option<HttpRequest>, SyncError> {
-        match state.sub.step(deps, incoming)? {
-            SyncStepProgress::NeedHttp(req) => {
-                self.phase = DocSyncPhase::HydratePushKeks(state);
-                Ok(Some(req))
-            }
-            SyncStepProgress::Done(()) => {
-                let proj = self.current_projection()?.clone();
-                let (req, meta) = build_current_dek_push_request(
-                    deps,
-                    &self.app_kind,
-                    &self.local_id,
-                    &self.document_id,
-                    &proj,
-                    self.budget.rekey_passes,
-                    &state.base_frontier,
-                    state.sent_cursor,
-                    &state.queued,
-                    state.after_409_repair,
-                    true,
-                )?;
-                self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
-                Ok(Some(req))
             }
         }
     }
@@ -399,6 +376,7 @@ impl DocumentSyncStepMachine {
                         self.doc_projection = Some(refreshed);
                         self.phase = DocSyncPhase::StartPass {
                             after_409_repair: false,
+                            repaired_ancestors: false,
                         };
                     }
                     ProjectionRefreshKind::EpochAhead { old_epoch } => {
@@ -406,6 +384,7 @@ impl DocumentSyncStepMachine {
                             self.doc_projection = Some(refreshed);
                             self.phase = DocSyncPhase::StartPass {
                                 after_409_repair: false,
+                                repaired_ancestors: false,
                             };
                         } else {
                             return Err(SyncError::Protocol(format!(
@@ -457,6 +436,7 @@ impl DocumentSyncStepMachine {
                     PullFinishAction::ContinuePass => {
                         self.phase = DocSyncPhase::StartPass {
                             after_409_repair: false,
+                            repaired_ancestors: false,
                         };
                         Ok(None)
                     }

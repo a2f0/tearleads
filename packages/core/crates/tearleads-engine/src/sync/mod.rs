@@ -113,6 +113,7 @@ pub mod step_attach;
 mod step_attach_bind;
 mod step_attach_detach;
 mod step_attach_hydrate;
+mod step_attach_hydrate_download;
 mod step_attach_stage;
 mod step_attach_upload;
 /// Resumable step-phase state machine for `DocumentSync`.
@@ -124,6 +125,12 @@ mod step_doc_settle;
 /// Target-neutral HTTP builders and progress types for resumable sync step machines.
 pub mod step_http;
 mod step_key_logs;
+#[cfg(test)]
+mod step_machine_http_tests;
+#[cfg(test)]
+mod step_machine_repair_fixture;
+#[cfg(test)]
+mod step_machine_repair_tests;
 #[cfg(test)]
 mod step_machine_tests;
 mod step_policy_warmup;

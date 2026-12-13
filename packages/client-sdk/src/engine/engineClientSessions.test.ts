@@ -244,7 +244,7 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
         readOnly: false,
       },
       {
-        credentials: { author: SAMPLE_AUTHOR, callerKeys: {}, peerId: 0 },
+        credentials: { author: SAMPLE_AUTHOR, callerKeys: {} },
         id: 7,
         method: "syncInstallCredentials",
       },
@@ -297,6 +297,16 @@ describe("EngineClient session, history, backfill, syncInstallCredentials, and d
       {
         credentials: { author: { organizationId: "org-1" } },
         id: 9,
+        method: "syncInstallCredentials",
+      },
+      {
+        credentials: { author: SAMPLE_AUTHOR, peerId: 1 },
+        id: 10,
+        method: "syncInstallCredentials",
+      },
+      {
+        credentials: { author: SAMPLE_AUTHOR, peerId: 0 },
+        id: 11,
         method: "syncInstallCredentials",
       },
     ];

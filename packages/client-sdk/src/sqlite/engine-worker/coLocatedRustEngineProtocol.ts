@@ -134,7 +134,7 @@ export type CoLocatedRustEngineRequest =
       readonly method: "syncInstallCredentials";
       readonly credentials: Omit<
         EngineWasmSyncCredentialsInput,
-        "runtimePeerSeed"
+        "runtimePeerSeed" | "peerId"
       >;
     }
   | {

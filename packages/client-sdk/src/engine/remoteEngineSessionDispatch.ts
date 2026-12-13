@@ -1,4 +1,8 @@
 import type { AsyncEngineHost } from "@tearleads/core/engine-wasm";
+import {
+  buildIndexBackfillParams,
+  shouldKickSyncAfterSessionEdit,
+} from "../sqlite/engine-worker/coLocatedRustEngineExtraDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import type {
   EngineClientCommand,
@@ -25,9 +29,15 @@ export async function kickActiveAsyncSyncAfterWrite(
   if (!syncRunner?.isSyncActive() || isClosed?.()) {
     return;
   }
-  const status = await engine.syncStep();
-  if (!isClosed?.() && status.effects.length > 0) {
-    syncRunner.applyStatus(status);
+  try {
+    const status = await engine.syncStep();
+    if (!isClosed?.() && status.effects.length > 0) {
+      syncRunner.applyStatus(status);
+    }
+  } catch (error: unknown) {
+    if (!isClosed?.()) {
+      syncRunner.reportError(error);
+    }
   }
 }
 
@@ -45,10 +55,7 @@ export async function dispatchAsyncSessionCommand(
       };
     case "applyDocumentSessionEdit": {
       const snapshot = await engine.applyDocumentSessionEdit(command.params);
-      const isDeferred =
-        "edit" in command.params &&
-        command.params.commitMode === "deferRemoteSync";
-      if (snapshot.persisted && snapshot.documentId !== null && !isDeferred) {
+      if (shouldKickSyncAfterSessionEdit(command.params, snapshot)) {
         await kickActiveAsyncSyncAfterWrite(engine, syncRunner, isClosed);
       }
       return { kind: "documentSessionSnapshot", snapshot };
@@ -71,17 +78,9 @@ export async function dispatchAsyncSessionCommand(
     case "runIndexBackfillBatch":
       return {
         kind: "indexBackfillBatch",
-        result: await engine.runIndexBackfillBatch({
-          ...(command.batchLimit !== undefined
-            ? { batchLimit: command.batchLimit }
-            : {}),
-          ...(command.readOnly !== undefined
-            ? { readOnly: command.readOnly }
-            : {}),
-          ...(command.afterDocumentLocalId !== undefined
-            ? { afterDocumentLocalId: command.afterDocumentLocalId }
-            : {}),
-        }),
+        result: await engine.runIndexBackfillBatch(
+          buildIndexBackfillParams(command),
+        ),
       };
   }
 }

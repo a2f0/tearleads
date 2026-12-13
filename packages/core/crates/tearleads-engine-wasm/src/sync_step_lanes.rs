@@ -20,7 +20,8 @@ use crate::host_bridge::{
 };
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{
-    AttachmentSyncOpState, DocumentSyncOpState, PendingHttpOp, StepHttpPort,
+    AttachmentSyncOpState, DocumentSyncOpState, MAX_SYNC_HTTP_BLOB_BODY_BYTES, PendingHttpOp,
+    StepHttpPort,
 };
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
@@ -44,8 +45,58 @@ fn live_sync_invalidation_effect() -> HostEffect {
     }
 }
 
+enum LiveSyncOp {
+    Document(DocumentSyncOpState),
+    Attachment(AttachmentSyncOpState),
+}
+
+impl LiveSyncOp {
+    const fn cancelled(&self) -> bool {
+        match self {
+            Self::Document(op) => op.cancelled,
+            Self::Attachment(op) => op.cancelled,
+        }
+    }
+
+    fn admitted_key(&self) -> &str {
+        match self {
+            Self::Document(op) => &op.admitted_key,
+            Self::Attachment(op) => &op.admitted_key,
+        }
+    }
+
+    const fn admitted_token(&self) -> u64 {
+        match self {
+            Self::Document(op) => op.admitted_token,
+            Self::Attachment(op) => op.admitted_token,
+        }
+    }
+
+    fn into_pending_http(self, request_id: u64) -> PendingHttpOp {
+        match self {
+            Self::Document(mut op) => {
+                op.request_id = request_id;
+                PendingHttpOp::DocumentSync(Box::new(op))
+            }
+            Self::Attachment(mut op) => {
+                op.request_id = request_id;
+                PendingHttpOp::AttachmentSync(Box::new(op))
+            }
+        }
+    }
+}
+
 impl WasmSyncRuntime {
     pub(crate) fn install_credentials(&mut self, executor: DefaultSyncLaneExecutor) {
+        // Cancel any mid-pass live sync op so it restarts cleanly under the new
+        // executor instead of mixing cached KEKs/rejected bindings across swaps.
+        if let Some((is_att, local_id, document_id)) = self.driver.cancel_inflight_live_sync() {
+            if is_att {
+                self.engine.request_attachment_sync(local_id, document_id);
+            } else {
+                self.engine.request_document_sync(local_id, document_id);
+            }
+        }
         self.executor = Some(executor);
         for (local_id, document_id) in std::mem::take(&mut self.pending_document_syncs) {
             self.engine.request_document_sync(local_id, document_id);
@@ -65,7 +116,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         let app_kind = self.engine.config().app_kind.clone();
-        let op = DocumentSyncOpState {
+        let op = LiveSyncOp::Document(DocumentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
             admitted_token: admitted.token,
@@ -73,8 +124,8 @@ impl WasmSyncRuntime {
             document_id: document_id.to_owned(),
             machine: DocumentSyncStepMachine::new(app_kind, local_id, document_id),
             cancelled: false,
-        };
-        self.advance_live_document_sync(host, now_ms, op, None, effects)
+        });
+        self.advance_live_sync(host, None, now_ms, op, None, effects)
     }
 
     pub(crate) fn finish_live_document_sync<H: EngineHostCallbacks>(
@@ -85,7 +136,14 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let now_ms = host.now_ms();
-        let _ = self.advance_live_document_sync(host, now_ms, op, Some(response), effects);
+        let _ = self.advance_live_sync(
+            host,
+            None,
+            now_ms,
+            LiveSyncOp::Document(op),
+            Some(response),
+            effects,
+        );
     }
 
     pub(crate) fn start_live_attachment_sync<H: EngineHostCallbacks>(
@@ -98,16 +156,18 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
         let now_ms = host.now_ms();
-        let op = AttachmentSyncOpState {
+        let max_unranged = u64::try_from(MAX_SYNC_HTTP_BLOB_BODY_BYTES).unwrap_or(u64::MAX);
+        let op = LiveSyncOp::Attachment(AttachmentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
             admitted_token: admitted.token,
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
-            machine: AttachmentSyncStepMachine::new(local_id, document_id),
+            machine: AttachmentSyncStepMachine::new(local_id, document_id)
+                .with_max_unranged_download_bytes(max_unranged),
             cancelled: false,
-        };
-        self.advance_live_attachment_sync(host, blob_encryption, now_ms, op, None, effects)
+        });
+        self.advance_live_sync(host, blob_encryption, now_ms, op, None, effects)
     }
 
     pub(crate) fn finish_live_attachment_sync<H: EngineHostCallbacks>(
@@ -119,11 +179,11 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let now_ms = host.now_ms();
-        let _ = self.advance_live_attachment_sync(
+        let _ = self.advance_live_sync(
             host,
             blob_encryption,
             now_ms,
-            op,
+            LiveSyncOp::Attachment(op),
             Some(response),
             effects,
         );
@@ -141,27 +201,27 @@ impl WasmSyncRuntime {
         Ok((api_origin, bearer_token))
     }
 
-    fn advance_live_document_sync<H: EngineHostCallbacks>(
+    fn advance_live_sync<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
         now_ms: u64,
-        mut op: DocumentSyncOpState,
+        mut op: LiveSyncOp,
         incoming: Option<Result<HttpResponse, PortError>>,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
-        if op.cancelled {
+        if op.cancelled() {
             self.engine
                 .scheduler_mut()
-                .settle_success(&op.admitted_key, op.admitted_token);
+                .settle_success(op.admitted_key(), op.admitted_token());
             return LaneStartOutcome::Settled;
         }
-        let step_res = self.step_document_machine(host, now_ms, &mut op.machine, incoming);
+        let step_res = self.step_live_machine(host, blob_encryption, now_ms, &mut op, incoming);
         match step_res {
             Ok(SyncStepProgress::NeedHttp(request)) => {
                 let request_id = self.driver.alloc_request_id();
-                op.request_id = request_id;
                 self.driver.transition(
-                    DriverEvent::StartHttp(PendingHttpOp::DocumentSync(Box::new(op))),
+                    DriverEvent::StartHttp(op.into_pending_http(request_id)),
                     effects,
                 );
                 effects.push(HostEffect::SendHttp {
@@ -174,135 +234,62 @@ impl WasmSyncRuntime {
                 effects.push(live_sync_invalidation_effect());
                 self.engine
                     .scheduler_mut()
-                    .settle_success(&op.admitted_key, op.admitted_token);
-                self.engine.record_lane_refusal(&op.admitted_key, None);
+                    .settle_success(op.admitted_key(), op.admitted_token());
+                self.engine.record_lane_refusal(op.admitted_key(), None);
                 LaneStartOutcome::Settled
             }
             Err(err) => {
-                self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);
+                self.fail_live_lane(op.admitted_key(), op.admitted_token(), now_ms, &err);
                 LaneStartOutcome::Settled
             }
         }
     }
 
-    fn advance_live_attachment_sync<H: EngineHostCallbacks>(
+    fn step_live_machine<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         blob_encryption: Option<&InstalledBlobEncryption>,
         now_ms: u64,
-        mut op: AttachmentSyncOpState,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        effects: &mut Vec<HostEffect>,
-    ) -> LaneStartOutcome {
-        if op.cancelled {
-            self.engine
-                .scheduler_mut()
-                .settle_success(&op.admitted_key, op.admitted_token);
-            return LaneStartOutcome::Settled;
-        }
-        let step_res =
-            self.step_attachment_machine(host, blob_encryption, now_ms, &mut op.machine, incoming);
-        match step_res {
-            Ok(SyncStepProgress::NeedHttp(request)) => {
-                let request_id = self.driver.alloc_request_id();
-                op.request_id = request_id;
-                self.driver.transition(
-                    DriverEvent::StartHttp(PendingHttpOp::AttachmentSync(Box::new(op))),
-                    effects,
-                );
-                effects.push(HostEffect::SendHttp {
-                    request_id,
-                    request,
-                });
-                LaneStartOutcome::PendingHttp
-            }
-            Ok(SyncStepProgress::Done(())) => {
-                effects.push(live_sync_invalidation_effect());
-                self.engine
-                    .scheduler_mut()
-                    .settle_success(&op.admitted_key, op.admitted_token);
-                self.engine.record_lane_refusal(&op.admitted_key, None);
-                LaneStartOutcome::Settled
-            }
-            Err(err) => {
-                self.fail_live_lane(&op.admitted_key, op.admitted_token, now_ms, &err);
-                LaneStartOutcome::Settled
-            }
-        }
-    }
-
-    fn step_document_machine<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        now_ms: u64,
-        machine: &mut DocumentSyncStepMachine,
+        op: &mut LiveSyncOp,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<()>, SyncError> {
         let (api_origin, bearer_token) = self.resolve_step_origin_and_token(now_ms)?;
         let now_iso = format_epoch_ms_iso(now_ms);
         let Some(ref mut exec) = self.executor else {
             return Err(SyncError::Protocol(
-                "sync credentials cleared while document sync was in flight".to_owned(),
+                "sync credentials cleared while live sync was in flight".to_owned(),
             ));
         };
         let held_citations = self.engine.held_citations_mut();
         let mut storage = HostStoragePort::new(host);
         let mut rng = HostRng::new(host);
-        let mut deps = StepRuntimeDeps::<
-            ConcreteStepPorts<HostStoragePort<'_, H>, PureRustBulkCrypto, HostRng<'_, H>>,
-        > {
-            exec,
-            storage: &mut storage,
-            blob_store: None,
-            crypto: &PureRustBulkCrypto,
-            rng: &mut rng,
-            held_citations,
-            env: StepHttpEnv {
-                api_origin: &api_origin,
-                bearer_token: bearer_token.as_deref(),
-                now_ms,
-                now_iso: &now_iso,
-            },
-        };
-        machine.step(&mut deps, incoming)
-    }
-
-    fn step_attachment_machine<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
-        now_ms: u64,
-        machine: &mut AttachmentSyncStepMachine,
-        incoming: Option<Result<HttpResponse, PortError>>,
-    ) -> Result<SyncStepProgress<()>, SyncError> {
-        let (api_origin, bearer_token) = self.resolve_step_origin_and_token(now_ms)?;
-        let now_iso = format_epoch_ms_iso(now_ms);
-        let Some(ref mut exec) = self.executor else {
-            return Err(SyncError::Protocol(
-                "sync credentials cleared while attachment sync was in flight".to_owned(),
-            ));
-        };
-        let held_citations = self.engine.held_citations_mut();
-        let mut storage = HostStoragePort::new(host);
-        let mut rng = HostRng::new(host);
-        let mut enc_store = match blob_encryption {
-            Some(enc) => Some(
-                enc.open_store(host)
-                    .map_err(|(_, msg)| SyncError::Crypto(msg))?,
-            ),
-            None => None,
+        let needs_blobs = matches!(op, LiveSyncOp::Attachment(_));
+        let mut enc_store = if needs_blobs {
+            match blob_encryption {
+                Some(enc) => Some(
+                    enc.open_store(host)
+                        .map_err(|(_, msg)| SyncError::Crypto(msg))?,
+                ),
+                None => None,
+            }
+        } else {
+            None
         };
         let mut raw_store = HostBlobStore::new(host);
-        let blob_store: &mut dyn BlobStorePort = match enc_store.as_mut() {
-            Some(store) => store,
-            None => &mut raw_store,
+        let blob_store: Option<&mut dyn BlobStorePort> = if needs_blobs {
+            Some(match enc_store.as_mut() {
+                Some(store) => store,
+                None => &mut raw_store,
+            })
+        } else {
+            None
         };
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<HostStoragePort<'_, H>, PureRustBulkCrypto, HostRng<'_, H>>,
         > {
             exec,
             storage: &mut storage,
-            blob_store: Some(blob_store),
+            blob_store,
             crypto: &PureRustBulkCrypto,
             rng: &mut rng,
             held_citations,
@@ -313,6 +300,9 @@ impl WasmSyncRuntime {
                 now_iso: &now_iso,
             },
         };
-        machine.step(&mut deps, incoming)
+        match op {
+            LiveSyncOp::Document(doc_op) => doc_op.machine.step(&mut deps, incoming),
+            LiveSyncOp::Attachment(att_op) => att_op.machine.step(&mut deps, incoming),
+        }
     }
 }

@@ -105,7 +105,8 @@ pub use session_state::WasmEngineState;
 
 // Reference `log` / `tracing` so Cargo feature unification strips release-mode
 // `loro-internal` diagnostic callsites (`release_max_level_off`) without
-// tripping `unused_crate_dependencies`.
+// tripping `unused_crate_dependencies`. Note that workspace feature unification
+// also applies `release_max_level_off` to native and CLI release builds.
 const _: log::LevelFilter = log::STATIC_MAX_LEVEL;
 const _: tracing::level_filters::LevelFilter = tracing::level_filters::STATIC_MAX_LEVEL;
 

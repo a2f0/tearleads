@@ -201,6 +201,7 @@ export function createDirectEngineTransport(
 
   return {
     close: closeTransport,
+    isClosed: () => closed,
     ...(options.deleteDatabase
       ? {
           async deleteDatabase() {

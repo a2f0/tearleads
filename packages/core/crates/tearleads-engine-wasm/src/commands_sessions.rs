@@ -3,21 +3,19 @@
 //! `tearleads-engine-wasm`.
 
 use serde_json::{Value, json};
-use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::editing::{
     ApplySessionEditRequest, DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND,
-    DocumentHistoryViewer, DocumentSessionCommitMode, MAX_BLAME_CHARACTER_COUNT,
-    OpenDocumentSessionOptions, compute_document_blame_report,
+    DocumentHistoryViewer, DocumentSessionCommitMode, DocumentSessionEdit,
+    MAX_BLAME_CHARACTER_COUNT, OpenDocumentSessionOptions, compute_document_blame_report,
     read_local_founding_update_from_storage, run_index_backfill_batch_with_cursor,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
-use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
 use crate::commands_doc_mutations::verify_attachment_blobs;
-use crate::commands_documents::derive_record_peer_id;
+use crate::commands_documents::{auto_enqueue_document_sync, derive_record_peer_id};
 use crate::commands_sessions_encode::{
     encode_backfill_result, encode_blame_report, encode_founding_update, encode_history_change,
     encode_history_stop, encode_history_view, encode_session_snapshot,
@@ -144,18 +142,22 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
             },
         )
         .map_err(|err| map_editing_error(&err))?;
+    let edit_att = !attachment_projections.is_empty() || edit_touches_attachments(&edit);
     let persisted = commit_mode != DocumentSessionCommitMode::StageOnly
         && (did_session_persist(pre_state.as_ref(), &snap) || !attachment_projections.is_empty());
-    if persisted && commit_mode != DocumentSessionCommitMode::DeferRemoteSync {
-        let attachment_touched = !attachment_projections.is_empty()
-            || edit_val.get("type").and_then(Value::as_str) == Some("removeAttachment");
-        auto_enqueue_session_sync(
+    if commit_mode == DocumentSessionCommitMode::StageOnly && edit_att {
+        state.staged_attachment_touch.insert(local_id.to_owned());
+    } else if persisted && commit_mode != DocumentSessionCommitMode::DeferRemoteSync {
+        let staged_att = state.staged_attachment_touch.remove(local_id);
+        auto_enqueue_document_sync(
             state,
             &mut storage,
             local_id,
             snap.document_id.as_deref(),
-            attachment_touched,
-        );
+            edit_att || staged_att,
+        )?;
+    } else if persisted {
+        state.staged_attachment_touch.remove(local_id);
     }
     let mut encoded = encode_session_snapshot(&snap);
     if let Some(obj) = encoded.as_object_mut() {
@@ -216,7 +218,14 @@ fn apply_session_action<H: EngineHostCallbacks>(
         }
     };
     if persisted {
-        auto_enqueue_session_sync(state, storage, local_id, snap.document_id.as_deref(), false);
+        let staged_att = state.staged_attachment_touch.remove(local_id);
+        auto_enqueue_document_sync(
+            state,
+            storage,
+            local_id,
+            snap.document_id.as_deref(),
+            staged_att,
+        )?;
     }
     let mut encoded = encode_session_snapshot(&snap);
     if let Some(obj) = encoded.as_object_mut() {
@@ -225,25 +234,13 @@ fn apply_session_action<H: EngineHostCallbacks>(
     Ok(encoded)
 }
 
-fn auto_enqueue_session_sync<H: EngineHostCallbacks>(
-    state: &mut WasmEngineState,
-    storage: &mut HostStoragePort<'_, H>,
-    local_id: &str,
-    document_id: Option<&str>,
-    attachment_touched: bool,
-) {
-    if let Some(ref mut sync) = state.sync
-        && sync.engine.lifecycle() == SyncEngineLifecycle::Active
-        && let Some(doc_id) = document_id
-    {
-        sync.request_document_sync(local_id.to_owned(), doc_id.to_owned());
-        let has_att = attachment_touched
-            || !list_pending_attachments(storage, local_id)
-                .unwrap_or_default()
-                .is_empty();
-        if has_att {
-            sync.request_attachment_sync(local_id.to_owned(), doc_id.to_owned());
-        }
+fn edit_touches_attachments(edit: &DocumentSessionEdit) -> bool {
+    match edit {
+        DocumentSessionEdit::AddAttachments { .. }
+        | DocumentSessionEdit::ReplaceAttachment { .. }
+        | DocumentSessionEdit::RemoveAttachments { .. } => true,
+        DocumentSessionEdit::Batch(edits) => edits.iter().any(edit_touches_attachments),
+        _ => false,
     }
 }
 
@@ -281,6 +278,7 @@ pub(crate) fn cmd_close_document_session(
         ));
     }
     let closed = state.editing_sessions.close_session(local_id);
+    state.staged_attachment_touch.remove(local_id);
     Ok(json!({
         "localId": local_id,
         "closed": closed,

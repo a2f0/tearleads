@@ -14,6 +14,7 @@ use super::SyncError;
 use super::executor_keys::build_attachment_access_material;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
+use super::step_attach_hydrate_download::HydrateDownloadLimits;
 use super::step_attach_upload::UploadPendingAttachmentsStep;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
@@ -37,6 +38,7 @@ pub struct AttachmentSyncStepMachine {
     local_id: String,
     document_id: String,
     warmed_users: BTreeSet<String>,
+    download_limits: HydrateDownloadLimits,
     phase: AttachPhase,
 }
 
@@ -57,8 +59,25 @@ impl AttachmentSyncStepMachine {
             local_id: local_id.into(),
             document_id: document_id.into(),
             warmed_users: BTreeSet::new(),
+            download_limits: HydrateDownloadLimits::default(),
             phase: AttachPhase::Init,
         }
+    }
+
+    /// Configures the upper bound in bytes for unranged single-GET API blob
+    /// downloads (e.g. `GET /blobs/{id}/bytes` across the WASM HTTP bridge).
+    #[must_use]
+    pub const fn with_max_unranged_download_bytes(mut self, max_bytes: u64) -> Self {
+        self.download_limits.max_unranged_download_bytes = Some(max_bytes);
+        self
+    }
+
+    /// Configures the per-request byte chunk size for HTTP `Range` downloads
+    /// from signed object-storage URLs (defaults to `8 MiB`).
+    #[must_use]
+    pub const fn with_range_chunk_bytes(mut self, chunk_bytes: u64) -> Self {
+        self.download_limits.range_chunk_bytes = if chunk_bytes == 0 { 1 } else { chunk_bytes };
+        self
     }
 
     /// Advances the machine until the next HTTP boundary or completion.
@@ -171,6 +190,7 @@ impl AttachmentSyncStepMachine {
                             self.local_id.clone(),
                             self.document_id.clone(),
                             proj,
+                            self.download_limits,
                         );
                         self.phase = AttachPhase::HydrateMissing(Box::new(next));
                         Ok(None)

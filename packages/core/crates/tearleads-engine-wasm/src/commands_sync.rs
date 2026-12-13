@@ -13,7 +13,9 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::{InstalledBlobEncryption, WasmEngineState, decode_blob_key_params};
-use crate::sync_effects::decode_http_response;
+use crate::sync_effects::{
+    MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
+};
 use crate::sync_runtime::WasmSyncRuntime;
 
 fn req_u64(params: &Value, field: &str) -> Result<u64, (&'static str, String)> {
@@ -156,7 +158,12 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
     let (runtime, blob_enc) = split_sync(state)?;
-    match decode_http_response(params) {
+    let max_body_bytes = if runtime.driver.is_attachment_sync_request(request_id) {
+        MAX_SYNC_HTTP_BLOB_BODY_BYTES
+    } else {
+        MAX_SYNC_HTTP_BODY_BYTES
+    };
+    match decode_http_response(params, max_body_bytes) {
         Ok(response) => Ok(runtime.deliver_http(host, blob_enc, request_id, Ok(response))),
         Err((_code, message)) => {
             Ok(runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message))))

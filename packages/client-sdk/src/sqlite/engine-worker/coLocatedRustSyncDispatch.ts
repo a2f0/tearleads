@@ -84,8 +84,12 @@ export function kickActiveSyncAfterWrite(
   if (!syncRunner?.isSyncActive()) {
     return;
   }
-  const status = engine.syncStep();
-  if (status.effects.length > 0) {
-    syncRunner.applyStatus(status);
+  try {
+    const status = engine.syncStep();
+    if (status.effects.length > 0) {
+      syncRunner.applyStatus(status);
+    }
+  } catch (error: unknown) {
+    syncRunner.reportError(error);
   }
 }

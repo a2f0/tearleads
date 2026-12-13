@@ -1,0 +1,189 @@
+import { describe, expect, test } from "bun:test";
+import type {
+  AsyncEngineHost,
+  EngineWasmSyncMethods,
+  EngineWasmSyncStatus,
+} from "@tearleads/core/engine-wasm";
+import {
+  isNativeLibraryAvailable,
+  openNativeMemoryEngine,
+} from "@tearleads/core/native";
+import { kickActiveSyncAfterWrite } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
+import {
+  MAX_SYNC_HTTP_BLOB_BODY_BYTES,
+  MAX_SYNC_HTTP_BODY_BYTES,
+  maxSyncHttpBodyBytesForRequest,
+} from "../sqlite/engine-worker/coLocatedRustSyncHttp";
+import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import {
+  createDirectEngineTransport,
+  createEngineClient,
+  createRemoteEngineTransport,
+} from "./index";
+import { kickActiveAsyncSyncAfterWrite } from "./remoteEngineSessionDispatch";
+
+function activeSyncStatus(): EngineWasmSyncStatus {
+  return {
+    authenticated: true,
+    credentialsInstalled: true,
+    effects: [],
+    lastWorkflowResult: null,
+    lifecycle: "active",
+    pendingAttachmentSyncs: [],
+    pendingDocumentSyncs: [],
+    pendingHttpRequestId: null,
+    primaryAttention: null,
+    realtimeState: "acknowledged",
+    treeReady: true,
+  };
+}
+
+describe("EngineClient transport guards, post-write kick error isolation, and blob body caps", () => {
+  test("selects 64 MiB response cap for binary GETs and 16 MiB for JSON or non-GET requests", () => {
+    expect(maxSyncHttpBodyBytesForRequest("GET", [])).toBe(
+      MAX_SYNC_HTTP_BLOB_BODY_BYTES,
+    );
+    expect(
+      maxSyncHttpBodyBytesForRequest("GET", [
+        { name: "Authorization", value: "Bearer tok" },
+      ]),
+    ).toBe(MAX_SYNC_HTTP_BLOB_BODY_BYTES);
+    expect(
+      maxSyncHttpBodyBytesForRequest("GET", [
+        { name: "Accept", value: "application/json" },
+      ]),
+    ).toBe(MAX_SYNC_HTTP_BODY_BYTES);
+    expect(maxSyncHttpBodyBytesForRequest("POST", [])).toBe(
+      MAX_SYNC_HTTP_BODY_BYTES,
+    );
+    expect(maxSyncHttpBodyBytesForRequest("PUT", [])).toBe(
+      MAX_SYNC_HTTP_BODY_BYTES,
+    );
+  });
+
+  test("post-write sync kick catches syncStep errors and routes them to onSyncError without rejecting writes", async () => {
+    const reported: string[] = [];
+    const runner = new CoLocatedRustSyncEffectRunner(
+      { runSerializedSyncCallback: async () => {} },
+      {
+        onSyncError: (err) => {
+          reported.push(err.message);
+        },
+      },
+    );
+    runner.applyStatus(activeSyncStatus());
+
+    const failingSyncEngine = {
+      syncStep() {
+        throw new Error("syncStep transient failure");
+      },
+    } as unknown as EngineWasmSyncMethods;
+    expect(() =>
+      kickActiveSyncAfterWrite(failingSyncEngine, runner),
+    ).not.toThrow();
+
+    const failingAsyncEngine = {
+      async syncStep() {
+        throw new Error("async syncStep transient failure");
+      },
+    } as unknown as AsyncEngineHost;
+    await expect(
+      kickActiveAsyncSyncAfterWrite(failingAsyncEngine, runner, () => false),
+    ).resolves.toBeUndefined();
+
+    expect(reported).toEqual([
+      "syncStep transient failure",
+      "async syncStep transient failure",
+    ]);
+  });
+
+  test("remoteEngineTransport.deleteDatabase aborts purge when drain times out and closes EngineClient", async () => {
+    let releaseRpc: (() => void) | undefined;
+    let markRpcStarted: (() => void) | undefined;
+    const rpcStarted = new Promise<void>((resolve) => {
+      markRpcStarted = resolve;
+    });
+    let purgeCalled = false;
+    let channelClosed = false;
+    const client = createEngineClient(
+      createRemoteEngineTransport(
+        {
+          callRawJson: () =>
+            new Promise<string>((resolve) => {
+              markRpcStarted?.();
+              releaseRpc = () =>
+                resolve(
+                  JSON.stringify({
+                    ok: true,
+                    result: { revisions: [] },
+                  }),
+                );
+            }),
+          close: () => {
+            channelClosed = true;
+          },
+        },
+        {
+          closeTimeoutMs: 15,
+          deleteDatabase: () => {
+            purgeCalled = true;
+          },
+        },
+      ),
+    );
+
+    const inflight = client.dispatch({ method: "listSliceRevisions" });
+    await rpcStarted;
+    await expect(client.deleteDatabase?.()).rejects.toThrow(/Timed out/);
+    expect(purgeCalled).toBe(false);
+    expect(channelClosed).toBe(true);
+    await expect(client.dispatch({ method: "version" })).rejects.toThrow(
+      /EngineClient is closed/,
+    );
+    releaseRpc?.();
+    await inflight;
+  });
+
+  test("remoteEngineTransport.deleteDatabase closes EngineClient even if purge callback throws", async () => {
+    const client = createEngineClient(
+      createRemoteEngineTransport(
+        {
+          callRawJson: async () =>
+            JSON.stringify({ ok: true, result: { revisions: [] } }),
+        },
+        {
+          deleteDatabase: () => {
+            throw new Error("remote disk unlink failed");
+          },
+        },
+      ),
+    );
+    await expect(client.deleteDatabase?.()).rejects.toThrow(
+      /remote disk unlink failed/,
+    );
+    await expect(client.dispatch({ method: "version" })).rejects.toThrow(
+      /EngineClient is closed/,
+    );
+  });
+
+  test.if(isNativeLibraryAvailable())(
+    "directEngineTransport.deleteDatabase closes EngineClient even if purge callback throws",
+    async () => {
+      const directEngine = openNativeMemoryEngine();
+      const client = createEngineClient(
+        createDirectEngineTransport(directEngine, {
+          closeHostOnClose: true,
+          deleteDatabase: () => {
+            throw new Error("direct disk unlink failed");
+          },
+        }),
+      );
+      await expect(client.deleteDatabase?.()).rejects.toThrow(
+        /direct disk unlink failed/,
+      );
+      await expect(client.dispatch({ method: "version" })).rejects.toThrow(
+        /EngineClient is closed/,
+      );
+    },
+  );
+});
