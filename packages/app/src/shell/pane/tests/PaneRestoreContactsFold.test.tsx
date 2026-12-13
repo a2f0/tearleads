@@ -18,6 +18,10 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
+  CREATE_WITH_METADATA_PATH,
+  contactsNodes,
+} from "../../../../test/helpers/paneContactsFolders";
+import {
   renderLifecyclePane,
   unmountLifecyclePane,
   waitForLifecycleConnection,
@@ -41,18 +45,7 @@ afterEach(async () => {
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 const PARENT_LANES_PATH = "/containers/parent-lanes/query";
-const CREATE_WITH_METADATA_PATH = "/containers/with-metadata-document";
 const CONTACTS_FOLD_TIMEOUT_MS = 20_000;
-
-function treeNodes(sdk: Tearleads) {
-  return sdk.deviceFirst.open().containerStore.getSnapshot().nodes;
-}
-
-function contactsNodes(sdk: Tearleads) {
-  return treeNodes(sdk).filter(
-    (node) => node.systemSlot !== null && node.name === "Contacts",
-  );
-}
 
 async function persistedRootIds(sdk: Tearleads): Promise<unknown[]> {
   const rows = await sdk.runtime

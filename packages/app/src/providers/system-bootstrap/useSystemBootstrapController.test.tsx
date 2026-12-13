@@ -6,92 +6,15 @@ import {
 } from "@tearleads/client-sdk";
 import { DATABASE_BUSY_RUN_LIMIT } from "@tearleads/client-sdk/sqlite";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { StrictMode } from "react";
-import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
+import { act, cleanup, waitFor } from "@testing-library/react";
+import {
+  bootstrapInput,
+  controlledRuns,
+  renderController,
+} from "./systemBootstrapController.testFixtures";
 import type { SystemBootstrapRunInput } from "./systemBootstrapRun";
-import { useSystemBootstrapController } from "./useSystemBootstrapController";
 
 afterEach(() => cleanup());
-
-function bootstrapInput(targetKey: string): SystemBootstrapRunInput {
-  const state: RuntimeSnapshot["state"] = {
-    containerId: "root",
-    domainScope: createDomainScope(),
-    events: [],
-    online: true,
-  };
-  return {
-    appData: {
-      auth: {
-        authToken: null,
-        isAuthenticated: true,
-        organizationId: "org",
-        userId: "user",
-      },
-      crypto: {
-        encapsulationKeyPair: null,
-        signingFingerprint: "fingerprint",
-        signingKeyPair: null,
-      },
-      // The controller reads ownership, not these opaque runtime operations.
-      infra: { dbId: "db", dbStatus: "ready" } as RuntimeSnapshot["infra"],
-      state,
-      util: {} as RuntimeSnapshot["util"],
-    },
-    bootstrapContacts: false,
-    containerContentsStore: {} as ContainerContentsStore,
-    systemContainers: [],
-    targetKey,
-    tearleads: {} as Tearleads,
-  };
-}
-
-type PendingRun = ReturnType<typeof Promise.withResolvers<boolean>> & {
-  readonly input: SystemBootstrapRunInput;
-};
-
-function controlledRuns() {
-  const runs: PendingRun[] = [];
-  let closing = false;
-  const runBootstrap = (input: SystemBootstrapRunInput) => {
-    const run = Promise.withResolvers<boolean>();
-    runs.push({ input, ...run });
-    if (closing) run.resolve(true);
-    return run.promise;
-  };
-  return {
-    runBootstrap,
-    runs,
-    async close() {
-      closing = true;
-      await act(async () => {
-        for (const run of runs) run.resolve(true);
-        await Promise.allSettled(runs.map((run) => run.promise));
-      });
-    },
-  };
-}
-
-interface Props {
-  readonly bootstrapInput: SystemBootstrapRunInput | null;
-  readonly enabled: boolean;
-}
-
-function renderController(
-  runBootstrap: (input: SystemBootstrapRunInput) => Promise<boolean>,
-  initialProps: Props,
-  options: { readonly strict?: boolean; readonly errors?: unknown[] } = {},
-) {
-  const logError = (message: string | Error, cause?: unknown) => {
-    options.errors?.push({ message, cause });
-  };
-  return renderHook(
-    (props: Props) =>
-      useSystemBootstrapController({ ...props, logError, runBootstrap }),
-    { initialProps, ...(options.strict ? { wrapper: StrictMode } : {}) },
-  );
-}
 
 test("a run superseded by a missing input settles to waiting", async () => {
   const { runBootstrap, runs } = controlledRuns();
@@ -109,7 +32,7 @@ test("a run superseded by a missing input settles to waiting", async () => {
   rerender({ bootstrapInput: null, enabled: true });
   expect(result.current.status).toBe("running");
   await act(async () => {
-    runs[0]?.resolve(true);
+    runs[0]?.resolve("complete");
   });
 
   // Before the machine, the state stayed "running" (and the gate blocked)
@@ -132,14 +55,14 @@ test("a run from before a reset cannot finish the newer run", async () => {
   rerender({ bootstrapInput: inputB, enabled: true });
 
   await act(async () => {
-    runs[0]?.resolve(true);
+    runs[0]?.resolve("complete");
   });
   await waitFor(() => expect(runs).toHaveLength(2));
   expect(runs[1]?.input).toBe(inputB);
   expect(result.current.status).toBe("running");
 
   await act(async () => {
-    runs[1]?.resolve(true);
+    runs[1]?.resolve("complete");
   });
   expect(result.current.status).toBe("ready");
 });
@@ -154,13 +77,13 @@ test("a replacement input re-runs instead of keeping the first result", async ()
 
   rerender({ bootstrapInput: bootstrapInput("b"), enabled: true });
   await act(async () => {
-    runs[0]?.resolve(true);
+    runs[0]?.resolve("complete");
   });
   await waitFor(() => expect(runs).toHaveLength(2));
   expect(result.current.status).toBe("running");
 
   await act(async () => {
-    runs[1]?.resolve(false);
+    runs[1]?.resolve("incomplete");
   });
   expect(result.current.status).toBe("waiting");
 });
@@ -175,7 +98,7 @@ test("Strict Mode's mount, unmount, mount still finishes the run", async () => {
   await waitFor(() => expect(runs.length).toBeGreaterThan(0));
 
   await act(async () => {
-    for (const run of runs) run.resolve(true);
+    for (const run of runs) run.resolve("complete");
   });
   // The remount joins the in-flight run instead of starting a second one.
   expect(runs).toHaveLength(1);
@@ -204,11 +127,11 @@ test.each([false, true])(
         view.rerender({ bootstrapInput: original, enabled: true }),
       );
       expect(f.runs).toHaveLength(1);
-      await act(async () => f.runs[0]?.resolve(true));
+      await act(async () => f.runs[0]?.resolve("complete"));
       expect(f.runs).toHaveLength(2);
       expect(f.runs[1]?.input).toBe(original);
       expect(view.result.current.status).toBe("running");
-      await act(async () => f.runs[1]?.resolve(true));
+      await act(async () => f.runs[1]?.resolve("complete"));
       expect(view.result.current.status).toBe("ready");
     } finally {
       view.unmount();
@@ -247,7 +170,7 @@ test.each(["SDK", "domain", "container store"] as const)(
     });
     try {
       await waitFor(() => expect(runs).toHaveLength(1));
-      await act(async () => runs[0]?.resolve(true));
+      await act(async () => runs[0]?.resolve("complete"));
       expect(view.result.current.status).toBe("ready");
       const next = replaceBootstrapOwnership(original, replacement);
       expect(next.targetKey).toBe(original.targetKey);
@@ -257,12 +180,12 @@ test.each(["SDK", "domain", "container store"] as const)(
       expect(runs).toHaveLength(2);
       expect(runs[1]?.input).toBe(next);
       expect(view.result.current.status).toBe("running");
-      await act(async () => runs[1]?.resolve(true));
+      await act(async () => runs[1]?.resolve("complete"));
       expect(view.result.current.status).toBe("ready");
     } finally {
       view.unmount();
       await act(async () => {
-        for (const run of runs) run.resolve(true);
+        for (const run of runs) run.resolve("complete");
       });
     }
   },
@@ -277,7 +200,7 @@ test("completed bootstrap survives incidental snapshots of the same owner", asyn
   });
   try {
     await waitFor(() => expect(runs).toHaveLength(1));
-    await act(async () => runs[0]?.resolve(true));
+    await act(async () => runs[0]?.resolve("complete"));
     expect(view.result.current.status).toBe("ready");
     const next = {
       ...original,
@@ -298,7 +221,7 @@ test("completed bootstrap survives incidental snapshots of the same owner", asyn
   } finally {
     view.unmount();
     await act(async () => {
-      for (const run of runs) run.resolve(true);
+      for (const run of runs) run.resolve("complete");
     });
   }
 });
@@ -321,7 +244,7 @@ test.each(["incomplete", "error"] as const)(
       await waitFor(() => expect(f.runs).toHaveLength(1));
       await act(async () => {
         if (outcome === "error") f.runs[0]?.reject(failure);
-        else f.runs[0]?.resolve(false);
+        else f.runs[0]?.resolve("incomplete");
       });
       // Do not await an accidentally started second attempt: assert first,
       // then let close auto-resolve every test-owned attempt on failure.
@@ -406,7 +329,7 @@ test("busy SQLite refusals retry without entering error or logging diagnostics",
           cause: new Error(DATABASE_TRANSACTION_BUSY_MESSAGE),
         });
       }
-      return true;
+      return "complete" as const;
     },
     { bootstrapInput: bootstrapInput("busy-target"), enabled: true },
     { errors },

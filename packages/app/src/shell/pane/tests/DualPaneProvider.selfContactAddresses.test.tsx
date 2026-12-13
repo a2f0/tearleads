@@ -204,13 +204,25 @@ test(
     // A matching local ID can still belong to provisional bootstrap state.
     // Wait for verified remote adoption before opening the recovered content:
     // replacing its provisional Contacts container resets Explorer selection.
-    expect(
-      await readPaneExplorerDocumentIdentity(recovered, "You", {
-        containerName: "Contacts",
-        expectedDocumentId: identity.documentId,
-      }),
-    ).toEqual(identity);
-    await selectOnlySelfContact(recovered, identity.localId);
+    // The recovered pane holds one row for the same document, in the same
+    // folder. Its local id is the one both devices derive when discovery
+    // adopts a pending row, and the document's own when discovery reads the
+    // document first: a restored device derives the Contacts folder's slot
+    // only once its keys arrive.
+    const recoveredIdentity = await readPaneExplorerDocumentIdentity(
+      recovered,
+      "You",
+      { containerName: "Contacts", expectedDocumentId: identity.documentId },
+    );
+    expect({ ...recoveredIdentity, localId: identity.localId }).toEqual(
+      identity,
+    );
+    expect([identity.localId, identity.documentId]).toContain(
+      recoveredIdentity.localId,
+    );
+    const identityOn = (pane: HTMLElement) =>
+      pane === recovered ? recoveredIdentity : identity;
+    await selectOnlySelfContact(recovered, recoveredIdentity.localId);
     try {
       await waitFor(
         () => expectAddresses(recovered, { Home: HOME }),
@@ -237,7 +249,7 @@ test(
       throw error;
     }
     for (const pane of [primary, recovered]) {
-      await selectOnlySelfContact(pane, identity.localId);
+      await selectOnlySelfContact(pane, identityOn(pane).localId);
       await clickButton(getExplorerWindowRoot(pane), "Edit");
     }
     await settleRuntime();
@@ -281,10 +293,10 @@ test(
           containerName: "Contacts",
           expectedDocumentId: identity.documentId,
         }),
-      ).toEqual(identity);
+      ).toEqual(identityOn(pane));
       // Reopen the document and check the entire collection, not just the ID
       // or a still-mounted editor's local values; reject extra self rows too.
-      await selectOnlySelfContact(pane, identity.localId);
+      await selectOnlySelfContact(pane, identityOn(pane).localId);
       await waitFor(() => expectAddresses(pane, converged), WAIT_OPTIONS);
     }
   },

@@ -363,6 +363,9 @@ enum SystemBootstrapStatus {
   SYSTEM_BOOTSTRAP_STATUS_RUNNING = 3;
   SYSTEM_BOOTSTRAP_STATUS_READY = 4;
   SYSTEM_BOOTSTRAP_STATUS_ERROR = 5;
+  // A signed-in run could not learn what the account holds; paused before
+  // asking again.
+  SYSTEM_BOOTSTRAP_STATUS_AWAITING_ACCOUNT = 6;
 }
 
 enum SystemBootstrapEventKind {
@@ -379,6 +382,8 @@ enum SystemBootstrapEventKind {
   SYSTEM_BOOTSTRAP_EVENT_KIND_WAKE_CONSUMED = 10;
   SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_FAILED = 11;
   SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_SUPERSEDED = 12;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_ACCOUNT_UNKNOWN = 13;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_ACCOUNT_PAUSE_ENDED = 14;
 }
 
 message TransitionSystemBootstrapRequest {

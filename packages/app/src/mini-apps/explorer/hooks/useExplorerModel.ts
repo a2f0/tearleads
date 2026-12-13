@@ -1,17 +1,14 @@
-import {
-  EXPLORER_TRASH_CONTAINER_ICON,
-  isContactsSystemContainerNode,
-} from "@tearleads/app-domain/stores/systemContainers";
+import { isContactsSystemContainerNode } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerDocumentQueries,
   DocumentSummary,
 } from "@tearleads/client-sdk";
-import { type ReactNode, useEffect, useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { useDomainStructuralSyncActive } from "../../../providers/sdk/useDomainSyncSnapshot";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
-import { isAwaitingUserEncryptionKeys } from "../../../providers/system-bootstrap/userEncryptionKeyReadiness";
+import { useUploadSelectedTrash } from "../../../providers/system-bootstrap/useUploadSelectedTrash";
 import { findCurrentSelfContactLocalId } from "../../../stores/contacts/contactLabels";
 import { useContactsStoreForContainer } from "../../../stores/contacts/useContactsStoreForContainer";
 import { useCurrentSelfContactIdentity } from "../../../stores/contacts/useCurrentSelfContactIdentity";
@@ -313,40 +310,12 @@ export function useExplorerModel(
         : undefined,
     [explorer.nodes, selection.activeContainerId],
   );
-  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
-  useEffect(() => {
-    const node = activeContainerNode;
-    const activeSystemSlot = node?.systemSlot ?? null;
-    if (
-      !appData.auth.isAuthenticated ||
-      !activeSystemSlot ||
-      !node ||
-      node.syncState.status !== "local-only" ||
-      (activeSystemSlot === explorer.contactsSystemSlot &&
-        awaitingUserEncryptionKeys) ||
-      (activeSystemSlot !== explorer.contactsSystemSlot &&
-        activeSystemSlot !== explorer.trashSystemSlot)
-    ) {
-      return;
-    }
-
-    void explorer
-      .ensureSystemContainer(activeSystemSlot, node.name, {
-        deferRemoteBootstrap: true,
-        ...(activeSystemSlot === explorer.trashSystemSlot
-          ? { icon: EXPLORER_TRASH_CONTAINER_ICON }
-          : {}),
-        skipAdvancedManagedRoot: true,
-      })
-      .catch(() => undefined);
-  }, [
+  useUploadSelectedTrash({
     activeContainerNode,
-    appData.auth.isAuthenticated,
-    awaitingUserEncryptionKeys,
-    explorer.contactsSystemSlot,
-    explorer.ensureSystemContainer,
-    explorer.trashSystemSlot,
-  ]);
+    ensureSystemContainer: explorer.ensureSystemContainer,
+    isAuthenticated: appData.auth.isAuthenticated,
+    trashSystemSlot: explorer.trashSystemSlot,
+  });
   const canCreateStructuredDocumentInActiveContainer =
     selection.activeContainerId !== null &&
     canCreateStructuredDocumentInContainerByRules(

@@ -253,6 +253,7 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
             Ok(ProtoSysStatus::Running) => SystemBootstrapStatus::Running,
             Ok(ProtoSysStatus::Ready) => SystemBootstrapStatus::Ready,
             Ok(ProtoSysStatus::Error) => SystemBootstrapStatus::Error,
+            Ok(ProtoSysStatus::AwaitingAccount) => SystemBootstrapStatus::AwaitingAccount,
             _ => return Err(invalid("invalid SystemBootstrapStatus")),
         };
         let event = match ProtoSysEvent::try_from(req.event_kind) {
@@ -267,6 +268,8 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
             Ok(ProtoSysEvent::ContactsPersisted) => SystemBootstrapEvent::ContactsPersisted,
             Ok(ProtoSysEvent::WakeConsumed) => SystemBootstrapEvent::WakeConsumed,
             Ok(ProtoSysEvent::RunFailed) => SystemBootstrapEvent::RunFailed,
+            Ok(ProtoSysEvent::RunAccountUnknown) => SystemBootstrapEvent::RunAccountUnknown,
+            Ok(ProtoSysEvent::AccountPauseEnded) => SystemBootstrapEvent::AccountPauseEnded,
             Ok(ProtoSysEvent::RunSuperseded) => SystemBootstrapEvent::RunSuperseded {
                 input_missing: req.input_missing,
             },
@@ -286,6 +289,7 @@ impl proto::RuntimeViewModelServiceHandler for RuntimeViewModelHandler {
             SystemBootstrapStatus::Running => ProtoSysStatus::Running,
             SystemBootstrapStatus::Ready => ProtoSysStatus::Ready,
             SystemBootstrapStatus::Error => ProtoSysStatus::Error,
+            SystemBootstrapStatus::AwaitingAccount => ProtoSysStatus::AwaitingAccount,
         };
         Ok(TransitionSystemBootstrapResponse {
             status: next_status.into(),

@@ -104,7 +104,7 @@ test("system bootstrap skips Contacts when contact bootstrap is disabled", async
       targetKey: "target",
       tearleads: {} as Tearleads,
     }),
-  ).resolves.toBe(true);
+  ).resolves.toBe("complete");
   expect(calls).toEqual([]);
 });
 
@@ -120,8 +120,40 @@ test("system bootstrap still attempts Contacts when contact bootstrap is enabled
       targetKey: "target",
       tearleads: {} as Tearleads,
     }),
-  ).resolves.toBe(false);
+  ).resolves.toBe("incomplete");
   expect(calls).toEqual([CONTACTS_SLOT]);
+});
+
+test("a signed-in run the account could not answer says so, and makes no Contacts", async () => {
+  const failure = new Error("listing refused");
+  for (const [refreshRootLane, expectedLog] of [
+    // The listing did not complete.
+    [async () => false, []],
+    // The listing was refused outright: asked again, not a failed run.
+    [() => Promise.reject(failure), [failure]],
+  ] as const) {
+    const calls: string[] = [];
+    const logged: unknown[] = [];
+    const store = {
+      ...storeWithEnsureCounter({ calls }),
+      refreshRootLane,
+    } as unknown as ContainerContentsStore;
+
+    await expect(
+      runSystemBootstrap({
+        appData: appData(),
+        bootstrapContacts: true,
+        containerContentsStore: store,
+        systemContainers: [contactsSystemContainer, trashSystemContainer],
+        targetKey: "target",
+        tearleads: {
+          logError: (_message: string, cause: unknown) => logged.push(cause),
+        } as unknown as Tearleads,
+      }),
+    ).resolves.toBe("account-unknown");
+    expect(calls).toEqual([]);
+    expect(logged).toEqual([...expectedLog]);
+  }
 });
 
 test("system bootstrap creates no Contacts when the session changed during the account listing", async () => {
@@ -147,7 +179,7 @@ test("system bootstrap creates no Contacts when the session changed during the a
         targetKey: "target",
         tearleads: { session } as Tearleads,
       }),
-    ).resolves.toBe(false);
+    ).resolves.toBe("account-unknown");
     expect(calls).toEqual([]);
   }
 });

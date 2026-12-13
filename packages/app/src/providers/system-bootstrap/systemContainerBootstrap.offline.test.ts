@@ -84,7 +84,7 @@ test("bootstrap corrects a cached system-folder icon while the remote queue is s
         provisionedAtOrganizationCreation: false,
       },
     }).then((node) => {
-      corrected = node?.icon === "users";
+      corrected = node !== "unknown" && node?.icon === "users";
     });
     await waitForCondition(
       () => corrected,
