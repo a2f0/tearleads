@@ -85,24 +85,11 @@ fn local_sync_refusals_seeds_all_16_and_17_fixtures_idempotently() {
     assert_eq!(REFUSED_DOCUMENT_MOVES.len(), 3);
 
     // Check every expected refusal/recovery surface in SQLite.
-    assert_eq!(
-        count_rows(
-            &mut db,
-            r#"SELECT COUNT(*) FROM "dormant_container_metadata""#
-        ),
-        1
-    );
-    assert_eq!(
-        count_rows(&mut db, r#"SELECT COUNT(*) FROM "document_void_updates""#),
-        2
-    );
-    assert_eq!(
-        count_rows(
-            &mut db,
-            r#"SELECT COUNT(*) FROM "document_peer_preemptions""#
-        ),
-        1
-    );
+    let count_table =
+        |db: &mut _, table: &str| count_rows(db, &format!(r#"SELECT COUNT(*) FROM "{table}""#));
+    assert_eq!(count_table(&mut db, "dormant_container_metadata"), 1);
+    assert_eq!(count_table(&mut db, "document_void_updates"), 2);
+    assert_eq!(count_table(&mut db, "document_peer_preemptions"), 1);
     // The offline original writer's edit is a document held by its refusal.
     assert_eq!(
         count_refused_documents(&mut db, "peer_ownership_terminal"),
@@ -110,10 +97,7 @@ fn local_sync_refusals_seeds_all_16_and_17_fixtures_idempotently() {
     );
     // 2 blocked container creates + 3 refused doc moves + 1 detached pending container move = 6 intents.
     assert_eq!(list_all_local_intents(&mut db, 50).unwrap().len(), 6);
-    assert_eq!(
-        count_rows(&mut db, r#"SELECT COUNT(*) FROM "local_sync_notices""#),
-        0
-    );
+    assert_eq!(count_table(&mut db, "local_sync_notices"), 0);
 
     // Retained dormant folder must not be in `containers` table, and its queued
     // container-metadata outbox update must store `container["name"]`.
@@ -224,6 +208,7 @@ impl MemberRegistrar for CollabRegistrar {
             device_id: self.collab.author.signer_device_id.clone(),
             signing_public_key: self.collab.author.signer_public_key.clone(),
             encapsulation_public_key: self.collab.target.public_key.clone(),
+            user_encryption_public_key: self.collab.target.public_key.clone(),
             user_device_state_hash: self.collab.target.user_device_state_hash.clone(),
             user_key_epoch: u64::from(self.collab.target.user_key_epoch),
         })

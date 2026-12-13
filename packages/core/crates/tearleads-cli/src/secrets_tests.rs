@@ -155,7 +155,7 @@ fn safe_directory_walker_skips_dotfiles_symlinks_oversize_and_enforces_entry_cap
         }
     );
 
-    // Root symlink itself IS followed (matching packages/matrix-secrets).
+    // Root symlink itself IS followed while nested symlinks are skipped.
     #[cfg(unix)]
     {
         let root_link = tmp.path().join("vault-symlink");

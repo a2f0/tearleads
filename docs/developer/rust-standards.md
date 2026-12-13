@@ -186,10 +186,10 @@ restate the table locally with `unsafe_code = "deny"`:
   CSPRNG defaults or transport-boundary response invariants, and export only
   the hardened wrapper factory (not the raw generated factory) from
   [index.ts](../../packages/core/src/index.ts).
-- **Native C ABI contract (`tearleads-native` across CLI, desktop, and
+- **Native C ABI contract (`tearleads-native` across desktop and
   mobile)**: `crates/tearleads-native` exposes the unified C ABI library for
-  the Bun CLI (`@tearleads/core/native`), Electrobun desktop
-  ([`nativeHost.ts`](../../packages/app-electrobun/src/bun/nativeHost.ts)),
+  Electrobun desktop (`@tearleads/core/native`,
+  [`nativeHost.ts`](../../packages/app-electrobun/src/bun/nativeHost.ts)),
   Capacitor iOS (`TearleadsNative.xcframework` staticlib + C header, built by
   [`buildMobileNative.sh`](../../packages/core/scripts/buildMobileNative.sh)),
   and Capacitor Android (`libtearleads_native.so` + C JNI shim

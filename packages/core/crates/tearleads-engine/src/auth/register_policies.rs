@@ -67,6 +67,7 @@ impl BuiltPrincipalPolicy {
         json!({
             "principalType": self.principal_type,
             "principalId": self.principal_id,
+            "version": 1,
             "stateHash": self.state_hash,
         })
     }

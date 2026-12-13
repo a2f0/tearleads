@@ -153,7 +153,7 @@ A host with streaming HTTP responses can set `streamingDownloads: true` in
 [`TearleadsOptions`](../../../../packages/client-sdk/src/TearleadsOptions.ts).
 For a known dataset, call
 `runtime.blobAttachments.withExpectedDownloads(documentId, sizesBySlot)` to
-limit each slot's transfer before decryption. The Bun CLI enables this option.
+limit each slot's transfer before decryption.
 The optional third argument is an abort signal. The fourth receives each
 verified binding after decryption so a fixture reader can compare it with a later
 listing. A host with a

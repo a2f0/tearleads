@@ -76,9 +76,9 @@ pub(crate) use self::plan_rekey::build_container_rekey_plan;
 pub use self::plan_rekey::{
     ContainerRotationPlan, ContainerRotationPlanInput, speculative_projection_from_rotation_plan,
 };
-#[cfg(test)]
 pub(crate) use self::plan_share::build_container_share_plan;
 pub use self::plan_share::{ContainerSharePlan, ContainerShareRecipient};
+pub(crate) use self::projection_verify::verify_container_manifest_path_bundles;
 pub use self::projection_verify::{
     verify_container_writer_projection, verify_document_writer_projection,
 };

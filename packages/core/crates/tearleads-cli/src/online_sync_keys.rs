@@ -13,6 +13,9 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
+use tearleads_engine::admin::policy_types::{
+    CurrentPrincipalPolicySnapshot, MemberEncryptionTarget,
+};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::fetch_and_pin_user_identity;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
@@ -28,6 +31,7 @@ use zeroize::Zeroizing;
 
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
+pub(crate) use crate::online_sync_wire::{DecodedEnv, decode_envelope_refs, req_str, req_u32};
 
 const ML_KEM1024_PUBLIC_KEY_OFFSET: usize = 1536;
 const ML_KEM1024_PUBLIC_KEY_BYTES: usize = 1568;
@@ -35,9 +39,14 @@ const ML_KEM1024_PUBLIC_KEY_BYTES: usize = 1568;
 /// Verified cryptographic state accumulated during one online CLI sync session.
 pub(crate) struct SyncKeyContext {
     pub(crate) user_unwrap_keys: Vec<Zeroizing<Vec<u8>>>,
+    pub(crate) own_epoch1_encryption_secret: Option<Zeroizing<[u8; 32]>>,
+    pub(crate) own_latest_encryption_secret_key: Option<Zeroizing<Vec<u8>>>,
+    pub(crate) user_encryption_targets: BTreeMap<String, MemberEncryptionTarget>,
     pub(crate) principal_unwrap_keys: BTreeMap<String, Zeroizing<Vec<u8>>>,
+    pub(crate) principal_policy_snapshots:
+        BTreeMap<(String, String), CurrentPrincipalPolicySnapshot>,
     pub(crate) container_keks_by_epoch_id: BTreeMap<String, (String, Zeroizing<[u8; 32]>)>,
-    principal_policy_entries: BTreeMap<(String, String), Value>,
+    pub(crate) principal_policy_entries: BTreeMap<(String, String), Value>,
     user_root_signers: BTreeMap<String, (String, Vec<u8>)>,
     pub(crate) writer_public_keys: BTreeMap<WriterKeyIdentity, Vec<u8>>,
     resolved_device_chains: BTreeSet<String>,
@@ -109,6 +118,9 @@ impl SyncKeyContext {
         )?;
 
         let mut user_unwrap_keys = Vec::new();
+        let mut own_epoch1_encryption_secret = None;
+        let mut own_latest_encryption_secret_key = None;
+        let mut user_encryption_targets = BTreeMap::new();
         if let Some(head_state) = synced.advance.head.as_ref() {
             let epochs = fetch_and_open_user_device_keys(
                 client,
@@ -117,16 +129,38 @@ impl SyncKeyContext {
                 head_state,
                 &derived.keys.encapsulation_secret_key,
             )?;
-            for secret in epochs.secrets_by_epoch.values() {
+            own_epoch1_encryption_secret = epochs.secrets_by_epoch.get(&1).cloned();
+            let mut latest_pair: Option<(u64, Vec<u8>, Zeroizing<Vec<u8>>)> = None;
+            for (&epoch, secret) in &epochs.secrets_by_epoch {
                 let pair = derive_user_encryption_key_pair(secret)?;
-                user_unwrap_keys.push(pair.secret_key);
+                user_unwrap_keys.push(pair.secret_key.clone());
+                let epoch_u64 = u64::from(epoch);
+                if latest_pair.as_ref().is_none_or(|(e, _, _)| epoch_u64 >= *e) {
+                    latest_pair = Some((epoch_u64, pair.public_key, pair.secret_key));
+                }
+            }
+            if let Some((epoch, pk, sk)) = latest_pair {
+                own_latest_encryption_secret_key = Some(sk);
+                let _ = user_encryption_targets.insert(
+                    own_user_id.to_owned(),
+                    MemberEncryptionTarget {
+                        user_id: own_user_id.to_owned(),
+                        user_device_state_hash: synced.checkpoint.state_hash.clone(),
+                        user_key_epoch: epoch,
+                        public_key: pk,
+                    },
+                );
             }
         }
         user_unwrap_keys.push(derived.keys.encapsulation_secret_key.clone());
 
         let mut ctx = Self {
             user_unwrap_keys,
+            own_epoch1_encryption_secret,
+            own_latest_encryption_secret_key,
+            user_encryption_targets,
             principal_unwrap_keys: BTreeMap::new(),
+            principal_policy_snapshots: BTreeMap::new(),
             container_keks_by_epoch_id: BTreeMap::new(),
             principal_policy_entries: BTreeMap::new(),
             user_root_signers: BTreeMap::new(),
@@ -179,6 +213,72 @@ impl SyncKeyContext {
         let _ = self.resolved_device_chains.insert(user_id.to_owned());
     }
 
+    /// Fetches and pins `user_id`'s root identity, verifies their device chain,
+    /// and caches their latest encryption target + all trusted writer signing keys.
+    pub(crate) fn ensure_user_chain_resolved<S, H, K>(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        user_id: &str,
+        now_iso: &str,
+    ) -> Result<(), CliError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+    {
+        if self.resolved_device_chains.contains(user_id) {
+            return Ok(());
+        }
+        let pin = fetch_and_pin_user_identity(
+            storage,
+            client,
+            user_id,
+            IdentityPinProvenance::Observed,
+            now_iso,
+        )?;
+        let sign_pk = decode_canonical_base64(&pin.signing_public_key).ok_or_else(|| {
+            SyncError::Crypto("pinned user signing public key invalid base64".to_owned())
+        })?;
+        let enc_pk = decode_canonical_base64(&pin.encapsulation_public_key).ok_or_else(|| {
+            SyncError::Crypto("pinned user encapsulation key invalid base64".to_owned())
+        })?;
+        let synced = sync_user_device_chain(
+            storage,
+            client,
+            SyncUserDeviceChainParams {
+                user_id,
+                root_signing_public_key: &sign_pk,
+                root_recovery_public_key: &enc_pk,
+                starting_chain: None,
+                now_iso,
+            },
+        )?;
+        if let Some(last_epoch) = synced.advance.opened_key_epochs.last()
+            && let Some(enc_pk) = decode_canonical_base64(&last_epoch.user_encryption_public_key)
+            && last_epoch.key_epoch.is_finite()
+            && last_epoch.key_epoch >= 1.0
+        {
+            let epoch = tearleads_engine::sync::f64_to_u64(last_epoch.key_epoch)?;
+            let _ = self.user_encryption_targets.insert(
+                user_id.to_owned(),
+                MemberEncryptionTarget {
+                    user_id: user_id.to_owned(),
+                    user_device_state_hash: synced.checkpoint.state_hash.clone(),
+                    user_key_epoch: epoch,
+                    public_key: enc_pk,
+                },
+            );
+        }
+        self.record_user_chain(
+            user_id,
+            &pin.signing_key_fingerprint,
+            &sign_pk,
+            &synced.chain.devices,
+        );
+        Ok(())
+    }
+
     /// Resolves a signer's ML-DSA-87 public key strictly through pinned root
     /// identities and verified device chains (never trusting wire keys).
     pub(crate) fn resolve_signer_key<S, H, K>(
@@ -198,39 +298,7 @@ impl SyncKeyContext {
         if let Some(pk) = self.lookup_cached_signer(user_id, device_id, key_fp) {
             return Ok(pk);
         }
-        if !self.resolved_device_chains.contains(user_id) {
-            let pin = fetch_and_pin_user_identity(
-                storage,
-                client,
-                user_id,
-                IdentityPinProvenance::Observed,
-                now_iso,
-            )?;
-            let sign_pk = decode_canonical_base64(&pin.signing_public_key).ok_or_else(|| {
-                SyncError::Crypto("pinned user signing public key invalid base64".to_owned())
-            })?;
-            let enc_pk =
-                decode_canonical_base64(&pin.encapsulation_public_key).ok_or_else(|| {
-                    SyncError::Crypto("pinned user encapsulation key invalid base64".to_owned())
-                })?;
-            let synced = sync_user_device_chain(
-                storage,
-                client,
-                SyncUserDeviceChainParams {
-                    user_id,
-                    root_signing_public_key: &sign_pk,
-                    root_recovery_public_key: &enc_pk,
-                    starting_chain: None,
-                    now_iso,
-                },
-            )?;
-            self.record_user_chain(
-                user_id,
-                &pin.signing_key_fingerprint,
-                &sign_pk,
-                &synced.chain.devices,
-            );
-        }
+        self.ensure_user_chain_resolved(storage, client, user_id, now_iso)?;
         self.lookup_cached_signer(user_id, device_id, key_fp)
             .ok_or_else(|| {
                 CliError::Sync(SyncError::Crypto(format!(
@@ -398,63 +466,4 @@ impl SyncKeyContext {
             "policies": self.principal_policy_entries.values().cloned().collect::<Vec<_>>(),
         }))
     }
-}
-
-/// Decoded ML-KEM-1024 envelope bytes ready for [`unwrap_dek`].
-pub(crate) struct DecodedEnv {
-    fp: String,
-    kem: Vec<u8>,
-    wrapped: Vec<u8>,
-}
-
-impl DecodedEnv {
-    pub(crate) fn as_ref(&self) -> WrappedDekRef<'_> {
-        WrappedDekRef {
-            key_fingerprint: &self.fp,
-            kem_ciphertext: &self.kem,
-            wrapped_key: &self.wrapped,
-        }
-    }
-}
-
-/// Extracts base64-decoded ML-KEM-1024 recipient envelopes from wire JSON.
-pub(crate) fn decode_envelope_refs(envs: &[Value], fp_field: &str) -> Vec<DecodedEnv> {
-    let mut out = Vec::with_capacity(envs.len());
-    for env in envs {
-        let (Some(fp), Some(kem_b64), Some(wrapped_b64)) = (
-            env.get(fp_field).and_then(Value::as_str),
-            env.get("kemCipherText").and_then(Value::as_str),
-            env.get("wrappedKey").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        if let (Some(kem), Some(wrapped)) = (
-            decode_canonical_base64(kem_b64),
-            decode_canonical_base64(wrapped_b64),
-        ) {
-            out.push(DecodedEnv {
-                fp: fp.to_owned(),
-                kem,
-                wrapped,
-            });
-        }
-    }
-    out
-}
-
-/// Extracts a required non-empty string field from a wire JSON object.
-pub(crate) fn req_str<'a>(obj: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
-    obj.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
-}
-
-/// Extracts a required positive `u32` integer field from a wire JSON object.
-pub(crate) fn req_u32(obj: &Value, field: &str, label: &str) -> Result<u32, SyncError> {
-    let raw = obj
-        .get(field)
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))?;
-    u32::try_from(raw).map_err(|_| SyncError::Protocol(format!("{label} {field} exceeds u32")))
 }

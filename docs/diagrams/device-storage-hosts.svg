@@ -56,7 +56,7 @@
   <text x="28" y="449" class="klabel">Keyring: WebView IndexedDB (raw-bytes mode, PIN supported) · StorageBootRecovery on boot error</text>
 
   <rect x="16" y="472" width="688" height="96" rx="4" class="kbox"/>
-  <text x="28" y="494" class="name">5. CLI · @tearleads/cli &amp; standalone Rust tearleads-cli</text>
+  <text x="28" y="494" class="name">5. CLI · standalone native Rust tearleads-cli</text>
   <text x="28" y="514" class="mono">SQLite + lock: &lt;dataDir&gt;/&lt;target&gt;/&lt;fp&gt;/{state.db, lock}</text>
   <text x="28" y="532" class="mono">Blobs (opaque): &lt;dataDir&gt;/&lt;target&gt;/&lt;fp&gt;/blobs/&lt;hmacSha256(nameKey, key)&gt;.blob</text>
   <text x="28" y="550" class="klabel">Credentials: OS keychain (com.tearleads.cli.{recovery-key,identities}); keys via HKDF from identity</text>

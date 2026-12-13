@@ -31,7 +31,7 @@ recovery key and backup password without echo.
 EOF
 }
 
-# The CLI runs from packages/cli, so paths given from here must be absolute.
+# Resolve relative paths from the caller before changing to the repository root.
 absolute() {
   case "$1" in
     /*) printf '%s\n' "$1" ;;
@@ -166,7 +166,7 @@ if [ "$offline" -eq 1 ]; then
 fi
 
 # When [output-file] is omitted, write the default .tbu file to the caller's
-# working directory rather than packages/cli.
+# working directory rather than the repository root.
 if [ -z "$output_file" ]; then
   output_file="$PWD"
 fi
@@ -174,8 +174,6 @@ fi
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 cd "$SCRIPT_DIR/../.." || exit 1
 
-bun install
-bun run build:runtime
 if [ -n "$identity_arg" ]; then
   bun run tearleads backup "$output_file" --env "$target" "$identity_arg" --trace "$@"
 elif [ "$offline" -eq 1 ]; then

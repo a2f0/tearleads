@@ -14,6 +14,7 @@ pub(crate) struct StoredContainer {
     pub(crate) id: String,
     pub(crate) org_id: String,
     pub(crate) parent_id: Option<String>,
+    pub(crate) system_slot: Option<String>,
     pub(crate) meta_doc_id: String,
     pub(crate) manifest_hash: String,
     pub(crate) bundle: Value,
@@ -75,7 +76,7 @@ impl TransferState {
                     .map(|c| {
                         json!({
                             "id": c.id, "organizationId": c.org_id, "parentId": c.parent_id,
-                            "systemSlot": Value::Null, "metadataDocumentId": c.meta_doc_id,
+                            "systemSlot": c.system_slot, "metadataDocumentId": c.meta_doc_id,
                             "effectiveAccessLevel": "admin", "restorationId": Value::Null,
                             "createdAt": NOW, "updatedAt": NOW,
                         })
@@ -231,7 +232,10 @@ impl TransferState {
         })
     }
 
-    pub(crate) fn handle_create_container(&mut self, body: &Value) -> Result<Value, CliError> {
+    pub(crate) fn handle_create_container(
+        &mut self,
+        body: &Value,
+    ) -> Result<(u16, Value), CliError> {
         let ctr_req = body
             .get("container")
             .ok_or_else(|| CliError::Runtime("missing container".to_owned()))?;
@@ -239,21 +243,33 @@ impl TransferState {
             .get("metadataDocument")
             .ok_or_else(|| CliError::Runtime("missing metadataDocument".to_owned()))?;
         let (stored_ctr, ctr_ack) = build_stored_container_from_req(ctr_req)?;
+        if self.containers.contains_key(&stored_ctr.id) {
+            return Ok((409, json!({ "error": "Container already exists" })));
+        }
         let (stored_meta, meta_ack) = build_stored_doc_from_req(meta_req)?;
         let _ = self.containers.insert(stored_ctr.id.clone(), stored_ctr);
         let _ = self.meta_docs.insert(stored_meta.id.clone(), stored_meta);
         self.created_container_count += 1;
-        Ok(json!({
-            "container": ctr_ack,
-            "metadataDocument": meta_ack,
-        }))
+        Ok((
+            201,
+            json!({
+                "container": ctr_ack,
+                "metadataDocument": meta_ack,
+            }),
+        ))
     }
 
-    pub(crate) fn handle_create_document(&mut self, body: &Value) -> Result<Value, CliError> {
+    pub(crate) fn handle_create_document(
+        &mut self,
+        body: &Value,
+    ) -> Result<(u16, Value), CliError> {
         let (stored_doc, ack) = build_stored_doc_from_req(body)?;
+        if self.docs.contains_key(&stored_doc.id) {
+            return Ok((409, json!({ "error": "Document already exists" })));
+        }
         let _ = self.docs.insert(stored_doc.id.clone(), stored_doc);
         self.created_doc_count += 1;
-        Ok(ack)
+        Ok((201, ack))
     }
 
     pub(crate) fn handle_doc_sync(&mut self, doc_id: &str, body: &Value) -> Value {

@@ -82,9 +82,10 @@ scheduled maintenance on demand.
 ## Test runtime
 
 `@tearleads/api/test-runtime` exports the route app, an in-memory blob store,
-and session helpers, so other packages' tests ([bob-and-alice](../bob-and-alice/README.md),
-the [CLI](../cli/README.md)) can serve a real API in-process. Production code
-must not import it.
+and session helpers, so other packages' tests
+([bob-and-alice](../bob-and-alice/README.md) and the live-API parity /
+[`tearleads-cli`](../core/crates/tearleads-cli/README.md) integration suites)
+can serve a real API in-process. Production code must not import it.
 
 ## Tests
 

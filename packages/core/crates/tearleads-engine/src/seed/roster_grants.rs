@@ -30,10 +30,15 @@ use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
 use super::group_metadata::encrypt_group_metadata;
 use super::refusals_remote_helpers::fetch_verified_container_projection;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
+use super::roster_rematerialize::{
+    RosterRematContext, commit_group_policy_with_rematerialization, snapshot_to_policy_ref,
+};
 use super::spec::{SeedFolderAccess, SeedFolderGrant};
 
-pub(super) fn ensure_custom_group_with_members<H, K, C, R>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ensure_custom_group_with_members<S, HS, H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
+    mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
     group_name: &str,
@@ -42,6 +47,8 @@ pub(super) fn ensure_custom_group_with_members<H, K, C, R>(
     report: &mut RosterSeedReport,
 ) -> Result<GroupPrincipalPolicyRef, SeedError>
 where
+    S: StoragePort + ?Sized,
+    HS: HttpPort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
@@ -63,7 +70,8 @@ where
         )?;
         let target_proj = m.to_member_projection(ctx.identity_trust_domain);
         let target_enc = m.to_encryption_target();
-        let signed = build_add_group_member_policy(
+        let prev_key_epoch = snapshot.head.key_epoch;
+        let mut signed = build_add_group_member_policy(
             rng,
             &ctx.signer,
             &AddGroupMemberInput {
@@ -79,14 +87,28 @@ where
                 signer_encryption_secret_key: ctx.owner_encryption_secret_key,
             },
         )?;
-        let path = format!(
-            "/organizations/{}/groups/{}/policies",
-            ctx.organization_id, snapshot.head.principal_id
-        );
-        let _ = client.post_json(&path, Some(&signed.request_json), true)?;
         let pk_b64 = extract_encapsulation_public_key(&signed.request_json)?;
+        let next_envs = extract_member_envelopes(&signed.request_json)?;
+        let mut next_snap = snapshot.clone();
+        next_snap.head = signed.head.clone();
+        next_snap.encapsulation_public_key.clone_from(&pk_b64);
+        next_snap.projection.push(target_proj.clone());
+        let next_ref = snapshot_to_policy_ref(&next_snap);
+        let grants = snapshot.grants.clone();
+        let _ = commit_group_policy_with_rematerialization(
+            client,
+            remat_opt.as_deref_mut(),
+            crypto,
+            rng,
+            &snapshot.head.principal_id,
+            prev_key_epoch,
+            &next_ref,
+            &grants,
+            &mut signed,
+            ctx,
+        )?;
         snapshot.encapsulation_public_key = pk_b64;
-        snapshot.member_envelopes = extract_member_envelopes(&signed.request_json)?;
+        snapshot.member_envelopes = next_envs;
         snapshot.head = signed.head;
         snapshot.projection.push(target_proj);
         report.custom_group_additions += 1;
@@ -145,7 +167,9 @@ where
             initial_projection: &init_proj,
             initial_member_targets: &init_targets,
             initial_grants: &[],
-            external_authority: Some(&ctx.admin_group_head),
+            // Direct group admins (founder is admin in `init_proj`) must not cite
+            // `externalAuthority` per `check_initial_entry`.
+            external_authority: None,
             signed_at: ctx.signed_at,
         },
     )?;
@@ -169,7 +193,8 @@ where
     )?;
     let create_path = format!("/organizations/{}/groups", ctx.organization_id);
     let body = json!({
-        "groupPolicy": signed_group.request_json,
+        "groupId": group_id,
+        "initialGroupPolicy": signed_group.request_json,
         "organizationPolicy": signed_org.request_json,
     });
     let _ = client.post_json(&create_path, Some(&body), true)?;
@@ -193,7 +218,7 @@ where
     Ok(snapshot_to_policy_ref(&created))
 }
 
-fn build_next_org_authority_descriptor(
+pub(super) fn build_next_org_authority_descriptor(
     ctx: &RosterProvisioningContext<'_>,
     new_group_head: &PrincipalHeadRef,
 ) -> Result<(OrganizationAuthorityDescriptor, String), SeedError> {
@@ -282,23 +307,6 @@ pub(super) fn extract_member_envelopes(
         out.push(env);
     }
     Ok(out)
-}
-
-fn snapshot_to_policy_ref(snapshot: &CurrentPrincipalPolicySnapshot) -> GroupPrincipalPolicyRef {
-    GroupPrincipalPolicyRef {
-        principal_id: snapshot.head.principal_id.clone(),
-        version: snapshot.head.version,
-        key_epoch: snapshot.head.key_epoch,
-        state_hash: snapshot.head.state_hash.clone(),
-        key_fingerprint: snapshot.head.key_fingerprint.clone(),
-        encapsulation_public_key_b64: snapshot.encapsulation_public_key.clone(),
-        member_user_ids: snapshot
-            .projection
-            .iter()
-            .map(|p| p.user_id.clone())
-            .collect(),
-        historical_heads: Vec::new(),
-    }
 }
 
 pub(super) fn collect_projection_targets(
@@ -431,7 +439,7 @@ where
     Ok(granted)
 }
 
-fn projection_already_grants_group(
+pub(super) fn projection_already_grants_group(
     folder_projection: &Value,
     group_id: &str,
     access: SeedFolderAccess,

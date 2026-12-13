@@ -8,7 +8,7 @@ export async function runSeedProcess(
   timeoutMs = 65 * 60_000,
 ) {
   const child = Bun.spawn(argv, {
-    cwd: fileURLToPath(new URL("../../cli/", import.meta.url)),
+    cwd: fileURLToPath(new URL("../../..", import.meta.url)),
     stdin: new TextEncoder().encode(recoveryKey),
     stdout: "inherit",
     stderr: "inherit",

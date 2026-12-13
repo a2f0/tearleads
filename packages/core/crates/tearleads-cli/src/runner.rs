@@ -12,7 +12,12 @@ use crate::cmd_keepass_export::run_export_keepass;
 use crate::cmd_keepass_restore::run_restore_keepass;
 use crate::cmd_matrix_secrets::{run_export_matrix_secrets, run_restore_matrix_secrets};
 use crate::cmd_register::run_register;
+use crate::cmd_seed::run_seed;
+use crate::cmd_seed_refusals::{
+    RefusalsRemoteMode, SeedSyncRefusalsOptions, run_seed_sync_refusals,
+};
 use crate::cmd_storage::run_storage;
+use crate::cmd_verify_seed::run_verify_seed;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
 use crate::trace::Tracer;
@@ -20,7 +25,7 @@ use crate::trace::Tracer;
 /// Canonical CLI help text.
 pub(crate) const USAGE: &str = "\
 Usage: tearleads <command> [--env production|staging|development] [--identity <id>] [--org <id>] [--trace]
-       tearleads register|whoami|orgs|ls|backup|restore-keepass|restore-matrix-secrets --ephemeral
+       tearleads register|whoami|orgs|ls|backup|seed|restore-keepass|restore-matrix-secrets --ephemeral
        tearleads <online-command> --key-stdin [--api-url <origin>]
 
 Identity & Keychain:
@@ -44,6 +49,13 @@ Import & Export (Matrix Secrets & KeePass):
   export-matrix-secrets <dir> [--name <folder>]
   restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
   export-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
+
+Seeding & Verification:
+  seed [--roster [--accept-terms]] [--dataset-dir <dir>]
+                                       Import pinned Continuity dataset into personal root
+  verify-seed [--dataset-dir <dir>]    Discover and verify Continuity fixtures from empty store
+  seed-sync-refusals [output-file] [--no-password] [--force] [--skip-remote] [--accept-terms]
+                                       Seed remote + local sync-refusal fixtures and export .tbu
 
 Virtual Filesystem:
   fs ls [path]                         List directory entries in local encrypted store
@@ -154,6 +166,18 @@ fn dispatch_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         } => run_restore(env, global, &archive, inspect, force, tracer, io),
         Command::Storage(action) => run_storage(env, global, action, io),
         Command::Fs(sub) => run_fs(env, global, &sub, io),
+        other => dispatch_data_command(other, global, env, tracer, io),
+    }
+}
+
+fn dispatch_data_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    command: Command,
+    global: &crate::args::GlobalOptions,
+    env: &mut CliEnv<K, F>,
+    tracer: &Tracer,
+    io: &mut I,
+) -> Result<(), CliError> {
+    match command {
         Command::RestoreMatrixSecrets { directory, name } => {
             run_restore_matrix_secrets(env, global, &directory, name.as_deref(), tracer, io)
         }
@@ -186,5 +210,59 @@ fn dispatch_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             tracer,
             io,
         ),
+        Command::Seed {
+            roster,
+            accept_terms,
+            dataset_dir,
+        } => run_seed(
+            env,
+            global,
+            roster,
+            accept_terms,
+            dataset_dir.as_deref(),
+            tracer,
+            io,
+        ),
+        Command::VerifySeed { dataset_dir } => {
+            run_verify_seed(env, global, dataset_dir.as_deref(), tracer, io)
+        }
+        Command::SeedSyncRefusals {
+            output,
+            no_password,
+            force,
+            skip_remote,
+            accept_terms,
+        } => run_seed_sync_refusals(
+            env,
+            global,
+            &SeedSyncRefusalsOptions {
+                output,
+                no_password,
+                force,
+                remote: if skip_remote {
+                    RefusalsRemoteMode::Skip
+                } else {
+                    RefusalsRemoteMode::Seed { accept_terms }
+                },
+            },
+            tracer,
+            io,
+        ),
+        Command::Help
+        | Command::Version
+        | Command::Login { .. }
+        | Command::Register { .. }
+        | Command::Identities
+        | Command::Switch { .. }
+        | Command::Logout { .. }
+        | Command::Whoami
+        | Command::Orgs
+        | Command::Ls { .. }
+        | Command::Backup { .. }
+        | Command::Restore { .. }
+        | Command::Storage(_)
+        | Command::Fs(_) => Err(CliError::Runtime(
+            "internal error: command routed to wrong dispatcher".to_owned(),
+        )),
     }
 }

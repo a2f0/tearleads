@@ -75,7 +75,7 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
     drop(password);
     drop(key_file_bytes);
 
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let now_iso = env.clock.now_iso();
     let mut store = open_sync_account_store(env, global, &cred)?;

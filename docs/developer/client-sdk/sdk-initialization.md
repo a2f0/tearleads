@@ -148,9 +148,11 @@ user's device chain seals it into the new entry, as registration's own
 `deviceDescriptor` does, so the Devices list can tell the install apart; the
 deferred retry of that enrollment carries it too. Without one the entry has no
 descriptor. The constructor trims the operating system and throws a
-`RangeError` for a descriptor it still cannot seal. The CLI passes
-[`cliDeviceDescriptor()`](../../../packages/cli/src/cliDeviceDescriptor.ts);
-see [user device descriptors](../user-device-descriptors.md).
+`RangeError` for a descriptor it still cannot seal. The standalone Rust CLI
+passes the same `cli` descriptor via
+[`cli_device_descriptor()`](../../../packages/core/crates/tearleads-cli/src/cmd_register.rs)
+when registering an account; see
+[user device descriptors](../user-device-descriptors.md).
 
 ## Blob storage and non-browser hosts
 

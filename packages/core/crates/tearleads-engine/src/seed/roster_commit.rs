@@ -1,0 +1,239 @@
+//! High-level group policy commit workflows for online Continuity `--roster`
+//! folder grants and single-user roster admission (`seed-sync-refusals` parity).
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
+use zeroize::Zeroizing;
+
+use crate::admin::http::AdminHttpClient;
+use crate::admin::policy_mutations_ops::{
+    GroupPolicyUpdateContext, OrgDirectorySuccessorInput,
+    build_organization_directory_successor_policy, build_set_group_container_grant_policy,
+};
+use crate::admin::policy_types::{PrincipalGrantEntry, SignedPrincipalPolicyOutput};
+use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::validate_path_segment;
+
+use super::SeedError;
+use super::roster::{
+    RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport, admit_member_to_roster,
+};
+use super::roster_grants::{
+    build_next_org_authority_descriptor, collect_projection_targets,
+    extract_encapsulation_public_key, extract_member_envelopes, folder_grant_already_held,
+    projection_already_grants_group,
+};
+use super::roster_rematerialize::{
+    RosterRematContext, commit_group_policy_with_rematerialization, snapshot_to_policy_ref,
+};
+use super::spec::SeedFolderGrant;
+
+/// Commits a signed group policy together with its lockstep organization
+/// directory successor via `PUT /organizations/{org}/groups/{gid}/policy-commit`.
+pub(super) fn commit_group_policy_with_org_successor<H, K, R>(
+    client: &mut AdminHttpClient<'_, H, K>,
+    rng: &mut R,
+    group_id: &str,
+    signed_group: &SignedPrincipalPolicyOutput,
+    ctx: &mut RosterProvisioningContext<'_>,
+) -> Result<Value, SeedError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let org_targets = collect_projection_targets(
+        &ctx.organization_policy.projection,
+        &ctx.known_member_targets,
+        ctx.owner_encryption_target,
+    )?;
+    let (next_descriptor, next_org_payload_ct) =
+        build_next_org_authority_descriptor(ctx, &signed_group.head)?;
+    let signed_org = build_organization_directory_successor_policy(
+        rng,
+        &ctx.signer,
+        &OrgDirectorySuccessorInput {
+            current: &ctx.organization_policy,
+            next_descriptor: &next_descriptor,
+            admin_projection: &ctx.organization_policy.projection,
+            admin_targets: &org_targets,
+            signed_at: ctx.signed_at,
+        },
+    )?;
+    let path = format!(
+        "/organizations/{}/groups/{group_id}/policy-commit",
+        ctx.organization_id
+    );
+    let body = json!({
+        "groupPolicy": signed_group.request_json,
+        "organizationPolicy": signed_org.request_json,
+    });
+    let resp = client.put_json(&path, Some(&body), true)?;
+    ctx.organization_policy.head = signed_org.head;
+    ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
+    ctx.organization_policy.encapsulation_public_key =
+        extract_encapsulation_public_key(&signed_org.request_json)?;
+    ctx.organization_policy.member_envelopes = extract_member_envelopes(&signed_org.request_json)?;
+    Ok(resp)
+}
+
+/// Idempotently admits an already-registered user onto an organization's
+/// reserved Members group (rematerializing any stale container grants such as
+/// Organization Metadata atomically). Returns `true` if newly added.
+///
+/// # Errors
+/// Returns [`SeedError`] on invalid IDs, policy signing failure, or HTTP error.
+#[allow(clippy::too_many_arguments)]
+pub fn admit_member_to_roster_online<S, HS, H, K, C, R>(
+    storage: &mut S,
+    sync_client: &mut SyncHttpClient<'_, HS, K>,
+    admin_client: &mut AdminHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    mutation_ctx: &ContainerMutationContext<'_>,
+    container_projections: &mut BTreeMap<String, Value>,
+    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
+    member: &RegisteredSeedMember,
+    contact_id: &str,
+    ctx: &mut RosterProvisioningContext<'_>,
+) -> Result<bool, SeedError>
+where
+    S: StoragePort + ?Sized,
+    HS: HttpPort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    validate_path_segment(ctx.organization_id, "organizationId")?;
+    let mut remat = RosterRematContext {
+        storage,
+        sync_client,
+        held,
+        mutation_ctx,
+        container_projections,
+        known_keks,
+    };
+    let mut report = RosterSeedReport::default();
+    admit_member_to_roster(
+        admin_client,
+        Some(&mut remat),
+        crypto,
+        rng,
+        member,
+        contact_id,
+        ctx,
+        &mut report,
+    )?;
+    Ok(report.member_group_additions > 0)
+}
+
+/// Grants a folder to Continuity groups via signed group policy commits
+/// (`PUT /organizations/{org}/groups/{gid}/policy-commit` carrying rematerialized
+/// `containerMutations`), matching `shareWithGroup.ts` and the live API's
+/// signed principal grant index invariant.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn grant_folder_groups_with_policy_commit<S, H, HA, K, C, R>(
+    admin_client: &mut AdminHttpClient<'_, HA, K>,
+    remat: &mut RosterRematContext<'_, '_, '_, S, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    folder_id: &str,
+    folder_projection: &mut Value,
+    grants: &[SeedFolderGrant],
+    group_policies_by_name: &mut BTreeMap<String, GroupPrincipalPolicyRef>,
+    existing_grants: &[OrgContainerGrantRow],
+    roster_ctx: &mut RosterProvisioningContext<'_>,
+) -> Result<usize, SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    HA: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let _ = remat
+        .container_projections
+        .insert(folder_id.to_owned(), folder_projection.clone());
+    let mut granted = 0_usize;
+    for grant in grants {
+        let Some(mut snapshot) = roster_ctx.existing_custom_groups.get(&grant.group).cloned()
+        else {
+            return Err(SeedError::InvalidSpec(format!(
+                "The group {} does not exist.",
+                grant.group
+            )));
+        };
+        if folder_grant_already_held(
+            existing_grants,
+            folder_id,
+            &snapshot.head.principal_id,
+            grant.access,
+        ) || projection_already_grants_group(
+            folder_projection,
+            &snapshot.head.principal_id,
+            grant.access,
+        ) {
+            continue;
+        }
+        validate_path_segment(&snapshot.head.principal_id, "groupId")?;
+        let prev_key_epoch = snapshot.head.key_epoch;
+        let mut signed = build_set_group_container_grant_policy(
+            rng,
+            &roster_ctx.signer,
+            &GroupPolicyUpdateContext {
+                current: &snapshot,
+                external_authority: Some(&roster_ctx.admin_group_head),
+                signed_at: roster_ctx.signed_at,
+                container_mutations: None,
+            },
+            folder_id,
+            grant.access.as_str(),
+        )?;
+        let mut next_grants: Vec<PrincipalGrantEntry> = snapshot
+            .grants
+            .iter()
+            .filter(|g| g.container_id != folder_id)
+            .cloned()
+            .collect();
+        next_grants.push(PrincipalGrantEntry {
+            container_id: folder_id.to_owned(),
+            access_level: grant.access.as_str().to_owned(),
+        });
+        let mut next_snapshot = snapshot.clone();
+        next_snapshot.head = signed.head.clone();
+        next_snapshot.grants.clone_from(&next_grants);
+        let next_policy_ref = snapshot_to_policy_ref(&next_snapshot);
+        let group_id = snapshot.head.principal_id.clone();
+        let _ = commit_group_policy_with_rematerialization(
+            admin_client,
+            Some(remat),
+            crypto,
+            rng,
+            &group_id,
+            prev_key_epoch,
+            &next_policy_ref,
+            &next_grants,
+            &mut signed,
+            roster_ctx,
+        )?;
+        snapshot.head = signed.head;
+        snapshot.grants = next_grants;
+        let _ = roster_ctx
+            .existing_custom_groups
+            .insert(grant.group.clone(), snapshot);
+        let _ = group_policies_by_name.insert(grant.group.clone(), next_policy_ref);
+        if let Some(updated) = remat.container_projections.get(folder_id) {
+            *folder_projection = updated.clone();
+        }
+        granted += 1;
+    }
+    Ok(granted)
+}

@@ -9,7 +9,7 @@ export const appDomainSubsystems: readonly Subsystem[] = [
     name: "Document Projectors",
     package: "appDomain",
     responsibility:
-      "Headless client SQLite document projection schemas, SQL projection helpers, and app document projector definitions shared by the app and CLI.",
+      "Headless client SQLite document projection schemas, SQL projection helpers, and app document projector definitions below the app.",
     seam: "@tearleads/app-domain/document-projectors/appDocumentProjectors",
     paths: [`${appDomain}/document-projectors/`],
   },
@@ -25,7 +25,7 @@ export const appDomainSubsystems: readonly Subsystem[] = [
     name: "Seed Orchestration",
     package: "appDomain",
     responsibility:
-      "Headless Continuity seeding workflows for accounts, folders, documents, and sync-refusal scenarios shared by the app and CLI.",
+      "Headless Continuity seeding workflows for accounts, folders, documents, and sync-refusal scenarios below the app.",
     seam: "@tearleads/app-domain/seed",
     paths: [`${appDomain}/providers/seed/`],
   },
