@@ -6,6 +6,7 @@ import {
   runConfirmedLogout,
   useLogoutConfirmationDialogState,
 } from "../../components/shared/useLogoutConfirmation";
+import { holdsDeviceKeyOnly } from "../../identity/autoAuthentication";
 import {
   type RegisterCurrentIdentityResult,
   useRegisterCurrentIdentity,
@@ -231,6 +232,8 @@ function useIdentityManagerSessionMutations({
  * them (closing the dialog once logout settles).
  */
 function useIdentityManagerLogout(input: {
+  /** A paired device's log out always destroys its local data. */
+  alwaysWipesLocalData: boolean;
   clearSessions: () => void;
   log: LogContextValue["log"];
   logError: LogContextValue["logError"];
@@ -257,11 +260,20 @@ function useIdentityManagerLogout(input: {
   const onConfirmLogout = useCallback(
     (options: LogoutOptions) => {
       if (!logoutDialog.isOpen || input.tearleads.domainScope !== scope) return;
+      // Enforced here as well as in the dialog, which only hides the choice.
       void sessionMutations
-        .logoutCurrentSession(options)
+        .logoutCurrentSession(
+          input.alwaysWipesLocalData ? { keepLocalData: false } : options,
+        )
         .finally(() => logoutDialog.closeLogoutDialog());
     },
-    [input.tearleads, logoutDialog, scope, sessionMutations],
+    [
+      input.alwaysWipesLocalData,
+      input.tearleads,
+      logoutDialog,
+      scope,
+      sessionMutations,
+    ],
   );
 
   return { logoutBusy, logoutDialog, onConfirmLogout, sessionMutations };
@@ -330,6 +342,7 @@ export function useIdentityManager() {
   );
   const { logoutBusy, logoutDialog, onConfirmLogout, sessionMutations } =
     useIdentityManagerLogout({
+      alwaysWipesLocalData: holdsDeviceKeyOnly(identity),
       clearSessions,
       log,
       logError,
@@ -378,6 +391,7 @@ export function useIdentityManager() {
     localKeyringLocked: localKeyringLock.isLocked,
     logoutBusy,
     logoutDialog,
+    logoutWipesLocalData: holdsDeviceKeyOnly(identity),
     onConfirmLogout,
     registration,
     session,

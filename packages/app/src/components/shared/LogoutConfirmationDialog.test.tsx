@@ -104,3 +104,17 @@ test("escape cancels when idle, is ignored while busy, and restores opener focus
     opener.remove();
   }
 });
+
+test("a device that always wipes offers no choice to keep local data and says what goes", () => {
+  const { confirmCalls, view } = renderDialog({ alwaysWipesLocalData: true });
+
+  expect(view.queryByRole("checkbox")).toBeNull();
+  expect(view.queryByText("Keep local data on this device")).toBeNull();
+  // The warning is up front, with what a paired device needs afterwards.
+  expect(view.getByText(/permanently destroyed/u).textContent).toMatch(
+    /pair this device again or restore your recovery key/u,
+  );
+
+  fireEvent.click(view.getByRole("button", { name: "Log Out" }));
+  expect(confirmCalls).toEqual([{ keepLocalData: false }]);
+});

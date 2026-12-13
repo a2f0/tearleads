@@ -1,4 +1,5 @@
-import { expect, type Page } from "@playwright/test";
+import { type Browser, expect, type Page } from "@playwright/test";
+import { SIGNED_IN_APP_URL } from "./signedInServer";
 
 /*
  * Steps the specs that pair a second device share: both run against the
@@ -42,4 +43,27 @@ export async function pairPhone(page: Page, phonePage: Page): Promise<void> {
   await phonePage
     .getByRole("button", { name: "Pair with this account" })
     .click({ timeout: 120_000 });
+}
+
+/**
+ * Runs `run` on a phone-sized device paired with the account `page` holds,
+ * once that device has synced, and closes the device afterwards.
+ */
+export async function withPairedPhone(
+  browser: Browser,
+  page: Page,
+  run: (paired: Page) => Promise<void>,
+): Promise<void> {
+  const phone = await browser.newContext({
+    baseURL: SIGNED_IN_APP_URL,
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    const paired = await phone.newPage();
+    await pairPhone(page, paired);
+    await expectSynced(paired);
+    await run(paired);
+  } finally {
+    await phone.close();
+  }
 }

@@ -110,3 +110,16 @@ A sign-in that fails (the device was removed, the network is down, or its
 device key is gone) leaves the install signed out with the reason and the way
 out (log in, pair it again, or restore the recovery key), not a sign-in in
 progress.
+
+## Logging out
+
+A paired or recovered install's log out always destroys its local data. Its
+[log out dialog](../../packages/app/src/components/shared/LogoutConfirmationDialog.tsx)
+offers no choice to keep local data: the device key the install signs in
+with is stored in the local database, and what "keep local data" would keep is
+the account's data under a session the device has just ended. The dialog says
+that the log out removes that key, and the Identity Manager enforces the wipe
+whatever the dialog sends. Afterwards the install is signed out and cannot
+sign itself in; Login says to pair the device again or restore the recovery
+key. The log out does not remove the device from the account's device chain:
+remove it from another signed-in device's Devices list.
