@@ -14,7 +14,6 @@ import {
   buildRootKeysFromIdentity,
   mapDeviceDescriptorInput,
   mapSessionTwoFactorInput,
-  readEngineBoundUserId,
   recordEngineIdentityAccountBinding,
   translateEngineAuthError,
 } from "./engineAuthSessionHelpers";
@@ -33,38 +32,89 @@ function asStringArray(value: unknown): string[] {
     : [];
 }
 
-async function shouldUseEnrolledDeviceKeyForLogin(
+type EngineLoginKeyResolution =
+  | { readonly mode: "enrolled"; readonly userId: string | null }
+  | { readonly mode: "root"; readonly userId: string | null }
+  | { readonly mode: "refused" };
+
+async function resolveBoundUserIdStrictly(
   client: EngineClient,
-  apiBaseUrl: string,
+  identityTrustDomain: string,
   tearleads: Tearleads,
-): Promise<{ readonly useEnrolled: boolean; readonly userId: string | null }> {
-  const { signingFingerprint, signingKeyPair } = tearleads.identity;
-  const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
-  let userId = tearleads.session.userId;
-  if (!userId && signingFingerprint && identityTrustDomain) {
-    userId = await readEngineBoundUserId(
-      client,
-      apiBaseUrl,
-      signingFingerprint,
-    );
+): Promise<
+  { readonly ok: true; readonly userId: string | null } | { readonly ok: false }
+> {
+  const existingUserId = tearleads.session.userId;
+  const signingFingerprint = tearleads.identity.signingFingerprint;
+  if (existingUserId || !signingFingerprint) {
+    return { ok: true, userId: existingUserId };
   }
-  if (!signingKeyPair) {
-    return { useEnrolled: true, userId };
+  try {
+    const res = await client.dispatch({
+      identityTrustDomain,
+      method: "getBoundUserId",
+      signingKeyFingerprint: signingFingerprint,
+    });
+    return res.kind === "boundUserId"
+      ? { ok: true, userId: res.userId }
+      : { ok: false };
+  } catch {
+    return { ok: false };
   }
-  if (userId && identityTrustDomain) {
+}
+
+async function resolveDeviceEnrollmentMode(
+  client: EngineClient,
+  identityTrustDomain: string,
+  userId: string,
+): Promise<EngineLoginKeyResolution> {
+  try {
     const enrolled = await client.dispatch({
       identityTrustDomain,
       method: "getDeviceEnrollment",
       userId,
     });
-    if (
-      enrolled.kind === "deviceEnrollment" &&
-      enrolled.enrollment?.status === "enrolled"
-    ) {
-      return { useEnrolled: true, userId };
-    }
+    if (enrolled.kind !== "deviceEnrollment") return { mode: "refused" };
+    if (enrolled.enrollment?.status === "removed") return { mode: "refused" };
+    return enrolled.enrollment?.status === "enrolled"
+      ? { mode: "enrolled", userId }
+      : { mode: "root", userId };
+  } catch {
+    return { mode: "refused" };
   }
-  return { useEnrolled: false, userId };
+}
+
+/**
+ * Resolves whether engine login must use the enrolled device key, may use the
+ * root key, or must fail closed — matching `installDeviceHooks.ts` /
+ * `sessionDeviceSignIn.ts` (#3580). A missing trust domain, an unreachable
+ * binding/enrollment lookup, or a `removed` enrollment NEVER falls back to
+ * signing with the root key.
+ */
+async function resolveEngineLoginKey(
+  client: EngineClient,
+  apiBaseUrl: string,
+  tearleads: Tearleads,
+  hasRegistrationChallenge: boolean,
+): Promise<EngineLoginKeyResolution> {
+  const { signingKeyPair } = tearleads.identity;
+  if (hasRegistrationChallenge) {
+    return signingKeyPair
+      ? { mode: "root", userId: tearleads.session.userId }
+      : { mode: "refused" };
+  }
+  const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
+  if (!identityTrustDomain) return { mode: "refused" };
+
+  const bound = await resolveBoundUserIdStrictly(
+    client,
+    identityTrustDomain,
+    tearleads,
+  );
+  if (!bound.ok) return { mode: "refused" };
+  if (!signingKeyPair) return { mode: "enrolled", userId: bound.userId };
+  if (!bound.userId) return { mode: "root", userId: null };
+  return resolveDeviceEnrollmentMode(client, identityTrustDomain, bound.userId);
 }
 
 async function dispatchEngineLoginWorkflow(input: {
@@ -125,12 +175,17 @@ export async function loginViaEngine(
   const identitySnapshot = tearleads.identity.snapshot;
   const sameSignIn = tearleads.session.captureSignIn();
   const { signingFingerprint, signingKeyPair } = identitySnapshot;
-  const { useEnrolled, userId } = await shouldUseEnrolledDeviceKeyForLogin(
+  const keyResolution = await resolveEngineLoginKey(
     client,
     apiBaseUrl,
     tearleads,
+    Boolean(options.challengeHex),
   );
-  if (!sameSignIn() || tearleads.identity.snapshot !== identitySnapshot) {
+  if (
+    keyResolution.mode === "refused" ||
+    !sameSignIn() ||
+    tearleads.identity.snapshot !== identitySnapshot
+  ) {
     return false;
   }
 
@@ -144,8 +199,8 @@ export async function loginViaEngine(
       signingKeyPair,
       twoFactor: mapSessionTwoFactorInput(options.twoFactor),
       twoFactorDeviceToken: tearleads.session.snapshot.twoFactorDeviceToken,
-      useEnrolled,
-      userId,
+      useEnrolled: keyResolution.mode === "enrolled",
+      userId: keyResolution.userId,
     });
   } catch (error: unknown) {
     translateEngineAuthError(error);

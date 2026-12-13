@@ -57,7 +57,6 @@ export function useLegalTermsRequirement(
     signingFingerprint,
   });
   const apiBaseUrl = hostConfig?.apiBaseUrl ?? "";
-  const canLookupBinding = engineClient === null || apiBaseUrl.length > 0;
   const lookupFingerprint =
     requirement === "checking" &&
     !(
@@ -66,8 +65,7 @@ export function useLegalTermsRequirement(
     ) &&
     userId === null &&
     containerId !== null &&
-    vaultReady &&
-    canLookupBinding
+    vaultReady
       ? signingFingerprint
       : null;
 
@@ -81,8 +79,12 @@ export function useLegalTermsRequirement(
     if (lookupFingerprint === null) return;
     const request = Symbol(lookupFingerprint);
     send({ fingerprint: lookupFingerprint, request, type: "check-started" });
+    // Without a configured API origin in engine mode, settle as unbound rather
+    // than leaving `requirement` stuck in `"checking"` indefinitely.
     const lookup = engineClient
-      ? readEngineBoundUserId(engineClient, apiBaseUrl, lookupFingerprint)
+      ? apiBaseUrl.length > 0
+        ? readEngineBoundUserId(engineClient, apiBaseUrl, lookupFingerprint)
+        : Promise.resolve(null)
       : tearleads.session.boundUserId();
     void lookup
       .then(

@@ -36,6 +36,9 @@ function toArrayBufferBytes(bytes: Uint8Array): BlobBytes {
   return copy;
 }
 
+// Rust `list_blobs_needing_thumbnails` selects only from the `attachments`
+// table (never scanning raw blob store keys), so derived `${storageKey}@${size}`
+// thumbnail blobs never show up as thumbnail candidates.
 function engineBlobThumbnailStorageKey(
   storageKey: string,
   size: BlobThumbnailSize,

@@ -11,7 +11,11 @@ import {
   createTestTearleads,
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
-import { logoutRemoteViaEngine, registerViaEngine } from "./engineAuthActions";
+import {
+  loginViaEngine,
+  logoutRemoteViaEngine,
+  registerViaEngine,
+} from "./engineAuthActions";
 import {
   finishEngineDevicePairing,
   recoverEngineWithSeedPhrase,
@@ -243,6 +247,76 @@ test("logoutRemoteViaEngine honors wall-clock timeout even when queued behind a 
     await expect(stuck).rejects.toThrow("aborted");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(dispatchedLogout).toBe(false);
+  } finally {
+    await client.close();
+    tearleads.dispose();
+  }
+});
+
+test("loginViaEngine fails closed without root fallback when enrollment cannot be read or is removed", async () => {
+  const tearleads = await createTestTearleads({
+    authenticated: false,
+    userId: "user-1",
+  });
+  tearleads.session.setContext({ userId: "user-1" });
+  let mode: "closed" | "removed" | "throw" = "throw";
+  let remoteLoginCalls = 0;
+  const client = createEngineClient({
+    async close() {},
+    async execute(command) {
+      if (command.method === "getDeviceEnrollment") {
+        if (mode === "throw") {
+          throw new Error("sqlite busy");
+        }
+        if (mode === "closed") {
+          return { kind: "closed" };
+        }
+        return {
+          enrollment: {
+            chainStateHash: "h",
+            chainVersion: 2,
+            deviceId: "dev-removed",
+            encapsulationKeyFingerprint: "efp",
+            encapsulationPublicKey: "epub",
+            identityTrustDomain: command.identityTrustDomain,
+            signingKeyFingerprint: "sfp",
+            signingPublicKey: "spub",
+            status: "removed",
+            updatedAt: "2026-01-01T00:00:00Z",
+            userId: command.userId,
+          },
+          kind: "deviceEnrollment",
+        };
+      }
+      if (command.method === "remoteAuthWorkflow") {
+        remoteLoginCalls += 1;
+      }
+      return { kind: "closed" };
+    },
+    subscribePushEvents() {
+      return () => undefined;
+    },
+  });
+
+  try {
+    // 1. Missing/unparseable API origin fails closed.
+    expect(await loginViaEngine(client, tearleads, "")).toBe(false);
+    // 2. Throwing getDeviceEnrollment fails closed.
+    mode = "throw";
+    expect(
+      await loginViaEngine(client, tearleads, "https://api.example.test"),
+    ).toBe(false);
+    // 3. Unexpected getDeviceEnrollment response fails closed.
+    mode = "closed";
+    expect(
+      await loginViaEngine(client, tearleads, "https://api.example.test"),
+    ).toBe(false);
+    // 4. Removed enrollment fails closed (#3580).
+    mode = "removed";
+    expect(
+      await loginViaEngine(client, tearleads, "https://api.example.test"),
+    ).toBe(false);
+    expect(remoteLoginCalls).toBe(0);
   } finally {
     await client.close();
     tearleads.dispose();

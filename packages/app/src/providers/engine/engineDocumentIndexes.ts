@@ -37,9 +37,13 @@ class EngineDocumentIndexes implements DocumentIndexes {
 
   constructor(
     private readonly client: EngineClient,
-    private readonly logError: (message: string, error: unknown) => void,
+    private logError: (message: string, error: unknown) => void,
     private readonly maxBatches: number = MAX_BACKFILL_BATCHES,
   ) {}
+
+  setLogError(logError: (message: string, error: unknown) => void): void {
+    this.logError = logError;
+  }
 
   readonly getSnapshot = (): DocumentIndexesSnapshot => this.snapshot;
 
@@ -230,6 +234,8 @@ export function getOrCreateEngineDocumentIndexes(
   if (!existing) {
     existing = new EngineDocumentIndexes(client, logError, maxBatches);
     indexesByClient.set(client, existing);
+  } else {
+    existing.setLogError(logError);
   }
   return existing;
 }

@@ -95,12 +95,11 @@ export async function setEngineOrgSyncPause(
           syncPaused: response.paused,
         };
     if (cachedList && cached) {
-      cachedMembershipsByClient.set(
-        client,
-        cachedList.map((entry) =>
-          entry.organizationId === response.organizationId ? membership : entry,
-        ),
+      const updatedList = cachedList.map((entry) =>
+        entry.organizationId === response.organizationId ? membership : entry,
       );
+      cachedMembershipsByClient.set(client, updatedList);
+      notifyEngineUserOrganizations(client, updatedList);
     }
     return {
       membership,
@@ -177,21 +176,27 @@ export async function listEngineUserOrganizations(
     .filter((item): item is OrganizationMembership => item !== null);
 }
 
+function notifyEngineUserOrganizations(
+  client: EngineClient,
+  memberships: ReadonlyArray<OrganizationMembership>,
+): void {
+  const listeners = membershipsListenersByClient.get(client);
+  if (!listeners) return;
+  for (const listener of Array.from(listeners)) {
+    try {
+      listener(memberships);
+    } catch {
+      // Listener errors must not break sibling subscribers.
+    }
+  }
+}
+
 export async function refreshEngineUserOrganizations(
   client: EngineClient,
 ): Promise<OrganizationMembership[]> {
   const memberships = await listEngineUserOrganizations(client);
   cachedMembershipsByClient.set(client, memberships);
-  const listeners = membershipsListenersByClient.get(client);
-  if (listeners) {
-    for (const listener of Array.from(listeners)) {
-      try {
-        listener(memberships);
-      } catch {
-        // Listener errors must not break sibling subscribers.
-      }
-    }
-  }
+  notifyEngineUserOrganizations(client, memberships);
   return memberships;
 }
 

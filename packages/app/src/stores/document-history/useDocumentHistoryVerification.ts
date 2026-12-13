@@ -109,7 +109,7 @@ export function useDocumentHistoryVerification(
             if (!summary?.documentId) {
               return { reason: "not_synced", status: "unavailable" };
             }
-            if (!tearleads.network?.online) {
+            if (!tearleads.network.online) {
               return { reason: "offline", status: "unavailable" };
             }
             // Raw signed-history rebuild still runs through legacy SQLite
@@ -118,7 +118,7 @@ export function useDocumentHistoryVerification(
             // rather than the overlaid engine status so dual-mode runs verify
             // normally while engine-only mode fails closed as `unsettled`
             // until Rust exposes a standalone verification workflow.
-            if (tearleads.runtime?.input().infra.dbStatus === "ready") {
+            if (tearleads.runtime.input().infra.dbStatus === "ready") {
               return documents.verifyHistory(localId, {
                 onProgress: (progress) =>
                   send({ progress, run, type: "progressed" }),

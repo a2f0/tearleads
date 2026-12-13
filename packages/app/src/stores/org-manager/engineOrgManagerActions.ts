@@ -21,7 +21,7 @@ import {
 } from "../../providers/engine/engineRemoteWorkflow";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 
-type OrgManagerOrganizationActions = Pick<
+export type OrgManagerOrganizationActions = Pick<
   Organizations,
   | "readPendingPolicyMutation"
   | "retryPendingPolicyMutation"

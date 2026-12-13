@@ -7,9 +7,15 @@ import {
   subscribeToDomainSyncCoordinator,
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import { loadEngineRecoverySummary } from "../../providers/engine/engineDocumentQueries";
+import {
+  type EngineRecoveryScope,
+  INITIAL_ENGINE_RECOVERY_STATE,
+  selectEngineRecoveryView,
+  transitionEngineRecoveryState,
+} from "./engineRecoveryState";
 import {
   projectSyncQueuesEngineRecoverySummary,
   useSyncQueuesEngineSlice,
@@ -224,34 +230,6 @@ function useLegacyRecoverySummary(params: {
   return dbReady ? state : INITIAL_RECOVERY_SUMMARY_STATE;
 }
 
-interface FullEngineRecoveryState {
-  readonly domainScope: DomainScope;
-  readonly engineClient: EngineClient | null;
-  readonly scopeKey: string;
-  readonly summary: RecoverySummary | null;
-  readonly support: "pending" | "supported" | "unsupported";
-}
-
-function advanceEngineRecoveryScope(
-  current: FullEngineRecoveryState,
-  next: {
-    readonly domainScope: DomainScope;
-    readonly engineClient: EngineClient;
-    readonly scopeKey: string;
-  },
-): FullEngineRecoveryState {
-  if (current.engineClient !== next.engineClient) {
-    return { ...next, summary: null, support: "pending" };
-  }
-  if (
-    current.domainScope !== next.domainScope ||
-    current.scopeKey !== next.scopeKey
-  ) {
-    return { ...next, summary: null, support: current.support };
-  }
-  return current;
-}
-
 function useFullEngineRecoverySummary(params: {
   readonly accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   readonly currentOrganizationId: string | null;
@@ -272,58 +250,30 @@ function useFullEngineRecoverySummary(params: {
     revision,
   } = params;
   const scopeKey = `${currentOrganizationId ?? ""}\u0000${(accessibleOrganizationIds ?? []).join(",")}`;
-  const [state, setState] = useState<FullEngineRecoveryState>({
-    domainScope,
-    engineClient,
-    scopeKey,
-    summary: null,
-    support: engineClient ? "pending" : "unsupported",
-  });
+  const [state, dispatch] = useReducer(
+    transitionEngineRecoveryState,
+    INITIAL_ENGINE_RECOVERY_STATE,
+  );
 
   useEffect(() => {
     void engineRevision;
     void revision;
     if (!engineClient) {
-      setState({
-        domainScope,
-        engineClient: null,
-        scopeKey,
-        summary: null,
-        support: "unsupported",
-      });
-      return;
+      dispatch({ type: "clear" });
+      return undefined;
     }
+    const scope: EngineRecoveryScope = { domainScope, engineClient, scopeKey };
     let cancelled = false;
-    setState((current) =>
-      advanceEngineRecoveryScope(current, {
-        domainScope,
-        engineClient,
-        scopeKey,
-      }),
-    );
+    dispatch({ scope, type: "start" });
     void loadEngineRecoverySummary(engineClient, {
       ...(accessibleOrganizationIds ? { accessibleOrganizationIds } : {}),
       currentOrganizationId,
     })
-      .then((next) => {
-        if (cancelled) return;
-        setState({
-          domainScope,
-          engineClient,
-          scopeKey,
-          summary: next,
-          support: next !== null ? "supported" : "unsupported",
-        });
+      .then((summary) => {
+        if (!cancelled) dispatch({ scope, summary, type: "loaded" });
       })
       .catch(() => {
-        if (cancelled) return;
-        setState({
-          domainScope,
-          engineClient,
-          scopeKey,
-          summary: null,
-          support: "unsupported",
-        });
+        if (!cancelled) dispatch({ scope, type: "failed" });
       });
     return () => {
       cancelled = true;
@@ -338,13 +288,10 @@ function useFullEngineRecoverySummary(params: {
     scopeKey,
   ]);
 
-  if (!engineClient) return { summary: null, support: "unsupported" };
-  if (state.engineClient !== engineClient) {
-    return { summary: null, support: "pending" };
-  }
-  return state.domainScope === domainScope && state.scopeKey === scopeKey
-    ? { summary: state.summary, support: state.support }
-    : { summary: null, support: state.support };
+  return selectEngineRecoveryView(
+    state,
+    engineClient ? { domainScope, engineClient, scopeKey } : null,
+  );
 }
 
 /**

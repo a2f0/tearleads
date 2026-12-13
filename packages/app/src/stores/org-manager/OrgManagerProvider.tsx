@@ -31,7 +31,10 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
-import { createEngineOrgManagerActions } from "./engineOrgManagerActions";
+import {
+  createEngineOrgManagerActions,
+  type OrgManagerOrganizationActions,
+} from "./engineOrgManagerActions";
 import { useOrganizationProfileContainers } from "./organizationProfileContainers";
 import {
   captureOrgManagerOperationScope,
@@ -57,32 +60,6 @@ interface OrgManagerBehavior {
   /** Calls `listener` whenever this device's container listing changes. */
   subscribeToContainers: (listener: () => void) => () => void;
 }
-
-type OrgManagerOrganizationActions = Pick<
-  Organizations,
-  | "readPendingPolicyMutation"
-  | "retryPendingPolicyMutation"
-  | "abandonPendingPolicyMutation"
-  | "discardUnreadablePolicyMutation"
-  | "createGroup"
-  | "deleteGroup"
-  | "loadDataUsage"
-  | "loadDeviceDataUsage"
-  | "loadDirectoryAndGroups"
-  | "loadDirectoryAndGroupsAfterMutation"
-  | "loadGrants"
-  | "loadGroupContainers"
-  | "loadGroupMembers"
-  | "loadGroupPresentationDetails"
-  | "loadLocalDataUsage"
-  | "loadLocalDirectoryAndGroups"
-  | "loadPolicyHistory"
-  | "loadUserDetail"
-  | "revokeGrant"
-  | "setRosterTwoFactorRequired"
-  | "updateProfile"
-  | "updateRosterEntry"
->;
 
 interface OrgManagerMembershipActions {
   addUserToGroup: (
