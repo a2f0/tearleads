@@ -454,9 +454,8 @@ export function useContacts(): ContactsContextValue {
   // In Rust engine write mode, mutations route through the engine-backed
   // ContactsStore so write permission comes directly from the Contacts
   // container access level rather than waiting on a legacy store.
-  const effectiveCanWrite = engineBacked
-    ? canWrite
-    : engineSlice?.status === "ready"
+  const effectiveCanWrite =
+    engineBacked || engineSlice?.status === "ready"
       ? snapshot.ready && canWrite
       : canWrite;
   const engineEntries = useMemo(

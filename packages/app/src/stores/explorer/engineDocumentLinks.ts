@@ -355,20 +355,25 @@ export function createEngineDocumentLinks(
     documentRuntime: resolveDocumentRuntime,
     infra: workflowRuntime.infra,
     openDocument(input) {
-      return getOrCreateEngineDocumentStore(
+      const docRuntime = resolveDocumentRuntime(input.containerId);
+      const openOptions = {
+        containerId: input.containerId,
+        createIfMissing: input.createIfMissing,
+        documentId: input.documentId,
+        initialDocumentKind: input.initialDocumentKind,
+        initialRows: input.initialRows,
+        initialStructuredFields: input.initialStructuredFields,
+        initialText: input.initialText,
+      };
+      const store = getOrCreateEngineDocumentStore(
         client,
         input.localId,
-        resolveDocumentRuntime(input.containerId),
-        {
-          containerId: input.containerId,
-          createIfMissing: input.createIfMissing,
-          documentId: input.documentId,
-          initialDocumentKind: input.initialDocumentKind,
-          initialRows: input.initialRows,
-          initialStructuredFields: input.initialStructuredFields,
-          initialText: input.initialText,
-        },
+        docRuntime,
+        openOptions,
       );
+      store.joinOpen(openOptions);
+      store.updateRuntime(docRuntime);
+      return store;
     },
     organizations: workflowRuntime.organizations,
     principalPolicies: workflowRuntime.principalPolicies,

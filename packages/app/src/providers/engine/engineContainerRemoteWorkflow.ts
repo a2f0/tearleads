@@ -440,7 +440,7 @@ export async function runEngineRefreshRootLane(
     bufferedStatuses.push(status);
   });
   const baseline = await readRootRefreshBaseline(client, bufferedStatuses);
-  if (baseline === null) {
+  if (baseline === null || signal?.aborted) {
     unsubscribe();
     return false;
   }

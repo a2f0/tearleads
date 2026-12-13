@@ -126,7 +126,9 @@ async function loginSeedAccountWithEngine(
     const authToken = readNonEmptyString(readRecordField(loginData, "token"));
     if (!userId || !authToken) {
       await logoutAndCloseSeedClient(opened.client);
-      return null;
+      throw new Error(
+        "The API returned an incomplete seed account login response.",
+      );
     }
     return {
       authToken,

@@ -366,13 +366,21 @@ function createEngineContactsRuntime(input: {
           note,
           targetContainerId,
         )),
-    openDocumentStore: (openInput) =>
-      getOrCreateEngineDocumentStore(
+    openDocumentStore: (openInput) => {
+      const openOptions = {
+        ...openInput,
+        containerId: openInput.containerId ?? containerId,
+      };
+      const store = getOrCreateEngineDocumentStore(
         engineClient,
         openInput.localId,
         documentsRuntime,
-        { ...openInput, containerId: openInput.containerId ?? containerId },
-      ),
+        openOptions,
+      );
+      store.joinOpen(openOptions);
+      store.updateRuntime(documentsRuntime);
+      return store;
+    },
     resolveTrashContainerForDocument: input.resolveTrashContainerForDocument,
     subscribeToPersistedDocuments: createEngineContactsSliceSubscriber(
       engineClient,
