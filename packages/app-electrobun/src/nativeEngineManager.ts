@@ -203,6 +203,14 @@ export class NativeEngineManager {
     };
   }
 
+  private resolvePersistentTarget(dbName: string): PersistentEngineTarget {
+    const dbHash = sha256Hex(dbName);
+    return {
+      blobDir: join(this.engineDir, `${dbHash}.blobs`),
+      dbFile: join(this.engineDir, `${dbHash}.sqlite3`),
+    };
+  }
+
   private hasActivePersistentConnection(): boolean {
     for (const active of this.connections.values()) {
       if (active.target !== null) {
@@ -376,9 +384,8 @@ export class NativeEngineManager {
       throw error;
     }
     try {
-      const dbHash = sha256Hex(params.dbName);
-      const dbFile = join(this.engineDir, `${dbHash}.sqlite3`);
-      const blobDir = join(this.engineDir, `${dbHash}.blobs`);
+      const target = this.resolvePersistentTarget(params.dbName);
+      const { blobDir, dbFile } = target;
       // NativeBlobBackend::open_disk requires blobDirectory to exist as a real
       // private non-symlink directory before opening.
       mkdirSync(this.engineDir, { mode: 0o700, recursive: true });
@@ -400,7 +407,6 @@ export class NativeEngineManager {
           ? { runtimePeerSeed: params.runtimePeerSeed }
           : {}),
       });
-      const target: PersistentEngineTarget = { blobDir, dbFile };
       this.connections.set(connectionId, { engine, target });
       this.lastPersistentTargetByConnection.set(connectionId, target);
       return { ok: true };
@@ -433,11 +439,7 @@ export class NativeEngineManager {
     const explicitDbName = parseDeleteDbName(rawParams);
     let target: PersistentEngineTarget | null;
     if (explicitDbName !== undefined) {
-      const dbHash = sha256Hex(explicitDbName);
-      target = {
-        blobDir: join(this.engineDir, `${dbHash}.blobs`),
-        dbFile: join(this.engineDir, `${dbHash}.sqlite3`),
-      };
+      target = this.resolvePersistentTarget(explicitDbName);
     } else {
       const closed = this.closeConnection(connectionId);
       target =

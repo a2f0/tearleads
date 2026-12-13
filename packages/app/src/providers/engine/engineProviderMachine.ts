@@ -13,12 +13,14 @@ export type EngineProviderState =
       readonly requestId: number;
       readonly status: "opening";
       readonly target?: EngineProviderTarget;
+      readonly waitingForAnotherTab?: true;
     }
   | {
       readonly client: EngineClient;
       readonly requestId: number;
       readonly status: "ready";
       readonly target?: EngineProviderTarget;
+      readonly waitingForAnotherTab?: true;
     }
   | {
       readonly requestId: number;
@@ -47,6 +49,11 @@ export type EngineProviderEvent =
       readonly error: string;
       readonly requestId: number;
       readonly type: "OPEN_FAILED";
+    }
+  | {
+      readonly requestId: number;
+      readonly type: "WAITING_FOR_ANOTHER_TAB_CHANGED";
+      readonly waiting: boolean;
     }
   | {
       readonly requestId: number;
@@ -89,6 +96,29 @@ function isMatchingOpening(
   requestId: number,
 ): state is Extract<EngineProviderState, { readonly status: "opening" }> {
   return state.status === "opening" && state.requestId === requestId;
+}
+
+function withWaitingFlag<
+  S extends Extract<
+    EngineProviderState,
+    { readonly status: "opening" | "ready" }
+  >,
+>(state: S, waiting: boolean): S {
+  const current = state.waitingForAnotherTab === true;
+  if (current === waiting) {
+    return state;
+  }
+  const { waitingForAnotherTab: _prev, ...rest } = state;
+  return (waiting ? { ...rest, waitingForAnotherTab: true } : rest) as S;
+}
+
+export function isEngineProviderWaitingForAnotherTab(
+  state: EngineProviderState,
+): boolean {
+  return (
+    (state.status === "opening" || state.status === "ready") &&
+    state.waitingForAnotherTab === true
+  );
 }
 
 function assertNever(value: never): never {
@@ -140,6 +170,17 @@ export function transitionEngineProviderState(
           status: "error",
           ...optionalTarget(state.target),
         },
+      };
+    case "WAITING_FOR_ANOTHER_TAB_CHANGED":
+      if (
+        (state.status !== "opening" && state.status !== "ready") ||
+        state.requestId !== event.requestId
+      ) {
+        return { closeClients: [], state };
+      }
+      return {
+        closeClients: [],
+        state: withWaitingFlag(state, event.waiting),
       };
     case "DELETE_STARTED":
       return {

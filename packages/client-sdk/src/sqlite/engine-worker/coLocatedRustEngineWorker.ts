@@ -18,7 +18,6 @@ import {
   resolveDeleteTargetOptions,
   resolveWorkerBlobEncryptionKey,
   resolveWorkerBlobStore,
-  stripBlobKeyFromOpenOptions,
   validateWorkerOpenPolicy,
 } from "./coLocatedRustEngineDispatch";
 import {
@@ -39,9 +38,10 @@ import type {
   CoLocatedRustEngineWorkerScope,
   CreateCoLocatedRustEngineWorkerHostOptions,
 } from "./coLocatedRustWorkerTypes";
-import type {
-  CoLocatedEngineOpenOptions,
-  CoLocatedSqliteDatabase,
+import {
+  type CoLocatedEngineOpenOptions,
+  type CoLocatedSqliteDatabase,
+  stripBlobKeyFromOpenOptions,
 } from "./protocol";
 
 export {

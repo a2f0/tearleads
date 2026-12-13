@@ -199,8 +199,12 @@ function useEnsureRustEngineIdentityReady(
   return useCallback(
     (signingFingerprint: string): Promise<void> => {
       const initial = engineHost.getHostSnapshot();
-      // Identity creation/switch helpers call ensureIdentityReady before
-      // tearleads.identity.setKeyPairs publishes the new signingFingerprint.
+      // Identity creation/switch helpers (`localIdentityGeneration.ts:44`,
+      // `localIdentitySwitching.ts`) call `ensureIdentityReady(newFp)` before
+      // `tearleads.identity.setKeyPairs` publishes `newFp`. Because the Rust
+      // engine lifecycle is driven by `useIdentity().signingFingerprint`, it
+      // cannot open `newFp` until `setKeyPairs` runs, so pre-transition probes
+      // resolve immediately while post-publish callers wait for `migrateSchema`.
       if (
         tearleads !== null &&
         tearleads.identity.signingFingerprint !== signingFingerprint &&

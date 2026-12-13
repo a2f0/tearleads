@@ -113,15 +113,6 @@ export async function deleteReopenedDatabase(
   await backend.delete(db, openOptions);
 }
 
-/** Returns a shallow copy of open options with raw `blobKey` bytes omitted. */
-export function stripBlobKeyFromOpenOptions(
-  options: CoLocatedEngineOpenOptions,
-): CoLocatedEngineOpenOptions {
-  if (options.blobKey === undefined) return options;
-  const { blobKey: _omitted, ...sanitized } = options;
-  return sanitized;
-}
-
 /**
  * Adapts a {@link CoLocatedSqliteDatabase} (`sqlite3.wasm` `oo1.DB`) for
  * `@tearleads/core/engine-wasm`. Throws immediately if `changes()` is absent so

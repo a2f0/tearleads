@@ -47,7 +47,6 @@ async function runEngineOpenAttempt(input: {
   readonly openOptions: CreateEngineClientOptions;
   readonly requestId: number;
   readonly requestIdRef: MutableRefObject<number>;
-  readonly setWaitingSafely: (waiting: boolean) => void;
   readonly tracker: EngineTeardownTracker;
 }): Promise<EngineClient> {
   const {
@@ -57,7 +56,6 @@ async function runEngineOpenAttempt(input: {
     openOptions,
     requestId,
     requestIdRef,
-    setWaitingSafely,
     tracker,
   } = input;
   const isSuperseded = () =>
@@ -73,10 +71,8 @@ async function runEngineOpenAttempt(input: {
       await tracker.closeClientsBestEffort(stale);
       throw new Error("Rust engine open was superseded before completion.");
     }
-    setWaitingSafely(false);
     return client;
   } catch (error) {
-    if (requestIdRef.current === requestId) setWaitingSafely(false);
     applyEvent({
       error: unknownErrorMessage(error),
       requestId,
@@ -116,16 +112,8 @@ async function performDeleteDatabase(input: {
   readonly deleteViaHost: DeleteViaHostFn;
   readonly refs: EngineProviderRefs;
   readonly resolveKey?: (() => Promise<string | undefined>) | undefined;
-  readonly setWaitingSafely: (waiting: boolean) => void;
 }): Promise<void> {
-  const {
-    applyEvent,
-    current,
-    deleteViaHost,
-    refs,
-    resolveKey,
-    setWaitingSafely,
-  } = input;
+  const { applyEvent, current, deleteViaHost, refs, resolveKey } = input;
   if (current && !current()) return;
   const tracker = refs.teardownRef.current;
   const snapshot = refs.stateRef.current;
@@ -136,7 +124,6 @@ async function performDeleteDatabase(input: {
   if (snapshot.status === "ready") {
     const requestId = refs.requestIdRef.current + 1;
     refs.requestIdRef.current = requestId;
-    setWaitingSafely(false);
     applyEvent({
       requestId,
       ...(snapshot.target ? { target: snapshot.target } : {}),
@@ -156,7 +143,6 @@ async function performDeleteDatabase(input: {
   if (snapshot.status === "opening" || snapshot.status === "error") {
     const requestId = refs.requestIdRef.current + 1;
     refs.requestIdRef.current = requestId;
-    setWaitingSafely(false);
     // Capture prior teardowns / superseded open cleanup before registering this
     // tracked delete operation so `trackTeardown` never awaits itself, while
     // `DELETE_STARTED` blocks any concurrent `open()` until deletion finishes.
@@ -185,9 +171,8 @@ export function useEngineOpenAction(input: {
   readonly applyEvent: ApplyEngineEvent;
   readonly createEngineClient: CreateEngineClientFn | undefined;
   readonly refs: EngineProviderRefs;
-  readonly setWaitingSafely: (waiting: boolean) => void;
 }) {
-  const { applyEvent, createEngineClient, refs, setWaitingSafely } = input;
+  const { applyEvent, createEngineClient, refs } = input;
   return useCallback(
     async (options: CreateEngineClientOptions): Promise<EngineClient> => {
       if (!createEngineClient) {
@@ -197,7 +182,6 @@ export function useEngineOpenAction(input: {
       }
       const requestId = refs.requestIdRef.current + 1;
       refs.requestIdRef.current = requestId;
-      setWaitingSafely(false);
       const target: EngineProviderTarget = {
         dbName: options.dbName,
         persistence: options.persistence,
@@ -224,12 +208,11 @@ export function useEngineOpenAction(input: {
         ...options,
         onWaitingForAnotherTab: (waiting) => {
           options.onWaitingForAnotherTab?.(waiting);
-          if (
-            refs.mountedRef.current &&
-            refs.requestIdRef.current === requestId
-          ) {
-            setWaitingSafely(waiting);
-          }
+          applyEvent({
+            requestId,
+            type: "WAITING_FOR_ANOTHER_TAB_CHANGED",
+            waiting,
+          });
         },
       };
       const attempt = runEngineOpenAttempt({
@@ -239,13 +222,12 @@ export function useEngineOpenAction(input: {
         openOptions,
         requestId,
         requestIdRef: refs.requestIdRef,
-        setWaitingSafely,
         tracker,
       });
       tracker.recordOpenAttempt(attempt);
       return attempt;
     },
-    [applyEvent, createEngineClient, refs, setWaitingSafely],
+    [applyEvent, createEngineClient, refs],
   );
 }
 
@@ -254,7 +236,6 @@ export function useEngineDeleteActions(input: {
   readonly deleteViaHost: DeleteViaHostFn;
   readonly localIdentityNamespace: string | undefined;
   readonly refs: EngineProviderRefs;
-  readonly setWaitingSafely: (waiting: boolean) => void;
   readonly storagePersistence: AppHostConfig["storagePersistence"];
 }) {
   const {
@@ -262,7 +243,6 @@ export function useEngineDeleteActions(input: {
     deleteViaHost,
     localIdentityNamespace,
     refs,
-    setWaitingSafely,
     storagePersistence,
   } = input;
 
@@ -273,9 +253,8 @@ export function useEngineDeleteActions(input: {
         current,
         deleteViaHost,
         refs,
-        setWaitingSafely,
       }),
-    [applyEvent, deleteViaHost, refs, setWaitingSafely],
+    [applyEvent, deleteViaHost, refs],
   );
 
   const purgeIdentityDatabase = useCallback(
@@ -303,7 +282,6 @@ export function useEngineDeleteActions(input: {
           deleteViaHost,
           refs,
           resolveKey: options?.resolveKey,
-          setWaitingSafely,
         });
         return;
       }
@@ -326,7 +304,6 @@ export function useEngineDeleteActions(input: {
       deleteViaHost,
       localIdentityNamespace,
       refs,
-      setWaitingSafely,
       storagePersistence,
     ],
   );

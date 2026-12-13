@@ -315,7 +315,7 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
         scopeKey: "ns:fp-busy",
         workerConstructor: TrackedOkWorker,
       }),
-    ).rejects.toThrow("in use by another tab");
+    ).rejects.toThrow("currently open");
   });
 
   test("createBrowserRustEngineCoordinator emits onWaitingForAnotherTab while electing/waiting behind another tab", async () => {

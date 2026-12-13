@@ -243,7 +243,7 @@ export async function deleteBrowserRustEngineDatabase(
   await locks.request(lockName, { ifAvailable: true }, async (lock) => {
     if (lock === null) {
       throw new Error(
-        `Cannot delete Rust engine database "${options.dbName}" while it is in use by another tab.`,
+        `Cannot delete Rust engine database "${options.dbName}" while it is currently open.`,
       );
     }
     await runUnopenedDeleteWorker(options);

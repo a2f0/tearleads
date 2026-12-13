@@ -59,6 +59,20 @@ export interface CoLocatedEngineOpenOptions {
   readonly runtimePeerSeed?: string;
 }
 
+/**
+ * Returns a copy of {@link CoLocatedEngineOpenOptions} with `blobKey` omitted
+ * so retained coordinator/worker metadata never holds plaintext key material.
+ */
+export function stripBlobKeyFromOpenOptions(
+  openOptions: CoLocatedEngineOpenOptions,
+): CoLocatedEngineOpenOptions {
+  if (openOptions.blobKey === undefined) {
+    return openOptions;
+  }
+  const { blobKey: _blobKey, ...sanitized } = openOptions;
+  return sanitized;
+}
+
 /** Minimal Web Locks API interface required for leader election. */
 export interface CoLocatedLockManager {
   request(

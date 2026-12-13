@@ -16,6 +16,7 @@ import {
   type EngineProviderState,
   type EngineProviderTarget,
   INITIAL_ENGINE_PROVIDER_STATE,
+  isEngineProviderWaitingForAnotherTab,
   transitionEngineProviderState,
 } from "./engineProviderMachine";
 import {
@@ -99,7 +100,6 @@ function useEngineProviderStore() {
   );
   const [lifecycleSnapshot, setLifecycleSnapshot] =
     useState<EngineLifecycleSnapshot>(INITIAL_LIFECYCLE_SNAPSHOT);
-  const [waitingForAnotherTab, setWaitingForAnotherTab] = useState(false);
   const refs = useEngineProviderRefs();
 
   const notifyListeners = useCallback(() => {
@@ -112,18 +112,15 @@ function useEngineProviderStore() {
     }
   }, [refs]);
 
-  const setWaitingSafely = useCallback(
-    (waiting: boolean) => {
-      if (refs.mountedRef.current) {
-        setWaitingForAnotherTab((prev) => (prev === waiting ? prev : waiting));
-      }
-    },
-    [refs],
-  );
-
   const applyEvent = useCallback(
     (event: EngineProviderEvent): ReadonlyArray<EngineClient> => {
       const next = transitionEngineProviderState(refs.stateRef.current, event);
+      if (
+        next.state === refs.stateRef.current &&
+        next.closeClients.length === 0
+      ) {
+        return next.closeClients;
+      }
       refs.stateRef.current = next.state;
       if (refs.mountedRef.current) setState(next.state);
       notifyListeners();
@@ -174,10 +171,8 @@ function useEngineProviderStore() {
     refs,
     retryLifecycle,
     setState,
-    setWaitingSafely,
     state,
     subscribeHostState,
-    waitingForAnotherTab,
   };
 }
 
@@ -188,25 +183,21 @@ function useEngineCloseAndCleanup(input: {
   readonly notifyListeners: () => void;
   readonly refs: EngineProviderRefs;
   readonly setState: (state: EngineProviderState) => void;
-  readonly setWaitingSafely: (waiting: boolean) => void;
 }) {
-  const { applyEvent, notifyListeners, refs, setState, setWaitingSafely } =
-    input;
+  const { applyEvent, notifyListeners, refs, setState } = input;
 
   const close = useCallback(async () => {
     refs.requestIdRef.current += 1;
-    setWaitingSafely(false);
     const toClose = applyEvent({ type: "CLOSED" });
     const tracker = refs.teardownRef.current;
     if (toClose.length > 0) {
       await tracker.trackTeardown(tracker.closeClientsBestEffort(toClose));
     }
     await tracker.awaitPendingTeardowns();
-  }, [applyEvent, refs, setWaitingSafely]);
+  }, [applyEvent, refs]);
 
   const terminateNow = useCallback(() => {
     refs.requestIdRef.current += 1;
-    setWaitingSafely(false);
     const toClose = transitionEngineProviderState(refs.stateRef.current, {
       type: "CLOSED",
     });
@@ -214,7 +205,7 @@ function useEngineCloseAndCleanup(input: {
     if (refs.mountedRef.current) setState(toClose.state);
     refs.teardownRef.current.terminateClients(toClose.closeClients);
     notifyListeners();
-  }, [notifyListeners, refs, setState, setWaitingSafely]);
+  }, [notifyListeners, refs, setState]);
 
   useEffect(() => {
     refs.mountedRef.current = true;
@@ -249,7 +240,7 @@ export function EngineProvider({ children }: PropsWithChildren) {
     storagePersistence,
   } = useAppHostConfig();
   const store = useEngineProviderStore();
-  const { applyEvent, refs, setWaitingSafely } = store;
+  const { applyEvent, refs } = store;
 
   const deleteViaHost = useCallback(
     (
@@ -270,14 +261,12 @@ export function EngineProvider({ children }: PropsWithChildren) {
     applyEvent,
     createEngineClient,
     refs,
-    setWaitingSafely,
   });
   const { deleteDatabase, purgeIdentityDatabase } = useEngineDeleteActions({
     applyEvent,
     deleteViaHost,
     localIdentityNamespace,
     refs,
-    setWaitingSafely,
     storagePersistence,
   });
 
@@ -296,7 +285,7 @@ export function EngineProvider({ children }: PropsWithChildren) {
       state: store.state,
       subscribeHostState: store.subscribeHostState,
       terminateNow,
-      waitingForAnotherTab: store.waitingForAnotherTab,
+      waitingForAnotherTab: isEngineProviderWaitingForAnotherTab(store.state),
     }),
     [
       close,
@@ -310,7 +299,6 @@ export function EngineProvider({ children }: PropsWithChildren) {
       store.retryLifecycle,
       store.state,
       store.subscribeHostState,
-      store.waitingForAnotherTab,
       terminateNow,
     ],
   );

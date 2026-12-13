@@ -1,5 +1,4 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
-import { stripBlobKeyFromOpenOptions } from "./coLocatedRustEngineDispatch";
 import {
   type CoLocatedRustEnginePushEvent,
   type CoLocatedRustEngineRequest,
@@ -8,7 +7,10 @@ import {
   isCoLocatedRustEnginePushEvent,
 } from "./coLocatedRustEngineProtocol";
 import { isPlainRecord, prop } from "./coLocatedRustEngineValidators";
-import type { CoLocatedEngineOpenOptions } from "./protocol";
+import {
+  type CoLocatedEngineOpenOptions,
+  stripBlobKeyFromOpenOptions,
+} from "./protocol";
 
 type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
 
@@ -48,6 +50,7 @@ export type CoLocatedRustWorkerClientStatus =
   | "idle"
   | "opening"
   | "ready"
+  | "deleting"
   | "stopping";
 
 interface ActiveWorkerBinding {
@@ -61,6 +64,7 @@ type WorkerClientState =
   | { readonly status: "idle" }
   | ({ readonly status: "opening" } & ActiveWorkerBinding)
   | ({ readonly status: "ready" } & ActiveWorkerBinding)
+  | ({ readonly status: "deleting" } & ActiveWorkerBinding)
   | ({
       readonly status: "stopping";
       readonly stopPromise: Promise<void>;
@@ -219,6 +223,15 @@ export class CoLocatedRustWorkerClient {
     if (this.state.status !== "opening" && this.state.status !== "ready") {
       throw new Error("Co-located Rust engine worker is not active.");
     }
+    // Transition out of `opening` before sending `delete` so an in-flight
+    // `openAndMigrate` skips `migrateSchema` once `open` settles.
+    this.state = {
+      errorListener: this.state.errorListener,
+      generation: this.state.generation,
+      messageListener: this.state.messageListener,
+      status: "deleting",
+      worker: this.state.worker,
+    };
     const id = this.nextRequestId;
     this.nextRequestId += 1;
     await this.sendRequest(this.state.worker, { id, method: "delete" });

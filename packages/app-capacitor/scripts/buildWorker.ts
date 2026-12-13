@@ -19,8 +19,15 @@ await mkdir(publicDir, { recursive: true });
 await rm(new URL("pdf.worker.js", publicDir), { force: true });
 await rm(new URL("pdfjs/", publicDir), { force: true, recursive: true });
 
-// The SDK's SQLite worker files, at the root where createSQLiteRuntime looks.
-for (const asset of ["worker.js", "sqlite3.wasm", "sqlite3-licenses.md"]) {
+// The SDK's SQLite and co-located Rust engine worker files, at the root where
+// createSQLiteRuntime and createCapacitorWebEngineClient look.
+for (const asset of [
+  "worker.js",
+  "engine-worker.js",
+  "sqlite3.wasm",
+  "sqlite3-licenses.md",
+  "tearleads_engine_wasm.wasm",
+]) {
   await copyFile(
     fileURLToPath(import.meta.resolve(`@tearleads/client-sdk/sqlite/${asset}`)),
     fileURLToPath(new URL(asset, publicDir)),
