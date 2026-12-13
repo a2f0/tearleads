@@ -91,6 +91,42 @@ describe("resolveAccountBootstrapPhase", () => {
     expect(phaseOf({ identityRestored: true })).toBe("signing-in");
   });
 
+  test("a paired install is signing in only while the autopilot will sign it in", () => {
+    // After a reload that restored no session: no root signing key, and a
+    // session that names no user.
+    const paired = {
+      deviceKeyOnly: true,
+      identityRestored: true,
+      registration: "idle",
+    } as const;
+    expect(phaseOf(paired)).toBe("signing-in");
+    // Its sign-in is what lets bootstrap run, so it does not wait for it,
+    // and it never registers, so nothing asks for terms or a name.
+    for (const overrides of [
+      { systemBootstrapStatus: "waiting" },
+      { systemBootstrapStatus: "error" },
+      { legalTerms: "required" },
+      { legalTerms: "checking" },
+      { awaitingAccountName: true },
+      { identityRestored: false },
+      { identityRestored: false, registration: "running" },
+    ] as const) {
+      expect(phaseOf({ ...paired, ...overrides })).toBe("signing-in");
+    }
+    // A sign-in that failed, one the user ended, a profile that does not
+    // sign in, and a database that gave up all leave the user to act.
+    for (const overrides of [
+      { registration: "failed" },
+      { userId: "user-1" },
+      { autoRegisterIdentity: false },
+      { autoProvisioningEnabled: false },
+      { databaseFailed: true },
+    ] as const) {
+      expect(phaseOf({ ...paired, ...overrides })).toBe("signed-out");
+    }
+    expect(phaseOf({ ...paired, isAuthenticated: true })).toBe("signed-in");
+  });
+
   test("a new identity waiting for its name is naming the account", () => {
     expect(phaseOf({ awaitingAccountName: true, registration: "idle" })).toBe(
       "naming-account",

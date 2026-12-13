@@ -301,7 +301,7 @@ sign-in fails closed without falling back to the root key. A removed device or
 failed enrollment lookup also never falls back to the root key; recovering a
 removed install requires explicit recovery or re-pairing (#3580).
 `tearleads.session.listSessions()` reports each session's `deviceId`, null for
-a root sign-in.
+a root sign-in. See [staying signed in](user-device-pairing.md#staying-signed-in).
 
 ## Device signers
 
@@ -377,14 +377,14 @@ says, so a client relies on the API for that.
 
 An install signs with the enrolled device key it signed in with
 ([`author.ts`](../../packages/client-sdk/src/workflows/documents/author.ts)),
-under a name citing the chain state its enrollment last verified. It uses the
-root key for artifacts only when no enrolled device signer is active (the first
-session before enrollment completes or a restored session without a device
-signer) — never after the server refused its device key. Cold recovery
-(`recoverWithSeedPhrase`) root-signs only the recovery device-chain state,
-discards the root keys, and opens a device-backed session. Group policy
-mutations and direct container grant revocations from Org Manager likewise sign
-with the active device `artifactSigner`
+under a name citing the chain state its enrollment last verified. It signs with
+the root key only when no enrolled device signer is active (before enrollment
+completes, or in a restored session, which on an install without the root key
+[loads its device key](user-device-pairing.md#staying-signed-in)), never after
+the server refused its device key. Cold recovery (`recoverWithSeedPhrase`)
+root-signs only the recovery device-chain state, discards the root keys, and
+opens a device-backed session. Group policy mutations and direct container
+grant revocations from Org Manager likewise sign with `artifactSigner`
 ([`principalMutations.ts`](../../packages/client-sdk/src/client/organizations/principalMutations.ts)),
 falling back to `"root"` only when no device signer is loaded. The key is
 dropped when the session ends or the identity changes.

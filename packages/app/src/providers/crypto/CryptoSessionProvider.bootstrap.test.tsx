@@ -14,6 +14,7 @@ import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import * as DatabaseProvider from "../db/DatabaseProvider";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
 import * as IdentityProvider from "../identity/IdentityProvider";
+import type { LocalIdentitySummary } from "../identity/localIdentityRegistry";
 import * as LocalKeyringLockProvider from "../local-keyring/LocalKeyringLockProvider";
 import * as LogProvider from "../logging/LogProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
@@ -125,6 +126,7 @@ async function createBootstrapFixture({
       purgeIdentityDatabase: async () => {},
     })),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
+      localIdentities: [] as readonly LocalIdentitySummary[],
       signingFingerprint: "test-fingerprint",
       signingKeyPair: {},
     } as ReturnType<typeof IdentityProvider.useIdentity>),

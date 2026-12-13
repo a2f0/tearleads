@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { createFirstIdentity } from "./createFirstIdentity";
+import { expectSynced, pairPhone } from "./pairedDevice";
 import { SIGNED_IN_API_URL, SIGNED_IN_APP_URL } from "./signedInServer";
 
 /*
@@ -21,8 +22,6 @@ test.use({
   baseURL: SIGNED_IN_APP_URL,
   viewport: { width: 1280, height: 900 },
 });
-
-const SYNCED = "All changes synced";
 
 interface InstallActivity {
   /** Folders this install created on the API. */
@@ -55,15 +54,6 @@ function watchInstall(page: Page): InstallActivity {
   return activity;
 }
 
-/** The sync tray reports nothing pending or failed, and keeps reporting it. */
-async function expectSynced(page: Page): Promise<void> {
-  const tray = page.locator(".sync-status-indicator").first();
-  await expect(tray).toHaveAttribute("title", SYNCED, { timeout: 90_000 });
-  // A refused create shows up a moment after the first quiet reading.
-  await page.waitForTimeout(3_000);
-  await expect(tray).toHaveAttribute("title", SYNCED, { timeout: 30_000 });
-}
-
 async function expectOneSelfContact(page: Page): Promise<void> {
   await page.goto("/app/contacts");
   const self = page.getByRole("button", { name: "Bob", exact: true });
@@ -90,10 +80,17 @@ async function createSyncedAccount(page: Page): Promise<InstallActivity> {
   return activity;
 }
 
-async function logOutDestroyingLocalData(page: Page): Promise<void> {
+/** Identity Manager, signed in. */
+async function openIdentityManager(page: Page): Promise<void> {
   await page.goto("/app/identity-manager");
+  await expect(
+    page.getByRole("button", { name: "Log Out" }).first(),
+  ).toBeVisible({ timeout: 30_000 });
+}
+
+/** From Identity Manager, with no navigation of its own. */
+async function logOutDestroyingLocalData(page: Page): Promise<void> {
   const logOut = page.getByRole("button", { name: "Log Out" }).first();
-  await expect(logOut).toBeVisible({ timeout: 30_000 });
   const dialog = page.getByRole("dialog");
   // The dialog can close under the first click while the database scope
   // settles, so open it until it stays.
@@ -109,24 +106,70 @@ async function logOutDestroyingLocalData(page: Page): Promise<void> {
   ).toBeVisible({ timeout: 30_000 });
 }
 
+/** One press of Login, with no reload since the log out, signs in. */
 async function logIn(page: Page): Promise<void> {
-  // Without a reload the emptied database can stay closed after the log out,
-  // and a login pressed while it is closed is refused on the device without a
-  // request. That is a separate defect; this spec is about what the install
-  // does once it is signed in, so it starts from a reloaded page.
-  await page.goto("/app/identity-manager");
+  await page.getByRole("button", { name: "Login", exact: true }).click();
   await expect(
-    page.locator(".sync-status-indicator").first(),
-  ).not.toHaveAttribute("title", /^Checking sync status/u, {
-    timeout: 90_000,
-  });
-  const login = page.getByRole("button", { name: "Login", exact: true });
-  const loggedIn = page.getByRole("button", { name: "Log Out" }).first();
-  await expect(async () => {
-    if (await login.isVisible()) await login.click({ timeout: 2_000 });
-    await expect(loggedIn).toBeVisible({ timeout: 30_000 });
-  }).toPass({ timeout: 150_000 });
+    page.getByRole("button", { name: "Log Out" }).first(),
+  ).toBeVisible({ timeout: 120_000 });
 }
+
+/*
+ * A log out that destroys local data empties the database, which then opens
+ * again. A sign-in needs it: the install's device key is stored there, and a
+ * sign-in is refused on the device, with no request, while it is not open.
+ * Login was offered throughout, so a press before the database was back
+ * showed "Authentication failed.", for as long as the reopening took.
+ */
+test("a login pressed while the emptied database reopens waits for it", async ({
+  context,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await createSyncedAccount(page);
+  const challenges: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.origin === SIGNED_IN_API_URL &&
+      url.pathname === "/auth/challenge"
+    ) {
+      challenges.push(url.pathname);
+    }
+  });
+  await openIdentityManager(page);
+  await expectSynced(page);
+  // The reopening starts a worker that fetches SQLite again; holding that
+  // fetch holds the database closed. It is held only from here, once the
+  // page's own database is open.
+  const reopening = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await context.route("**/sqlite3.wasm", async (route) => {
+    reopening.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await logOutDestroyingLocalData(page);
+    await reopening.promise;
+    await page.getByRole("button", { name: "Login", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Logging in..." }),
+    ).toBeVisible();
+    // Long enough for the refusal the press used to get at once.
+    await page.waitForTimeout(2_000);
+    await expect(page.getByText("Authentication failed.")).toHaveCount(0);
+    expect(challenges).toEqual([]);
+  } finally {
+    release.resolve();
+    // Once the held fetch has gone on its way.
+    await context.unrouteAll({ behavior: "wait" });
+  }
+  await expect(
+    page.getByRole("button", { name: "Log Out" }).first(),
+  ).toBeVisible({ timeout: 120_000 });
+  expect(challenges).toHaveLength(1);
+});
 
 test("signing in again after destroying local data keeps the account's one Contacts folder", async ({
   page,
@@ -134,6 +177,7 @@ test("signing in again after destroying local data keeps the account's one Conta
   test.setTimeout(420_000);
   const activity = await createSyncedAccount(page);
 
+  await openIdentityManager(page);
   await logOutDestroyingLocalData(page);
   await logIn(page);
   await page.goto("/");
@@ -144,29 +188,6 @@ test("signing in again after destroying local data keeps the account's one Conta
   await expectOneContactsFolder(page);
   await expectOneSelfContact(page);
 });
-
-/** Pairs the phone with the account the signed-in page holds. */
-async function pairPhone(page: Page, phonePage: Page): Promise<void> {
-  await phonePage.goto("/");
-  await phonePage
-    .getByRole("button", { name: "Pair this device", exact: true })
-    .first()
-    .click({ timeout: 60_000 });
-  const code = phonePage.getByLabel("This device's pairing code").first();
-  await expect(code).toHaveValue(/\S/u, { timeout: 60_000 });
-  const token = await code.inputValue();
-
-  await page.getByRole("button", { name: "Pair Device" }).first().click();
-  const approval = page.getByRole("dialog");
-  await approval.getByLabel("Pairing code").fill(token);
-  await approval.getByRole("button", { name: "Continue" }).click();
-  await approval
-    .getByRole("button", { name: "Approve Device" })
-    .click({ timeout: 60_000 });
-  await phonePage
-    .getByRole("button", { name: "Pair with this account" })
-    .click({ timeout: 120_000 });
-}
 
 test("a paired device uses the account's Contacts folder", async ({
   browser,
