@@ -2,33 +2,46 @@
 //! `dependencyManifestHashes` against a verified container-manifest pool.
 //!
 //! Matches `resolveEventContainerPaths` in `documentDependencyPaths.ts` and
-//! `projection_verify_doc_chain.rs`: authorization paths are assembled strictly
-//! from the manifest hashes the event or write header signed by walking
-//! `state.parentContainerId`, never from creation-time `parentManifestHash`
-//! pins or the server's grouping of current paths.
+//! `assertCitedAncestorsDoNotRegress` in `containerAncestorCitations.ts`:
+//! authorization paths are assembled strictly from the manifest hashes the
+//! event or write header signed by walking `state.parentContainerId`, while
+//! enforcing document lineage floors and ancestor non-regression so earlier
+//! pre-revocation heads can never be replayed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
+pub use super::cited_paths_floors::{
+    CitedPathFloors, collect_container_event_dependencies, collect_document_chain_genesis_first,
+    collect_document_manifest_floor_hashes, descends_from,
+};
+use super::cited_paths_floors::{
+    assert_cited_ancestors_do_not_regress, assert_container_heads_descend_from_floors,
+};
 use super::document_stale_heal_support::req_field;
-use super::document_sync_types::DocumentWriteAuthorizationEvidence;
+use super::document_sync_types::{
+    DocumentWriteAuthorizationEvidence, serialize_authorization_json,
+};
 
 const MAX_CONTAINER_PATH_LENGTH: usize = 100;
 
 /// Reconstructs every container path cited by `dep_hashes` (root-to-leaf,
 /// including ancestor prefix paths) from a verified `manifestHash -> entry`
-/// pool where each entry has `{ manifestHash, state, principals }`.
+/// pool where each entry has `{ manifestHash, state, principals }`, enforcing
+/// `floors` (`assertContainerHeadsDescendFromFloors` and
+/// `assertCitedAncestorsDoNotRegress`).
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] or [`SyncError::Protocol`] on missing
-/// container manifests, duplicate heads for one container, missing cited
-/// ancestors, cycles/depth overflow, or cross-organization paths.
+/// container manifests, duplicate heads for one container, lineage rollback,
+/// missing cited ancestors, cycles/depth overflow, or cross-organization paths.
 pub fn reconstruct_cited_container_paths(
     dep_hashes: &[&str],
     entries_by_hash: &BTreeMap<&str, &Value>,
+    floors: &CitedPathFloors<'_>,
 ) -> Result<Vec<Vec<Value>>, SyncError> {
     let mut cited: BTreeMap<&str, &Value> = BTreeMap::new();
     for &hash in dep_hashes {
@@ -38,15 +51,7 @@ pub fn reconstruct_cited_container_paths(
                 format!("event cites unavailable container manifest {hash}"),
             ))
         })?;
-        let cid = entry
-            .pointer("/state/containerId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol(
-                    "verified container path entry missing state.containerId".to_owned(),
-                )
-            })?;
+        let cid = req_state_str(entry, "containerId")?;
         if cited.insert(cid, entry).is_some() {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::DuplicateEntry,
@@ -55,11 +60,32 @@ pub fn reconstruct_cited_container_paths(
         }
     }
 
+    assert_container_heads_descend_from_floors(&cited, entries_by_hash, floors)?;
+
     let mut dep_paths = Vec::with_capacity(cited.len());
     for (&leaf_cid, &leaf) in &cited {
-        dep_paths.push(build_cited_path(leaf_cid, leaf, &cited)?);
+        let path = build_cited_path(leaf_cid, leaf, &cited)?;
+        assert_cited_ancestors_do_not_regress(
+            &path,
+            entries_by_hash,
+            floors.container_event_dependencies,
+        )?;
+        dep_paths.push(path);
     }
     Ok(dep_paths)
+}
+
+fn req_state_str<'a>(entry: &'a Value, field: &str) -> Result<&'a str, SyncError> {
+    entry
+        .get("state")
+        .and_then(|s| s.get(field))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "verified container path entry missing state.{field}"
+            ))
+        })
 }
 
 fn build_cited_path(
@@ -67,15 +93,7 @@ fn build_cited_path(
     leaf: &Value,
     cited: &BTreeMap<&str, &Value>,
 ) -> Result<Vec<Value>, SyncError> {
-    let leaf_org = leaf
-        .pointer("/state/organizationId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol(
-                "verified container path entry missing state.organizationId".to_owned(),
-            )
-        })?;
+    let leaf_org = req_state_str(leaf, "organizationId")?;
     let mut reversed = Vec::new();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut cursor = Some(leaf_cid);
@@ -92,15 +110,7 @@ fn build_cited_path(
                 format!("event does not cite ancestor {cid}"),
             ))
         })?;
-        let node_org = node
-            .pointer("/state/organizationId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol(
-                    "verified container path entry missing state.organizationId".to_owned(),
-                )
-            })?;
+        let node_org = req_state_str(node, "organizationId")?;
         if node_org != leaf_org {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::ObjectMismatch,
@@ -148,6 +158,77 @@ pub fn pack_container_paths(paths: &[Vec<Value>]) -> (Vec<Value>, Vec<Vec<usize>
     (containers, chains, auth_paths)
 }
 
+/// Selects the path in `dep_paths` whose leaf has `manifestHash == target_mh`.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] (`MissingDependency`) when no reconstructed
+/// path ends at `target_mh`.
+pub fn select_target_container_path(
+    dep_paths: &[Vec<Value>],
+    target_mh: &str,
+) -> Result<Vec<Value>, SyncError> {
+    dep_paths
+        .iter()
+        .find(|path| {
+            path.last()
+                .and_then(|leaf| leaf.get("manifestHash"))
+                .and_then(Value::as_str)
+                == Some(target_mh)
+        })
+        .cloned()
+        .ok_or_else(|| {
+            SyncError::Keying(KeyingRefusal::verification(
+                KeyingVerificationCode::MissingDependency,
+                "document event target containerManifestHash missing from dependency paths",
+            ))
+        })
+}
+
+/// Records every verified container entry in `dep_paths` as a lineage floor for
+/// subsequent manifests in the same document chain.
+pub fn record_document_chain_floors(
+    dep_paths: &[Vec<Value>],
+    floor_by_container_id: &mut BTreeMap<String, Value>,
+) {
+    for path in dep_paths {
+        for entry in path {
+            if let Some(cid) = entry
+                .pointer("/state/containerId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                let _ = floor_by_container_id.insert(cid.to_owned(), entry.clone());
+            }
+        }
+    }
+}
+
+/// Builds inline `AuthorizingPaths` JSON evidence for non-initial document
+/// link-set events (`previousManifest != null`).
+#[must_use]
+pub fn build_authorizing_paths_evidence(
+    dep_paths: &[Vec<Value>],
+    principal_policies: Option<&Value>,
+) -> Value {
+    let (containers, chains, auth_paths) = pack_container_paths(dep_paths);
+    json!({
+        "containers": containers,
+        "chains": chains,
+        "authorizingContainerPaths": auth_paths,
+        "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
+    })
+}
+
+/// Extracts `manifestHash -> event.event.dependencyManifestHashes` for every
+/// container bundle present in a decoded `DocumentWriterProjection`.
+#[must_use]
+pub fn collect_projection_container_event_deps(
+    doc_projection: &Value,
+) -> BTreeMap<String, Vec<String>> {
+    let (_, ctrs) = super::executor_authz::index_verified_projection_manifests(doc_projection);
+    collect_container_event_dependencies(&ctrs)
+}
+
 /// Extracts string entries from `obj["dependencyManifestHashes"]`, returning an
 /// empty vector if the field is missing or not a JSON array (so the core
 /// verifier can report its own shape/citation refusal).
@@ -167,18 +248,18 @@ pub(crate) fn read_dependency_hash_strs(obj: &Value) -> Vec<&str> {
 /// Serializes `doc_auth` with `containers`, `chains`, and
 /// `authorizingContainerPaths` reconstructed specifically for the container
 /// manifests cited by `dep_hashes` (excluding `ignore_hash`, such as the
-/// document link-set manifest hash on `attachment.bind`).
+/// document link-set manifest hash on `attachment.bind`), enforcing
+/// `doc_auth.floor_manifest_hashes` and `doc_auth.container_event_dependencies`.
 ///
-/// When `dep_hashes` is empty after filtering `ignore_hash`, or references a
-/// hash absent from `doc_auth.containers`, falls back to
-/// `doc_auth.to_authorization_json()` so `tearleads-core` still executes full
-/// validation and returns its deterministic refusal (which always fails closed
-/// because the missing hash cannot appear in `doc_auth.containers`).
+/// When `dep_hashes` is empty after filtering `ignore_hash`, falls back to
+/// `doc_auth.to_authorization_json()` so `tearleads-core` still runs its shape
+/// and citation checks. Any cited hash absent from `doc_auth.containers` is
+/// explicitly refused here with `MissingDependency`.
 ///
 /// # Errors
-/// Returns [`SyncError::Keying`] or [`SyncError::Protocol`] when all cited
-/// container hashes exist in `doc_auth.containers` but fail path integrity
-/// (duplicate container heads, missing cited ancestor, cycle, or cross-org).
+/// Returns [`SyncError::Keying`] or [`SyncError::Protocol`] on unavailable
+/// cited container manifests, duplicate container heads, lineage rollback,
+/// missing cited ancestors, cycle/depth overflow, or cross-org paths.
 pub(crate) fn build_authorization_json_for_dependencies(
     doc_auth: &DocumentWriteAuthorizationEvidence,
     dep_hashes: &[&str],
@@ -198,49 +279,22 @@ pub(crate) fn build_authorization_json_for_dependencies(
             let _ = entries_by_hash.insert(mh, entry);
         }
     }
-    if !container_deps
-        .iter()
-        .all(|h| entries_by_hash.contains_key(h))
-    {
-        return Ok(doc_auth.to_authorization_json());
-    }
-    let dep_paths = reconstruct_cited_container_paths(&container_deps, &entries_by_hash)?;
+    let floors = CitedPathFloors {
+        floor_manifest_hashes: &doc_auth.floor_manifest_hashes,
+        floor_by_container_id: None,
+        container_event_dependencies: Some(&doc_auth.container_event_dependencies),
+    };
+    let dep_paths = reconstruct_cited_container_paths(&container_deps, &entries_by_hash, &floors)?;
     let (containers, chains, auth_paths) = pack_container_paths(&dep_paths);
 
-    let mut obj = Map::new();
-    obj.insert(
-        "documentManifest".to_owned(),
-        doc_auth.document_manifest.clone(),
-    );
-    obj.insert(
-        "documentKekTargets".to_owned(),
-        doc_auth.document_kek_targets.clone(),
-    );
-    obj.insert("containers".to_owned(), Value::Array(containers));
-    obj.insert(
-        "chains".to_owned(),
-        Value::Array(
-            chains
-                .iter()
-                .map(|chain| {
-                    Value::Array(chain.iter().map(|&idx| Value::Number(idx.into())).collect())
-                })
-                .collect(),
-        ),
-    );
-    obj.insert(
-        "authorizingContainerPaths".to_owned(),
-        Value::Array(
-            auth_paths
-                .iter()
-                .map(|&n| Value::Number(n.into()))
-                .collect(),
-        ),
-    );
-    if let Some(policies) = &doc_auth.principal_policies {
-        obj.insert("principalPolicies".to_owned(), policies.clone());
-    }
-    Ok(Value::Object(obj))
+    Ok(serialize_authorization_json(
+        &doc_auth.document_manifest,
+        &doc_auth.document_kek_targets,
+        &containers,
+        &chains,
+        &auth_paths,
+        doc_auth.principal_policies.as_ref(),
+    ))
 }
 
 pub(super) fn container_path_entry_from_bundle(bundle: &Value) -> Result<Value, SyncError> {

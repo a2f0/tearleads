@@ -1,9 +1,10 @@
 //! Iterative `tearleads-core`-backed verification of `DocumentLinkSetManifest`
 //! chains (`documentManifest` + `documentManifestHistory`) enforcing full
 //! `DocumentAccessEventBody` shape, `blobRewraps` scope, `containerManifestHash`
-//! binding, and signer write authorization on every cited container path.
+//! binding, lineage-floor monotonicity, and signer write authorization on every
+//! cited container path.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_core::keying::container::access::Cited;
@@ -12,32 +13,39 @@ use tearleads_core::keying::document::access::{
 };
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifacts};
 
+use super::super::cited_paths::{
+    CitedPathFloors, build_authorizing_paths_evidence, collect_container_event_dependencies,
+    collect_document_chain_genesis_first, reconstruct_cited_container_paths,
+    record_document_chain_floors, select_target_container_path,
+};
 use super::super::document_sync_types::WriterKeyIdentity;
 use super::super::{SyncError, artifact_from_json, artifact_undefined, hex_lower};
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
 use super::projection_replay::{
-    VerificationMemo, VerifiedContainerNode, path_entry_json, verify_container_bundle_memoized,
+    VerificationMemo, path_entry_json, verify_container_bundle_memoized,
 };
-use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
-use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use super::projection_verify::verify_signed_access_bundle_event;
 
-/// Iteratively verifies `head_bundle` and every predecessor in `doc_history_by_hash`
+/// Iteratively verifies `head_bundle` and every predecessor in `doc_history`
 /// from genesis to head via `tearleads-core`'s [`verify_document_link_set_manifest`],
-/// resolving every cited container manifest from `memo` / `ctr_bundles_by_hash`.
+/// resolving every cited container manifest from `memo` / `ctr_bundles_by_hash`
+/// and enforcing container lineage floors across the chain.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_document_manifest_chain_with_core(
     head_bundle: &Value,
     expected_document_id: &str,
     expected_org_id: &str,
-    doc_history_by_hash: &BTreeMap<String, &Value>,
+    doc_history: &[Value],
     ctr_bundles_by_hash: &BTreeMap<String, &Value>,
     signer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
     group_policies: &BTreeMap<String, GroupPrincipalPolicyRef>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
-    let chain = collect_document_chain_genesis_first(head_bundle, doc_history_by_hash)?;
+    let chain = collect_document_chain_genesis_first(head_bundle, doc_history)?;
     let policies_json = build_referenced_principal_policies_json(group_policies);
+    let container_event_deps = collect_container_event_dependencies(ctr_bundles_by_hash);
+    let mut floor_by_container_id: BTreeMap<String, Value> = BTreeMap::new();
     let mut prev_manifest: Option<Value> = None;
 
     for bundle in chain {
@@ -54,7 +62,13 @@ pub(super) fn verify_document_manifest_chain_with_core(
             group_policies,
             memo,
         )?;
-        let (dep_paths, target_path) = resolve_event_container_paths(&dep_hashes, target_mh, memo)?;
+        let (dep_paths, target_path) = resolve_event_container_paths(
+            &dep_hashes,
+            target_mh,
+            memo,
+            &floor_by_container_id,
+            &container_event_deps,
+        )?;
 
         let derived_state = invoke_core_document_verifier(
             raw_body,
@@ -67,7 +81,7 @@ pub(super) fn verify_document_manifest_chain_with_core(
             }),
             prev_manifest
                 .as_ref()
-                .map(|_| build_authorizing_paths_evidence(&dep_paths, &policies_json)),
+                .map(|_| build_authorizing_paths_evidence(&dep_paths, Some(&policies_json))),
             claimed_hash,
             raw_manifest,
             expected_document_id,
@@ -79,47 +93,13 @@ pub(super) fn verify_document_manifest_chain_with_core(
                     .to_owned(),
             ));
         }
+        record_document_chain_floors(&dep_paths, &mut floor_by_container_id);
         prev_manifest = Some(json!({
             "manifestHash": claimed_hash,
             "state": derived_state,
         }));
     }
     Ok(())
-}
-
-fn collect_document_chain_genesis_first<'a>(
-    head_bundle: &'a Value,
-    doc_history_by_hash: &BTreeMap<String, &'a Value>,
-) -> Result<Vec<&'a Value>, SyncError> {
-    let mut chain = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut current = head_bundle;
-    loop {
-        let mh = req_str(current, "manifestHash", "document bundle")?;
-        if !seen.insert(mh.to_owned()) || chain.len() >= MAX_HISTORY_CHAIN_STEPS {
-            return Err(SyncError::Crypto(
-                "document manifest history chain cycle or depth limit exceeded".to_owned(),
-            ));
-        }
-        chain.push(current);
-        let prev_hash = current
-            .get("event")
-            .and_then(|e| e.get("event"))
-            .and_then(|e| e.get("previousManifestHash"))
-            .and_then(Value::as_str);
-        match prev_hash {
-            None => break,
-            Some(prev_mh) => {
-                current = doc_history_by_hash.get(prev_mh).copied().ok_or_else(|| {
-                    SyncError::Crypto(format!(
-                        "document manifest history missing predecessor {prev_mh}"
-                    ))
-                })?;
-            }
-        }
-    }
-    chain.reverse();
-    Ok(chain)
 }
 
 fn read_dependency_hashes(raw_event: &Value) -> Result<Vec<String>, SyncError> {
@@ -176,99 +156,26 @@ fn resolve_event_container_paths(
     dep_hashes: &[String],
     target_mh: &str,
     memo: &VerificationMemo,
+    floor_by_container_id: &BTreeMap<String, Value>,
+    container_event_deps: &BTreeMap<String, Vec<String>>,
 ) -> Result<(Vec<Vec<Value>>, Vec<Value>), SyncError> {
-    let mut cited: BTreeMap<&str, &VerifiedContainerNode> = BTreeMap::new();
-    for hash in dep_hashes {
-        let node = memo.get(hash.as_str()).ok_or_else(|| {
-            SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::MissingDependency,
-                format!("document event cites unavailable container manifest {hash}"),
-            ))
-        })?;
-        if cited.insert(node.container_id.as_str(), node).is_some() {
-            return Err(SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::DuplicateEntry,
-                "document event cites two heads of one container",
-            )));
-        }
-    }
-
-    let mut dep_paths = Vec::with_capacity(cited.len());
-    let mut target_path: Option<Vec<Value>> = None;
-    for &leaf in cited.values() {
-        let mut reversed = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut cursor = Some(leaf.container_id.as_str());
-        while let Some(cid) = cursor {
-            if !seen.insert(cid) || reversed.len() >= MAX_CONTAINER_PATH_LENGTH {
-                return Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::ObjectMismatch,
-                    "document event cited container path is cyclic or too deep",
-                )));
-            }
-            let node = cited.get(cid).copied().ok_or_else(|| {
-                SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::MissingDependency,
-                    format!("document event does not cite ancestor {cid}"),
-                ))
-            })?;
-            if node.organization_id != leaf.organization_id {
-                return Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::ObjectMismatch,
-                    "document event cited container path crosses organizations",
-                )));
-            }
-            reversed.push(path_entry_json(node));
-            cursor = node.parent_id.as_deref();
-        }
-        reversed.reverse();
-        if leaf.manifest_hash == target_mh {
-            target_path = Some(reversed.clone());
-        }
-        dep_paths.push(reversed);
-    }
-
-    let target = target_path.ok_or_else(|| {
-        SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::MissingDependency,
-            "document event target containerManifestHash missing from dependency paths",
-        ))
-    })?;
+    let path_entries: BTreeMap<&str, Value> = memo
+        .iter()
+        .map(|(mh, node)| (mh.as_str(), path_entry_json(node)))
+        .collect();
+    let entries_by_hash: BTreeMap<&str, &Value> = path_entries
+        .iter()
+        .map(|(&mh, entry)| (mh, entry))
+        .collect();
+    let dep_refs: Vec<&str> = dep_hashes.iter().map(String::as_str).collect();
+    let floors = CitedPathFloors {
+        floor_manifest_hashes: &[],
+        floor_by_container_id: Some(floor_by_container_id),
+        container_event_dependencies: Some(container_event_deps),
+    };
+    let dep_paths = reconstruct_cited_container_paths(&dep_refs, &entries_by_hash, &floors)?;
+    let target = select_target_container_path(&dep_paths, target_mh)?;
     Ok((dep_paths, target))
-}
-
-fn build_authorizing_paths_evidence(dep_paths: &[Vec<Value>], policies_json: &Value) -> Value {
-    let mut containers: Vec<Value> = Vec::new();
-    let mut index_by_hash: BTreeMap<String, usize> = BTreeMap::new();
-    let mut chains: Vec<Value> = Vec::new();
-    let mut pairs: Vec<Value> = Vec::new();
-    for (chain_idx, path) in dep_paths.iter().enumerate() {
-        let mut chain_indices = Vec::with_capacity(path.len());
-        for entry in path {
-            let mh = entry
-                .get("manifestHash")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let pos = if let Some(&idx) = index_by_hash.get(mh) {
-                idx
-            } else {
-                let idx = containers.len();
-                containers.push(entry.clone());
-                let _ = index_by_hash.insert(mh.to_owned(), idx);
-                idx
-            };
-            chain_indices.push(json!(pos));
-        }
-        chains.push(Value::Array(chain_indices));
-        pairs.push(json!(chain_idx));
-        pairs.push(json!(path.len()));
-    }
-    json!({
-        "containers": containers,
-        "chains": chains,
-        "authorizingContainerPaths": pairs,
-        "principalPolicies": policies_json,
-    })
 }
 
 fn invoke_core_document_verifier(

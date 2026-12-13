@@ -13,6 +13,7 @@ use tearleads_core::keying::principal::policy::PrincipalPolicyDirectory;
 use tearleads_core::keying::read_artifacts;
 
 use super::cited_paths::{
+    CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
     container_path_entry_from_bundle, intern_cited_bundles_into_evidence,
     intern_container_path_entry, pack_container_paths, reconstruct_cited_container_paths,
 };
@@ -70,10 +71,12 @@ pub(super) fn build_current_document_authorization(
         flat_paths.push(chain_idx);
         flat_paths.push(len);
     }
-    let (_, ctr_by_hash) = index_verified_projection_manifests(doc_projection);
+    let (doc_by_hash, ctr_by_hash) = index_verified_projection_manifests(doc_projection);
     for bundle in ctr_by_hash.values() {
         let _ = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
     }
+    let floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_manifest, &doc_by_hash)?;
+    let container_event_dependencies = collect_container_event_dependencies(&ctr_by_hash);
     let principal_policies = build_optional_policies(group_policies);
     Ok(DocumentWriteAuthorizationEvidence {
         document_manifest: json!({
@@ -86,6 +89,8 @@ pub(super) fn build_current_document_authorization(
         authorizing_container_paths: flat_paths,
         principal_policies,
         historical: false,
+        floor_manifest_hashes,
+        container_event_dependencies,
     })
 }
 
@@ -200,8 +205,27 @@ fn build_historical_update_authorization(
         .ok_or_else(|| {
             SyncError::Protocol("writeHeader missing dependencyManifestHashes".to_owned())
         })?;
-    let (containers, chains, flat_paths) =
-        reconstruct_dependency_paths_evidence(deps, ctr_by_hash)?;
+    let floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_bundle, doc_by_hash)?;
+    let container_event_dependencies = collect_container_event_dependencies(ctr_by_hash);
+    let (mut containers, chains, flat_paths) = reconstruct_dependency_paths_evidence(
+        deps,
+        ctr_by_hash,
+        &floor_manifest_hashes,
+        &container_event_dependencies,
+    )?;
+    let mut index_by_hash: BTreeMap<String, usize> = containers
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, entry)| {
+            entry
+                .get("manifestHash")
+                .and_then(Value::as_str)
+                .map(|mh| (mh.to_owned(), idx))
+        })
+        .collect();
+    for bundle in ctr_by_hash.values() {
+        let _ = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
+    }
     let linked_mh: Vec<Value> = sorted_targets
         .iter()
         .filter_map(|t| t.get("containerManifestHash").cloned())
@@ -228,6 +252,8 @@ fn build_historical_update_authorization(
         authorizing_container_paths: flat_paths,
         principal_policies: principal_policies.cloned(),
         historical: true,
+        floor_manifest_hashes,
+        container_event_dependencies,
     })
 }
 
@@ -319,7 +345,7 @@ pub(crate) fn build_optional_policies(
     }
 }
 
-fn index_verified_projection_manifests(
+pub(super) fn index_verified_projection_manifests(
     doc_projection: &Value,
 ) -> (BTreeMap<String, &Value>, BTreeMap<String, &Value>) {
     let mut docs = BTreeMap::new();
@@ -434,6 +460,8 @@ fn verify_update_target_hash(
 fn reconstruct_dependency_paths_evidence(
     deps: &[Value],
     ctr_by_hash: &BTreeMap<String, &Value>,
+    floor_manifest_hashes: &[String],
+    container_event_dependencies: &BTreeMap<String, Vec<String>>,
 ) -> Result<(Vec<Value>, Vec<Vec<usize>>, Vec<usize>), SyncError> {
     let mut dep_hashes: Vec<&str> = Vec::with_capacity(deps.len());
     for d in deps {
@@ -450,6 +478,11 @@ fn reconstruct_dependency_paths_evidence(
         .iter()
         .map(|(mh, entry)| (mh.as_str(), entry))
         .collect();
-    let dep_paths = reconstruct_cited_container_paths(&dep_hashes, &entries_by_hash)?;
+    let floors = CitedPathFloors {
+        floor_manifest_hashes,
+        floor_by_container_id: None,
+        container_event_dependencies: Some(container_event_dependencies),
+    };
+    let dep_paths = reconstruct_cited_container_paths(&dep_hashes, &entries_by_hash, &floors)?;
     Ok(pack_container_paths(&dep_paths))
 }

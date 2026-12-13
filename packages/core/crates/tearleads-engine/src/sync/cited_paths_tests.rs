@@ -7,19 +7,29 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use super::SyncError;
 use super::cited_paths::{
-    build_authorization_json_for_dependencies, pack_container_paths,
+    CitedPathFloors, build_authorization_json_for_dependencies, pack_container_paths,
     reconstruct_cited_container_paths,
 };
 use super::document_sync_types::DocumentWriteAuthorizationEvidence;
 
-fn path_entry(mh: &str, cid: &str, org: &str, parent_cid: Option<&str>) -> Value {
+fn path_entry(
+    mh: &str,
+    cid: &str,
+    org: &str,
+    epoch: u64,
+    prev_mh: Option<&str>,
+    parent_cid: Option<&str>,
+    parent_mh: Option<&str>,
+) -> Value {
     json!({
         "manifestHash": mh,
         "state": {
             "containerId": cid,
             "organizationId": org,
+            "epoch": epoch,
+            "previousManifestHash": prev_mh,
             "parentContainerId": parent_cid,
-            "parentManifestHash": Value::Null,
+            "parentManifestHash": parent_mh,
             "systemSlot": Value::Null,
             "directGrants": [],
         },
@@ -27,56 +37,138 @@ fn path_entry(mh: &str, cid: &str, org: &str, parent_cid: Option<&str>) -> Value
     })
 }
 
-#[test]
-fn reconstruct_cited_paths_uses_cited_ancestor_head_when_current_parent_advanced() {
-    let root = path_entry(&"a".repeat(64), "ctr-root", "org-1", None);
-    let fam_v2 = path_entry(&"b".repeat(64), "ctr-family", "org-1", Some("ctr-root"));
-    let fam_v3 = path_entry(&"c".repeat(64), "ctr-family", "org-1", Some("ctr-root"));
-    let health = path_entry(&"d".repeat(64), "ctr-health", "org-1", Some("ctr-family"));
+struct FamilyHealthFixture {
+    root_mh: String,
+    fam_v2_mh: String,
+    fam_v3_mh: String,
+    health_mh: String,
+    root: Value,
+    fam_v2: Value,
+    fam_v3: Value,
+    health: Value,
+}
 
-    let mut entries = BTreeMap::new();
-    entries.insert(root["manifestHash"].as_str().unwrap(), &root);
-    entries.insert(fam_v2["manifestHash"].as_str().unwrap(), &fam_v2);
-    entries.insert(fam_v3["manifestHash"].as_str().unwrap(), &fam_v3);
-    entries.insert(health["manifestHash"].as_str().unwrap(), &health);
-
-    let deps = [
-        root["manifestHash"].as_str().unwrap(),
-        fam_v2["manifestHash"].as_str().unwrap(),
-        health["manifestHash"].as_str().unwrap(),
-    ];
-    let paths = reconstruct_cited_container_paths(&deps, &entries).unwrap();
-    let health_path = paths
-        .iter()
-        .find(|p| p.last().and_then(|e| e["manifestHash"].as_str()) == Some(&"d".repeat(64)))
-        .expect("expected health path");
-    let hashes: Vec<&str> = health_path
-        .iter()
-        .map(|e| e["manifestHash"].as_str().unwrap())
-        .collect();
-    assert_eq!(hashes, deps);
+fn family_health_fixture() -> FamilyHealthFixture {
+    let root_mh = "a".repeat(64);
+    let fam_v2_mh = "b".repeat(64);
+    let fam_v3_mh = "c".repeat(64);
+    let health_mh = "d".repeat(64);
+    let root = path_entry(&root_mh, "ctr-root", "org-1", 1, None, None, None);
+    let fam_v2 = path_entry(
+        &fam_v2_mh,
+        "ctr-family",
+        "org-1",
+        2,
+        None,
+        Some("ctr-root"),
+        Some(&root_mh),
+    );
+    let fam_v3 = path_entry(
+        &fam_v3_mh,
+        "ctr-family",
+        "org-1",
+        3,
+        Some(&fam_v2_mh),
+        Some("ctr-root"),
+        Some(&root_mh),
+    );
+    let health = path_entry(
+        &health_mh,
+        "ctr-health",
+        "org-1",
+        1,
+        None,
+        Some("ctr-family"),
+        Some(&fam_v2_mh),
+    );
+    FamilyHealthFixture {
+        root_mh,
+        fam_v2_mh,
+        fam_v3_mh,
+        health_mh,
+        root,
+        fam_v2,
+        fam_v3,
+        health,
+    }
 }
 
 #[test]
-fn reconstruct_cited_paths_refuses_duplicate_container_heads_and_missing_ancestors() {
-    let root = path_entry(&"a".repeat(64), "ctr-root", "org-1", None);
-    let fam_v2 = path_entry(&"b".repeat(64), "ctr-family", "org-1", Some("ctr-root"));
-    let fam_v3 = path_entry(&"c".repeat(64), "ctr-family", "org-1", Some("ctr-root"));
-    let cross_org = path_entry(&"e".repeat(64), "ctr-child", "org-2", Some("ctr-root"));
+fn reconstruct_cited_paths_uses_cited_ancestor_head_when_current_parent_advanced() {
+    let fx = family_health_fixture();
+    let entries = BTreeMap::from([
+        (fx.root_mh.as_str(), &fx.root),
+        (fx.fam_v2_mh.as_str(), &fx.fam_v2),
+        (fx.fam_v3_mh.as_str(), &fx.fam_v3),
+        (fx.health_mh.as_str(), &fx.health),
+    ]);
+    let floor_hashes = vec![
+        fx.root_mh.clone(),
+        fx.fam_v2_mh.clone(),
+        fx.health_mh.clone(),
+    ];
+    let floors = CitedPathFloors {
+        floor_manifest_hashes: &floor_hashes,
+        floor_by_container_id: None,
+        container_event_dependencies: None,
+    };
 
-    let mut entries = BTreeMap::new();
-    entries.insert(root["manifestHash"].as_str().unwrap(), &root);
-    entries.insert(fam_v2["manifestHash"].as_str().unwrap(), &fam_v2);
-    entries.insert(fam_v3["manifestHash"].as_str().unwrap(), &fam_v3);
-    entries.insert(cross_org["manifestHash"].as_str().unwrap(), &cross_org);
+    for expected in [
+        [
+            fx.root_mh.as_str(),
+            fx.fam_v2_mh.as_str(),
+            fx.health_mh.as_str(),
+        ],
+        [
+            fx.root_mh.as_str(),
+            fx.fam_v3_mh.as_str(),
+            fx.health_mh.as_str(),
+        ],
+    ] {
+        let paths = reconstruct_cited_container_paths(&expected, &entries, &floors).unwrap();
+        let health_path = paths
+            .iter()
+            .find(|p| {
+                p.last().and_then(|e| e["manifestHash"].as_str()) == Some(fx.health_mh.as_str())
+            })
+            .expect("expected health path");
+        let hashes: Vec<&str> = health_path
+            .iter()
+            .map(|e| e["manifestHash"].as_str().unwrap())
+            .collect();
+        assert_eq!(hashes, expected);
+    }
+}
+
+#[test]
+fn reconstruct_cited_paths_refuses_duplicate_heads_missing_ancestors_and_cross_org() {
+    let fx = family_health_fixture();
+    let cross_mh = "e".repeat(64);
+    let cross_org = path_entry(
+        &cross_mh,
+        "ctr-child",
+        "org-2",
+        1,
+        None,
+        Some("ctr-root"),
+        Some(&fx.root_mh),
+    );
+    let entries = BTreeMap::from([
+        (fx.root_mh.as_str(), &fx.root),
+        (fx.fam_v2_mh.as_str(), &fx.fam_v2),
+        (fx.fam_v3_mh.as_str(), &fx.fam_v3),
+        (cross_mh.as_str(), &cross_org),
+    ]);
+    let empty_floors = CitedPathFloors::default();
 
     let dup_err = reconstruct_cited_container_paths(
         &[
-            root["manifestHash"].as_str().unwrap(),
-            fam_v2["manifestHash"].as_str().unwrap(),
-            fam_v3["manifestHash"].as_str().unwrap(),
+            fx.root_mh.as_str(),
+            fx.fam_v2_mh.as_str(),
+            fx.fam_v3_mh.as_str(),
         ],
         &entries,
+        &empty_floors,
     )
     .unwrap_err();
     assert!(matches!(
@@ -86,7 +178,7 @@ fn reconstruct_cited_paths_refuses_duplicate_container_heads_and_missing_ancesto
     ));
 
     let missing_anc_err =
-        reconstruct_cited_container_paths(&[fam_v2["manifestHash"].as_str().unwrap()], &entries)
+        reconstruct_cited_container_paths(&[fx.fam_v2_mh.as_str()], &entries, &empty_floors)
             .unwrap_err();
     assert!(matches!(
         missing_anc_err,
@@ -95,11 +187,9 @@ fn reconstruct_cited_paths_refuses_duplicate_container_heads_and_missing_ancesto
     ));
 
     let cross_org_err = reconstruct_cited_container_paths(
-        &[
-            root["manifestHash"].as_str().unwrap(),
-            cross_org["manifestHash"].as_str().unwrap(),
-        ],
+        &[fx.root_mh.as_str(), cross_mh.as_str()],
         &entries,
+        &empty_floors,
     )
     .unwrap_err();
     assert!(matches!(
@@ -110,17 +200,13 @@ fn reconstruct_cited_paths_refuses_duplicate_container_heads_and_missing_ancesto
 }
 
 #[test]
-fn authorization_json_for_dependencies_scopes_paths_to_cited_heads_and_ignores_doc_hash() {
-    let root = path_entry(&"a".repeat(64), "ctr-root", "org-1", None);
-    let fam_v2 = path_entry(&"b".repeat(64), "ctr-family", "org-1", Some("ctr-root"));
-    let fam_v3 = path_entry(&"c".repeat(64), "ctr-family", "org-1", Some("ctr-root"));
-    let health = path_entry(&"d".repeat(64), "ctr-health", "org-1", Some("ctr-family"));
+fn authorization_json_for_dependencies_scopes_paths_and_refuses_unknown_hash() {
+    let fx = family_health_fixture();
     let doc_mh = "9".repeat(64);
 
     let (mut containers, chains, auth_paths) =
-        pack_container_paths(&[vec![root.clone(), fam_v3.clone(), health.clone()]]);
-    // Pool holds historical fam_v2 alongside current chain [root, fam_v3, health].
-    containers.push(fam_v2.clone());
+        pack_container_paths(&[vec![fx.root, fx.fam_v3, fx.health]]);
+    containers.push(fx.fam_v2);
     let doc_auth = DocumentWriteAuthorizationEvidence {
         document_manifest: json!({
             "manifestHash": doc_mh,
@@ -142,15 +228,20 @@ fn authorization_json_for_dependencies_scopes_paths_to_cited_heads_and_ignores_d
         authorizing_container_paths: auth_paths,
         principal_policies: None,
         historical: false,
+        floor_manifest_hashes: vec![
+            fx.root_mh.clone(),
+            fx.fam_v2_mh.clone(),
+            fx.health_mh.clone(),
+        ],
+        container_event_dependencies: BTreeMap::new(),
     };
 
-    // Historical write header / attachment.bind citing fam_v2 (+ doc_mh for bind).
     let scoped = build_authorization_json_for_dependencies(
         &doc_auth,
         &[
-            &"a".repeat(64),
-            &"b".repeat(64),
-            &"d".repeat(64),
+            fx.root_mh.as_str(),
+            fx.fam_v2_mh.as_str(),
+            fx.health_mh.as_str(),
             doc_mh.as_str(),
         ],
         Some(doc_mh.as_str()),
@@ -164,12 +255,19 @@ fn authorization_json_for_dependencies_scopes_paths_to_cited_heads_and_ignores_d
         .collect();
     assert_eq!(
         scoped_hashes,
-        vec![&"a".repeat(64), &"b".repeat(64), &"d".repeat(64)]
+        vec![
+            fx.root_mh.as_str(),
+            fx.fam_v2_mh.as_str(),
+            fx.health_mh.as_str()
+        ]
     );
-    assert!(!scoped_hashes.contains(&"c".repeat(64).as_str()));
+    assert!(!scoped_hashes.contains(&fx.fam_v3_mh.as_str()));
 
-    // Unknown hash falls back to current authorization JSON (which omits the unknown hash).
-    let fallback =
-        build_authorization_json_for_dependencies(&doc_auth, &[&"f".repeat(64)], None).unwrap();
-    assert_eq!(fallback, doc_auth.to_authorization_json());
+    let missing_err =
+        build_authorization_json_for_dependencies(&doc_auth, &[&"f".repeat(64)], None).unwrap_err();
+    assert!(matches!(
+        missing_err,
+        SyncError::Keying(ref r)
+            if matches!(r.kind, KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency))
+    ));
 }

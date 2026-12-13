@@ -19,7 +19,9 @@ use super::super::{
 use super::keys::{
     BlobContentKeyTargetRef, compute_blob_access_manifest_hash, compute_blob_target_hash,
 };
-use super::verify_anchor::assert_write_targets_anchored_to_document;
+use super::verify_anchor::{
+    assert_write_header_deps_anchored, assert_write_targets_anchored_to_document_manifest,
+};
 
 /// Verified blob KEK target projection (`VerifiedBlobKekTargets` parity).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,19 +355,19 @@ fn verify_signed_blob_write_header(
         ("writerUserId", "writerDeviceId", "writerKeyFingerprint"),
         input.signer_public_keys,
     )?;
+    let anchored_targets = assert_write_targets_anchored_to_document_manifest(
+        &input.document_authorization.document_manifest,
+        write_targets,
+        input.document_id,
+        input.document_manifest_hash,
+    )?;
     let header_deps = read_dependency_hash_strs(input.write_header);
     let doc_auth_json = build_authorization_json_for_dependencies(
         input.document_authorization,
         &header_deps,
         None,
     )?;
-    assert_write_targets_anchored_to_document(
-        &doc_auth_json,
-        input.write_header,
-        write_targets,
-        input.document_id,
-        input.document_manifest_hash,
-    )?;
+    assert_write_header_deps_anchored(&doc_auth_json, input.write_header, &anchored_targets)?;
     let blob_auth_json = json!({
         "blobKekTargets": write_targets.to_evidence_json(),
     });

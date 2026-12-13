@@ -284,6 +284,8 @@ impl ClusterTrustPlane {
             authorizing_container_paths: vec![0, 1],
             principal_policies: None,
             historical: false,
+            floor_manifest_hashes: Vec::new(),
+            container_event_dependencies: BTreeMap::new(),
         })
     }
 

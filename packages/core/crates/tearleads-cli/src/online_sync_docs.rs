@@ -8,6 +8,10 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_engine::crdt::encode_version_vector;
 use tearleads_engine::materializer::DocumentMaterializationInput;
+use tearleads_engine::sync::cited_paths::{
+    CitedPathFloors, build_authorizing_paths_evidence, collect_document_chain_genesis_first,
+    collect_projection_container_event_deps, record_document_chain_floors,
+};
 use tearleads_engine::sync::document_pull::{
     ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
     read_sendable_processed_cursor,
@@ -26,10 +30,7 @@ use tearleads_engine::sync::{SyncError, build_document_write_authorizations_for_
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
-use crate::online_sync_doc_paths::{
-    build_authorizing_paths_evidence, build_doc_auth_evidence,
-    collect_document_chain_genesis_first, resolve_document_event_paths,
-};
+use crate::online_sync_doc_paths::{build_doc_auth_evidence, resolve_document_event_paths};
 use crate::online_sync_keys::{SyncKeyContext, req_str};
 use crate::online_sync_wire::manifest_ref_obj;
 use crate::sync_transfer_folders::group_policy_refs_from_sync;
@@ -97,34 +98,40 @@ where
             Ok,
         )?;
     let group_policies = group_policy_refs_from_sync(keys);
+    let container_event_deps = collect_projection_container_event_deps(input.doc_projection);
     let doc_auth = if input
         .doc_projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
         .is_some_and(|a| !a.is_empty())
     {
-        build_document_write_authorizations_for_updates(
+        match build_document_write_authorizations_for_updates(
             input.doc_projection,
             &[],
             &[],
             &group_policies,
         )?
         .remove(&(mat.manifest_hash.clone(), target_hash.to_owned()))
-        .unwrap_or_else(|| {
-            build_doc_auth_evidence(
+        {
+            Some(auth) => auth,
+            None => build_doc_auth_evidence(
                 input.doc_manifest,
+                input.doc_manifest_history,
                 input.doc_kek_targets,
                 input.verified_paths,
+                container_event_deps,
                 keys.principal_policies_value_at("referenced"),
-            )
-        })
+            )?,
+        }
     } else {
         build_doc_auth_evidence(
             input.doc_manifest,
+            input.doc_manifest_history,
             input.doc_kek_targets,
             input.verified_paths,
+            container_event_deps,
             keys.principal_policies_value_at("referenced"),
-        )
+        )?
     };
     let mut auths = BTreeMap::new();
     let _ = auths.insert(
@@ -147,30 +154,34 @@ where
     Ok(doc_auth)
 }
 
-fn verify_document_manifest_and_deks<S, H, K, C>(
+fn verify_document_manifest_chain<S, H, K>(
     keys: &mut SyncKeyContext,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    keks_flat: &BTreeMap<String, Zeroizing<[u8; 32]>>,
     input: &PullVerifiedDocumentInput<'_>,
-) -> Result<VerifiedDocumentKeys, CliError>
+) -> Result<tearleads_engine::sync::projections::VerifiedDocumentManifestSummary, CliError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
 {
     let principal_policies = keys.principal_policies_value_at("referenced");
     let chain =
         collect_document_chain_genesis_first(input.doc_manifest, input.doc_manifest_history)?;
+    let container_event_deps = collect_projection_container_event_deps(input.doc_projection);
+    let mut floor_by_container_id: BTreeMap<String, Value> = BTreeMap::new();
     let last_idx = chain.len().saturating_sub(1);
     let mut prev_doc: Option<Value> = None;
     let mut verified_head = None;
     for (idx, bundle) in chain.into_iter().enumerate() {
         let is_head = idx == last_idx;
         let signer_pk = keys.resolve_event_signer(storage, client, bundle, input.now_iso)?;
-        let resolved = resolve_document_event_paths(bundle, input.verified_paths)?;
+        let floors = CitedPathFloors {
+            floor_manifest_hashes: &[],
+            floor_by_container_id: Some(&floor_by_container_id),
+            container_event_dependencies: Some(&container_event_deps),
+        };
+        let resolved = resolve_document_event_paths(bundle, input.verified_paths, &floors)?;
         let auth_paths = prev_doc.as_ref().map(|_| {
             build_authorizing_paths_evidence(
                 &resolved.dependency_paths,
@@ -191,6 +202,7 @@ where
                 now_iso: input.now_iso,
             },
         )?;
+        record_document_chain_floors(&resolved.dependency_paths, &mut floor_by_container_id);
         prev_doc = Some(manifest_ref_obj(bundle));
         if is_head {
             verified_head = Some(verified);
@@ -205,6 +217,24 @@ where
         )
         .into());
     }
+    Ok(verified_doc)
+}
+
+fn verify_document_manifest_and_deks<S, H, K, C>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    keks_flat: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    input: &PullVerifiedDocumentInput<'_>,
+) -> Result<VerifiedDocumentKeys, CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let verified_doc = verify_document_manifest_chain(keys, storage, client, input)?;
     let ckb_signer_pk = keys.resolve_signed_bundle_signer(
         storage,
         client,
