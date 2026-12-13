@@ -17,9 +17,9 @@ interface LogoutConfirmationDialogProps {
   readonly busy: boolean;
   /**
    * The log out always destroys this device's local data, so the dialog
-   * offers no choice to keep it. A paired device logs out this way: it holds
-   * no root signing key, and what it would keep is the account's data under a
-   * session it has just ended.
+   * offers no choice to keep it. A paired or recovered device logs out this
+   * way: it holds no root signing key, and what it would keep is the
+   * account's data under a session it has just ended.
    */
   readonly alwaysWipesLocalData?: boolean | undefined;
   readonly onCancel: () => void;
@@ -90,7 +90,7 @@ function LogoutConfirmationDialogContent({
               This device's local database and stored files will be permanently
               destroyed.
               {alwaysWipesLocalData &&
-                " That includes the key this paired device signs in with: to use this account here again, pair this device again or restore your recovery key."}
+                " That includes the key this device signs in with: to use this account here again, pair this device again or restore your recovery key."}
             </MiniAppStatus>
           )}
           <MiniAppActions>

@@ -3,6 +3,7 @@ import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type LogoutOptions,
+  resolveLogoutOptions,
   runConfirmedLogout,
   useLogoutConfirmationDialogState,
 } from "../../components/shared/useLogoutConfirmation";
@@ -109,7 +110,22 @@ function useIdentityManagerSessionList({
   };
 }
 
+/** What logging the current session out, or ending another, works with. */
+interface SessionLogoutInput {
+  /** A paired or recovered device's log out always destroys its local data. */
+  alwaysWipesLocalData: boolean;
+  clearSessions: () => void;
+  log: LogContextValue["log"];
+  logError: LogContextValue["logError"];
+  purgeWorker: DatabaseContextValue["purgeWorker"];
+  refreshSessions: () => Promise<void>;
+  setSessionError: (error: string | null) => void;
+  signingFingerprint: string | null;
+  tearleads: SdkClient;
+}
+
 function useIdentityManagerSessionMutations({
+  alwaysWipesLocalData,
   clearSessions,
   log,
   logError,
@@ -120,17 +136,9 @@ function useIdentityManagerSessionMutations({
   setSessionError,
   signingFingerprint,
   tearleads,
-}: {
-  clearSessions: () => void;
-  log: LogContextValue["log"];
-  logError: LogContextValue["logError"];
-  purgeWorker: DatabaseContextValue["purgeWorker"];
-  refreshSessions: () => Promise<void>;
+}: SessionLogoutInput & {
   requestCurrentSessionLogout: () => void;
   resetPurchases?: () => Promise<void>;
-  setSessionError: (error: string | null) => void;
-  signingFingerprint: string | null;
-  tearleads: SdkClient;
 }) {
   const scope = useTearleadsRuntime().state.domainScope;
   const [mutation, setMutation] = useState<{
@@ -151,7 +159,8 @@ function useIdentityManagerSessionMutations({
       try {
         await runConfirmedLogout({
           getSigningFingerprint: () => tearleads.identity.signingFingerprint,
-          keepLocalData,
+          // Every log out runs here; the dialog only hides the choice.
+          ...resolveLogoutOptions({ keepLocalData }, alwaysWipesLocalData),
           log,
           logError,
           onAfterLocalLogout: clearSessions,
@@ -178,6 +187,7 @@ function useIdentityManagerSessionMutations({
       setSessionError,
       signingFingerprint,
       tearleads,
+      alwaysWipesLocalData,
     ],
   );
 
@@ -231,18 +241,7 @@ function useIdentityManagerSessionMutations({
  * open state, the mutations own the actual logout, and `onConfirmLogout` bridges
  * them (closing the dialog once logout settles).
  */
-function useIdentityManagerLogout(input: {
-  /** A paired device's log out always destroys its local data. */
-  alwaysWipesLocalData: boolean;
-  clearSessions: () => void;
-  log: LogContextValue["log"];
-  logError: LogContextValue["logError"];
-  purgeWorker: DatabaseContextValue["purgeWorker"];
-  refreshSessions: () => Promise<void>;
-  setSessionError: (error: string | null) => void;
-  signingFingerprint: string | null;
-  tearleads: SdkClient;
-}) {
+function useIdentityManagerLogout(input: SessionLogoutInput) {
   const scope = input.tearleads.domainScope;
   const purchases = useOptionalPurchases();
   const resetPurchases = useMemo(
@@ -260,23 +259,20 @@ function useIdentityManagerLogout(input: {
   const onConfirmLogout = useCallback(
     (options: LogoutOptions) => {
       if (!logoutDialog.isOpen || input.tearleads.domainScope !== scope) return;
-      // Enforced here as well as in the dialog, which only hides the choice.
       void sessionMutations
-        .logoutCurrentSession(
-          input.alwaysWipesLocalData ? { keepLocalData: false } : options,
-        )
+        .logoutCurrentSession(options)
         .finally(() => logoutDialog.closeLogoutDialog());
     },
-    [
-      input.alwaysWipesLocalData,
-      input.tearleads,
-      logoutDialog,
-      scope,
-      sessionMutations,
-    ],
+    [input.tearleads, logoutDialog, scope, sessionMutations],
   );
 
-  return { logoutBusy, logoutDialog, onConfirmLogout, sessionMutations };
+  return {
+    logoutBusy,
+    logoutDialog,
+    logoutWipesLocalData: input.alwaysWipesLocalData,
+    onConfirmLogout,
+    sessionMutations,
+  };
 }
 
 /** Derive the view's capability flags + identity-state label from context. */
@@ -340,18 +336,17 @@ export function useIdentityManager() {
     () => sessionList.setSessionError(null),
     [sessionList.setSessionError],
   );
-  const { logoutBusy, logoutDialog, onConfirmLogout, sessionMutations } =
-    useIdentityManagerLogout({
-      alwaysWipesLocalData: holdsDeviceKeyOnly(identity),
-      clearSessions,
-      log,
-      logError,
-      purgeWorker,
-      refreshSessions: sessionList.refreshSessions,
-      setSessionError: sessionList.setSessionError,
-      signingFingerprint: identity.signingFingerprint,
-      tearleads,
-    });
+  const logout = useIdentityManagerLogout({
+    alwaysWipesLocalData: holdsDeviceKeyOnly(identity),
+    clearSessions,
+    log,
+    logError,
+    purgeWorker,
+    refreshSessions: sessionList.refreshSessions,
+    setSessionError: sessionList.setSessionError,
+    signingFingerprint: identity.signingFingerprint,
+    tearleads,
+  });
   const identityMutations = useIdentityManagerIdentityMutations({
     clearSessionError,
     clearSessions,
@@ -362,9 +357,9 @@ export function useIdentityManager() {
     registerCurrentIdentity: registration.registerCurrentIdentity,
   });
   const switcherBusy =
-    logoutDialog.isOpen ||
+    logout.logoutDialog.isOpen ||
     identityMutations.isDestroyKeyPackageDialogOpen ||
-    logoutBusy ||
+    logout.logoutBusy ||
     identityMutations.identityBusy !== null;
   const backupPrompt = useNewIdentityBackupPrompt(identity.signingFingerprint);
   const identitySwitcher = useIdentitySwitcher(
@@ -375,7 +370,7 @@ export function useIdentityManager() {
   useSessionRefreshMenuItem(
     canManageSessions,
     sessionList,
-    sessionMutations.mutatingSessionId,
+    logout.sessionMutations.mutatingSessionId,
   );
 
   return {
@@ -389,13 +384,9 @@ export function useIdentityManager() {
     isDestroyKeyPackageDialogOpen:
       identityMutations.isDestroyKeyPackageDialogOpen,
     localKeyringLocked: localKeyringLock.isLocked,
-    logoutBusy,
-    logoutDialog,
-    logoutWipesLocalData: holdsDeviceKeyOnly(identity),
-    onConfirmLogout,
+    ...logout,
     registration,
     session,
     sessionList,
-    sessionMutations,
   };
 }
