@@ -259,6 +259,22 @@ fn write_mini_continuity_dataset(dir: &std::path::Path) -> Result<(), CliError> 
     Ok(())
 }
 
+fn assert_seed_trace_lines(stderr: &[String]) {
+    for expected in [
+        "loading saved identity from",
+        "open local store done in",
+        "seed Contacts container",
+        "seed root document 1/3:",
+        "seed root document 3/3:",
+        "summary: total",
+    ] {
+        assert!(
+            stderr.iter().any(|line| line.contains(expected)),
+            "expected `{expected}` in seed --trace stderr: {stderr:?}"
+        );
+    }
+}
+
 #[test]
 fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError> {
     let fill = 0x71;
@@ -310,11 +326,16 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
         out1.contains("Synced 3 Continuity documents to your development account."),
         "unexpected seed output: {out1}"
     );
+    assert!(
+        io1.stderr.is_empty(),
+        "expected no stderr trace without --trace: {:?}",
+        io1.stderr
+    );
     let (containers_after_1, docs_after_1, _) = server.counts();
     assert_eq!(containers_after_1, 1, "expected Contacts container created");
     assert_eq!(docs_after_1, 3, "expected 3 seeded docs created");
 
-    // Second `seed` is idempotent: skips all 3 existing documents without creating new ones.
+    // Second `seed --trace` is idempotent and emits timestamped phase and item progress.
     let mut io2 = MockIo::new();
     run_cli(
         &argv(&[
@@ -322,6 +343,7 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
             "--env",
             "development",
             "--ephemeral",
+            "--trace",
             "--dataset-dir",
             &dataset_arg,
         ]),
@@ -333,6 +355,7 @@ fn mock_http_seed_is_idempotent_and_passes_verify_seed() -> Result<(), CliError>
         out2.contains("Synced 3 Continuity documents to your development account."),
         "unexpected second seed output: {out2}"
     );
+    assert_seed_trace_lines(&io2.stderr);
     let (containers_after_2, docs_after_2, _) = server.counts();
     assert_eq!(containers_after_2, containers_after_1);
     assert_eq!(docs_after_2, docs_after_1);

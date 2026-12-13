@@ -178,16 +178,18 @@ where
         &group_meta_container_id,
         &account.keys,
     );
-    resolve_existing_member_targets(
-        &mut account.keys,
-        store.db_mut(),
-        sync_client,
-        &owner_user_id,
-        &organization_policy,
-        &member_group_policy,
-        &existing_custom_groups,
-        now_iso,
-    )?;
+    tracer.span("resolve existing member keys", || {
+        resolve_existing_member_targets(
+            &mut account.keys,
+            store.db_mut(),
+            sync_client,
+            &owner_user_id,
+            &organization_policy,
+            &member_group_policy,
+            &existing_custom_groups,
+            now_iso,
+        )
+    })?;
 
     let owner_projection = build_projection_member(
         api_origin,

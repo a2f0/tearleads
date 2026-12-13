@@ -152,9 +152,14 @@ impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
         recovery_key: &str,
     ) -> Result<RegisteredSeedMember, CliError> {
         let derived = derive_identity_from_phrase(recovery_key)?;
+        self.tracer.event("seed roster: checking member account");
         match self.probe_existing_member(&derived) {
             Ok(member) => Ok(member),
-            Err(err) if is_unknown_account_error(&err) => self.create_new_member(&derived),
+            Err(err) if is_unknown_account_error(&err) => {
+                self.tracer
+                    .event("seed roster: registering new member account");
+                self.create_new_member(&derived)
+            }
             Err(err) => Err(err),
         }
     }

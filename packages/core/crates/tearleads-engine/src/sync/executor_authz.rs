@@ -3,7 +3,7 @@
 //! projections, historical pulled updates (`syncResponseAuthorization.ts`
 //! parity), and document purge proofs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 use tearleads_core::canonical::compare_canonical_strings;
@@ -12,6 +12,10 @@ use tearleads_core::keying::enums::ContainerAccessLevel;
 use tearleads_core::keying::principal::policy::PrincipalPolicyDirectory;
 use tearleads_core::keying::read_artifacts;
 
+use super::cited_paths::{
+    container_path_entry_from_bundle, intern_cited_bundles_into_evidence,
+    intern_container_path_entry, pack_container_paths, reconstruct_cited_container_paths,
+};
 use super::crypto_dek_wrap::compute_document_content_key_target_hash;
 use super::document_stale_heal_support::req_field;
 use super::document_sync_types::{DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence};
@@ -65,6 +69,10 @@ pub(super) fn build_current_document_authorization(
         chains.push(chain);
         flat_paths.push(chain_idx);
         flat_paths.push(len);
+    }
+    let (_, ctr_by_hash) = index_verified_projection_manifests(doc_projection);
+    for bundle in ctr_by_hash.values() {
+        let _ = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
     }
     let principal_policies = build_optional_policies(group_policies);
     Ok(DocumentWriteAuthorizationEvidence {
@@ -133,7 +141,17 @@ pub fn build_document_write_authorizations_for_updates(
         let access_hash = req_field(&update.write_header, "accessManifestHash", "writeHeader")?;
         let target_hash = req_field(&update.write_header, "targetHash", "writeHeader")?;
         let key = (access_hash.to_owned(), target_hash.to_owned());
-        if map.contains_key(&key) {
+        if let Some(existing) = map.get_mut(&key) {
+            if update.authorization_targets.is_some() {
+                verify_update_target_hash(update, target_hash, doc_projection, &bundle_by_epoch)?;
+            }
+            if let Some(deps) = update
+                .write_header
+                .get("dependencyManifestHashes")
+                .and_then(Value::as_array)
+            {
+                intern_cited_bundles_into_evidence(deps, &ctr_by_hash, existing)?;
+            }
             continue;
         }
         let evi = build_historical_update_authorization(
@@ -173,20 +191,8 @@ fn build_historical_update_authorization(
     let doc_state = doc_bundle
         .get("state")
         .ok_or_else(|| SyncError::Protocol("document manifest missing state".to_owned()))?;
-    let mut sorted_targets = resolve_update_target_refs(update, doc_projection, bundle_by_epoch)?;
-    tearleads_core::canonical::sort_stable_by(&mut sorted_targets, |a, b| {
-        let ca = a.get("containerId").and_then(Value::as_str).unwrap_or("");
-        let cb = b.get("containerId").and_then(Value::as_str).unwrap_or("");
-        compare_canonical_strings(ca, cb)
-    });
-    let computed_target_hash =
-        compute_document_content_key_target_hash(&Value::Array(sorted_targets.clone()))?;
-    if computed_target_hash != target_hash {
-        return Err(SyncError::Crypto(format!(
-            "pulled update {} authorizationTargets hash disagrees with writeHeader targetHash",
-            update.id
-        )));
-    }
+    let sorted_targets =
+        verify_update_target_hash(update, target_hash, doc_projection, bundle_by_epoch)?;
     let deps = update
         .write_header
         .get("dependencyManifestHashes")
@@ -313,38 +319,6 @@ pub(crate) fn build_optional_policies(
     }
 }
 
-fn container_path_entry_from_bundle(bundle: &Value) -> Result<Value, SyncError> {
-    let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
-    let state = bundle
-        .get("state")
-        .ok_or_else(|| SyncError::Protocol("container manifest bundle missing state".to_owned()))?;
-    let principals = state
-        .get("referencedPrincipalHeads")
-        .filter(|v| v.is_array())
-        .cloned()
-        .unwrap_or_else(|| json!([]));
-    Ok(json!({
-        "manifestHash": mh,
-        "state": state,
-        "principals": principals,
-    }))
-}
-
-fn intern_container_path_entry(
-    bundle: &Value,
-    containers: &mut Vec<Value>,
-    index_by_hash: &mut BTreeMap<String, usize>,
-) -> Result<usize, SyncError> {
-    let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
-    if let Some(&idx) = index_by_hash.get(mh) {
-        return Ok(idx);
-    }
-    let idx = containers.len();
-    containers.push(container_path_entry_from_bundle(bundle)?);
-    let _ = index_by_hash.insert(mh.to_owned(), idx);
-    Ok(idx)
-}
-
 fn index_verified_projection_manifests(
     doc_projection: &Value,
 ) -> (BTreeMap<String, &Value>, BTreeMap<String, &Value>) {
@@ -433,6 +407,29 @@ fn extract_target_ref_fields(entry: &Value) -> Value {
     Value::Object(obj)
 }
 
+fn verify_update_target_hash(
+    update: &DocumentSyncUpdateWire,
+    target_hash: &str,
+    doc_projection: &Value,
+    bundle_by_epoch: &BTreeMap<u32, &Value>,
+) -> Result<Vec<Value>, SyncError> {
+    let mut sorted_targets = resolve_update_target_refs(update, doc_projection, bundle_by_epoch)?;
+    tearleads_core::canonical::sort_stable_by(&mut sorted_targets, |a, b| {
+        let ca = a.get("containerId").and_then(Value::as_str).unwrap_or("");
+        let cb = b.get("containerId").and_then(Value::as_str).unwrap_or("");
+        compare_canonical_strings(ca, cb)
+    });
+    let computed_target_hash =
+        compute_document_content_key_target_hash(&Value::Array(sorted_targets.clone()))?;
+    if computed_target_hash != target_hash {
+        return Err(SyncError::Crypto(format!(
+            "pulled update {} authorizationTargets hash disagrees with writeHeader targetHash",
+            update.id
+        )));
+    }
+    Ok(sorted_targets)
+}
+
 #[allow(clippy::type_complexity)]
 fn reconstruct_dependency_paths_evidence(
     deps: &[Value],
@@ -445,56 +442,14 @@ fn reconstruct_dependency_paths_evidence(
         })?;
         dep_hashes.push(h);
     }
-    let mut parent_hashes: BTreeSet<&str> = BTreeSet::new();
-    for &h in &dep_hashes {
-        if let Some(bundle) = ctr_by_hash.get(h)
-            && let Some(pmh) = bundle
-                .get("state")
-                .and_then(|s| s.get("parentManifestHash"))
-                .and_then(Value::as_str)
-        {
-            let _ = parent_hashes.insert(pmh);
-        }
+    let mut path_entries: BTreeMap<String, Value> = BTreeMap::new();
+    for (mh, bundle) in ctr_by_hash {
+        let _ = path_entries.insert(mh.clone(), container_path_entry_from_bundle(bundle)?);
     }
-    let leaves: Vec<&str> = dep_hashes
+    let entries_by_hash: BTreeMap<&str, &Value> = path_entries
         .iter()
-        .copied()
-        .filter(|h| !parent_hashes.contains(h))
+        .map(|(mh, entry)| (mh.as_str(), entry))
         .collect();
-    let mut containers = Vec::new();
-    let mut index_by_hash = BTreeMap::new();
-    let mut chains = Vec::new();
-    let mut flat_paths = Vec::new();
-    for leaf_mh in leaves {
-        let mut reversed = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut cursor = Some(leaf_mh);
-        while let Some(mh) = cursor {
-            if !seen.insert(mh) {
-                return Err(SyncError::Crypto(
-                    "cycle in historical container dependency path".to_owned(),
-                ));
-            }
-            let bundle = ctr_by_hash.get(mh).copied().ok_or_else(|| {
-                SyncError::Crypto(format!("missing verified container manifest {mh}"))
-            })?;
-            reversed.push(bundle);
-            cursor = bundle
-                .get("state")
-                .and_then(|s| s.get("parentManifestHash"))
-                .and_then(Value::as_str);
-        }
-        reversed.reverse();
-        let mut chain = Vec::with_capacity(reversed.len());
-        for bundle in reversed {
-            let idx = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
-            chain.push(idx);
-        }
-        let chain_idx = chains.len();
-        let len = chain.len();
-        chains.push(chain);
-        flat_paths.push(chain_idx);
-        flat_paths.push(len);
-    }
-    Ok((containers, chains, flat_paths))
+    let dep_paths = reconstruct_cited_container_paths(&dep_hashes, &entries_by_hash)?;
+    Ok(pack_container_paths(&dep_paths))
 }

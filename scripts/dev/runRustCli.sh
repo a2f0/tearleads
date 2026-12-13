@@ -17,7 +17,7 @@ if [ -n "${TEARLEADS_CLI_BIN:-}" ]; then
   exec "$TEARLEADS_CLI_BIN" "$@"
 fi
 
-cargo build --locked --quiet --profile release-native \
+cargo build --locked --profile release-native \
   --manifest-path "$REPO_ROOT/packages/core/Cargo.toml" \
   -p tearleads-cli
 

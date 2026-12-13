@@ -89,7 +89,7 @@ describe("runRustCli.sh", () => {
     });
     expect(result.exitCode).toBe(42);
     expect(result.stdout.toString().trim()).toBe(
-      `cargo [build] [--locked] [--quiet] [--profile] [release-native] [--manifest-path] [${REPO_ROOT}/packages/core/Cargo.toml] [-p] [tearleads-cli]`,
+      `cargo [build] [--locked] [--profile] [release-native] [--manifest-path] [${REPO_ROOT}/packages/core/Cargo.toml] [-p] [tearleads-cli]`,
     );
   });
 });
