@@ -85,7 +85,7 @@ function useMembershipState() {
               error,
             );
             if (active) {
-              setLoadError(SHARED_WITH_ME_LABELS.syncChangeFailed);
+              setLoadError(SHARED_WITH_ME_LABELS.loadMembershipsFailed);
             }
           });
       };

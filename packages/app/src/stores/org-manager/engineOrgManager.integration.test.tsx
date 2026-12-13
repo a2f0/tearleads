@@ -295,11 +295,15 @@ test("org manager actions and policy journal workflows route through EngineClien
     expect(
       (await actions.setRosterTwoFactorRequired("user-1", true))?.userId,
     ).toBe("user-1");
-    expect((await actions.loadPolicyHistory())?.entries[0]?.version).toBe(3);
+    // Policy history fails closed (null) rather than fabricating signer metadata.
+    expect(await actions.loadPolicyHistory()).toBeNull();
     expect(
-      (await actions.loadGroupPresentationDetails("grp-admins")).policyHistory
-        ?.entries[0]?.version,
-    ).toBe(3);
+      (await actions.loadGroupPresentationDetails("grp-admins")).policyHistory,
+    ).toBeNull();
+    // Legacy policy/grant mutations fail closed when legacy SQLite is closed.
+    await expect(actions.createGroup("Blocked")).rejects.toThrow(
+      "rust-engine-only mode",
+    );
 
     await expect(
       actions.readPendingPolicyMutation("org-1"),

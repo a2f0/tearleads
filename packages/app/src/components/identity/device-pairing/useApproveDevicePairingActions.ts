@@ -9,6 +9,7 @@ import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider"
 import {
   approveEngineDevicePairing,
   inspectEngineDevicePairing,
+  isEnginePairingCandidate,
 } from "../../../providers/engine/enginePairingAndDevices";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -107,14 +108,20 @@ export function useApproveDevicePairingActions(
           descriptor: descriptorFromDraft(descriptor),
           label: label.trim() || null,
         };
-        const outcome = engineClient
+        const outcome: ApproveDevicePairingOutcome = engineClient
           ? await approveEngineDevicePairing(
               engineClient,
               tearleads,
               candidate,
               approveOptions,
             )
-          : await tearleads.devices.approvePairing(candidate, approveOptions);
+          : isEnginePairingCandidate(candidate)
+            ? {
+                reason:
+                  "The local engine closed after inspecting this pairing code. Scan the code again.",
+                status: "unavailable",
+              }
+            : await tearleads.devices.approvePairing(candidate, approveOptions);
         if (outcome.status === "approved") {
           dispatch({ deviceId: outcome.deviceId, request, type: "approved" });
           onApproved?.(outcome.deviceId);

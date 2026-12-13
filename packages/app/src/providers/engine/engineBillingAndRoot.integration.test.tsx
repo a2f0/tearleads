@@ -17,7 +17,6 @@ import {
   startEngineTrial,
 } from "./engineOrgBilling";
 import {
-  importEngineVerifiedUser,
   listEnginePendingBlobDeletions,
   listEngineUserOrganizations,
   setEngineOrganizationLeaveRequested,
@@ -108,21 +107,6 @@ test("billing and organization query workflows route through remoteOrgWorkflow",
       }
       if (operation === "listPendingBlobDeletions") {
         return { data: { blobs: [], nextAfterId: null }, ok: true };
-      }
-      if (operation === "importVerifiedUser") {
-        return {
-          data: {
-            encapsulationKeyFingerprint: "enc-fp",
-            encapsulationPublicKey: "enc-pub",
-            firstSeenAt: "2026-01-01T00:00:00Z",
-            identityTrustDomain: "https://api.example.test",
-            provenance: "observed",
-            signingKeyFingerprint: "sig-fp",
-            signingPublicKey: "sig-pub",
-            userId: "user-2",
-          },
-          ok: true,
-        };
       }
       if (operation === "billing") {
         const action = String(readRecordField(input, "action") ?? "");
@@ -217,10 +201,6 @@ test("billing and organization query workflows route through remoteOrgWorkflow",
     expect(
       (await listEnginePendingBlobDeletions(harness.client, "org-1")).ok,
     ).toBe(true);
-    expect(
-      (await importEngineVerifiedUser(harness.client, { userId: "user-2" }))
-        .signingKeyFingerprint,
-    ).toBe("sig-fp");
 
     expect(await loadEngineBilling(harness.client, "org-1")).toBeTruthy();
     expect(await startEngineTrial(harness.client, "org-1")).toBeTruthy();

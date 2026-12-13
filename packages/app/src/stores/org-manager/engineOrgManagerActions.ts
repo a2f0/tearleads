@@ -19,11 +19,7 @@ import {
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../../providers/engine/engineRemoteWorkflow";
-import {
-  createEnginePolicyJournalActions,
-  loadEngineGroupPolicyHistory,
-  loadEngineOrganizationPolicyHistory,
-} from "./engineOrgPolicyWorkflows";
+import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
 
 type OrgManagerOrganizationActions = Pick<
   Organizations,
@@ -252,35 +248,20 @@ function createEngineOrgUsageAndHistoryActions(
         return { members: null, policyHistory: null };
       }
       const readModel = await fetchEngineOrgReadModel(client, scope);
-      const [members, policyHistory] = await Promise.all([
-        beforeVersion === undefined
-          ? Promise.resolve(
-              readModel ? projectEngineGroupMembers(readModel, groupId) : null,
-            )
-          : Promise.resolve(null),
-        beforeVersion === undefined
-          ? loadEngineGroupPolicyHistory({
-              client,
-              groupId,
-              organizationId: scope.organizationId,
-              readModel,
-              tearleads,
-            }).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      return { members, policyHistory };
+      const members =
+        beforeVersion === undefined && readModel
+          ? projectEngineGroupMembers(readModel, groupId)
+          : null;
+      // The engine's `loadPolicyHistory` workflow currently returns only the
+      // verified head summary without per-entry signer attribution or changes;
+      // return null rather than fabricating signer metadata in the audit view.
+      return { members, policyHistory: null };
     },
     loadLocalDataUsage,
-    async loadPolicyHistory(beforeVersion) {
-      const scope = activeOrgScope(tearleads);
-      if (!scope || beforeVersion !== undefined) return null;
-      const readModel = await fetchEngineOrgReadModel(client, scope);
-      return loadEngineOrganizationPolicyHistory({
-        client,
-        organizationId: scope.organizationId,
-        readModel,
-        tearleads,
-      });
+    async loadPolicyHistory() {
+      // Fail closed until `remoteOrgWorkflow("loadPolicyHistory")` returns
+      // per-entry signer attribution and changes rather than only the head.
+      return null;
     },
   };
 }
@@ -351,6 +332,13 @@ export function createEngineOrgManagerActions({
     expectedGroupName: string,
   ) => ReturnType<Organizations["removeUserFromGroup"]>;
 } {
+  const requireLegacyPolicyMutations = () => {
+    if (tearleads.runtime.input().infra.dbStatus !== "ready") {
+      throw new Error(
+        "Group policy and grant mutations are not yet available in rust-engine-only mode.",
+      );
+    }
+  };
   return {
     ...createEnginePolicyJournalActions(client, tearleads, apiBaseUrl),
     ...createEngineOrgDirectoryReadActions(client, tearleads),
@@ -358,23 +346,35 @@ export function createEngineOrgManagerActions({
     ...createEngineOrgProfileActions(client, tearleads),
     // Known Wave 7B boundary: group-policy and container-grant mutations
     // require multi-container key-epoch rekeying authored in `client-sdk`.
-    // Keep delegating them to `tearleads.organizations` until container-keying
-    // authoring moves to Rust (Wave 7A/8); when legacy SQLite is disabled they
-    // fail closed cleanly via the SDK's database-readiness guard.
-    addUserToGroup: (groupId, targetUserId, expectedGroupName) =>
-      tearleads.organizations.addUserToGroup({
+    // Fail closed explicitly when legacy SQLite is disabled so sentinel grant
+    // fields from compact engine read models are never passed to legacy SDK.
+    addUserToGroup: async (groupId, targetUserId, expectedGroupName) => {
+      requireLegacyPolicyMutations();
+      return tearleads.organizations.addUserToGroup({
         expectedGroupName,
         groupId,
         targetUserId,
-      }),
-    createGroup: (name) => tearleads.organizations.createGroup(name),
-    deleteGroup: (groupId) => tearleads.organizations.deleteGroup(groupId),
-    removeUserFromGroup: (groupId, removedUserId, expectedGroupName) =>
-      tearleads.organizations.removeUserFromGroup({
+      });
+    },
+    createGroup: async (name) => {
+      requireLegacyPolicyMutations();
+      return tearleads.organizations.createGroup(name);
+    },
+    deleteGroup: async (groupId) => {
+      requireLegacyPolicyMutations();
+      return tearleads.organizations.deleteGroup(groupId);
+    },
+    removeUserFromGroup: async (groupId, removedUserId, expectedGroupName) => {
+      requireLegacyPolicyMutations();
+      return tearleads.organizations.removeUserFromGroup({
         expectedGroupName,
         groupId,
         removedUserId,
-      }),
-    revokeGrant: (grant) => tearleads.organizations.revokeGrant(grant),
+      });
+    },
+    revokeGrant: async (grant) => {
+      requireLegacyPolicyMutations();
+      return tearleads.organizations.revokeGrant(grant);
+    },
   };
 }

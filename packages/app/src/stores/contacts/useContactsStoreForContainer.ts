@@ -8,7 +8,6 @@ import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { useEffect, useMemo, useRef } from "react";
 import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
-import { importEngineVerifiedUser } from "../../providers/engine/engineOrgQueries";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useDocumentsAuthorityGeneration } from "../documents/useDocumentsAuthorityGeneration";
@@ -185,18 +184,11 @@ function createContactsStore(
         if (tearleads.domainScope !== scope) return null;
         const activeEngine = engineClientRef?.current ?? null;
         if (activeEngine) {
-          const imported = await importEngineVerifiedUser(activeEngine, {
-            provenance: "link",
-            userId,
-          });
-          if (tearleads.domainScope !== scope) return null;
-          return {
-            encapsulationKeyFingerprint: imported.encapsulationKeyFingerprint,
-            encapsulationPublicKey: imported.encapsulationPublicKey,
-            signingKeyFingerprint: imported.signingKeyFingerprint,
-            signingPublicKey: imported.signingPublicKey,
-            userId: imported.userId,
-          };
+          // `resolveVerified` must only return keys established by a verified
+          // out-of-band identity link or this device's own keys — never a
+          // server fetch. Fail closed until the Rust engine exposes a
+          // local-only verified-pin read query.
+          return null;
         }
         const identity = await tearleads.userIdentities.resolveVerified(userId);
         return tearleads.domainScope === scope ? identity : null;

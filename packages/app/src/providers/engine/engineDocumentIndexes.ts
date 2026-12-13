@@ -14,12 +14,18 @@ const INITIAL_INDEX_SNAPSHOT: DocumentIndexSnapshot = {
   state: { status: "idle" },
 };
 
+type BackfillPassState =
+  | { readonly status: "idle" }
+  | {
+      readonly rerunRequested: boolean;
+      readonly status: "running";
+      readonly token: symbol;
+    };
+
 class EngineDocumentIndexes implements DocumentIndexes {
   private readonly listeners = new Set<() => void>();
   private retainCount = 0;
-  private running = false;
-  private rerunRequested = false;
-  private runToken = 0;
+  private passState: BackfillPassState = { status: "idle" };
   private snapshot: DocumentIndexesSnapshot = {
     calendar: INITIAL_INDEX_SNAPSHOT,
     search: INITIAL_INDEX_SNAPSHOT,
@@ -50,9 +56,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
       released = true;
       this.retainCount = Math.max(0, this.retainCount - 1);
       if (this.retainCount === 0) {
-        this.runToken += 1;
-        this.running = false;
-        this.rerunRequested = false;
+        this.passState = { status: "idle" };
       }
     };
   };
@@ -74,11 +78,13 @@ class EngineDocumentIndexes implements DocumentIndexes {
   }
 
   private scheduleRun(): void {
-    if (this.running) {
-      this.rerunRequested = true;
+    if (this.passState.status === "running") {
+      this.passState = { ...this.passState, rerunRequested: true };
       return;
     }
-    void this.runBackfillPass();
+    const token = Symbol("engine-index-backfill");
+    this.passState = { rerunRequested: false, status: "running", token };
+    void this.runBackfillPass(token);
   }
 
   private publishReady(indexedCount: number, totalCount: number): void {
@@ -88,12 +94,16 @@ class EngineDocumentIndexes implements DocumentIndexes {
     });
   }
 
-  private isPassCancelled(token: number): boolean {
-    return this.runToken !== token || this.retainCount === 0;
+  private isPassCancelled(token: symbol): boolean {
+    return (
+      this.retainCount === 0 ||
+      this.passState.status !== "running" ||
+      this.passState.token !== token
+    );
   }
 
   private async runOneBackfillBatch(
-    token: number,
+    token: symbol,
     cursor: string | undefined,
     processedTotal: number,
   ): Promise<
@@ -132,7 +142,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
     return { done: false, nextCursor, processedTotal: nextProcessed };
   }
 
-  private async runBackfillBatches(token: number): Promise<void> {
+  private async runBackfillBatches(token: symbol): Promise<void> {
     let processedTotal = 0;
     let cursor: string | undefined;
     for (let batch = 0; batch < MAX_BACKFILL_BATCHES; batch += 1) {
@@ -145,28 +155,30 @@ class EngineDocumentIndexes implements DocumentIndexes {
       processedTotal = step.processedTotal;
       cursor = step.nextCursor;
     }
-    if (this.runToken === token) {
+    if (!this.isPassCancelled(token)) {
       this.publishReady(processedTotal, processedTotal);
     }
   }
 
-  private async runBackfillPass(): Promise<void> {
-    this.running = true;
-    const token = ++this.runToken;
+  private async runBackfillPass(token: symbol): Promise<void> {
     try {
       await this.runBackfillBatches(token);
     } catch (error: unknown) {
-      if (this.runToken !== token || this.retainCount === 0) return;
+      if (this.isPassCancelled(token)) return;
       this.logError("Search: engine index backfill failed.", error);
       this.publish({
         revision: this.snapshot.search.revision,
         state: { message: unknownErrorMessage(error), status: "error" },
       });
     } finally {
-      if (this.runToken === token) {
-        this.running = false;
-        if (this.rerunRequested && this.retainCount > 0) {
-          this.rerunRequested = false;
+      if (
+        this.passState.status === "running" &&
+        this.passState.token === token
+      ) {
+        const shouldRerun =
+          this.passState.rerunRequested && this.retainCount > 0;
+        this.passState = { status: "idle" };
+        if (shouldRerun) {
           this.scheduleRun();
         }
       }

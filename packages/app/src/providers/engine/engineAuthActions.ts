@@ -347,7 +347,13 @@ export async function logoutRemoteViaEngine(
     stillActive && tearleads.identity.signingFingerprint === signingFingerprint;
   let remoteSucceeded = false;
   try {
-    await runEngineRemoteAuthWorkflow(client, { operation: "logout" });
+    // Bound remote logout revoke so a slow or hung network never traps the
+    // user signed in locally for the default 30s workflow timeout.
+    await runEngineRemoteAuthWorkflow(
+      client,
+      { operation: "logout" },
+      { timeoutMs: 5_000 },
+    );
     remoteSucceeded = true;
   } catch {
     remoteSucceeded = false;
@@ -363,6 +369,7 @@ export async function logoutRemoteViaEngine(
 
 export type EngineRegisterOutcome =
   | { readonly challenge: string }
+  | { readonly status: "duplicate-signing-key" }
   | { readonly status: "identity-already-bound"; readonly userId: string }
   | null;
 
@@ -410,7 +417,7 @@ export async function registerViaEngine(
     );
   }
   if (outcome === "duplicate_signing_key") {
-    return { status: "identity-already-bound", userId: "" };
+    return { status: "duplicate-signing-key" };
   }
   if (outcome !== "registered") {
     return null;

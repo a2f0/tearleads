@@ -1,17 +1,13 @@
 import {
   type AuthoredPrincipalMutation,
   type EngineClient,
-  type OrganizationGroupPolicyHistory,
-  type OrganizationPolicyHistory,
   type Organizations,
   type Tearleads,
   UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
 import type {
   EngineAuthoredPrincipalMutation,
-  EngineOrgReadModelResult,
   EnginePolicyJournalScope,
-  EngineRemotePolicyHistorySignerInput,
 } from "@tearleads/core/engine-wasm";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
@@ -21,175 +17,9 @@ import {
 } from "@tearleads/validators/request";
 import { resolveCanonicalApiOrigin } from "../../providers/engine/engineLiveSyncCredentials";
 import {
-  isPlainRecord,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../../providers/engine/engineRemoteWorkflow";
-
-function buildPolicyHistorySigners(
-  tearleads: Tearleads,
-): EngineRemotePolicyHistorySignerInput[] {
-  const runtime = tearleads.runtime.input();
-  const userId = runtime.auth.userId ?? tearleads.session.userId;
-  if (!userId) return [];
-  const signers: EngineRemotePolicyHistorySignerInput[] = [];
-  const rootPublicKey =
-    runtime.crypto.signingKeyPair?.signingPublicKey ??
-    tearleads.identity.signingKeyPair?.signingPublicKey ??
-    tearleads.identity.rootIdentity?.signingPublicKey ??
-    null;
-  if (rootPublicKey) {
-    signers.push({
-      signingPublicKeyBase64: bytesToBase64(rootPublicKey),
-      userId,
-    });
-  }
-  const devicePublicKey = runtime.crypto.artifactSigner?.publicKey ?? null;
-  if (devicePublicKey) {
-    const b64 = bytesToBase64(devicePublicKey);
-    if (!signers.some((entry) => entry.signingPublicKeyBase64 === b64)) {
-      signers.push({
-        signingPublicKeyBase64: b64,
-        userId,
-      });
-    }
-  }
-  return signers;
-}
-
-interface VerifiedPolicyHistoryHead {
-  readonly keyEpoch: number;
-  readonly keyFingerprint: string;
-  readonly principalId: string;
-  readonly stateHash: string;
-  readonly version: number;
-}
-
-function parseVerifiedHead(value: unknown): VerifiedPolicyHistoryHead | null {
-  if (!isPlainRecord(value)) return null;
-  const principalId = readRecordField(value, "principalId");
-  const stateHash = readRecordField(value, "stateHash");
-  const version = readRecordField(value, "version");
-  const keyEpoch = readRecordField(value, "keyEpoch");
-  const keyFingerprint = readRecordField(value, "keyFingerprint");
-  if (
-    typeof principalId !== "string" ||
-    typeof stateHash !== "string" ||
-    typeof version !== "number" ||
-    typeof keyEpoch !== "number"
-  ) {
-    return null;
-  }
-  return {
-    keyEpoch,
-    keyFingerprint: typeof keyFingerprint === "string" ? keyFingerprint : "",
-    principalId,
-    stateHash,
-    version,
-  };
-}
-
-async function fetchVerifiedPolicyHeadEntry(input: {
-  readonly client: EngineClient;
-  readonly memberCount: number;
-  readonly organizationId: string;
-  readonly pinnedStateHash: string | undefined;
-  readonly principalId: string;
-  readonly principalType: "group" | "organization";
-  readonly readModel: EngineOrgReadModelResult | null;
-  readonly tearleads: Tearleads;
-}) {
-  const signers = buildPolicyHistorySigners(input.tearleads);
-  if (signers.length === 0) return null;
-  const data = await runEngineRemoteOrgWorkflow(input.client, {
-    operation: "loadPolicyHistory",
-    organizationId: input.organizationId,
-    ...(input.pinnedStateHash
-      ? { pinnedStateHash: input.pinnedStateHash }
-      : {}),
-    principalId: input.principalId,
-    principalType: input.principalType,
-    signers,
-  });
-  const head = parseVerifiedHead(readRecordField(data, "head"));
-  if (!head) return null;
-  const timestamp =
-    input.readModel?.state?.updatedAt ?? new Date().toISOString();
-  return {
-    changes: [],
-    createdAt: timestamp,
-    keyEpoch: head.keyEpoch,
-    memberCount: input.memberCount,
-    signedAt: timestamp,
-    signerUserId: input.tearleads.session.userId ?? "",
-    signerUserKeyFingerprint: head.keyFingerprint,
-    stateHash: head.stateHash,
-    version: head.version,
-  };
-}
-
-export async function loadEngineOrganizationPolicyHistory(input: {
-  readonly client: EngineClient;
-  readonly organizationId: string;
-  readonly readModel: EngineOrgReadModelResult | null;
-  readonly tearleads: Tearleads;
-}): Promise<OrganizationPolicyHistory | null> {
-  const { client, organizationId, readModel, tearleads } = input;
-  const entry = await fetchVerifiedPolicyHeadEntry({
-    client,
-    memberCount:
-      readModel?.state?.organizationMemberCount ??
-      readModel?.directoryUsers.length ??
-      0,
-    organizationId,
-    pinnedStateHash: readModel?.state?.organizationStateHash ?? undefined,
-    principalId: organizationId,
-    principalType: "organization",
-    readModel,
-    tearleads,
-  });
-  if (!entry) return null;
-  return {
-    entries: [{ ...entry, groupChanges: null }],
-    nextBeforeVersion: null,
-    organizationId,
-    principalId: organizationId,
-    principalType: "organization",
-  };
-}
-
-export async function loadEngineGroupPolicyHistory(input: {
-  readonly client: EngineClient;
-  readonly groupId: string;
-  readonly organizationId: string;
-  readonly readModel: EngineOrgReadModelResult | null;
-  readonly tearleads: Tearleads;
-}): Promise<OrganizationGroupPolicyHistory | null> {
-  const { client, groupId, organizationId, readModel, tearleads } = input;
-  const group = readModel?.groups.find((item) => item.groupId === groupId);
-  const entry = await fetchVerifiedPolicyHeadEntry({
-    client,
-    memberCount:
-      group?.memberCount ??
-      readModel?.groupMembers.filter((m) => m.groupId === groupId).length ??
-      0,
-    organizationId,
-    pinnedStateHash: group?.stateHash ?? undefined,
-    principalId: groupId,
-    principalType: "group",
-    readModel,
-    tearleads,
-  });
-  if (!entry) return null;
-  return {
-    entries: [entry],
-    groupId,
-    nextBeforeVersion: null,
-    organizationId,
-    principalId: groupId,
-    principalType: "group",
-  };
-}
 
 function resolvePolicyJournalContext(
   tearleads: Tearleads,

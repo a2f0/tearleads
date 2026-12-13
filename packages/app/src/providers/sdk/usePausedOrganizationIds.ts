@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOptionalEngineHost } from "../engine/EngineProvider";
 import {
   listEngineOrgSyncPauses,
@@ -21,11 +21,19 @@ export function usePausedOrganizationIds(): ReadonlySet<string> {
   const scopeKey = useTearleadsRuntime().state.domainScope;
   const [pausedOrganizationIds, setPausedOrganizationIds] =
     useState<ReadonlySet<string>>(EMPTY_IDS);
+  const lastScopeRef = useRef({ engineClient, scopeKey });
 
   useEffect(() => {
     void orgSliceRevision;
     let active = true;
     let loadSeq = 0;
+    const scopeChanged =
+      lastScopeRef.current.engineClient !== engineClient ||
+      lastScopeRef.current.scopeKey !== scopeKey;
+    if (scopeChanged) {
+      lastScopeRef.current = { engineClient, scopeKey };
+      setPausedOrganizationIds(EMPTY_IDS);
+    }
     if (engineClient) {
       const reloadEngine = () => {
         const seq = ++loadSeq;
@@ -49,7 +57,6 @@ export function usePausedOrganizationIds(): ReadonlySet<string> {
       };
     }
 
-    setPausedOrganizationIds(EMPTY_IDS);
     const membershipConduit = tearleads.organizations.memberships;
     const reload = () => {
       const seq = ++loadSeq;
