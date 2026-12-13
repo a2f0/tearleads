@@ -236,7 +236,10 @@ function useBlobStoreFactory(
   }, [createBackingBlobStore, createBlobStore, createLocalKeyring]);
 }
 
-export function TearleadsProvider({ children }: PropsWithChildren) {
+export function TearleadsProvider({
+  children,
+  disableServerEvents = false,
+}: PropsWithChildren<{ readonly disableServerEvents?: boolean | undefined }>) {
   const hostConfig = useAppHostConfig();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
@@ -320,10 +323,10 @@ export function TearleadsProvider({ children }: PropsWithChildren) {
   useTearleadsDisposeOnUnmount(tearleads);
   useServerEventsBinding(
     tearleads,
-    hostConfig.wsUrl,
+    disableServerEvents ? "" : hostConfig.wsUrl,
     runtimeAuth.authToken,
     log,
-    syncEnabled,
+    syncEnabled && !disableServerEvents,
     runtimeInput.state.online,
     hostConfig.subscribeConnectionRefresh,
   );

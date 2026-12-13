@@ -19,6 +19,7 @@ import {
   useState,
 } from "react";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
+import { useOptionalEngineHost } from "../engine/EngineProvider";
 import {
   loadEngineBilling,
   startEngineTrial,
@@ -395,10 +396,17 @@ export function syncBillingBlockAppliesToOrganization(
  */
 export function BillingProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
+  const engineHost = useOptionalEngineHost();
   const engineClient = useIdentityEngineClient();
   const { logError } = useLog();
   const { isAuthenticated, organizationId } = useCryptoSession();
-  const activeOrganizationId = isAuthenticated ? organizationId : null;
+  const rustEngineLifecycleOwned = Boolean(
+    engineHost?.lifecycleSnapshot.hasLifecycleOwner,
+  );
+  const activeOrganizationId =
+    isAuthenticated && (!rustEngineLifecycleOwned || engineClient !== null)
+      ? organizationId
+      : null;
   const billingClient = useMemo<BillingClient>(() => {
     if (!engineClient || !activeOrganizationId) {
       return tearleads;

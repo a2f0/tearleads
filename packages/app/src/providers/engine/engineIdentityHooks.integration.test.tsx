@@ -9,6 +9,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { act, cleanup, render } from "@testing-library/react";
 import {
   createRustEngineHostConfigForTest,
+  createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
@@ -172,8 +173,12 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
     expect(legacyRecoverCalls).toBe(0);
     expect(recoveryCalls).toBe(2);
 
-    // 4. With target engine open and matching identity, completeDevicePairing
-    // routes through EngineClient and installs identity when root public keys arrive.
+    // Unmount AppRuntimeProvider before testing standalone helper calls.
+    view.unmount();
+
+    // 4. Standalone finishEngineDevicePairing refuses missing root public keys
+    // and installs device-backed identity when root public keys arrive.
+    const standaloneSdk = await createTestTearleads({ authenticated: false });
     const pairHarness = createWorkflowTransportHarness({
       onWorkflow: (_kind, operation) => {
         if (operation === "finishDevicePairing") {
@@ -206,19 +211,19 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
       }),
     });
     try {
-      captured.sdk.identity.destroy();
+      standaloneSdk.identity.destroy();
       const missingKeys = await finishEngineDevicePairing(
         noKeysHarness.client,
-        captured.sdk,
+        standaloneSdk,
         "pair-no-keys",
         expectedFp,
       );
       expect(missingKeys.status).toBe("unavailable");
-      expect(captured.sdk.session.isAuthenticated).toBe(false);
+      expect(standaloneSdk.session.isAuthenticated).toBe(false);
 
       const paired = await finishEngineDevicePairing(
         pairHarness.client,
-        captured.sdk,
+        standaloneSdk,
         "pair-with-keys",
         expectedFp,
       );
@@ -228,11 +233,12 @@ test("IdentityProvider.recoverWithSeedPhrase opens target Rust engine on fresh i
         status: "paired",
         userId: "user-rec-1",
       });
-      expect(captured.sdk.identity.signingFingerprint).toBe(expectedFp);
-      expect(captured.sdk.session.authToken).toBe("tok-paired-1");
+      expect(standaloneSdk.identity.signingFingerprint).toBe(expectedFp);
+      expect(standaloneSdk.session.authToken).toBe("tok-paired-1");
     } finally {
       await pairHarness.client.close();
       await noKeysHarness.client.close();
+      standaloneSdk.dispose();
     }
   } finally {
     view.unmount();
