@@ -224,70 +224,106 @@ function useLegacyRecoverySummary(params: {
   return dbReady ? state : INITIAL_RECOVERY_SUMMARY_STATE;
 }
 
+interface FullEngineRecoveryState {
+  readonly domainScope: DomainScope;
+  readonly engineClient: EngineClient | null;
+  readonly scopeKey: string;
+  readonly summary: RecoverySummary | null;
+  readonly support: "pending" | "supported" | "unsupported";
+}
+
+function advanceEngineRecoveryScope(
+  current: FullEngineRecoveryState,
+  next: {
+    readonly domainScope: DomainScope;
+    readonly engineClient: EngineClient;
+    readonly scopeKey: string;
+  },
+): FullEngineRecoveryState {
+  if (current.engineClient !== next.engineClient) {
+    return { ...next, summary: null, support: "pending" };
+  }
+  if (
+    current.domainScope !== next.domainScope ||
+    current.scopeKey !== next.scopeKey
+  ) {
+    return { ...next, summary: null, support: current.support };
+  }
+  return current;
+}
+
 function useFullEngineRecoverySummary(params: {
   readonly accessibleOrganizationIds: ReadonlyArray<string> | undefined;
   readonly currentOrganizationId: string | null;
-  readonly dbReady: boolean;
   readonly domainScope: DomainScope;
   readonly engineClient: EngineClient | null;
   readonly engineRevision: number | null;
   readonly revision: number;
-}): RecoverySummary | null {
+}): {
+  readonly summary: RecoverySummary | null;
+  readonly support: "pending" | "supported" | "unsupported";
+} {
   const {
     accessibleOrganizationIds,
     currentOrganizationId,
-    dbReady,
     domainScope,
     engineClient,
     engineRevision,
     revision,
   } = params;
   const scopeKey = `${currentOrganizationId ?? ""}\u0000${(accessibleOrganizationIds ?? []).join(",")}`;
-  const [scopedSummary, setScopedSummary] = useState<{
-    readonly domainScope: DomainScope;
-    readonly engineClient: EngineClient | null;
-    readonly scopeKey: string;
-    readonly summary: RecoverySummary | null;
-  }>({ domainScope, engineClient, scopeKey, summary: null });
+  const [state, setState] = useState<FullEngineRecoveryState>({
+    domainScope,
+    engineClient,
+    scopeKey,
+    summary: null,
+    support: engineClient ? "pending" : "unsupported",
+  });
 
   useEffect(() => {
     void engineRevision;
     void revision;
-    if (dbReady || !engineClient) {
-      setScopedSummary({ domainScope, engineClient, scopeKey, summary: null });
+    if (!engineClient) {
+      setState({
+        domainScope,
+        engineClient: null,
+        scopeKey,
+        summary: null,
+        support: "unsupported",
+      });
       return;
     }
     let cancelled = false;
-    setScopedSummary((current) =>
-      current.domainScope === domainScope &&
-      current.engineClient === engineClient &&
-      current.scopeKey === scopeKey
-        ? current
-        : { domainScope, engineClient, scopeKey, summary: null },
+    setState((current) =>
+      advanceEngineRecoveryScope(current, {
+        domainScope,
+        engineClient,
+        scopeKey,
+      }),
     );
     void loadEngineRecoverySummary(engineClient, {
       ...(accessibleOrganizationIds ? { accessibleOrganizationIds } : {}),
       currentOrganizationId,
     })
       .then((next) => {
-        if (!cancelled) {
-          setScopedSummary({
-            domainScope,
-            engineClient,
-            scopeKey,
-            summary: next,
-          });
-        }
+        if (cancelled) return;
+        setState({
+          domainScope,
+          engineClient,
+          scopeKey,
+          summary: next,
+          support: next !== null ? "supported" : "unsupported",
+        });
       })
       .catch(() => {
-        if (!cancelled) {
-          setScopedSummary({
-            domainScope,
-            engineClient,
-            scopeKey,
-            summary: null,
-          });
-        }
+        if (cancelled) return;
+        setState({
+          domainScope,
+          engineClient,
+          scopeKey,
+          summary: null,
+          support: "unsupported",
+        });
       });
     return () => {
       cancelled = true;
@@ -295,7 +331,6 @@ function useFullEngineRecoverySummary(params: {
   }, [
     accessibleOrganizationIds,
     currentOrganizationId,
-    dbReady,
     domainScope,
     engineClient,
     engineRevision,
@@ -303,16 +338,13 @@ function useFullEngineRecoverySummary(params: {
     scopeKey,
   ]);
 
-  if (
-    dbReady ||
-    !engineClient ||
-    scopedSummary.domainScope !== domainScope ||
-    scopedSummary.engineClient !== engineClient ||
-    scopedSummary.scopeKey !== scopeKey
-  ) {
-    return null;
+  if (!engineClient) return { summary: null, support: "unsupported" };
+  if (state.engineClient !== engineClient) {
+    return { summary: null, support: "pending" };
   }
-  return scopedSummary.summary;
+  return state.domainScope === domainScope && state.scopeKey === scopeKey
+    ? { summary: state.summary, support: state.support }
+    : { summary: null, support: state.support };
 }
 
 /**
@@ -348,17 +380,6 @@ export function useRecoverySummary(params: {
   const engineSlice = useSyncQueuesEngineSlice();
   const engineRevision =
     engineSlice?.status === "ready" ? engineSlice.revision : null;
-  const legacyReadState = useLegacyRecoverySummary({
-    currentOrganizationId,
-    dbReady,
-    defaultOrganizationId,
-    documentQueries,
-    domainScope,
-    engineRevision,
-    revision,
-    stableAccessibleIds,
-  });
-
   const resolvedAccessible = useMemo(
     () =>
       buildAccessibleOrganizationIds({
@@ -368,29 +389,44 @@ export function useRecoverySummary(params: {
       }),
     [currentOrganizationId, defaultOrganizationId, stableAccessibleIds],
   );
-  const fullEngineSummary = useFullEngineRecoverySummary({
+  const fullEngine = useFullEngineRecoverySummary({
     accessibleOrganizationIds: resolvedAccessible,
     currentOrganizationId,
-    dbReady,
     domainScope,
     engineClient,
     engineRevision,
     revision,
   });
+  const legacyReadState = useLegacyRecoverySummary({
+    currentOrganizationId,
+    dbReady:
+      engineClient !== null && fullEngine.support !== "unsupported"
+        ? false
+        : dbReady,
+    defaultOrganizationId,
+    documentQueries,
+    domainScope,
+    engineRevision,
+    revision,
+    stableAccessibleIds,
+  });
 
   const engineReadState = useMemo<RecoverySummaryReadState | null>(() => {
-    // Prefer the full SQLite summary whenever legacy SQLite is open so
-    // orphaned-document and retained-folder counts are never under-counted.
-    if (dbReady || engineSlice === null) {
-      return null;
-    }
-    if (fullEngineSummary !== null) {
+    if (fullEngine.summary !== null) {
       return {
         engineSlice,
         loaded: true,
         partial: false,
-        summary: fullEngineSummary,
+        summary: fullEngine.summary,
       };
+    }
+    if (engineSlice === null) {
+      return null;
+    }
+    // When full engine recovery queries are unsupported (e.g. a slice-only
+    // harness) and legacy SQLite is open, fall through to legacy SQLite counts.
+    if (dbReady && fullEngine.support === "unsupported") {
+      return null;
     }
     if (engineSlice.status !== "ready") {
       return { ...INITIAL_RECOVERY_SUMMARY_STATE, engineSlice, partial: true };
@@ -408,7 +444,8 @@ export function useRecoverySummary(params: {
     currentOrganizationId,
     dbReady,
     engineSlice,
-    fullEngineSummary,
+    fullEngine.summary,
+    fullEngine.support,
     resolvedAccessible,
   ]);
 

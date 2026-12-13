@@ -2,6 +2,7 @@ import {
   type ContainerDocumentQueries,
   type DocumentSummary,
   type EngineClient,
+  type LocalSyncNotice,
   type RecoveryOrganizationQueryInput,
   type RecoverySummary,
   syncedContainerDocumentObjectSyncState,
@@ -224,9 +225,10 @@ function createEngineRecoveryQueryMethods(
       const response = await client.dispatch({
         method: "listLocalSyncNotices",
       });
-      return response.kind === "localSyncNotices"
-        ? response.notices.map(mapEngineLocalSyncNotice)
-        : [];
+      if (response.kind !== "localSyncNotices") return [];
+      return response.notices
+        .map(mapEngineLocalSyncNotice)
+        .filter((notice): notice is LocalSyncNotice => notice !== null);
     },
     async listPendingDownloads() {
       const response = await client.dispatch({

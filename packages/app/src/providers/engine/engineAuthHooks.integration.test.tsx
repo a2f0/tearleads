@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createEngineClient,
+  createMemoryBlobStore,
   type EngineTransportPushHandlers,
   type Tearleads,
 } from "@tearleads/client-sdk";
@@ -9,13 +10,23 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
+  openWasmEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import {
+  createLegalTermsAgreementStore,
+  LegalTermsAgreementContext,
+} from "../../identity/legalTermsAgreement";
+import { useLegalTermsRequirement } from "../../identity/useLegalTermsRequirement";
+import { useRegisterCurrentIdentity } from "../../identity/useRegisterCurrentIdentity";
 import {
   type TwoFactorPanel,
   useTwoFactorPanel,
 } from "../../mini-apps/identity-manager/two-factor/useTwoFactorPanel";
+import { AppRuntimeProvider } from "../AppRuntimeProvider";
+import { useVaultReady } from "../db/DatabaseProvider";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
+import { useIdentity } from "../identity/IdentityProvider";
 import * as Runtime from "../sdk/TearleadsProvider";
 import {
   type EngineHostContextValue,
@@ -171,6 +182,14 @@ test("useTwoFactorPanel forwards setupChallenge through EngineClient and pairing
       { ...inspected.candidate, commitmentHex: "commit-tampered" },
     );
     expect(tampered.status).toBe("unavailable");
+
+    // Uninspected pairingId also fails closed before dispatch.
+    const uninspected = await approveEngineDevicePairing(
+      harness.client,
+      tearleads,
+      { ...inspected.candidate, pairingId: "pair-never-inspected" },
+    );
+    expect(uninspected.status).toBe("unavailable");
   }
   view.unmount();
 });
@@ -232,4 +251,77 @@ test("runEngineRemoteAuthWorkflow ignores sticky pre-dispatch lastWorkflowResult
   } finally {
     await stickyClient.close();
   }
+});
+
+test("useVaultReady, useRegisterCurrentIdentity, and useLegalTermsRequirement unlock in rust-engine mode", async () => {
+  const captured: {
+    canRegister: boolean;
+    generateKey: (() => Promise<boolean>) | null;
+    termsStatus: string;
+    vaultReady: boolean;
+  } = {
+    canRegister: false,
+    generateKey: null,
+    termsStatus: "",
+    vaultReady: false,
+  };
+
+  function Probe() {
+    captured.vaultReady = useVaultReady().vaultReady;
+    captured.canRegister =
+      useRegisterCurrentIdentity().canRegisterCurrentIdentity;
+    captured.termsStatus = useLegalTermsRequirement(false);
+    captured.generateKey = useIdentity().generateKey;
+    return null;
+  }
+
+  const hostConfig = createHostConfigForTest({
+    apiBaseUrl: "https://api.example.test",
+    createBlobStore: () => createMemoryBlobStore(),
+    createEngineClient: () =>
+      openWasmEngineClientForTest({
+        migrate: false,
+        runtimePeerSeed: "wave7b-auth-hooks-peer",
+      }),
+    disableLocalIdentityPersistence: true,
+    storagePersistence: {
+      databasePersistence: "memory",
+      requestPersistentStorage: false,
+    },
+    wsUrl: "wss://api.example.test/events",
+  });
+
+  const agreements = createLegalTermsAgreementStore(null);
+  const view = render(
+    <LegalTermsAgreementContext.Provider value={agreements}>
+      <AppRuntimeProvider
+        autoProvisionEnabled={false}
+        engineRuntimeMode="rust-engine"
+        hostConfig={hostConfig}
+      >
+        <Probe />
+      </AppRuntimeProvider>
+    </LegalTermsAgreementContext.Provider>,
+  );
+
+  await act(async () => {
+    await captured.generateKey?.();
+  });
+
+  await waitFor(
+    () => {
+      expect({
+        canRegister: captured.canRegister,
+        termsStatus: captured.termsStatus,
+        vaultReady: captured.vaultReady,
+      }).toEqual({
+        canRegister: true,
+        termsStatus: "required",
+        vaultReady: true,
+      });
+    },
+    { timeout: 2_000 },
+  );
+
+  view.unmount();
 });

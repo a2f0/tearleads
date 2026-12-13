@@ -12,6 +12,7 @@ import {
   setEngineOrgSyncPause,
   subscribeEngineOrgSyncPauses,
 } from "../../providers/engine/engineOrgQueries";
+import { projectEngineDirectoryAndGroups } from "../../providers/engine/engineOrgReadModelAdapter";
 import { readRecordField } from "../../providers/engine/engineRemoteWorkflow";
 import { createEngineOrgManagerActions } from "./engineOrgManagerActions";
 
@@ -313,6 +314,49 @@ test("org manager actions and policy journal workflows route through EngineClien
     journalMode = "empty";
     expect(await actions.readPendingPolicyMutation("org-1")).toBeNull();
     await actions.retryPendingPolicyMutation("org-1");
+
+    // A non-Admins group admin must NOT be treated as an org admin.
+    const baseUser = SAMPLE_READ_MODEL.directoryUsers[0];
+    expect(baseUser).toBeDefined();
+    if (baseUser) {
+      const nonAdminProjection = projectEngineDirectoryAndGroups(
+        {
+          ...SAMPLE_READ_MODEL,
+          directoryUsers: [
+            {
+              ...baseUser,
+              isPersonalOrganizationOwner: false,
+              userId: "user-team-lead",
+            },
+          ],
+          groupMembers: [
+            {
+              groupId: "grp-team",
+              role: "admin",
+              sortOrder: 0,
+              stateHash: "hash-t1",
+              userId: "user-team-lead",
+            },
+          ],
+          groups: [
+            ...SAMPLE_READ_MODEL.groups,
+            {
+              groupId: "grp-team",
+              isBuiltin: false,
+              keyEpoch: 1,
+              memberCount: 1,
+              membersStateHash: "hash-tm1",
+              name: "Team",
+              sortOrder: 2,
+              stateHash: "hash-t1",
+              stateVersion: 1,
+            },
+          ],
+        },
+        "user-team-lead",
+      );
+      expect(nonAdminProjection?.directory.currentUser.isOrgAdmin).toBe(false);
+    }
   } finally {
     await harness.client.close();
     tearleads.dispose();

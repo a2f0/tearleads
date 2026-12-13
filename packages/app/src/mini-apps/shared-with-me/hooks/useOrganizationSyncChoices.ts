@@ -98,14 +98,21 @@ function useMembershipState() {
           }
         },
       );
-      // Refresh whenever the engine invalidates `org-manager` (including
-      // server-pushed membership hints after changes on another device).
+      // Coalesce `org-manager` slice invalidations (including remote
+      // membership hints) before fetching `listUserOrganizations` so bursts of
+      // local org-manager updates do not trigger redundant network workflows.
+      let refreshTimer: ReturnType<typeof setTimeout> | null = null;
       const unsubscribeSlice = engineClient.subscribe("org-manager", () => {
-        if (active) runRefresh();
+        if (!active || refreshTimer !== null) return;
+        refreshTimer = setTimeout(() => {
+          refreshTimer = null;
+          if (active) runRefresh();
+        }, 250);
       });
       runRefresh();
       return () => {
         active = false;
+        if (refreshTimer !== null) clearTimeout(refreshTimer);
         unsubscribeMemberships();
         unsubscribeSlice();
       };

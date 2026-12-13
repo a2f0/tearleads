@@ -182,19 +182,50 @@ async function resolveEngineOrganizationName(input: {
   return resolveNameFromMetadataContainer(client, containers, organizationId);
 }
 
+function indexOrganizationProfileTitles(
+  documents: ReadonlyArray<{
+    readonly containerId?: string | null | undefined;
+    readonly documentId: string | null;
+    readonly localId: string;
+    readonly title: string;
+  }>,
+): {
+  readonly byDocumentId: ReadonlyMap<string, string>;
+  readonly byLocalId: ReadonlyMap<string, string>;
+} {
+  const byDocumentId = new Map<string, string>();
+  const byLocalId = new Map<string, string>();
+  for (const doc of documents) {
+    const trimmed = doc.title.trim();
+    if (trimmed.length === 0) continue;
+    byLocalId.set(doc.localId, trimmed);
+    if (doc.documentId) {
+      byDocumentId.set(doc.documentId, trimmed);
+    }
+  }
+  return { byDocumentId, byLocalId };
+}
+
 export async function listEngineLocalOrganizations(
   client: EngineClient,
   requesterUserId?: string,
 ): Promise<LocalOrganizationSummary[]> {
-  const [localOrgsRes, containersRes] = await Promise.all([
+  const [localOrgsRes, containersRes, profilesRes] = await Promise.all([
     client.dispatch({
       method: "listLocalOrganizations",
       ...(requesterUserId ? { requesterUserId } : {}),
     }),
     client.dispatch({ method: "listContainers" }),
+    client.dispatch({
+      method: "listAllDocuments",
+      options: { documentKind: ORGANIZATION_PROFILE_DOCUMENT_KIND },
+    }),
   ]);
   const containers =
     containersRes.kind === "containers" ? containersRes.containers : [];
+  const indexedProfiles = indexOrganizationProfileTitles(
+    profilesRes.kind === "allDocuments" ? profilesRes.result.documents : [],
+  );
   const profileIds = new Map<string, string | null>();
   if (localOrgsRes.kind === "localOrganizations") {
     for (const org of localOrgsRes.organizations) {
@@ -215,15 +246,28 @@ export async function listEngineLocalOrganizations(
   }
   const sorted = [...indexed.entries()].sort(compareLocalOrgEntries);
   return Promise.all(
-    sorted.map(async ([organizationId, group]) => ({
-      name: await resolveEngineOrganizationName({
-        client,
-        containers: group.containers,
+    sorted.map(async ([organizationId, group]) => {
+      const profileDocumentId = profileIds.get(organizationId) ?? null;
+      const aliasLocalId = getOrganizationProfileDocumentLocalId({
         organizationId,
-        profileDocumentId: profileIds.get(organizationId) ?? null,
-      }),
-      organizationId,
-      rootContainerId: group.root?.id ?? null,
-    })),
+      });
+      const fastName =
+        indexedProfiles.byLocalId.get(aliasLocalId) ??
+        (profileDocumentId
+          ? (indexedProfiles.byDocumentId.get(profileDocumentId) ?? null)
+          : null);
+      return {
+        name:
+          fastName ??
+          (await resolveEngineOrganizationName({
+            client,
+            containers: group.containers,
+            organizationId,
+            profileDocumentId,
+          })),
+        organizationId,
+        rootContainerId: group.root?.id ?? null,
+      };
+    }),
   );
 }

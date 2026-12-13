@@ -5,8 +5,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
-import { useDatabase } from "../providers/db/DatabaseProvider";
-import { useOptionalEngineHost } from "../providers/engine/EngineProvider";
+import { useVaultReady } from "../providers/db/DatabaseProvider";
 import {
   type EngineRegisterOutcome,
   readEngineBoundUserId,
@@ -154,12 +153,7 @@ async function signBackIn(
 }
 
 export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
-  const {
-    client: dbClient,
-    rustEngineBacked,
-    status: dbStatus,
-  } = useDatabase();
-  const engineHost = useOptionalEngineHost();
+  const { engineClient, vaultReady } = useVaultReady();
   const { userId, containerId, login, loginWithChallenge } = useCryptoSession();
   const { encapsulationKeyPair, signingKeyPair } = useIdentity();
   const tearleads = useTearleads();
@@ -185,12 +179,6 @@ export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
   const legalTerms = useLegalTermsAgreementStore();
   const givenName =
     accountNaming.status === "named" ? accountNaming.name : undefined;
-  const engineClient = engineHost?.client ?? null;
-  const vaultReady =
-    dbClient !== null ||
-    (Boolean(rustEngineBacked) &&
-      dbStatus === "ready" &&
-      engineClient !== null);
 
   const canRegisterCurrentIdentity =
     signingKeyPair !== null &&

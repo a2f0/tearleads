@@ -24,10 +24,7 @@ import {
   type OrganizationDocumentUsageCategory,
   type OrganizationDocumentUsageCategoryBreakdown,
 } from "@tearleads/validators/response";
-import {
-  isPlainRecord,
-  readRecordField,
-} from "../../providers/engine/engineRemoteWorkflow";
+import { isPlainRecord, readRecordField } from "./engineRemoteWorkflow";
 
 function toDirectoryUser(
   user: EngineOrgDirectoryUserSummary,
@@ -67,7 +64,9 @@ function toGroupSummary(
     currentState: hasCurrentState
       ? {
           keyEpoch: group.keyEpoch,
-          keyFingerprint: group.membersStateHash ?? group.stateHash,
+          // `EngineOrgGroupSummary` does not expose a group signing-key
+          // fingerprint; leave empty rather than substituting a state hash.
+          keyFingerprint: "",
           memberCount: group.memberCount,
           stateHash: group.stateHash,
           version: group.stateVersion,
@@ -86,22 +85,15 @@ function isRequesterOrgAdmin(
   requesterUserId: string | null,
 ): boolean {
   if (!requesterUserId) return false;
-  const memberGroupId = readModel.state?.memberGroupId ?? null;
   const adminGroupIds = new Set(
     readModel.groups
-      .filter(
-        (group) =>
-          group.isBuiltin &&
-          (group.name === "Admins" ||
-            (memberGroupId !== null && group.groupId !== memberGroupId)),
-      )
+      .filter((group) => group.isBuiltin && group.name === "Admins")
       .map((group) => group.groupId),
   );
   if (
     readModel.groupMembers.some(
       (member) =>
-        member.userId === requesterUserId &&
-        (adminGroupIds.has(member.groupId) || member.role === "admin"),
+        member.userId === requesterUserId && adminGroupIds.has(member.groupId),
     )
   ) {
     return true;
@@ -185,8 +177,10 @@ function toContainerGrant(
     groupId: isGroup ? grant.subjectId : null,
     groupName: isGroup ? (groupNamesById.get(grant.subjectId) ?? null) : null,
     isBuiltin: grant.isBuiltin,
-    metadataAccessEpoch: 1,
-    metadataAccessStateHash: grant.containerId,
+    // Compact engine grant summaries omit metadata document keying fields;
+    // keep neutral sentinel values rather than inventing an epoch or hash.
+    metadataAccessEpoch: 0,
+    metadataAccessStateHash: "",
     metadataDocumentId: null,
     parentId: grant.parentId,
     signingKeyFingerprint: isGroup ? null : grant.signingKeyFingerprint,
@@ -214,8 +208,8 @@ export function projectEngineGroupContainers(
       createdAt: grant.updatedAt,
       depth: grant.depth,
       isBuiltin: grant.isBuiltin,
-      metadataAccessEpoch: 1,
-      metadataAccessStateHash: grant.containerId,
+      metadataAccessEpoch: 0,
+      metadataAccessStateHash: "",
       metadataDocumentId: null,
       parentId: grant.parentId,
       updatedAt: grant.updatedAt,

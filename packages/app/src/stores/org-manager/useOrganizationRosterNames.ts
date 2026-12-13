@@ -1,12 +1,12 @@
 import { type Dispatch, useEffect, useReducer, useRef } from "react";
 import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
 import { listEngineAllDocuments } from "../../providers/engine/engineDocumentQueries";
+import { projectEngineDirectoryAndGroups } from "../../providers/engine/engineOrgReadModelAdapter";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useOrganizationReadModelDemand } from "../../providers/sdk/useOrganizationReadModelDemand";
-import { projectEngineDirectoryAndGroups } from "./engineOrgReadModelAdapter";
 import {
   INACTIVE_ORGANIZATION_ROSTER_NAMES,
   type OrganizationRosterNamesState,

@@ -246,7 +246,7 @@ export async function approveEngineDevicePairing(
     .get(client)
     ?.get(candidate.pairingId);
   if (
-    expectedCommitment !== undefined &&
+    expectedCommitment === undefined ||
     expectedCommitment !== candidate.commitmentHex
   ) {
     return {

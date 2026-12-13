@@ -6,14 +6,7 @@ import {
   type EngineSliceParamsMap,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
-import {
-  type Dispatch,
-  useEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { type Dispatch, useEffect, useMemo, useReducer, useRef } from "react";
 import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { queryEngineCalendarData } from "../../../providers/engine/engineSearchAndCalendar";
 import {
@@ -208,24 +201,124 @@ function useLegacyCalendarDataQuery(
   return queryState;
 }
 
+interface EngineCalendarScope {
+  readonly currentOrganizationId: string | null;
+  readonly domainScope: unknown;
+  readonly engineClient: EngineClient | null;
+}
+
+interface EngineCalendarQueryMachineState {
+  readonly query: CalendarQueryState;
+  readonly scope: EngineCalendarScope;
+  readonly support: "supported" | "unknown" | "unsupported";
+}
+
+type EngineCalendarQueryMachineEvent =
+  | {
+      readonly requestId: number;
+      readonly scope: EngineCalendarScope;
+      readonly type: "begin";
+    }
+  | {
+      readonly requestId: number;
+      readonly scope: EngineCalendarScope;
+      readonly type: "reset";
+    }
+  | {
+      readonly event: Extract<
+        CalendarQueryEvent,
+        { readonly type: "fail" | "succeed" }
+      >;
+      readonly type: "settle";
+    }
+  | {
+      readonly requestId: number;
+      readonly type: "unsupported";
+    };
+
+function isSameEngineCalendarScope(
+  left: EngineCalendarScope,
+  right: EngineCalendarScope,
+): boolean {
+  return (
+    left.engineClient === right.engineClient &&
+    left.domainScope === right.domainScope &&
+    left.currentOrganizationId === right.currentOrganizationId
+  );
+}
+
+function resolveSupportAfterScope(
+  current: EngineCalendarQueryMachineState["support"],
+  prevClient: EngineClient | null,
+  nextClient: EngineClient | null,
+): EngineCalendarQueryMachineState["support"] {
+  if (nextClient === null) return "unsupported";
+  return prevClient !== nextClient ? "unknown" : current;
+}
+
+function transitionEngineCalendarQueryState(
+  state: EngineCalendarQueryMachineState,
+  event: EngineCalendarQueryMachineEvent,
+): EngineCalendarQueryMachineState {
+  switch (event.type) {
+    case "reset":
+      return {
+        query: transitionCalendarQueryState(state.query, {
+          requestId: event.requestId,
+          type: "reset",
+        }),
+        scope: event.scope,
+        support: resolveSupportAfterScope(
+          state.support,
+          state.scope.engineClient,
+          event.scope.engineClient,
+        ),
+      };
+    case "begin": {
+      const scopeChanged = !isSameEngineCalendarScope(state.scope, event.scope);
+      return {
+        query: transitionCalendarQueryState(state.query, {
+          requestId: event.requestId,
+          type: scopeChanged ? "reset" : "start",
+        }),
+        scope: event.scope,
+        support: resolveSupportAfterScope(
+          state.support,
+          state.scope.engineClient,
+          event.scope.engineClient,
+        ),
+      };
+    }
+    case "unsupported":
+      if (event.requestId !== state.query.requestId) return state;
+      return {
+        query: transitionCalendarQueryState(state.query, {
+          requestId: event.requestId,
+          type: "reset",
+        }),
+        scope: state.scope,
+        support: "unsupported",
+      };
+    case "settle":
+      if (event.event.requestId !== state.query.requestId) return state;
+      return {
+        query: transitionCalendarQueryState(state.query, event.event),
+        scope: state.scope,
+        support: event.event.type === "succeed" ? "supported" : state.support,
+      };
+  }
+}
+
 function runEngineCalendarRangeQuery(input: {
-  readonly dispatchQuery: Dispatch<CalendarQueryEvent>;
+  readonly dispatch: Dispatch<EngineCalendarQueryMachineEvent>;
   readonly engineClient: EngineClient;
   readonly isCancelled: () => boolean;
   readonly logError: (message: string, error: unknown) => void;
-  readonly onSupportResolved: (supported: boolean) => void;
   readonly params: CalendarDataQueryParams;
   readonly requestId: number;
 }): void {
-  const {
-    dispatchQuery,
-    engineClient,
-    isCancelled,
-    logError,
-    onSupportResolved,
-    params,
-    requestId,
-  } = input;
+  const { dispatch, engineClient, isCancelled, logError, params, requestId } =
+    input;
   const { rangeEnd, rangeStart } = params;
   void queryEngineCalendarData(engineClient, {
     categories: params.categories,
@@ -245,27 +338,31 @@ function runEngineCalendarRangeQuery(input: {
     .then((result) => {
       if (isCancelled()) return;
       if (!result) {
-        onSupportResolved(false);
-        dispatchQuery({ requestId, type: "reset" });
+        dispatch({ requestId, type: "unsupported" });
         return;
       }
-      onSupportResolved(true);
-      dispatchQuery({
-        items: result.items,
-        range: { rangeEnd, rangeStart },
-        requestId,
-        sources: result.sources,
-        type: "succeed",
-        unhydratedDocumentCount: result.unhydratedDocumentCount,
+      dispatch({
+        event: {
+          items: result.items,
+          range: { rangeEnd, rangeStart },
+          requestId,
+          sources: result.sources,
+          type: "succeed",
+          unhydratedDocumentCount: result.unhydratedDocumentCount,
+        },
+        type: "settle",
       });
     })
     .catch((error: unknown) => {
       if (isCancelled() || isDatabaseUnavailableError(error)) return;
       logError("Calendar: failed to query calendar data from engine.", error);
-      dispatchQuery({
-        message: unknownErrorMessage(error),
-        requestId,
-        type: "fail",
+      dispatch({
+        event: {
+          message: unknownErrorMessage(error),
+          requestId,
+          type: "fail",
+        },
+        type: "settle",
       });
     });
 }
@@ -274,26 +371,21 @@ function useDetailedEngineCalendarQuery(
   params: CalendarDataQueryParams,
   engineClient: EngineClient | null,
   sliceRevision: number,
-): {
-  readonly state: CalendarQueryState;
-  readonly support: "supported" | "unknown" | "unsupported";
-} {
+): EngineCalendarQueryMachineState {
   const appData = useTearleadsRuntime();
-  const [state, dispatchQuery] = useReducer(
-    transitionCalendarQueryState,
-    INITIAL_CALENDAR_QUERY_STATE,
+  const [machineState, dispatch] = useReducer(
+    transitionEngineCalendarQueryState,
+    {
+      query: INITIAL_CALENDAR_QUERY_STATE,
+      scope: {
+        currentOrganizationId: params.currentOrganizationId,
+        domainScope: params.domainScope,
+        engineClient,
+      },
+      support: engineClient ? "unknown" : "unsupported",
+    },
   );
-  const [support, setSupport] = useState<
-    "supported" | "unknown" | "unsupported"
-  >("unknown");
   const requestIdRef = useRef(0);
-  const lastScopeRef = useRef({
-    currentOrganizationId: params.currentOrganizationId,
-    domainScope: params.domainScope,
-    engineClient,
-  });
-
-  const { currentOrganizationId, domainScope, containersReady } = params;
   const latestParamsRef = useRef(params);
   latestParamsRef.current = params;
 
@@ -307,36 +399,26 @@ function useDetailedEngineCalendarQuery(
     void params.visibleForeignSystemContainerNames;
     void params.visibleSystemSlotList;
     let cancelled = false;
-    const prev = lastScopeRef.current;
-    const clientChanged = prev.engineClient !== engineClient;
-    const scopeChanged =
-      clientChanged ||
-      prev.domainScope !== domainScope ||
-      prev.currentOrganizationId !== currentOrganizationId;
-    if (scopeChanged) {
-      lastScopeRef.current = {
-        currentOrganizationId,
-        domainScope,
-        engineClient,
-      };
-    }
-    if (clientChanged) setSupport("unknown");
+    const scope: EngineCalendarScope = {
+      currentOrganizationId: params.currentOrganizationId,
+      domainScope: params.domainScope,
+      engineClient,
+    };
     const requestId = ++requestIdRef.current;
     if (
       !engineClient ||
       appData.infra.dbStatus !== "ready" ||
-      !containersReady
+      !params.containersReady
     ) {
-      dispatchQuery({ requestId, type: "reset" });
+      dispatch({ requestId, scope, type: "reset" });
       return undefined;
     }
-    dispatchQuery({ requestId, type: scopeChanged ? "reset" : "start" });
+    dispatch({ requestId, scope, type: "begin" });
     runEngineCalendarRangeQuery({
-      dispatchQuery,
+      dispatch,
       engineClient,
       isCancelled: () => cancelled,
       logError: appData.util.logError,
-      onSupportResolved: (ok) => setSupport(ok ? "supported" : "unsupported"),
       params: latestParamsRef.current,
       requestId,
     });
@@ -346,11 +428,11 @@ function useDetailedEngineCalendarQuery(
   }, [
     appData.infra.dbStatus,
     appData.util.logError,
-    containersReady,
-    currentOrganizationId,
-    domainScope,
     engineClient,
     params.categories,
+    params.containersReady,
+    params.currentOrganizationId,
+    params.domainScope,
     params.rangeEnd,
     params.rangeStart,
     params.refreshRevision,
@@ -360,7 +442,7 @@ function useDetailedEngineCalendarQuery(
     sliceRevision,
   ]);
 
-  return { state, support: engineClient ? support : "unsupported" };
+  return machineState;
 }
 
 /**
@@ -392,8 +474,8 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
     [categories, engineSlice],
   );
 
-  if (detailedEngine.support === "supported") {
-    return detailedEngine.state;
+  if (engineClient !== null && detailedEngine.support === "supported") {
+    return detailedEngine.query;
   }
   return engineQueryState ?? queryState;
 }

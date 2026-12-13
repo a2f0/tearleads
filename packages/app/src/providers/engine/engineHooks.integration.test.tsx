@@ -341,19 +341,24 @@ test("useRecoverySummary clears engine summary on org switch and useOrganization
     () => tearleads.dispose(),
   );
 
+  let legacyRecoveryCalls = 0;
   const unusedQueries = {
     getRecoverySummary: async () => {
-      throw new Error("should not call legacy query when dbReady=false");
+      legacyRecoveryCalls += 1;
+      throw new Error(
+        "should not call legacy query when EngineClient serves full recovery",
+      );
     },
   } as unknown as Pick<ContainerDocumentQueries, "getRecoverySummary">;
 
   let recovery: RecoverySummaryReadState | null = null;
   let choices: OrganizationSyncChoices | null = null;
   function Probe({ orgId }: { readonly orgId: string }) {
+    // Pass dbReady: true matching TearleadsRuntimeInfraOverlay in rust-engine mode.
     recovery = useRecoverySummary({
       accessibleOrganizationIds: [orgId],
       currentOrganizationId: orgId,
-      dbReady: false,
+      dbReady: true,
       documentQueries: unusedQueries,
       domainScope: scope,
     });
@@ -369,6 +374,7 @@ test("useRecoverySummary clears engine summary on org switch and useOrganization
     expect(recovery?.summary.retainedFolderCount).toBe(1);
     expect(choices?.error).not.toBeNull();
   });
+  expect(legacyRecoveryCalls).toBe(0);
 
   // Switching org clears org-1's full engine recovery summary immediately (falls back to partial).
   mounted.rerenderWith(<Probe orgId="org-2" />);

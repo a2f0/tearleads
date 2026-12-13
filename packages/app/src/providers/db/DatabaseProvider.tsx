@@ -142,3 +142,23 @@ export function useDatabase(): DatabaseContextValue {
 
   return context;
 }
+
+/**
+ * Shared local vault readiness gate across identity/auth hooks: true when
+ * either legacy SQLite is open (`dbClient !== null`) or the Rust engine bridge
+ * is open and schema-migrated (`rustEngineBacked && status === "ready"`).
+ */
+export function useVaultReady() {
+  const {
+    client: dbClient,
+    rustEngineBacked,
+    status: dbStatus,
+  } = useDatabase();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const vaultReady =
+    dbClient !== null ||
+    (Boolean(rustEngineBacked) &&
+      dbStatus === "ready" &&
+      engineClient !== null);
+  return { engineClient, vaultReady };
+}

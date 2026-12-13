@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useReducer } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
-import { useDatabase } from "../providers/db/DatabaseProvider";
-import { useOptionalEngineHost } from "../providers/engine/EngineProvider";
+import { useVaultReady } from "../providers/db/DatabaseProvider";
 import { readEngineBoundUserId } from "../providers/engine/engineAuthActions";
 import { useOptionalAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../providers/identity/IdentityProvider";
@@ -29,18 +28,7 @@ export function useLegalTermsRequirement(
 ): LegalTermsRequirement {
   const tearleads = useTearleads();
   const hostConfig = useOptionalAppHostConfig();
-  const engineHost = useOptionalEngineHost();
-  const {
-    client: dbClient,
-    rustEngineBacked,
-    status: dbStatus,
-  } = useDatabase();
-  const engineClient = engineHost?.client ?? null;
-  const vaultReady =
-    dbClient !== null ||
-    (Boolean(rustEngineBacked) &&
-      dbStatus === "ready" &&
-      engineClient !== null);
+  const { engineClient, vaultReady } = useVaultReady();
   const { containerId, userId } = useCryptoSession();
   const { localIdentityRestoredFingerprint, signingFingerprint } =
     useIdentity();

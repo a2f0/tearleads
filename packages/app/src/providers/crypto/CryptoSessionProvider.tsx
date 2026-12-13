@@ -1,4 +1,4 @@
-import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
+import type { EngineClient, SessionTwoFactorCode } from "@tearleads/client-sdk";
 import {
   createContext,
   type PropsWithChildren,
@@ -275,13 +275,7 @@ function useCryptoSessionContextValue(
 function useCryptoSessionPersistenceAndBootstrap(input: {
   readonly dbClient: ReturnType<typeof useDatabase>["client"];
   readonly dbStatus: ReturnType<typeof useDatabase>["status"];
-  readonly engineClient: ReturnType<
-    typeof useOptionalEngineHost
-  > extends infer H
-    ? H extends { readonly client: infer C }
-      ? C | null
-      : null
-    : null;
+  readonly engineClient: EngineClient | null;
   readonly ensureIdentityDatabaseReady: ReturnType<
     typeof useDatabase
   >["ensureIdentityReady"];

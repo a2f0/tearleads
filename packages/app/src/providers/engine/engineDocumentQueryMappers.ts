@@ -68,9 +68,14 @@ export function mapEngineDocumentSummary(
 
 export function mapEngineLocalSyncNotice(
   notice: EngineLocalSyncNoticeSummary,
-): LocalSyncNotice {
-  const refusalCode =
-    parseSyncRefusalCode(notice.refusalCode) ?? SYNC_REFUSAL_CODES[0];
+): LocalSyncNotice | null {
+  if (notice.kind !== "container_move_reverted") {
+    return null;
+  }
+  const refusalCode = parseSyncRefusalCode(notice.refusalCode);
+  if (refusalCode === null) {
+    return null;
+  }
   return {
     createdAt: notice.createdAt,
     id: notice.id,

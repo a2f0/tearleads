@@ -1,8 +1,11 @@
 import type {
   DomainScope,
+  EngineClient,
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useState } from "react";
+import { useOptionalEngineHost } from "../engine/EngineProvider";
+import { projectEngineDirectoryAndGroups } from "../engine/engineOrgReadModelAdapter";
 import { subscribeOrganizationReadModelRealtime } from "./organizationReadModelRealtime";
 import type { RuntimeSnapshot } from "./TearleadsProvider";
 import { useTearleads } from "./TearleadsProvider";
@@ -26,6 +29,40 @@ function isSameScope(
   );
 }
 
+function subscribeEngineOrgReadModelDemand(
+  engineClient: EngineClient,
+  activeScope: OrganizationReadModelDemandScope,
+  onProjection: (projection: OrganizationDirectoryAndGroups | null) => void,
+): () => void {
+  let active = true;
+  const loadFromEngine = () => {
+    void engineClient
+      .dispatch({
+        method: "getOrgReadModel",
+        organizationId: activeScope.organizationId,
+        requesterUserId: activeScope.userId,
+      })
+      .then((response) => {
+        if (!active || response.kind !== "orgReadModel") return;
+        onProjection(
+          response.readModel
+            ? projectEngineDirectoryAndGroups(
+                response.readModel,
+                activeScope.userId,
+              )
+            : null,
+        );
+      })
+      .catch(() => undefined);
+  };
+  const unsubscribe = engineClient.subscribe("org-manager", loadFromEngine);
+  loadFromEngine();
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
 export function useOrganizationReadModelDemand(input: {
   readonly appData: Pick<RuntimeSnapshot, "auth" | "infra" | "state">;
   readonly enabled: boolean;
@@ -35,6 +72,7 @@ export function useOrganizationReadModelDemand(input: {
   readonly scope: OrganizationReadModelDemandScope | null;
 } {
   const tearleads = useTearleads();
+  const engineClient = useOptionalEngineHost()?.client ?? null;
   const organizationId = input.appData.auth.organizationId;
   const userId = input.appData.auth.userId;
   const domainScope = input.appData.state.domainScope;
@@ -77,23 +115,42 @@ export function useOrganizationReadModelDemand(input: {
     if (!demanded || !canDemandProjection || !organizationId || !activeScope) {
       return;
     }
+    const applyProjection = (
+      projection: OrganizationDirectoryAndGroups | null,
+    ) => {
+      setProjectionState((current) => ({
+        projection,
+        revision:
+          current && isSameScope(current.scope, activeScope)
+            ? current.revision + 1
+            : 1,
+        scope: activeScope,
+      }));
+    };
+    if (engineClient) {
+      return subscribeEngineOrgReadModelDemand(
+        engineClient,
+        activeScope,
+        applyProjection,
+      );
+    }
     return subscribeOrganizationReadModelRealtime(
       tearleads,
       organizationId,
       async () => {
-        const projection =
-          await tearleads.organizations.loadLocalDirectoryAndGroups();
-        setProjectionState((current) => ({
-          projection,
-          revision:
-            current && isSameScope(current.scope, activeScope)
-              ? current.revision + 1
-              : 1,
-          scope: activeScope,
-        }));
+        applyProjection(
+          await tearleads.organizations.loadLocalDirectoryAndGroups(),
+        );
       },
     );
-  }, [canDemandProjection, demanded, activeScope, organizationId, tearleads]);
+  }, [
+    canDemandProjection,
+    demanded,
+    activeScope,
+    engineClient,
+    organizationId,
+    tearleads,
+  ]);
 
   if (!projectionState || !isSameScope(projectionState.scope, activeScope)) {
     return { projection: null, revision: 0, scope: activeScope };
