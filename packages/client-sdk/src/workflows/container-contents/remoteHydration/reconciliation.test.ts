@@ -368,24 +368,28 @@ test("system-only reconciliation requests document priming", async () => {
   expect(documentPrimingRequests).toBe(1);
 });
 
-test("home system reconciliation heals pre-auth candidates with stale parents", async () => {
-  for (const parentState of ["missing", "local-root"] as const) {
+// "account-root": a first launch that registered keeps its root, so its
+// pre-auth copy already sits under the account's root, beside the twin.
+test("home system reconciliation folds pre-auth candidates whatever their parent", async () => {
+  for (const parentState of [
+    "missing",
+    "local-root",
+    "account-root",
+  ] as const) {
     const fixture = await reconciliationFixture();
     fixture.state.containersById.clear();
-    const staleParentId =
-      parentState === "local-root"
-        ? fixture.localRoot.container.id
-        : "deleted-local-root";
+    const parents = {
+      "account-root": fixture.remoteRoot,
+      "local-root": fixture.localRoot,
+      missing: null,
+    };
+    const parent = parents[parentState];
+    const staleParentId = parent?.container.id ?? "deleted-local-root";
     fixture.localSystem.container = {
       ...fixture.localSystem.container,
       parentId: staleParentId,
     };
-    if (parentState === "local-root") {
-      fixture.state.containersById.set(
-        fixture.localRoot.container.id,
-        fixture.localRoot,
-      );
-    }
+    if (parent) fixture.state.containersById.set(parent.container.id, parent);
     fixture.state.containersById.set(
       fixture.localSystem.container.id,
       fixture.localSystem,
