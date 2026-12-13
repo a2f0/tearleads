@@ -45,11 +45,13 @@ test("rust-engine AppRuntimeProvider overlays RuntimeSnapshot.infra dbStatus/dbI
   const captured: {
     dbId: string | null;
     dbStatus: string;
+    execSql: Runtime.RuntimeSnapshot["infra"]["execSql"] | null;
     generateKey: (() => Promise<boolean>) | null;
     logs: string[];
   } = {
     dbId: null,
     dbStatus: "idle",
+    execSql: null,
     generateKey: null,
     logs: [],
   };
@@ -59,6 +61,7 @@ test("rust-engine AppRuntimeProvider overlays RuntimeSnapshot.infra dbStatus/dbI
     const entries = useLogEntries();
     captured.dbStatus = runtime.infra.dbStatus;
     captured.dbId = runtime.infra.dbId;
+    captured.execSql = runtime.infra.execSql;
     captured.generateKey = useIdentity().generateKey;
     captured.logs = entries.map((entry) => entry.message);
     return null;
@@ -106,6 +109,11 @@ test("rust-engine AppRuntimeProvider overlays RuntimeSnapshot.infra dbStatus/dbI
       msg.includes("Database initialized successfully:"),
     ),
   ).toBe(true);
+  // In pure rust-engine mode, the overlaid execSql fails closed loudly instead
+  // of silently touching a closed legacy SQLite worker.
+  await expect(captured.execSql?.("SELECT 1")).rejects.toThrow(
+    "Direct SQLite execSql is unavailable in rust-engine mode",
+  );
 
   view.unmount();
 });

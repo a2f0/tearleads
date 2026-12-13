@@ -35,7 +35,9 @@ function subscribeEngineOrgReadModelDemand(
   onProjection: (projection: OrganizationDirectoryAndGroups | null) => void,
 ): () => void {
   let active = true;
+  let requestSeq = 0;
   const loadFromEngine = () => {
+    const seq = ++requestSeq;
     void engineClient
       .dispatch({
         method: "getOrgReadModel",
@@ -43,7 +45,9 @@ function subscribeEngineOrgReadModelDemand(
         requesterUserId: activeScope.userId,
       })
       .then((response) => {
-        if (!active || response.kind !== "orgReadModel") return;
+        if (!active || seq !== requestSeq || response.kind !== "orgReadModel") {
+          return;
+        }
         onProjection(
           response.readModel
             ? projectEngineDirectoryAndGroups(
@@ -59,6 +63,7 @@ function subscribeEngineOrgReadModelDemand(
   loadFromEngine();
   return () => {
     active = false;
+    requestSeq += 1;
     unsubscribe();
   };
 }

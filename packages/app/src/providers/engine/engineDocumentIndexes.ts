@@ -18,18 +18,23 @@ const INITIAL_INDEX_SNAPSHOT: DocumentIndexSnapshot = {
 type BackfillPassState =
   | { readonly status: "idle" }
   | {
+      readonly cursor: string | undefined;
+      readonly processedTotal: number;
       readonly rerunRequested: boolean;
       readonly status: "running";
       readonly token: symbol;
+    }
+  | {
+      readonly cursor: string | undefined;
+      readonly processedTotal: number;
+      readonly status: "yielded";
+      readonly timer: ReturnType<typeof setTimeout>;
     };
 
 class EngineDocumentIndexes implements DocumentIndexes {
   private readonly listeners = new Set<() => void>();
   private retainCount = 0;
   private passState: BackfillPassState = { status: "idle" };
-  private continuationTimer: ReturnType<typeof setTimeout> | null = null;
-  private resumeCursor: string | undefined;
-  private resumeProcessedTotal = 0;
   private snapshot: DocumentIndexesSnapshot = {
     calendar: INITIAL_INDEX_SNAPSHOT,
     search: INITIAL_INDEX_SNAPSHOT,
@@ -57,7 +62,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
   readonly retain = (): (() => void) => {
     this.retainCount += 1;
     if (this.retainCount === 1) {
-      this.scheduleRun();
+      this.scheduleRun(undefined, 0);
     }
     let released = false;
     return () => {
@@ -65,27 +70,25 @@ class EngineDocumentIndexes implements DocumentIndexes {
       released = true;
       this.retainCount = Math.max(0, this.retainCount - 1);
       if (this.retainCount === 0) {
-        this.clearContinuationTimer();
-        this.resumeCursor = undefined;
-        this.resumeProcessedTotal = 0;
-        this.passState = { status: "idle" };
+        this.transitionToIdle();
       }
     };
   };
 
   readonly requestRefresh = (): void => {
     if (this.retainCount === 0) return;
-    this.clearContinuationTimer();
-    this.resumeCursor = undefined;
-    this.resumeProcessedTotal = 0;
-    this.scheduleRun();
+    if (this.passState.status === "yielded") {
+      clearTimeout(this.passState.timer);
+      this.passState = { status: "idle" };
+    }
+    this.scheduleRun(undefined, 0);
   };
 
-  private clearContinuationTimer(): void {
-    if (this.continuationTimer !== null) {
-      clearTimeout(this.continuationTimer);
-      this.continuationTimer = null;
+  private transitionToIdle(): void {
+    if (this.passState.status === "yielded") {
+      clearTimeout(this.passState.timer);
     }
+    this.passState = { status: "idle" };
   }
 
   private publish(next: DocumentIndexSnapshot): void {
@@ -99,14 +102,26 @@ class EngineDocumentIndexes implements DocumentIndexes {
     }
   }
 
-  private scheduleRun(): void {
+  private scheduleRun(
+    cursor: string | undefined,
+    processedTotal: number,
+  ): void {
     if (this.passState.status === "running") {
       this.passState = { ...this.passState, rerunRequested: true };
       return;
     }
+    if (this.passState.status === "yielded") {
+      clearTimeout(this.passState.timer);
+    }
     const token = Symbol("engine-index-backfill");
-    this.passState = { rerunRequested: false, status: "running", token };
-    void this.runBackfillPass(token);
+    this.passState = {
+      cursor,
+      processedTotal,
+      rerunRequested: false,
+      status: "running",
+      token,
+    };
+    void this.runBackfillPass(token, cursor, processedTotal);
   }
 
   private publishReady(indexedCount: number, totalCount: number): void {
@@ -164,42 +179,47 @@ class EngineDocumentIndexes implements DocumentIndexes {
     return { done: false, nextCursor, processedTotal: nextProcessed };
   }
 
-  private async runBackfillBatches(token: symbol): Promise<void> {
-    let processedTotal = this.resumeProcessedTotal;
-    let cursor = this.resumeCursor;
+  private async runBackfillBatches(
+    token: symbol,
+    initialCursor: string | undefined,
+    initialProcessedTotal: number,
+  ): Promise<
+    | { readonly yielded: false }
+    | {
+        readonly cursor: string | undefined;
+        readonly processedTotal: number;
+        readonly yielded: true;
+      }
+  > {
+    let processedTotal = initialProcessedTotal;
+    let cursor = initialCursor;
     for (let batch = 0; batch < this.maxBatches; batch += 1) {
       const step = await this.runOneBackfillBatch(
         token,
         cursor,
         processedTotal,
       );
-      if (step.done) {
-        this.resumeCursor = undefined;
-        this.resumeProcessedTotal = 0;
-        return;
-      }
+      if (step.done) return { yielded: false };
       processedTotal = step.processedTotal;
       cursor = step.nextCursor;
     }
-    // Batch slice cap reached while work remains: keep `"indexing"`, preserve
-    // the cursor/count, and yield before scheduling the next continuation slice
-    // so large backlogs finish without starving the event loop or sticking.
-    if (!this.isPassCancelled(token)) {
-      this.resumeCursor = cursor;
-      this.resumeProcessedTotal = processedTotal;
-      this.clearContinuationTimer();
-      this.continuationTimer = setTimeout(() => {
-        this.continuationTimer = null;
-        if (this.retainCount > 0) {
-          this.scheduleRun();
-        }
-      }, BACKFILL_CONTINUATION_DELAY_MS);
-    }
+    return { cursor, processedTotal, yielded: true };
   }
 
-  private async runBackfillPass(token: symbol): Promise<void> {
+  private async runBackfillPass(
+    token: symbol,
+    initialCursor: string | undefined,
+    initialProcessedTotal: number,
+  ): Promise<void> {
+    let outcome: Awaited<
+      ReturnType<EngineDocumentIndexes["runBackfillBatches"]>
+    > = { yielded: false };
     try {
-      await this.runBackfillBatches(token);
+      outcome = await this.runBackfillBatches(
+        token,
+        initialCursor,
+        initialProcessedTotal,
+      );
     } catch (error: unknown) {
       if (this.isPassCancelled(token)) return;
       this.logError("Search: engine index backfill failed.", error);
@@ -214,9 +234,20 @@ class EngineDocumentIndexes implements DocumentIndexes {
       ) {
         const shouldRerun =
           this.passState.rerunRequested && this.retainCount > 0;
-        this.passState = { status: "idle" };
         if (shouldRerun) {
-          this.scheduleRun();
+          this.passState = { status: "idle" };
+          this.scheduleRun(undefined, 0);
+        } else if (outcome.yielded && this.retainCount > 0) {
+          const { cursor, processedTotal } = outcome;
+          const timer = setTimeout(() => {
+            if (this.passState.status === "yielded" && this.retainCount > 0) {
+              this.passState = { status: "idle" };
+              this.scheduleRun(cursor, processedTotal);
+            }
+          }, BACKFILL_CONTINUATION_DELAY_MS);
+          this.passState = { cursor, processedTotal, status: "yielded", timer };
+        } else {
+          this.passState = { status: "idle" };
         }
       }
     }

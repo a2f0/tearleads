@@ -6,9 +6,12 @@ import {
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
+  toFingerprint,
 } from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createTestTearleads,
+  createWorkflowTransportHarness,
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
 import {
@@ -17,10 +20,21 @@ import {
   registerViaEngine,
 } from "./engineAuthActions";
 import {
+  listEngineDevices,
+  removeEngineDevice,
+  renameEngineDevice,
+  updateEngineDeviceDescriptor,
+} from "./engineDevicesAndTwoFactor";
+import {
+  approveEngineDevicePairing,
   finishEngineDevicePairing,
+  inspectEngineDevicePairing,
   recoverEngineWithSeedPhrase,
 } from "./enginePairingAndDevices";
-import { runEngineRemoteAuthWorkflow } from "./engineRemoteWorkflow";
+import {
+  readRecordField,
+  runEngineRemoteAuthWorkflow,
+} from "./engineRemoteWorkflow";
 
 async function switchToFreshIdentity(
   tearleads: Awaited<ReturnType<typeof createTestTearleads>>,
@@ -319,6 +333,123 @@ test("loginViaEngine fails closed without root fallback when enrollment cannot b
     expect(remoteLoginCalls).toBe(0);
   } finally {
     await client.close();
+    tearleads.dispose();
+  }
+});
+
+test("device-key-only identity lists devices via user encryption key, approves pairing via enrolledDevice, and fails closed on root-only device mutations", async () => {
+  const tearleads = await createTestTearleads({
+    authenticated: true,
+    organizationId: "org-1",
+    userId: "user-1",
+  });
+  const derived = generateIdentityKeyPairsFromSeedPhrase(
+    createIdentitySeedPhrase(),
+  );
+  await tearleads.identity.setDeviceBackedIdentity({
+    encapsulationPublicKey: derived.encapsulationKeyPair.publicKey,
+    signingFingerprint: await toFingerprint(
+      derived.signingKeyPair.signingPublicKey,
+    ),
+    signingPublicKey: derived.signingKeyPair.signingPublicKey,
+  });
+  expect(tearleads.identity.signingKeyPair).toBeNull();
+  expect(tearleads.identity.encapsulationKeyPair).toBeNull();
+  const epochSecret = new Uint8Array(32).fill(0x33);
+  const originalInput = tearleads.runtime.input.bind(tearleads.runtime);
+  tearleads.runtime.input = () => {
+    const base = originalInput();
+    return {
+      ...base,
+      crypto: {
+        ...base.crypto,
+        userEncryptionSecretKeys: [epochSecret],
+      },
+    };
+  };
+
+  let seenApproveActor: unknown = null;
+  let seenUnwrapSecret: unknown = null;
+  const harness = createWorkflowTransportHarness({
+    onWorkflow: (_kind, operation, input) => {
+      if (operation === "listDevices") {
+        seenUnwrapSecret = readRecordField(input, "unwrapSecretKeyBase64");
+        return {
+          data: {
+            devices: [
+              {
+                addedAt: "2026-01-01T00:00:00Z",
+                descriptor: { os: "iOS", platform: "ios" },
+                deviceId: "phone-1",
+                isCurrentDevice: true,
+                label: "Phone",
+              },
+            ],
+          },
+          ok: true,
+        };
+      }
+      if (operation === "inspectDevicePairing") {
+        return {
+          data: {
+            commitmentHex: "commit-1",
+            descriptor: { os: "macOS", platform: "desktop" },
+            deviceId: "laptop-2",
+            encapsulationKeyFingerprint: "efp",
+            expiresAt: "2026-12-31T00:00:00Z",
+            pairingId: "pair-2",
+            sasCode: "123456",
+            signingKeyFingerprint: "sfp",
+          },
+          ok: true,
+        };
+      }
+      if (operation === "approveDevicePairing") {
+        seenApproveActor = readRecordField(input, "actor");
+        return { data: { deviceId: "laptop-2" }, ok: true };
+      }
+      return { data: {}, ok: true };
+    },
+  });
+
+  try {
+    const devices = await listEngineDevices(harness.client, tearleads);
+    expect(devices).toHaveLength(1);
+    expect(seenUnwrapSecret).toBe(bytesToBase64(epochSecret));
+
+    const inspected = await inspectEngineDevicePairing(harness.client, "tok-2");
+    expect(inspected.status).toBe("ready");
+    if (inspected.status === "ready") {
+      const approved = await approveEngineDevicePairing(
+        harness.client,
+        tearleads,
+        inspected.candidate,
+      );
+      expect(approved.status).toBe("approved");
+      expect(seenApproveActor).toEqual({ kind: "enrolledDevice" });
+    }
+
+    // Rename/descriptor/remove fail closed until Rust `parse_device_actor`
+    // supports `{ kind: "enrolledDevice" }`.
+    expect(
+      (await renameEngineDevice(harness.client, tearleads, "phone-1", "iPhone"))
+        .status,
+    ).toBe("unavailable");
+    expect(
+      (
+        await updateEngineDeviceDescriptor(
+          harness.client,
+          tearleads,
+          "phone-1",
+          { os: "iOS 19", platform: "ios" },
+        )
+      ).status,
+    ).toBe("unavailable");
+    expect(
+      (await removeEngineDevice(harness.client, tearleads, "phone-2")).status,
+    ).toBe("unavailable");
+  } finally {
+    await harness.client.close();
     tearleads.dispose();
   }
 });

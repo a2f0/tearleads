@@ -89,15 +89,21 @@ export async function listEngineDevices(
 ): Promise<UserDeviceList> {
   const userId = tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
-  const encSecret = tearleads.identity.encapsulationKeyPair?.secretKey;
-  if (!userId || !rootPub || !encSecret) {
+  // Root-backed installs unwrap with `encapsulationKeyPair.secretKey`;
+  // paired/recovered device-key-only installs unwrap with their hydrated user
+  // encryption epoch secret key.
+  const unwrapSecret =
+    tearleads.identity.encapsulationKeyPair?.secretKey ??
+    tearleads.runtime.input().crypto.userEncryptionSecretKeys?.[0] ??
+    null;
+  if (!userId || !rootPub || !unwrapSecret) {
     throw new Error("Managing devices needs a signed-in session.");
   }
   const data = await runEngineRemoteAuthWorkflow(client, {
     operation: "listDevices",
     rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
     rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-    unwrapSecretKeyBase64: bytesToBase64(encSecret),
+    unwrapSecretKeyBase64: bytesToBase64(unwrapSecret),
     userId,
   });
   const devicesField = readRecordField(data, "devices");
@@ -138,10 +144,16 @@ async function runDeviceMutation<TSuccess>(
 > {
   const userId = tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
+  // Rust `parse_device_actor` for rename/descriptor/remove currently accepts
+  // only `"root"` or explicit `"device"` secret keys (unlike
+  // `approveDevicePairing` which accepts `{ kind: "enrolledDevice" }`). Fail
+  // closed on device-key-only installs until Rust supports `"enrolledDevice"`
+  // for device mutations too.
   const actor = resolveMutationActor(tearleads.identity);
   if (!userId || !rootPub || !actor) {
     return {
-      reason: "No signing credentials available.",
+      reason:
+        "Device management mutations require root keys until enrolled-device actor support lands in the Rust engine.",
       status: "unavailable",
     };
   }
