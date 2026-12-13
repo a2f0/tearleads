@@ -10,6 +10,21 @@ export interface LogoutOptions {
   readonly keepLocalData: boolean;
 }
 
+/**
+ * What a log out does with local data. An install that always wipes (a
+ * paired or recovered device, which holds no root signing key) wipes whatever
+ * was asked for: its dialog offers no choice, and no other caller may keep
+ * the data either.
+ */
+export function resolveLogoutOptions(
+  requested: LogoutOptions,
+  alwaysWipesLocalData: boolean,
+): LogoutOptions {
+  return {
+    keepLocalData: requested.keepLocalData && !alwaysWipesLocalData,
+  };
+}
+
 interface ConfirmedLogoutInput extends LogoutOptions {
   readonly getSigningFingerprint: () => string | null;
   readonly log: (message: string) => void;

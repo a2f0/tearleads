@@ -15,6 +15,13 @@ import "./LogoutConfirmationDialog.css";
 interface LogoutConfirmationDialogProps {
   readonly isOpen: boolean;
   readonly busy: boolean;
+  /**
+   * The log out always destroys this device's local data, so the dialog
+   * offers no choice to keep it. A paired or recovered device logs out this
+   * way: it holds no root signing key, and what it would keep is the
+   * account's data under a session it has just ended.
+   */
+  readonly alwaysWipesLocalData?: boolean | undefined;
   readonly onCancel: () => void;
   /**
    * Confirm logout. `keepLocalData` is the checkbox state: when `false` the
@@ -24,13 +31,16 @@ interface LogoutConfirmationDialogProps {
 }
 
 function LogoutConfirmationDialogContent({
+  alwaysWipesLocalData = false,
   busy,
   onCancel,
   onConfirm,
 }: Omit<LogoutConfirmationDialogProps, "isOpen">) {
   // Default to keeping local data so the destructive path is always an explicit
-  // opt-out, never the accidental default.
-  const [keepLocalData, setKeepLocalData] = useState(true);
+  // opt-out, never the accidental default. A device that always wipes has no
+  // choice to make, and is told what the log out removes instead.
+  const [keepLocalDataChoice, setKeepLocalData] = useState(true);
+  const keepLocalData = keepLocalDataChoice && !alwaysWipesLocalData;
   const checkboxId = useId();
   const titleId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
@@ -61,22 +71,26 @@ function LogoutConfirmationDialogContent({
         <MiniAppModalForm onSubmit={handleSubmit}>
           <h2 id={titleId}>Log out</h2>
           <p>Log out of this session?</p>
-          <label
-            className="mini-app-checkbox-label logout-confirmation-keep-data"
-            htmlFor={checkboxId}
-          >
-            <MiniAppCheckbox
-              id={checkboxId}
-              checked={keepLocalData}
-              disabled={busy}
-              onChange={(event) => setKeepLocalData(event.target.checked)}
-            />
-            <span>Keep local data on this device</span>
-          </label>
+          {!alwaysWipesLocalData && (
+            <label
+              className="mini-app-checkbox-label logout-confirmation-keep-data"
+              htmlFor={checkboxId}
+            >
+              <MiniAppCheckbox
+                id={checkboxId}
+                checked={keepLocalData}
+                disabled={busy}
+                onChange={(event) => setKeepLocalData(event.target.checked)}
+              />
+              <span>Keep local data on this device</span>
+            </label>
+          )}
           {!keepLocalData && (
             <MiniAppStatus tone="error">
               This device's local database and stored files will be permanently
               destroyed.
+              {alwaysWipesLocalData &&
+                " That includes the key this device signs in with: to use this account here again, pair this device again or restore your recovery key."}
             </MiniAppStatus>
           )}
           <MiniAppActions>

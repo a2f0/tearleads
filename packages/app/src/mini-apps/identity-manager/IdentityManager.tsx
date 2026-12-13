@@ -116,6 +116,7 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
     isDestroyKeyPackageDialogOpen,
     logoutBusy,
     logoutDialog,
+    logoutWipesLocalData,
     onConfirmLogout,
     sessionList,
     sessionMutations,
@@ -189,6 +190,7 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
         // to its safe default (checked) on every open — a cancelled "wipe"
         // choice must not silently persist into the next logout.
         <LogoutConfirmationDialog
+          alwaysWipesLocalData={logoutWipesLocalData}
           busy={logoutBusy}
           isOpen={logoutDialog.isOpen}
           onCancel={logoutDialog.closeLogoutDialog}
