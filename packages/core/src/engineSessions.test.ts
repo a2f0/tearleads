@@ -288,10 +288,13 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       runtimePeerSeed: "ts-creds-seed",
       wasmModule: wasmBytes,
     });
-    const fakePubB64 = Buffer.from(new Uint8Array(32).fill(1)).toString(
+    const fakePubB64 = Buffer.from(new Uint8Array(2592).fill(1)).toString(
       "base64",
     );
-    const fakeSecB64 = Buffer.from(new Uint8Array(32).fill(2)).toString(
+    const fakeSecB64 = Buffer.from(new Uint8Array(4896).fill(2)).toString(
+      "base64",
+    );
+    const badLenPubB64 = Buffer.from(new Uint8Array(32).fill(1)).toString(
       "base64",
     );
     try {
@@ -311,6 +314,18 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
             signerPublicKeyBase64: fakePubB64,
             signerSecretKeyBase64: fakeSecB64,
             signerUserId: "wrong-user",
+          },
+        }),
+      ).toThrow(/invalid_params/);
+
+      expect(() =>
+        host.syncInstallCredentials({
+          author: {
+            organizationId: "org-1",
+            signerDeviceId: "dev-creds-1",
+            signerPublicKeyBase64: badLenPubB64,
+            signerSecretKeyBase64: fakeSecB64,
+            signerUserId: "user-creds-1",
           },
         }),
       ).toThrow(/invalid_params/);

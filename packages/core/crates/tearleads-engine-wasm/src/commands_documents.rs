@@ -4,7 +4,7 @@
 use loro::LoroDoc;
 use serde_json::{Map, Value, json};
 use tearleads_client::repos::attachments::{
-    list_attachment_blob_projections, list_pending_attachments, upsert_attachment_blob_projection,
+    list_pending_attachments, upsert_attachment_blob_projection,
 };
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::document_runtime::restore_attachment_slots;
@@ -255,8 +255,9 @@ fn persist_saved_document<H: EngineHostCallbacks>(
 }
 
 /// Derives from durable SQLite + current Loro attachment slots whether
-/// `AttachmentSync` has work to do (pending local uploads, recorded server
-/// slots removed from Loro, or live Loro slots missing local blob projections).
+/// `AttachmentSync` has outbound work to do (pending local uploads or recorded
+/// server slots removed from Loro). Deliberately skipped/unhydrated remote
+/// slots are excluded so later text saves do not re-trigger no-op syncs.
 pub(crate) fn has_durable_attachment_work<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     app_kind: &str,
@@ -267,23 +268,11 @@ pub(crate) fn has_durable_attachment_work<H: EngineHostCallbacks>(
     if list_pending_attachments(storage, local_id).is_ok_and(|rows| !rows.is_empty()) {
         return true;
     }
-    if restore_attachment_slots(storage, app_kind, local_id, document_id).is_ok_and(|recorded| {
+    restore_attachment_slots(storage, app_kind, local_id, document_id).is_ok_and(|recorded| {
         recorded
             .iter()
             .any(|s| !live_slot_ids.iter().any(|l| l == s))
-    }) {
-        return true;
-    }
-    if !live_slot_ids.is_empty()
-        && list_attachment_blob_projections(storage, local_id).is_ok_and(|held| {
-            live_slot_ids
-                .iter()
-                .any(|slot| !held.iter().any(|p| p.slot_id == *slot))
-        })
-    {
-        return true;
-    }
-    false
+    })
 }
 
 /// Best-effort post-commit sync enqueue. Never fails an already-committed

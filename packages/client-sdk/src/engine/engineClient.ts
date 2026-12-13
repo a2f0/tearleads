@@ -92,7 +92,9 @@ class EngineClientImpl implements EngineClient {
         if (this.lifecycle.status !== "open") {
           return Promise.reject(new Error("EngineClient is closed."));
         }
-        const pending = (async () => {
+        // Defer invocation to a microtask so BEGIN_DELETE is applied before
+        // deleteDb() runs (handling synchronous throws cleanly).
+        const pending = Promise.resolve().then(async () => {
           let deleteSucceeded = false;
           try {
             await deleteDb();
@@ -104,9 +106,12 @@ class EngineClientImpl implements EngineClient {
               this.lifecycle = transitionEngineClientLifecycle(this.lifecycle, {
                 type: "DELETE_ABORTED",
               });
+              for (const slice of ENGINE_SLICE_IDS) {
+                this.invalidateSliceEntries(slice);
+              }
             }
           }
-        })();
+        });
         this.lifecycle = transitionEngineClientLifecycle(this.lifecycle, {
           promise: pending,
           type: "BEGIN_DELETE",
@@ -140,11 +145,17 @@ class EngineClientImpl implements EngineClient {
     return this.lifecycle.status === "open";
   }
 
+  private isClosed(): boolean {
+    return (
+      this.lifecycle.status === "closing" || this.lifecycle.status === "closed"
+    );
+  }
+
   private assertActive(): void {
     if (this.lifecycle.status === "deleting") {
       throw new Error("EngineClient is deleting database.");
     }
-    if (this.lifecycle.status !== "open") {
+    if (this.isClosed()) {
       throw new Error("EngineClient is closed.");
     }
   }
@@ -154,12 +165,15 @@ class EngineClientImpl implements EngineClient {
     listener: () => void,
     params?: EngineSliceParamsMap[K],
   ): () => void {
-    if (!this.isActive()) {
+    if (this.isClosed()) {
       return () => {};
     }
     const entry = this.getOrCreateEntry(slice, params);
     entry.listeners.add(listener);
-    if (entry.machine.status === "idle" || entry.machine.status === "error") {
+    if (
+      this.isActive() &&
+      (entry.machine.status === "idle" || entry.machine.status === "error")
+    ) {
       this.startBackgroundFetch(entry);
     }
     return () => {
@@ -208,7 +222,7 @@ class EngineClientImpl implements EngineClient {
   }
 
   onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void {
-    if (!this.isActive()) {
+    if (this.isClosed()) {
       return () => {};
     }
     this.syncStatusListeners.add(listener);
@@ -218,7 +232,7 @@ class EngineClientImpl implements EngineClient {
   }
 
   onSyncError(listener: (message: string) => void): () => void {
-    if (!this.isActive()) {
+    if (this.isClosed()) {
       return () => {};
     }
     this.syncErrorListeners.add(listener);
@@ -370,7 +384,7 @@ class EngineClientImpl implements EngineClient {
         method: "getSliceSnapshot",
       };
       const result = await this.transport.execute(command);
-      if (!this.isActive()) {
+      if (this.isClosed()) {
         throw new Error("EngineClient is closed.");
       }
       if (result.kind !== "sliceSnapshot") {
@@ -395,7 +409,7 @@ class EngineClientImpl implements EngineClient {
       this.pruneUnsubscribedEntries();
       return typedSnapshot;
     } catch (error: unknown) {
-      if (this.isActive()) {
+      if (!this.isClosed()) {
         this.applyEvent(entry, {
           error: describeEngineError(error),
           requestId,
@@ -419,7 +433,7 @@ class EngineClientImpl implements EngineClient {
   }
 
   private handleInvalidation(rawSliceKeys: ReadonlyArray<string>): void {
-    if (!this.isActive()) {
+    if (this.isClosed()) {
       return;
     }
     for (const slice of normalizeInvalidatedSlices(rawSliceKeys)) {

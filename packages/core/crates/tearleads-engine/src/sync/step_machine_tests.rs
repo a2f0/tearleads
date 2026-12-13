@@ -432,4 +432,34 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
             .unwrap()
             .is_none()
     );
+
+    // Equivocation: serving a forked/different device chain for an already-pinned user
+    // (same userId, different root key signing the chain) must fail closed!
+    let forked =
+        build_signed_peer_fixture(99, &peer.user_id, "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff");
+    let mut attempted5 = BTreeSet::new();
+    let mut step5 = PeerChainWarmupStep::new(vec![peer.user_id.clone()], &attempted5);
+    assert!(matches!(
+        step5.step(&mut deps, None, &mut attempted5).unwrap(),
+        SyncStepProgress::NeedHttp(_)
+    ));
+    let equiv_err = step5
+        .step(
+            &mut deps,
+            Some(Ok(json_ok(&forked.device_states_response))),
+            &mut attempted5,
+        )
+        .unwrap_err();
+    assert_ne!(equiv_err.to_string(), "");
+    // Checkpoint must remain at the original verified genesis state hash.
+    let ckpt_after = get_user_device_chain_checkpoint(
+        deps.storage,
+        "https://api.example",
+        &peer.user_id,
+        &pin.signing_key_fingerprint,
+        &pin.encapsulation_key_fingerprint,
+    )
+    .unwrap()
+    .expect("original checkpoint preserved");
+    assert_eq!(ckpt_after.state_hash, peer.genesis_state_hash);
 }

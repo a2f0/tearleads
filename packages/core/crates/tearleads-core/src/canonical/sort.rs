@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Non-generic bottom-up stable merge sort returning the sorted index
 /// permutation `[0..len]` (compiled once for the entire binary).
+#[cfg(any(target_arch = "wasm32", test))]
 #[inline(never)]
 fn sort_indices_stable(len: usize, cmp: &mut dyn FnMut(usize, usize) -> Ordering) -> Vec<usize> {
     if len <= 1 {
@@ -62,6 +63,7 @@ fn sort_indices_stable(len: usize, cmp: &mut dyn FnMut(usize, usize) -> Ordering
 
 /// Applies `perm` in-place to `slice` so `slice[i]` receives the element
 /// originally at `slice[perm[i]]`, consuming `perm` in `O(n)` swaps.
+#[cfg(any(target_arch = "wasm32", test))]
 #[inline(never)]
 fn apply_permutation<T>(slice: &mut [T], perm: &mut [usize]) {
     let len = slice.len().min(perm.len());
@@ -86,9 +88,30 @@ fn apply_permutation<T>(slice: &mut [T], perm: &mut [usize]) {
     }
 }
 
-/// Sorts `slice` stably in `O(n log n)` worst-case time using `cmp` without
-/// monomorphizing Rust's driftsort per closure type.
-pub fn sort_stable_by<T, F>(slice: &mut [T], mut cmp: F)
+/// Sorts `slice` stably in `O(n log n)` worst-case time using `cmp`.
+///
+/// On `wasm32`, routes through a single non-generic index merge sort so Rust
+/// does not monomorphize stdlib driftsort per closure type; on native targets,
+/// delegates directly to `slice::sort_by` for zero-allocation speed.
+pub fn sort_stable_by<T, F>(slice: &mut [T], cmp: F)
+where
+    F: FnMut(&T, &T) -> Ordering,
+{
+    if slice.len() <= 1 {
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        sort_stable_by_compact(slice, cmp);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        slice.sort_by(cmp);
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn sort_stable_by_compact<T, F>(slice: &mut [T], mut cmp: F)
 where
     F: FnMut(&T, &T) -> Ordering,
 {
@@ -185,7 +208,14 @@ mod tests {
         let mut input: Vec<u32> = (0..97).map(|i| (i * 37 + 13) % 29).collect();
         let mut expected = input.clone();
         expected.sort_unstable();
+        let mut compact = input.clone();
         sort_stable(&mut input);
+        sort_stable_by_compact(&mut compact, Ord::cmp);
         assert_eq!(input, expected);
+        assert_eq!(compact, expected);
+
+        let mut stable_pairs = vec![(2, "a"), (1, "b"), (2, "c"), (1, "d")];
+        sort_stable_by_compact(&mut stable_pairs, |x, y| x.0.cmp(&y.0));
+        assert_eq!(stable_pairs, vec![(1, "b"), (1, "d"), (2, "a"), (2, "c")]);
     }
 }

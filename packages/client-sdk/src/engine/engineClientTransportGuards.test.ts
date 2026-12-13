@@ -178,6 +178,80 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     );
   });
 
+  test("EngineClient recovers cleanly on DELETE_ABORTED with in-flight slice fetch and sync deleteDatabase throw", async () => {
+    let fetchCount = 0;
+    let releaseFirstFetch: (() => void) | undefined;
+    let releaseDelete: (() => void) | undefined;
+    let syncThrow = false;
+    const client = createEngineClient({
+      deleteDatabase() {
+        if (syncThrow) {
+          throw new Error("sync delete guard error");
+        }
+        return new Promise<void>((_, reject) => {
+          releaseDelete = () =>
+            reject(new Error("transient worker delete fail"));
+        });
+      },
+      execute(command) {
+        if (command.method === "getSliceSnapshot") {
+          fetchCount += 1;
+          const rev = fetchCount;
+          if (rev === 1) {
+            return new Promise((resolve) => {
+              releaseFirstFetch = () =>
+                resolve({
+                  kind: "sliceSnapshot",
+                  snapshot: {
+                    revision: rev,
+                    slice: "favorites",
+                    state: { containers: [], documents: [] },
+                  },
+                });
+            });
+          }
+          return Promise.resolve({
+            kind: "sliceSnapshot",
+            snapshot: {
+              revision: rev,
+              slice: "favorites",
+              state: { containers: [], documents: [] },
+            },
+          });
+        }
+        return Promise.resolve({ kind: "sliceRevisions", revisions: [] });
+      },
+    });
+
+    const unsub = client.subscribe("favorites", () => {});
+    expect(fetchCount).toBe(1);
+    const delPromise = client.deleteDatabase?.();
+    await expect(
+      client.dispatch({ method: "listSliceRevisions" }),
+    ).rejects.toThrow(/deleting database/);
+    // First fetch resolves during deleting; must settle instead of sticking in fetching.
+    releaseFirstFetch?.();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(client.getSnapshot("favorites").status).toBe("ready");
+    // Abort delete -> DELETE_ABORTED restores open and triggers fresh re-invalidation.
+    releaseDelete?.();
+    await expect(delPromise).rejects.toThrow(/transient worker delete fail/);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(fetchCount).toBeGreaterThanOrEqual(2);
+    expect(client.getSnapshot("favorites").revision).toBe(fetchCount);
+
+    // Synchronous throw in deleteDatabase must revert deleting -> open cleanly.
+    syncThrow = true;
+    await expect(client.deleteDatabase?.()).rejects.toThrow(
+      /sync delete guard error/,
+    );
+    await expect(
+      client.dispatch({ method: "listSliceRevisions" }),
+    ).resolves.toEqual({ kind: "sliceRevisions", revisions: [] });
+    unsub();
+    await client.close();
+  });
+
   test("directEngineTransport.deleteDatabase waits for an in-flight close() drain before purging", async () => {
     const order: string[] = [];
     const fakeHost = {

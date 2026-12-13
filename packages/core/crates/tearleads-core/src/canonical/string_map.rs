@@ -231,9 +231,41 @@ mod tests {
         let pairs: Vec<(&str, i32)> = map.iter().map(|(k, &v)| (k.as_str(), v)).collect();
         assert_eq!(pairs, vec![("b", 20), ("c", 3), ("d", 4)]);
         map.retain(|k, _| k != "c");
+        if let Some(v) = map.get_or_insert_with("a", || 10) {
+            *v += 1;
+        }
+        if let Some(v) = map.get_or_insert_with("a", || 999) {
+            *v += 1;
+        }
+        let mut visited = Vec::new();
+        map.for_each_mut(|k, v| {
+            *v += 1;
+            visited.push((k.to_owned(), *v));
+        });
+        assert_eq!(
+            visited,
+            vec![
+                ("a".to_owned(), 13),
+                ("b".to_owned(), 21),
+                ("d".to_owned(), 5)
+            ]
+        );
+        for v in map.values_mut_unordered() {
+            *v *= 2;
+        }
+        let mut expected = StringMap::new();
+        expected.insert("d".to_owned(), 10);
+        expected.insert("b".to_owned(), 42);
+        expected.insert("a".to_owned(), 26);
+        assert_eq!(map, expected);
+        assert_eq!(map.clone().into_values_vec(), vec![26, 42, 10]);
         assert_eq!(
             map.into_sorted_vec(),
-            vec![("b".to_owned(), 20), ("d".to_owned(), 4)]
+            vec![
+                ("a".to_owned(), 26),
+                ("b".to_owned(), 42),
+                ("d".to_owned(), 10)
+            ]
         );
     }
 }

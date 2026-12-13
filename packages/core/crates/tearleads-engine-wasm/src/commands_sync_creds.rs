@@ -3,6 +3,7 @@
 //! `WasmSyncRuntime`'s [`DefaultSyncLaneExecutor`].
 
 use serde_json::Value;
+use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES};
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::derive_record_peer_id;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -31,6 +32,24 @@ pub(crate) fn cmd_sync_install_credentials(
         ));
     }
     let author = parse_author(params)?;
+    if author.signer_public_key.len() != ML_DSA87_PUBLIC_KEY_BYTES {
+        return Err((
+            "invalid_params",
+            format!(
+                "sync credentials signerPublicKeyBase64 must be {ML_DSA87_PUBLIC_KEY_BYTES} bytes (got {})",
+                author.signer_public_key.len()
+            ),
+        ));
+    }
+    if author.signer_secret_key.len() != ML_DSA87_SECRET_KEY_BYTES {
+        return Err((
+            "invalid_params",
+            format!(
+                "sync credentials signerSecretKeyBase64 must be {ML_DSA87_SECRET_KEY_BYTES} bytes (got {})",
+                author.signer_secret_key.len()
+            ),
+        ));
+    }
     let cfg = runtime.engine.config();
     if author.signer_user_id != cfg.user_id {
         return Err((

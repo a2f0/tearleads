@@ -19,10 +19,10 @@ import {
 const SAMPLE_AUTHOR = {
   organizationId: "org-sess-1",
   signerDeviceId: "dev-sess-1",
-  signerPublicKeyBase64: Buffer.from(new Uint8Array(32).fill(3)).toString(
+  signerPublicKeyBase64: Buffer.from(new Uint8Array(2592).fill(3)).toString(
     "base64",
   ),
-  signerSecretKeyBase64: Buffer.from(new Uint8Array(32).fill(4)).toString(
+  signerSecretKeyBase64: Buffer.from(new Uint8Array(4896).fill(4)).toString(
     "base64",
   ),
   signerUserId: "user-sess-1",

@@ -65,15 +65,26 @@ impl WasmSyncRuntime {
         &mut self,
         session: SessionContext,
     ) -> Result<(), (&'static str, String)> {
-        let session_actor_changed = self.engine.session().map(|prev| prev.user_id.as_str())
-            != Some(session.user_id.as_str());
+        let prev_user = self.engine.session().map(|prev| prev.user_id.clone());
+        let session_actor_changed = prev_user.as_deref() != Some(session.user_id.as_str());
+        let switched_authenticated_user = prev_user
+            .as_deref()
+            .is_some_and(|prev| prev != session.user_id.as_str());
+        let executor_mismatched = self
+            .executor
+            .as_ref()
+            .is_some_and(|exec| exec.author().signer_user_id != session.user_id);
         self.engine
             .set_session(session)
             .map_err(|e| ("sync_error", e.to_string()))?;
         if session_actor_changed {
-            // Wipe prior session credentials & unclaimed sensitive workflow results.
-            self.executor = None;
+            // Wipe unclaimed sensitive workflow results across any session actor transition.
             self.sensitive_workflow_results.clear();
+        }
+        if switched_authenticated_user || executor_mismatched {
+            // Preserve credentials pre-installed for the same user before the
+            // initial syncSetSession, but wipe on any user switch or mismatch.
+            self.executor = None;
         }
         let mut ignored = Vec::new();
         self.driver

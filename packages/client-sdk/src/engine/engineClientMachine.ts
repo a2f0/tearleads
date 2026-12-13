@@ -257,11 +257,6 @@ export function canonicalizeSliceKey(
   return serialized === "{}" ? slice : `${slice}:${serialized}`;
 }
 
-/**
- * Normalizes both canonical {@link EngineSliceId} keys and legacy coarse
- * invalidation tokens (`"containers"`, `"documents"`, `"blobs"`) into a
- * deduplicated list of canonical slice IDs.
- */
 export type EngineClientLifecycleState =
   | { readonly status: "open" }
   | { readonly status: "deleting"; readonly promise: Promise<void> }
@@ -299,6 +294,11 @@ export function transitionEngineClientLifecycle(
   }
 }
 
+/**
+ * Normalizes both canonical {@link EngineSliceId} keys and legacy coarse
+ * invalidation tokens (`"containers"`, `"documents"`, `"blobs"`) into a
+ * deduplicated list of canonical slice IDs.
+ */
 export function normalizeInvalidatedSlices(
   rawKeys: ReadonlyArray<string>,
 ): ReadonlyArray<EngineSliceId> {
