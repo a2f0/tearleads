@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PERSISTENT_STORAGE_POLICY } from "@tearleads/client-sdk/sqlite";
+import { CAPACITOR_WORKER_ASSETS } from "../../scripts/buildWorker";
 import { createCapacitorSQLiteRuntime } from "../database/capacitorSQLiteRuntime";
 import { resolveCapacitorStorageHostOptions } from "./capacitorStorageHostOptions";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
@@ -142,28 +143,17 @@ describe("resolveCapacitorStorageHostOptions", () => {
   });
 
   test("ships /engine-worker.js and tearleads_engine_wasm.wasm via buildWorker and exercises WebView fallback open and unopened delete", async () => {
-    const buildWorkerSource = readFileSync(
-      fileURLToPath(new URL("../../scripts/buildWorker.ts", import.meta.url)),
-      "utf8",
-    );
-    expect(buildWorkerSource).toContain('"engine-worker.js"');
-    expect(buildWorkerSource).toContain('"tearleads_engine_wasm.wasm"');
-    expect(
-      existsSync(
-        fileURLToPath(
-          import.meta.resolve("@tearleads/client-sdk/sqlite/engine-worker.js"),
-        ),
-      ),
-    ).toBe(true);
-    expect(
-      existsSync(
-        fileURLToPath(
-          import.meta.resolve(
-            "@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm",
+    expect(CAPACITOR_WORKER_ASSETS).toContain("engine-worker.js");
+    expect(CAPACITOR_WORKER_ASSETS).toContain("tearleads_engine_wasm.wasm");
+    for (const asset of CAPACITOR_WORKER_ASSETS) {
+      expect(
+        existsSync(
+          fileURLToPath(
+            import.meta.resolve(`@tearleads/client-sdk/sqlite/${asset}`),
           ),
         ),
-      ),
-    ).toBe(true);
+      ).toBe(true);
+    }
 
     const spawnedUrls: Array<string | URL> = [];
     const seenMethods: string[] = [];

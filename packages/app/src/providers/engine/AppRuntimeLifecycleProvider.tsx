@@ -16,7 +16,6 @@ import {
   useRef,
 } from "react";
 import { useCryptoSession } from "../crypto/CryptoSessionProvider";
-import { createSqliteCipherKeyResolver } from "../db/sqliteCipherKey";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
 import { useOptionalAppSyncMode } from "../host/AppCapabilitiesProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
@@ -85,7 +84,6 @@ interface EngineLifecyclePublisherInput {
   readonly publishLifecycle:
     | EngineHostContextValue["publishLifecycle"]
     | undefined;
-  readonly resolveSqliteKey: (() => Promise<string | undefined>) | null;
 }
 
 interface LifecyclePublisherRefs {
@@ -93,7 +91,7 @@ interface LifecyclePublisherRefs {
   activeSigningFingerprint: string | null;
   engineRuntimeMode: AppEngineRuntimeMode;
   publishLifecycle: EngineHostContextValue["publishLifecycle"] | undefined;
-  resolveSqliteKey: (() => Promise<string | undefined>) | null;
+  reopen: () => void;
   retry: () => void;
 }
 
@@ -103,21 +101,19 @@ function useEngineLifecyclePublisher(input: EngineLifecyclePublisherInput) {
     activeSigningFingerprint,
     engineRuntimeMode,
     publishLifecycle,
-    resolveSqliteKey,
   } = input;
   const refs = useRef<LifecyclePublisherRefs>({
     activeDbName,
     activeSigningFingerprint,
     engineRuntimeMode,
     publishLifecycle,
-    resolveSqliteKey,
+    reopen: () => undefined,
     retry: () => undefined,
   });
   refs.current.activeDbName = activeDbName;
   refs.current.activeSigningFingerprint = activeSigningFingerprint;
   refs.current.engineRuntimeMode = engineRuntimeMode;
   refs.current.publishLifecycle = publishLifecycle;
-  refs.current.resolveSqliteKey = resolveSqliteKey;
 
   const onStateChange = useCallback(
     (nextState: AppRuntimeLifecycleContextValue["state"]) => {
@@ -132,7 +128,7 @@ function useEngineLifecyclePublisher(input: EngineLifecyclePublisherInput) {
           hasLifecycleOwner: true,
           runtimeState: nextState,
         },
-        { resolveSqliteKey: cur.resolveSqliteKey, retry: cur.retry },
+        { reopen: cur.reopen, retry: cur.retry },
       );
     },
     [],
@@ -153,9 +149,9 @@ function useCommitEngineLifecycleSnapshot(
     engineRuntimeMode,
     publishLifecycle,
     refs,
-    resolveSqliteKey,
     value,
   } = input;
+  refs.current.reopen = value.reopen;
   refs.current.retry = value.retry;
 
   useLayoutEffect(() => {
@@ -168,7 +164,7 @@ function useCommitEngineLifecycleSnapshot(
           hasLifecycleOwner: false,
           runtimeState: null,
         },
-        { resolveSqliteKey: null, retry: null },
+        { reopen: null, retry: null },
       );
       return;
     }
@@ -179,14 +175,14 @@ function useCommitEngineLifecycleSnapshot(
         hasLifecycleOwner: true,
         runtimeState: value.state,
       },
-      { resolveSqliteKey, retry: value.retry },
+      { reopen: value.reopen, retry: value.retry },
     );
   }, [
     activeDbName,
     activeSigningFingerprint,
     engineRuntimeMode,
     publishLifecycle,
-    resolveSqliteKey,
+    value.reopen,
     value.retry,
     value.state,
   ]);
@@ -200,7 +196,7 @@ function useCommitEngineLifecycleSnapshot(
           hasLifecycleOwner: false,
           runtimeState: null,
         },
-        { resolveSqliteKey: null, retry: null },
+        { reopen: null, retry: null },
       );
     },
     [publishLifecycle],
@@ -263,13 +259,6 @@ export function AppRuntimeLifecycleProvider({
     () => resolveStoragePersistencePolicy(hostConfig.storagePersistence),
     [hostConfig.storagePersistence],
   );
-  const resolveSqliteKey = useMemo(
-    () =>
-      localKeyringLock.createLocalKeyring
-        ? createSqliteCipherKeyResolver(localKeyringLock.createLocalKeyring)
-        : null,
-    [localKeyringLock.createLocalKeyring],
-  );
   const wipeFallbackSQLiteRuntime = useMemo(
     () =>
       hostConfig.createSQLiteRuntime ??
@@ -293,7 +282,6 @@ export function AppRuntimeLifecycleProvider({
     activeSigningFingerprint: signingFingerprint,
     engineRuntimeMode,
     publishLifecycle: engineHost?.publishLifecycle,
-    resolveSqliteKey,
   };
   const publisher = useEngineLifecyclePublisher(lifecycleInput);
   const value = useAppRuntimeEngineBridge({

@@ -313,7 +313,7 @@ test("DatabaseProvider in rust-engine mode reopens after clearWorker, rejects en
         hasLifecycleOwner: true,
         runtimeState: { generation: 2, status: "locked" },
       },
-      { resolveSqliteKey: null, retry: null },
+      { reopen: null, retry: null },
     );
   });
 

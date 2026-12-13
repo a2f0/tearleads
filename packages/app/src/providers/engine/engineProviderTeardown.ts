@@ -18,12 +18,8 @@ export interface EngineHostSnapshot {
   readonly lifecycle: EngineLifecycleSnapshot;
 }
 
-export interface PurgeIdentityDatabaseOptions {
-  readonly resolveKey?: (() => Promise<string | undefined>) | undefined;
-}
-
 export interface EngineLifecycleControls {
-  readonly resolveSqliteKey: (() => Promise<string | undefined>) | null;
+  readonly reopen: (() => void) | null;
   readonly retry: (() => void) | null;
 }
 
@@ -171,10 +167,9 @@ export function createEngineTeardownTracker(): EngineTeardownTracker {
 
 export async function deleteEngineTargetViaHost(input: {
   readonly deleteEngineDatabase: DeleteEngineDatabaseFn | undefined;
-  readonly resolveKey: (() => Promise<string | undefined>) | null | undefined;
   readonly target: EngineProviderTarget;
 }): Promise<void> {
-  const { deleteEngineDatabase, resolveKey, target } = input;
+  const { deleteEngineDatabase, target } = input;
   if (!deleteEngineDatabase) {
     if (target.persistence === "memory") {
       return;
@@ -186,7 +181,6 @@ export async function deleteEngineTargetViaHost(input: {
   await deleteEngineDatabase({
     dbName: target.dbName,
     persistence: target.persistence,
-    ...(target.persistence !== "memory" && resolveKey ? { resolveKey } : {}),
     scopeKey: target.scopeKey,
   });
 }

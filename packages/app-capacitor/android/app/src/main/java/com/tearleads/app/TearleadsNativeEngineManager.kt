@@ -171,7 +171,7 @@ internal class TearleadsNativeEngineManager(
                     closeConnection(connectionId)
                     "{\"ok\":true}"
                 }
-                "delete" -> handleDelete(connectionId)
+                "delete" -> handleDelete(connectionId, paramsJson)
                 "wipeStorage" -> handleWipeStorage()
                 else -> encodeEngineJsonError("Unsupported native engine method: $method")
             }
@@ -360,10 +360,47 @@ internal class TearleadsNativeEngineManager(
         }
     }
 
-    private fun handleDelete(connectionId: String): String {
-        val closed = closeConnection(connectionId)
-        val target = closed?.target ?: lastPersistentTargetByConnection[connectionId]
-        lastPersistentTargetByConnection.remove(connectionId)
+    private fun parseDeleteDbName(paramsJson: String?): String? {
+        if (paramsJson.isNullOrBlank()) {
+            return null
+        }
+        val obj = parseJsonObject(paramsJson, "Engine delete params")
+        if (!obj.has("dbName") || obj.isNull("dbName")) {
+            return null
+        }
+        val dbName = obj.opt("dbName") as? String
+        if (dbName.isNullOrBlank()) {
+            throw TearleadsEngineStorageException(
+                true,
+                "Engine delete dbName must be a non-empty string.",
+            )
+        }
+        return dbName
+    }
+
+    private fun resolvePersistentTarget(dbName: String): PersistentEngineTarget {
+        val hash = tearleadsSha256Hex(dbName)
+        val dbFile = File(engineDir, "$hash.sqlite3").absolutePath
+        val blobDir = File(engineDir, "$hash.blobs").absolutePath
+        return PersistentEngineTarget(dbFile, blobDir)
+    }
+
+    private fun handleDelete(connectionId: String, paramsJson: String?): String {
+        val explicitDbName = parseDeleteDbName(paramsJson)
+        val target: PersistentEngineTarget?
+        if (explicitDbName != null) {
+            val candidate = resolvePersistentTarget(explicitDbName)
+            if (connections.values.any { it.target?.dbFile == candidate.dbFile }) {
+                return encodeEngineJsonError(
+                    "Cannot delete native Rust engine database \"$explicitDbName\" while it is currently open.",
+                )
+            }
+            target = candidate
+        } else {
+            val closed = closeConnection(connectionId)
+            target = closed?.target ?: lastPersistentTargetByConnection[connectionId]
+            lastPersistentTargetByConnection.remove(connectionId)
+        }
         if (target != null) {
             closeConnectionsForFile(target.dbFile)
             val staleIds = lastPersistentTargetByConnection.entries

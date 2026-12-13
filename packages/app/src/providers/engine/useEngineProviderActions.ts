@@ -17,7 +17,6 @@ import {
   type EngineLifecycleControls,
   type EngineLifecycleSnapshot,
   type EngineTeardownTracker,
-  type PurgeIdentityDatabaseOptions,
   scopeKeyForIdentity,
 } from "./engineProviderTeardown";
 
@@ -35,10 +34,7 @@ type ApplyEngineEvent = (
   event: EngineProviderEvent,
 ) => ReadonlyArray<EngineClient>;
 
-type DeleteViaHostFn = (
-  target: EngineProviderTarget,
-  resolveKey?: () => Promise<string | undefined>,
-) => Promise<void>;
+type DeleteViaHostFn = (target: EngineProviderTarget) => Promise<void>;
 
 async function runEngineOpenAttempt(input: {
   readonly applyEvent: ApplyEngineEvent;
@@ -114,9 +110,8 @@ async function performDeleteDatabase(input: {
   readonly current: (() => boolean) | undefined;
   readonly deleteViaHost: DeleteViaHostFn;
   readonly refs: EngineProviderRefs;
-  readonly resolveKey?: (() => Promise<string | undefined>) | undefined;
 }): Promise<void> {
-  const { applyEvent, current, deleteViaHost, refs, resolveKey } = input;
+  const { applyEvent, current, deleteViaHost, refs } = input;
   if (current && !current()) return;
   const tracker = refs.teardownRef.current;
   const snapshot = refs.stateRef.current;
@@ -135,7 +130,7 @@ async function performDeleteDatabase(input: {
     const operation = deleteActiveReadyClient({
       activeClient: snapshot.client,
       activeTarget: snapshot.target,
-      deleteViaHost: (target) => deleteViaHost(target, resolveKey),
+      deleteViaHost,
       tracker,
     }).finally(() => {
       applyEvent({ requestId, type: "DELETE_FINISHED" });
@@ -159,7 +154,7 @@ async function performDeleteDatabase(input: {
       await priorTeardowns;
       if (current && !current()) return;
       if (snapshot.target && snapshot.target.persistence !== "memory") {
-        await deleteViaHost(snapshot.target, resolveKey);
+        await deleteViaHost(snapshot.target);
       }
     })().finally(() => {
       applyEvent({ requestId, type: "DELETE_FINISHED" });
@@ -265,10 +260,7 @@ export function useEngineDeleteActions(input: {
   );
 
   const purgeIdentityDatabase = useCallback(
-    async (
-      signingFingerprint: string,
-      options?: PurgeIdentityDatabaseOptions,
-    ): Promise<void> => {
+    async (signingFingerprint: string): Promise<void> => {
       const dbName = sqliteDbNameForSigningFingerprint(signingFingerprint);
       const persistence =
         resolveStoragePersistencePolicy(storagePersistence).databasePersistence;
@@ -288,7 +280,6 @@ export function useEngineDeleteActions(input: {
           current: undefined,
           deleteViaHost,
           refs,
-          resolveKey: options?.resolveKey,
         });
         return;
       }
@@ -301,10 +292,7 @@ export function useEngineDeleteActions(input: {
         return;
       }
       await refs.teardownRef.current.awaitPendingTeardowns();
-      await deleteViaHost(
-        { dbName, persistence, scopeKey },
-        options?.resolveKey,
-      );
+      await deleteViaHost({ dbName, persistence, scopeKey });
     },
     [
       applyEvent,

@@ -206,14 +206,13 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine an
   });
 });
 
-test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitorNativeEngineDatabase handles unopened deletes safely", async () => {
+test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitorNativeEngineDatabase sends keyless params.dbName", async () => {
   const rpcCalls: Array<{
     readonly connectionId: string;
     readonly method: string;
     readonly paramsJson?: string;
   }> = [];
   let failDelete = false;
-  let failOpen = false;
   const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
     async engineRpc({ connectionId, method, paramsJson }) {
       rpcCalls.push({
@@ -221,14 +220,6 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
         method,
         ...(paramsJson !== undefined ? { paramsJson } : {}),
       });
-      if (method === "open" && failOpen) {
-        return {
-          responseJson: JSON.stringify({
-            message: "corrupt sqlite header",
-            ok: false,
-          }),
-        };
-      }
       if (method === "delete" && failDelete) {
         return {
           responseJson: JSON.stringify({ message: "delete failed", ok: false }),
@@ -249,54 +240,34 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
   expect(rpcCalls.map((c) => c.method)).toEqual(["open", "close", "delete"]);
   expect(rpcCalls[2]?.connectionId).toBe(rpcCalls[0]?.connectionId);
 
-  // Unopened persistent delete without key fails closed, and lazy resolveKey errors preserve cause.
-  await expect(
-    deleteCapacitorNativeEngineDatabase(plugin, {
-      dbName: "mobile-unopened",
-      persistence: "opfs-sahpool",
-      resolveKey: async () => {
-        throw new Error("keyring locked");
-      },
-      scopeKey: "mobile-scope-2",
-    }),
-  ).rejects.toThrow(/keyring locked/);
-
-  // Unopened persistent delete opens short-lived handle with derived 32-byte blob key then deletes.
+  // Unopened persistent delete sends method: "delete" with params.dbName directly (no open/key required).
   rpcCalls.length = 0;
   await deleteCapacitorNativeEngineDatabase(plugin, {
     dbName: "mobile-unopened",
-    key: "secret-key",
     persistence: "opfs-sahpool",
     scopeKey: "mobile-scope-2",
   });
-  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "delete"]);
-  assert32ByteBlobKeyBase64(rpcCalls[0]?.paramsJson);
+  expect(rpcCalls.map((c) => c.method)).toEqual(["delete"]);
+  expect(JSON.parse(rpcCalls[0]?.paramsJson ?? "{}")).toEqual({
+    dbName: "mobile-unopened",
+  });
 
-  // If delete RPC fails, close is still dispatched to avoid leaking the temporary handle.
+  // Memory persistence is a no-op.
   rpcCalls.length = 0;
+  await deleteCapacitorNativeEngineDatabase(plugin, {
+    dbName: "mobile-mem",
+    persistence: "memory",
+    scopeKey: "mobile-scope-mem",
+  });
+  expect(rpcCalls).toHaveLength(0);
+
+  // Native delete errors propagate cleanly.
   failDelete = true;
   await expect(
     deleteCapacitorNativeEngineDatabase(plugin, {
-      dbName: "mobile-unopened",
-      key: "secret-key",
-      persistence: "opfs-sahpool",
-      scopeKey: "mobile-scope-2",
-    }),
-  ).rejects.toThrow("delete failed");
-  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "delete", "close"]);
-
-  // If open fails (e.g. corrupt header), fail closed rather than issuing a
-  // no-op delete that native managers would answer with `{ ok: true }`.
-  rpcCalls.length = 0;
-  failDelete = false;
-  failOpen = true;
-  await expect(
-    deleteCapacitorNativeEngineDatabase(plugin, {
-      dbName: "mobile-corrupt",
-      key: "secret-key",
+      dbName: "mobile-locked",
       persistence: "opfs-sahpool",
       scopeKey: "mobile-scope-3",
     }),
-  ).rejects.toThrow("corrupt sqlite header");
-  expect(rpcCalls.map((c) => c.method)).toEqual(["open"]);
+  ).rejects.toThrow("delete failed");
 });

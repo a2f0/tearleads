@@ -35,11 +35,13 @@ export function createWorkerEngineTransport(
     subscribePushEvents(handlers) {
       return coordinator.subscribePushEvents(handlers);
     },
-    terminateNow() {
-      if (closeCoordinatorOnClose) {
-        coordinator.terminateNow?.();
-      }
-    },
+    ...(closeCoordinatorOnClose
+      ? {
+          terminateNow() {
+            coordinator.terminateNow?.();
+          },
+        }
+      : {}),
   };
 }
 

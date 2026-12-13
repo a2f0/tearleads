@@ -163,6 +163,11 @@ export function useLocalBackupOperations() {
     }: RestoreLocalBackupInput): Promise<BackupSummary> => {
       const runtime = await resolveRuntime();
       if (runtime.mode === "rust-engine") {
+        if (!runtime.trustDomain) {
+          throw new Error(
+            "Cannot determine canonical trust domain from host apiBaseUrl for Rust engine backup restore.",
+          );
+        }
         // The Rust engine records `security_incidents` directly inside SQLite
         // using `trustDomain` on purge-checkpoint conflicts; like the legacy
         // `restoreLocalBackupFromSource` path, `signingFingerprint` is source

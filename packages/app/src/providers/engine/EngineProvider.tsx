@@ -26,7 +26,6 @@ import {
   type EngineLifecycleControls,
   type EngineLifecycleSnapshot,
   INITIAL_LIFECYCLE_SNAPSHOT,
-  type PurgeIdentityDatabaseOptions,
   sameLifecycleSnapshot,
 } from "./engineProviderTeardown";
 import {
@@ -39,7 +38,6 @@ export type {
   EngineHostSnapshot,
   EngineLifecycleControls,
   EngineLifecycleSnapshot,
-  PurgeIdentityDatabaseOptions,
 };
 
 export interface EngineHostContextValue {
@@ -54,10 +52,8 @@ export interface EngineHostContextValue {
     snapshot: EngineLifecycleSnapshot,
     controls: EngineLifecycleControls,
   ) => void;
-  readonly purgeIdentityDatabase: (
-    signingFingerprint: string,
-    options?: PurgeIdentityDatabaseOptions,
-  ) => Promise<void>;
+  readonly purgeIdentityDatabase: (signingFingerprint: string) => Promise<void>;
+  readonly reopenLifecycle: () => void;
   readonly retryLifecycle: () => void;
   readonly state: EngineProviderState;
   readonly subscribeHostState: (listener: () => void) => () => void;
@@ -73,7 +69,7 @@ function useEngineProviderRefs(): EngineProviderRefs {
     INITIAL_LIFECYCLE_SNAPSHOT,
   );
   const lifecycleControlsRef = useRef<EngineLifecycleControls>({
-    resolveSqliteKey: null,
+    reopen: null,
     retry: null,
   });
   const listenersRef = useRef(new Set<() => void>());
@@ -142,6 +138,9 @@ function useEngineProviderStore() {
     [notifyListeners, refs],
   );
 
+  const reopenLifecycle = useCallback(() => {
+    refs.lifecycleControlsRef.current.reopen?.();
+  }, [refs]);
   const retryLifecycle = useCallback(() => {
     refs.lifecycleControlsRef.current.retry?.();
   }, [refs]);
@@ -169,6 +168,7 @@ function useEngineProviderStore() {
     notifyListeners,
     publishLifecycle,
     refs,
+    reopenLifecycle,
     retryLifecycle,
     setState,
     state,
@@ -243,17 +243,9 @@ export function EngineProvider({ children }: PropsWithChildren) {
   const { applyEvent, refs } = store;
 
   const deleteViaHost = useCallback(
-    (
-      target: EngineProviderTarget,
-      resolveKey?: () => Promise<string | undefined>,
-    ) =>
-      deleteEngineTargetViaHost({
-        deleteEngineDatabase,
-        resolveKey:
-          resolveKey ?? refs.lifecycleControlsRef.current.resolveSqliteKey,
-        target,
-      }),
-    [deleteEngineDatabase, refs],
+    (target: EngineProviderTarget) =>
+      deleteEngineTargetViaHost({ deleteEngineDatabase, target }),
+    [deleteEngineDatabase],
   );
 
   const { close, terminateNow } = useEngineCloseAndCleanup(store);
@@ -281,6 +273,7 @@ export function EngineProvider({ children }: PropsWithChildren) {
       open,
       publishLifecycle: store.publishLifecycle,
       purgeIdentityDatabase,
+      reopenLifecycle: store.reopenLifecycle,
       retryLifecycle: store.retryLifecycle,
       state: store.state,
       subscribeHostState: store.subscribeHostState,
@@ -296,6 +289,7 @@ export function EngineProvider({ children }: PropsWithChildren) {
       store.getHostSnapshot,
       store.lifecycleSnapshot,
       store.publishLifecycle,
+      store.reopenLifecycle,
       store.retryLifecycle,
       store.state,
       store.subscribeHostState,

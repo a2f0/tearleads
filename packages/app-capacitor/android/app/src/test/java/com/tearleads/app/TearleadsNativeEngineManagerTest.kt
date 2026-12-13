@@ -166,4 +166,53 @@ class TearleadsNativeEngineManagerTest {
         )
         assertFalse(overflow.getBoolean("ok"))
     }
+
+    @Test
+    fun deletesUnopenedPersistentDatabaseByDbNameWithoutKeyAndRefusesWhileOpen() {
+        val engineDir = File(tempFolder.root, "engine-unopened-delete")
+        val backend = StubEngineBackend()
+        val manager = TearleadsNativeEngineManager(engineDir = engineDir, backend = backend)
+        val key = Base64.getEncoder().encodeToString(ByteArray(32) { 0x22.toByte() })
+        val blobKey = Base64.getEncoder().encodeToString(ByteArray(32) { 0x33.toByte() })
+
+        fun openVault(connId: String, name: String) {
+            val params = JSONObject()
+                .put("dbName", name)
+                .put("cipher", "chacha20")
+                .put("key", key)
+                .put("persistence", "opfs-sahpool")
+                .put("blobKeyBase64", blobKey)
+                .put("blobNamespace", "ns-$name")
+                .toString()
+            assertTrue(JSONObject(manager.handleRequest(connId, "open", params)).getBoolean("ok"))
+        }
+
+        openVault("c-active", "active-android")
+        openVault("c-inactive", "inactive-android")
+        assertTrue(JSONObject(manager.handleRequest("c-inactive", "close", null)).getBoolean("ok"))
+
+        val inactiveHash = tearleadsSha256Hex("inactive-android")
+        val inactiveDb = File(engineDir, "$inactiveHash.sqlite3")
+        val inactiveBlobs = File(engineDir, "$inactiveHash.blobs")
+        inactiveDb.writeText("corrupt-db")
+        File(inactiveBlobs, "b1").writeText("blob")
+        assertTrue(inactiveDb.exists())
+        assertTrue(inactiveBlobs.exists())
+
+        fun deleteByDbName(connId: String, name: String): Boolean =
+            JSONObject(
+                manager.handleRequest(
+                    connId,
+                    "delete",
+                    JSONObject().put("dbName", name).toString(),
+                ),
+            ).getBoolean("ok")
+
+        assertTrue(deleteByDbName("c-purge", "inactive-android"))
+        assertFalse(inactiveDb.exists())
+        assertFalse(inactiveBlobs.exists())
+
+        assertFalse(deleteByDbName("c-purge-active", "active-android"))
+        assertFalse(deleteByDbName("c-purge-empty", ""))
+    }
 }

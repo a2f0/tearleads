@@ -197,6 +197,28 @@ function waitForRustEngineIdentityReady(input: {
   });
 }
 
+function kickOffRustEngineRecovery(
+  initial: EngineHostSnapshot,
+  engineHost: EngineHostContextValue,
+): number | null {
+  if (!initial.lifecycle.hasLifecycleOwner) {
+    return null;
+  }
+  const runtimeState = initial.lifecycle.runtimeState;
+  if (runtimeState?.status === "error") {
+    engineHost.retryLifecycle();
+    return runtimeState.generation;
+  }
+  if (
+    runtimeState?.status === "ready" &&
+    initial.engineState.status === "idle"
+  ) {
+    engineHost.reopenLifecycle();
+    return runtimeState.generation;
+  }
+  return null;
+}
+
 function useEnsureRustEngineIdentityReady(
   engineHost: EngineHostContextValue,
   tearleads: Tearleads | null,
@@ -250,17 +272,10 @@ function useEnsureRustEngineIdentityReady(
           new Error("Rust engine database provider unmounted."),
         );
       }
-      let retriedFromGeneration: number | null = null;
-      const runtimeStatus = initial.lifecycle.runtimeState?.status;
-      if (
-        initial.lifecycle.hasLifecycleOwner &&
-        (runtimeStatus === "error" ||
-          (runtimeStatus === "ready" && initial.engineState.status === "idle"))
-      ) {
-        retriedFromGeneration =
-          initial.lifecycle.runtimeState?.generation ?? null;
-        engineHost.retryLifecycle();
-      }
+      const retriedFromGeneration = kickOffRustEngineRecovery(
+        initial,
+        engineHost,
+      );
       return waitForRustEngineIdentityReady({
         engineHost,
         mountedRef,

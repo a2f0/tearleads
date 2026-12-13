@@ -37,6 +37,7 @@ export type AppEngineRuntimeMode = "legacy" | "rust-engine";
 
 export interface AppRuntimeLifecycleContextValue {
   readonly mode: AppEngineRuntimeMode;
+  readonly reopen: () => void;
   readonly retry: () => void;
   readonly state: AppRuntimeState;
 }
@@ -367,6 +368,33 @@ function useDefaultPhaseSettlement(params: {
   ]);
 }
 
+function useLifecycleRecoveryControls(
+  dispatch: (event: AppRuntimeEvent) => void,
+  mode: AppEngineRuntimeMode,
+  refs: BridgeDynamicRefs,
+  stateRef: MutableRefObject<AppRuntimeState>,
+): { readonly reopen: () => void; readonly retry: () => void } {
+  const reopen = useCallback(() => {
+    if (
+      mode === "rust-engine" &&
+      stateRef.current.status === "ready" &&
+      refs.signingFingerprint.current !== null
+    ) {
+      dispatch({ type: "identity-switched" });
+    }
+  }, [dispatch, mode, refs, stateRef]);
+
+  const retry = useCallback(() => {
+    if (mode !== "rust-engine") return;
+    dispatch({
+      hasIdentity: refs.signingFingerprint.current !== null,
+      type: "retry",
+    });
+  }, [dispatch, mode, refs]);
+
+  return { reopen, retry };
+}
+
 /**
  * Coordinates the top-level Rust `AppRuntimeMachine` with `EngineProvider.open()`
  * / `close()`, session restore settlement, and bootstrap completion.
@@ -455,25 +483,15 @@ export function useAppRuntimeEngineBridge(
     systemBootstrapStatus: input.systemBootstrapStatus,
   });
 
-  const retry = useCallback(() => {
-    if (mode !== "rust-engine") {
-      return;
-    }
-    const hasIdentity = refs.signingFingerprint.current !== null;
-    if (stateRef.current.status === "ready" && hasIdentity) {
-      // Reopen the Rust engine when `clearWorker()` closed the host client
-      // directly while keeping the same signing fingerprint.
-      dispatch({ type: "identity-switched" });
-      return;
-    }
-    dispatch({
-      hasIdentity,
-      type: "retry",
-    });
-  }, [dispatch, mode, refs]);
+  const { reopen, retry } = useLifecycleRecoveryControls(
+    dispatch,
+    mode,
+    refs,
+    stateRef,
+  );
 
   return useMemo<AppRuntimeLifecycleContextValue>(
-    () => ({ mode, retry, state }),
-    [mode, retry, state],
+    () => ({ mode, reopen, retry, state }),
+    [mode, reopen, retry, state],
   );
 }

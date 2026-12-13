@@ -428,6 +428,7 @@ test("useAppRuntimeEngineBridge handles delayed client commit and logs close() r
       open,
       publishLifecycle: noop,
       purgeIdentityDatabase: noopAsync,
+      reopenLifecycle: noop,
       retryLifecycle: noop,
       state: hostState,
       subscribeHostState: () => noop,
