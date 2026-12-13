@@ -158,8 +158,11 @@ there, then update the root catalog commit pin and run `bun install`. The
 contract test in
 [`continuitySeed.test.ts`](../packages/app/src/document-types/continuity/continuitySeed.test.ts)
 checks that the pinned data yields every document, title, and image the
-screenshot run asserts on, and the CLI's seed tests write it to an API and read
-it back from a fresh device. Tracker `rows` go through `addRow`; repeated
+screenshot run asserts on, and the Rust CLI live-API suite
+([`live_api_cli.rs`](../packages/core/crates/tearleads-cli/tests/live_api_cli.rs),
+run by `bun run test:rust-live-api`) writes a dataset to a live API and reads it
+back with `verify-seed` from a fresh ephemeral database. Tracker `rows` go
+through `addRow`; repeated
 `equipment-photos` entries append independent images, while single-image
 attachment slots reject duplicates.
 

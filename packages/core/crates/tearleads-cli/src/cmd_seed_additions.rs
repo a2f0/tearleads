@@ -2,14 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use tearleads_client::ports::{ClockPort, StoragePort};
-use tearleads_client::repos::documents::{get_document, list_document_container_links};
-use tearleads_client::repos::history::get_history_checkpoint;
+use loro::PeerID;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::documents::{
+    DocumentSyncFailure, get_document, list_document_container_links,
+};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::document_shape::{
     list_document_rows, read_document_text, read_raw_structured_fields,
 };
-use tearleads_engine::crdt::{decode_base64, import_snapshot};
 use tearleads_engine::seed::deterministic::{
     derive_member_recovery_key, derive_stable_document_id, seed_folder_id, seed_local_id,
 };
@@ -17,11 +19,13 @@ use tearleads_engine::seed::documents::{
     ContinuityFolder, append_note_addition, pending_file_addition,
 };
 use tearleads_engine::seed::spec::SeedFileAddition;
+use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::targets::TargetName;
 
-use crate::cmd_seed_additions_doc::apply_one_member_task;
+use crate::cmd_seed_additions_doc::{apply_one_member_task, refresh_owner_collaborative_docs};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::online_sync_keys::SyncKeyContext;
@@ -70,18 +74,50 @@ pub(crate) enum PendingMemberTask {
 
 /// Applies any missing collaborative member note/file additions on shared
 /// Continuity folders, signing in once per author with an ephemeral store.
-pub(crate) fn apply_online_member_additions<F: HttpPortFactory, I: CliIo>(
-    owner_db: &mut impl StoragePort,
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_online_member_additions<
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    F: HttpPortFactory,
+    I: CliIo,
+>(
+    store: &mut NativeAccountStore,
+    owner_client: &mut SyncHttpClient<'_, H, K>,
+    owner_keys: &mut SyncKeyContext,
+    own_peer_id: PeerID,
     http_factory: &F,
     scope: &MemberAdditionsScope<'_>,
     folders: &[ContinuityFolder],
+    now_iso: &str,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<MemberAdditionsReport, CliError> {
+    let mut targets: BTreeMap<String, (String, String)> = BTreeMap::new();
+    collect_collaborative_doc_targets(
+        store.db_mut(),
+        scope.owner_root_id,
+        scope.owner_root_id,
+        scope.owner_signing_sk,
+        scope.dataset_sha256,
+        folders,
+        &mut targets,
+    )?;
+    refresh_owner_collaborative_docs(
+        store,
+        owner_client,
+        owner_keys,
+        own_peer_id,
+        scope.owner_org_id,
+        &targets,
+        now_iso,
+        tracer,
+    )?;
+
     let mut tasks_by_author: BTreeMap<String, Vec<PendingMemberTask>> = BTreeMap::new();
     let mut moved_docs = 0_usize;
     collect_pending_additions(
-        owner_db,
+        store.db_mut(),
+        own_peer_id,
         scope.owner_root_id,
         scope.owner_root_id,
         scope.owner_signing_sk,
@@ -114,9 +150,74 @@ pub(crate) fn apply_online_member_additions<F: HttpPortFactory, I: CliIo>(
     Ok(report)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn collect_pending_additions<S: StoragePort + ?Sized>(
+fn collect_collaborative_doc_targets<S: StoragePort + ?Sized>(
     owner_db: &mut S,
+    owner_root_id: &str,
+    parent_id: &str,
+    owner_signing_sk: &[u8],
+    dataset_sha256: &str,
+    folders: &[ContinuityFolder],
+    out: &mut BTreeMap<String, (String, String)>,
+) -> Result<(), CliError> {
+    for folder in folders {
+        let folder_id = seed_folder_id(owner_signing_sk, parent_id, &folder.name)?;
+        if !folder_is_in_expected_parent(owner_db, &folder_id, parent_id)? {
+            continue;
+        }
+        let doc_keys = folder
+            .notes
+            .iter()
+            .filter(|n| !n.additions.is_empty())
+            .map(|n| n.document.key.as_str())
+            .chain(
+                folder
+                    .files
+                    .iter()
+                    .filter(|f| !f.additions.is_empty())
+                    .map(|f| f.document.key.as_str()),
+            );
+        for key in doc_keys {
+            let local_id = seed_local_id(owner_signing_sk, owner_root_id, dataset_sha256, key)?;
+            let Some(doc_row) = get_document(owner_db, DOCUMENTS_APP_KIND, &local_id)? else {
+                continue;
+            };
+            if matches!(
+                doc_row.sync_failure,
+                DocumentSyncFailure::RemotelyPurged { .. }
+            ) {
+                continue;
+            }
+            let doc_id = derive_stable_document_id(&local_id);
+            let _ = out.insert(doc_id, (folder_id.clone(), local_id));
+        }
+        collect_collaborative_doc_targets(
+            owner_db,
+            owner_root_id,
+            &folder_id,
+            owner_signing_sk,
+            dataset_sha256,
+            &folder.folders,
+            out,
+        )?;
+    }
+    Ok(())
+}
+
+fn folder_is_in_expected_parent<S: StoragePort + ?Sized>(
+    owner_db: &mut S,
+    folder_id: &str,
+    expected_parent_id: &str,
+) -> Result<bool, CliError> {
+    let Some(folder_row) = get_container(owner_db, folder_id)? else {
+        return Ok(false);
+    };
+    Ok(folder_row.parent_id.as_deref() == Some(expected_parent_id))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
+    owner_db: &mut S,
+    own_peer_id: PeerID,
     owner_root_id: &str,
     parent_id: &str,
     owner_signing_sk: &[u8],
@@ -127,6 +228,9 @@ fn collect_pending_additions<S: StoragePort + ?Sized>(
 ) -> Result<(), CliError> {
     for folder in folders {
         let folder_id = seed_folder_id(owner_signing_sk, parent_id, &folder.name)?;
+        if !folder_is_in_expected_parent(owner_db, &folder_id, parent_id)? {
+            continue;
+        }
         for note in &folder.notes {
             if note.additions.is_empty() {
                 continue;
@@ -138,8 +242,14 @@ fn collect_pending_additions<S: StoragePort + ?Sized>(
                 &note.document.key,
             )?;
             let doc_id = derive_stable_document_id(&local_id);
-            let Some(doc) =
-                load_owner_doc_in_folder(owner_db, &local_id, &doc_id, &folder_id, moved_docs)?
+            let Some(doc) = load_owner_doc_in_folder(
+                owner_db,
+                own_peer_id,
+                &local_id,
+                &doc_id,
+                &folder_id,
+                moved_docs,
+            )?
             else {
                 continue;
             };
@@ -157,51 +267,20 @@ fn collect_pending_additions<S: StoragePort + ?Sized>(
                 }
             }
         }
-        for file in &folder.files {
-            if file.additions.is_empty() {
-                continue;
-            }
-            let local_id = seed_local_id(
-                owner_signing_sk,
-                owner_root_id,
-                dataset_sha256,
-                &file.document.key,
-            )?;
-            let doc_id = derive_stable_document_id(&local_id);
-            let Some(doc) =
-                load_owner_doc_in_folder(owner_db, &local_id, &doc_id, &folder_id, moved_docs)?
-            else {
-                continue;
-            };
-            let fields: BTreeMap<String, String> = read_raw_structured_fields(&doc)
-                .into_iter()
-                .filter_map(|(k, v)| match v {
-                    tearleads_client::projectors::RawFieldValue::String(s) => Some((k, s)),
-                    _ => None,
-                })
-                .collect();
-            let rows: Vec<BTreeMap<String, String>> = list_document_rows(&doc)
-                .into_iter()
-                .map(|r| r.fields)
-                .collect();
-            for (idx, add) in file.additions.iter().enumerate() {
-                let later = file.additions.get(idx + 1..).unwrap_or(&[]);
-                if pending_file_addition(&fields, &rows, add, later).is_some() {
-                    out.entry(add.author.clone())
-                        .or_default()
-                        .push(PendingMemberTask::File {
-                            folder_id: folder_id.clone(),
-                            local_id: local_id.clone(),
-                            document_id: doc_id.clone(),
-                            addition: add.clone(),
-                            later: later.to_vec(),
-                            addition_idx: idx,
-                        });
-                }
-            }
-        }
+        collect_folder_file_additions(
+            owner_db,
+            own_peer_id,
+            owner_root_id,
+            &folder_id,
+            owner_signing_sk,
+            dataset_sha256,
+            &folder.files,
+            out,
+            moved_docs,
+        )?;
         collect_pending_additions(
             owner_db,
+            own_peer_id,
             owner_root_id,
             &folder_id,
             owner_signing_sk,
@@ -214,14 +293,85 @@ fn collect_pending_additions<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn collect_folder_file_additions<S: StoragePort + ?Sized>(
+    owner_db: &mut S,
+    own_peer_id: PeerID,
+    owner_root_id: &str,
+    folder_id: &str,
+    owner_signing_sk: &[u8],
+    dataset_sha256: &str,
+    files: &[tearleads_engine::seed::documents::ContinuityFolderFile],
+    out: &mut BTreeMap<String, Vec<PendingMemberTask>>,
+    moved_docs: &mut usize,
+) -> Result<(), CliError> {
+    for file in files {
+        if file.additions.is_empty() {
+            continue;
+        }
+        let local_id = seed_local_id(
+            owner_signing_sk,
+            owner_root_id,
+            dataset_sha256,
+            &file.document.key,
+        )?;
+        let doc_id = derive_stable_document_id(&local_id);
+        let Some(doc) = load_owner_doc_in_folder(
+            owner_db,
+            own_peer_id,
+            &local_id,
+            &doc_id,
+            folder_id,
+            moved_docs,
+        )?
+        else {
+            continue;
+        };
+        let fields: BTreeMap<String, String> = read_raw_structured_fields(&doc)
+            .into_iter()
+            .filter_map(|(k, v)| match v {
+                tearleads_client::projectors::RawFieldValue::String(s) => Some((k, s)),
+                _ => None,
+            })
+            .collect();
+        let rows: Vec<BTreeMap<String, String>> = list_document_rows(&doc)
+            .into_iter()
+            .map(|r| r.fields)
+            .collect();
+        for (idx, add) in file.additions.iter().enumerate() {
+            let later = file.additions.get(idx + 1..).unwrap_or(&[]);
+            if pending_file_addition(&fields, &rows, add, later).is_some() {
+                out.entry(add.author.clone())
+                    .or_default()
+                    .push(PendingMemberTask::File {
+                        folder_id: folder_id.to_owned(),
+                        local_id: local_id.clone(),
+                        document_id: doc_id.clone(),
+                        addition: add.clone(),
+                        later: later.to_vec(),
+                        addition_idx: idx,
+                    });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn load_owner_doc_in_folder<S: StoragePort + ?Sized>(
     owner_db: &mut S,
+    own_peer_id: PeerID,
     local_id: &str,
     doc_id: &str,
     folder_id: &str,
     moved_docs: &mut usize,
 ) -> Result<Option<loro::LoroDoc>, CliError> {
-    if get_document(owner_db, DOCUMENTS_APP_KIND, local_id)?.is_none() {
+    let Some(doc_row) = get_document(owner_db, DOCUMENTS_APP_KIND, local_id)? else {
+        return Ok(None);
+    };
+    if matches!(
+        doc_row.sync_failure,
+        DocumentSyncFailure::RemotelyPurged { .. }
+    ) {
         return Ok(None);
     }
     let links = list_document_container_links(owner_db, doc_id)?;
@@ -229,16 +379,9 @@ fn load_owner_doc_in_folder<S: StoragePort + ?Sized>(
         *moved_docs += 1;
         return Ok(None);
     }
-    let Some(cp) = get_history_checkpoint(owner_db, DOCUMENTS_APP_KIND, local_id)? else {
-        return Ok(None);
-    };
-    let doc = loro::LoroDoc::new();
-    import_snapshot(
-        &doc,
-        &decode_base64(&cp.snapshot).map_err(|e| CliError::Runtime(e.to_string()))?,
-    )
-    .map_err(|e| CliError::Runtime(e.to_string()))?;
-    Ok(Some(doc))
+    let recon =
+        reconstruct_document_from_storage(owner_db, DOCUMENTS_APP_KIND, local_id, own_peer_id)?;
+    Ok(Some(recon.doc))
 }
 
 fn run_member_tasks<F: HttpPortFactory, I: CliIo>(

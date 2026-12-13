@@ -45,7 +45,7 @@ use crate::runner::run_cli;
 use crate::test_support::{MockIo, argv};
 use crate::trace::Tracer;
 
-struct LiveOriginHttpFactory(String);
+pub(crate) struct LiveOriginHttpFactory(pub(crate) String);
 
 impl HttpPortFactory for LiveOriginHttpFactory {
     type Port = NativeHttpPort;
@@ -60,10 +60,10 @@ impl HttpPortFactory for LiveOriginHttpFactory {
     }
 }
 
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
@@ -82,7 +82,7 @@ impl Drop for TempDir {
     }
 }
 
-fn unique_phrase(tag: u8) -> String {
+pub(crate) fn unique_phrase(tag: u8) -> String {
     let mut entropy = [tag; 32];
     entropy[0..4].copy_from_slice(&std::process::id().to_le_bytes());
     let nanos = SystemTime::now()

@@ -1,8 +1,9 @@
 //! Single-document pull, edit, and delta push helpers for collaborative
 //! member additions during `tearleads seed --roster`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use loro::PeerID;
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::repos::documents::get_document;
@@ -355,4 +356,70 @@ fn build_member_push_frontier(
         processed_through_update_id: None,
         pull_cursor: None,
     })
+}
+
+/// Pulls remote updates for collaborative docs in unmoved seeded folders via the
+/// owner's open session so persistent-store reruns see existing member additions
+/// (and remote moves) without signing in each member again.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refresh_owner_collaborative_docs<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    store: &mut NativeAccountStore,
+    owner_client: &mut SyncHttpClient<'_, H, K>,
+    owner_keys: &mut SyncKeyContext,
+    own_peer_id: PeerID,
+    owner_org_id: &str,
+    targets: &BTreeMap<String, (String, String)>,
+    now_iso: &str,
+    tracer: &Tracer,
+) -> Result<(), CliError> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let doc_ids: Vec<String> = targets.keys().cloned().collect();
+    let batch =
+        query_document_writer_projections(owner_client, &doc_ids, &mut owner_keys.held_citations)?;
+    let crypto = PureRustBulkCrypto;
+    for (idx, item) in batch.results.into_iter().enumerate() {
+        match item {
+            DecodedDocumentProjectionItem::Projection {
+                document_id,
+                projection,
+            } => {
+                let Some((folder_id, local_id)) = targets.get(&document_id) else {
+                    continue;
+                };
+                let _ = sync_single_document_projection(
+                    owner_keys,
+                    store,
+                    owner_client,
+                    crypto,
+                    &SyncSingleDocInput {
+                        app_kind: DOCUMENTS_APP_KIND,
+                        local_id,
+                        document_id: &document_id,
+                        organization_id: owner_org_id,
+                        primary_container_id: folder_id,
+                        own_peer_id,
+                        projection: &projection,
+                        include_blobs: false,
+                        now_iso,
+                        doc_index: idx + 1,
+                    },
+                    tracer,
+                )?;
+            }
+            DecodedDocumentProjectionItem::Failure { failure, .. }
+                if failure.status == 404 || failure.status == 410 => {}
+            DecodedDocumentProjectionItem::Failure {
+                document_id,
+                failure,
+            } => {
+                return Err(CliError::Runtime(format!(
+                    "failed to refresh seeded document {document_id} (HTTP {}): {}",
+                    failure.status, failure.error
+                )));
+            }
+        }
+    }
+    Ok(())
 }

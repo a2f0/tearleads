@@ -186,8 +186,12 @@ fn fs_seed_asset_source_discovers_pinned_and_custom_datasets_and_rejects_travers
     // Rejects missing explicit directory.
     let missing = tmp.path().join("does-not-exist");
     assert!(FsSeedAssetSource::discover(Some(&missing)).is_err());
+    Ok(())
+}
 
-    // Discovers and validates the real pinned `@a2f0/continuity` package in the workspace.
+#[test]
+#[ignore = "requires workspace node_modules/@a2f0/continuity; run via `bun run test:rust-live-api`"]
+fn fs_seed_asset_source_discovers_pinned_workspace_continuity_package() -> Result<(), CliError> {
     let mut pinned = FsSeedAssetSource::discover(None)?;
     let assets = load_continuity_assets(&mut pinned)?;
     assert_eq!(assets.spec.schema_version, 8);

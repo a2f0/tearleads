@@ -146,13 +146,14 @@ Some of that cost is deliberate:
   implies `--isolate` and cost about 2.4 times the CPU for the SDK, 1.5 times
   for the app, and 2 times for the API (880 s wall).
 - **Split the long suites across CI runners.** On CI, the API and app suites
-  run in three Bun shards each, the client SDK and bob-and-alice suites in two
-  each, and the CLI in five, so no job carries a whole suite. The CLI suite (33
-  files, about 15-19 minutes serially on CI) used to run inside `Build and test`
-  and was the whole critical path of that job. Its shards still run one file at
-  a time: each seed e2e file runs the whole Continuity seed against an
-  in-process API, and their timeouts allow about three times a file's usual CI
-  time ([#3174](https://github.com/a2f0/tearleads/pull/3174)). API shards keep
+  run in three Bun shards each, and the client SDK and bob-and-alice suites in
+  two each (historically the Bun CLI also ran in five shards before moving to
+  native Rust in `tearleads-cli`), so no job carries a whole suite. The old Bun
+  CLI suite (33 files, about 15-19 minutes serially on CI) used to run inside
+  `Build and test` and was the whole critical path of that job. Its shards ran
+  one file at a time: each seed e2e file ran the whole Continuity seed against
+  an in-process API, and their timeouts allowed about three times a file's usual
+  CI time ([#3174](https://github.com/a2f0/tearleads/pull/3174)). API shards keep
   two workers: with `--parallel=4`, four PGlite workers on one 4-vCPU runner
   pushed a test that takes 3.3 s of its 5 s budget on main past the limit. The
   bob-and-alice scenarios run in four isolated workers (each boots its own

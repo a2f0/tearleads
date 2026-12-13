@@ -42,7 +42,7 @@ afterAll(() => rmSync(root, { force: true, recursive: true }));
 
 describe("runRustCli.sh", () => {
   test("honors TEARLEADS_CLI_BIN, preserves caller cwd, and forwards arguments verbatim", () => {
-    const { PWD: _inherited, ...env } = process.env;
+    const { INIT_CWD: _initCwd, PWD: _inherited, ...env } = process.env;
     const result = Bun.spawnSync(
       ["sh", SCRIPT, "backup", "My File.tbu", "--name=-dash", "--trace"],
       {
@@ -56,6 +56,21 @@ describe("runRustCli.sh", () => {
     expect(result.stdout.toString().trim().split("\n")).toEqual([
       `cwd=${caller}`,
       "args=[backup][My File.tbu][--name=-dash][--trace]",
+    ]);
+  });
+
+  test("restores INIT_CWD when invoked from the repo root via bun run", () => {
+    const { PWD: _inherited, ...env } = process.env;
+    const result = Bun.spawnSync(["sh", SCRIPT, "backup", "out.tbu"], {
+      cwd: REPO_ROOT,
+      env: { ...env, INIT_CWD: caller, TEARLEADS_CLI_BIN: fakeCli },
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString().trim().split("\n")).toEqual([
+      `cwd=${caller}`,
+      "args=[backup][out.tbu]",
     ]);
   });
 

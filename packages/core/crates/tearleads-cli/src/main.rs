@@ -54,6 +54,8 @@ mod cli_fs_tests;
 #[cfg(test)]
 mod cli_live_keepass_auth_tests;
 #[cfg(test)]
+mod cli_live_seed_persistence_tests;
+#[cfg(test)]
 mod cli_online_sync_failure_tests;
 #[cfg(test)]
 mod cli_online_sync_tests;

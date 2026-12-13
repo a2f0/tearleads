@@ -122,8 +122,9 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             )?;
             let additions = maybe_apply_member_additions(
                 &mut store,
+                client,
+                &mut account,
                 http_factory,
-                &account,
                 &params,
                 tracer,
                 inner_io,
@@ -237,7 +238,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
     };
 
     let mut held_citations = std::mem::take(&mut account.keys.held_citations);
-    invoke_seed_online_engine(
+    let seed_res = invoke_seed_online_engine(
         store,
         client,
         &mut admin_client,
@@ -252,7 +253,9 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         http_factory,
         tracer,
         inner_io,
-    )
+    );
+    account.keys.held_citations = held_citations;
+    seed_res
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -337,10 +340,16 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
     store: &mut tearleads_host::account_store::NativeAccountStore,
+    client: &mut tearleads_engine::sync::http::SyncHttpClient<
+        '_,
+        TracingHttpPort<F::Port>,
+        NativeClock,
+    >,
+    account: &mut crate::sync_transfer::PersonalAccountContext,
     http_factory: &F,
-    account: &crate::sync_transfer::PersonalAccountContext,
     params: &SeedSessionParams<'_>,
     tracer: &Tracer,
     inner_io: &mut I,
@@ -360,10 +369,14 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
     };
     tracer.span("apply member additions", || {
         apply_online_member_additions(
-            store.db_mut(),
+            store,
+            client,
+            &mut account.keys,
+            account.own_peer_id,
             http_factory,
             &additions_scope,
             params.folders_spec,
+            params.now_iso,
             tracer,
             inner_io,
         )

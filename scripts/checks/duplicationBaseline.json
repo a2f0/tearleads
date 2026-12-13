@@ -269,7 +269,7 @@
     "packages/client-sdk/test/helpers/data": 1022,
     "packages/client-sdk/test/helpers/workflows": 1031,
     "packages/core/crates/tearleads-bench/src": 117,
-    "packages/core/crates/tearleads-cli/src": 2125,
+    "packages/core/crates/tearleads-cli/src": 2133,
     "packages/core/crates/tearleads-cli/src/keepass": 158,
     "packages/core/crates/tearleads-client/src": 125,
     "packages/core/crates/tearleads-client/src/backup": 317,
