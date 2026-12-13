@@ -42,7 +42,9 @@ interface DevicePairingAndRecoveryActionsInput {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
-  readonly getEngineClient?: (() => EngineClient | null) | undefined;
+  readonly getEngineClient?:
+    | ((expectedSigningFingerprint?: string) => EngineClient | null)
+    | undefined;
   readonly localPersistence?: LocalIdentityRepository | null | undefined;
   readonly onIdentitiesChanged?:
     | ((identities: readonly LocalIdentitySummary[]) => void)
@@ -219,7 +221,8 @@ async function runCompleteDevicePairing(input: {
     await deps.ensureIdentityDatabaseReady(input.signingFingerprint);
     const finishOptions: FinishDevicePairingOptions | undefined =
       options?.twoFactor ? { twoFactor: options.twoFactor } : undefined;
-    const activeEngineClient = deps.getEngineClient?.() ?? null;
+    const activeEngineClient =
+      deps.getEngineClient?.(input.signingFingerprint) ?? null;
     const outcome = activeEngineClient
       ? await finishEngineDevicePairing(
           activeEngineClient,
@@ -369,7 +372,7 @@ async function runSeedPhraseRecovery(input: {
         ? options.descriptor
         : await input.detectDeviceDescriptor(),
   };
-  const activeEngineClient = input.getEngineClient?.() ?? null;
+  const activeEngineClient = input.getEngineClient?.(fingerprint) ?? null;
   const outcome = activeEngineClient
     ? await recoverEngineWithSeedPhrase(
         activeEngineClient,

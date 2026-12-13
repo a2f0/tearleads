@@ -4,7 +4,7 @@ import {
   Tearleads,
 } from "@tearleads/client-sdk";
 import { type MutableRefObject, useCallback, useMemo } from "react";
-import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthActions";
+import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthSessionHelpers";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 import {
   logIdentityTransitionPhase,
@@ -143,6 +143,7 @@ function useIdentitySwitchDependencies(
     onIdentitiesChanged,
     persistSessionBeforeIdentityTransition,
     setTransitionInFlight,
+    skipLegacyDatabaseBootstrap,
     tearleads,
     transitionInFlightRef,
   } = input;
@@ -157,6 +158,7 @@ function useIdentitySwitchDependencies(
       onIdentitiesChanged,
       persistSessionBeforeIdentityTransition,
       setTransitionInFlight,
+      skipLegacyDatabaseBootstrap,
       tearleads,
       transitionInFlightRef,
     }),
@@ -170,6 +172,7 @@ function useIdentitySwitchDependencies(
       onIdentitiesChanged,
       persistSessionBeforeIdentityTransition,
       setTransitionInFlight,
+      skipLegacyDatabaseBootstrap,
       tearleads,
       transitionInFlightRef,
     ],
@@ -248,6 +251,26 @@ async function validateIdentityKeyPackage(
   }
 }
 
+async function bootstrapImportedIdentityRoot(
+  dependencies: IdentitySwitchDependencies,
+  signingFingerprint: string,
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (dependencies.skipLegacyDatabaseBootstrap) {
+    const activeEngineClient =
+      dependencies.getEngineClient?.(signingFingerprint) ?? null;
+    if (activeEngineClient) {
+      await bootstrapEngineLocalRootContainer(
+        activeEngineClient,
+        dependencies.tearleads,
+        isCurrent,
+      );
+    }
+    return;
+  }
+  await dependencies.tearleads.session.bootstrapLocalRootContainer();
+}
+
 export function useImportLocalIdentity(
   input: IdentitySwitchDependencies,
 ): (keyPackage: unknown) => Promise<boolean> {
@@ -295,17 +318,12 @@ export function useImportLocalIdentity(
             localPersistence
               ? localPersistence.upsert(target)
               : Promise.resolve([]),
-          async () => {
-            const activeEngineClient = dependencies.getEngineClient?.() ?? null;
-            if (activeEngineClient) {
-              await bootstrapEngineLocalRootContainer(
-                activeEngineClient,
-                tearleads,
-              );
-              return;
-            }
-            await tearleads.session.bootstrapLocalRootContainer();
-          },
+          () =>
+            bootstrapImportedIdentityRoot(
+              dependencies,
+              target.signingFingerprint,
+              () => generationIdRef.current === generationId,
+            ),
         );
         if (imported) {
           tearleads.log(

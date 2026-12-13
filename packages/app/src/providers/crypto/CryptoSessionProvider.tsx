@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useOptionalEngineHost } from "../engine/EngineProvider";
+import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
@@ -354,10 +355,20 @@ export function CryptoSessionProvider({ children }: PropsWithChildren) {
     signingFingerprint,
   });
 
+  const activeEngineClient = resolveReadyEngineClientForIdentity(
+    engineHost
+      ? {
+          engineState: engineHost.state,
+          lifecycle: engineHost.lifecycleSnapshot,
+        }
+      : null,
+    signingFingerprint,
+  );
+
   const sessionRestoreSettled = useCryptoSessionPersistenceAndBootstrap({
     dbClient,
     dbStatus,
-    engineClient: engineHost?.client ?? null,
+    engineClient: activeEngineClient,
     ensureIdentityDatabaseReady,
     localIdentities,
     localSessionPersistence,

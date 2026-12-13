@@ -123,6 +123,17 @@ const membershipsListenersByClient = new WeakMap<
   Set<(memberships: ReadonlyArray<OrganizationMembership>) => void>
 >();
 
+const cachedMembershipsByClient = new WeakMap<
+  EngineClient,
+  ReadonlyArray<OrganizationMembership>
+>();
+
+export function getCachedEngineUserOrganizations(
+  client: EngineClient,
+): ReadonlyArray<OrganizationMembership> | null {
+  return cachedMembershipsByClient.get(client) ?? null;
+}
+
 export function subscribeEngineUserOrganizations(
   client: EngineClient,
   listener: (memberships: ReadonlyArray<OrganizationMembership>) => void,
@@ -155,6 +166,7 @@ export async function refreshEngineUserOrganizations(
   client: EngineClient,
 ): Promise<OrganizationMembership[]> {
   const memberships = await listEngineUserOrganizations(client);
+  cachedMembershipsByClient.set(client, memberships);
   const listeners = membershipsListenersByClient.get(client);
   if (listeners) {
     for (const listener of Array.from(listeners)) {

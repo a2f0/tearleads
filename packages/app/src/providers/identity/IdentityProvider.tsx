@@ -25,6 +25,7 @@ import {
 } from "../crypto/localCryptoSessionPersistence";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useOptionalEngineHost } from "../engine/EngineProvider";
+import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
@@ -111,7 +112,9 @@ interface IdentityProviderActionsInput {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
-  readonly getEngineClient: () => EngineClient | null;
+  readonly getEngineClient: (
+    expectedSigningFingerprint?: string,
+  ) => EngineClient | null;
   readonly localPersistence: ReturnType<typeof useLocalIdentityPersistence>;
   readonly localIdentityNamespace: string | null;
   readonly onIdentitiesChanged: (
@@ -140,6 +143,7 @@ function useLocalIdentitySwitcherActions(
     persistSessionBeforeIdentityTransition:
       input.persistSessionBeforeIdentityTransition,
     setTransitionInFlight: input.setTransitionInFlight,
+    skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
     tearleads: input.tearleads,
     transitionInFlightRef: input.transitionInFlightRef,
   };
@@ -178,10 +182,10 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
     tearleads,
   );
   const generateKey = useGenerateKey({
+    clearDatabase: input.clearDatabaseForIdentitySwitch,
     ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
     generationIdRef: input.generationIdRef,
     generationInFlight: input.generationInFlight,
-    getEngineClient: input.getEngineClient,
     persistLocalIdentity,
     skipLegacyDatabaseBootstrap: input.skipLegacyDatabaseBootstrap,
     tearleads,
@@ -340,15 +344,21 @@ function usePersistCurrentSession(input: {
   }, [expectedFingerprint, localPersistence, tearleads]);
 }
 
+function useEngineClientGetter() {
+  const engineHost = useOptionalEngineHost();
+  return useCallback(
+    (expectedSigningFingerprint?: string): EngineClient | null =>
+      resolveReadyEngineClientForIdentity(
+        engineHost?.getHostSnapshot(),
+        expectedSigningFingerprint,
+      ),
+    [engineHost],
+  );
+}
+
 export function IdentityProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
-  const engineHost = useOptionalEngineHost();
-  const getEngineClient = useCallback((): EngineClient | null => {
-    const engineState = engineHost?.getHostSnapshot().engineState;
-    return engineState?.status === "ready"
-      ? engineState.client
-      : (engineHost?.client ?? null);
-  }, [engineHost]);
+  const getEngineClient = useEngineClientGetter();
   const {
     status: databaseStatus,
     rustEngineBacked,

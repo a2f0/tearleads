@@ -22,7 +22,12 @@ function membership(leaveRequestedAt: string | null): OrganizationMembership {
 }
 
 function runtimeIn(domainScope: object): RuntimeSnapshot {
-  return { state: { domainScope } } as unknown as RuntimeSnapshot;
+  return {
+    auth: { isAuthenticated: true },
+    infra: { dbStatus: "ready" },
+    state: { domainScope, online: true },
+    util: { logError: () => undefined },
+  } as unknown as RuntimeSnapshot;
 }
 
 test("a leave request that settles after an identity switch changes nothing", async () => {

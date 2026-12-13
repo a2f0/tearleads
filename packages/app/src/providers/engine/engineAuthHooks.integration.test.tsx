@@ -1,12 +1,12 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   createEngineClient,
-  createMemoryBlobStore,
   type EngineTransportPushHandlers,
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import {
+  createRustEngineHostConfigForTest,
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
@@ -282,21 +282,12 @@ test("useVaultReady, useRegisterCurrentIdentity, and useLegalTermsRequirement un
     return null;
   }
 
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "https://api.example.test",
-    createBlobStore: () => createMemoryBlobStore(),
-    createEngineClient: () =>
-      openWasmEngineClientForTest({
-        migrate: false,
-        runtimePeerSeed: "wave7b-auth-hooks-peer",
-      }),
-    disableLocalIdentityPersistence: true,
-    storagePersistence: {
-      databasePersistence: "memory",
-      requestPersistentStorage: false,
-    },
-    wsUrl: "wss://api.example.test/events",
-  });
+  const hostConfig = createRustEngineHostConfigForTest(() =>
+    openWasmEngineClientForTest({
+      migrate: false,
+      runtimePeerSeed: "wave7b-auth-hooks-peer",
+    }),
+  );
 
   const agreements = createLegalTermsAgreementStore(null);
   const view = render(
@@ -331,4 +322,120 @@ test("useVaultReady, useRegisterCurrentIdentity, and useLegalTermsRequirement un
   );
 
   view.unmount();
+});
+
+test("fresh client ignores pre-existing syncStatus result and drains secrets on abort", async () => {
+  const pushRef: { current: EngineTransportPushHandlers | null } = {
+    current: null,
+  };
+  const claimedTokens: Array<{
+    readonly claimToken: string;
+    readonly workflowId: number;
+  }> = [];
+  const preExistingResult = {
+    data: { stale: true },
+    kind: "remoteAuthWorkflow" as const,
+    ok: true as const,
+    operation: "twoFactorStatus",
+    requestId: null,
+  };
+  const client = createEngineClient({
+    async close() {},
+    async execute(command) {
+      if (command.method === "syncStatus") {
+        return {
+          kind: "syncStatus",
+          status: makeBaseSyncStatus({ lastWorkflowResult: preExistingResult }),
+        };
+      }
+      if (command.method === "takeRemoteWorkflowResult") {
+        claimedTokens.push({
+          claimToken: command.claimToken,
+          workflowId: command.workflowId,
+        });
+        return {
+          kind: "remoteWorkflowResult",
+          result: { found: false, workflowId: command.workflowId },
+        };
+      }
+      if (command.method === "remoteAuthWorkflow") {
+        if (command.input.operation === "twoFactorStatus") {
+          queueMicrotask(() => {
+            pushRef.current?.onSyncStatus?.(
+              makeBaseSyncStatus({
+                lastWorkflowResult: {
+                  ...preExistingResult,
+                  data: { fresh: true },
+                },
+              }),
+            );
+          });
+          return {
+            kind: "syncStatus",
+            status: makeBaseSyncStatus({
+              lastWorkflowResult: preExistingResult,
+            }),
+          };
+        }
+        return {
+          kind: "syncStatus",
+          status: makeBaseSyncStatus({ pendingHttpRequestId: 777 }),
+        };
+      }
+      return { kind: "closed" };
+    },
+    subscribePushEvents(handlers) {
+      pushRef.current = handlers;
+      return () => {
+        pushRef.current = null;
+      };
+    },
+  });
+
+  try {
+    // 1. Fresh client must seed prior from syncStatus and wait for fresh push.
+    const first = await runEngineRemoteAuthWorkflow(client, {
+      operation: "twoFactorStatus",
+    });
+    expect(first).toEqual({ fresh: true });
+
+    // 2. Aborting a workflow with a claimToken drains stashed secrets when late completion lands.
+    const controller = new AbortController();
+    const pending = runEngineRemoteAuthWorkflow(
+      client,
+      {
+        claimToken: "secret-claim-777",
+        operation: "twoFactorSetup",
+        rootSigningPublicKeyBase64: "pub",
+        rootSigningSecretKeyBase64: "sec",
+      },
+      { signal: controller.signal },
+    );
+    queueMicrotask(() => controller.abort());
+    await expect(pending).rejects.toThrow("aborted");
+
+    // Simulate late HTTP completion announcing a stashed sensitive payload.
+    pushRef.current?.onSyncStatus?.(
+      makeBaseSyncStatus({
+        lastWorkflowResult: {
+          data: { setupChallenge: "c" },
+          kind: "remoteAuthWorkflow",
+          ok: true,
+          operation: "twoFactorSetup",
+          requestId: 777,
+          sensitiveResultAvailable: true,
+        },
+        pendingHttpRequestId: null,
+      }),
+    );
+    await waitFor(() => {
+      expect(claimedTokens.length).toBeGreaterThanOrEqual(2);
+      expect(claimedTokens[claimedTokens.length - 1]).toEqual({
+        claimToken: "secret-claim-777",
+        workflowId: 777,
+      });
+    });
+  } finally {
+    await client.close();
+  }
 });

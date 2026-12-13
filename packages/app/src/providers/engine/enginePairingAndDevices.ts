@@ -19,7 +19,7 @@ import {
   mapDeviceDescriptorInput,
   mapSessionTwoFactorInput,
   translateEngineAuthError,
-} from "./engineAuthActions";
+} from "./engineAuthSessionHelpers";
 import {
   parseEngineDeviceDescriptor,
   resolveMutationActor,

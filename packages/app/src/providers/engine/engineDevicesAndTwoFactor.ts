@@ -16,7 +16,7 @@ import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
   buildRootKeysFromIdentity,
   mapDeviceDescriptorInput,
-} from "./engineAuthActions";
+} from "./engineAuthSessionHelpers";
 import {
   EngineRemoteWorkflowError,
   generateEngineClaimToken,

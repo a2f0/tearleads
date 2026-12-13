@@ -34,6 +34,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
   constructor(
     private readonly client: EngineClient,
     private readonly logError: (message: string, error: unknown) => void,
+    private readonly maxBatches: number = MAX_BACKFILL_BATCHES,
   ) {}
 
   readonly getSnapshot = (): DocumentIndexesSnapshot => this.snapshot;
@@ -145,7 +146,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
   private async runBackfillBatches(token: symbol): Promise<void> {
     let processedTotal = 0;
     let cursor: string | undefined;
-    for (let batch = 0; batch < MAX_BACKFILL_BATCHES; batch += 1) {
+    for (let batch = 0; batch < this.maxBatches; batch += 1) {
       const step = await this.runOneBackfillBatch(
         token,
         cursor,
@@ -155,9 +156,10 @@ class EngineDocumentIndexes implements DocumentIndexes {
       processedTotal = step.processedTotal;
       cursor = step.nextCursor;
     }
-    if (!this.isPassCancelled(token)) {
-      this.publishReady(processedTotal, processedTotal);
-    }
+    // Batch cap exhausted while work remains: keep the `"indexing"` snapshot
+    // (with its accurate remaining `totalCount`) instead of falsely reporting
+    // `"ready"`, so callers see the true backlog and subsequent refreshes
+    // continue from remaining unindexed records.
   }
 
   private async runBackfillPass(token: symbol): Promise<void> {
@@ -191,10 +193,11 @@ const indexesByClient = new WeakMap<EngineClient, EngineDocumentIndexes>();
 export function getOrCreateEngineDocumentIndexes(
   client: EngineClient,
   logError: (message: string, error: unknown) => void,
+  maxBatches: number = MAX_BACKFILL_BATCHES,
 ): DocumentIndexes {
   let existing = indexesByClient.get(client);
   if (!existing) {
-    existing = new EngineDocumentIndexes(client, logError);
+    existing = new EngineDocumentIndexes(client, logError, maxBatches);
     indexesByClient.set(client, existing);
   }
   return existing;

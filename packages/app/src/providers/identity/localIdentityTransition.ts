@@ -22,13 +22,16 @@ export interface IdentitySwitchDependencies {
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
-  readonly getEngineClient?: (() => EngineClient | null) | undefined;
+  readonly getEngineClient?:
+    | ((expectedSigningFingerprint?: string) => EngineClient | null)
+    | undefined;
   readonly localPersistence: LocalIdentityRepository | null;
   readonly onIdentitiesChanged: (
     identities: readonly LocalIdentitySummary[],
   ) => void;
   readonly persistSessionBeforeIdentityTransition: () => Promise<void>;
   readonly setTransitionInFlight: (inFlight: boolean) => void;
+  readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
   readonly tearleads: Tearleads;
   readonly transitionInFlightRef: MutableRefObject<boolean>;
 }

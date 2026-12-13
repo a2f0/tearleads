@@ -328,13 +328,22 @@ test("useRecoverySummary clears engine summary on org switch and useOrganization
     userId: "user-1",
   });
   const scope = createDomainScope();
+  const noopLogError = () => undefined;
+  let online = true;
   const sdkSpy = spyOn(Runtime, "useTearleads").mockReturnValue(tearleads);
-  const rtSpy = spyOn(Runtime, "useTearleadsRuntime").mockReturnValue({
-    auth: { isAuthenticated: true, organizationId: "org-1", userId: "user-1" },
-    infra: { dbStatus: "ready" },
-    state: { domainScope: scope, online: true },
-    util: { logError: () => undefined },
-  } as unknown as Runtime.RuntimeSnapshot);
+  const rtSpy = spyOn(Runtime, "useTearleadsRuntime").mockImplementation(
+    () =>
+      ({
+        auth: {
+          isAuthenticated: true,
+          organizationId: "org-1",
+          userId: "user-1",
+        },
+        infra: { dbStatus: "ready" },
+        state: { domainScope: scope, online },
+        util: { logError: noopLogError },
+      }) as unknown as Runtime.RuntimeSnapshot,
+  );
   restorers.push(
     () => sdkSpy.mockRestore(),
     () => rtSpy.mockRestore(),
@@ -393,6 +402,13 @@ test("useRecoverySummary clears engine summary on org switch and useOrganization
   });
   await waitFor(() => {
     expect(choices?.error).toBeNull();
+    expect(choices?.memberships?.has("org-1")).toBe(true);
+  });
+
+  // Going offline transiently must preserve already-loaded memberships.
+  online = false;
+  mounted.rerenderWith(<Probe orgId="org-2" />);
+  await waitFor(() => {
     expect(choices?.memberships?.has("org-1")).toBe(true);
   });
   mounted.unmount();

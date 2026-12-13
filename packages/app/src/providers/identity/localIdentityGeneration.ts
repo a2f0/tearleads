@@ -1,4 +1,4 @@
-import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import type { Tearleads } from "@tearleads/client-sdk";
 import { retryWhileDatabaseBusy } from "@tearleads/client-sdk/sqlite";
 import {
   createIdentitySeedPhrase,
@@ -6,7 +6,6 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { type MutableRefObject, useCallback } from "react";
-import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthActions";
 import { prepareForIdentityTransition } from "./identityRuntimeTransition";
 
 export interface GenerateKeyOptions {
@@ -23,10 +22,10 @@ export interface GenerateKeyOptions {
 /** Generates and installs new identity keys; false once superseded. */
 async function installGeneratedIdentity(
   input: {
+    readonly clearDatabase?: (() => void) | undefined;
     readonly ensureIdentityDatabaseReady: (
       signingFingerprint: string,
     ) => Promise<void>;
-    readonly getEngineClient?: (() => EngineClient | null) | undefined;
     readonly persistLocalIdentity: (
       shouldPersist?: () => boolean,
     ) => Promise<void>;
@@ -48,23 +47,24 @@ async function installGeneratedIdentity(
     return false;
   }
 
+  const hadPreviousIdentity = tearleads.identity.signingFingerprint !== null;
   prepareForIdentityTransition(tearleads);
+  if (input.skipLegacyDatabaseBootstrap && hadPreviousIdentity) {
+    // In rust-engine mode, the old identity's engine is still open until the
+    // new fingerprint is published; close it before awaiting `setKeyPairs` so
+    // nothing dispatches against the previous identity's database in between.
+    input.clearDatabase?.();
+  }
   await tearleads.identity.setKeyPairs({
     encapsulationKeyPair,
     seedPhrase,
     signingKeyPair,
   });
-  const activeEngineClient = input.getEngineClient?.() ?? null;
-  if (activeEngineClient) {
-    await bootstrapEngineLocalRootContainer(
-      activeEngineClient,
-      tearleads,
-      isCurrent,
-    );
-    if (!isCurrent()) {
-      return false;
-    }
-  } else if (!input.skipLegacyDatabaseBootstrap) {
+  // In rust-engine mode (`skipLegacyDatabaseBootstrap`), AppRuntimeLifecycleProvider
+  // opens the new identity's engine asynchronously after `setKeyPairs` publishes
+  // the new fingerprint, and `useBootstrapCryptoSessionContainer` bootstraps its
+  // root container once that target database reaches `ready`.
+  if (!input.skipLegacyDatabaseBootstrap) {
     // Another tab's transaction can hold the statements off; they did not run,
     // so they run again rather than fail an automatic generation that is not
     // retried until reload (#3360).
@@ -86,12 +86,12 @@ async function installGeneratedIdentity(
 }
 
 export function useGenerateKey(input: {
+  readonly clearDatabase?: (() => void) | undefined;
   readonly ensureIdentityDatabaseReady: (
     signingFingerprint: string,
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
-  readonly getEngineClient?: (() => EngineClient | null) | undefined;
   readonly persistLocalIdentity: (
     shouldPersist?: () => boolean,
   ) => Promise<void>;
@@ -99,10 +99,10 @@ export function useGenerateKey(input: {
   readonly tearleads: Tearleads;
 }): (options?: GenerateKeyOptions) => Promise<boolean> {
   const {
+    clearDatabase,
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
-    getEngineClient,
     persistLocalIdentity,
     skipLegacyDatabaseBootstrap,
     tearleads,
@@ -121,8 +121,8 @@ export function useGenerateKey(input: {
       try {
         return await installGeneratedIdentity(
           {
+            clearDatabase,
             ensureIdentityDatabaseReady,
-            getEngineClient,
             persistLocalIdentity,
             skipLegacyDatabaseBootstrap,
             tearleads,
@@ -147,10 +147,10 @@ export function useGenerateKey(input: {
       }
     },
     [
+      clearDatabase,
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
-      getEngineClient,
       persistLocalIdentity,
       skipLegacyDatabaseBootstrap,
       tearleads,

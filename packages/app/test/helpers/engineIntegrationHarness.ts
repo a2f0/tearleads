@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -23,11 +23,15 @@ import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
 } from "@tearleads/crypto";
+import type { CreateEngineClientOptions } from "../../src/host/AppHostConfig";
 import { readRecordField } from "../../src/providers/engine/engineRemoteWorkflow";
+import { createHostConfigForTest } from "./testHostConfig";
 
-const ENGINE_WASM_PATH = resolve(
-  import.meta.dir,
-  "../../../core/pkg/engine/tearleads_engine_wasm.wasm",
+// Resolved through `@tearleads/core`'s declared package export; `packages/app`
+// depends on `@tearleads/core` so `app#test` (`$TURBO_EXTENDS$` -> `^build`)
+// runs `@tearleads/core#build` and hashes its `pkg/**` WASM output.
+const ENGINE_WASM_PATH = fileURLToPath(
+  import.meta.resolve("@tearleads/core/pkg/engine/tearleads_engine_wasm.wasm"),
 );
 
 let cachedWasmBytes: Uint8Array | null = null;
@@ -39,51 +43,60 @@ async function loadEngineWasmBytes(): Promise<Uint8Array> {
   return cachedWasmBytes;
 }
 
+type SqliteBinding = string | number | bigint | Uint8Array | null;
+
 function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
-  let lastChanges = 0;
-  let totalChanges = 0;
+  const counts = { last: 0, total: 0 };
   return {
-    changes(total) {
-      return total ? totalChanges : lastChanges;
-    },
+    changes: (total) => (total ? counts.total : counts.last),
     exec(sql, options) {
-      const stmt = db.query(sql);
-      const rawBindings = (options?.bind ?? []) as ReadonlyArray<
-        string | number | bigint | Uint8Array | null
-      >;
-      if (stmt.columnNames.length > 0) {
-        if (options?.columnNames) {
-          options.columnNames.push(...stmt.columnNames);
-        }
-        const rows = stmt.values(...rawBindings);
-        if (options?.resultRows) {
-          for (const row of rows) {
-            options.resultRows.push(row as unknown[]);
-          }
-        }
-        lastChanges = 0;
-      } else {
-        const res = stmt.run(...rawBindings);
-        lastChanges = Number(res.changes);
-        totalChanges += lastChanges;
+      const statement = db.query(sql);
+      const bindings = (options?.bind ?? []) as ReadonlyArray<SqliteBinding>;
+      if (statement.columnNames.length === 0) {
+        counts.last = Number(statement.run(...bindings).changes);
+        counts.total += counts.last;
+        return;
+      }
+      counts.last = 0;
+      options?.columnNames?.push(...statement.columnNames);
+      const outputRows = options?.resultRows;
+      if (!outputRows) return;
+      for (const tuple of statement.values(...bindings)) {
+        outputRows.push(tuple as unknown[]);
       }
     },
   };
 }
 
 function createMemoryEngineBlobStore(): EngineWasmBlobStore {
-  const map = new Map<string, Uint8Array>();
+  const blobs = new Map<string, Uint8Array>();
   return {
-    deleteBlob(key) {
-      map.delete(key);
+    deleteBlob: (key) => {
+      blobs.delete(key);
     },
-    readBlob(key) {
-      return map.get(key) ?? null;
-    },
-    writeBlob(key, bytes) {
-      map.set(key, bytes.slice());
+    readBlob: (key) => blobs.get(key) ?? null,
+    writeBlob: (key, bytes) => {
+      blobs.set(key, bytes.slice());
     },
   };
+}
+
+export function createRustEngineHostConfigForTest(
+  createEngineClientFactory: (
+    options: CreateEngineClientOptions,
+  ) => Promise<EngineClient>,
+) {
+  return createHostConfigForTest({
+    apiBaseUrl: "https://api.example.test",
+    createBlobStore: () => createMemoryBlobStore(),
+    createEngineClient: createEngineClientFactory,
+    disableLocalIdentityPersistence: true,
+    storagePersistence: {
+      databasePersistence: "memory",
+      requestPersistentStorage: false,
+    },
+    wsUrl: "wss://api.example.test/events",
+  });
 }
 
 export async function openWasmEngineClientForTest(options?: {

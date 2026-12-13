@@ -2,6 +2,7 @@ import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
 import type { EngineHostContextValue } from "../engine/EngineProvider";
 import { loginViaEngine } from "../engine/engineAuthActions";
+import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 
 /**
@@ -73,11 +74,10 @@ export function useCryptoAuthActions(
       ) {
         return false;
       }
-      const engineState = engineHost?.getHostSnapshot().engineState;
-      const activeEngineClient =
-        engineState?.status === "ready"
-          ? engineState.client
-          : (engineHost?.client ?? null);
+      const activeEngineClient = resolveReadyEngineClientForIdentity(
+        engineHost?.getHostSnapshot(),
+        tearleads.identity.signingFingerprint,
+      );
       if (activeEngineClient) {
         return loginViaEngine(activeEngineClient, tearleads, apiBaseUrl, {
           challengeHex,

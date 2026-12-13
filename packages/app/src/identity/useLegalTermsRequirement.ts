@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useVaultReady } from "../providers/db/DatabaseProvider";
-import { readEngineBoundUserId } from "../providers/engine/engineAuthActions";
+import { readEngineBoundUserId } from "../providers/engine/engineAuthSessionHelpers";
 import { useOptionalAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";

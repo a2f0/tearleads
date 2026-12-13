@@ -8,9 +8,9 @@ import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useVaultReady } from "../providers/db/DatabaseProvider";
 import {
   type EngineRegisterOutcome,
-  readEngineBoundUserId,
   registerViaEngine,
 } from "../providers/engine/engineAuthActions";
+import { readEngineBoundUserId } from "../providers/engine/engineAuthSessionHelpers";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useDetectDeviceDescriptor } from "../providers/host/useDetectDeviceDescriptor";
 import { useIdentity } from "../providers/identity/IdentityProvider";

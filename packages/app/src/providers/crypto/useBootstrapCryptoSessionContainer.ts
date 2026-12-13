@@ -5,7 +5,7 @@ import {
 } from "@tearleads/client-sdk/sqlite";
 import { useEffect } from "react";
 import type { useDatabase } from "../db/DatabaseProvider";
-import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthActions";
+import { bootstrapEngineLocalRootContainer } from "../engine/engineAuthSessionHelpers";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 import {
   type RootBootstrap,
@@ -69,11 +69,14 @@ async function runRootBootstrap(
   let sawLapse = false;
   const current = () => {
     const state = driver.state();
+    const publishedFingerprint = tearleads.identity.signingFingerprint;
     const active =
       state.status === "running" &&
       state.attempt === attempt &&
       state.wanted &&
       tearleads.domainScope === attempt.scope &&
+      (publishedFingerprint === null ||
+        publishedFingerprint === attempt.signingFingerprint) &&
       attempt.signIn();
     if (!active) sawLapse = true;
     return active;
