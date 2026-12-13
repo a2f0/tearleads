@@ -304,7 +304,10 @@ function transitionEngineCalendarQueryState(
       return {
         query: transitionCalendarQueryState(state.query, event.event),
         scope: state.scope,
-        support: event.event.type === "succeed" ? "supported" : state.support,
+        // Both `"succeed"` and `"fail"` confirm the engine handles detailed
+        // calendar queries (an unsupported transport settles via `"unsupported"`),
+        // so transient query failures surface instead of silently falling back.
+        support: "supported",
       };
   }
 }

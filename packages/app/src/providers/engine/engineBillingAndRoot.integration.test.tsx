@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   createTestTearleads,
   createWorkflowTransportHarness,
+  makeOrgReadModelStateFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
 import {
   cancelEngineStripeSubscription,
@@ -56,19 +57,7 @@ test("billing and organization query workflows route through remoteOrgWorkflow",
             ],
             organizationId: "org-1",
             paused: false,
-            state: {
-              cursor: "cur-1",
-              memberGroupId: "grp-members",
-              memberGroupStateHash: "hash-m1",
-              organizationId: "org-1",
-              organizationKeyEpoch: 1,
-              organizationKeyFingerprint: "org-fp-1",
-              organizationMemberCount: 1,
-              organizationStateHash: "org-hash-1",
-              organizationStateVersion: 1,
-              profileDocumentId: null,
-              updatedAt: "2026-01-01T00:00:00Z",
-            },
+            state: makeOrgReadModelStateFixture(null),
           },
         };
       }

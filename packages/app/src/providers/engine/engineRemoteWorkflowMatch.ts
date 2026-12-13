@@ -122,6 +122,17 @@ export type MatchingWorkflowPredicate<
 export interface ObservedWorkflowResult {
   readonly ref: EngineWasmSyncWorkflowResult;
   readonly requestId: number | null;
+  readonly serialized: string;
+}
+
+export function observeWorkflowResult(
+  result: EngineWasmSyncWorkflowResult,
+): ObservedWorkflowResult {
+  return {
+    ref: result,
+    requestId: result.requestId,
+    serialized: JSON.stringify(result),
+  };
 }
 
 export function isFreshWorkflowResult(
@@ -137,7 +148,9 @@ export function isFreshWorkflowResult(
   if (result.requestId !== null && prior.requestId !== null) {
     return result.requestId !== prior.requestId;
   }
-  return true;
+  // Real transports deserialize every status frame into a fresh object, so
+  // compare by value when `requestId` is absent.
+  return JSON.stringify(result) !== prior.serialized;
 }
 
 export function findMatchingBufferedResult<
@@ -180,10 +193,9 @@ export async function capturePreDispatchWorkflowResult(
       statusRes.kind === "syncStatus" &&
       statusRes.status.lastWorkflowResult !== null
     ) {
-      const observed: ObservedWorkflowResult = {
-        ref: statusRes.status.lastWorkflowResult,
-        requestId: statusRes.status.lastWorkflowResult.requestId,
-      };
+      const observed = observeWorkflowResult(
+        statusRes.status.lastWorkflowResult,
+      );
       lastObservedResultByClient.set(client, observed);
       return observed;
     }

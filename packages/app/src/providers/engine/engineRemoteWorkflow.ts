@@ -25,6 +25,7 @@ import {
   isPlainRecord,
   type MatchingWorkflowPredicate,
   type ObservedWorkflowResult,
+  observeWorkflowResult,
   readNonEmptyString,
   readRecordField,
   scheduleAbandonedSecretCleanup,
@@ -159,10 +160,7 @@ async function runSingleWorkflowAttempt<
   let expectedWorkflowId: number | null = null;
   let resolvePending: ((result: TResult) => void) | null = null;
   const recordAccepted = (result: TResult): TResult => {
-    lastObservedResultByClient.set(client, {
-      ref: result,
-      requestId: result.requestId,
-    });
+    lastObservedResultByClient.set(client, observeWorkflowResult(result));
     return result;
   };
 

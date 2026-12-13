@@ -200,13 +200,14 @@ function useMembershipState() {
   // Reset memberships only when the identity scope or active engine client
   // changes; transient offline transitions preserve cached memberships.
   useEffect(() => {
+    void tearleads;
     dispatch({
       cached: engineClient
         ? getCachedEngineUserOrganizations(engineClient)
         : null,
       type: "scope-reset",
     });
-  }, [engineClient, scopeKey]);
+  }, [engineClient, scopeKey, tearleads]);
 
   useEngineMembershipEffect({
     canReachServer,

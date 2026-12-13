@@ -147,6 +147,63 @@ export interface WorkflowTransportHarness {
   readonly emitSyncStatus: (status: EngineWasmSyncStatus) => void;
 }
 
+export function makeDeviceEnrollmentFixture(overrides: {
+  readonly deviceId: string;
+  readonly identityTrustDomain: string;
+  readonly status: "enrolled" | "pending" | "removed";
+  readonly userId: string;
+}) {
+  return {
+    chainStateHash: "chain-hash-1",
+    chainVersion: 1,
+    deviceId: overrides.deviceId,
+    encapsulationKeyFingerprint: "enc-fp",
+    encapsulationPublicKey: "enc-pub",
+    identityTrustDomain: overrides.identityTrustDomain,
+    signingKeyFingerprint: "sig-fp",
+    signingPublicKey: "sig-pub",
+    status: overrides.status,
+    updatedAt: "2026-01-01T00:00:00Z",
+    userId: overrides.userId,
+  };
+}
+
+export function makeInspectPairingDataFixture(overrides?: {
+  readonly commitmentHex?: string;
+  readonly deviceId?: string;
+  readonly pairingId?: string;
+  readonly sasCode?: string;
+}) {
+  return {
+    commitmentHex: overrides?.commitmentHex ?? "commit-1",
+    descriptor: { os: "macOS", platform: "desktop" as const },
+    deviceId: overrides?.deviceId ?? "dev-new",
+    encapsulationKeyFingerprint: "enc-1",
+    expiresAt: "2026-12-31T00:00:00Z",
+    pairingId: overrides?.pairingId ?? "pair-1",
+    sasCode: overrides?.sasCode ?? "123456",
+    signingKeyFingerprint: "sig-1",
+  };
+}
+
+export function makeOrgReadModelStateFixture(
+  profileDocumentId: string | null = null,
+) {
+  return {
+    cursor: "cur-1",
+    memberGroupId: "grp-members",
+    memberGroupStateHash: "hash-m1",
+    organizationId: "org-1",
+    organizationKeyEpoch: 1,
+    organizationKeyFingerprint: "org-fp-1",
+    organizationMemberCount: 1,
+    organizationStateHash: "org-hash-1",
+    organizationStateVersion: 1,
+    profileDocumentId,
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+}
+
 export function makeBaseSyncStatus(
   overrides: Partial<EngineWasmSyncStatus> = {},
 ): EngineWasmSyncStatus {

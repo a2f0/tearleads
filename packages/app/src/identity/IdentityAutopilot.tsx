@@ -256,14 +256,14 @@ function useRegistrationRuns(signingFingerprint: string | null) {
  * run reads when it gets to them rather than when it started.
  */
 function useAutoAuthentication(pending: PendingRegistration) {
-  const { vaultReady } = useVaultReady();
+  const { identityTransitionInFlight, signingFingerprint, signingKeyPair } =
+    useIdentity();
+  const { vaultReady } = useVaultReady(signingFingerprint);
   const { containerId, isAuthenticated, login, pendingInitialSignIn, userId } =
     useCryptoSession();
   const { canRegisterCurrentIdentity, registerCurrentIdentity } =
     useRegisterCurrentIdentity();
   const tearleads = useTearleads();
-  const { identityTransitionInFlight, signingFingerprint, signingKeyPair } =
-    useIdentity();
   const { accountName, awaitingInput } = pendingRegistration(pending);
   const authentication = resolveAutoAuthentication({
     canRegisterCurrentIdentity,

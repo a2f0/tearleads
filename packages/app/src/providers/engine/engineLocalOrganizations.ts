@@ -18,32 +18,26 @@ interface LocalOrgContainerGroup {
 function indexContainersByOrganization(
   containers: ReadonlyArray<EngineWasmContainerSummary>,
 ): Map<string, LocalOrgContainerGroup> {
-  const organizations = new Map<string, LocalOrgContainerGroup>();
-  for (const container of containers) {
-    const localCreatedAt =
-      container.localCreatedAt ?? container.localUpdatedAt ?? "";
-    let group = organizations.get(container.organizationId);
-    if (!group) {
-      group = {
-        containers: [],
-        earliestLocalCreatedAt: localCreatedAt,
-        root: null,
-      };
-      organizations.set(container.organizationId, group);
+  const byOrg = new Map<string, LocalOrgContainerGroup>();
+  for (const item of containers) {
+    const createdAt = item.localCreatedAt ?? item.localUpdatedAt ?? "";
+    const existing = byOrg.get(item.organizationId);
+    const entry: LocalOrgContainerGroup = existing ?? {
+      containers: [],
+      earliestLocalCreatedAt: createdAt,
+      root: null,
+    };
+    if (!existing) byOrg.set(item.organizationId, entry);
+    entry.containers.push(item);
+    if (createdAt < entry.earliestLocalCreatedAt) {
+      entry.earliestLocalCreatedAt = createdAt;
     }
-    group.containers.push(container);
-    if (localCreatedAt < group.earliestLocalCreatedAt) {
-      group.earliestLocalCreatedAt = localCreatedAt;
-    }
-    if (
-      group.root === null &&
-      container.parentId === null &&
-      !container.systemSlot
-    ) {
-      group.root = { id: container.id, localCreatedAt };
+    const isRootContainer = item.parentId === null && !item.systemSlot;
+    if (isRootContainer && entry.root === null) {
+      entry.root = { id: item.id, localCreatedAt: createdAt };
     }
   }
-  return organizations;
+  return byOrg;
 }
 
 function compareLocalOrgEntries(

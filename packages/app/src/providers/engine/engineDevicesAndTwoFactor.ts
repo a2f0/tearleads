@@ -90,8 +90,9 @@ export async function listEngineDevices(
   const userId = tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
   // Root-backed installs unwrap with `encapsulationKeyPair.secretKey`;
-  // paired/recovered device-key-only installs unwrap with their hydrated user
-  // encryption epoch secret key.
+  // paired/recovered device-key-only installs unwrap with their current user
+  // encryption epoch secret key (`userEncryptionSecretKeys` is ordered
+  // newest-first by `deriveUserEncryptionSecretKeys`).
   const unwrapSecret =
     tearleads.identity.encapsulationKeyPair?.secretKey ??
     tearleads.runtime.input().crypto.userEncryptionSecretKeys?.[0] ??

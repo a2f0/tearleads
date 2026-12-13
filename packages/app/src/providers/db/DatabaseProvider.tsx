@@ -9,6 +9,7 @@ import {
   type EngineHostContextValue,
   useOptionalEngineHost,
 } from "../engine/EngineProvider";
+import { resolveReadyEngineClientForIdentity } from "../engine/engineAuthSessionHelpers";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../logging/LogProvider";
@@ -148,13 +149,22 @@ export function useDatabase(): DatabaseContextValue {
  * either legacy SQLite is open (`dbClient !== null`) or the Rust engine bridge
  * is open and schema-migrated (`rustEngineBacked && status === "ready"`).
  */
-export function useVaultReady() {
+export function useVaultReady(expectedSigningFingerprint?: string | null) {
   const {
     client: dbClient,
     rustEngineBacked,
     status: dbStatus,
   } = useDatabase();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineHost = useOptionalEngineHost();
+  const engineClient = resolveReadyEngineClientForIdentity(
+    engineHost
+      ? {
+          engineState: engineHost.state,
+          lifecycle: engineHost.lifecycleSnapshot,
+        }
+      : null,
+    expectedSigningFingerprint,
+  );
   const vaultReady =
     dbClient !== null ||
     (Boolean(rustEngineBacked) &&

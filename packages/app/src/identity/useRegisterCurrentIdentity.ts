@@ -153,9 +153,10 @@ async function signBackIn(
 }
 
 export function useRegisterCurrentIdentity(): RegisterCurrentIdentityResult {
-  const { engineClient, vaultReady } = useVaultReady();
+  const { encapsulationKeyPair, signingFingerprint, signingKeyPair } =
+    useIdentity();
+  const { engineClient, vaultReady } = useVaultReady(signingFingerprint);
   const { userId, containerId, login, loginWithChallenge } = useCryptoSession();
-  const { encapsulationKeyPair, signingKeyPair } = useIdentity();
   const tearleads = useTearleads();
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
   // Demo-only: name each pane's bootstrapped personal org after its peer label

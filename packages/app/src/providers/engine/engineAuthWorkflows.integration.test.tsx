@@ -7,6 +7,8 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
+  makeDeviceEnrollmentFixture,
+  makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
 import {
   listEngineSessions,
@@ -51,19 +53,12 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
         return {
           enrollment:
             enrolledStatus === "enrolled"
-              ? {
-                  chainStateHash: "chain-hash-1",
-                  chainVersion: 1,
+              ? makeDeviceEnrollmentFixture({
                   deviceId: "dev-1",
-                  encapsulationKeyFingerprint: "enc-fp",
-                  encapsulationPublicKey: "enc-pub",
                   identityTrustDomain: command.identityTrustDomain,
-                  signingKeyFingerprint: "sig-fp",
-                  signingPublicKey: "sig-pub",
                   status: "enrolled",
-                  updatedAt: "2026-01-01T00:00:00Z",
                   userId: command.userId,
-                }
+                })
               : null,
           kind: "deviceEnrollment",
         };
@@ -247,16 +242,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
           };
         case "inspectDevicePairing":
           return {
-            data: {
-              commitmentHex: "abcd",
-              descriptor: { os: "iOS", platform: "ios" },
-              deviceId: "dev-new",
-              encapsulationKeyFingerprint: "enc-1",
-              expiresAt: "2026-12-31T00:00:00Z",
-              pairingId: "pair-1",
-              sasCode: "123456",
-              signingKeyFingerprint: "sig-1",
-            },
+            data: makeInspectPairingDataFixture({ commitmentHex: "abcd" }),
             ok: true,
           };
         case "approveDevicePairing":

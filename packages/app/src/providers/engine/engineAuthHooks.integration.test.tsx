@@ -10,6 +10,7 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
+  makeInspectPairingDataFixture,
   openWasmEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
@@ -97,16 +98,12 @@ test("useTwoFactorPanel forwards setupChallenge through EngineClient and pairing
       }
       if (operation === "inspectDevicePairing") {
         return {
-          data: {
+          data: makeInspectPairingDataFixture({
             commitmentHex: "commit-expected",
-            descriptor: { os: "macOS", platform: "desktop" },
             deviceId: "dev-9",
-            encapsulationKeyFingerprint: "enc-fp",
-            expiresAt: "2026-12-31T00:00:00Z",
             pairingId: "pair-9",
             sasCode: "654321",
-            signingKeyFingerprint: "sig-fp",
-          },
+          }),
           ok: true,
         };
       }
@@ -234,7 +231,11 @@ test("runEngineRemoteAuthWorkflow ignores sticky pre-dispatch lastWorkflowResult
         });
         return {
           kind: "syncStatus",
-          status: makeBaseSyncStatus({ lastWorkflowResult: stickyResult }),
+          status: makeBaseSyncStatus({
+            // Return a structurally equal clone (distinct object identity)
+            // matching real worker JSON/structuredClone decoding.
+            lastWorkflowResult: structuredClone(stickyResult),
+          }),
         };
       }
       return { kind: "closed" };
@@ -373,7 +374,7 @@ test("fresh client ignores pre-existing syncStatus result and drains secrets on 
           return {
             kind: "syncStatus",
             status: makeBaseSyncStatus({
-              lastWorkflowResult: preExistingResult,
+              lastWorkflowResult: structuredClone(preExistingResult),
             }),
           };
         }

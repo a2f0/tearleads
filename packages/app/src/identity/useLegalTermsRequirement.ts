@@ -28,10 +28,10 @@ export function useLegalTermsRequirement(
 ): LegalTermsRequirement {
   const tearleads = useTearleads();
   const hostConfig = useOptionalAppHostConfig();
-  const { engineClient, vaultReady } = useVaultReady();
-  const { containerId, userId } = useCryptoSession();
   const { localIdentityRestoredFingerprint, signingFingerprint } =
     useIdentity();
+  const { engineClient, vaultReady } = useVaultReady(signingFingerprint);
+  const { containerId, userId } = useCryptoSession();
   const { agreedVersion } = useLegalTermsAgreement();
   const agreements = useLegalTermsAgreementStore();
   // Read again when the page agrees or the key changes; only an agreement the

@@ -4,6 +4,7 @@ import type { EngineOrgReadModelResult } from "@tearleads/core/engine-wasm";
 import {
   createTestTearleads,
   createWorkflowTransportHarness,
+  makeOrgReadModelStateFixture,
   openWasmEngineClientForTest,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { listEngineLocalOrganizations } from "../../providers/engine/engineLocalOrganizations";
@@ -93,19 +94,7 @@ const SAMPLE_READ_MODEL: EngineOrgReadModelResult = {
   ],
   organizationId: "org-1",
   paused: false,
-  state: {
-    cursor: "cur-1",
-    memberGroupId: "grp-members",
-    memberGroupStateHash: "hash-m1",
-    organizationId: "org-1",
-    organizationKeyEpoch: 1,
-    organizationKeyFingerprint: "org-fp-1",
-    organizationMemberCount: 1,
-    organizationStateHash: "org-hash-1",
-    organizationStateVersion: 1,
-    profileDocumentId: "doc-org-prof",
-    updatedAt: "2026-01-01T00:00:00Z",
-  },
+  state: makeOrgReadModelStateFixture("doc-org-prof"),
 };
 
 test("WASM Rust SQLite handles local organizations, org sync pauses, device data usage, and empty policy journal", async () => {

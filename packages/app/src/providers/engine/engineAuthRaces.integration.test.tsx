@@ -13,6 +13,8 @@ import {
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
+  makeDeviceEnrollmentFixture,
+  makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
 import {
   loginViaEngine,
@@ -286,19 +288,12 @@ test("loginViaEngine fails closed without root fallback when enrollment cannot b
           return { kind: "closed" };
         }
         return {
-          enrollment: {
-            chainStateHash: "h",
-            chainVersion: 2,
+          enrollment: makeDeviceEnrollmentFixture({
             deviceId: "dev-removed",
-            encapsulationKeyFingerprint: "efp",
-            encapsulationPublicKey: "epub",
             identityTrustDomain: command.identityTrustDomain,
-            signingKeyFingerprint: "sfp",
-            signingPublicKey: "spub",
             status: "removed",
-            updatedAt: "2026-01-01T00:00:00Z",
             userId: command.userId,
-          },
+          }),
           kind: "deviceEnrollment",
         };
       }
@@ -391,16 +386,10 @@ test("device-key-only identity lists devices via user encryption key, approves p
       }
       if (operation === "inspectDevicePairing") {
         return {
-          data: {
-            commitmentHex: "commit-1",
-            descriptor: { os: "macOS", platform: "desktop" },
+          data: makeInspectPairingDataFixture({
             deviceId: "laptop-2",
-            encapsulationKeyFingerprint: "efp",
-            expiresAt: "2026-12-31T00:00:00Z",
             pairingId: "pair-2",
-            sasCode: "123456",
-            signingKeyFingerprint: "sfp",
-          },
+          }),
           ok: true,
         };
       }
