@@ -93,6 +93,12 @@ class EngineDocumentIndexes implements DocumentIndexes {
       clearTimeout(this.passState.timer);
     }
     this.passState = { status: "idle" };
+    if (this.snapshot.search.state.status === "indexing") {
+      this.publish({
+        revision: this.snapshot.search.revision,
+        state: { status: "idle" },
+      });
+    }
   }
 
   private publish(next: DocumentIndexSnapshot): void {

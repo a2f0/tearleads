@@ -5,6 +5,7 @@ import type {
   IdentityKeyPackage,
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
+  RootPublicIdentity,
   Tearleads,
 } from "@tearleads/client-sdk";
 import {
@@ -15,7 +16,7 @@ import {
 import { type MutableRefObject, useCallback } from "react";
 import {
   finishEngineDevicePairing,
-  recoverEngineWithSeedPhrase,
+  runRustEngineSeedPhraseRecovery,
 } from "../engine/enginePairingAndDevices";
 import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";
 import type { useTearleads } from "../sdk/TearleadsProvider";
@@ -53,6 +54,7 @@ interface DevicePairingAndRecoveryActionsInput {
   readonly persistSessionBeforeIdentityTransition?:
     | (() => Promise<void>)
     | undefined;
+  readonly rustEngineBacked?: boolean | undefined;
   readonly setTransitionInFlight: (inFlight: boolean) => void;
   readonly tearleads: ReturnType<typeof useTearleads>;
   readonly transitionInFlightRef: MutableRefObject<boolean>;
@@ -223,6 +225,14 @@ async function runCompleteDevicePairing(input: {
       options?.twoFactor ? { twoFactor: options.twoFactor } : undefined;
     const activeEngineClient =
       deps.getEngineClient?.(input.signingFingerprint) ?? null;
+    if (deps.rustEngineBacked && !activeEngineClient) {
+      await restore();
+      return {
+        reason:
+          "Engine device pairing completion requires an open database for the paired identity.",
+        status: "unavailable",
+      };
+    }
     const outcome = activeEngineClient
       ? await finishEngineDevicePairing(
           activeEngineClient,
@@ -265,6 +275,7 @@ function useCompleteDevicePairingAction(
     onIdentitiesChanged,
     persistLocalIdentity,
     persistSessionBeforeIdentityTransition,
+    rustEngineBacked,
     setTransitionInFlight,
     tearleads,
     transitionInFlightRef,
@@ -303,6 +314,7 @@ function useCompleteDevicePairingAction(
           onIdentitiesChanged,
           persistLocalIdentity,
           persistSessionBeforeIdentityTransition,
+          rustEngineBacked,
           setTransitionInFlight,
           tearleads,
           transitionInFlightRef,
@@ -323,6 +335,7 @@ function useCompleteDevicePairingAction(
       onIdentitiesChanged,
       persistLocalIdentity,
       persistSessionBeforeIdentityTransition,
+      rustEngineBacked,
       setTransitionInFlight,
       tearleads,
       transitionInFlightRef,
@@ -330,12 +343,20 @@ function useCompleteDevicePairingAction(
   );
 }
 
-async function deriveSeedPhraseFingerprint(
+async function deriveSeedPhraseRootIdentity(
   seedPhrase: string,
-): Promise<string> {
+): Promise<RootPublicIdentity> {
   const derived = await generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
   try {
-    return await toFingerprint(derived.signingKeyPair.signingPublicKey);
+    return {
+      encapsulationPublicKey: new Uint8Array(
+        derived.encapsulationKeyPair.publicKey,
+      ),
+      signingFingerprint: await toFingerprint(
+        derived.signingKeyPair.signingPublicKey,
+      ),
+      signingPublicKey: new Uint8Array(derived.signingKeyPair.signingPublicKey),
+    };
   } finally {
     derived.signingKeyPair.signingPrivateKey.fill(0);
     derived.encapsulationKeyPair.secretKey.fill(0);
@@ -343,17 +364,20 @@ async function deriveSeedPhraseFingerprint(
 }
 
 async function runSeedPhraseRecovery(input: {
+  readonly clearDatabase?: (() => void) | undefined;
   readonly detectDeviceDescriptor: ReturnType<typeof useDetectDeviceDescriptor>;
   readonly ensureIdentityDatabaseReady: DevicePairingAndRecoveryActionsInput["ensureIdentityDatabaseReady"];
   readonly generationIdRef: DevicePairingAndRecoveryActionsInput["generationIdRef"];
   readonly getEngineClient: DevicePairingAndRecoveryActionsInput["getEngineClient"];
   readonly options?: RecoverWithSeedPhraseOptions | undefined;
   readonly persistLocalIdentity: DevicePairingAndRecoveryActionsInput["persistLocalIdentity"];
+  readonly rustEngineBacked?: boolean | undefined;
   readonly seedPhrase: string;
   readonly tearleads: DevicePairingAndRecoveryActionsInput["tearleads"];
 }): Promise<RecoverWithSeedPhraseOutcome> {
   const { options, seedPhrase, tearleads } = input;
-  const fingerprint = await deriveSeedPhraseFingerprint(seedPhrase);
+  const rootIdentity = await deriveSeedPhraseRootIdentity(seedPhrase);
+  const fingerprint = rootIdentity.signingFingerprint;
   const currentFingerprint = tearleads.identity.signingFingerprint;
   if (currentFingerprint !== null && currentFingerprint !== fingerprint) {
     return {
@@ -363,7 +387,6 @@ async function runSeedPhraseRecovery(input: {
     };
   }
   input.generationIdRef.current += 1;
-  await input.ensureIdentityDatabaseReady(fingerprint);
   const recoveryOptions: RecoverWithSeedPhraseOptions = {
     ...options,
     // An explicit null records no descriptor; only an omitted one is detected.
@@ -372,18 +395,24 @@ async function runSeedPhraseRecovery(input: {
         ? options.descriptor
         : await input.detectDeviceDescriptor(),
   };
-  const activeEngineClient = input.getEngineClient?.(fingerprint) ?? null;
-  const outcome = activeEngineClient
-    ? await recoverEngineWithSeedPhrase(
-        activeEngineClient,
-        tearleads,
-        seedPhrase,
-        recoveryOptions,
-      )
-    : await tearleads.devices.recoverWithSeedPhrase(
-        seedPhrase,
-        recoveryOptions,
-      );
+  let outcome: RecoverWithSeedPhraseOutcome;
+  if (input.rustEngineBacked) {
+    outcome = await runRustEngineSeedPhraseRecovery({
+      clearDatabase: input.clearDatabase,
+      ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
+      getEngineClient: input.getEngineClient,
+      options: recoveryOptions,
+      rootIdentity,
+      seedPhrase,
+      tearleads,
+    });
+  } else {
+    await input.ensureIdentityDatabaseReady(fingerprint);
+    outcome = await tearleads.devices.recoverWithSeedPhrase(
+      seedPhrase,
+      recoveryOptions,
+    );
+  }
   if (outcome.status === "recovered") {
     await input.persistLocalIdentity().catch((error: unknown) => {
       tearleads.logError("Failed to persist recovered local identity", error);
@@ -396,11 +425,13 @@ function useRecoverWithSeedPhraseAction(
   input: DevicePairingAndRecoveryActionsInput,
 ) {
   const {
+    clearDatabase,
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
     getEngineClient,
     persistLocalIdentity,
+    rustEngineBacked,
     setTransitionInFlight,
     tearleads,
     transitionInFlightRef,
@@ -424,12 +455,14 @@ function useRecoverWithSeedPhraseAction(
       setTransitionInFlight(true);
       try {
         return await runSeedPhraseRecovery({
+          clearDatabase,
           detectDeviceDescriptor,
           ensureIdentityDatabaseReady,
           generationIdRef,
           getEngineClient,
           options,
           persistLocalIdentity,
+          rustEngineBacked,
           seedPhrase,
           tearleads,
         });
@@ -439,12 +472,14 @@ function useRecoverWithSeedPhraseAction(
       }
     },
     [
+      clearDatabase,
       detectDeviceDescriptor,
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
       getEngineClient,
       persistLocalIdentity,
+      rustEngineBacked,
       setTransitionInFlight,
       tearleads,
       transitionInFlightRef,

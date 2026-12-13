@@ -129,7 +129,7 @@
     "packages/app/src/providers/crypto": 258,
     "packages/app/src/providers/db": 835,
     "packages/app/src/providers/engine": 571,
-    "packages/app/src/providers/identity": 407,
+    "packages/app/src/providers/identity": 395,
     "packages/app/src/providers/local-keyring": 290,
     "packages/app/src/providers/sdk": 983,
     "packages/app/src/providers/seed": 256,

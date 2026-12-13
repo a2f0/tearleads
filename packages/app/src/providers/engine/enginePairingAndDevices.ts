@@ -9,10 +9,12 @@ import type {
   PollDevicePairingOutcome,
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
+  RootPublicIdentity,
   StartDevicePairingOutcome,
   Tearleads,
   UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
+import { base64ToBytes } from "@tearleads/encoding";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
   applyAuthenticatedEngineSession,
@@ -168,11 +170,33 @@ export async function finishEngineDevicePairing(
   }
   const deviceId = readNonEmptyString(readRecordField(data, "deviceId"));
   const userId = readNonEmptyString(readRecordField(data, "userId"));
-  if (
-    !deviceId ||
-    !userId ||
-    !applyAuthenticatedEngineSession(tearleads, data)
-  ) {
+  if (!deviceId || !userId) {
+    return {
+      reason: "Could not complete device pairing.",
+      status: "unavailable",
+    };
+  }
+  if (tearleads.identity.signingFingerprint !== signingFingerprint) {
+    const signingPublicKeyBase64 = readNonEmptyString(
+      readRecordField(data, "rootSigningPublicKeyBase64"),
+    );
+    const encapsulationPublicKeyBase64 = readNonEmptyString(
+      readRecordField(data, "rootEncapsulationPublicKeyBase64"),
+    );
+    if (!signingPublicKeyBase64 || !encapsulationPublicKeyBase64) {
+      return {
+        reason:
+          "Paired device root identity keys are not loaded on this device.",
+        status: "unavailable",
+      };
+    }
+    await tearleads.identity.setDeviceBackedIdentity({
+      encapsulationPublicKey: base64ToBytes(encapsulationPublicKeyBase64),
+      signingFingerprint,
+      signingPublicKey: base64ToBytes(signingPublicKeyBase64),
+    });
+  }
+  if (!applyAuthenticatedEngineSession(tearleads, data)) {
     return {
       reason: "Could not complete device pairing.",
       status: "unavailable",
@@ -358,4 +382,74 @@ export async function recoverEngineWithSeedPhrase(
     status: "recovered",
     userId,
   };
+}
+
+/**
+ * Orchestrates seed-phrase recovery in `rust-engine` mode: installs the
+ * derived device-backed public identity so `AppRuntimeLifecycleProvider` opens
+ * the target fingerprint's engine database, waits for schema readiness, runs
+ * `recoverEngineWithSeedPhrase` without ever falling back to legacy SQLite,
+ * and rolls back fresh-install identity state on any refusal or error.
+ */
+export async function runRustEngineSeedPhraseRecovery(input: {
+  readonly clearDatabase?: (() => void) | undefined;
+  readonly ensureIdentityDatabaseReady: (
+    signingFingerprint: string,
+  ) => Promise<void>;
+  readonly getEngineClient?:
+    | ((expectedSigningFingerprint?: string) => EngineClient | null)
+    | undefined;
+  readonly options?: RecoverWithSeedPhraseOptions | undefined;
+  readonly rootIdentity: RootPublicIdentity;
+  readonly seedPhrase: string;
+  readonly tearleads: Tearleads;
+}): Promise<RecoverWithSeedPhraseOutcome> {
+  const {
+    clearDatabase,
+    ensureIdentityDatabaseReady,
+    getEngineClient,
+    options,
+    rootIdentity,
+    seedPhrase,
+    tearleads,
+  } = input;
+  const { signingFingerprint } = rootIdentity;
+  const hadExistingIdentity = tearleads.identity.signingFingerprint !== null;
+  const rollbackFreshIdentity = () => {
+    if (!hadExistingIdentity) {
+      tearleads.identity.destroy();
+      clearDatabase?.();
+    }
+  };
+  try {
+    if (!hadExistingIdentity) {
+      await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
+    }
+    await ensureIdentityDatabaseReady(signingFingerprint);
+    const activeEngineClient = getEngineClient?.(signingFingerprint) ?? null;
+    if (!activeEngineClient) {
+      rollbackFreshIdentity();
+      return {
+        reason: "Local database engine is not ready for seed-phrase recovery.",
+        status: "unavailable",
+      };
+    }
+    const outcome = await recoverEngineWithSeedPhrase(
+      activeEngineClient,
+      tearleads,
+      seedPhrase,
+      options,
+    );
+    if (outcome.status !== "recovered") {
+      rollbackFreshIdentity();
+      return outcome;
+    }
+    if (hadExistingIdentity && tearleads.identity.signingKeyPair !== null) {
+      await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
+    }
+    return outcome;
+  } catch (error: unknown) {
+    rollbackFreshIdentity();
+    throw error;
+  }
 }

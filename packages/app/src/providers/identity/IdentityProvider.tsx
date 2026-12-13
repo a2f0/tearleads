@@ -121,6 +121,7 @@ interface IdentityProviderActionsInput {
     identities: readonly LocalIdentitySummary[],
   ) => void;
   readonly persistSessionBeforeIdentityTransition: () => Promise<void>;
+  readonly rustEngineBacked?: boolean | undefined;
   readonly setTransitionInFlight: (inFlight: boolean) => void;
   readonly skipLegacyDatabaseBootstrap?: boolean | undefined;
   readonly tearleads: ReturnType<typeof useTearleads>;
@@ -221,6 +222,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
       persistLocalIdentity,
       persistSessionBeforeIdentityTransition:
         input.persistSessionBeforeIdentityTransition,
+      rustEngineBacked: input.rustEngineBacked,
       setTransitionInFlight: input.setTransitionInFlight,
       tearleads,
       transitionInFlightRef: input.transitionInFlightRef,
@@ -417,6 +419,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,
     persistSessionBeforeIdentityTransition,
+    rustEngineBacked: Boolean(rustEngineBacked),
     setTransitionInFlight: setIdentityTransitionInFlight,
     skipLegacyDatabaseBootstrap:
       databaseStatus === "disabled" || Boolean(rustEngineBacked),

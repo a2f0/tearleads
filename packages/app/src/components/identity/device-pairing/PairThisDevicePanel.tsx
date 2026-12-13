@@ -97,8 +97,23 @@ function usePairThisDeviceLifecycle(input: {
   cancellablePairingIdRef.current = getCancellablePairingId(state);
 
   const clearCancellablePairingId = useCallback(() => {
+    const pairingId = cancellablePairingIdRef.current;
+    if (pairingId) {
+      pairingClientByIdRef.current.delete(pairingId);
+    }
     cancellablePairingIdRef.current = null;
   }, []);
+
+  useEffect(() => {
+    if (
+      state.status === "starting" ||
+      state.status === "paired" ||
+      state.status === "expired" ||
+      (state.status === "error" && !state.pairingId)
+    ) {
+      pairingClientByIdRef.current.clear();
+    }
+  }, [state]);
 
   useStartPairingEffect(state, dispatch, pairingClientByIdRef);
   usePollPairingEffect(state, dispatch, pairingClientByIdRef);

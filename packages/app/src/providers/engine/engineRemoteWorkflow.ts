@@ -40,7 +40,6 @@ export {
 };
 
 const DEFAULT_WORKFLOW_TIMEOUT_MS = 30_000;
-const MAX_BUSY_RETRIES = 40;
 
 const clientWorkflowQueues = new WeakMap<EngineClient, Promise<void>>();
 const consumedRequestIdsByClient = new WeakMap<EngineClient, Set<number>>();
@@ -265,25 +264,26 @@ async function dispatchAndAwaitWorkflowResult<
 }): Promise<TResult> {
   const { client, operationLabel, signal } = input;
   const timeoutMs = input.timeoutMs ?? DEFAULT_WORKFLOW_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
 
-  for (let attempt = 0; attempt <= MAX_BUSY_RETRIES; attempt += 1) {
+  while (true) {
     if (signal?.aborted) {
       throw new Error(`Remote workflow '${operationLabel}' aborted.`);
     }
+    const remainingMs = Math.max(1, deadline - Date.now());
     try {
-      return await runSingleWorkflowAttempt({ ...input, timeoutMs });
+      return await runSingleWorkflowAttempt({
+        ...input,
+        timeoutMs: remainingMs,
+      });
     } catch (error: unknown) {
-      if (isEngineSyncHttpBusyError(error) && attempt < MAX_BUSY_RETRIES) {
+      if (isEngineSyncHttpBusyError(error) && Date.now() < deadline) {
         await waitForHttpSlotFree(client, signal);
         continue;
       }
       throw error;
     }
   }
-
-  throw new Error(
-    `Remote workflow '${operationLabel}' exceeded busy retry limit.`,
-  );
 }
 
 type EngineRemoteWorkflowResult = Extract<

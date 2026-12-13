@@ -375,15 +375,16 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
       ).toEqual({ deviceId: "dev-new", status: "approved" });
     }
 
+    const activeFingerprint = tearleads.identity.signingFingerprint ?? "";
     const finished = await finishEngineDevicePairing(
       harness.client,
       tearleads,
       "pair-1",
-      "fp-root",
+      activeFingerprint,
     );
     expect(finished).toEqual({
       deviceId: "dev-new",
-      signingFingerprint: "fp-root",
+      signingFingerprint: activeFingerprint,
       status: "paired",
       userId: "user-1",
     });
