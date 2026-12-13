@@ -98,18 +98,29 @@ function isMatchingOpening(
   return state.status === "opening" && state.requestId === requestId;
 }
 
-function withWaitingFlag<
-  S extends Extract<
-    EngineProviderState,
-    { readonly status: "opening" | "ready" }
-  >,
->(state: S, waiting: boolean): S {
+function withWaitingFlag(
+  state: Extract<EngineProviderState, { readonly status: "opening" | "ready" }>,
+  waiting: boolean,
+): EngineProviderState {
   const current = state.waitingForAnotherTab === true;
   if (current === waiting) {
     return state;
   }
-  const { waitingForAnotherTab: _prev, ...rest } = state;
-  return (waiting ? { ...rest, waitingForAnotherTab: true } : rest) as S;
+  if (state.status === "opening") {
+    return {
+      requestId: state.requestId,
+      status: "opening",
+      ...optionalTarget(state.target),
+      ...(waiting ? { waitingForAnotherTab: true as const } : {}),
+    };
+  }
+  return {
+    client: state.client,
+    requestId: state.requestId,
+    status: "ready",
+    ...optionalTarget(state.target),
+    ...(waiting ? { waitingForAnotherTab: true as const } : {}),
+  };
 }
 
 export function isEngineProviderWaitingForAnotherTab(

@@ -264,12 +264,23 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
         okWorkers.push(this);
       }
     }
-    await deleteBrowserRustEngineDatabase({
-      dbName: "/app-identity-fp-other.db",
-      persistence: "opfs-sahpool",
-      scopeKey: "ns:fp-other",
-      workerConstructor: TrackedOkWorker,
-    });
+    const okLocks = new TestLockManager();
+    const deleteOpfs = (
+      dbName: string,
+      opts?: {
+        readonly locks?: TestLockManager;
+        readonly workerConstructor?: typeof StubRustWorker;
+      },
+    ) =>
+      deleteBrowserRustEngineDatabase({
+        dbName,
+        persistence: "opfs-sahpool",
+        scopeKey: `ns:${dbName}`,
+        workerConstructor: opts?.workerConstructor ?? TrackedOkWorker,
+        ...(opts?.locks ? { locks: opts.locks } : {}),
+      });
+
+    await deleteOpfs("/app-identity-fp-other.db", { locks: okLocks });
     expect(okWorkers).toHaveLength(1);
     expect(okWorkers[0]?.terminated).toBe(true);
     expect(okWorkers[0]?.requests).toHaveLength(1);
@@ -279,7 +290,7 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
         cipher: "chacha20",
         dbName: "/app-identity-fp-other.db",
         persistence: "opfs-sahpool",
-        scopeKey: "ns:fp-other",
+        scopeKey: "ns:/app-identity-fp-other.db",
       },
     });
 
@@ -292,15 +303,18 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
       }
     }
     await expect(
-      deleteBrowserRustEngineDatabase({
-        dbName: "/app-identity-fp-locked.db",
-        persistence: "opfs-sahpool",
-        scopeKey: "ns:fp-locked",
+      deleteOpfs("/app-identity-fp-locked.db", {
+        locks: okLocks,
         workerConstructor: TrackedFailingWorker,
       }),
     ).rejects.toThrow("OPFS locked");
     expect(failingWorkers).toHaveLength(1);
     expect(failingWorkers[0]?.terminated).toBe(true);
+
+    // Without Web Locks available, unopened OPFS delete fails closed instead of racing another tab.
+    await expect(deleteOpfs("/app-identity-fp-nolocks.db")).rejects.toThrow(
+      "Web Locks API",
+    );
 
     // Unopened delete fails fast with a clear message when another tab holds the leader lock.
     const busyLocks = new TestLockManager();
@@ -308,13 +322,7 @@ describe("co-located Rust engine blobKey, follower delete, terminateNow, and uno
       defaultRustLockName({ dbName: "/app-identity-fp-busy.db" }),
     );
     await expect(
-      deleteBrowserRustEngineDatabase({
-        dbName: "/app-identity-fp-busy.db",
-        locks: busyLocks,
-        persistence: "opfs-sahpool",
-        scopeKey: "ns:fp-busy",
-        workerConstructor: TrackedOkWorker,
-      }),
+      deleteOpfs("/app-identity-fp-busy.db", { locks: busyLocks }),
     ).rejects.toThrow("currently open");
   });
 

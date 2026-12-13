@@ -459,8 +459,15 @@ export function useAppRuntimeEngineBridge(
     if (mode !== "rust-engine") {
       return;
     }
+    const hasIdentity = refs.signingFingerprint.current !== null;
+    if (stateRef.current.status === "ready" && hasIdentity) {
+      // Reopen the Rust engine when `clearWorker()` closed the host client
+      // directly while keeping the same signing fingerprint.
+      dispatch({ type: "identity-switched" });
+      return;
+    }
     dispatch({
-      hasIdentity: refs.signingFingerprint.current !== null,
+      hasIdentity,
       type: "retry",
     });
   }, [dispatch, mode, refs]);

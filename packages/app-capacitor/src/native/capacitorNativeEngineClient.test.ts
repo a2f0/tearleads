@@ -249,14 +249,17 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
   expect(rpcCalls.map((c) => c.method)).toEqual(["open", "close", "delete"]);
   expect(rpcCalls[2]?.connectionId).toBe(rpcCalls[0]?.connectionId);
 
-  // Unopened persistent delete without key fails closed.
+  // Unopened persistent delete without key fails closed, and lazy resolveKey errors preserve cause.
   await expect(
     deleteCapacitorNativeEngineDatabase(plugin, {
       dbName: "mobile-unopened",
       persistence: "opfs-sahpool",
+      resolveKey: async () => {
+        throw new Error("keyring locked");
+      },
       scopeKey: "mobile-scope-2",
     }),
-  ).rejects.toThrow(/requires the SQLite cipher key/);
+  ).rejects.toThrow(/keyring locked/);
 
   // Unopened persistent delete opens short-lived handle with derived 32-byte blob key then deletes.
   rpcCalls.length = 0;

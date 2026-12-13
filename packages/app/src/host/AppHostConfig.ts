@@ -71,6 +71,12 @@ export interface DeleteEngineDatabaseOptions {
   /** Optional database encryption key (used by native hosts that reopen to delete). */
   readonly key?: string | undefined;
   readonly persistence: "memory" | "opfs-sahpool";
+  /**
+   * Optional lazy cipher-key resolver invoked only by native hosts (such as
+   * Capacitor) that must reopen a persistent vault to delete it. Web OPFS and
+   * Electrobun delete by `dbName` without touching the keyring.
+   */
+  readonly resolveKey?: (() => Promise<string | undefined>) | undefined;
   readonly scopeKey: string;
 }
 /** @public */

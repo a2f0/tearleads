@@ -1,6 +1,5 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import type { DeleteEngineDatabaseFn } from "../../host/AppHostConfig";
-import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import type { AppRuntimeState } from "./appRuntimeMachine";
 import type {
   EngineProviderState,
@@ -184,34 +183,10 @@ export async function deleteEngineTargetViaHost(input: {
       "Deleting an unopened Rust engine database is unavailable in this host configuration.",
     );
   }
-  let key: string | undefined;
-  let keyResolutionError: unknown;
-  if (target.persistence !== "memory" && resolveKey) {
-    try {
-      key = await resolveKey();
-    } catch (error) {
-      // Web OPFS and Electrobun delete persistent vaults by dbName without a
-      // key (including while the local keyring is locked). Preserve the error
-      // so native hosts that require a cipher key (e.g. Capacitor) surface the
-      // underlying cause if deletion fails.
-      keyResolutionError = error;
-      key = undefined;
-    }
-  }
-  try {
-    await deleteEngineDatabase({
-      dbName: target.dbName,
-      ...(key !== undefined ? { key } : {}),
-      persistence: target.persistence,
-      scopeKey: target.scopeKey,
-    });
-  } catch (error) {
-    if (keyResolutionError !== undefined) {
-      throw new Error(
-        `${unknownErrorMessage(error)} (SQLite key resolution failed: ${unknownErrorMessage(keyResolutionError)})`,
-        { cause: keyResolutionError },
-      );
-    }
-    throw error;
-  }
+  await deleteEngineDatabase({
+    dbName: target.dbName,
+    persistence: target.persistence,
+    ...(target.persistence !== "memory" && resolveKey ? { resolveKey } : {}),
+    scopeKey: target.scopeKey,
+  });
 }

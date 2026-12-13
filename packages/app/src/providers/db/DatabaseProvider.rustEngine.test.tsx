@@ -11,9 +11,14 @@ import {
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
+import {
+  EngineProvider,
+  useOptionalEngineHost,
+} from "../engine/EngineProvider";
+import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useSeedPreconditions } from "../seed/seedPreconditions";
-import { useDatabase } from "./DatabaseProvider";
+import { DatabaseProvider, useDatabase } from "./DatabaseProvider";
 import { sqliteDbNameForSigningFingerprint } from "./sqliteDbName";
 
 afterEach(cleanup);
@@ -222,20 +227,15 @@ test("DatabaseProvider in rust-engine mode wires purgeWorker to EngineClient.del
   view.unmount();
 });
 
-test("DatabaseProvider in rust-engine mode deletes persisted DB via host when purgeWorker runs while engine is idle (locked/closed) and fails loudly if key is missing", async () => {
-  const hostDeletes: string[] = [];
-  let failHostDelete = false;
+test("DatabaseProvider in rust-engine mode reopens after clearWorker, rejects ensureIdentityReady when locked, and wipes persisted DB via host when idle/locked", async () => {
+  let openCount = 0;
   const fake = makeTestEngineClient();
-
   const { captured, view } = renderRustEngineDatabaseHarness({
-    createEngineClient: async () => fake.client,
-    createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
-    deleteEngineDatabase: async (options) => {
-      if (failHostDelete) {
-        throw new Error("missing SQLite cipher key while locked");
-      }
-      hostDeletes.push(options.dbName);
+    createEngineClient: async () => {
+      openCount += 1;
+      return fake.client;
     },
+    createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
     storagePersistence: {
       databasePersistence: "opfs-sahpool",
       requestPersistentStorage: false,
@@ -249,24 +249,86 @@ test("DatabaseProvider in rust-engine mode deletes persisted DB via host when pu
   expect(fp).toBeString();
   if (!fp) return;
   await waitFor(() => expect(captured.db?.status).toBe("ready"));
+  const opensBeforeClear = openCount;
 
-  // Close the active engine to `idle` (simulating a locked / closed engine).
+  // Closing the active engine to `idle` while keeping the same fingerprint
+  // recovers via `ensureIdentityReady(fp)` -> `retryLifecycle()` instead of hanging.
   act(() => {
     captured.db?.clearWorker();
   });
-  await waitFor(() => expect(captured.db?.status).toBe("idle"));
-
-  await act(async () => {
-    await captured.db?.purgeWorker();
+  await waitFor(() => {
+    expect(openCount).toBeGreaterThan(opensBeforeClear);
+    expect(captured.db?.status).toBe("ready");
   });
-  expect(hostDeletes).toEqual([sqliteDbNameForSigningFingerprint(fp)]);
+  view.unmount();
 
-  // When a host delete fails (e.g. native Capacitor host missing key while locked),
-  // purgeWorker rejects loudly rather than reporting success.
+  // When the runtime is locked (engine `idle`, activeSigningFingerprint set),
+  // `ensureIdentityReady` rejects immediately instead of hanging, and
+  // `purgeWorker` deletes the persisted vault through `deleteEngineDatabase`.
+  const hostDeletes: string[] = [];
+  let failHostDelete = false;
+  const lockedCapture: {
+    db: ReturnType<typeof useDatabase> | null;
+    host: ReturnType<typeof useOptionalEngineHost>;
+  } = { db: null, host: null };
+
+  function LockedProbe() {
+    lockedCapture.host = useOptionalEngineHost();
+    lockedCapture.db = useDatabase();
+    return null;
+  }
+
+  const lockedView = render(
+    <AppHostConfigProvider
+      value={createHostConfigForTest({
+        apiBaseUrl: "http://localhost:3001",
+        createEngineClient: async () => fake.client,
+        deleteEngineDatabase: async (options) => {
+          if (failHostDelete) {
+            throw new Error("missing SQLite cipher key while locked");
+          }
+          hostDeletes.push(options.dbName);
+        },
+        storagePersistence: {
+          databasePersistence: "opfs-sahpool",
+          requestPersistentStorage: false,
+        },
+        wsUrl: "ws://localhost:3001/events",
+      })}
+    >
+      <EngineProvider>
+        <DatabaseProvider disabled>
+          <LockedProbe />
+        </DatabaseProvider>
+      </EngineProvider>
+    </AppHostConfigProvider>,
+  );
+
+  const lockedFp = "fp-locked-1";
+  act(() => {
+    lockedCapture.host?.publishLifecycle(
+      {
+        activeDbName: sqliteDbNameForSigningFingerprint(lockedFp),
+        activeSigningFingerprint: lockedFp,
+        hasLifecycleOwner: true,
+        runtimeState: { generation: 2, status: "locked" },
+      },
+      { resolveSqliteKey: null, retry: null },
+    );
+  });
+
+  await expect(lockedCapture.db?.ensureIdentityReady(lockedFp)).rejects.toThrow(
+    "Local keyring is locked",
+  );
+  await act(async () => {
+    await lockedCapture.db?.purgeWorker();
+  });
+  expect(hostDeletes).toEqual([sqliteDbNameForSigningFingerprint(lockedFp)]);
+
   failHostDelete = true;
-  await expect(captured.db?.purgeWorker()).rejects.toThrow(
+  await expect(lockedCapture.db?.purgeWorker()).rejects.toThrow(
     "missing SQLite cipher key while locked",
   );
 
-  view.unmount();
+  lockedView.unmount();
 });

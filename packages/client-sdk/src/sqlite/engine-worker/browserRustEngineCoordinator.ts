@@ -245,8 +245,9 @@ export async function deleteBrowserRustEngineDatabase(
   }
   const locks = options.locks ?? resolveOptionalIfAvailableLocks();
   if (!locks) {
-    await runUnopenedDeleteWorker(options);
-    return;
+    throw new Error(
+      "Web Locks API (navigator.locks) is required to safely delete an unopened OPFS Rust engine database.",
+    );
   }
   const lockName = defaultRustLockName({ dbName: options.dbName });
   await locks.request(lockName, { ifAvailable: true }, async (lock) => {

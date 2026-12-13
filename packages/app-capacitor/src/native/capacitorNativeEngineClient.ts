@@ -160,6 +160,31 @@ export async function createCapacitorNativeEngineClient(
   return createEngineClient(transport);
 }
 
+async function resolveCapacitorDeleteKey(
+  options: DeleteEngineDatabaseOptions,
+): Promise<string> {
+  if (options.key && options.key.length > 0) {
+    return options.key;
+  }
+  if (options.resolveKey) {
+    try {
+      const resolved = await options.resolveKey();
+      if (resolved && resolved.length > 0) {
+        return resolved;
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Deleting an unopened Capacitor native Rust engine database requires the SQLite cipher key (key resolution failed: ${detail}).`,
+        { cause: error },
+      );
+    }
+  }
+  throw new Error(
+    "Deleting an unopened Capacitor native Rust engine database requires the SQLite cipher key.",
+  );
+}
+
 /**
  * Deletes an unopened persistent Capacitor native Rust engine database and its
  * encrypted blob directory by opening a short-lived handle with the SQLite
@@ -170,11 +195,7 @@ export async function deleteCapacitorNativeEngineDatabase(
   options: DeleteEngineDatabaseOptions,
 ): Promise<void> {
   if (options.persistence === "memory") return;
-  if (!options.key || options.key.length === 0) {
-    throw new Error(
-      "Deleting an unopened Capacitor native Rust engine database requires the SQLite cipher key.",
-    );
-  }
+  const key = await resolveCapacitorDeleteKey(options);
   const connectionId = crypto.randomUUID();
   // Both iOS (`TearleadsNativeEngineManager.swift`) and Android
   // (`TearleadsNativeEngineManager.kt`) record `lastPersistentTargetByConnection`
@@ -184,12 +205,14 @@ export async function deleteCapacitorNativeEngineDatabase(
   // vault for a successful purge.
   await openCapacitorNativeConnection(plugin, connectionId, {
     dbName: options.dbName,
-    key: options.key,
+    key,
     persistence: "opfs-sahpool",
     scopeKey: options.scopeKey,
   });
   let deleted = false;
   try {
+    // Native `handleDelete` closes the active connection before removing files,
+    // so an explicit `close` RPC is only required when `delete` fails.
     await runCapacitorEngineDelete(plugin, connectionId);
     deleted = true;
   } finally {

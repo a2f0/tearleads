@@ -72,6 +72,8 @@ function isRustEngineReadyForTarget(
     : engineState.target?.dbName === targetDbName;
 }
 
+const RUST_ENGINE_READY_TIMEOUT_MS = 30_000;
+
 function evaluateRustEngineReadinessOutcome(input: {
   readonly current: EngineHostSnapshot;
   readonly mounted: boolean;
@@ -96,6 +98,16 @@ function evaluateRustEngineReadinessOutcome(input: {
   }
   if (input.current.lifecycle.hasLifecycleOwner) {
     const runtimeState = input.current.lifecycle.runtimeState;
+    if (runtimeState?.status === "locked") {
+      return new Error(
+        "Local keyring is locked; unlock to open the Rust engine database.",
+      );
+    }
+    if (runtimeState?.status === "keyless") {
+      return new Error(
+        "No active local identity for the Rust engine database.",
+      );
+    }
     if (
       runtimeState?.status === "error" &&
       (input.retriedFromGeneration === null ||
@@ -137,10 +149,15 @@ function waitForRustEngineIdentityReady(input: {
     let settled = false;
     let unsubscribeHost: (() => void) | null = null;
     let unsubscribeIdentity: (() => void) | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     const settle = (error?: Error) => {
       if (settled) return;
       settled = true;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
       unsubscribeHost?.();
       unsubscribeIdentity?.();
       unmountRejecters.delete(rejectOnUnmount);
@@ -169,6 +186,13 @@ function waitForRustEngineIdentityReady(input: {
     unsubscribeIdentity = tearleads
       ? tearleads.identity.subscribe(check)
       : null;
+    timeoutId = setTimeout(() => {
+      settle(
+        new Error(
+          `Timed out waiting for Rust engine database initialization after ${RUST_ENGINE_READY_TIMEOUT_MS}ms.`,
+        ),
+      );
+    }, RUST_ENGINE_READY_TIMEOUT_MS);
     check();
   });
 }
@@ -227,11 +251,14 @@ function useEnsureRustEngineIdentityReady(
         );
       }
       let retriedFromGeneration: number | null = null;
+      const runtimeStatus = initial.lifecycle.runtimeState?.status;
       if (
         initial.lifecycle.hasLifecycleOwner &&
-        initial.lifecycle.runtimeState?.status === "error"
+        (runtimeStatus === "error" ||
+          (runtimeStatus === "ready" && initial.engineState.status === "idle"))
       ) {
-        retriedFromGeneration = initial.lifecycle.runtimeState.generation;
+        retriedFromGeneration =
+          initial.lifecycle.runtimeState?.generation ?? null;
         engineHost.retryLifecycle();
       }
       return waitForRustEngineIdentityReady({
