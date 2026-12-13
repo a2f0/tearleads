@@ -3,6 +3,7 @@ import { sha256Hex } from "@tearleads/crypto";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { bootRealWasmAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
+import { runBrowserSyncRefusalsSeed } from "./browserSyncRefusalsSeed";
 import { useSeedRunner } from "./SeedRunnerProvider";
 import { isSeedRunnerBusy } from "./seedRunnerMachine";
 
@@ -70,6 +71,36 @@ test("SeedRunnerProvider executes local Continuity + verification and local Sync
       },
       { timeout: 10_000 },
     );
+
+    // Unwired remote-only seed modes remain explicitly blocked in rust-engine mode.
+    expect(captured.runner?.canRunDisasterRecovery).toBe(false);
+    expect(captured.runner?.disasterRecoveryBlockedReason).toMatch(
+      /not yet wired/i,
+    );
+    expect(captured.runner?.canRunSyncRefusalsRemote).toBe(false);
+    expect(captured.runner?.syncRefusalsRemoteBlockedReason).toMatch(
+      /not yet wired/i,
+    );
+
+    // Unsupported options on engine-backed runners fail closed instead of silently succeeding.
+    await expect(
+      runBrowserContinuitySeed({
+        continuityAssetsUrl: "/continuity",
+        engineClient: booted.client,
+        sdk: booted.tearleads,
+        shareFoldersWithUserId: "peer-user-1",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow(/not yet supported/i);
+
+    await expect(
+      runBrowserSyncRefusalsSeed({
+        engineClient: booted.client,
+        includeRemote: true,
+        sdk: booted.tearleads,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow(/not yet supported/i);
 
     // 1. Local Continuity seeding + seedVerifyLocal against real WASM
     const assetMap = createMinimalContinuityAssetMap();

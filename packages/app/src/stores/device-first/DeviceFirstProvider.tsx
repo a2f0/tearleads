@@ -10,6 +10,7 @@ import {
   useLayoutEffect,
   useMemo,
 } from "react";
+import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
@@ -39,28 +40,32 @@ function DeviceFirstRuntimeSliceProvider({ children }: PropsWithChildren) {
   );
 }
 
+function useEngineOverlaidContainerRuntime(
+  engineClient: ReturnType<typeof useIdentityEngineClient>,
+  enabled: boolean,
+): ContainerContentsStoreRuntime | null {
+  const appData = useTearleadsRuntime();
+  const tearleads = useTearleads();
+  const rawRuntime = useRuntimeScopedMemo(
+    () => (enabled ? tearleads.containerContents.workflowRuntime() : null),
+    [enabled, tearleads],
+  );
+  return useMemo<ContainerContentsStoreRuntime | null>(
+    () =>
+      rawRuntime && engineClient
+        ? withEngineWorkflowInfraOverlay(rawRuntime, appData.infra)
+        : rawRuntime,
+    [appData.infra, engineClient, rawRuntime],
+  );
+}
+
 export function DeviceFirstProvider({ children }: PropsWithChildren) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
-  const rawRuntime = useRuntimeScopedMemo(
-    () => tearleads.containerContents.workflowRuntime(),
-    [tearleads],
-  );
-  const runtime = useMemo<ContainerContentsStoreRuntime>(
-    () =>
-      engineClient && rawRuntime.infra.dbStatus !== appData.infra.dbStatus
-        ? {
-            ...rawRuntime,
-            infra: {
-              ...rawRuntime.infra,
-              dbStatus: appData.infra.dbStatus,
-              execSql: appData.infra.execSql,
-            },
-          }
-        : rawRuntime,
-    [appData.infra.dbStatus, appData.infra.execSql, engineClient, rawRuntime],
-  );
+  const runtime =
+    useEngineOverlaidContainerRuntime(engineClient, true) ??
+    tearleads.containerContents.workflowRuntime();
   const legacyDeviceFirst = useDeviceFirstBinding({
     enabled: engineClient === null,
     events: appData.state.events,
@@ -73,6 +78,7 @@ export function DeviceFirstProvider({ children }: PropsWithChildren) {
     [engineClient, runtime],
   );
   useLayoutEffect(() => {
+    engineDeviceFirst?.containerStore.updateRuntime(runtime);
     engineDeviceFirst?.view.updateRuntime(runtime);
   }, [engineDeviceFirst, runtime]);
 
@@ -125,19 +131,32 @@ export function useDeviceFirstContainerContents(): DeviceFirstContextValue {
  */
 export function useOptionalDeviceFirstContainerContents(): DeviceFirstContainerContents {
   const fromContext = useContext(DeviceFirstContext);
-  const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const engineClient = useIdentityEngineClient();
-  const scopeKey = appData.state.domainScope;
-  return useMemo(() => {
-    if (fromContext) return fromContext;
-    if (engineClient) {
-      return getOrCreateEngineDeviceFirst(
-        engineClient,
-        tearleads.containerContents.workflowRuntime(),
-      );
-    }
-    void scopeKey;
-    return tearleads.deviceFirst.open();
-  }, [engineClient, fromContext, scopeKey, tearleads]);
+  const fallbackRuntime = useEngineOverlaidContainerRuntime(
+    engineClient,
+    !fromContext && engineClient !== null,
+  );
+  const fallbackEngineDeviceFirst = useMemo(
+    () =>
+      !fromContext && engineClient && fallbackRuntime
+        ? getOrCreateEngineDeviceFirst(engineClient, fallbackRuntime)
+        : null,
+    [engineClient, fallbackRuntime, fromContext],
+  );
+  useLayoutEffect(() => {
+    if (!fallbackEngineDeviceFirst || !fallbackRuntime) return;
+    fallbackEngineDeviceFirst.containerStore.updateRuntime(fallbackRuntime);
+    fallbackEngineDeviceFirst.view.updateRuntime(fallbackRuntime);
+  }, [fallbackEngineDeviceFirst, fallbackRuntime]);
+  const legacyFallback = useRuntimeScopedMemo(
+    () => (!fromContext && !engineClient ? tearleads.deviceFirst.open() : null),
+    [engineClient, fromContext, tearleads],
+  );
+  return (
+    fromContext ??
+    fallbackEngineDeviceFirst ??
+    legacyFallback ??
+    tearleads.deviceFirst.open()
+  );
 }

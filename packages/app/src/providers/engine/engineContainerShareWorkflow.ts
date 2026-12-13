@@ -77,13 +77,33 @@ async function resolveUserEncryptionTarget(
   const userDeviceStateHash = readNonEmptyString(
     readRecordField(deviceState, "headStateHash"),
   );
-  if (!userDeviceStateHash) return null;
+  const rawHeadKeyEpoch = readRecordField(deviceState, "headKeyEpoch");
+  const userKeyEpoch =
+    typeof rawHeadKeyEpoch === "number" &&
+    Number.isSafeInteger(rawHeadKeyEpoch) &&
+    rawHeadKeyEpoch >= 1
+      ? rawHeadKeyEpoch
+      : null;
+  const activePublicKeyBase64 = readNonEmptyString(
+    readRecordField(deviceState, "headUserEncryptionPublicKey"),
+  );
+  const activeKeyFingerprint = readNonEmptyString(
+    readRecordField(deviceState, "headUserEncryptionKeyFingerprint"),
+  );
+  if (
+    !userDeviceStateHash ||
+    userKeyEpoch === null ||
+    !activePublicKeyBase64 ||
+    !activeKeyFingerprint
+  ) {
+    return null;
+  }
   return {
-    keyFingerprint,
-    publicKeyBase64,
+    keyFingerprint: activeKeyFingerprint,
+    publicKeyBase64: activePublicKeyBase64,
     userDeviceStateHash,
     userId,
-    userKeyEpoch: 1,
+    userKeyEpoch,
   };
 }
 

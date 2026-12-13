@@ -3,7 +3,10 @@ import type {
   SeedAccountHost,
   SeedAccountSession,
 } from "@tearleads/app-domain/providers/seed/seedAccountHost";
-import { throwIfSeedAborted } from "@tearleads/app-domain/providers/seed/seedSession";
+import {
+  isSeedAbortError,
+  throwIfSeedAborted,
+} from "@tearleads/app-domain/providers/seed/seedSession";
 import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/provisionedSystemContainers";
 import {
   createDocumentSignerDeviceId,
@@ -75,6 +78,18 @@ async function openEphemeralSeedEngine(
   }
 }
 
+function isExpectedUnregisteredLoginRefusal(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const msg = error.message;
+  return (
+    /\bHTTP\s+(?:401|404)\b/i.test(msg) ||
+    /\b(?:401|404)\b/.test(msg) ||
+    /not\s+found|unregistered|unknown\s+user|invalid\s+credentials|authentication\s+failed|user_not_found/i.test(
+      msg,
+    )
+  );
+}
+
 async function loginSeedAccountWithEngine(
   options: EngineBrowserSeedAccountsOptions,
   recoveryKey: string,
@@ -129,8 +144,15 @@ async function loginSeedAccountWithEngine(
       signingKeyPair: opened.signingKeyPair,
       userId,
     };
-  } catch {
+  } catch (error) {
     await opened.client.close().catch(() => undefined);
+    if (
+      options.signal.aborted ||
+      isSeedAbortError(error) ||
+      !isExpectedUnregisteredLoginRefusal(error)
+    ) {
+      throw error;
+    }
     return null;
   }
 }

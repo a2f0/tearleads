@@ -97,16 +97,41 @@ function postPushEvent(
   }
 }
 
-function resolveWorkerStartupLocalSeedingOptIn(): boolean {
+function hasLocalSeedingOptInFlag(rawUrl: string): boolean {
   try {
-    const parsed = new URL(import.meta.url);
+    const parsed = new URL(rawUrl);
+    if (parsed.searchParams.get("allowLocalSeeding") === "1") {
+      return true;
+    }
+    const rawHash = parsed.hash.startsWith("#")
+      ? parsed.hash.slice(1)
+      : parsed.hash;
     return (
-      parsed.hash === "#allowLocalSeeding=1" ||
-      parsed.searchParams.get("allowLocalSeeding") === "1"
+      rawHash.length > 0 &&
+      new URLSearchParams(rawHash).get("allowLocalSeeding") === "1"
     );
   } catch {
     return false;
   }
+}
+
+function readWorkerLocationHref(): string | null {
+  const loc = Reflect.get(globalThis, "location");
+  if (typeof loc === "object" && loc !== null) {
+    const href = Reflect.get(loc, "href");
+    if (typeof href === "string" && href.length > 0) {
+      return href;
+    }
+  }
+  return null;
+}
+
+function resolveWorkerStartupLocalSeedingOptIn(): boolean {
+  const locationHref = readWorkerLocationHref();
+  if (locationHref !== null && hasLocalSeedingOptInFlag(locationHref)) {
+    return true;
+  }
+  return hasLocalSeedingOptInFlag(import.meta.url);
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   createEngineDocumentQueries,
   loadEngineDocumentSummary,
 } from "../../providers/engine/engineDocumentQueries";
+import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { subscribeEngineSliceUpdates } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
@@ -148,30 +149,17 @@ function useContactsRuntime(
   // ContactsStore initialization and write guards unlock without legacy SQLite.
   const documentsRuntime = useMemo(
     () =>
-      engineClient &&
-      rawDocumentsRuntime.infra.dbStatus !== appData.infra.dbStatus
-        ? {
-            ...rawDocumentsRuntime,
-            infra: {
-              ...rawDocumentsRuntime.infra,
-              dbStatus: appData.infra.dbStatus,
-              execSql: appData.infra.execSql,
-            },
-          }
+      engineClient
+        ? withEngineWorkflowInfraOverlay(rawDocumentsRuntime, appData.infra)
         : rawDocumentsRuntime,
-    [
-      appData.infra.dbStatus,
-      appData.infra.execSql,
-      engineClient,
-      rawDocumentsRuntime,
-    ],
+    [appData.infra, engineClient, rawDocumentsRuntime],
   );
   const documentLinks = useRuntimeScopedMemo(
     () =>
       engineClient
-        ? createEngineDocumentLinks(engineClient, tearleads)
+        ? createEngineDocumentLinks(engineClient, tearleads, appData.infra)
         : tearleads.containerContents.documentLinks(),
-    [engineClient, tearleads],
+    [appData.infra, engineClient, tearleads],
   );
   const documentQueries = useRuntimeScopedMemo(
     () =>
@@ -273,6 +261,73 @@ function createContactsStore(
   );
 }
 
+function emitChangedContactsFromSlice(
+  contacts: ReadonlyArray<{
+    readonly containerId: string | null;
+    readonly documentId: string | null;
+    readonly firstName: string;
+    readonly lastName: string;
+    readonly localId: string;
+    readonly nickname: string;
+    readonly updatedAt: string;
+  }>,
+  fallbackContainerId: string | null,
+  emittedSignatureByLocalId: Map<string, string>,
+  listener: Parameters<
+    NonNullable<ContactsRuntime["subscribeToPersistedDocuments"]>
+  >[0],
+): void {
+  const activeIds = new Set<string>();
+  for (const contact of contacts) {
+    activeIds.add(contact.localId);
+    const title =
+      [contact.firstName, contact.lastName].filter(Boolean).join(" ") ||
+      contact.nickname;
+    const resolvedContainerId = contact.containerId ?? fallbackContainerId;
+    const signature = [
+      resolvedContainerId ?? "",
+      contact.documentId ?? "",
+      title,
+      contact.updatedAt,
+    ].join("\u0000");
+    if (emittedSignatureByLocalId.get(contact.localId) === signature) continue;
+    emittedSignatureByLocalId.set(contact.localId, signature);
+    listener({
+      containerId: resolvedContainerId,
+      documentId: contact.documentId,
+      documentKind: "contact",
+      id: contact.localId,
+      title,
+      updatedAt: contact.updatedAt,
+    });
+  }
+  for (const id of Array.from(emittedSignatureByLocalId.keys())) {
+    if (!activeIds.has(id)) emittedSignatureByLocalId.delete(id);
+  }
+}
+
+function createEngineContactsSliceSubscriber(
+  engineClient: EngineClient,
+  containerId: string | null,
+): ContactsRuntime["subscribeToPersistedDocuments"] {
+  return (listener) => {
+    const emittedSignatureByLocalId = new Map<string, string>();
+    return subscribeEngineSliceUpdates(
+      engineClient,
+      "contacts",
+      (sliceState) => {
+        emitChangedContactsFromSlice(
+          sliceState.contacts,
+          containerId,
+          emittedSignatureByLocalId,
+          listener,
+        );
+      },
+      containerId ? { containerId } : undefined,
+    );
+  };
+}
+
 function createEngineContactsRuntime(input: {
   readonly documentsRuntime: ContactsRuntime["documents"];
   readonly engineClient: EngineClient;
@@ -288,7 +343,11 @@ function createEngineContactsRuntime(input: {
     engineClient,
     tearleads.containerContents.documentQueries(),
   );
-  const engineLinks = createEngineDocumentLinks(engineClient, tearleads);
+  const engineLinks = createEngineDocumentLinks(
+    engineClient,
+    tearleads,
+    documentsRuntime.infra,
+  );
   const containerId = documentsRuntime.state.containerId;
   return {
     documents: documentsRuntime,
@@ -313,27 +372,10 @@ function createEngineContactsRuntime(input: {
         { ...openInput, containerId: openInput.containerId ?? containerId },
       ),
     resolveTrashContainerForDocument: input.resolveTrashContainerForDocument,
-    subscribeToPersistedDocuments: (listener) =>
-      subscribeEngineSliceUpdates(
-        engineClient,
-        "contacts",
-        (sliceState) => {
-          for (const contact of sliceState.contacts) {
-            listener({
-              containerId: contact.containerId ?? containerId,
-              documentId: contact.documentId,
-              documentKind: "contact",
-              id: contact.localId,
-              title:
-                [contact.firstName, contact.lastName]
-                  .filter(Boolean)
-                  .join(" ") || contact.nickname,
-              updatedAt: contact.updatedAt,
-            });
-          }
-        },
-        containerId ? { containerId } : undefined,
-      ),
+    subscribeToPersistedDocuments: createEngineContactsSliceSubscriber(
+      engineClient,
+      containerId,
+    ),
   };
 }
 

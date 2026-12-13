@@ -14,6 +14,7 @@ import {
   createContactsRuntimeForContainer,
   getOrCreateContactsStoreForRuntime,
 } from "../../stores/contacts/useContactsStoreForContainer";
+import { withEngineWorkflowInfraOverlay } from "../engine/overlayEngineWorkflowInfra";
 import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import { ensureSystemBootstrapContainer } from "./systemContainerBootstrap";
 
@@ -109,18 +110,9 @@ async function ensureSelfContact(input: {
   const rawDocumentsRuntime = input.tearleads.documents.workflowRuntime(
     input.contactsContainer.id,
   );
-  const documentsRuntime =
-    input.engineClient &&
-    rawDocumentsRuntime.infra.dbStatus !== input.appData.infra.dbStatus
-      ? {
-          ...rawDocumentsRuntime,
-          infra: {
-            ...rawDocumentsRuntime.infra,
-            dbStatus: input.appData.infra.dbStatus,
-            execSql: input.appData.infra.execSql,
-          },
-        }
-      : rawDocumentsRuntime;
+  const documentsRuntime = input.engineClient
+    ? withEngineWorkflowInfraOverlay(rawDocumentsRuntime, input.appData.infra)
+    : rawDocumentsRuntime;
   const contactsRuntime = createContactsRuntimeForContainer(
     input.tearleads,
     documentsRuntime,

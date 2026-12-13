@@ -1,0 +1,167 @@
+import { describe, expect, test } from "bun:test";
+import { Tearleads } from "@tearleads/client-sdk";
+import { sha256Hex } from "@tearleads/crypto";
+import { openWasmEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
+import { upsertEngineTestContainer } from "../../../test/helpers/rustEngineStoreTestHarness";
+import { isEngineDocumentStore } from "../documents/engineDocumentStore";
+import { localAttachmentStorageKey } from "../documents/engineDocumentStoreHelpers";
+import { createEngineDocumentLinks } from "./engineDocumentLinks";
+
+describe("createEngineDocumentLinks (real WASM)", () => {
+  test("openDocument returns EngineDocumentStore, copy duplicates attachments/skips missing blobs, and purge deletes local docs only", async () => {
+    const client = await openWasmEngineClientForTest();
+    const tearleads = new Tearleads({
+      apiBaseUrl: "http://localhost:3001",
+      identityProvisioning: "manual",
+    });
+    try {
+      const rootId = "root-links-1";
+      const targetId = "folder-links-2";
+      await client.dispatch({
+        method: "upsertContainer",
+        params: {
+          displayName: "Root",
+          id: rootId,
+          organizationId: "org-links",
+        },
+      });
+      await upsertEngineTestContainer(client, {
+        displayName: "Archive",
+        id: targetId,
+        organizationId: "org-links",
+        parentId: rootId,
+      });
+
+      let execSqlCalls = 0;
+      const links = createEngineDocumentLinks(client, tearleads, {
+        dbStatus: "ready",
+        execSql: async () => {
+          execSqlCalls += 1;
+          throw new Error("execSql must not be called in rust-engine mode");
+        },
+      });
+      expect(links.canMutateDocumentLinks).toBe(true);
+      expect(links.canMutateUnsyncedDocumentLinks).toBe(true);
+
+      const sourceId = "doc-copy-source";
+      const store = links.openDocument({
+        containerId: rootId,
+        createIfMissing: true,
+        documentId: null,
+        initialDocumentKind: "note",
+        initialText: "Original Note",
+        localId: sourceId,
+      });
+      expect(isEngineDocumentStore(store)).toBe(true);
+      expect(await store.ensureInitialized()).toBe(true);
+
+      const presentBytes = new TextEncoder().encode("present-payload");
+      const presentSha = await sha256Hex(presentBytes);
+      const presentKey = localAttachmentStorageKey(presentSha);
+      await client.dispatch({
+        bytes: presentBytes,
+        method: "writeBlob",
+        storageKey: presentKey,
+      });
+      const missingBytes = new TextEncoder().encode("ephemeral-missing");
+      const missingSha = await sha256Hex(missingBytes);
+      const missingKey = localAttachmentStorageKey(missingSha);
+      await client.dispatch({
+        bytes: missingBytes,
+        method: "writeBlob",
+        storageKey: missingKey,
+      });
+      await client.dispatch({
+        method: "saveDocument",
+        params: {
+          attachments: [
+            {
+              byteLength: presentBytes.byteLength,
+              contentSha256: presentSha,
+              mimeType: "text/plain",
+              name: "present.txt",
+              slotId: "slot-present",
+              storageKey: presentKey,
+            },
+            {
+              byteLength: missingBytes.byteLength,
+              contentSha256: missingSha,
+              mimeType: "application/octet-stream",
+              name: "missing.bin",
+              slotId: "slot-missing",
+              storageKey: missingKey,
+            },
+          ],
+          containerId: rootId,
+          documentKind: "note",
+          fields: { category: "spec" },
+          localId: sourceId,
+          rows: [{ fields: { k: "v" }, id: "row-1" }],
+          text: "Original Note",
+        },
+      });
+      await client.dispatch({ method: "deleteBlob", storageKey: missingKey });
+
+      const copied = await links.copyDocumentToContainer({
+        sourceLocalId: sourceId,
+        targetContainerId: targetId,
+      });
+      expect(copied).not.toBeNull();
+      expect(copied?.localId).not.toBe(sourceId);
+      expect(copied?.skippedAttachmentNames).toEqual(["missing.bin"]);
+      expect(copied?.summary.containerId).toBe(targetId);
+
+      const readCopied = await client.dispatch({
+        localId: copied?.localId ?? "",
+        method: "readDocument",
+      });
+      expect(readCopied.kind).toBe("documentRead");
+      if (readCopied.kind === "documentRead") {
+        expect(readCopied.document.text).toBe("Original Note");
+        expect(readCopied.document.fields).toMatchObject({ category: "spec" });
+        expect(readCopied.document.rows).toHaveLength(1);
+        expect(
+          readCopied.document.attachments.map(
+            (att: { readonly name: string }) => att.name,
+          ),
+        ).toEqual(["present.txt"]);
+      }
+
+      const syncedRefused = await links.purgeDocument({
+        note: {
+          accessStateHash: null,
+          containerId: rootId,
+          documentId: "server-doc-1",
+          documentKind: "note",
+          icon: null,
+          id: sourceId,
+          title: "Original Note",
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      expect(syncedRefused).toBeNull();
+
+      const purged = await links.purgeDocument({
+        note: {
+          accessStateHash: null,
+          containerId: targetId,
+          documentId: null,
+          documentKind: "note",
+          icon: null,
+          id: copied?.localId ?? "",
+          title: "Original Note",
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      expect(purged?.documentId).toBe(copied?.localId);
+
+      const cancelIdle = await links.cancelDocumentMove({ localId: sourceId });
+      expect(cancelIdle).toEqual({ cancelled: false });
+
+      expect(execSqlCalls).toBe(0);
+    } finally {
+      tearleads.dispose();
+      await client.close();
+    }
+  });
+});

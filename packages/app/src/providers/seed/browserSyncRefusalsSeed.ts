@@ -383,6 +383,12 @@ export async function runBrowserSyncRefusalsSeed(
   input: RunBrowserSyncRefusalsSeedInput,
 ): Promise<BrowserSeedOutcome> {
   if (input.engineClient) {
+    const includeRemote = input.includeRemote ?? true;
+    if (includeRemote || input.collaboratorAccounts) {
+      throw new Error(
+        "Remote and collaborator sync-refusal seeding are not yet supported on the Rust engine path; run local-only sync refusals instead.",
+      );
+    }
     return runEngineSyncRefusalsSeed({
       engineClient: input.engineClient,
       log: input.log,

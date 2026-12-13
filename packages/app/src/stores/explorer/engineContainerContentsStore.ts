@@ -126,7 +126,8 @@ function createContainerStoreLifecycle(
 /**
  * Creates (or retrieves the scoped singleton) `ContainerContentsStore` backed
  * directly by the Rust `EngineClient` for all container queries, live slice
- * subscriptions, and mutations.
+ * subscriptions, and mutations. Performs no side-effecting runtime mutations
+ * on lookup; callers sync runtime in an effect.
  */
 export function getOrCreateEngineContainerContentsStore(
   client: EngineClient,
@@ -134,7 +135,6 @@ export function getOrCreateEngineContainerContentsStore(
 ): ContainerContentsStore {
   const existing = storesByClient.get(client);
   if (existing) {
-    existing.updateRuntime(initialRuntime);
     return existing;
   }
 
@@ -175,10 +175,10 @@ export function getOrCreateEngineContainerContentsStore(
       };
     },
     updateRuntime(nextRuntime) {
-      const wasReady = state.runtime.infra.dbStatus === "ready";
+      const wasReady = state.runtime.infra?.dbStatus === "ready";
       state.runtime = nextRuntime;
       if (
-        nextRuntime.infra.dbStatus === "ready" &&
+        nextRuntime.infra?.dbStatus === "ready" &&
         (!wasReady || !state.snapshot.ready) &&
         state.listeners.size > 0
       ) {

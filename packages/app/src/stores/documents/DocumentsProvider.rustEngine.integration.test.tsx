@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { sha256Hex } from "@tearleads/crypto";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import {
@@ -170,16 +171,54 @@ test("DocumentsProvider full interactive CRDT, attachments, relink, restore, and
     });
 
     // 4. restoreContent (closes session -> restores in Rust -> reopens session)
+    // Also verify onAttachmentsRestored checks actual blob existence (1 present, 1 missing).
+    const presentSha = await sha256Hex(payloadV1);
+    const missingSha = "e".repeat(64);
     let restored = false;
+    const attachmentReports: Array<{
+      failedCount: number;
+      missingCount: number;
+      recoveredCount: number;
+    }> = [];
     await act(async () => {
       restored =
-        (await captured.doc?.restoreContent({
-          rows: [],
-          structuredFields: { firstName: "Grace", lastName: "Hopper" },
-          text: "Restored content body",
-        })) ?? false;
+        (await captured.doc?.restoreContent(
+          {
+            attachments: [
+              {
+                byteLength: payloadV1.byteLength,
+                contentSha256: presentSha,
+                mimeType: "text/plain",
+                name: "hello.txt",
+                slotId: "restore-slot-present",
+              },
+              {
+                byteLength: 10,
+                contentSha256: missingSha,
+                mimeType: "text/plain",
+                name: "gone.txt",
+                slotId: "restore-slot-missing",
+              },
+            ],
+            rows: [],
+            structuredFields: { firstName: "Grace", lastName: "Hopper" },
+            text: "Restored content body",
+          },
+          {
+            onAttachmentsRestored: (report) => {
+              attachmentReports.push(report);
+            },
+          },
+        )) ?? false;
     });
     expect(restored).toBe(true);
+    expect(attachmentReports).toEqual([
+      {
+        failedCount: 0,
+        missingCount: 1,
+        recoveredCount: 1,
+      },
+    ]);
     expect(captured.doc?.text).toBe("Restored content body");
     expect(captured.doc?.structuredFields).toMatchObject({
       firstName: "Grace",

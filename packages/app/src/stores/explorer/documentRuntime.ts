@@ -4,7 +4,10 @@ import {
   isProjectionVerificationCancelledError,
 } from "@tearleads/client-sdk";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
-import { useTearleads } from "../../providers/sdk/TearleadsProvider";
+import {
+  useTearleads,
+  useTearleadsRuntime,
+} from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { createEngineDocumentLinks } from "./engineDocumentLinks";
 
@@ -21,13 +24,14 @@ export function isIgnorableDatabaseWorkerError(error: unknown): boolean {
 
 export function useExplorerDocumentLinks(): ContainerDocumentLinks {
   const tearleads = useTearleads();
+  const appData = useTearleadsRuntime();
   const engineClient = useIdentityEngineClient();
 
   return useRuntimeScopedMemo(
     () =>
       engineClient
-        ? createEngineDocumentLinks(engineClient, tearleads)
+        ? createEngineDocumentLinks(engineClient, tearleads, appData.infra)
         : tearleads.containerContents.documentLinks(),
-    [engineClient, tearleads],
+    [appData.infra, engineClient, tearleads],
   );
 }

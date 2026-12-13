@@ -262,6 +262,7 @@ export async function createTestTearleads(options?: {
 
 export function createWorkflowTransportHarness(options: {
   readonly busyCount?: number | undefined;
+  readonly onClose?: (() => void) | undefined;
   readonly onCommand?: (
     command: EngineClientCommand,
   ) => Promise<EngineClientCommandResult> | EngineClientCommandResult;
@@ -361,7 +362,9 @@ export function createWorkflowTransportHarness(options: {
   };
 
   const transport: EngineTransport = {
-    async close() {},
+    async close() {
+      options.onClose?.();
+    },
     async execute(command) {
       commands.push(command);
       if (command.method === "takeRemoteWorkflowResult") {
@@ -384,21 +387,14 @@ export function createWorkflowTransportHarness(options: {
           },
         };
       }
-      if (command.method === "remoteAuthWorkflow") {
+      if (
+        command.method === "remoteAuthWorkflow" ||
+        command.method === "remoteOrgWorkflow" ||
+        command.method === "remoteContainerMutation" ||
+        command.method === "remoteRootAdmin"
+      ) {
         return handleRemoteWorkflow(
-          "remoteAuthWorkflow",
-          command.input as unknown as Readonly<Record<string, unknown>>,
-        );
-      }
-      if (command.method === "remoteOrgWorkflow") {
-        return handleRemoteWorkflow(
-          "remoteOrgWorkflow",
-          command.input as unknown as Readonly<Record<string, unknown>>,
-        );
-      }
-      if (command.method === "remoteRootAdmin") {
-        return handleRemoteWorkflow(
-          "remoteRootAdmin",
+          command.method,
           command.input as unknown as Readonly<Record<string, unknown>>,
         );
       }

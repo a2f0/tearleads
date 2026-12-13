@@ -60,6 +60,9 @@ const continuityAssetsUrl =
     ? "/continuity"
     : undefined;
 
+// Only enable local Continuity/Sync-Refusals seeding in non-production builds
+// and the dedicated `demo` app variant (whose DemoSeedRunnerProvider seeds the
+// local workspace on boot); standard production builds stay locked down.
 const allowLocalSeeding = continuityAssetsUrl !== undefined;
 
 const hostConfig = createAppHostConfig({

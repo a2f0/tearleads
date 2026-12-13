@@ -39,6 +39,11 @@ pub struct VerifiedDeviceChainSnapshot {
     pub chain: UserDeviceChain,
     /// Verified head state (carries active entries with sealed labels/descriptors).
     pub head_state: UserDeviceState,
+    /// Positive verified user key epoch at the chain head (`>= 1`).
+    pub head_key_epoch: u64,
+    /// Canonical base64 ML-KEM-1024 public key for `head_key_epoch`, proven
+    /// against `head_state.user_encryption_key_fingerprint`.
+    pub head_user_encryption_public_key: String,
     /// Ordered 64-hex state hashes for versions `1..=head_version`.
     pub state_hashes: Vec<String>,
     /// Verified public keys for every device ever added in the chain.
@@ -256,10 +261,33 @@ fn build_verified_snapshot(
         devices,
         key_epoch_fingerprints,
     };
+    let head_key_epoch = f64_to_u64(head_state.key_epoch)?;
+    if head_key_epoch == 0 {
+        return Err(SyncError::Protocol(
+            "verified device chain head key_epoch must be >= 1".to_owned(),
+        ));
+    }
+    let head_user_encryption_public_key = advance
+        .opened_key_epochs
+        .iter()
+        .rev()
+        .find(|e| {
+            e.user_encryption_key_fingerprint == head_state.user_encryption_key_fingerprint
+                && f64_to_u64(e.key_epoch).ok() == Some(head_key_epoch)
+        })
+        .map(|e| e.user_encryption_public_key.clone())
+        .ok_or_else(|| {
+            SyncError::Protocol(
+                "verified device chain missing opened key epoch for head user encryption key"
+                    .to_owned(),
+            )
+        })?;
     let state_hashes: Vec<String> = advance.state_hashes.iter().map(|h| hex_lower(h)).collect();
     Ok(VerifiedDeviceChainSnapshot {
         chain,
         head_state,
+        head_key_epoch,
+        head_user_encryption_public_key,
         state_hashes,
         device_public_keys,
         checkpoint,

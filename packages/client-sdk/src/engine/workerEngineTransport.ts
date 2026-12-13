@@ -52,6 +52,13 @@ export function createWorkerEngineTransport(
   };
 }
 
+function appendAllowLocalSeedingHash(rawHash: string): string {
+  const stripped = rawHash.startsWith("#") ? rawHash.slice(1) : rawHash;
+  const params = new URLSearchParams(stripped);
+  params.set("allowLocalSeeding", "1");
+  return `#${params.toString()}`;
+}
+
 function resolveBrowserWorkerUrl(
   workerUrl: string | URL | undefined,
   allowLocalSeeding: boolean | undefined,
@@ -61,11 +68,14 @@ function resolveBrowserWorkerUrl(
   }
   const base = workerUrl ?? "/engine-worker.js";
   if (typeof base === "string") {
-    return base.includes("#") ? base : `${base}#allowLocalSeeding=1`;
+    const hashIdx = base.indexOf("#");
+    if (hashIdx === -1) {
+      return `${base}#allowLocalSeeding=1`;
+    }
+    return `${base.slice(0, hashIdx)}${appendAllowLocalSeedingHash(base.slice(hashIdx))}`;
   }
-  if (base.hash) return base;
   const copy = new URL(base.href);
-  copy.hash = "allowLocalSeeding=1";
+  copy.hash = appendAllowLocalSeedingHash(copy.hash);
   return copy;
 }
 

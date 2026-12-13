@@ -21,6 +21,7 @@ import {
   type PropsWithChildren,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
 } from "react";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
@@ -197,6 +198,11 @@ function useExplorerStoreAndSlice() {
           deviceFirst.runtime,
         );
   }, [deviceFirst.containerStore, deviceFirst.runtime, engineClient]);
+  useLayoutEffect(() => {
+    if (store !== deviceFirst.containerStore) {
+      store.updateRuntime(deviceFirst.runtime);
+    }
+  }, [deviceFirst.containerStore, deviceFirst.runtime, store]);
   const legacySnapshot = useTearleadsExternalStoreSnapshot(
     deviceFirst.containerStore,
   );

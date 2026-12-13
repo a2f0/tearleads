@@ -296,6 +296,7 @@ function useSyncRefusalsSeedAction(input: {
         ? preconditions.canRunSyncRefusalsRemote
         : preconditions.canRunSyncRefusalsLocalOnly;
       if (!allowed) return;
+      if (preconditions.rustEngineBacked && !engineClient) return;
       startRun(
         "sync-refusals",
         includeRemote
@@ -360,8 +361,10 @@ function useSeedActions(
 
   const startContinuitySeed = useCallback(
     (options: StartContinuitySeedOptions = {}) => {
-      const { continuityAssetsUrl, canRunContinuity } = preconditions;
+      const { continuityAssetsUrl, canRunContinuity, rustEngineBacked } =
+        preconditions;
       if (!continuityAssetsUrl || !canRunContinuity) return;
+      if (rustEngineBacked && !engineClient) return;
       startRun(
         "continuity",
         "Downloading Continuity dataset",

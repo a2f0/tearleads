@@ -239,7 +239,8 @@ function createEngineReconciliationService(
 
 /**
  * Returns the scoped Rust-engine-backed `DeviceFirstContainerContents` bundle
- * for `client` (sharing its `ContainerContentsStore` singleton).
+ * for `client` (sharing its `ContainerContentsStore` singleton). Performs no
+ * side-effecting runtime mutations on lookup; callers sync runtime in an effect.
  */
 export function getOrCreateEngineDeviceFirst(
   client: EngineClient,
@@ -247,7 +248,6 @@ export function getOrCreateEngineDeviceFirst(
 ): DeviceFirstContainerContents {
   const existing = deviceFirstByClient.get(client);
   if (existing) {
-    existing.containerStore.updateRuntime(runtime);
     return existing;
   }
   const containerStore = getOrCreateEngineContainerContentsStore(

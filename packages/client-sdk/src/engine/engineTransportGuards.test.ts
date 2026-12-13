@@ -1,10 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import type {
+  AsyncEngineHost,
+  EngineWasmSyncMethods,
+  EngineWasmSyncStatus,
+} from "@tearleads/core/engine-wasm";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
+import { dispatchRustSyncCommand } from "../sqlite/engine-worker/coLocatedRustSyncDispatch";
+import { registerCoLocatedRustEngineWorker } from "../sqlite/engine-worker/engineWorkerEntrypoint";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import type { DirectEngineHost } from "./engineClientTypes";
 import { extractCommandSyncStatus } from "./engineTransportSyncHelpers";
+import { dispatchAsyncRustEngineCommand } from "./remoteEngineDispatch";
 import {
   createRemoteEngineTransport,
   type RemoteEngineChannel,
@@ -304,5 +311,129 @@ describe("non-native transport seeding gate, sync-status extraction, and restore
         },
       }),
     ).toContain("document-session");
+  });
+
+  test("syncStart without session initializes sync without installing a session or crawling", async () => {
+    const syncCalls: string[] = [];
+    const syncEngine = {
+      syncInit: () => {
+        syncCalls.push("syncInit");
+        return SAMPLE_SYNC_STATUS;
+      },
+      syncRequestCrawl: () => {
+        syncCalls.push("syncRequestCrawl");
+        return SAMPLE_SYNC_STATUS;
+      },
+      syncSetSession: () => {
+        syncCalls.push("syncSetSession");
+        return SAMPLE_SYNC_STATUS;
+      },
+      syncStep: () => {
+        syncCalls.push("syncStep");
+        return SAMPLE_SYNC_STATUS;
+      },
+    } as unknown as EngineWasmSyncMethods;
+
+    const syncRes = dispatchRustSyncCommand(syncEngine, {
+      config: {
+        apiOrigin: "https://api.example.test",
+        deviceId: "dev-1",
+        userId: "seed-1",
+      },
+      method: "syncStart",
+    });
+    expect(syncRes.kind).toBe("syncStatus");
+    expect(syncCalls).toEqual(["syncInit", "syncStep"]);
+
+    const remoteCalls: string[] = [];
+    const asyncEngine = {
+      syncInit: async () => {
+        remoteCalls.push("syncInit");
+        return SAMPLE_SYNC_STATUS;
+      },
+      syncRequestCrawl: async () => {
+        remoteCalls.push("syncRequestCrawl");
+        return SAMPLE_SYNC_STATUS;
+      },
+      syncSetSession: async () => {
+        remoteCalls.push("syncSetSession");
+        return SAMPLE_SYNC_STATUS;
+      },
+      syncStep: async () => {
+        remoteCalls.push("syncStep");
+        return SAMPLE_SYNC_STATUS;
+      },
+    } as unknown as AsyncEngineHost;
+
+    const remoteRes = await dispatchAsyncRustEngineCommand(asyncEngine, {
+      config: {
+        apiOrigin: "https://api.example.test",
+        deviceId: "dev-1",
+        userId: "seed-1",
+      },
+      method: "syncStart",
+    });
+    expect(remoteRes.kind).toBe("syncStatus");
+    expect(remoteCalls).toEqual(["syncInit", "syncStep"]);
+  });
+
+  test("registerCoLocatedRustEngineWorker reads self.location allowLocalSeeding opt-in", async () => {
+    const originalLocation = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "location",
+    );
+    const makeScope = () => ({
+      addEventListener() {},
+      postMessage() {},
+      removeEventListener() {},
+    });
+    const probeLocation = async (href: string) => {
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: { href },
+        writable: true,
+      });
+      const host = registerCoLocatedRustEngineWorker(makeScope());
+      try {
+        return await host.dispatch({
+          id: 1,
+          method: "seedLocalSyncRefusals",
+          params: SAMPLE_REFUSALS_PARAMS,
+        });
+      } finally {
+        host.dispose();
+      }
+    };
+    try {
+      const blocked = await probeLocation(
+        "https://app.example.test/engine-worker.js",
+      );
+      expect(blocked.ok).toBe(false);
+      if (!blocked.ok) {
+        expect(blocked.error).toMatch(/disabled on this engine transport/);
+      }
+
+      const hashOptIn = await probeLocation(
+        "https://app.example.test/engine-worker.js#foo=bar&allowLocalSeeding=1",
+      );
+      expect(hashOptIn.ok).toBe(false);
+      if (!hashOptIn.ok) {
+        expect(hashOptIn.error).toMatch(/worker is not open/);
+      }
+
+      const queryOptIn = await probeLocation(
+        "https://app.example.test/engine-worker.js?allowLocalSeeding=1",
+      );
+      expect(queryOptIn.ok).toBe(false);
+      if (!queryOptIn.ok) {
+        expect(queryOptIn.error).toMatch(/worker is not open/);
+      }
+    } finally {
+      if (originalLocation) {
+        Object.defineProperty(globalThis, "location", originalLocation);
+      } else {
+        Reflect.deleteProperty(globalThis, "location");
+      }
+    }
   });
 });

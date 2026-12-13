@@ -46,8 +46,8 @@ export interface EngineDocumentOpsContext {
     Record<string, DocumentAttachmentStatus>
   >;
   readonly getUserId: () => string | null;
+  readonly isRetained: () => boolean;
   readonly localId: string;
-  readonly openSessionInternal: () => Promise<boolean>;
   readonly setAttachmentMeta: (
     storageKeys: Readonly<Record<string, string>>,
     statuses: Readonly<Record<string, DocumentAttachmentStatus>>,
@@ -117,6 +117,51 @@ export async function runEngineReplaceAttachment(
   });
 }
 
+async function probeRestoredAttachmentBlob(
+  client: EngineClient,
+  contentSha256: string,
+): Promise<"failed" | "found" | "missing"> {
+  const candidates = [
+    localAttachmentStorageKey(contentSha256),
+    `${SEED_ATTACHMENT_BLOB_PREFIX}${contentSha256}`,
+  ];
+  let errored = false;
+  for (const candidate of candidates) {
+    try {
+      const blobRes = await client.dispatch({
+        method: "readBlob",
+        storageKey: candidate,
+      });
+      if (blobRes.kind === "blobRead" && blobRes.bytes !== null) {
+        return "found";
+      }
+    } catch {
+      errored = true;
+    }
+  }
+  return errored ? "failed" : "missing";
+}
+
+async function countRestoredAttachmentBlobs(
+  client: EngineClient,
+  attachments: NonNullable<DocumentRestoreContent["attachments"]>,
+): Promise<{
+  readonly failedCount: number;
+  readonly missingCount: number;
+  readonly recoveredCount: number;
+}> {
+  let recoveredCount = 0;
+  let missingCount = 0;
+  let failedCount = 0;
+  for (const att of attachments) {
+    const status = await probeRestoredAttachmentBlob(client, att.contentSha256);
+    if (status === "found") recoveredCount += 1;
+    else if (status === "failed") failedCount += 1;
+    else missingCount += 1;
+  }
+  return { failedCount, missingCount, recoveredCount };
+}
+
 export async function runEngineRestoreDocumentContent(
   ctx: EngineDocumentOpsContext,
   content: DocumentRestoreContent,
@@ -137,24 +182,20 @@ export async function runEngineRestoreDocumentContent(
         ...(userId ? { userId } : {}),
       },
     });
-    const reopened = await ctx.client.dispatch({
-      method: "openDocumentSession",
-      params: ctx.buildOpenParams(false),
-    });
-    if (reopened.kind === "documentSessionSnapshot") {
-      ctx.applySessionSnapshot(reopened.snapshot);
+    if (ctx.isRetained()) {
+      await ctx.ensureInitialized();
     }
     if (restoreRes.kind !== "documentContentRestored") return false;
     if (content.attachments && options?.onAttachmentsRestored) {
-      options.onAttachmentsRestored({
-        failedCount: 0,
-        missingCount: 0,
-        recoveredCount: content.attachments.length,
-      });
+      options.onAttachmentsRestored(
+        await countRestoredAttachmentBlobs(ctx.client, content.attachments),
+      );
     }
     return true;
   } catch {
-    await ctx.openSessionInternal();
+    if (ctx.isRetained()) {
+      await ctx.ensureInitialized();
+    }
     return false;
   }
 }

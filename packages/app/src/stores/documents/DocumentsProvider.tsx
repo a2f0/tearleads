@@ -20,6 +20,7 @@ import {
   useState,
 } from "react";
 import { DocumentRelinkedNotice } from "../../components/shared/DocumentRelinkedNotice";
+import { withEngineWorkflowInfraOverlay } from "../../providers/engine/overlayEngineWorkflowInfra";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   defineFacadeKeys,
@@ -132,17 +133,10 @@ function useResolvedDocumentsRuntime(
   // readiness onto the workflow runtime handed to EngineDocumentStore.
   return useMemo<DocumentsRuntime>(
     () =>
-      engineClient && rawRuntime.infra.dbStatus !== appData.infra.dbStatus
-        ? {
-            ...rawRuntime,
-            infra: {
-              ...rawRuntime.infra,
-              dbStatus: appData.infra.dbStatus,
-              execSql: appData.infra.execSql,
-            },
-          }
+      engineClient
+        ? withEngineWorkflowInfraOverlay(rawRuntime, appData.infra)
         : rawRuntime,
-    [appData.infra.dbStatus, appData.infra.execSql, engineClient, rawRuntime],
+    [appData.infra, engineClient, rawRuntime],
   );
 }
 
@@ -258,8 +252,22 @@ function DocumentsProviderSession({
   });
 
   useLayoutEffect(() => {
+    engineStore?.joinOpen({
+      containerId: containerId ?? runtime.state.containerId,
+      documentId,
+      initialDocumentKind,
+      initialText,
+    });
     store.updateRuntime(runtime);
-  }, [store, runtime]);
+  }, [
+    containerId,
+    documentId,
+    engineStore,
+    initialDocumentKind,
+    initialText,
+    runtime,
+    store,
+  ]);
 
   // Retain the Rust interactive CRDT editing session for the mounted view and
   // close it when switching documents, switching identities, or unmounting.

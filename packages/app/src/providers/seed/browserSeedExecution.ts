@@ -39,6 +39,11 @@ export async function runBrowserContinuitySeed(
   input: RunBrowserContinuitySeedInput,
 ): Promise<BrowserSeedOutcome> {
   if (input.engineClient) {
+    if (input.rosterAccounts || input.shareFoldersWithUserId) {
+      throw new Error(
+        "Continuity roster and peer folder sharing are not yet supported on the Rust engine path.",
+      );
+    }
     return runEngineContinuitySeed({
       ...input,
       engineClient: input.engineClient,
