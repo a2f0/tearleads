@@ -1,5 +1,4 @@
-//! Multi-identity Keychain recovery-key store matching
-//! `packages/cli/src/recoveryKeyStore.ts`.
+//! Multi-identity OS keychain recovery-key store (`com.tearleads.cli.*`).
 
 use zeroize::Zeroizing;
 

@@ -1,5 +1,5 @@
-//! Identity index codec, label validation, and HKDF local storage key
-//! derivation matching `packages/cli/src/{identityIndex,storage/storageKeys}.ts`.
+//! Identity index codec, label validation, and HKDF-SHA-256 local storage key
+//! derivation for CLI on-disk stores.
 
 use std::collections::BTreeSet;
 
@@ -11,12 +11,12 @@ use zeroize::Zeroizing;
 use crate::error::HostError;
 use crate::targets::{TargetName, is_signing_fingerprint};
 
-/// HKDF salt shared with `packages/cli/src/storage/storageKeys.ts`.
+/// Fixed HKDF-SHA-256 salt for CLI local storage key derivation.
 pub const STORAGE_KEY_HKDF_SALT: &str = "tearleads.cli.local-storage.hkdf-salt.v1";
 
 const MAX_IDENTITY_LABEL_LENGTH: usize = 64;
 
-/// Purpose label for HKDF-SHA-256 local store keys (`storageKeys.ts`).
+/// Purpose label for HKDF-SHA-256 local store keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageKeyPurpose {
     /// 32-byte `ChaCha20` `SQLite3MultipleCiphers` key.
@@ -30,7 +30,7 @@ pub enum StorageKeyPurpose {
 }
 
 impl StorageKeyPurpose {
-    /// Canonical wire/info purpose label matching `storageKeys.ts`.
+    /// Canonical wire/info purpose label for HKDF key derivation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -42,8 +42,7 @@ impl StorageKeyPurpose {
     }
 }
 
-/// Derives a 32-byte purpose-scoped local storage key via HKDF-SHA-256,
-/// byte-identical to `packages/cli/src/storage/storageKeys.ts`.
+/// Derives a 32-byte purpose-scoped local storage key via HKDF-SHA-256.
 ///
 /// # Errors
 /// Returns [`HostError::Core`] on HKDF expansion failure.

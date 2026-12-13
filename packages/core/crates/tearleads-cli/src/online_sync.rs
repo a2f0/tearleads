@@ -42,8 +42,7 @@ use crate::trace::Tracer;
 
 const DOCUMENTS_APP_KIND: &str = "documents";
 
-// Matches `DEFAULT_BACKUP_SYNC_TIMEOUT_MS` (55 minutes) in
-// `packages/cli/src/syncAccountForBackup.ts`.
+// Default overall sync deadline (55 minutes) for large accounts.
 const DEFAULT_SYNC_TIMEOUT: Duration = Duration::from_mins(55);
 
 fn check_sync_deadline(deadline: Instant, phase: &str) -> Result<(), CliError> {
@@ -348,6 +347,7 @@ where
                 &PullContainerMetadataInput {
                     meta_doc_id,
                     meta_doc: &meta_doc,
+                    container_projection: &projection,
                     verified_paths: &[verified_path],
                     own_peer_id: input.own_peer_id,
                     now_iso: input.now_iso,

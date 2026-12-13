@@ -52,9 +52,7 @@ instead of a fresh hook install. The API keeps its data in memory by default;
 | [`packages/diagnostics`](packages/diagnostics/README.md), [`packages/loro`](packages/loro/README.md) | Error diagnostics and Loro build support |
 | [`packages/bob-and-alice`](packages/bob-and-alice/README.md), [`packages/chaos-monkey`](packages/chaos-monkey/README.md), [`packages/test-utils`](packages/test-utils/README.md) | Multi-party keying scenarios, fault and restore scenarios, and shared test helpers |
 | [`packages/performance`](packages/performance/README.md) | SDK and database performance experiments |
-| [`packages/cli`](packages/cli/README.md) | `tearleads` command line built on the client SDK |
-| [`packages/keepass`](packages/keepass/README.md) | KeePass (`.kdbx`) reader and writer behind the CLI's `restore-keepass` and `export-keepass` |
-| [`packages/matrix-secrets`](packages/matrix-secrets/README.md) | matrix-secrets folder reader and writer behind the CLI's `restore-matrix-secrets` and `export-matrix-secrets` |
+| [`packages/core/crates/tearleads-cli`](packages/core/crates/tearleads-cli/README.md) | Standalone native Rust `tearleads` CLI (`bun run tearleads`), including KeePass (`.kdbx`), matrix-secrets, `.tbu` backup/restore, VFS (`fs`), and Continuity seeding |
 | [`formal`](formal/README.md) | Formal verification: TLA+ protocol models (`tla/`) and Lean 4 proofs (`lean/`) |
 | [`scripts`](scripts/README.md) | Repository scripts, grouped by purpose |
 | [`terraform`](terraform/) | Infrastructure stacks and modules |

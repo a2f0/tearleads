@@ -92,7 +92,7 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
     // Ask before signing in, so a mistyped confirmation costs no session.
     let password = read_new_master_password(io, key_file_bytes.is_some())?;
 
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let expected_uid = cred.saved.as_ref().map(|s| s.user_id.clone());
     let now_iso = env.clock.now_iso();
     let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);

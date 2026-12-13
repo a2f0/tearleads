@@ -20,6 +20,7 @@ use tearleads_engine::crdt::{
     create_document_with_peer_id, derive_peer_id, encode_base64, export_all_updates,
     get_import_blob_metadata,
 };
+use tearleads_engine::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use tearleads_engine::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
@@ -29,7 +30,7 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, CreatedContainerResult,
-    GroupPrincipalPolicyRef, UserEncryptionTarget, create_container,
+    GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead, UserEncryptionTarget, create_container,
 };
 use tearleads_host::account_store::NativeAccountStore;
 use zeroize::Zeroizing;
@@ -51,8 +52,8 @@ const STABLE_DOCUMENT_ID_NAMESPACE: [u8; 16] = [
     0x7A, 0x1C, 0x94, 0xE0, 0x5B, 0x63, 0x4E, 0x11, 0x9F, 0x2D, 0xA8, 0x74, 0x36, 0xC1, 0x0E, 0x52,
 ];
 
-/// Derives the deterministic v4-shaped UUID matching `restoreDocumentId` +
-/// `deriveStableDocumentId` in `@tearleads/cli` and `@tearleads/client-sdk`.
+/// Derives the deterministic v4-shaped UUID compatible with
+/// `deriveStableDocumentId` in `@tearleads/client-sdk`.
 pub(crate) fn derive_restore_document_id(
     signing_secret_key: &[u8],
     scope: &str,
@@ -102,7 +103,8 @@ pub(crate) struct CreatedFolderEntry<T> {
     pub(crate) source: T,
 }
 
-/// Builds a [`CallerUnwrapKeys`] map from the user's ML-KEM-1024 secret keys.
+/// Builds a [`CallerUnwrapKeys`] map from the user's ML-KEM-1024 secret keys
+/// and every unwrapped group principal key from `keys.principal_policy_snapshots`.
 #[must_use]
 pub(crate) fn caller_unwrap_keys_from_sync(keys: &SyncKeyContext) -> CallerUnwrapKeys {
     let mut user_map = BTreeMap::new();
@@ -115,10 +117,107 @@ pub(crate) fn caller_unwrap_keys_from_sync(keys: &SyncKeyContext) -> CallerUnwra
             let _ = user_map.insert(fp, sk.clone());
         }
     }
+    let mut group_map = BTreeMap::new();
+    for ((ptype, _), snap) in &keys.principal_policy_snapshots {
+        if ptype != "group" {
+            continue;
+        }
+        if let Some(sk) = keys.principal_unwrap_keys.get(&snap.head.key_fingerprint) {
+            let epoch_id = derive_principal_recipient_key_epoch_id(
+                "group",
+                &snap.head.principal_id,
+                snap.head.key_epoch,
+                &snap.head.state_hash,
+            );
+            let _ = group_map.insert(epoch_id, sk.clone());
+        }
+    }
     CallerUnwrapKeys {
         user_secret_keys_by_fingerprint: user_map,
-        group_secret_keys_by_epoch_id: BTreeMap::new(),
+        group_secret_keys_by_epoch_id: group_map,
     }
+}
+
+/// Builds verified [`GroupPrincipalPolicyRef`] entries for every synced group policy.
+#[must_use]
+pub(crate) fn group_policy_refs_from_sync(
+    keys: &SyncKeyContext,
+) -> BTreeMap<String, GroupPrincipalPolicyRef> {
+    let mut out = BTreeMap::new();
+    for ((ptype, _), snap) in &keys.principal_policy_snapshots {
+        if ptype != "group" {
+            continue;
+        }
+        let historical_heads = keys
+            .principal_policy_entries
+            .get(&("group".to_owned(), snap.head.principal_id.clone()))
+            .and_then(|entry| entry.get("history"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let head = item.get("head")?;
+                        let members = item
+                            .get("members")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        Some(HistoricalGroupPrincipalHead {
+                            version: head.get("version")?.as_u64()?,
+                            key_epoch: head.get("keyEpoch")?.as_u64()?,
+                            state_hash: head.get("stateHash")?.as_str()?.to_owned(),
+                            key_fingerprint: head.get("keyFingerprint")?.as_str()?.to_owned(),
+                            member_user_ids: members,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let _ = out.insert(
+            snap.head.principal_id.clone(),
+            GroupPrincipalPolicyRef {
+                principal_id: snap.head.principal_id.clone(),
+                version: snap.head.version,
+                key_epoch: snap.head.key_epoch,
+                state_hash: snap.head.state_hash.clone(),
+                key_fingerprint: snap.head.key_fingerprint.clone(),
+                encapsulation_public_key_b64: snap.encapsulation_public_key.clone(),
+                member_user_ids: snap.projection.iter().map(|p| p.user_id.clone()).collect(),
+                historical_heads,
+            },
+        );
+    }
+    out
+}
+
+/// Converts verified [`MemberEncryptionTarget`]s from `keys` into [`UserEncryptionTarget`]s.
+#[must_use]
+pub(crate) fn user_encryption_targets_from_sync(
+    keys: &SyncKeyContext,
+) -> BTreeMap<String, UserEncryptionTarget> {
+    let mut out = BTreeMap::new();
+    for (uid, target) in &keys.user_encryption_targets {
+        if let Ok(key_epoch) = u32::try_from(target.user_key_epoch) {
+            let key_fingerprint = hex_lower(&sha256_bytes(&target.public_key));
+            let _ = out.insert(
+                uid.clone(),
+                UserEncryptionTarget {
+                    user_id: target.user_id.clone(),
+                    user_device_state_hash: target.user_device_state_hash.clone(),
+                    user_key_epoch: key_epoch,
+                    key_fingerprint,
+                    public_key: target.public_key.clone(),
+                },
+            );
+        }
+    }
+    out
 }
 
 /// Creates a parent-first hierarchy of child folders on the API (with each
@@ -153,8 +252,8 @@ where
     let mut known_keks = account.keys.flat_container_keks();
     let mut created_keks: Vec<(String, String, Zeroizing<[u8; 32]>)> = Vec::new();
     let caller_keys = caller_unwrap_keys_from_sync(&account.keys);
-    let user_targets = BTreeMap::new();
-    let group_policies = BTreeMap::new();
+    let user_targets = user_encryption_targets_from_sync(&account.keys);
+    let group_policies = group_policy_refs_from_sync(&account.keys);
     let mut created = Vec::new();
     tracer.span("create folders", || {
         create_folder_recursive(

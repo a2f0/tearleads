@@ -143,8 +143,7 @@ client never parsed, wait after a refusal without listing again, and let a
 held copy's waiting marker pass to the next;
 [`syncedDocumentView.test.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/syncedDocumentView.test.ts)
 refuses to cite a document holding an edit not yet enqueued and keeps an
-unparsed entry recorded. The CLI
-regression
-[`seedOfflineRemoval.e2e.test.ts`](../../../packages/cli/src/seedOfflineRemoval.e2e.test.ts)
-removes the slot offline, lets the importer bind, and ends with no binding,
-while a concurrent restore with personal bytes keeps its own.
+unparsed entry recorded. The Rust online seed regression in
+[`tests_online_races.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests_online_races.rs)
+verifies that an offline or in-flight slot removal leaves zero bindings and
+cleans up any pending upload stage.

@@ -1,6 +1,5 @@
 //! Pure-Rust `KeePass` 2 (KDBX 3.1 & 4) reader, KDBX 4 writer, passcode
-//! bidirectional mappers, and safe `0600` non-overwriting file I/O
-//! (`packages/keepass` + `packages/cli/src/keepass` parity).
+//! bidirectional mappers, and safe `0600` non-overwriting file I/O.
 
 pub(crate) mod crypto;
 pub(crate) mod file_io;
@@ -314,9 +313,8 @@ impl fmt::Debug for KeepassWriteOptions<'_> {
     }
 }
 
-/// Decrypts a `KeePass` 2 database (KDBX 3.1 or 4) using `credentials`, matching
-/// `packages/keepass/src/readKeepassDatabase.ts` credential retry and recycle-bin
-/// filtering semantics.
+/// Decrypts a `KeePass` 2 database (KDBX 3.1 or 4) using `credentials`, with
+/// password/key-file retry and recycle-bin filtering semantics.
 ///
 /// # Errors
 /// Returns [`KeepassError`] on size limit, bad signature, unsupported format,

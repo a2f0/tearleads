@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use loro::LoroDoc;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::history::{get_history_checkpoint, list_history_tail_updates};
 use zeroize::Zeroizing;
@@ -13,16 +13,16 @@ use zeroize::Zeroizing;
 use crate::crdt::{
     create_document, decode_base64, derive_peer_id, import_snapshot, import_updates,
 };
-use crate::sync::SyncError;
 use crate::sync::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::document_pull::{
     ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
 };
-use crate::sync::document_sync_wire::{DocumentPullFrontier, DocumentWriteAuthorizationEvidence};
+use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, unwrap_container_kek_path_for_mutation};
 use crate::sync::projections::fetch_document_dek_log;
 use crate::sync::projections_logs::recover_document_dek_epochs;
+use crate::sync::{SyncError, build_document_write_authorizations_for_updates};
 
 use super::SeedError;
 use super::container_metadata::{CONTAINER_METADATA_APP_KIND, read_container_map_display};
@@ -83,48 +83,48 @@ where
         &[],
         &unwrapped_keks,
     )?;
-    let auth = build_doc_pull_auth_map(document_id, doc_projection)?;
-    let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
-        .map_err(|err| SeedError::Sync(err.into()))?;
-    let own_peer_id = derive_peer_id(&peer_seed);
+    let (link_set_hash, target_hash) = extract_frontier_hashes(doc_projection)?;
+    let normalized_proj = normalize_doc_projection_ids(doc_projection, document_id);
+    let own_peer_id = random_peer_id(rng)?;
     let mut pull_cursor: Option<String> = None;
     let mut fetched_dek_log = false;
+    let mut historical_bundles: Vec<Value> = Vec::new();
     let mut last_commit_lsn: Option<String> = None;
     let mut first_accepted_writer_user_id: Option<String> = None;
 
     for page_idx in 0..MAX_DOCUMENT_PULL_PAGES {
-        let frontier = DocumentPullFrontier {
-            document_id: document_id.to_owned(),
-            content_key_epoch: unwrapped.epoch,
-            expected_link_set_manifest_hash: auth.link_set_hash.clone(),
-            expected_target_hash: auth.target_hash.clone(),
-            local_version_vector: None,
-            max_page_updates: None,
-            min_lsn: None,
-            processed_through_update_id: None,
-            pull_cursor: pull_cursor.clone(),
-        };
+        let frontier = build_pull_frontier(
+            document_id,
+            unwrapped.epoch,
+            &link_set_hash,
+            &target_hash,
+            pull_cursor.as_deref(),
+        );
         let response = pull_document_page(sync_client, &frontier)?;
-        if response.commit_lsn_tracked
-            && let Some(ref lsn) = response.commit_lsn
-        {
-            last_commit_lsn = Some(lsn.clone());
+        if response.commit_lsn_tracked && response.commit_lsn.is_some() {
+            last_commit_lsn.clone_from(&response.commit_lsn);
         }
         let missing_epoch = response
             .updates
             .iter()
             .any(|u| !deks.by_epoch.contains_key(&u.access_epoch));
-        if missing_epoch && !fetched_dek_log {
-            fetched_dek_log = true;
-            deks = fetch_and_recover_dek_log(
-                sync_client,
-                crypto,
-                document_id,
-                &unwrapped,
-                &unwrapped_keks,
-            )?;
-        }
+        ensure_deks_for_page(
+            sync_client,
+            crypto,
+            document_id,
+            &unwrapped,
+            &unwrapped_keks,
+            missing_epoch,
+            &mut fetched_dek_log,
+            &mut historical_bundles,
+            &mut deks,
+        )?;
+        let page_auths = build_document_write_authorizations_for_updates(
+            &normalized_proj,
+            &historical_bundles,
+            &response.updates,
+            mutation_ctx.group_policies,
+        )?;
         let applied = judge_and_apply_pulled_document_page(
             storage,
             crypto,
@@ -136,7 +136,7 @@ where
                 own_peer_id,
                 deks: &deks,
                 writer_public_keys: mutation_ctx.signer_public_keys,
-                document_authorizations: &auth.auth_map,
+                document_authorizations: &page_auths,
                 is_first_page: page_idx == 0,
                 sent_processed_cursor: None,
                 rebuild_budget_bytes: None,
@@ -155,17 +155,100 @@ where
                 first_accepted_writer_user_id,
             });
         }
-        let next_cursor = response.pull_page.next_cursor;
-        if next_cursor.is_none() || next_cursor == pull_cursor {
-            return Err(SeedError::Sync(SyncError::Protocol(format!(
-                "document pull pagination cursor did not advance for {document_id}"
-            ))));
-        }
-        pull_cursor = next_cursor;
+        pull_cursor = next_pull_cursor(
+            document_id,
+            pull_cursor.as_deref(),
+            response.pull_page.next_cursor,
+        )?;
     }
     Err(SeedError::Sync(SyncError::Protocol(format!(
         "document pull exceeded {MAX_DOCUMENT_PULL_PAGES} pages for {document_id}"
     ))))
+}
+
+fn next_pull_cursor(
+    document_id: &str,
+    current: Option<&str>,
+    next: Option<String>,
+) -> Result<Option<String>, SeedError> {
+    if next.is_none() || next.as_deref() == current {
+        return Err(SeedError::Sync(SyncError::Protocol(format!(
+            "document pull pagination cursor did not advance for {document_id}"
+        ))));
+    }
+    Ok(next)
+}
+
+fn build_pull_frontier(
+    document_id: &str,
+    content_key_epoch: u32,
+    link_set_hash: &str,
+    target_hash: &str,
+    pull_cursor: Option<&str>,
+) -> DocumentPullFrontier {
+    DocumentPullFrontier {
+        document_id: document_id.to_owned(),
+        content_key_epoch,
+        expected_link_set_manifest_hash: link_set_hash.to_owned(),
+        expected_target_hash: target_hash.to_owned(),
+        local_version_vector: None,
+        max_page_updates: None,
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: pull_cursor.map(str::to_owned),
+    }
+}
+
+fn normalize_doc_projection_ids(doc_projection: &Value, document_id: &str) -> Value {
+    let mut normalized = doc_projection.clone();
+    if let Some(obj) = normalized.as_object_mut() {
+        let _ = obj
+            .entry("documentId".to_owned())
+            .or_insert_with(|| Value::String(document_id.to_owned()));
+        if let Some(kt) = obj
+            .get_mut("documentKekTargets")
+            .and_then(Value::as_object_mut)
+        {
+            let _ = kt
+                .entry("documentId".to_owned())
+                .or_insert_with(|| Value::String(document_id.to_owned()));
+        }
+    }
+    normalized
+}
+
+fn random_peer_id<R: RngPort + ?Sized>(rng: &mut R) -> Result<u64, SeedError> {
+    let mut peer_seed = [0_u8; 32];
+    rng.fill_bytes(&mut peer_seed)
+        .map_err(|err| SeedError::Sync(err.into()))?;
+    Ok(derive_peer_id(&peer_seed))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ensure_deks_for_page<H, K, C>(
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    document_id: &str,
+    unwrapped: &UnwrappedDocDek<'_>,
+    unwrapped_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+    missing_epoch: bool,
+    fetched_dek_log: &mut bool,
+    historical_bundles: &mut Vec<Value>,
+    deks: &mut crate::sync::projections_logs::RecoveredDocumentDeks,
+) -> Result<(), SeedError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    if missing_epoch && !*fetched_dek_log {
+        *fetched_dek_log = true;
+        let (log_epochs, recovered) =
+            fetch_and_recover_dek_log(sync_client, crypto, document_id, unwrapped, unwrapped_keks)?;
+        *historical_bundles = log_epochs;
+        *deks = recovered;
+    }
+    Ok(())
 }
 
 fn fetch_and_recover_dek_log<H, K, C>(
@@ -174,14 +257,20 @@ fn fetch_and_recover_dek_log<H, K, C>(
     document_id: &str,
     unwrapped: &UnwrappedDocDek<'_>,
     unwrapped_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
-) -> Result<crate::sync::projections_logs::RecoveredDocumentDeks, SeedError>
+) -> Result<
+    (
+        Vec<Value>,
+        crate::sync::projections_logs::RecoveredDocumentDeks,
+    ),
+    SeedError,
+>
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
     let log_epochs = fetch_document_dek_log(sync_client, document_id, None, Some(unwrapped.epoch))?;
-    Ok(recover_document_dek_epochs(
+    let recovered = recover_document_dek_epochs(
         crypto,
         document_id,
         unwrapped.epoch,
@@ -190,7 +279,8 @@ where
         unwrapped.sealed_keyring,
         &log_epochs,
         unwrapped_keks,
-    )?)
+    )?;
+    Ok((log_epochs, recovered))
 }
 
 fn extract_first_accepted_writer(
@@ -370,23 +460,9 @@ fn unwrap_doc_projection_dek<'a>(
     })
 }
 
-pub(super) struct DocPullAuth {
-    pub(super) link_set_hash: String,
-    pub(super) target_hash: String,
-    pub(super) auth_map: BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
-}
-
-pub(super) fn build_doc_pull_auth_map(
-    document_id: &str,
-    doc_projection: &Value,
-) -> Result<DocPullAuth, SeedError> {
-    let doc_manifest = doc_projection.get("documentManifest").ok_or_else(|| {
-        SeedError::Sync(SyncError::Protocol(
-            "doc projection missing documentManifest".to_owned(),
-        ))
-    })?;
-    let link_set_hash = doc_manifest
-        .get("manifestHash")
+fn extract_frontier_hashes(doc_projection: &Value) -> Result<(String, String), SeedError> {
+    let link_set_hash = doc_projection
+        .pointer("/documentManifest/manifestHash")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
@@ -395,20 +471,9 @@ pub(super) fn build_doc_pull_auth_map(
             ))
         })?
         .to_owned();
-    let mut kek_targets = doc_projection
-        .get("documentKekTargets")
-        .cloned()
-        .ok_or_else(|| {
-            SeedError::Sync(SyncError::Protocol(
-                "doc projection missing documentKekTargets".to_owned(),
-            ))
-        })?;
-    if let Some(obj) = kek_targets.as_object_mut() {
-        obj.entry("documentId".to_owned())
-            .or_insert_with(|| Value::String(document_id.to_owned()));
-    }
-    let target_hash = kek_targets
-        .get("documentKeyTargetHash")
+    let target_hash = doc_projection
+        .pointer("/contentKeyBundle/targetHash")
+        .or_else(|| doc_projection.pointer("/documentKekTargets/documentKeyTargetHash"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
@@ -417,72 +482,7 @@ pub(super) fn build_doc_pull_auth_map(
             ))
         })?
         .to_owned();
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SeedError::Sync(SyncError::Protocol(
-                "doc projection missing authorizingContainerPaths".to_owned(),
-            ))
-        })?;
-    let (containers, chains, auth_paths) = collect_auth_chains(paths)?;
-    let evidence = DocumentWriteAuthorizationEvidence {
-        document_manifest: json!({
-            "manifestHash": link_set_hash,
-            "state": doc_manifest.get("state").cloned().unwrap_or(Value::Null),
-        }),
-        document_kek_targets: kek_targets,
-        containers,
-        chains,
-        authorizing_container_paths: auth_paths,
-        principal_policies: None,
-        historical: false,
-    };
-    let mut auth_map = BTreeMap::new();
-    auth_map.insert((link_set_hash.clone(), target_hash.clone()), evidence);
-    Ok(DocPullAuth {
-        link_set_hash,
-        target_hash,
-        auth_map,
-    })
-}
-
-type AuthChainsTuple = (Vec<Value>, Vec<Vec<usize>>, Vec<usize>);
-
-fn collect_auth_chains(paths: &[Value]) -> Result<AuthChainsTuple, SeedError> {
-    let mut containers = Vec::new();
-    let mut idx_by_hash = BTreeMap::new();
-    let mut chains = Vec::with_capacity(paths.len());
-    let mut auth_paths = Vec::with_capacity(paths.len().saturating_mul(2));
-    for auth in paths {
-        let arr = auth.get("path").and_then(Value::as_array).ok_or_else(|| {
-            SeedError::Sync(SyncError::Protocol(
-                "authorizingContainerPaths entry missing path".to_owned(),
-            ))
-        })?;
-        let mut chain = Vec::with_capacity(arr.len());
-        for entry in arr {
-            let hash = entry
-                .get("manifestHash")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let pos = if let Some(&existing) = idx_by_hash.get(hash) {
-                existing
-            } else {
-                let next = containers.len();
-                containers.push(entry.clone());
-                let _ = idx_by_hash.insert(hash.to_owned(), next);
-                next
-            };
-            chain.push(pos);
-        }
-        let chain_idx = chains.len();
-        let chain_len = chain.len();
-        chains.push(chain);
-        auth_paths.push(chain_idx);
-        auth_paths.push(chain_len);
-    }
-    Ok((containers, chains, auth_paths))
+    Ok((link_set_hash, target_hash))
 }
 
 fn read_display_from_storage<S: StoragePort + ?Sized>(

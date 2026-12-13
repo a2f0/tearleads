@@ -8,7 +8,6 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_engine::crdt::encode_version_vector;
 use tearleads_engine::materializer::DocumentMaterializationInput;
-use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::document_pull::{
     ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
     read_sendable_processed_cursor,
@@ -23,11 +22,13 @@ use tearleads_engine::sync::projections::{
     verify_signed_document_content_key_bundle,
 };
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
+use tearleads_engine::sync::{SyncError, build_document_write_authorizations_for_updates};
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
-use crate::online_sync_containers::manifest_ref_obj;
 use crate::online_sync_keys::{SyncKeyContext, req_str};
+use crate::online_sync_wire::manifest_ref_obj;
+use crate::sync_transfer_folders::group_policy_refs_from_sync;
 
 const MAX_DOC_PULL_PAGES: usize = 1024;
 
@@ -43,6 +44,7 @@ pub(crate) struct PullVerifiedDocumentInput<'a> {
     pub(crate) doc_manifest_history: &'a [Value],
     pub(crate) doc_kek_targets: &'a Value,
     pub(crate) content_key_bundle: &'a Value,
+    pub(crate) doc_projection: &'a Value,
     pub(crate) verified_paths: &'a [Vec<Value>],
     pub(crate) materialize: bool,
     pub(crate) now_iso: &'a str,
@@ -75,11 +77,21 @@ where
     let keks_flat = keys.flat_container_keks();
     let mut mat =
         verify_document_manifest_and_deks(keys, storage, client, crypto, &keks_flat, input)?;
-    let target_hash = req_str(
-        input.doc_kek_targets,
-        "documentKeyTargetHash",
-        "documentKekTargets",
-    )?;
+    let target_hash = input
+        .content_key_bundle
+        .get("targetHash")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || {
+                req_str(
+                    input.doc_kek_targets,
+                    "documentKeyTargetHash",
+                    "documentKekTargets",
+                )
+            },
+            Ok,
+        )?;
     let doc_auth = build_doc_auth_evidence(
         input.doc_manifest,
         input.doc_kek_targets,
@@ -121,6 +133,7 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
+    let principal_policies = keys.principal_policies_value();
     let mut prev_doc: Option<Value> = None;
     for hist in input.doc_manifest_history {
         let signer_pk = keys.resolve_event_signer(storage, client, hist, input.now_iso)?;
@@ -133,6 +146,7 @@ where
                 target_container_path: &target_path,
                 previous_manifest: prev_doc.as_ref(),
                 authorizing_paths: None,
+                principal_policies: principal_policies.as_ref(),
                 historical: true,
                 persist_checkpoint: false,
                 now_iso: input.now_iso,
@@ -151,6 +165,7 @@ where
             target_container_path: &target_path,
             previous_manifest: prev_doc.as_ref(),
             authorizing_paths: None,
+            principal_policies: principal_policies.as_ref(),
             historical: false,
             persist_checkpoint: true,
             now_iso: input.now_iso,
@@ -250,6 +265,8 @@ where
     };
     let mut pull_cursor: Option<String> = None;
     let mut fetched_dek_log = false;
+    let mut historical_bundles: Vec<Value> = Vec::new();
+    let group_policies = group_policy_refs_from_sync(keys);
     for page_idx in 0..MAX_DOC_PULL_PAGES {
         let is_first_page = page_idx == 0;
         let recon_vv = reconstruct_document_from_storage(
@@ -283,30 +300,18 @@ where
             pull_cursor: pull_cursor.clone(),
         };
         let response = pull_document_page(client, &frontier)?;
-        let mut missing_epoch = false;
-        for upd in &response.updates {
-            keys.resolve_write_header_signer(storage, client, &upd.write_header, input.now_iso)?;
-            missing_epoch |= !mat.deks.by_epoch.contains_key(&upd.access_epoch);
-        }
-        if missing_epoch && !fetched_dek_log {
-            fetched_dek_log = true;
-            let log_epochs = fetch_document_dek_log(
-                client,
-                input.document_id,
-                None,
-                Some(mat.content_key_epoch),
-            )?;
-            mat.deks = recover_document_dek_epochs(
-                crypto,
-                input.document_id,
-                mat.content_key_epoch,
-                &mat.current_dek,
-                &mat.content_key_commitment,
-                input.content_key_bundle.get("sealedKeyring"),
-                &log_epochs,
-                ctx.keks_flat,
-            )?;
-        }
+        let page_auths = resolve_page_signers_deks_and_auths(
+            keys,
+            storage,
+            client,
+            crypto,
+            ctx,
+            mat,
+            &response,
+            &group_policies,
+            &mut fetched_dek_log,
+            &mut historical_bundles,
+        )?;
         let applied = judge_and_apply_pulled_document_page(
             storage,
             crypto,
@@ -318,7 +323,7 @@ where
                 own_peer_id: input.own_peer_id,
                 deks: &mat.deks,
                 writer_public_keys: &keys.writer_public_keys,
-                document_authorizations: ctx.auths,
+                document_authorizations: &page_auths,
                 is_first_page,
                 sent_processed_cursor: sent_cursor.as_deref(),
                 rebuild_budget_bytes: None,
@@ -336,6 +341,63 @@ where
         input.document_id
     ))
     .into())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_page_signers_deks_and_auths<S, H, K, C>(
+    keys: &mut SyncKeyContext,
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    ctx: &PullPagesContext<'_>,
+    mat: &mut VerifiedDocumentKeys,
+    response: &tearleads_engine::sync::document_sync_wire::DocumentSyncResponseWire,
+    group_policies: &BTreeMap<String, tearleads_engine::sync::mutations::GroupPrincipalPolicyRef>,
+    fetched_dek_log: &mut bool,
+    historical_bundles: &mut Vec<Value>,
+) -> Result<BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>, CliError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let input = ctx.input;
+    let mut missing_epoch = false;
+    for upd in &response.updates {
+        keys.resolve_write_header_signer(storage, client, &upd.write_header, input.now_iso)?;
+        missing_epoch |= !mat.deks.by_epoch.contains_key(&upd.access_epoch);
+    }
+    if missing_epoch && !*fetched_dek_log {
+        *fetched_dek_log = true;
+        *historical_bundles =
+            fetch_document_dek_log(client, input.document_id, None, Some(mat.content_key_epoch))?;
+        mat.deks = recover_document_dek_epochs(
+            crypto,
+            input.document_id,
+            mat.content_key_epoch,
+            &mat.current_dek,
+            &mat.content_key_commitment,
+            input.content_key_bundle.get("sealedKeyring"),
+            historical_bundles,
+            ctx.keks_flat,
+        )?;
+    }
+    if input
+        .doc_projection
+        .get("authorizingContainerPaths")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+    {
+        Ok(build_document_write_authorizations_for_updates(
+            input.doc_projection,
+            historical_bundles,
+            &response.updates,
+            group_policies,
+        )?)
+    } else {
+        Ok(ctx.auths.clone())
+    }
 }
 
 /// Reads `(display_name, icon)` from a decrypted container metadata `LoroDoc`
@@ -356,7 +418,20 @@ fn pick_target_path(bundle: &Value, verified_paths: &[Vec<Value>]) -> Result<Val
     let target_cid = bundle
         .pointer("/event/body/containerId")
         .and_then(Value::as_str);
+    let target_hash = bundle
+        .pointer("/event/body/containerManifestHash")
+        .and_then(Value::as_str);
     if let Some(cid) = target_cid {
+        if let Some(mh) = target_hash {
+            for path in verified_paths {
+                if let Some(leaf) = path.last()
+                    && leaf.pointer("/state/containerId").and_then(Value::as_str) == Some(cid)
+                    && leaf.get("manifestHash").and_then(Value::as_str) == Some(mh)
+                {
+                    return Ok(Value::Array(path.clone()));
+                }
+            }
+        }
         for path in verified_paths {
             if path
                 .last()
@@ -398,14 +473,11 @@ fn build_doc_auth_evidence(
                 .get("manifestHash")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let pos = if let Some(&existing) = idx_by_hash.get(hash) {
-                existing
-            } else {
+            let pos = *idx_by_hash.entry(hash.to_owned()).or_insert_with(|| {
                 let next = containers.len();
                 containers.push(entry.clone());
-                let _ = idx_by_hash.insert(hash.to_owned(), next);
                 next
-            };
+            });
             chain.push(pos);
         }
         let chain_idx = chains.len();

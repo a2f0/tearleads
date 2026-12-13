@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
     upsert_document,
@@ -33,6 +34,7 @@ use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport
 use super::runner_online_attachments::{
     resume_existing_doc_vacant_attachments, upload_vacant_seed_attachments,
 };
+use super::runner_online_purge::verify_and_pin_purged_online_document;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 
 #[allow(clippy::too_many_arguments)]
@@ -102,6 +104,10 @@ where
     }
 
     let document_id = derive_stable_document_id(&local_id);
+    if get_document_purge_checkpoint(storage, &document_id)?.is_some() {
+        report.documents_skipped_purged += 1;
+        return Ok(());
+    }
     let prepared = prepare_continuity_attachments(
         &local_id,
         doc_spec,
@@ -230,6 +236,7 @@ where
                     prepared,
                     input,
                     timestamp_iso,
+                    false,
                 )?;
             }
             Ok(())
@@ -253,6 +260,15 @@ where
             report,
         ),
         Err(SyncError::HttpStatus { status: 410, .. }) => {
+            verify_and_pin_purged_online_document(
+                storage,
+                sync_client,
+                &plan.document_id,
+                input.organization_id,
+                container_proj,
+                &input.mutation_ctx,
+                timestamp_iso,
+            )?;
             report.documents_skipped_purged += 1;
             Ok(())
         }
@@ -287,7 +303,7 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let recovered = recover_409_online_document(
+    let recovered = match recover_409_online_document(
         storage,
         sync_client,
         crypto,
@@ -306,23 +322,39 @@ where
         &input.mutation_ctx,
         &mut input.known_keks,
         timestamp_iso,
-    )?;
+    ) {
+        Ok(rec) => rec,
+        Err(SeedError::Sync(SyncError::HttpStatus {
+            status: 404 | 410, ..
+        })) => {
+            verify_and_pin_purged_online_document(
+                storage,
+                sync_client,
+                document_id,
+                input.organization_id,
+                container_proj,
+                &input.mutation_ctx,
+                timestamp_iso,
+            )?;
+            report.documents_skipped_purged += 1;
+            return Ok(());
+        }
+        Err(err) => return Err(err),
+    };
     report.documents_skipped_existing += 1;
     if !prepared.is_empty() {
-        let fetched_proj;
         let target_proj = if let Some(cached) = input
             .container_projections
             .get(&recovered.linked_container_id)
         {
-            cached
+            cached.clone()
         } else {
-            fetched_proj = fetch_verified_container_projection(
+            fetch_verified_container_projection(
                 sync_client,
                 &recovered.linked_container_id,
                 held_citations,
                 &input.mutation_ctx,
-            )?;
-            &fetched_proj
+            )?
         };
         report.attachments_uploaded += upload_vacant_seed_attachments(
             storage,
@@ -335,10 +367,11 @@ where
             &recovered.manifest_hash,
             &recovered.version_vector,
             &recovered.linked_container_id,
-            target_proj,
+            &target_proj,
             prepared,
             input,
             timestamp_iso,
+            true,
         )?;
     }
     Ok(())

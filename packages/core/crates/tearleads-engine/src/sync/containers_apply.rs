@@ -1,7 +1,7 @@
 //! Savepoint-atomic page application helpers for container parent-lane and
 //! document-lane discovery crawlers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
@@ -132,32 +132,27 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     Ok(applied)
 }
 
-/// Allows inaccessible-parent shared subfolders — including cross-page parent
-/// revocations where a promoted shared child arrives before its revoked
-/// parent's tombstone (matching TS SDK `rootLaneMembershipSweep.ts`) — while
-/// refusing a contradictory root-lane page that lists both a live parent and
-/// its child item or tombstone on the same page.
+/// The root discovery lane (`parentId == null`) lists top-level roots AND every
+/// directly granted nested container — including when an owner holds direct
+/// grants on both a parent and its nested folder on the same page (matching
+/// `listContainerRows.ts` and `containerEvents.ts`). Reject only impossible
+/// self-parenting entries (`id == parentId`).
 fn validate_root_lane_parents(
     items: &[ContainerSummaryWire],
     tombstones: &[ContainerTombstoneWire],
 ) -> Result<(), SyncError> {
-    let live_ids: BTreeSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
     for item in items {
-        if let Some(pid) = item.parent_id.as_deref()
-            && live_ids.contains(pid)
-        {
+        if item.parent_id.as_deref() == Some(item.id.as_str()) {
             return Err(SyncError::Protocol(format!(
-                "root-lane container {} cites same-page live parentId {pid}",
+                "root-lane container {} cites itself as parentId",
                 item.id
             )));
         }
     }
     for tomb in tombstones {
-        if let Some(pid) = tomb.parent_id.as_deref()
-            && live_ids.contains(pid)
-        {
+        if tomb.parent_id.as_deref() == Some(tomb.container_id.as_str()) {
             return Err(SyncError::Protocol(format!(
-                "root-lane container tombstone {} cites same-page live parentId {pid}",
+                "root-lane container tombstone {} cites itself as parentId",
                 tomb.container_id
             )));
         }

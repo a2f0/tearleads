@@ -195,6 +195,7 @@ fn build_spec_root_container(fx: &CryptoFixture) -> Result<(StoredContainer, Sto
             id: CTR_ROOT.to_owned(),
             org_id: ORG_PERSONAL.to_owned(),
             parent_id: None,
+            system_slot: None,
             meta_doc_id: root_meta.id.clone(),
             manifest_hash: derived.manifest_hash,
             bundle,
@@ -381,7 +382,7 @@ fn route(
         }
         ("POST", "/containers/with-metadata-document") if authed => {
             match st.handle_create_container(body) {
-                Ok(v) => (201, v),
+                Ok(v) => v,
                 Err(e) => (400, json!({ "error": e.to_string() })),
             }
         }
@@ -390,7 +391,7 @@ fn route(
             (200, st.handle_doc_projections(body))
         }
         ("POST", "/documents") if authed => match st.handle_create_document(body) {
-            Ok(v) => (201, v),
+            Ok(v) => v,
             Err(e) => (400, json!({ "error": e.to_string() })),
         },
         ("POST", p) if authed && p.starts_with("/documents/") && p.ends_with("/sync") => {

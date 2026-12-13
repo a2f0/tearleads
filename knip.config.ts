@@ -168,10 +168,6 @@ const baseConfig = {
       ],
       project: ["src/**/*.ts", "test/**/*.ts"],
     },
-    "packages/cli": {
-      entry: ["src/**/*.test.ts"],
-      project: ["src/**/*.ts"],
-    },
     "packages/crypto": {
       entry: ["src/**/*.test.ts"],
       project: ["src/**/*.ts"],
@@ -180,15 +176,7 @@ const baseConfig = {
       entry: ["src/**/*.test.ts"],
       project: ["src/**/*.ts"],
     },
-    "packages/keepass": {
-      entry: ["src/**/*.test.ts"],
-      project: ["src/**/*.ts"],
-    },
     "packages/loro": {
-      entry: ["src/**/*.test.ts"],
-      project: ["src/**/*.ts"],
-    },
-    "packages/matrix-secrets": {
       entry: ["src/**/*.test.ts"],
       project: ["src/**/*.ts"],
     },
@@ -353,19 +341,10 @@ const productionConfig = {
       ],
       project: productionProject,
     },
-    "packages/cli": {
-      entry: ["src/index.ts!"],
-      project: productionProject,
-    },
     "packages/crypto": { project: productionProject },
     "packages/diagnostics": { project: productionProject },
     "packages/encoding": { project: productionProject },
-    "packages/keepass": {
-      // Exported as ./test-database for other packages' tests only.
-      project: [...productionProject, "!src/keepassTestDatabase.ts"],
-    },
     "packages/loro": { project: productionProject },
-    "packages/matrix-secrets": { project: productionProject },
     "packages/metrics": {
       entry: [
         "scripts/buildSite.ts!",

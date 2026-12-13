@@ -298,6 +298,7 @@ pub(super) fn path_entry_json(node: &VerifiedContainerNode) -> Value {
     let principals = node
         .state
         .get("referencedPrincipalHeads")
+        .filter(|v| v.is_array())
         .cloned()
         .unwrap_or_else(|| json!([]));
     json!({

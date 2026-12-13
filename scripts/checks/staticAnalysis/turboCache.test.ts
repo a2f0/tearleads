@@ -100,19 +100,6 @@ test.each([
     ["@tearleads/client-sdk#test", postgres, windows, android],
     [models, ios],
   ],
-  // The CLI runs the KeePass reader from source. Keepass has no build script,
-  // but its no-op build still hashes its sources into the CLI's ^build.
-  [
-    "packages/keepass/src/readKeepassDatabase.ts",
-    ["@tearleads/keepass#test", "@tearleads/cli#test"],
-    ["app#test", "@tearleads/api#test", models],
-  ],
-  // The matrix-secrets reader is the same: source only, run by the CLI.
-  [
-    "packages/matrix-secrets/src/readMatrixSecrets.ts",
-    ["@tearleads/matrix-secrets#test", "@tearleads/cli#test"],
-    ["app#test", "@tearleads/api#test", models],
-  ],
   // chaos-monkey runs bob-and-alice's harness from source. bob-and-alice has
   // no build script either, so its harness reaches chaos-monkey through
   // ^build, and its own scenarios do not.
@@ -131,7 +118,7 @@ test.each([
   [
     "packages/api/src/route.test.ts",
     ["@tearleads/api#test", postgres],
-    ["app#test", "@tearleads/bob-and-alice#test", "@tearleads/cli#test"],
+    ["app#test", "@tearleads/bob-and-alice#test"],
   ],
   [
     "packages/client-sdk/src/client.test.ts",
@@ -142,12 +129,7 @@ test.each([
   [
     "packages/api/test-timings.json",
     ["@tearleads/api#test"],
-    [
-      "app#test",
-      "@tearleads/bob-and-alice#test",
-      "@tearleads/cli#test",
-      postgres,
-    ],
+    ["app#test", "@tearleads/bob-and-alice#test", postgres],
   ],
   [
     "packages/client-sdk/test-timings.json",
@@ -157,7 +139,7 @@ test.each([
   [
     "packages/app/test-timings.json",
     ["app#test"],
-    ["@tearleads/cli#test", "app-web#test", windows, ...native],
+    ["app-web#test", windows, ...native],
   ],
   [
     "packages/app-electrobun/scripts/monitor.test.ts",

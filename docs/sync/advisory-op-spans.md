@@ -155,11 +155,9 @@ windows may stand in a database that claim cannot see. A host without
 Web Locks, or whose lock request is refused, opens no window. Ephemeral
 (`--ephemeral`) CLI runs use an in-memory database whose windows die with the
 process; persistent CLI runs store encrypted `state.db` on disk behind an
-exclusive process lock
-([`storageLock.ts`](../../packages/cli/src/storage/storageLock.ts) in
-`@tearleads/cli`, `StoreLock` in
+exclusive process lock (`StoreLock` in
 [`store_lock.rs`](../../packages/core/crates/tearleads-host/src/store_lock.rs)
-for `tearleads-host`), and neither CLI supplies a `navigator.locks` lock
+for `tearleads-host`), and the native CLI supplies no `navigator.locks` lock
 manager
 ([`loroLifetime.ts`](../../packages/client-sdk/src/data/documents/shared/sync/loroLifetime.ts)),
 so CLI runs open no read windows regardless of the process store lock. Any

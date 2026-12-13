@@ -187,6 +187,33 @@ pub(crate) enum Command {
         /// Optional `KeePass` key file path to combine into the database key (`--key-file`).
         key_file: Option<PathBuf>,
     },
+    /// Import the pinned Continuity dataset into the signed-in personal root.
+    Seed {
+        /// Also provision derived roster members, groups, folder grants, and member additions.
+        roster: bool,
+        /// Accept the Privacy Policy and Terms of Service for derived member accounts non-interactively.
+        accept_terms: bool,
+        /// Optional Continuity dataset directory override (`--dataset-dir`).
+        dataset_dir: Option<PathBuf>,
+    },
+    /// Discover Continuity fixtures from an empty ephemeral store and verify content & bytes.
+    VerifySeed {
+        /// Optional Continuity dataset directory override (`--dataset-dir`).
+        dataset_dir: Option<PathBuf>,
+    },
+    /// Seed remote and local sync-refusal/recovery fixtures and export a `.tbu` archive.
+    SeedSyncRefusals {
+        /// Optional output file or directory path (defaults to timestamped `.tbu` in cwd).
+        output: Option<PathBuf>,
+        /// Write an unencrypted `.tbu` archive instead of prompting for a password.
+        no_password: bool,
+        /// Overwrite an existing output `.tbu` file.
+        force: bool,
+        /// Skip creating remote refusal/collaborator fixtures; export local fixtures only.
+        skip_remote: bool,
+        /// Accept the Privacy Policy and Terms of Service for the derived collaborator account.
+        accept_terms: bool,
+    },
 }
 
 /// Fully parsed command invocation.

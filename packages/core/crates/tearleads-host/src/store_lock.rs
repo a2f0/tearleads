@@ -1,5 +1,4 @@
-//! Cross-process exclusive store lock compatible with
-//! `packages/cli/src/storage/storageLock.ts` (`{ "hostname", "pid", "token" }\n`,
+//! Cross-process exclusive store lock (`{ "hostname", "pid", "token" }\n`,
 //! `.takeover` marker, OS hostname + safe POSIX `kill(pid, 0)` liveness via
 //! `rustix`, explicit [`LockLifecycle`] state machine driving the background
 //! heartbeat thread + `assert_held` `mtime` renewal, and `WriteGuard`).

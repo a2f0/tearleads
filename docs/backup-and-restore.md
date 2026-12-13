@@ -70,17 +70,14 @@ single SQLite table row. The file name includes the export time and, when
 available, the first 12 characters of the signing fingerprint, even for an
 encrypted export.
 
-Three byte-compatible implementations encode and verify `.tbu` v19 archives:
+Two byte-compatible implementations encode and verify `.tbu` v19 archives:
 the browser SDK over WebCrypto
 ([`backupStreamEncoder.ts`](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts),
-[`backupStreamDecoder.ts`](../packages/client-sdk/src/data/backup/backupStreamDecoder.ts)),
-the TypeScript CLI using native Rust chunk AEAD (`NATIVE_BACKUP_CHUNK_CIPHER` in
-[`backupArchiveExport.ts`](../packages/cli/src/backupArchiveExport.ts) and
-[`restore.ts`](../packages/cli/src/commands/restore.ts)), and the pure-Rust
-`tearleads-engine` pipeline
+[`backupStreamDecoder.ts`](../packages/client-sdk/src/data/backup/backupStreamDecoder.ts))
+and the pure-Rust `tearleads-engine` pipeline
 ([`backup/codec.rs`](../packages/core/crates/tearleads-engine/src/backup/codec.rs),
 [`backup/pipeline.rs`](../packages/core/crates/tearleads-engine/src/backup/pipeline.rs))
-used by the standalone Rust `tearleads-cli` and `tearleads-engine-wasm`
+used by the standalone native Rust `tearleads-cli` and `tearleads-engine-wasm`
 ([`commands_backup.rs`](../packages/core/crates/tearleads-engine-wasm/src/commands_backup.rs)).
 
 ![The backup password derives a 256-bit key with PBKDF2. The key encrypts each chunk with per-chunk AES-256-GCM, and the outer header records the salt and base IV beside it.](diagrams/backup-file.svg)
@@ -153,8 +150,10 @@ and [purge checkpoint rules](../formal/tla/backup-restore/TerminalAnchors.md).
 
 ## Command-line backup and restore
 
-The `@tearleads/cli` package and [`scripts/dev/`](../scripts/dev/) launchers
-stream `.tbu` v19 archives directly to and from disk:
+The native Rust [`tearleads-cli`](../packages/core/crates/tearleads-cli/README.md)
+([`cmd_backup.rs`](../packages/core/crates/tearleads-cli/src/cmd_backup.rs))
+and [`scripts/dev/`](../scripts/dev/) launchers stream `.tbu` v19 archives
+chunk by chunk (5 MiB parts) directly to and from disk with no 256 MiB ceiling:
 
 ```sh
 # Sync account (including missing attachments) and export an encrypted .tbu archive
@@ -173,15 +172,8 @@ bun run tearleads restore ./my-account.tbu --env production
 scripts/dev/restore.sh prod ./my-account.tbu
 ```
 
-See [CLI backup and restore](../packages/cli/README.md#local-backup-and-restore)
-for all `@tearleads/cli` options (`--identity`, `--offline`, `--no-blobs`,
-`--no-password`, `--force`, `--inspect`, and `--ephemeral`).
-
-The standalone Rust `tearleads-cli`
-([`cmd_backup.rs`](../packages/core/crates/tearleads-cli/src/cmd_backup.rs))
-also exports and restores `.tbu` v19 archives over the same on-disk store using
-`backup [output-file] [--no-blobs] [--no-password] [--force]` (always exporting
-from the local store) and `restore <file.tbu> [--inspect] [--force]`, streaming
-archives chunk by chunk like the TypeScript CLI with no 256 MiB ceiling. Only
+See [`tearleads-cli` commands](../packages/core/crates/tearleads-cli/README.md#commands)
+for all CLI options (`--identity`, `--offline`, `--org`, `--no-blobs`,
+`--no-password`, `--force`, `--inspect`, and `--ephemeral`). Only
 `tearleads-engine-wasm` retains the 256 MiB in-memory archive ceiling
 ([hard limits](./limits-hard.md#local-backups)).

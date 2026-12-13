@@ -369,56 +369,81 @@ fn root_lane_accepts_cross_page_child_and_fences_all_descendants_on_parent_tombs
     );
 }
 
+fn apply_lane_err(
+    db: &mut NativeSqliteConnection,
+    parent_id: Option<&str>,
+    items: &[ContainerSummaryWire],
+    tombstones: &[ContainerTombstoneWire],
+    rev: &str,
+    ts: &str,
+) -> String {
+    let lane = ContainerSyncLane::Parent(parent_id.map(str::to_owned));
+    apply_parent_lane_page(
+        db,
+        &lane,
+        parent_id,
+        items,
+        tombstones,
+        None,
+        rev,
+        ts,
+        &mut ParentLaneCrawlOutcome::default(),
+    )
+    .unwrap_err()
+    .to_string()
+}
+
 #[test]
-fn root_lane_refuses_same_page_live_parent_with_child_item_or_tombstone() {
+fn root_lane_accepts_directly_granted_nested_child_and_refuses_self_parent() {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
-    let root_lane = ContainerSyncLane::Parent(None);
-
-    let item_err = apply_parent_lane_page(
+    // Owner holds direct grants on both root and a nested shared folder on the
+    // same root-lane page (`listContainerRows.ts` / `containerEvents.ts`).
+    apply_lane_ok(
         &mut db,
-        &root_lane,
         None,
         &[
             make_summary("page-parent", None, "admin"),
-            make_summary("child", Some("page-parent"), "write"),
+            make_summary("direct-child", Some("page-parent"), "write"),
         ],
         &[],
-        None,
-        "rev-1",
+        "rev-0",
         "2026-04-07T00:03:00.000Z",
-        &mut ParentLaneCrawlOutcome::default(),
-    )
-    .unwrap_err();
-    assert!(
-        item_err
-            .to_string()
-            .contains("cites same-page live parentId page-parent")
     );
-
-    let tomb_err = apply_parent_lane_page(
-        &mut db,
-        &root_lane,
-        None,
-        &[make_summary("page-parent", None, "admin")],
-        &[make_tomb(
-            "child",
-            Some("page-parent"),
-            TombstoneReason::Deleted,
-            "2026-04-07T00:04:00.000Z",
-        )],
-        None,
-        "rev-2",
-        "2026-04-07T00:04:00.000Z",
-        &mut ParentLaneCrawlOutcome::default(),
-    )
-    .unwrap_err();
     assert!(
-        tomb_err
-            .to_string()
-            .contains("cites same-page live parentId page-parent")
+        get_container(&mut db, "direct-child")
+            .unwrap()
+            .unwrap()
+            .root_lane_member
     );
-
+    // Same-page self-parenting container item or tombstone is still refused.
+    assert!(
+        apply_lane_err(
+            &mut db,
+            None,
+            &[make_summary("loop-ctr", Some("loop-ctr"), "admin")],
+            &[],
+            "rev-1",
+            "2026-04-07T00:03:30.000Z"
+        )
+        .contains("cites itself as parentId")
+    );
+    assert!(
+        apply_lane_err(
+            &mut db,
+            None,
+            &[],
+            &[make_tomb(
+                "loop-tomb",
+                Some("loop-tomb"),
+                TombstoneReason::Deleted,
+                "2026-04-07T00:04:00.000Z"
+            )],
+            "rev-2",
+            "2026-04-07T00:04:00.000Z"
+        )
+        .contains("cites itself as parentId")
+    );
     // Same-page tombstoned parent + promoted shared child is accepted.
     apply_lane_ok(
         &mut db,
@@ -443,27 +468,20 @@ fn root_lane_refuses_same_page_live_parent_with_child_item_or_tombstone() {
             .unwrap()
             .root_lane_member
     );
-
     // Non-root parent lanes still strictly reject mismatched parentId.
-    let child_lane_err = apply_parent_lane_page(
-        &mut db,
-        &ContainerSyncLane::Parent(Some("other-parent".to_owned())),
-        Some("other-parent"),
-        &[make_summary(
-            "shared-sub",
-            Some("inaccessible-alice-root"),
-            "write",
-        )],
-        &[],
-        None,
-        "rev-4",
-        "2026-04-07T00:06:00.000Z",
-        &mut ParentLaneCrawlOutcome::default(),
-    )
-    .unwrap_err();
     assert!(
-        child_lane_err
-            .to_string()
-            .contains("disagrees with requested parent lane")
+        apply_lane_err(
+            &mut db,
+            Some("other-parent"),
+            &[make_summary(
+                "shared-sub",
+                Some("inaccessible-alice-root"),
+                "write"
+            )],
+            &[],
+            "rev-4",
+            "2026-04-07T00:06:00.000Z"
+        )
+        .contains("disagrees with requested parent lane")
     );
 }

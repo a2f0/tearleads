@@ -81,12 +81,6 @@ export const workspaceRegistry = [
     role: "test-support",
   },
   {
-    directory: "cli",
-    key: "cli",
-    packageName: "@tearleads/cli",
-    role: "application",
-  },
-  {
     directory: "client-sdk",
     key: "clientSdk",
     packageName: "@tearleads/client-sdk",
@@ -117,21 +111,9 @@ export const workspaceRegistry = [
     role: "shared-library",
   },
   {
-    directory: "keepass",
-    key: "keepass",
-    packageName: "@tearleads/keepass",
-    role: "shared-library",
-  },
-  {
     directory: "loro",
     key: "loro",
     packageName: "@tearleads/loro",
-    role: "shared-library",
-  },
-  {
-    directory: "matrix-secrets",
-    key: "matrixSecrets",
-    packageName: "@tearleads/matrix-secrets",
     role: "shared-library",
   },
   {

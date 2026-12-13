@@ -15,7 +15,7 @@ below. Invoke them by path from the checkout or its parent workspace, for exampl
 | [`architecture/`](architecture/) | Architecture checks and reports, dependency rules, workspace and subsystem registries. |
 | [`checks/`](checks/) | Check entry points, static analysis helpers, baselines, and regression fixtures. |
 | [`deploy/`](deploy/) | Tier and website deployments, teardown, and their shared helpers. |
-| [`dev/`](dev/) | Local launchers, local `.tbu` backup/restore wrappers (`backup.sh`, `restore.sh`), seed launchers (`seedFromContinuity.sh`, `seedSyncRefusals.sh`, shared `seedLauncherLib.sh`), KeePass and matrix-secrets restore, KeePass and matrix-secrets export (`exportKeepass.sh` and `exportMatrixSecrets.sh`, which share `seedLauncherLib.sh`), and cache maintenance. `bun run test:dev-scripts` tests the backup, restore, export, and seed scripts' arguments with stub commands, and is part of `check:fast`. |
+| [`dev/`](dev/) | Local launchers, the native Rust CLI runner (`runRustCli.sh`, backing `bun run tearleads`), local `.tbu` backup/restore wrappers (`backup.sh`, `restore.sh`), seed launchers (`seedFromContinuity.sh`, `seedSyncRefusals.sh`, shared `seedLauncherLib.sh`), KeePass and matrix-secrets restore, KeePass and matrix-secrets export (`exportKeepass.sh` and `exportMatrixSecrets.sh`, which share `seedLauncherLib.sh`), and cache maintenance. `bun run test:dev-scripts` tests the Rust CLI runner and backup, restore, export, and seed scripts' arguments with stub commands, and is part of `check:fast`. |
 | [`docs/`](docs/) | Generated documentation sources: `bun run generate:database-reference` writes the website's [database schema reference](../generated/database/) from API Postgres Drizzle definitions and the canonical Rust SQLite schema catalog with their doc comments, and `bun run lint:database-reference`, in `check:fast`, fails when it is stale. |
 | [`git/`](git/) | Hook installation and hook sources; the pre-push hook is agent-tool's push gate, and the root `postinstall` installs them after `bun install` in a checkout with none. |
 | [`keychain/`](keychain/) | Manual macOS keychain utilities. |
@@ -158,8 +158,11 @@ there, then update the root catalog commit pin and run `bun install`. The
 contract test in
 [`continuitySeed.test.ts`](../packages/app/src/document-types/continuity/continuitySeed.test.ts)
 checks that the pinned data yields every document, title, and image the
-screenshot run asserts on, and the CLI's seed tests write it to an API and read
-it back from a fresh device. Tracker `rows` go through `addRow`; repeated
+screenshot run asserts on, and the Rust CLI live-API suite
+([`live_api_cli.rs`](../packages/core/crates/tearleads-cli/tests/live_api_cli.rs),
+run by `bun run test:rust-live-api`) writes a dataset to a live API and reads it
+back with `verify-seed` from a fresh ephemeral database. Tracker `rows` go
+through `addRow`; repeated
 `equipment-photos` entries append independent images, while single-image
 attachment slots reject duplicates.
 
