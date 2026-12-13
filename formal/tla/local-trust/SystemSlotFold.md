@@ -18,6 +18,14 @@ the create must not wait forever when listings never complete.
 | `PassMayPost` / `ParkRefused` / `parked` | a final refusal returns parked, which [`settleCreateIntentResult`](../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createIntentSync.ts) takes out of the pass's remaining set, so a later round does not rerun the intent as the pass first listed it |
 | `Post` / `TypedSlotConflict` / `taken` | the API maps `containers_org_system_slot_idx` to [`containerSystemSlotTaken`](../../../packages/api/src/workflows/containers/mutations/errors.ts), a 409 with `systemSlotTaken`; [`isContainerSystemSlotTakenFailure`](../../../packages/client-sdk/src/data/containers/shared/mutationFailures.ts) stops the plain fallback and stale-parent retry, and [`recordTakenSystemSlotCreate`](../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createIntentSlotHold.ts) records a typed `slotTaken` hold via `recordCreateIntentRevisionHold`, after which `systemSlotCreateGate` never posts it again |
 
+The fold takes a local copy on the account container's slot wherever it
+sits: under a pre-auth root that a root fold has yet to re-home, under a root
+that no longer exists, or directly under the account's root. The last is a
+first launch that registered: its root became the account's in place, so the
+copy it made before sign-in has no organization yet although it already sits
+beside the account's container. Leaving that copy out left a refused create
+with nothing to fold it, and both containers in the tree for good.
+
 Listings get no fairness, so `CreateSettles` holds only through the hold's
 bound: a device whose listings never complete still posts once, and then
 either commits the slot or learns it is taken. A taken slot settles when a
