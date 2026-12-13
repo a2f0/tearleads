@@ -267,6 +267,27 @@ pub(crate) fn cmd_set_container_icon<H: EngineHostCallbacks>(
     Ok(json!({ "container": encode_projection_container_node(&node) }))
 }
 
+fn ensure_create_intent_not_in_flight(
+    state: &WasmEngineState,
+    container_id: &str,
+    action: &str,
+) -> Result<(), (&'static str, String)> {
+    if state.sync.as_ref().is_some_and(|rt| {
+        rt.driver.is_intent_in_flight(
+            tearleads_client::repos::intents::LocalIntentLane::ContainerCreate,
+            container_id,
+        )
+    }) {
+        return Err((
+            "container_create_in_flight",
+            format!(
+                "cannot {action} local container '{container_id}' while its creation is syncing"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 #[inline(never)]
 pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
     host: &H,
@@ -275,6 +296,7 @@ pub(crate) fn cmd_move_container<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let container_id = req_str(params, "containerId")?;
     let target_parent_id = req_str(params, "targetParentId")?;
+    ensure_create_intent_not_in_flight(state, container_id, "move")?;
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
@@ -321,6 +343,7 @@ pub(crate) fn cmd_discard_blocked_container_create<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let container_id = req_str(params, "containerId")?;
+    ensure_create_intent_not_in_flight(state, container_id, "discard")?;
     let mut storage = HostStoragePort::new(host);
     let discarded = discard_blocked_container_create(&mut storage, container_id)
         .map_err(|e| map_editing_error(&e))?;

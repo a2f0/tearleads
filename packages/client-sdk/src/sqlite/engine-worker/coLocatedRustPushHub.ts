@@ -59,6 +59,7 @@ function extractPayloadDirtyHints(
     case "documentContentRestored":
       return {
         calendarChanged: payload.result.calendarChanged,
+        changed: payload.result.changed,
         contactChanged: payload.result.contactChanged,
       };
     default:

@@ -285,18 +285,20 @@ pub fn park_or_propagate_intent_http_error<S: StoragePort + ?Sized>(
     Ok(true)
 }
 
-/// Returns `true` when `err` reports that a document targeted by a user-initiated
-/// purge or unlink is already absent/purged on the server (making retry idempotent).
+/// Returns `true` when `err` explicitly reports that a document targeted by a
+/// user-initiated purge or unlink is already absent/purged on the server.
+/// Bare `404` responses without a server error `code` are NOT matched so an
+/// ambiguous gateway/route 404 never triggers local data deletion.
 #[must_use]
 pub fn is_already_purged_or_missing_doc_error(err: &SyncError) -> bool {
     match err {
         SyncError::HttpStatus {
-            status: 404, code, ..
+            status: 404,
+            code: Some(c),
+            ..
         } => matches!(
-            code.as_deref(),
-            None | Some(
-                "document_not_found" | "not_found" | "document_purged" | "document_already_purged"
-            )
+            c.as_str(),
+            "document_not_found" | "not_found" | "document_purged" | "document_already_purged"
         ),
         SyncError::HttpStatus {
             status: 409 | 410,
@@ -307,16 +309,18 @@ pub fn is_already_purged_or_missing_doc_error(err: &SyncError) -> bool {
     }
 }
 
-/// Returns `true` when `err` reports that a container targeted by unlink or
-/// delete is already absent on the server.
+/// Returns `true` when `err` explicitly reports that a container targeted by
+/// unlink or delete is already absent on the server. Bare `404` responses
+/// without a server error `code` are NOT matched so an ambiguous 404 never
+/// writes a permanent maximal delete tombstone.
 #[must_use]
 pub fn is_already_deleted_container_error(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::HttpStatus {
             status: 404,
-            code,
+            code: Some(c),
             ..
-        } if matches!(code.as_deref(), None | Some("container_not_found" | "not_found"))
+        } if matches!(c.as_str(), "container_not_found" | "not_found")
     )
 }

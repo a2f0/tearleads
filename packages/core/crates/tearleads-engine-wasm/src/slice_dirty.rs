@@ -190,7 +190,14 @@ pub(crate) fn dirty_slices_for_command(
         "recordBlobThumbnail" | "deleteBlobThumbnail" => {
             vec![SliceId::Explorer, SliceId::DocumentSession]
         }
-        "restoreDocumentContent" | "saveDocument" => dirty_slices_for_save_document(params, result),
+        "restoreDocumentContent" => {
+            if result.get("changed").and_then(Value::as_bool) == Some(false) {
+                Vec::new()
+            } else {
+                dirty_slices_for_save_document(params, result)
+            }
+        }
+        "saveDocument" => dirty_slices_for_save_document(params, result),
         "upsertContainer" | "recordContainerTombstone" => vec![
             SliceId::Explorer,
             SliceId::Favorites,

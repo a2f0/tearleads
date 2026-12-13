@@ -23,6 +23,8 @@ export interface DirtySliceSaveHints {
   readonly processedContainers?: number | undefined;
   readonly prunedDocumentOrphans?: number | undefined;
   readonly prunedContainerOrphans?: number | undefined;
+  /** For `restoreDocumentContent`: `false` when restored content already matched the live doc. */
+  readonly changed?: boolean | undefined;
   /** For `discardRecoveryFolder` / `discardUnreadablePolicyJournal`: whether a row was discarded. */
   readonly discarded?: boolean | undefined;
   /** For `abandonPolicyJournal`: whether a row was abandoned. */
@@ -269,8 +271,11 @@ export function dirtyEngineSlicesForMethod(
   }
   switch (method) {
     case "saveDocument":
-    case "restoreDocumentContent":
       return dirtySlicesForSaveDocument(saveHints);
+    case "restoreDocumentContent":
+      return saveHints?.changed === false
+        ? []
+        : dirtySlicesForSaveDocument(saveHints);
     case "openDocumentSession":
       return saveHints?.created === true
         ? dirtySlicesForSaveDocument(saveHints)

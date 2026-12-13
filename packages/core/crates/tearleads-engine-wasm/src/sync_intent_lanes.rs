@@ -56,13 +56,13 @@ impl WasmSyncRuntime {
             return Ok(LaneStartOutcome::Settled);
         }
         if self.executor.is_none() {
-            self.pending_local_intents = true;
+            self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::WaitingCredentials;
             self.engine
                 .scheduler_mut()
                 .settle_success(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
         }
-        self.pending_local_intents = false;
+        self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
 
         let now_iso = format_epoch_ms_iso(now_ms);
         let selected = select_next_eligible_intent(&self.engine, host)
@@ -70,7 +70,8 @@ impl WasmSyncRuntime {
         let intent = match selected {
             SelectedIntent::Run(intent) => *intent,
             SelectedIntent::WaitParentListing { parent_id } => {
-                self.intent_replay_waiting_parent_listing = true;
+                self.intent_replay_wait =
+                    crate::sync_state::IntentReplayWaitState::WaitingParentListing;
                 self.engine.request_container_crawl(Some(parent_id));
                 self.engine
                     .scheduler_mut()
@@ -182,7 +183,8 @@ impl WasmSyncRuntime {
                     if let Some(slot_parent) =
                         payload.get("slotTakenParentId").and_then(Value::as_str)
                     {
-                        self.intent_replay_waiting_parent_listing = true;
+                        self.intent_replay_wait =
+                            crate::sync_state::IntentReplayWaitState::WaitingParentListing;
                         self.engine
                             .request_container_crawl(Some(slot_parent.to_owned()));
                     }

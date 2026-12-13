@@ -311,7 +311,8 @@ impl crate::sync_runtime::WasmSyncRuntime {
                 self.engine.request_container_crawl(Some(root_id));
             }
         }
-        let mut wake_intents = self.intent_replay_waiting_parent_listing;
+        let mut wake_intents = self.intent_replay_wait
+            == crate::sync_state::IntentReplayWaitState::WaitingParentListing;
         if let Some(ref pid) = page.parent_id {
             let mut storage = crate::host_bridge::HostStoragePort::new(host);
             if crate::sync_intent_select::reconcile_slot_taken_intents_for_parent(
@@ -323,7 +324,7 @@ impl crate::sync_runtime::WasmSyncRuntime {
             }
         }
         if wake_intents {
-            self.intent_replay_waiting_parent_listing = false;
+            self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
             self.engine.request_local_intents_replay();
         }
     }

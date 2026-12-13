@@ -108,8 +108,8 @@ impl WasmSyncRuntime {
         for (local_id, document_id) in std::mem::take(&mut self.pending_attachment_syncs) {
             self.engine.request_attachment_sync(local_id, document_id);
         }
-        if self.pending_local_intents {
-            self.pending_local_intents = false;
+        if self.intent_replay_wait == crate::sync_state::IntentReplayWaitState::WaitingCredentials {
+            self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
             self.engine.request_local_intents_replay();
         }
     }

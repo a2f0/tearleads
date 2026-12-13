@@ -29,8 +29,8 @@ use crate::sync_effects::{
     EffectWebSocketPort, PendingHttpOp, StepHttpPort, load_org_pauses_from_storage,
 };
 use crate::sync_state::{
-    DriverEvent, RootListingRefreshEvent, RootListingRefreshState, WasmSyncDriverState,
-    transition_root_listing_refresh,
+    DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
+    WasmSyncDriverState, transition_root_listing_refresh,
 };
 use crate::sync_workflow_codec::encode_logout_cancelled_workflow;
 
@@ -43,8 +43,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_metadata_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
-    pub(crate) pending_local_intents: bool,
-    pub(crate) intent_replay_waiting_parent_listing: bool,
+    pub(crate) intent_replay_wait: IntentReplayWaitState,
     pub(crate) root_refresh_epoch: u64,
     pub(crate) root_listing_refresh: RootListingRefreshState,
     pub(crate) primary_doc_cache_dirty: bool,
@@ -62,8 +61,7 @@ impl WasmSyncRuntime {
             pending_document_syncs: BTreeSet::new(),
             pending_metadata_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
-            pending_local_intents: false,
-            intent_replay_waiting_parent_listing: false,
+            intent_replay_wait: IntentReplayWaitState::Idle,
             root_refresh_epoch: 0,
             root_listing_refresh: RootListingRefreshState::Idle,
             primary_doc_cache_dirty: false,
@@ -299,8 +297,7 @@ impl WasmSyncRuntime {
         self.pending_document_syncs.clear();
         self.pending_metadata_syncs.clear();
         self.pending_attachment_syncs.clear();
-        self.pending_local_intents = false;
-        self.intent_replay_waiting_parent_listing = false;
+        self.intent_replay_wait = IntentReplayWaitState::Idle;
         self.transition_root_refresh(RootListingRefreshEvent::Reset);
         self.primary_doc_cache_dirty = false;
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();

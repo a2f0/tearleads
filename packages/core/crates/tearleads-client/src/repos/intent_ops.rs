@@ -459,8 +459,12 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
                 "container '{container_id}' has no container.create intent to discard"
             )));
         };
+        let is_discardable_hold = matches!(
+            intent.hold,
+            LocalIntentHold::Held { ref kind, .. } if kind != "awaiting_parent_listing"
+        );
         let is_blocked_or_held = !matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
-            || !matches!(intent.hold, LocalIntentHold::None)
+            || is_discardable_hold
             || intent.failure_code.is_some()
             || intent.last_error.is_some();
         if !is_blocked_or_held {
