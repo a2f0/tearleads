@@ -16,7 +16,7 @@ use tearleads_engine::sync::step_http::{
 };
 
 use crate::host_bridge::{
-    EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
+    EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{
@@ -266,25 +266,22 @@ impl WasmSyncRuntime {
         let mut rng = HostRng::new(host);
         let needs_blobs = matches!(op, LiveSyncOp::Attachment(_));
         let mut enc_store = if needs_blobs {
-            match blob_encryption {
-                Some(enc) => Some(
-                    enc.open_store(host)
-                        .map_err(|(_, msg)| SyncError::Crypto(msg))?,
-                ),
-                None => None,
-            }
+            let Some(enc) = blob_encryption else {
+                return Err(SyncError::Crypto(
+                    "attachment sync requires an installed blob encryption key; call installBlobKey first"
+                        .to_owned(),
+                ));
+            };
+            Some(
+                enc.open_store(host)
+                    .map_err(|(_, msg)| SyncError::Crypto(msg))?,
+            )
         } else {
             None
         };
-        let mut raw_store = HostBlobStore::new(host);
-        let blob_store: Option<&mut dyn BlobStorePort> = if needs_blobs {
-            Some(match enc_store.as_mut() {
-                Some(store) => store,
-                None => &mut raw_store,
-            })
-        } else {
-            None
-        };
+        let blob_store: Option<&mut dyn BlobStorePort> = enc_store
+            .as_mut()
+            .map(|store| store as &mut dyn BlobStorePort);
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<HostStoragePort<'_, H>, PureRustBulkCrypto, HostRng<'_, H>>,
         > {

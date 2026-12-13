@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::{
     ApplySessionEditRequest, DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND,
     DocumentHistoryViewer, DocumentSessionCommitMode, DocumentSessionEdit,
@@ -15,7 +16,9 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
 use crate::commands_doc_mutations::verify_attachment_blobs;
-use crate::commands_documents::{auto_enqueue_document_sync, derive_record_peer_id};
+use crate::commands_documents::{
+    auto_enqueue_document_sync, derive_record_peer_id, has_durable_attachment_work,
+};
 use crate::commands_sessions_encode::{
     encode_backfill_result, encode_blame_report, encode_founding_update, encode_history_change,
     encode_history_stop, encode_history_view, encode_session_snapshot,
@@ -145,21 +148,17 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     let edit_att = !attachment_projections.is_empty() || edit_touches_attachments(&edit);
     let persisted = commit_mode != DocumentSessionCommitMode::StageOnly
         && (did_session_persist(pre_state.as_ref(), &snap) || !attachment_projections.is_empty());
-    if commit_mode == DocumentSessionCommitMode::StageOnly
-        || commit_mode == DocumentSessionCommitMode::DeferRemoteSync
-    {
-        if edit_att {
-            state.editing_sessions.mark_attachment_sync_needed(local_id);
-        }
-    } else if persisted {
-        let carried_att = state.editing_sessions.take_attachment_sync_needed(local_id);
+    if commit_mode == DocumentSessionCommitMode::Immediate && persisted {
+        let live_slot_ids: Vec<String> =
+            snap.attachments.iter().map(|a| a.slot_id.clone()).collect();
         auto_enqueue_document_sync(
             state,
             &mut storage,
             local_id,
             snap.document_id.as_deref(),
-            edit_att || carried_att,
-        )?;
+            &live_slot_ids,
+            edit_att,
+        );
     }
     let mut encoded = encode_session_snapshot(&snap);
     if let Some(obj) = encoded.as_object_mut() {
@@ -219,19 +218,29 @@ fn apply_session_action<H: EngineHostCallbacks>(
             ));
         }
     };
-    let carried_att = if matches!(action, "flush" | "settleDeferredInitialUpdate") {
-        state.editing_sessions.take_attachment_sync_needed(local_id)
-    } else {
-        false
-    };
-    if persisted || carried_att {
-        auto_enqueue_document_sync(
-            state,
-            storage,
-            local_id,
-            snap.document_id.as_deref(),
-            carried_att,
-        )?;
+    if matches!(action, "flush" | "settleDeferredInitialUpdate") {
+        let live_slot_ids: Vec<String> =
+            snap.attachments.iter().map(|a| a.slot_id.clone()).collect();
+        let app_kind = state
+            .sync
+            .as_ref()
+            .map_or(DOCUMENTS_APP_KIND, |s| s.engine.config().app_kind.as_str());
+        let has_durable_work = persisted
+            || list_queued_history_updates(storage, app_kind, local_id)
+                .is_ok_and(|rows| !rows.is_empty())
+            || snap.document_id.as_deref().is_some_and(|doc_id| {
+                has_durable_attachment_work(storage, app_kind, local_id, doc_id, &live_slot_ids)
+            });
+        if has_durable_work {
+            auto_enqueue_document_sync(
+                state,
+                storage,
+                local_id,
+                snap.document_id.as_deref(),
+                &live_slot_ids,
+                false,
+            );
+        }
     }
     let mut encoded = encode_session_snapshot(&snap);
     if let Some(obj) = encoded.as_object_mut() {

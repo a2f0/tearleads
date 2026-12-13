@@ -12,15 +12,17 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-log.workspace = true
 loro.workspace = true
 serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client" }
 tearleads-core = { path = "../tearleads-core" }
 tearleads-engine = { path = "../tearleads-engine" }
 tearleads-viewmodels = { path = "../tearleads-viewmodels" }
-tracing.workspace = true
 zeroize.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+log = { workspace = true, features = ["release_max_level_off"] }
+tracing = { workspace = true, features = ["release_max_level_off"] }
 
 [dev-dependencies]
 tearleads-sqlite = { path = "../tearleads-sqlite" }

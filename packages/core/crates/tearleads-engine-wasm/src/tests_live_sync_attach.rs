@@ -373,7 +373,8 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
         trace1.seen_steps
     );
 
-    // Also verify `deferRemoteSync` removeAttachments carries its attachment touch forward to `flush`!
+    // Also verify `deferRemoteSync` removeAttachments survives `closeDocumentSession`
+    // and still triggers `AttachmentSync` on a later unrelated text edit!
     let deferred = call_ok(
         &host,
         &mut state,
@@ -387,19 +388,68 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
     assert_eq!(deferred["persisted"], true);
     assert_eq!(deferred["attachments"].as_array().unwrap().len(), 0);
     assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
-    let att_before_flush = att_syncs(&state);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "closeDocumentSession",
+        &json!({ "localId": "local-rm-1" }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "openDocumentSession",
+        &json!({ "appKind": "documents", "localId": "local-rm-1", "runtimePeerSeed": RUNTIME_SEED }),
+    );
+    let att_before_edit = att_syncs(&state);
     let _ = call_ok(
         &host,
         &mut state,
         "applyDocumentSessionEdit",
-        &json!({ "localId": "local-rm-1", "action": "flush" }),
+        &json!({
+            "localId": "local-rm-1",
+            "commitMode": "immediate",
+            "edit": { "kind": "setText", "text": "Unrelated edit after reopen" },
+        }),
     );
     let (trace2, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
-    assert_eq!(att_syncs(&state), att_before_flush + 1);
+    assert_eq!(att_syncs(&state), att_before_edit + 1);
     assert!(
         trace2.seen_steps.contains(&"list_attachments"),
-        "flushing after deferRemoteSync removeAttachments must enqueue AttachmentSync, saw {:?}",
+        "reopen + unrelated edit after deferRemoteSync removeAttachments must enqueue AttachmentSync, saw {:?}",
         trace2.seen_steps
+    );
+}
+
+#[test]
+fn live_attachment_sync_fails_closed_without_installed_blob_key() {
+    let (host, mut state, _actor) = setup_authed_engine(true);
+    // Deliberately do NOT call installBlobKey!
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncRequestAttachmentSync",
+        &json!({ "localId": "local-nokey", "documentId": DOC_ID }),
+    );
+    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    assert!(
+        find_http_effect(&step).is_none(),
+        "AttachmentSync must fail closed before issuing HTTP when no blob key is installed"
+    );
+    assert!(
+        step["primaryAttention"].as_str().is_some(),
+        "expected sync refusal attention without installed blob key, got {step}"
+    );
+    assert_eq!(
+        state
+            .sync
+            .as_ref()
+            .unwrap()
+            .executor
+            .as_ref()
+            .unwrap()
+            .stats()
+            .attachment_syncs_run,
+        0
     );
 }
 

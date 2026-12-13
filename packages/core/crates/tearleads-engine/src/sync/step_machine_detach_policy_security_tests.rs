@@ -30,7 +30,7 @@ use crate::test_support::{AttachmentTestFixture, TestRng};
 
 use super::attachments::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, BlobDownloadSourceWire,
-    DocumentAttachmentSlotIntent,
+    DocumentAttachmentSlotIntent, parse_document_attachments_list,
 };
 use super::document_sync_types::WriterKeyIdentity;
 use super::executor::DefaultSyncLaneExecutor;
@@ -426,4 +426,15 @@ fn step_attach_hydrate_download_rejects_tampered_ciphertext_and_headers() {
     .unwrap()
     .to_string();
     assert!(msg.contains("expected HTTP 206"));
+
+    // Duplicate slotId entries in GET /documents/{id}/attachments must fail closed.
+    let dup_item = json!({
+        "bindingId": "b1", "blobId": "bl1", "slotId": "slot-dup",
+        "documentManifestHash": "a".repeat(64), "bindingEvent": {}, "writeHeader": {},
+        "blobKekTargets": { "blobKeyTargetHash": "c".repeat(64), "targets": [] },
+        "writeAuthorization": { "blobKeyTargetHash": "c".repeat(64), "targets": [] },
+        "contentKeyBundle": { "contentKeyEpoch": 1 },
+    });
+    let dup_err = parse_document_attachments_list(&json!([dup_item, dup_item])).unwrap_err();
+    assert!(dup_err.to_string().contains("duplicate slotId"));
 }

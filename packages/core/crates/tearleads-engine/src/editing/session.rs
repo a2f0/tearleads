@@ -41,7 +41,6 @@ pub struct DocumentSession {
     pending_base_version: String,
     last_durable_version: String,
     pub(super) pending_attachment_projections: StringMap<AttachmentBlobProjectionRecord>,
-    pub(super) pending_attachment_sync: bool,
 }
 
 impl std::fmt::Debug for DocumentSession {
@@ -83,7 +82,6 @@ impl DocumentSession {
             pending_base_version: loaded.pending_base_version,
             last_durable_version: loaded.last_durable_version,
             pending_attachment_projections: StringMap::new(),
-            pending_attachment_sync: false,
         }
     }
 

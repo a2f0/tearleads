@@ -185,18 +185,22 @@ export function createDirectEngineTransport(
       )
     : undefined;
 
-  const closeTransport = async (): Promise<void> => {
-    if (closed) {
-      return;
+  let closePromise: Promise<void> | null = null;
+  const closeTransport = (): Promise<void> => {
+    if (closePromise !== null) {
+      return closePromise;
     }
     closed = true;
     syncRunner?.stop();
     pushHub.clear();
-    await queue;
-    if (closeHostOnClose) {
-      host.close?.();
-      host.dispose?.();
-    }
+    closePromise = (async () => {
+      await queue;
+      if (closeHostOnClose) {
+        host.close?.();
+        host.dispose?.();
+      }
+    })();
+    return closePromise;
   };
 
   return {

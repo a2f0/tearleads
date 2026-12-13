@@ -141,6 +141,10 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     );
     const p1 = client.deleteDatabase?.();
     const p2 = client.deleteDatabase?.();
+    // Dispatch during in-flight deleteDatabase must fail explicitly.
+    await expect(client.dispatch({ method: "version" })).rejects.toThrow(
+      /EngineClient is deleting database/,
+    );
     // Wait one tick so closeTransportAndDrain completes and enters deleteDatabase callback.
     await new Promise((r) => setTimeout(r, 10));
     expect(purgeCalls).toBe(1);
@@ -150,6 +154,52 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
     await expect(client.deleteDatabase?.()).rejects.toThrow(
       /EngineClient is closed/,
     );
+  });
+
+  test("EngineClient stays closed if transport.close throws after deleteDatabase succeeds (without isClosed)", async () => {
+    let deleteDone = false;
+    const client = createEngineClient({
+      async close() {
+        throw new Error("close cleanup error");
+      },
+      async deleteDatabase() {
+        deleteDone = true;
+      },
+      async execute() {
+        return { kind: "sliceRevisions", revisions: [] };
+      },
+    });
+    await expect(client.deleteDatabase?.()).rejects.toThrow(
+      /close cleanup error/,
+    );
+    expect(deleteDone).toBe(true);
+    await expect(client.dispatch({ method: "version" })).rejects.toThrow(
+      /EngineClient is closed/,
+    );
+  });
+
+  test("directEngineTransport.deleteDatabase waits for an in-flight close() drain before purging", async () => {
+    const order: string[] = [];
+    const fakeHost = {
+      close() {
+        order.push("hostClose");
+      },
+      listSliceRevisions() {
+        return [];
+      },
+    } as unknown as Parameters<typeof createDirectEngineTransport>[0];
+    const transport = createDirectEngineTransport(fakeHost, {
+      closeHostOnClose: true,
+      deleteDatabase: () => {
+        order.push("purge");
+      },
+    });
+    const inflight = transport.execute({ method: "listSliceRevisions" });
+    const closePromise = transport.close?.();
+    const deletePromise = transport.deleteDatabase?.();
+    await expect(inflight).rejects.toThrow(/closed/);
+    await Promise.all([closePromise, deletePromise]);
+    expect(order).toEqual(["hostClose", "purge"]);
   });
 
   test("remoteEngineTransport.deleteDatabase aborts purge when drain times out and closes EngineClient", async () => {

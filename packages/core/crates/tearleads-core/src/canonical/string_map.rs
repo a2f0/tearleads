@@ -162,8 +162,9 @@ impl<V> StringMap<V> {
             .filter_map(|&slot| self.values.get(slot).and_then(Option::as_ref))
     }
 
-    /// Iterates mutable references to all values (in slab order).
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+    /// Iterates mutable references to all values in arbitrary slab order
+    /// (NOT key order — use [`Self::for_each_mut`] when key ordering matters).
+    pub fn values_mut_unordered(&mut self) -> impl Iterator<Item = &mut V> {
         self.values.iter_mut().filter_map(Option::as_mut)
     }
 

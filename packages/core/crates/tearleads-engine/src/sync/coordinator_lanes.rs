@@ -246,7 +246,7 @@ impl SyncLaneScheduler {
     pub fn expire_timers(&mut self, now_ms: u64) {
         #[allow(clippy::cast_precision_loss)]
         let now_f64 = now_ms as f64;
-        for lane in self.lanes.values_mut() {
+        for lane in self.lanes.values_mut_unordered() {
             if let (SyncLaneRun::BackingOff { token }, Some(until)) =
                 (lane.run, lane.backoff_until_ms)
                 && now_ms >= until

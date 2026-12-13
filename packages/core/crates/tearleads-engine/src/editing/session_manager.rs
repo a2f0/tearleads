@@ -92,22 +92,6 @@ impl DocumentSessionManager {
         self.sessions.clear();
     }
 
-    /// Records that an open session has staged or deferred an attachment edit
-    /// (add/replace/remove) that needs `AttachmentSync` on the next non-deferred
-    /// commit or flush.
-    pub fn mark_attachment_sync_needed(&mut self, local_id: &str) {
-        if let Some(session) = self.sessions.get_mut(local_id) {
-            session.pending_attachment_sync = true;
-        }
-    }
-
-    /// Takes and clears the session-scoped `pending_attachment_sync` flag.
-    pub fn take_attachment_sync_needed(&mut self, local_id: &str) -> bool {
-        self.sessions
-            .get_mut(local_id)
-            .is_some_and(|session| std::mem::replace(&mut session.pending_attachment_sync, false))
-    }
-
     /// Marks an open session as `relinked_elsewhere` (read-only). Returns `true`
     /// if a matching session was open.
     pub fn mark_relinked_elsewhere(&mut self, local_id: &str) -> bool {

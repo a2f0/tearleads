@@ -4,9 +4,10 @@
 use loro::LoroDoc;
 use serde_json::{Map, Value, json};
 use tearleads_client::repos::attachments::{
-    list_pending_attachments, upsert_attachment_blob_projection,
+    list_attachment_blob_projections, list_pending_attachments, upsert_attachment_blob_projection,
 };
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
+use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
     list_document_projections_in_container, replace_document_container_links, upsert_document,
@@ -175,13 +176,18 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     )?;
 
     let doc_id = doc_record.document_id.as_deref();
+    let live_slot_ids: Vec<String> = list_document_attachments(&doc)
+        .into_iter()
+        .map(|a| a.slot_id)
+        .collect();
     auto_enqueue_document_sync(
         state,
         &mut storage,
         local_id,
         doc_id,
+        &live_slot_ids,
         !attachments_meta.is_empty(),
-    )?;
+    );
 
     Ok(json!({
         "localId": local_id,
@@ -248,27 +254,65 @@ fn persist_saved_document<H: EngineHostCallbacks>(
     .map_err(|e| ("repo_error", e.to_string()))
 }
 
+/// Derives from durable SQLite + current Loro attachment slots whether
+/// `AttachmentSync` has work to do (pending local uploads, recorded server
+/// slots removed from Loro, or live Loro slots missing local blob projections).
+pub(crate) fn has_durable_attachment_work<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    live_slot_ids: &[String],
+) -> bool {
+    if list_pending_attachments(storage, local_id).is_ok_and(|rows| !rows.is_empty()) {
+        return true;
+    }
+    if restore_attachment_slots(storage, app_kind, local_id, document_id).is_ok_and(|recorded| {
+        recorded
+            .iter()
+            .any(|s| !live_slot_ids.iter().any(|l| l == s))
+    }) {
+        return true;
+    }
+    if !live_slot_ids.is_empty()
+        && list_attachment_blob_projections(storage, local_id).is_ok_and(|held| {
+            live_slot_ids
+                .iter()
+                .any(|slot| !held.iter().any(|p| p.slot_id == *slot))
+        })
+    {
+        return true;
+    }
+    false
+}
+
+/// Best-effort post-commit sync enqueue. Never fails an already-committed
+/// SQLite write; inspects durable attachment state so removals and staged
+/// uploads survive `closeDocumentSession` and worker restarts.
 pub(crate) fn auto_enqueue_document_sync<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
     document_id: Option<&str>,
+    live_slot_ids: &[String],
     attachment_touched: bool,
-) -> Result<(), (&'static str, String)> {
-    if let Some(ref mut sync) = state.sync
-        && sync.engine.lifecycle() == SyncEngineLifecycle::Active
-        && let Some(doc_id) = document_id
-    {
-        sync.request_document_sync(local_id.to_owned(), doc_id.to_owned());
-        let has_pending_att = attachment_touched
-            || !list_pending_attachments(storage, local_id)
-                .map_err(|e| ("repo_error", e.to_string()))?
-                .is_empty();
-        if has_pending_att {
-            sync.request_attachment_sync(local_id.to_owned(), doc_id.to_owned());
-        }
+) {
+    let Some(ref mut sync) = state.sync else {
+        return;
+    };
+    if sync.engine.lifecycle() != SyncEngineLifecycle::Active {
+        return;
     }
-    Ok(())
+    let Some(doc_id) = document_id else {
+        return;
+    };
+    let app_kind = sync.engine.config().app_kind.clone();
+    sync.request_document_sync(local_id.to_owned(), doc_id.to_owned());
+    if attachment_touched
+        || has_durable_attachment_work(storage, &app_kind, local_id, doc_id, live_slot_ids)
+    {
+        sync.request_attachment_sync(local_id.to_owned(), doc_id.to_owned());
+    }
 }
 
 pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(

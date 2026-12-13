@@ -292,7 +292,19 @@ pub(crate) fn parse_document_attachments_list(
     let arr = resp.as_array().ok_or_else(|| {
         SyncError::Protocol("document attachments response must be array".to_owned())
     })?;
-    arr.iter().map(parse_attachment_summary).collect()
+    let mut out = Vec::with_capacity(arr.len());
+    let mut seen_slots = std::collections::BTreeSet::new();
+    for entry in arr {
+        let item = parse_attachment_summary(entry)?;
+        if !seen_slots.insert(item.slot_id.clone()) {
+            return Err(SyncError::Protocol(format!(
+                "duplicate slotId '{}' in document attachments response",
+                item.slot_id
+            )));
+        }
+        out.push(item);
+    }
+    Ok(out)
 }
 
 /// Calls `GET /blobs/{blobId}/download` and fetches raw encrypted blob bytes
