@@ -319,7 +319,7 @@ pub fn list_version_vector_spans(
             });
         }
     }
-    spans.sort_by(|a, b| a.peer_id.cmp(&b.peer_id));
+    tearleads_core::canonical::sort_stable_by(&mut spans, |a, b| a.peer_id.cmp(&b.peer_id));
     Ok(spans)
 }
 

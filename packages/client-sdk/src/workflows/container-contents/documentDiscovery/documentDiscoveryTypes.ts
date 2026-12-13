@@ -209,8 +209,13 @@ export interface DiscoverContainerDocumentsOptions
     inputs: ReadonlyArray<DiscoveredDocumentInput>;
     /** False once a remote trust reset cancels this listing pass. */
     isCurrent: () => Promise<boolean>;
-    /** Acknowledge only after local apply; true means no pending candidates remain. */
-    commit: () => Promise<boolean>;
+    /**
+     * Acknowledge only after local apply; true means no pending candidates
+     * remain. A document the apply deferred, because it maps to a create
+     * still pending on this device, keeps its candidates staged: they back
+     * off, and the lane stays owed, until that create settles.
+     */
+    commit: (deferredDocumentIds?: ReadonlySet<string>) => Promise<boolean>;
   }>;
   cacheReferencedPrincipalPolicies?: (
     references: ReadonlyArray<ReferencedPrincipalStateResponse>,

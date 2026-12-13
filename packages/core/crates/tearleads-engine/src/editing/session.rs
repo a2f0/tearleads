@@ -2,12 +2,11 @@
 //! ([`DocumentSession`]) backed by an explicit [`DocumentSessionLifecycle`]
 //! state machine, avoiding full SQLite reconstruction on every keystroke.
 
-use std::collections::BTreeMap;
-
 use loro::{LoroDoc, PeerID};
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
+use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::{list_document_attachments, list_document_rows, read_seed_tag};
 use crate::crdt::{encode_version_vector, satisfies_version_vector};
@@ -41,7 +40,7 @@ pub struct DocumentSession {
     pub(super) lifecycle: DocumentSessionLifecycle,
     pending_base_version: String,
     last_durable_version: String,
-    pub(super) pending_attachment_projections: BTreeMap<String, AttachmentBlobProjectionRecord>,
+    pub(super) pending_attachment_projections: StringMap<AttachmentBlobProjectionRecord>,
 }
 
 impl std::fmt::Debug for DocumentSession {
@@ -82,7 +81,7 @@ impl DocumentSession {
             lifecycle,
             pending_base_version: loaded.pending_base_version,
             last_durable_version: loaded.last_durable_version,
-            pending_attachment_projections: BTreeMap::new(),
+            pending_attachment_projections: StringMap::new(),
         }
     }
 

@@ -1,7 +1,23 @@
 import type { EngineWasmSyncHttpHeader } from "@tearleads/core/engine-wasm";
 
 export const MAX_SYNC_HTTP_BODY_BYTES = 16 * 1024 * 1024;
+export const MAX_SYNC_HTTP_BLOB_BODY_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_SYNC_HTTP_TIMEOUT_MS = 30_000;
+
+export function maxSyncHttpBodyBytesForRequest(
+  method: string,
+  headers: ReadonlyArray<EngineWasmSyncHttpHeader>,
+): number {
+  if (method.toUpperCase() !== "GET") {
+    return MAX_SYNC_HTTP_BODY_BYTES;
+  }
+  const wantsJson = headers.some(
+    (h) =>
+      h.name.toLowerCase() === "accept" &&
+      h.value.toLowerCase().includes("application/json"),
+  );
+  return wantsJson ? MAX_SYNC_HTTP_BODY_BYTES : MAX_SYNC_HTTP_BLOB_BODY_BYTES;
+}
 
 export function extractHeaders(headers: Headers): EngineWasmSyncHttpHeader[] {
   const out: EngineWasmSyncHttpHeader[] = [];

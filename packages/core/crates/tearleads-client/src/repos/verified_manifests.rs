@@ -167,15 +167,13 @@ fn dedupe_and_collapse_bundles(
                 .or_insert(candidate);
         }
     }
-    Ok(by_hash
-        .into_iter()
-        .filter(|&(hash, bundle)| {
-            bundle.object_kind != KEK_LEVEL_OBJECT_KIND
-                || winning_kek_per_container
-                    .get(bundle.object_id.as_str())
-                    .is_some_and(|&(_, _, win_hash)| win_hash == hash)
-        })
-        .collect())
+    by_hash.retain(|&hash, bundle| {
+        bundle.object_kind != KEK_LEVEL_OBJECT_KIND
+            || winning_kek_per_container
+                .get(bundle.object_id.as_str())
+                .is_some_and(|&(_, _, win_hash)| win_hash == hash)
+    });
+    Ok(by_hash)
 }
 
 /// Same as [`write_verified_manifest_bundles`] with an explicit LRU capacity

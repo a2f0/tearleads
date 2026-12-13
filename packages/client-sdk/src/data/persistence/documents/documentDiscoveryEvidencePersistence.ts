@@ -23,6 +23,7 @@ import {
 } from "../../sqlite/sqlSchema";
 import { KeyingCheckpointRepository } from "../keyingCheckpoints/keyingCheckpointRepository";
 import { heldTombstoneRetryDelayMs } from "./containerDocumentTombstoneHoldsPersistence";
+import { isDocumentCreatePending } from "./deferredDocumentDiscoveries";
 import {
   type DiscoveredDocumentCandidate,
   isDiscoveredDocumentCandidate,
@@ -247,9 +248,23 @@ export class DocumentDiscoveryEvidenceRepository {
     }
     return result;
   }
-  defer(input: DiscoveredDocumentCandidate, generation: number): Promise<void> {
+  /**
+   * Backs a staged candidate off. With `whileCreatePending` it does so only
+   * while no record holds the document's id: the pass may have deferred the
+   * document before its pending create settled.
+   */
+  defer(
+    input: DiscoveredDocumentCandidate,
+    generation: number,
+    whileCreatePending = false,
+  ): Promise<void> {
     return this.write(async (db) => {
       if (!(await isDocumentDiscoveryGenerationCurrent(db, generation))) return;
+      if (
+        whileCreatePending &&
+        !(await isDocumentCreatePending(db, input.documentId))
+      )
+        return;
       const [row] = await db
         .select({ attempts: pending.attempts })
         .from(pending)

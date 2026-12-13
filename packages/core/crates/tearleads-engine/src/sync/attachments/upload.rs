@@ -368,7 +368,7 @@ where
     ))
 }
 
-fn persist_bound_attachment<S: StoragePort + ?Sized>(
+pub(crate) fn persist_bound_attachment<S: StoragePort + ?Sized>(
     storage: &mut S,
     pending: &PendingAttachmentRecord,
     blob_id: &str,

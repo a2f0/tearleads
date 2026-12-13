@@ -61,6 +61,34 @@ names the [containers](../glossary/access.md#container) linked to the document.
   client recovers by pulling with its version lowered to the row's start,
   settling on matching content or re-keying onto a fresh update id (idempotent
   CRDT import).
+- **`TLP-04-R14` (Adoption scope):** A create retry **MUST** adopt the
+  committed document only when its create, the link-set manifest with no
+  predecessor that the served [head](../glossary/sync.md#head) descends from,
+  was signed by the retrying user in the intended organization, and either
+  that create linked the document into the container the retry targets or the
+  head links it into exactly that container. The client **MUST** make this
+  comparison on the served projection before verification pins any checkpoint
+  for the document, and again on the verified manifests. It **MUST NOT**
+  require the head's link set to equal the retry's target: another honest
+  device may have moved the document, deleted it (a move to Trash), or linked
+  or unlinked it since the create committed, and a device's writes must never
+  wait on what another honest device did. The adopted record takes the head
+  as served: its link set, and its content-key bundle even when a container
+  rekey left that bundle stale, which the record's next write heals. The
+  adoption does not place the local record: container discovery does. A
+  listing that names a document whose create is still pending locally
+  **MUST NOT** bind the record to it and **MUST** stay owed, because the
+  lane's cursor passes the document and a create whose seed already committed
+  publishes nothing that would list it again. That listing becomes due when
+  the record takes its remote id, and then places the record where the head
+  links the document. A read of the committed document that the
+  server refuses (`403`) **MUST** be recorded on the queued create as lost
+  access (`write_access_denied`), not retried unseen; any other failed read
+  leaves the create queued for a later retry. Any other document under the
+  id (another signer, another organization, or a container the document was
+  neither created in nor moved to) is a foreign collision and **MUST NOT** be
+  adopted
+  ([`adoptExistingRemoteDocument`](../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts)).
 
 ## Atomic Link-Set Blob Rewraps
 
@@ -189,7 +217,7 @@ missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
 | `409 document_sync_update_id_conflict` | Reused update id mismatches stored ciphertext/header | Run pending-update id recovery (`TLP-04-R04`) |
 | `409 document_sync_conflict` | Unrecoverable sync conflict | Report terminal conflict; **MUST NOT** retry |
 | `400 document_sync_content_key_epoch_ahead` | Bundle epoch ahead of server's latest stored epoch | Refresh projection once; retry only if server reports an older epoch |
-| `409 document_manifest_already_exists` | Stable-id create retry hit committed document | Adopt only for stable-id create retry; terminal for other callers |
+| `409 document_manifest_already_exists` | Stable-id create retry hit committed document | Adopt only for stable-id create retry, within the adoption scope (`TLP-04-R14`); terminal for other callers |
 | `409 document_link_attachments_changed` | `blobRewraps` does not match exact active bindings | List attachments afresh bypassing caches and retry once (`TLP-04-R06`) |
 | `409 container_carried_rekey_limit_reached` | Multi-container link would push org past 256 carry nodes | Terminal structural refusal |
 | `409 container_unavailable` | Cited container path element has no live row | Terminal refusal |
@@ -212,5 +240,8 @@ missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
   [`PeerOwnership.tla`](../../formal/tla/document-sync/PeerOwnership.tla),
   [`RestartProbeConvergence.tla`](../../formal/tla/document-sync/RestartProbeConvergence.tla),
   [`VoidUpdateProgress.tla`](../../formal/tla/document-sync/VoidUpdateProgress.tla),
+  [`DeferredTailSettlement.tla`](../../formal/tla/document-sync/DeferredTailSettlement.tla),
+  and, for lost-response adoption,
+  [`QueuedDocumentCreate.tla`](../../formal/tla/local-trust/QueuedDocumentCreate.tla)
   and
-  [`DeferredTailSettlement.tla`](../../formal/tla/document-sync/DeferredTailSettlement.tla).
+  [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/DocumentCreateAdoption.tla).

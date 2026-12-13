@@ -1,4 +1,5 @@
 import {
+  type DirtySliceSaveHints,
   dirtyEngineSlicesForMethod,
   type EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
@@ -8,42 +9,93 @@ import type {
   CoLocatedRustWorkerPushHandlers,
 } from "./coLocatedRustWorkerClient";
 
+function extractSessionDirtyHints(
+  command: Extract<
+    CoLocatedRustEngineCommand,
+    { readonly method: "openDocumentSession" | "applyDocumentSessionEdit" }
+  >,
+  payload?: CoLocatedRustEngineResultPayload,
+): DirtySliceSaveHints {
+  const snap =
+    payload?.kind === "documentSessionSnapshot" ? payload.snapshot : null;
+  if (command.method === "openDocumentSession") {
+    return {
+      calendarChanged: snap?.calendarChanged,
+      contactChanged: snap?.contactChanged,
+      created: snap?.created,
+      documentKind: snap?.documentKind ?? command.params.documentKind,
+    };
+  }
+  return {
+    calendarChanged: snap?.calendarChanged,
+    contactChanged: snap?.contactChanged,
+    documentKind: snap?.documentKind,
+    persisted: snap?.persisted,
+  };
+}
+
+function extractDirtySliceHints(
+  command: CoLocatedRustEngineCommand,
+  payload?: CoLocatedRustEngineResultPayload,
+): DirtySliceSaveHints | undefined {
+  switch (command.method) {
+    case "saveDocument": {
+      const saved = payload?.kind === "documentSaved" ? payload.result : null;
+      return {
+        calendarChanged: saved?.calendarChanged,
+        calendarItemCount: saved?.calendarItemCount,
+        contactChanged: saved?.contactChanged,
+        contactProjected: saved?.contactProjected,
+        documentKind: command.params.documentKind,
+      };
+    }
+    case "openDocumentSession":
+    case "applyDocumentSessionEdit":
+      return extractSessionDirtyHints(command, payload);
+    case "runIndexBackfillBatch": {
+      const res =
+        payload?.kind === "indexBackfillBatch" ? payload.result : null;
+      return {
+        processedContainers: res?.processedContainers,
+        processedDocuments: res?.processedDocuments,
+        prunedContainerOrphans: res?.prunedContainerOrphans,
+        prunedDocumentOrphans: res?.prunedDocumentOrphans,
+      };
+    }
+    case "discardRecoveryFolder":
+      return {
+        discarded:
+          payload?.kind === "recoveryFolderDiscarded"
+            ? payload.result.discarded
+            : undefined,
+      };
+    case "abandonPolicyJournal":
+      return {
+        abandoned:
+          payload?.kind === "policyJournalAbandoned"
+            ? payload.abandoned
+            : undefined,
+      };
+    case "discardUnreadablePolicyJournal":
+      return {
+        discarded:
+          payload?.kind === "policyJournalDiscarded"
+            ? payload.discarded
+            : undefined,
+      };
+    default:
+      return undefined;
+  }
+}
+
 export function dirtySlicesForRustCommand(
   command: CoLocatedRustEngineCommand,
   payload?: CoLocatedRustEngineResultPayload,
 ): ReadonlyArray<string> {
-  if (command.method === "saveDocument") {
-    const saved = payload?.kind === "documentSaved" ? payload.result : null;
-    return dirtyEngineSlicesForMethod(command.method, {
-      calendarChanged: saved?.calendarChanged,
-      calendarItemCount: saved?.calendarItemCount,
-      contactChanged: saved?.contactChanged,
-      contactProjected: saved?.contactProjected,
-      documentKind: command.params.documentKind,
-    });
-  }
-  if (command.method === "discardRecoveryFolder") {
-    const discarded =
-      payload?.kind === "recoveryFolderDiscarded"
-        ? payload.result.discarded
-        : undefined;
-    return dirtyEngineSlicesForMethod(command.method, { discarded });
-  }
-  if (command.method === "abandonPolicyJournal") {
-    const abandoned =
-      payload?.kind === "policyJournalAbandoned"
-        ? payload.abandoned
-        : undefined;
-    return dirtyEngineSlicesForMethod(command.method, { abandoned });
-  }
-  if (command.method === "discardUnreadablePolicyJournal") {
-    const discarded =
-      payload?.kind === "policyJournalDiscarded"
-        ? payload.discarded
-        : undefined;
-    return dirtyEngineSlicesForMethod(command.method, { discarded });
-  }
-  return dirtyEngineSlicesForMethod(command.method);
+  return dirtyEngineSlicesForMethod(
+    command.method,
+    extractDirtySliceHints(command, payload),
+  );
 }
 
 function invokeSafely(fn: (() => void) | undefined): void {

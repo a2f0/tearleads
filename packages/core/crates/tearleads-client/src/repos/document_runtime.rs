@@ -102,7 +102,7 @@ pub fn list_intent_link_targets<S: StoragePort + ?Sized>(
         }
     }
     for list in grouped.values_mut() {
-        list.sort_by(|a, b| a.container_id.cmp(&b.container_id));
+        tearleads_core::canonical::sort_stable_by(list, |a, b| a.container_id.cmp(&b.container_id));
     }
     Ok(grouped)
 }

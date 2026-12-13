@@ -60,6 +60,8 @@ pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Valu
         PendingHttpOp::MintWsTicket { .. }
         | PendingHttpOp::ParentLanePage(_)
         | PendingHttpOp::DocumentLanePage(_)
+        | PendingHttpOp::DocumentSync(_)
+        | PendingHttpOp::AttachmentSync(_)
         | PendingHttpOp::Logout { .. } => None,
     }
 }
@@ -188,6 +190,7 @@ impl WasmSyncRuntime {
         json!({
             "lifecycle": lifecycle,
             "authenticated": self.engine.session().is_some(),
+            "credentialsInstalled": self.executor.is_some(),
             "realtimeState": realtime_state,
             "treeReady": self.engine.is_tree_ready(),
             "pendingHttpRequestId": self.driver.pending_http_request_id(),

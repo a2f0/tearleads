@@ -163,7 +163,7 @@ pub fn classify_local_schema(
             name: name.to_owned(),
         });
     }
-    parsed_ledger.sort_by_key(|step| step.version);
+    tearleads_core::canonical::sort_stable_by_key(&mut parsed_ledger, |step| step.version);
 
     for (index, step) in parsed_ledger.iter().enumerate() {
         let expected =

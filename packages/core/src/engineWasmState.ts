@@ -64,7 +64,9 @@ export function resolveBlobEncryptionConfig(
 }
 
 const MAX_ENGINE_WASM_PAYLOAD_BYTES = 256 * 1024 * 1024;
-const MAX_SYNC_HTTP_BODY_BYTES = 16 * 1024 * 1024;
+// Upper bound for raw attachment-sync blob responses across the WASM bridge
+// (Rust enforces 16 MiB for JSON lanes and 64 MiB for AttachmentSync blob GETs).
+const MAX_SYNC_HTTP_BODY_BYTES = 64 * 1024 * 1024;
 // Sized to fit a max 256 MiB base64 archive (~342 MiB) plus envelope metadata
 // while still bounding arbitrary JSON command payloads such as saveDocument.
 export const MAX_ENGINE_WASM_REQUEST_JSON_BYTES = 360 * 1024 * 1024;

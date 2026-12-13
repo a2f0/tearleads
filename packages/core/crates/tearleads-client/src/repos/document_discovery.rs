@@ -367,7 +367,7 @@ pub fn list_due_pending_discoveries<S: StoragePort + ?Sized>(
             out.push(parse_pending_discovery(row)?);
         }
     }
-    out.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut out, |a, b| {
         a.retry_at
             .cmp(&b.retry_at)
             .then_with(|| a.document_id.cmp(&b.document_id))

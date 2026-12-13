@@ -182,6 +182,12 @@ acknowledgments. See the [mapping and boundaries](./local-trust/UnacknowledgedIn
 models adopting a listed pending container create and the move it owes. See
 the [mapping](./local-trust/ContainerCreateAdoption.md).
 
+[`local-trust/DocumentCreateAdoption.tla`](./local-trust/DocumentCreateAdoption.tla)
+models a retried document create adopting its committed document after honest
+peers moved, deleted or linked it, rekeyed its folder, or moved it out of its
+author's reach: the device's own create settles, and a foreign one is never
+adopted. See the [mapping](./local-trust/DocumentCreateAdoption.md).
+
 [`local-trust/SystemSlotFold.tla`](./local-trust/SystemSlotFold.tla) models a
 queued device-first system-container create that a sign-in or restore re-homes
 onto an account root that may already hold its slot: it waits for that root's

@@ -4,10 +4,11 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
+use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::editing::{
     ApplySessionEditRequest, DEFAULT_BACKFILL_BATCH_LIMIT, DOCUMENTS_APP_KIND,
-    DocumentHistoryViewer, DocumentSessionCommitMode, MAX_BLAME_CHARACTER_COUNT,
-    OpenDocumentSessionOptions, compute_document_blame_report,
+    DocumentHistoryViewer, DocumentSessionCommitMode, DocumentSessionEdit,
+    MAX_BLAME_CHARACTER_COUNT, OpenDocumentSessionOptions, compute_document_blame_report,
     read_local_founding_update_from_storage, run_index_backfill_batch_with_cursor,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
@@ -15,7 +16,9 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
 use crate::commands_doc_mutations::verify_attachment_blobs;
-use crate::commands_documents::derive_record_peer_id;
+use crate::commands_documents::{
+    auto_enqueue_document_sync, derive_record_peer_id, has_durable_attachment_work,
+};
 use crate::commands_sessions_encode::{
     encode_backfill_result, encode_blame_report, encode_founding_update, encode_history_change,
     encode_history_stop, encode_history_view, encode_session_snapshot,
@@ -34,7 +37,12 @@ pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?;
+    let user_id = opt_str(params, "userId")?.or_else(|| {
+        state
+            .sync
+            .as_ref()
+            .map(|r| r.engine.config().user_id.as_str())
+    });
     let app_kind = opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
     if app_kind != DOCUMENTS_APP_KIND {
         return Err((
@@ -100,53 +108,15 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
         .map(tearleads_engine::editing::DocumentSession::persistence_fingerprint);
 
     if let Some(action) = opt_str(params, "action")? {
-        let (snap, persisted) = match action {
-            "flush" => {
-                let snap = state
-                    .editing_sessions
-                    .flush_session(&mut storage, &mut rng, local_id, &now_iso)
-                    .map_err(|err| map_editing_error(&err))?;
-                let persisted = did_session_persist(pre_state.as_ref(), &snap);
-                (snap, persisted)
-            }
-            "settleDeferredInitialUpdate" => {
-                let snap = state
-                    .editing_sessions
-                    .settle_deferred_initial_update(&mut storage, &mut rng, local_id, &now_iso)
-                    .map_err(|err| map_editing_error(&err))?;
-                let persisted = did_session_persist(pre_state.as_ref(), &snap);
-                (snap, persisted)
-            }
-            "markRelinkedElsewhere" => {
-                if !state.editing_sessions.mark_relinked_elsewhere(local_id) {
-                    return Err((
-                        "session_not_open",
-                        format!("no open document session for '{local_id}'"),
-                    ));
-                }
-                let Some(session) = state.editing_sessions.get(local_id) else {
-                    return Err((
-                        "session_not_open",
-                        format!("no open document session for '{local_id}'"),
-                    ));
-                };
-                (
-                    session.snapshot(None, ProjectionSliceChanges::default()),
-                    false,
-                )
-            }
-            other => {
-                return Err((
-                    "invalid_params",
-                    format!("unknown session action '{other}'"),
-                ));
-            }
-        };
-        let mut encoded = encode_session_snapshot(&snap);
-        if let Some(obj) = encoded.as_object_mut() {
-            obj.insert("persisted".to_owned(), Value::Bool(persisted));
-        }
-        return Ok(encoded);
+        return apply_session_action(
+            state,
+            &mut storage,
+            &mut rng,
+            local_id,
+            action,
+            &now_iso,
+            pre_state.as_ref(),
+        );
     }
 
     let edit_val = params.get("edit").ok_or_else(|| {
@@ -175,13 +145,118 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
             },
         )
         .map_err(|err| map_editing_error(&err))?;
+    let edit_att = !attachment_projections.is_empty() || edit_touches_attachments(&edit);
     let persisted = commit_mode != DocumentSessionCommitMode::StageOnly
         && (did_session_persist(pre_state.as_ref(), &snap) || !attachment_projections.is_empty());
+    if commit_mode == DocumentSessionCommitMode::Immediate && persisted {
+        let live_slot_ids: Vec<String> =
+            snap.attachments.iter().map(|a| a.slot_id.clone()).collect();
+        auto_enqueue_document_sync(
+            state,
+            &mut storage,
+            local_id,
+            snap.document_id.as_deref(),
+            &live_slot_ids,
+            edit_att,
+        );
+    }
     let mut encoded = encode_session_snapshot(&snap);
     if let Some(obj) = encoded.as_object_mut() {
         obj.insert("persisted".to_owned(), Value::Bool(persisted));
     }
     Ok(encoded)
+}
+
+fn apply_session_action<H: EngineHostCallbacks>(
+    state: &mut WasmEngineState,
+    storage: &mut HostStoragePort<'_, H>,
+    rng: &mut HostRng<'_, H>,
+    local_id: &str,
+    action: &str,
+    now_iso: &str,
+    pre_state: Option<&(bool, String, String)>,
+) -> Result<Value, (&'static str, String)> {
+    let (snap, persisted) = match action {
+        "flush" => {
+            let snap = state
+                .editing_sessions
+                .flush_session(storage, rng, local_id, now_iso)
+                .map_err(|err| map_editing_error(&err))?;
+            let persisted = did_session_persist(pre_state, &snap);
+            (snap, persisted)
+        }
+        "settleDeferredInitialUpdate" => {
+            let snap = state
+                .editing_sessions
+                .settle_deferred_initial_update(storage, rng, local_id, now_iso)
+                .map_err(|err| map_editing_error(&err))?;
+            let persisted = did_session_persist(pre_state, &snap);
+            (snap, persisted)
+        }
+        "markRelinkedElsewhere" => {
+            if !state.editing_sessions.mark_relinked_elsewhere(local_id) {
+                return Err((
+                    "session_not_open",
+                    format!("no open document session for '{local_id}'"),
+                ));
+            }
+            let Some(session) = state.editing_sessions.get(local_id) else {
+                return Err((
+                    "session_not_open",
+                    format!("no open document session for '{local_id}'"),
+                ));
+            };
+            (
+                session.snapshot(None, ProjectionSliceChanges::default()),
+                false,
+            )
+        }
+        other => {
+            return Err((
+                "invalid_params",
+                format!("unknown session action '{other}'"),
+            ));
+        }
+    };
+    if matches!(action, "flush" | "settleDeferredInitialUpdate") {
+        let live_slot_ids: Vec<String> =
+            snap.attachments.iter().map(|a| a.slot_id.clone()).collect();
+        let app_kind = state
+            .sync
+            .as_ref()
+            .map_or(DOCUMENTS_APP_KIND, |s| s.engine.config().app_kind.as_str());
+        let has_durable_work = persisted
+            || list_queued_history_updates(storage, app_kind, local_id)
+                .is_ok_and(|rows| !rows.is_empty())
+            || snap.document_id.as_deref().is_some_and(|doc_id| {
+                has_durable_attachment_work(storage, app_kind, local_id, doc_id, &live_slot_ids)
+            });
+        if has_durable_work {
+            auto_enqueue_document_sync(
+                state,
+                storage,
+                local_id,
+                snap.document_id.as_deref(),
+                &live_slot_ids,
+                false,
+            );
+        }
+    }
+    let mut encoded = encode_session_snapshot(&snap);
+    if let Some(obj) = encoded.as_object_mut() {
+        obj.insert("persisted".to_owned(), Value::Bool(persisted));
+    }
+    Ok(encoded)
+}
+
+fn edit_touches_attachments(edit: &DocumentSessionEdit) -> bool {
+    match edit {
+        DocumentSessionEdit::AddAttachments { .. }
+        | DocumentSessionEdit::ReplaceAttachment { .. }
+        | DocumentSessionEdit::RemoveAttachments { .. } => true,
+        DocumentSessionEdit::Batch(edits) => edits.iter().any(edit_touches_attachments),
+        _ => false,
+    }
 }
 
 fn did_session_persist(

@@ -296,7 +296,7 @@ pub fn retain_security_incident_rows<S: std::hash::BuildHasher>(
         indexed.push((local_ids.contains(id), last_detected_at, id, domain, row));
     }
 
-    indexed.sort_by(|left, right| {
+    tearleads_core::canonical::sort_stable_by(&mut indexed, |left, right| {
         if left.0 != right.0 {
             return if left.0 {
                 Ordering::Less

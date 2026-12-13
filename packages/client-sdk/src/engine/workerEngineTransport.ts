@@ -23,6 +23,9 @@ export function createWorkerEngineTransport(
     close() {
       return closeCoordinatorOnClose ? coordinator.close() : undefined;
     },
+    deleteDatabase() {
+      return coordinator.deleteDatabase();
+    },
     execute(command) {
       return coordinator.execute(command);
     },

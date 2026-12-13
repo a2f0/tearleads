@@ -399,6 +399,7 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
     "documents",
   ],
   setOrgSyncPause: ["runtime", "org-manager", "sync-queues", "system-monitor"],
+  syncInstallCredentials: ["runtime", "sync-queues", "system-monitor"],
   syncLogout: ["runtime", "sync-queues", "system-monitor"],
   syncNow: ["runtime", "sync-queues", "system-monitor"],
   syncSetSession: ["runtime", "sync-queues", "system-monitor"],

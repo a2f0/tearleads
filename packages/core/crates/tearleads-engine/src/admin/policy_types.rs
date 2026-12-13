@@ -307,7 +307,9 @@ pub fn encode_organization_authority_descriptor(
         ));
     }
     let mut sorted = descriptor.group_heads.clone();
-    sorted.sort_by(|a, b| compare_canonical_strings(&a.principal_id, &b.principal_id));
+    tearleads_core::canonical::sort_stable_by(&mut sorted, |a, b| {
+        compare_canonical_strings(&a.principal_id, &b.principal_id)
+    });
     let mut seen = BTreeSet::new();
     for h in &sorted {
         if h.principal_type != "group" || !seen.insert(h.principal_id.as_str()) {
@@ -385,7 +387,9 @@ pub fn parse_organization_authority_descriptor(
             "organization authority descriptor missing Admins or Members head".to_owned(),
         ));
     }
-    heads.sort_by(|a, b| compare_canonical_strings(&a.principal_id, &b.principal_id));
+    tearleads_core::canonical::sort_stable_by(&mut heads, |a, b| {
+        compare_canonical_strings(&a.principal_id, &b.principal_id)
+    });
     Ok(OrganizationAuthorityDescriptor {
         organization_id,
         admin_group_id,

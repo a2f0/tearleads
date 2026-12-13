@@ -104,7 +104,7 @@ async function verifyAdoptableProjection(input: {
  * in the intended organization (#2365 finding 26). Listing metadata is
  * unsigned: a create by another writer that collides on the pending id, or one
  * a dishonest server invents, must not become this device's container.
- * Documents apply the same rule (`workflows/documents/createAdoption.ts`).
+ * Documents apply the same rule (`workflows/documents/create/createAdoption.ts`).
  *
  * Returns where the create committed and where the verified head sits now.
  * The user may have moved the pending container since, which rewrites its

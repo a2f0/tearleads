@@ -12,6 +12,7 @@ use tearleads_client::ports::{
 use super::SyncError;
 pub use super::error::find_header;
 use super::error::{classify_http_error, parse_json_body, parse_retry_after_ms};
+pub use super::http_session::{LoginWsTicket, SessionContext};
 pub use super::origin::canonical_auth_origin;
 
 /// Response header naming the live server API protocol version.
@@ -37,67 +38,6 @@ impl PrepAttemptState {
 
     const fn saw_preparation(self) -> bool {
         matches!(self, Self::AfterPreparation { .. })
-    }
-}
-
-/// Single-use WebSocket ticket returned by `POST /auth/verify`, paired with
-/// its issuance timestamp so a ticket can never exist without an age check.
-#[derive(Clone, PartialEq, Eq)]
-pub struct LoginWsTicket {
-    /// Opaque single-use ticket string.
-    pub ticket: String,
-    /// Epoch milliseconds when `ticket` was issued.
-    pub issued_at_ms: u64,
-}
-
-impl std::fmt::Debug for LoginWsTicket {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LoginWsTicket")
-            .field("ticket", &"[REDACTED]")
-            .field("issued_at_ms", &self.issued_at_ms)
-            .finish()
-    }
-}
-
-/// Actor-bound authenticated session state (`SessionRetryIdentity.tla`).
-#[derive(Clone, PartialEq, Eq)]
-pub struct SessionContext {
-    /// Authenticated user ID bound to this session.
-    pub user_id: String,
-    /// Bearer session token.
-    pub token: String,
-    /// Epoch milliseconds when this session token was issued.
-    pub issued_at_ms: u64,
-    /// Optional single-use WebSocket ticket returned by `POST /auth/verify`.
-    pub login_ws_ticket: Option<LoginWsTicket>,
-}
-
-impl std::fmt::Debug for SessionContext {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SessionContext")
-            .field("user_id", &self.user_id)
-            .field("token", &"[REDACTED]")
-            .field("issued_at_ms", &self.issued_at_ms)
-            .field("login_ws_ticket", &self.login_ws_ticket)
-            .finish()
-    }
-}
-
-impl SessionContext {
-    /// Replaces this session's token after a renewal, refusing any actor change
-    /// per `SessionRetryIdentity.tla`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError::SessionActorChanged`] if `renewed.user_id != self.user_id`.
-    pub fn apply_renewal(&mut self, renewed: Self) -> Result<(), SyncError> {
-        if renewed.user_id != self.user_id {
-            return Err(SyncError::SessionActorChanged {
-                expected_user_id: self.user_id.clone(),
-                actual_user_id: renewed.user_id,
-            });
-        }
-        *self = renewed;
-        Ok(())
     }
 }
 
@@ -358,6 +298,54 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         });
     }
 
+    pub(super) fn send_step_http_request(
+        &mut self,
+        request: &HttpRequest,
+    ) -> Result<Result<HttpResponse, tearleads_client::ports::PortError>, SyncError> {
+        let mut prep_state = PrepAttemptState::Initial;
+        loop {
+            let resp = match self.http.send(request) {
+                Ok(resp) => resp,
+                Err(err) => return Ok(Err(err)),
+            };
+            self.record_api_version(&resp);
+            if resp.status == 202
+                && let Ok(parsed) = parse_json_body(&resp.body)
+                && is_prep_pending(&parsed)
+            {
+                let attempt = prep_state.attempt();
+                let delay_ms = prep_retry_delay_ms(&resp.headers, attempt);
+                if let Some(wait_hook) = self
+                    .preparation_wait
+                    .as_mut()
+                    .filter(|_| attempt < self.max_preparation_attempts)
+                {
+                    wait_hook(delay_ms);
+                    prep_state = PrepAttemptState::AfterPreparation {
+                        attempt: attempt.saturating_add(1),
+                    };
+                    continue;
+                }
+                let progress_token = parsed
+                    .get("progressToken")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                return Err(SyncError::PreparationExhausted {
+                    attempts: attempt,
+                    progress_token,
+                    retry_after_ms: Some(delay_ms),
+                });
+            }
+            if prep_state.saw_preparation() && resp.status == 503 {
+                let err = classify_http_error(&resp);
+                if !err.proves_preparation_rollback() {
+                    return Err(SyncError::AmbiguousPreparationOutcome(Box::new(err)));
+                }
+            }
+            return Ok(Ok(resp));
+        }
+    }
+
     pub(crate) fn send_json_with_prep_retry(
         &mut self,
         method: HttpMethod,
@@ -399,22 +387,13 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
 
             if resp.status == 202 {
                 let parsed = parse_json_body(&resp.body)?;
-                let code = parsed.get("code").and_then(Value::as_str);
-                let committed = parsed.get("committed").and_then(Value::as_bool);
-                if code == Some("principal_history_preparation_pending") && committed == Some(false)
-                {
+                if is_prep_pending(&parsed) {
                     let attempt = prep_state.attempt();
                     let progress_token = parsed
                         .get("progressToken")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    let delay_ms = parse_retry_after_ms(&resp.headers).map_or_else(
-                        || {
-                            let shift = (attempt - 1).min(5);
-                            250_u64.saturating_mul(1_u64 << shift).min(5_000)
-                        },
-                        |ms| ms.min(MAX_PREPARATION_RETRY_AFTER_MS),
-                    );
+                    let delay_ms = prep_retry_delay_ms(&resp.headers, attempt);
                     let Some(wait_hook) = self
                         .preparation_wait
                         .as_mut()
@@ -439,10 +418,11 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             }
 
             if (200..300).contains(&resp.status) {
-                if resp.body.is_empty() {
-                    return Ok(Value::Null);
-                }
-                return parse_json_body(&resp.body);
+                return if resp.body.is_empty() {
+                    Ok(Value::Null)
+                } else {
+                    parse_json_body(&resp.body)
+                };
             }
 
             let err = classify_http_error(&resp);
@@ -482,6 +462,21 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             self.last_api_version = Some(ver);
         }
     }
+}
+
+fn is_prep_pending(parsed: &Value) -> bool {
+    parsed.get("code").and_then(Value::as_str) == Some("principal_history_preparation_pending")
+        && parsed.get("committed").and_then(Value::as_bool) == Some(false)
+}
+
+fn prep_retry_delay_ms(headers: &[HttpHeader], attempt: u32) -> u64 {
+    parse_retry_after_ms(headers).map_or_else(
+        || {
+            let shift = (attempt - 1).min(5);
+            250_u64.saturating_mul(1_u64 << shift).min(5_000)
+        },
+        |ms| ms.min(MAX_PREPARATION_RETRY_AFTER_MS),
+    )
 }
 
 fn is_absolute_url(raw: &str) -> bool {

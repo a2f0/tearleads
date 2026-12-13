@@ -389,7 +389,9 @@ pub fn normalize_unique_sorted_strings<'t, S: Copy + Into<JsString<'t>>>(
     mut values: Vec<S>,
     label: &str,
 ) -> KeyingResult<Vec<S>> {
-    values.sort_by(|left, right| (*left).into().canonical_cmp((*right).into()));
+    crate::canonical::sort_stable_by(&mut values, |left, right| {
+        (*left).into().canonical_cmp((*right).into())
+    });
     let repeats = values
         .windows(2)
         .any(|pair| matches!(pair, [left, right] if (*left).into() == (*right).into()));
@@ -448,7 +450,7 @@ pub fn normalize_sorted_unique_array<'t, T>(
         .map(normalize)
         .map(|normalized| normalized.map(|value| (key(&value), value)))
         .collect::<KeyingResult<Vec<_>>>()?;
-    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+    crate::canonical::sort_stable_by(&mut keyed, |left, right| left.0.cmp(&right.0));
     let repeats = keyed
         .windows(2)
         .any(|pair| matches!(pair, [left, right] if left.0 == right.0));

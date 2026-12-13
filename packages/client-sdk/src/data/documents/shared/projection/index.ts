@@ -30,7 +30,11 @@ import {
 
 export { unwrapContainerKekPath } from "../containerKek/containerKekPath";
 export { ContainerKekHistoryUnavailableError } from "../containerKek/containerKekPathHistory";
-export { assertDocumentCreateSigner } from "./documentCreateSigner";
+export {
+  assertDocumentCreateSignedBy,
+  assertDocumentCreateSigner,
+  readServedDocumentCreate,
+} from "./documentCreateSigner";
 export { shouldRetryWithFreshProjection } from "./freshProjectionRetry";
 export {
   buildRotatedDocumentContentKeyBundle,

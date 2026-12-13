@@ -12,6 +12,7 @@ import {
   saveSecurityIncidentAcknowledgement,
 } from "../../stores/security-incidents/securityIncidentAcknowledgement";
 import {
+  resolveLogoutOptions,
   runConfirmedLogout,
   useLogoutConfirmationDialogState,
 } from "./useLogoutConfirmation";
@@ -212,4 +213,21 @@ test("wiping local data removes the identity's attachments and thumbnails", asyn
   } finally {
     opfs.restore();
   }
+});
+
+test("an install that always wipes keeps no local data, whatever the log out asked for", () => {
+  // A paired or recovered device: a caller that asks to keep data is overruled.
+  expect(resolveLogoutOptions({ keepLocalData: true }, true)).toEqual({
+    keepLocalData: false,
+  });
+  expect(resolveLogoutOptions({ keepLocalData: false }, true)).toEqual({
+    keepLocalData: false,
+  });
+  // A device that holds the root key keeps what its dialog chose.
+  expect(resolveLogoutOptions({ keepLocalData: true }, false)).toEqual({
+    keepLocalData: true,
+  });
+  expect(resolveLogoutOptions({ keepLocalData: false }, false)).toEqual({
+    keepLocalData: false,
+  });
 });

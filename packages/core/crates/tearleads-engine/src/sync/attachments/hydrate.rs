@@ -114,11 +114,9 @@ where
 {
     let mut input = input;
     let bindings = list_document_attachments(client, input.document_id)?;
-    let by_slot: BTreeMap<&str, &BlobAttachmentSummaryWire> =
-        bindings.iter().map(|b| (b.slot_id.as_str(), b)).collect();
     let mut results = Vec::new();
     for slot in input.slots {
-        let Some(&binding) = by_slot.get(slot.slot_id.as_str()) else {
+        let Some(binding) = bindings.iter().find(|b| b.slot_id == slot.slot_id) else {
             continue;
         };
         if !should_hydrate_slot(
@@ -241,7 +239,7 @@ where
     }))
 }
 
-fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
+pub(crate) fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     binding: &BlobAttachmentSummaryWire,
     input: &HydrateAttachmentsInput<'_>,
@@ -290,7 +288,7 @@ fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
     )
 }
 
-fn should_hydrate_slot(
+pub(crate) fn should_hydrate_slot(
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
     held_slots: &BTreeMap<String, (String, Option<String>)>,

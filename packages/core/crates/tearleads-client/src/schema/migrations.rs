@@ -157,7 +157,7 @@ pub fn parse_local_schema_ledger_rows(rows: &[SqlRow]) -> Option<Vec<LocalSchema
             name: name.clone(),
         });
     }
-    steps.sort_by_key(|step| step.version);
+    tearleads_core::canonical::sort_stable_by_key(&mut steps, |step| step.version);
     Some(steps)
 }
 

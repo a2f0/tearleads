@@ -272,5 +272,120 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
         backfillChanged: true,
       }),
     ).toEqual(["explorer", "calendar", "system-monitor"]);
+    expect(dirtyEngineSlicesForMethod("syncInstallCredentials")).toEqual([
+      "runtime",
+      "sync-queues",
+      "system-monitor",
+    ]);
+  });
+
+  test("syncInstallCredentials sets credentialsInstalled, defaults runtimePeerSeed, and clears on logout", async () => {
+    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const db = new Database(":memory:");
+    const host = createEngineWasmHost({
+      blobs: createMemoryBlobStore(),
+      database: createBunSqliteAdapter(db),
+      runtimePeerSeed: "ts-creds-seed",
+      wasmModule: wasmBytes,
+    });
+    const fakePubB64 = Buffer.from(new Uint8Array(2592).fill(1)).toString(
+      "base64",
+    );
+    const fakeSecB64 = Buffer.from(new Uint8Array(4896).fill(2)).toString(
+      "base64",
+    );
+    const badLenPubB64 = Buffer.from(new Uint8Array(32).fill(1)).toString(
+      "base64",
+    );
+    try {
+      host.migrateSchema();
+      const initStatus = host.syncInit({
+        apiOrigin: "https://api.example",
+        deviceId: "dev-creds-1",
+        userId: "user-creds-1",
+      });
+      expect(initStatus.credentialsInstalled).toBe(false);
+
+      expect(() =>
+        host.syncInstallCredentials({
+          author: {
+            organizationId: "org-1",
+            signerDeviceId: "dev-creds-1",
+            signerPublicKeyBase64: fakePubB64,
+            signerSecretKeyBase64: fakeSecB64,
+            signerUserId: "wrong-user",
+          },
+        }),
+      ).toThrow(/invalid_params/);
+
+      expect(() =>
+        host.syncInstallCredentials({
+          author: {
+            organizationId: "org-1",
+            signerDeviceId: "dev-creds-1",
+            signerPublicKeyBase64: badLenPubB64,
+            signerSecretKeyBase64: fakeSecB64,
+            signerUserId: "user-creds-1",
+          },
+        }),
+      ).toThrow(/invalid_params/);
+
+      const installed = host.syncInstallCredentials({
+        author: {
+          organizationId: "org-1",
+          signerDeviceId: "dev-creds-1",
+          signerPublicKeyBase64: fakePubB64,
+          signerSecretKeyBase64: fakeSecB64,
+          signerUserId: "user-creds-1",
+        },
+      });
+      expect(installed.credentialsInstalled).toBe(true);
+      expect(host.syncStatus().credentialsInstalled).toBe(true);
+
+      const loggedOut = host.syncLogout();
+      expect(loggedOut.credentialsInstalled).toBe(false);
+    } finally {
+      host.dispose();
+      db.close();
+    }
+
+    const calls: Array<{ method: string; params: Record<string, unknown> }> =
+      [];
+    const asyncHost = createAsyncEngineHost(async (method, params) => {
+      calls.push({ method, params });
+      return {
+        authenticated: true,
+        credentialsInstalled: true,
+        effects: [],
+        lastWorkflowResult: null,
+        lifecycle: "active",
+        pendingAttachmentSyncs: [],
+        pendingDocumentSyncs: [],
+        pendingHttpRequestId: null,
+        primaryAttention: null,
+        realtimeState: "disconnected",
+        treeReady: false,
+      };
+    }, "async-creds-seed");
+    const author = {
+      organizationId: "org-1",
+      signerDeviceId: "dev-1",
+      signerPublicKeyBase64: fakePubB64,
+      signerSecretKeyBase64: fakeSecB64,
+      signerUserId: "u-1",
+    };
+    const st1 = await asyncHost.syncInstallCredentials({ author });
+    expect(st1.credentialsInstalled).toBe(true);
+    expect(Reflect.get(calls[0]?.params ?? {}, "runtimePeerSeed")).toBe(
+      "async-creds-seed",
+    );
+
+    await asyncHost.syncInstallCredentials({
+      author,
+      runtimePeerSeed: "explicit-override-seed",
+    });
+    expect(Reflect.get(calls[1]?.params ?? {}, "runtimePeerSeed")).toBe(
+      "explicit-override-seed",
+    );
   });
 });

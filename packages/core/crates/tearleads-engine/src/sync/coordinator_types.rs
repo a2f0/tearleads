@@ -14,6 +14,7 @@ use tearleads_client::sync::pauses::{
     OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, transition_org_sync_pause_map,
     transition_org_sync_pause_read,
 };
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::BlobStorePort;
 
@@ -225,7 +226,7 @@ pub fn classify_sync_error(err: &SyncError) -> SyncRefusalCode {
 pub(super) struct OrganizationPauseGate {
     read: OrganizationSyncPauseRead,
     pauses: OrganizationSyncPauseMap,
-    parked_lanes: BTreeMap<String, SyncLaneKind>,
+    parked_lanes: StringMap<SyncLaneKind>,
 }
 
 impl OrganizationPauseGate {
@@ -233,7 +234,7 @@ impl OrganizationPauseGate {
         Self {
             read: OrganizationSyncPauseRead::Unread,
             pauses: OrganizationSyncPauseMap::new(),
-            parked_lanes: BTreeMap::new(),
+            parked_lanes: StringMap::new(),
         }
     }
 
@@ -285,8 +286,8 @@ impl OrganizationPauseGate {
         self.parked_lanes.insert(key, kind);
     }
 
-    pub(super) fn take_parked(&mut self) -> BTreeMap<String, SyncLaneKind> {
-        std::mem::take(&mut self.parked_lanes)
+    pub(super) fn take_parked(&mut self) -> Vec<(String, SyncLaneKind)> {
+        std::mem::take(&mut self.parked_lanes).into_sorted_vec()
     }
 
     pub(super) fn retain_parked<F>(&mut self, mut keep: F)

@@ -49,6 +49,7 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/tla/local-trust/ContainerClockDiscipline.md": 1,
     "formal/tla/local-trust/ContainerCreateAdoption.md": 1,
     "formal/tla/local-trust/ContainerMoveReplay.md": 1,
+    "formal/tla/local-trust/DocumentCreateAdoption.md": 1,
     "formal/tla/local-trust/DocumentMovePlacement.md": 1,
     "formal/tla/local-trust/DurableIdentityBinding.md": 1,
     "formal/tla/local-trust/MemberIdentityChain.md": 1,

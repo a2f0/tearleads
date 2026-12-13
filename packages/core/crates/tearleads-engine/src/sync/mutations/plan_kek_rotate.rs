@@ -253,7 +253,7 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
         }
     }
 
-    user_recipient_keys.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut user_recipient_keys, |a, b| {
         compare_canonical_strings(
             a.get("userId").and_then(Value::as_str).unwrap_or_default(),
             b.get("userId").and_then(Value::as_str).unwrap_or_default(),

@@ -22,6 +22,7 @@ use tearleads_engine::sync::coordinator::{
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
+use crate::session_state::InstalledBlobEncryption;
 use crate::sync_effects::{EffectWebSocketPort, ParentLanePageState, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::DriverEvent;
@@ -35,6 +36,7 @@ impl WasmSyncRuntime {
     pub(crate) fn try_admit_next_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
@@ -42,31 +44,43 @@ impl WasmSyncRuntime {
             let Some(admitted) = self.engine.scheduler_mut().admit_next(now_ms) else {
                 return;
             };
-            let outcome = match self.start_admitted_lane(host, now_ms, &admitted, effects) {
-                Ok(outcome) => outcome,
-                Err((code, msg)) => {
-                    let err = SyncError::Protocol(format!("{code}: {msg}"));
-                    self.fail_admitted_lane(&admitted, now_ms, &err);
-                    LaneStartOutcome::Settled
-                }
-            };
+            let outcome =
+                match self.start_admitted_lane(host, blob_encryption, now_ms, &admitted, effects) {
+                    Ok(outcome) => outcome,
+                    Err((code, msg)) => {
+                        let err = SyncError::Protocol(format!("{code}: {msg}"));
+                        self.fail_admitted_lane(&admitted, now_ms, &err);
+                        LaneStartOutcome::Settled
+                    }
+                };
             if matches!(outcome, LaneStartOutcome::PendingHttp) {
                 return;
             }
         }
     }
 
-    fn fail_admitted_lane(&mut self, admitted: &AdmittedLane, now_ms: u64, err: &SyncError) {
+    pub(crate) fn fail_live_lane(
+        &mut self,
+        admitted_key: &str,
+        admitted_token: u64,
+        now_ms: u64,
+        err: &SyncError,
+    ) {
         self.engine
-            .record_lane_refusal(&admitted.key, Some(classify_sync_error(err)));
+            .record_lane_refusal(admitted_key, Some(classify_sync_error(err)));
         self.engine
             .scheduler_mut()
-            .settle_failure(&admitted.key, admitted.token, now_ms, true);
+            .settle_failure(admitted_key, admitted_token, now_ms, true);
+    }
+
+    fn fail_admitted_lane(&mut self, admitted: &AdmittedLane, now_ms: u64, err: &SyncError) {
+        self.fail_live_lane(&admitted.key, admitted.token, now_ms, err);
     }
 
     fn start_admitted_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
         now_ms: u64,
         admitted: &AdmittedLane,
         effects: &mut Vec<HostEffect>,
@@ -83,6 +97,8 @@ impl WasmSyncRuntime {
                 document_id,
             } => self.admit_document_or_attachment_lane(
                 host,
+                blob_encryption,
+                now_ms,
                 admitted,
                 local_id,
                 document_id,
@@ -94,6 +110,8 @@ impl WasmSyncRuntime {
                 document_id,
             } => self.admit_document_or_attachment_lane(
                 host,
+                blob_encryption,
+                now_ms,
                 admitted,
                 local_id,
                 document_id,
@@ -103,9 +121,12 @@ impl WasmSyncRuntime {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn admit_document_or_attachment_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        now_ms: u64,
         admitted: &AdmittedLane,
         local_id: &str,
         document_id: &str,
@@ -133,6 +154,27 @@ impl WasmSyncRuntime {
                 .scheduler_mut()
                 .settle_success(&admitted.key, admitted.token);
             return Ok(LaneStartOutcome::Settled);
+        }
+        if self.executor.is_some() {
+            return Ok(if is_attachment {
+                self.start_live_attachment_sync(
+                    host,
+                    blob_encryption,
+                    admitted,
+                    local_id,
+                    document_id,
+                    effects,
+                )
+            } else {
+                self.start_live_document_sync(
+                    host,
+                    now_ms,
+                    admitted,
+                    local_id,
+                    document_id,
+                    effects,
+                )
+            });
         }
         if is_attachment {
             self.pending_attachment_syncs

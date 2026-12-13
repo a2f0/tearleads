@@ -107,7 +107,7 @@ fn collect_all_changes(doc: &LoroDoc) -> Result<BTreeMap<PeerID, Vec<ChangeMeta>
     })
     .map_err(|err| EditingError::Crdt(EngineCrdtError::Loro(err.to_string())))?;
     for changes in by_peer.values_mut() {
-        changes.sort_by_key(|c| c.id.counter);
+        tearleads_core::canonical::sort_stable_by_key(changes, |c| c.id.counter);
     }
     Ok(by_peer)
 }

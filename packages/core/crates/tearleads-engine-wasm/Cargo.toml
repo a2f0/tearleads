@@ -20,6 +20,10 @@ tearleads-engine = { path = "../tearleads-engine" }
 tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 zeroize.workspace = true
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+log = { workspace = true, features = ["release_max_level_off"] }
+tracing = { workspace = true, features = ["release_max_level_off"] }
+
 [dev-dependencies]
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 

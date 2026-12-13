@@ -193,7 +193,9 @@ fn build_policy_roots<R: RngPort + ?Sized>(
     let members_json = json!([{ "userId": ctx.user_id }]);
 
     let mut sorted_grants: Vec<(&str, &str)> = grants.to_vec();
-    sorted_grants.sort_by(|a, b| compare_canonical_strings(a.0, b.0));
+    tearleads_core::canonical::sort_stable_by(&mut sorted_grants, |a, b| {
+        compare_canonical_strings(a.0, b.0)
+    });
     let grants_json = Value::Array(
         sorted_grants
             .iter()
@@ -319,7 +321,7 @@ pub(super) fn build_founding_principal_policies<R: RngPort + ?Sized>(
         admin_policy.referenced_head_json(),
         member_policy.referenced_head_json(),
     ];
-    group_heads.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut group_heads, |a, b| {
         compare_canonical_strings(
             a.get("principalId").and_then(Value::as_str).unwrap_or(""),
             b.get("principalId").and_then(Value::as_str).unwrap_or(""),

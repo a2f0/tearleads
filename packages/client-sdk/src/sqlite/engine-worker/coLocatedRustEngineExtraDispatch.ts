@@ -11,6 +11,7 @@ import type {
 } from "./coLocatedRustEngineExtraProtocol";
 import { dispatchWorkflowEngineCommand } from "./coLocatedRustEngineWorkflowDispatch";
 import type { CoLocatedRustEngineWorkflowCommand } from "./coLocatedRustEngineWorkflowProtocol";
+import { kickActiveSyncAfterWrite } from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 type ExtraDispatchResult =
@@ -38,10 +39,92 @@ type ContainerDocExtraRequest = Extract<
   }
 >;
 
+type SessionBackfillExtraRequest = Extract<
+  CoLocatedRustEngineExtraCommand,
+  {
+    readonly method:
+      | "openDocumentSession"
+      | "applyDocumentSessionEdit"
+      | "closeDocumentSession"
+      | "inspectDocumentHistory"
+      | "runIndexBackfillBatch";
+  }
+>;
+
 type OrgSliceExtraRequest = Exclude<
   CoLocatedRustEngineExtraCommand,
-  ContainerDocExtraRequest | CoLocatedRustEngineWorkflowCommand
+  | ContainerDocExtraRequest
+  | SessionBackfillExtraRequest
+  | CoLocatedRustEngineWorkflowCommand
 >;
+
+export function shouldKickSyncAfterSessionEdit(
+  params: Parameters<EngineDomainMethods["applyDocumentSessionEdit"]>[0],
+  snapshot: ReturnType<EngineDomainMethods["applyDocumentSessionEdit"]>,
+): boolean {
+  const isDeferred =
+    "edit" in params && params.commitMode === "deferRemoteSync";
+  return (
+    snapshot.persisted === true && snapshot.documentId !== null && !isDeferred
+  );
+}
+
+export function buildIndexBackfillParams(request: {
+  readonly batchLimit?: number | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly afterDocumentLocalId?: string | undefined;
+}): NonNullable<Parameters<EngineDomainMethods["runIndexBackfillBatch"]>[0]> {
+  return {
+    ...(request.batchLimit !== undefined
+      ? { batchLimit: request.batchLimit }
+      : {}),
+    ...(request.readOnly !== undefined ? { readOnly: request.readOnly } : {}),
+    ...(request.afterDocumentLocalId !== undefined
+      ? { afterDocumentLocalId: request.afterDocumentLocalId }
+      : {}),
+  };
+}
+
+function dispatchSessionBackfillExtra(
+  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  request: SessionBackfillExtraRequest,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): ExtraDispatchResult {
+  switch (request.method) {
+    case "openDocumentSession":
+      return {
+        kind: "documentSessionSnapshot",
+        snapshot: engine.openDocumentSession(request.params),
+      };
+    case "applyDocumentSessionEdit": {
+      const snapshot = engine.applyDocumentSessionEdit(request.params);
+      if (shouldKickSyncAfterSessionEdit(request.params, snapshot)) {
+        kickActiveSyncAfterWrite(engine, syncRunner);
+      }
+      return { kind: "documentSessionSnapshot", snapshot };
+    }
+    case "closeDocumentSession":
+      return {
+        kind: "documentSessionClosed",
+        result: engine.closeDocumentSession(
+          request.localId,
+          request.discardUnsaved !== undefined
+            ? { discardUnsaved: request.discardUnsaved }
+            : undefined,
+        ),
+      };
+    case "inspectDocumentHistory":
+      return {
+        kind: "documentHistoryInspected",
+        result: engine.inspectDocumentHistory(request.params),
+      };
+    case "runIndexBackfillBatch":
+      return {
+        kind: "indexBackfillBatch",
+        result: engine.runIndexBackfillBatch(buildIndexBackfillParams(request)),
+      };
+  }
+}
 
 function dispatchContainerDocExtra(
   engine: EngineDomainMethods,
@@ -212,6 +295,12 @@ export function dispatchExtraEngineCommand(
     case "listDocumentHistory":
     case "listContacts":
       return dispatchContainerDocExtra(engine, request);
+    case "openDocumentSession":
+    case "applyDocumentSessionEdit":
+    case "closeDocumentSession":
+    case "inspectDocumentHistory":
+    case "runIndexBackfillBatch":
+      return dispatchSessionBackfillExtra(engine, request, syncRunner);
     case "beginBackupExport":
     case "readBackupExportChunk":
     case "finishBackupExport":

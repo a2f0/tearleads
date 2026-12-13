@@ -270,6 +270,25 @@ pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Si
         "/principals/{principal_type}/{principal_id}/policy/member-envelopes?stateHash={state_hash}"
     );
     let resp = client.get_json(&path, true)?;
+    verify_principal_member_envelopes_response(
+        &resp,
+        principal_type,
+        principal_id,
+        expected_key_epoch,
+        state_hash,
+        expected_member_envelopes_root,
+    )?;
+    Ok(resp)
+}
+
+pub(super) fn verify_principal_member_envelopes_response(
+    resp: &Value,
+    principal_type: &str,
+    principal_id: &str,
+    expected_key_epoch: u64,
+    state_hash: &str,
+    expected_member_envelopes_root: &str,
+) -> Result<(), SyncError> {
     if resp.get("principalType").and_then(Value::as_str) != Some(principal_type)
         || resp.get("principalId").and_then(Value::as_str) != Some(principal_id)
         || resp.get("epoch").and_then(Value::as_u64) != Some(expected_key_epoch)
@@ -294,7 +313,7 @@ pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Si
             "member-envelopes response root disagreed with verified policy state".to_owned(),
         ));
     }
-    Ok(resp)
+    Ok(())
 }
 
 struct PolicyBundleArtifacts {

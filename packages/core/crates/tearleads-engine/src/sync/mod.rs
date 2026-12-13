@@ -71,6 +71,8 @@ mod executor_doc_purge;
 #[cfg(test)]
 mod executor_group_warmup_tests;
 mod executor_keys;
+mod executor_peer_collect;
+mod executor_peer_warmup;
 #[cfg(test)]
 mod executor_policy_detach_tests;
 mod executor_principal_signers;
@@ -84,6 +86,7 @@ mod executor_types;
 mod executor_workflows;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
+mod http_session;
 /// Container mutation workflows, ancestor KEK repair, and carried descendant rekeys.
 pub mod mutations;
 mod origin;
@@ -105,6 +108,39 @@ pub mod purge;
 /// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
 pub mod realtime;
 mod realtime_interest;
+/// Resumable step-phase state machine for `AttachmentSync`.
+pub mod step_attach;
+mod step_attach_bind;
+mod step_attach_detach;
+mod step_attach_hydrate;
+mod step_attach_hydrate_download;
+mod step_attach_stage;
+mod step_attach_upload;
+/// Resumable step-phase state machine for `DocumentSync`.
+pub mod step_doc;
+mod step_doc_pull;
+mod step_doc_pull_dek;
+mod step_doc_push;
+mod step_doc_settle;
+/// Target-neutral HTTP builders and progress types for resumable sync step machines.
+pub mod step_http;
+mod step_key_logs;
+#[cfg(test)]
+mod step_machine_attach_security_tests;
+#[cfg(test)]
+mod step_machine_detach_policy_security_tests;
+#[cfg(test)]
+mod step_machine_http_tests;
+#[cfg(test)]
+mod step_machine_repair_fixture;
+#[cfg(test)]
+mod step_machine_repair_tests;
+#[cfg(test)]
+mod step_machine_tests;
+mod step_policy_warmup;
+mod step_projection;
+mod step_repair;
+mod step_repair_carried;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
@@ -121,6 +157,7 @@ pub use self::executor_authz::build_document_write_authorizations_for_updates;
 pub(crate) use self::executor_authz::{
     build_optional_policies, extract_verified_container_path_json,
 };
+pub use self::executor_doc_pull::derive_record_peer_id;
 
 /// Verifies every [`tearleads_core::keying::SignatureObligation`] in order
 /// using ML-DSA-87 (empty context `&[]`), returning the first failing

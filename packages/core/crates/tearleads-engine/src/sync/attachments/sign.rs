@@ -132,7 +132,7 @@ fn sign_attachment_event_with_body<R: RngPort + ?Sized>(
         Vec::with_capacity(input.authorizing_container_manifest_hashes.len() + 1);
     deps.push(input.document_manifest_hash.to_owned());
     deps.extend(input.authorizing_container_manifest_hashes.iter().cloned());
-    deps.sort();
+    tearleads_core::canonical::sort_stable(&mut deps);
     deps.dedup();
     let signer_fp = hex_lower(&sha256_bytes(signer.signer_public_key));
     let unsigned_json = json!({

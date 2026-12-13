@@ -8,7 +8,7 @@ import {
   MAX_ENGINE_WASM_REQUEST_JSON_BYTES,
   resolveBlobEncryptionConfig,
 } from "./engineWasmState";
-import { createEngineWasmSyncMethods } from "./engineWasmSyncDecoders";
+import { createEngineWasmSyncMethods } from "./engineWasmSyncMethods";
 import type { EngineWasmSyncMethods } from "./engineWasmSyncTypes";
 import type { EngineWasmBlobEncryption } from "./engineWasmTypes";
 import {
@@ -249,7 +249,7 @@ function wrapEngineHandle(
   }
 
   const domain = createEngineDomainMethods(callJson, runtimePeerSeed);
-  const sync = createEngineWasmSyncMethods(callJson);
+  const sync = createEngineWasmSyncMethods(callJson, runtimePeerSeed);
   return {
     ...domain,
     ...sync,

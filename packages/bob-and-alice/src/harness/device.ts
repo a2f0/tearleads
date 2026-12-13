@@ -450,6 +450,16 @@ export class Device {
     }
   }
 
+  /** Sync lanes whose last run failed, with what each reported. */
+  failedLanes(): { key: string; lastError: string | null }[] {
+    return getOrCreateDomainSyncCoordinator(
+      this.sdk.runtime.input().state.domainScope,
+    )
+      .getSnapshot()
+      .lanes.filter((lane) => lane.status === "error")
+      .map(({ key, lastError }) => ({ key, lastError }));
+  }
+
   /** An error naming `what` failed, with what this device logged meanwhile. */
   failure(what: string): Error {
     const logged = this.errors.map(({ message, cause }) =>

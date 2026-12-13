@@ -17,32 +17,23 @@ use zeroize::Zeroizing;
 
 use super::SyncError;
 use super::attachments::{AttachmentAccessMaterial, BlobContentKeyTargetRef};
-use super::crypto_dek::{
-    derive_document_content_key_commitment, open_document_dek_keyring,
-    unwrap_document_dek_from_targets,
-};
+use super::crypto_dek::{derive_document_content_key_commitment, open_document_dek_keyring};
 use super::crypto_kek::compute_container_kek_material_id;
 use super::document_stale_heal_seal::{
     build_authorizing_path_refs, collect_authorizing_manifest_hashes, extract_doc_org_id,
 };
 use super::document_stale_heal_support::{
-    collect_document_container_keks, req_field, resolve_verified_wrap_targets,
-    verified_link_set_manifest_hash,
+    req_field, resolve_verified_wrap_targets, verified_link_set_manifest_hash,
 };
-use super::document_sync_types::DocumentSyncUpdateWire;
 use super::executor::{DefaultSyncLaneExecutor, VerifiedContainerProjection};
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
-use super::projections::{
-    fetch_container_kek_log, fetch_document_dek_log, recover_container_kek_epochs,
-    recover_document_dek_epochs,
-};
+use super::projections::{fetch_container_kek_log, recover_container_kek_epochs};
 use super::projections_citations::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
 };
-use super::projections_logs::RecoveredDocumentDeks;
 
 /// Fetches, verifies, checkpoints, and unwraps KEKs for `container_id`.
 #[allow(clippy::too_many_arguments)]
@@ -176,123 +167,7 @@ where
     Ok(leaf_kek)
 }
 
-/// Recovers all document DEKs required to decrypt `updates` (plus current epoch)
-/// from the verified `doc_projection` and, when historical epochs are needed,
-/// via `GET /documents/{id}/dek-log` (with `/containers/{cid}/kek-log` backstop).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn recover_document_deks_for_pull<H, K, C>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    document_id: &str,
-    doc_projection: &Value,
-    updates: &[DocumentSyncUpdateWire],
-    caller_keys: &CallerUnwrapKeys,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
-) -> Result<RecoveredDocumentDeks, SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
-    let collected =
-        collect_document_container_keks(crypto, doc_projection, caller_keys, known_keks)?;
-    for (k, v) in &collected {
-        let _ = known_keks.insert(k.clone(), v.clone());
-    }
-    let bundle = doc_projection
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
-    let current_epoch = u32::try_from(
-        bundle
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::Protocol("bundle missing contentKeyEpoch".to_owned()))?,
-    )
-    .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
-    let current_comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
-
-    let mut current_dek = unwrap_document_dek_from_targets(
-        document_id,
-        current_epoch,
-        current_comm,
-        bundle.get("targets").and_then(Value::as_array),
-        known_keks,
-    )?;
-    if current_dek.is_none() {
-        let log_err = hydrate_authorizing_container_kek_logs(
-            client,
-            crypto,
-            doc_projection,
-            caller_keys,
-            known_keks,
-        )
-        .err();
-        current_dek = unwrap_document_dek_from_targets(
-            document_id,
-            current_epoch,
-            current_comm,
-            bundle.get("targets").and_then(Value::as_array),
-            known_keks,
-        )?;
-        if current_dek.is_none()
-            && let Some(err) = log_err
-        {
-            return Err(err);
-        }
-    }
-    let current_dek = current_dek.ok_or_else(|| {
-        SyncError::Crypto(format!(
-            "unable to unwrap document {document_id} epoch {current_epoch} DEK"
-        ))
-    })?;
-
-    let mut by_epoch = BTreeMap::new();
-    let _ = by_epoch.insert(current_epoch, current_dek.clone());
-    open_bundle_sealed_dek_keyring(
-        crypto,
-        document_id,
-        bundle,
-        current_epoch,
-        current_comm,
-        &current_dek,
-        &mut by_epoch,
-    )?;
-
-    if updates
-        .iter()
-        .any(|u| !by_epoch.contains_key(&u.access_epoch))
-    {
-        let log_err = hydrate_authorizing_container_kek_logs(
-            client,
-            crypto,
-            doc_projection,
-            caller_keys,
-            known_keks,
-        )
-        .err();
-        let log_epochs = fetch_document_dek_log(client, document_id, None, Some(current_epoch))?;
-        return recover_document_dek_epochs(
-            crypto,
-            document_id,
-            current_epoch,
-            &current_dek,
-            current_comm,
-            bundle.get("sealedKeyring"),
-            &log_epochs,
-            known_keks,
-        )
-        .map_err(|dek_err| match log_err {
-            Some(kek_err) => SyncError::Crypto(format!(
-                "{dek_err} (while container KEK-log hydration also failed: {kek_err})"
-            )),
-            None => dek_err,
-        });
-    }
-    Ok(RecoveredDocumentDeks { by_epoch })
-}
-
-fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
+pub(super) fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     document_id: &str,
     bundle: &Value,
@@ -330,46 +205,6 @@ fn open_bundle_sealed_dek_keyring<C: BulkCryptoPort + ?Sized>(
             }
             let _ = by_epoch.insert(entry.content_key_epoch, entry.key_material);
         }
-    }
-    Ok(())
-}
-
-fn hydrate_authorizing_container_kek_logs<H, K, C>(
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    doc_projection: &Value,
-    caller_keys: &CallerUnwrapKeys,
-    known_keks: &mut BTreeMap<String, Zeroizing<[u8; 32]>>,
-) -> Result<(), SyncError>
-where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
-    let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    else {
-        return Ok(());
-    };
-    let mut any_ok = false;
-    let mut first_err: Option<SyncError> = None;
-    for auth_path in paths {
-        match unwrap_and_cache_container_keks(
-            client,
-            crypto,
-            auth_path,
-            caller_keys,
-            known_keks,
-            true,
-        ) {
-            Ok(_) => any_ok = true,
-            Err(err) if first_err.is_none() => first_err = Some(err),
-            Err(_) => {}
-        }
-    }
-    if !any_ok && let Some(err) = first_err {
-        return Err(err);
     }
     Ok(())
 }

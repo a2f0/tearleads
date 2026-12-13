@@ -83,7 +83,7 @@ pub fn sign_write_header<R: RngPort + ?Sized>(
     writer_signing_secret_key: &[u8],
 ) -> Result<SignedWriteHeader, SyncError> {
     let mut deps: Vec<String> = input.dependency_manifest_hashes.to_vec();
-    deps.sort();
+    tearleads_core::canonical::sort_stable(&mut deps);
     deps.dedup();
     let writer_fp = hex_lower(&sha256_bytes(input.writer_public_key));
     let unsigned_json = json!({

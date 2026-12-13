@@ -35,6 +35,8 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "getPolicyJournalStatus",
   "listDocumentContainerLinks",
   "listDocumentHistory",
+  "closeDocumentSession",
+  "inspectDocumentHistory",
   "listContacts",
   "getOrgReadModel",
   "listOrgSyncPauses",

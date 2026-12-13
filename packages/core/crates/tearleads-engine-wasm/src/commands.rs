@@ -61,6 +61,7 @@ use crate::commands_sync::{
     cmd_sync_request_crawl, cmd_sync_request_document, cmd_sync_set_session, cmd_sync_status,
     cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
 };
+use crate::commands_sync_creds::cmd_sync_install_credentials;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::remote_secrets::cmd_take_remote_workflow_result;
 use crate::session_state::WasmEngineState;
@@ -195,6 +196,7 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
     match method {
         "syncInit" => cmd_sync_init(state, params),
         "syncSetSession" => cmd_sync_set_session(state, params),
+        "syncInstallCredentials" => cmd_sync_install_credentials(state, params),
         "syncRequestCrawl" => cmd_sync_request_crawl(state, params),
         "syncRequestDocumentSync" => cmd_sync_request_document(state, params),
         "syncRequestAttachmentSync" => cmd_sync_request_attachment(state, params),
@@ -247,7 +249,7 @@ fn finalize_command_slices<H: EngineHostCallbacks>(
 
 fn cmd_save_document_guarded<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     if let Some(lid) = params.get("localId").and_then(Value::as_str)

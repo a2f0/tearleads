@@ -157,7 +157,7 @@ pub(crate) fn dirty_slices_for_command(
             SliceId::SyncQueues,
             SliceId::SystemMonitor,
         ],
-        "syncInit" | "syncSetSession" | "syncLogout" => {
+        "syncInit" | "syncSetSession" | "syncInstallCredentials" | "syncLogout" => {
             vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,
