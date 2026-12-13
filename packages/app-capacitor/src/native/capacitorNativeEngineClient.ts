@@ -104,12 +104,10 @@ async function openCapacitorNativeConnection(
 async function runCapacitorEngineDelete(
   plugin: Pick<TearleadsEnginePlugin, "engineRpc">,
   connectionId: string,
-  dbName?: string,
 ): Promise<void> {
   const result = await plugin.engineRpc({
     connectionId,
     method: "delete",
-    ...(dbName !== undefined ? { paramsJson: JSON.stringify({ dbName }) } : {}),
   });
   const parsed = parseEngineRpcResponse(result.responseJson);
   if (!parsed.ok) {
@@ -178,18 +176,31 @@ export async function deleteCapacitorNativeEngineDatabase(
     );
   }
   const connectionId = crypto.randomUUID();
-  await openCapacitorNativeConnection(plugin, connectionId, {
-    dbName: options.dbName,
-    key: options.key,
-    persistence: "opfs-sahpool",
-    scopeKey: options.scopeKey,
-  });
+  let openError: unknown;
+  try {
+    await openCapacitorNativeConnection(plugin, connectionId, {
+      dbName: options.dbName,
+      key: options.key,
+      persistence: "opfs-sahpool",
+      scopeKey: options.scopeKey,
+    });
+  } catch (error) {
+    // Native iOS/Android managers remember the persistent target before opening
+    // SQLite so `method: "delete"` can still remove a corrupt or mismatched-key
+    // vault on the same `connectionId` even when `open` failed.
+    openError = error;
+  }
   let deleted = false;
   try {
-    await runCapacitorEngineDelete(plugin, connectionId, options.dbName);
+    await runCapacitorEngineDelete(plugin, connectionId);
     deleted = true;
+  } catch (deleteError) {
+    if (openError !== undefined) {
+      throw openError;
+    }
+    throw deleteError;
   } finally {
-    if (!deleted) {
+    if (!deleted && openError === undefined) {
       await plugin
         .engineRpc({ connectionId, method: "close" })
         .catch(() => undefined);

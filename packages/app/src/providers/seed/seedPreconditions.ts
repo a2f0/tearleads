@@ -52,7 +52,9 @@ export function useSeedPreconditions(state: SeedRunnerState) {
   const runtime = useTearleadsRuntime();
   const { syncEnabled } = useSyncMode();
 
-  const dbReady = database.status === "ready";
+  // Seeding executes through the legacy SQLite `requireExecSql` path, so keep
+  // it blocked when `useDatabase()` is bridged onto the Rust engine.
+  const dbReady = database.status === "ready" && !database.rustEngineBacked;
   const isPersonalOrg =
     runtime.auth.organizationId !== null &&
     runtime.auth.organizationId === runtime.auth.defaultOrganizationId;

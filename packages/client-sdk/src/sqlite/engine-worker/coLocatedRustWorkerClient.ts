@@ -181,7 +181,9 @@ export class CoLocatedRustWorkerClient {
 
     const errorListener = (event: Event) => {
       if (
-        (this.state.status !== "opening" && this.state.status !== "ready") ||
+        (this.state.status !== "opening" &&
+          this.state.status !== "ready" &&
+          this.state.status !== "deleting") ||
         this.state.generation !== generation
       ) {
         return;
@@ -225,16 +227,27 @@ export class CoLocatedRustWorkerClient {
     }
     // Transition out of `opening` before sending `delete` so an in-flight
     // `openAndMigrate` skips `migrateSchema` once `open` settles.
-    this.state = {
+    const binding: ActiveWorkerBinding = {
       errorListener: this.state.errorListener,
       generation: this.state.generation,
       messageListener: this.state.messageListener,
-      status: "deleting",
       worker: this.state.worker,
     };
+    this.state = { ...binding, status: "deleting" };
     const id = this.nextRequestId;
     this.nextRequestId += 1;
-    await this.sendRequest(this.state.worker, { id, method: "delete" });
+    try {
+      await this.sendRequest(binding.worker, { id, method: "delete" });
+    } catch (error: unknown) {
+      if (
+        this.state.status === "deleting" &&
+        this.state.generation === binding.generation
+      ) {
+        this.teardownBinding(binding, describeError(error));
+        this.onFailure(describeError(error));
+      }
+      throw error;
+    }
   }
 
   stop(immediate: boolean): Promise<void> {

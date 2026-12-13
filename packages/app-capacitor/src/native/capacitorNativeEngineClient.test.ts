@@ -213,6 +213,7 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
     readonly paramsJson?: string;
   }> = [];
   let failDelete = false;
+  let failOpen = false;
   const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
     async engineRpc({ connectionId, method, paramsJson }) {
       rpcCalls.push({
@@ -220,6 +221,14 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
         method,
         ...(paramsJson !== undefined ? { paramsJson } : {}),
       });
+      if (method === "open" && failOpen) {
+        return {
+          responseJson: JSON.stringify({
+            message: "corrupt sqlite header",
+            ok: false,
+          }),
+        };
+      }
       if (method === "delete" && failDelete) {
         return {
           responseJson: JSON.stringify({ message: "delete failed", ok: false }),
@@ -272,4 +281,17 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
     }),
   ).rejects.toThrow("delete failed");
   expect(rpcCalls.map((c) => c.method)).toEqual(["open", "delete", "close"]);
+
+  // If open fails (e.g. corrupt header), delete is still attempted on the same connectionId.
+  rpcCalls.length = 0;
+  failDelete = false;
+  failOpen = true;
+  await deleteCapacitorNativeEngineDatabase(plugin, {
+    dbName: "mobile-corrupt",
+    key: "secret-key",
+    persistence: "opfs-sahpool",
+    scopeKey: "mobile-scope-3",
+  });
+  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "delete"]);
+  expect(rpcCalls[1]?.connectionId).toBe(rpcCalls[0]?.connectionId);
 });

@@ -207,12 +207,18 @@ function transitionInputsChanged(
         ? { effects: [], state: { ...state, pendingTarget: target } }
         : stopWithLogout(state.generation);
     case "retrying":
-      return target
-        ? startTarget(state.generation + 1, target)
-        : {
-            effects: [],
-            state: { generation: state.generation + 1, status: "stopped" },
-          };
+      if (!target) {
+        return {
+          effects: [],
+          state: { generation: state.generation + 1, status: "stopped" },
+        };
+      }
+      if (sameConfigKey(configKeyOf(state.target), configKeyOf(target))) {
+        // Keep the pending retry timer and backoff count intact when only the
+        // session token or credentials changed for the same sync config.
+        return { effects: [], state: { ...state, target } };
+      }
+      return startTarget(state.generation + 1, target);
     case "active":
       return transitionActiveInputs(state, target);
     default:

@@ -287,6 +287,12 @@ export function useRustEngineDatabaseBridge(
       : null;
 
   const clearWorker = useCallback(() => {
+    if (
+      engineHost.getHostSnapshot().lifecycle.runtimeState?.status === "error"
+    ) {
+      engineHost.retryLifecycle();
+      return;
+    }
     void engineHost.close();
   }, [engineHost]);
 

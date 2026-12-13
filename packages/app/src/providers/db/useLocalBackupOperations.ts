@@ -65,10 +65,9 @@ function resolveActiveEngineClient(
   engineHost: EngineHostContextValue | null,
 ): EngineClient | null {
   const hostSnapshot = engineHost?.getHostSnapshot();
-  if (hostSnapshot?.engineState.status === "ready") {
-    return hostSnapshot.engineState.client;
-  }
-  return engineHost?.client ?? null;
+  return hostSnapshot?.engineState.status === "ready"
+    ? hostSnapshot.engineState.client
+    : null;
 }
 
 async function resolveBackupRuntime(input: {

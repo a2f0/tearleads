@@ -12,6 +12,7 @@ import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sha
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useIdentity } from "../identity/IdentityProvider";
+import { useSeedPreconditions } from "../seed/seedPreconditions";
 import { useDatabase } from "./DatabaseProvider";
 import { sqliteDbNameForSigningFingerprint } from "./sqliteDbName";
 
@@ -40,13 +41,21 @@ function renderRustEngineDatabaseHarness(
   const captured: {
     db: ReturnType<typeof useDatabase> | null;
     generateKey: (() => Promise<boolean>) | null;
+    seedBlockedReason: string | null | undefined;
     signingFingerprint: string | null;
-  } = { db: null, generateKey: null, signingFingerprint: null };
+  } = {
+    db: null,
+    generateKey: null,
+    seedBlockedReason: undefined,
+    signingFingerprint: null,
+  };
 
   function Probe() {
     captured.db = useDatabase();
     const identity = useIdentity();
+    const seed = useSeedPreconditions({ status: "idle" });
     captured.generateKey = identity.generateKey;
+    captured.seedBlockedReason = seed.syncRefusalsLocalBlockedReason;
     captured.signingFingerprint = identity.signingFingerprint;
     return null;
   }
@@ -138,6 +147,10 @@ test("DatabaseProvider in rust-engine mode bridges status, id, ensureIdentityRea
   expect(captured.db?.waitingForAnotherTab).toBe(false);
   expect(captured.db?.id).toBe(sqliteDbNameForSigningFingerprint(activeFp));
   expect(captured.db?.client).toBeNull();
+  // Legacy SQL seeding must stay blocked even when rust-engine database status is "ready".
+  expect(captured.seedBlockedReason).toBe(
+    "Waiting for local database to finish loading.",
+  );
 
   // Purging another identity calls deleteEngineDatabase without disturbing the active engine.
   await act(async () => {

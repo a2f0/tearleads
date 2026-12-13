@@ -274,6 +274,8 @@ export async function restoreLocalBackupViaEngineClient(
     }
     completed = true;
 
+    // `EngineWasmBackupRestoreResult` reports restored row/table/blob counts
+    // without restored byte totals or missing-blob counts.
     return {
       blobBytes: 0,
       blobCount: finishPayload.result.restoredBlobCount,
