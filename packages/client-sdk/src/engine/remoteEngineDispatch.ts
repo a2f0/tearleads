@@ -8,6 +8,11 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "./engineClientTypes";
+import {
+  type AsyncSessionBackfillCommand,
+  dispatchAsyncSessionCommand,
+  kickActiveAsyncSyncAfterWrite,
+} from "./remoteEngineSessionDispatch";
 import { dispatchAsyncWorkflowCommand } from "./remoteEngineWorkflowDispatch";
 
 type CoreRemoteCommand = Extract<
@@ -38,6 +43,7 @@ type SyncRemoteCommand = Extract<
     readonly method:
       | "syncStart"
       | "syncSetSession"
+      | "syncInstallCredentials"
       | "syncNow"
       | "syncStatus"
       | "syncLogout";
@@ -52,6 +58,8 @@ type ExtraRemoteCommand = Exclude<
 async function dispatchCoreCommand(
   engine: AsyncEngineHost,
   command: CoreRemoteCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "version":
@@ -68,11 +76,11 @@ async function dispatchCoreCommand(
         containers: await engine.listContainers(command.organizationId),
         kind: "containers",
       };
-    case "saveDocument":
-      return {
-        kind: "documentSaved",
-        result: await engine.saveDocument(command.params),
-      };
+    case "saveDocument": {
+      const result = await engine.saveDocument(command.params);
+      await kickActiveAsyncSyncAfterWrite(engine, syncRunner, isClosed);
+      return { kind: "documentSaved", result };
+    }
     case "readDocument":
       return {
         document: await engine.readDocument(command.localId),
@@ -162,6 +170,12 @@ async function dispatchSyncCommand(
       applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
+    case "syncInstallCredentials": {
+      await engine.syncInstallCredentials(command.credentials);
+      const status = await engine.syncStep();
+      applyIfOpen(status);
+      return { kind: "syncStatus", status };
+    }
     case "syncNow": {
       await engine.syncRequestCrawl({
         ...(command.parentId !== undefined
@@ -205,7 +219,9 @@ type ContainerDocExtraCommand = Extract<
 
 type OrgSliceExtraCommand = Exclude<
   ExtraRemoteCommand,
-  ContainerDocExtraCommand | CoLocatedRustEngineWorkflowCommand
+  | ContainerDocExtraCommand
+  | AsyncSessionBackfillCommand
+  | CoLocatedRustEngineWorkflowCommand
 >;
 
 async function dispatchContainerDocExtra(
@@ -386,6 +402,12 @@ function dispatchExtraCommand(
     case "listDocumentHistory":
     case "listContacts":
       return dispatchContainerDocExtra(engine, command);
+    case "openDocumentSession":
+    case "applyDocumentSessionEdit":
+    case "closeDocumentSession":
+    case "inspectDocumentHistory":
+    case "runIndexBackfillBatch":
+      return dispatchAsyncSessionCommand(engine, command, syncRunner, isClosed);
     case "beginBackupExport":
     case "readBackupExportChunk":
     case "finishBackupExport":
@@ -440,9 +462,10 @@ export function dispatchAsyncRustEngineCommand(
     case "exportBackup":
     case "inspectBackup":
     case "restoreBackup":
-      return dispatchCoreCommand(engine, command);
+      return dispatchCoreCommand(engine, command, syncRunner, isClosed);
     case "syncStart":
     case "syncSetSession":
+    case "syncInstallCredentials":
     case "syncNow":
     case "syncStatus":
     case "syncLogout":

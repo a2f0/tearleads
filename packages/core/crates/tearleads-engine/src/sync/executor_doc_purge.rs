@@ -2,7 +2,7 @@
 //! [`super::executor::DefaultSyncLaneExecutor`].
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, replace_document_container_links, set_document_sync_failure,
     upsert_document,
@@ -15,15 +15,13 @@ use super::document_pull::read_sendable_processed_cursor;
 use super::document_stale_heal_seal::extract_doc_org_id;
 use super::document_stale_heal_support::{req_field, verified_link_set_manifest_hash};
 use super::document_sync_types::WriterKeyIdentity;
-use super::document_sync_wire::{DocumentPeerFrontier, DocumentPullFrontier};
+use super::document_sync_wire::DocumentPullFrontier;
 use super::document_write::random_uuid_v4;
 use super::executor::DefaultSyncLaneExecutor;
 use super::executor_authz::{build_optional_policies, extract_verified_container_path_json};
-use super::executor_doc_pull::{apply_peer_refusal_recovery, pull_and_apply_all_pages};
 use super::executor_trust::fetch_and_verify_document_projection;
 use super::http::SyncHttpClient;
 use super::mutations::author::{AccessEventSignInput, sign_access_event};
-use super::peer_rebase::PeerRefusalKind;
 use super::projections_citations::HeldProjectionCitations;
 use super::purge::{
     CommittedDocumentPurge, fetch_document_purge_proof, submit_document_purge,
@@ -52,70 +50,6 @@ pub(super) fn record_sync_failure<S: StoragePort + ?Sized>(
         now_iso,
     )?;
     Ok(())
-}
-
-/// Attempts bounded `409` peer-refusal recovery (`Rebase` or `Relay`); if
-/// declined or retry budget is exhausted, pulls remote pages, records a
-/// non-terminal `peer_refusal` sync failure, and returns an error.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn recover_or_fail_peer_refusal<S, H, C, K, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    doc_projection: &mut Value,
-    kind: PeerRefusalKind,
-    peer_frontiers: &[DocumentPeerFrontier],
-    rebase_retries: &mut u32,
-    max_rebase_retries: u32,
-    now_iso: &str,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    if *rebase_retries < max_rebase_retries
-        && apply_peer_refusal_recovery(
-            storage,
-            rng,
-            exec.peer_id(),
-            &exec.author().signer_user_id,
-            app_kind,
-            local_id,
-            kind,
-            peer_frontiers,
-            now_iso,
-        )?
-    {
-        *rebase_retries = rebase_retries.saturating_add(1);
-        exec.stats_mut().incr_peer_rebase();
-        return Ok(());
-    }
-    pull_and_apply_all_pages(
-        exec,
-        storage,
-        client,
-        crypto,
-        held_citations,
-        app_kind,
-        local_id,
-        document_id,
-        doc_projection,
-        now_iso,
-    )?;
-    let msg = format!(
-        "document {document_id} peer refusal ({kind:?}) unresolved; queued edits remain unsent"
-    );
-    record_sync_failure(storage, app_kind, local_id, "peer_refusal", &msg, now_iso)?;
-    Err(SyncError::Protocol(msg))
 }
 
 /// Builds the current [`DocumentPullFrontier`] and optional sendable cursor.

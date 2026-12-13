@@ -155,7 +155,9 @@ fn canonicalize_change_value(change: &mut Value) {
     if let Some(obj) = change.as_object_mut()
         && let Some(deps) = obj.get_mut("deps").and_then(Value::as_array_mut)
     {
-        deps.sort_by(|a, b| a.as_str().unwrap_or("").cmp(b.as_str().unwrap_or("")));
+        tearleads_core::canonical::sort_stable_by(deps, |a, b| {
+            a.as_str().unwrap_or("").cmp(b.as_str().unwrap_or(""))
+        });
     }
 }
 
@@ -176,7 +178,7 @@ fn canonical_history_identity(
             for change in changes.iter_mut() {
                 canonicalize_change_value(change);
             }
-            changes.sort_by(|a, b| {
+            tearleads_core::canonical::sort_stable_by(changes, |a, b| {
                 let a_id = a.get("id").and_then(Value::as_str).unwrap_or("");
                 let b_id = b.get("id").and_then(Value::as_str).unwrap_or("");
                 a_id.cmp(b_id)
@@ -194,7 +196,7 @@ fn identity_of_cut(signed: &LoroDoc, meet: &VersionVector) -> Option<String> {
             spans.push(IdSpan::new(peer, 0, end));
         }
     }
-    spans.sort_by_key(|s| s.peer);
+    tearleads_core::canonical::sort_stable_by_key(&mut spans, |s| s.peer);
     let cut = signed.export(ExportMode::updates_in_range(spans)).ok()?;
     let prefix = LoroDoc::new();
     import_updates(&prefix, &[cut]).ok()?;

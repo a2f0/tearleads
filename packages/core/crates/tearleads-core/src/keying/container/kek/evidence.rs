@@ -117,7 +117,7 @@ impl TextIndex {
             .zip(0..)
             .filter_map(|(text, index)| Some((SortKey::from(text.as_string()?), index)))
             .collect();
-        order.sort();
+        crate::canonical::sort_stable(&mut order);
         Self(order)
     }
 

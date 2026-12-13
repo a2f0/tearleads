@@ -266,7 +266,9 @@ fn build_document_create_plan<R: RngPort + ?Sized>(
     let mut sorted_deps = target.dep_hashes.clone();
     // Canonical UTF-16 code-unit order matching `compareCanonicalStrings` in
     // `packages/crypto/src/primitives/canonicalOrdering.ts`.
-    sorted_deps.sort_by(|a, b| compare_canonical_strings(a, b));
+    tearleads_core::canonical::sort_stable_by(&mut sorted_deps, |a, b| {
+        compare_canonical_strings(a, b)
+    });
     sorted_deps.dedup();
     let signed_bundle = sign_document_content_key_bundle(
         rng,

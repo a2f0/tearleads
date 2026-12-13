@@ -164,13 +164,13 @@ fn build_root_grant_inputs(
         principal_heads.push(member.referenced_head_json());
         policy_refs.push(member.policy_ref_json());
     }
-    direct_grants.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut direct_grants, |a, b| {
         compare_canonical_strings(
             a.get("subjectId").and_then(Value::as_str).unwrap_or(""),
             b.get("subjectId").and_then(Value::as_str).unwrap_or(""),
         )
     });
-    principal_heads.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut principal_heads, |a, b| {
         compare_canonical_strings(
             a.get("principalId").and_then(Value::as_str).unwrap_or(""),
             b.get("principalId").and_then(Value::as_str).unwrap_or(""),
@@ -203,7 +203,7 @@ fn build_root_group_wraps<R: RngPort + ?Sized>(
             member,
         )?);
     }
-    wraps.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut wraps, |a, b| {
         compare_canonical_strings(
             a.get("recipientId").and_then(Value::as_str).unwrap_or(""),
             b.get("recipientId").and_then(Value::as_str).unwrap_or(""),
@@ -339,7 +339,7 @@ pub(super) fn sign_access_event<R: RngPort + ?Sized>(
         .map_err(|err| SyncError::Protocol(format!("invalid canonical event body: {err}")))?;
     let body_hash = hex_lower(&access_event_body_hash(&body_canon));
     let mut deps: Vec<String> = dependency_manifest_hashes.to_vec();
-    deps.sort();
+    tearleads_core::canonical::sort_stable(&mut deps);
     deps.dedup();
     let event_id = random_uuid_v4(rng)?;
     let unsigned = json!({

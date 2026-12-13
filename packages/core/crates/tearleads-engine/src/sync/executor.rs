@@ -9,6 +9,7 @@ use std::fmt;
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use zeroize::Zeroizing;
@@ -19,7 +20,7 @@ use super::document_sync_types::WriterKeyIdentity;
 use super::executor_chains::{
     TrustedUserChainHistory, register_chain_snapshot_signers, register_synced_chain_signers,
 };
-use super::executor_doc_pull::resolve_document_peer_id;
+use super::executor_doc_pull::resolve_document_peer_id_with_seed;
 pub use super::executor_types::{
     CreatedDocumentResult, SyncExecutorStats, VerifiedContainerProjection,
 };
@@ -38,14 +39,15 @@ pub struct DefaultSyncLaneExecutor {
     caller_keys: CallerUnwrapKeys,
     default_app_kind: String,
     peer_id: u64,
+    runtime_peer_seed: Option<Zeroizing<String>>,
     signer_public_keys: BTreeMap<WriterKeyIdentity, Vec<u8>>,
     trusted_chain_histories: BTreeMap<String, TrustedUserChainHistory>,
-    trusted_user_chains: BTreeMap<String, UserDeviceChain>,
+    trusted_user_chains: StringMap<UserDeviceChain>,
     user_targets: BTreeMap<String, UserEncryptionTarget>,
     group_policies: BTreeMap<String, GroupPrincipalPolicyRef>,
     known_container_keks: BTreeMap<String, Zeroizing<[u8; 32]>>,
     recovered_kek_log_epochs: BTreeMap<String, u32>,
-    removed_slot_states: BTreeMap<String, BTreeMap<String, RemovedSlotDetachState>>,
+    removed_slot_states: StringMap<BTreeMap<String, RemovedSlotDetachState>>,
     rejected_served_bindings: BTreeSet<(String, String, String)>,
     stats: SyncExecutorStats,
 }
@@ -85,14 +87,15 @@ impl DefaultSyncLaneExecutor {
             caller_keys,
             default_app_kind: default_app_kind.into(),
             peer_id,
+            runtime_peer_seed: None,
             signer_public_keys,
             trusted_chain_histories: BTreeMap::new(),
-            trusted_user_chains: BTreeMap::new(),
+            trusted_user_chains: StringMap::new(),
             user_targets: BTreeMap::new(),
             group_policies: BTreeMap::new(),
             known_container_keks: BTreeMap::new(),
             recovered_kek_log_epochs: BTreeMap::new(),
-            removed_slot_states: BTreeMap::new(),
+            removed_slot_states: StringMap::new(),
             rejected_served_bindings: BTreeSet::new(),
             stats: SyncExecutorStats::default(),
         }
@@ -214,14 +217,37 @@ impl DefaultSyncLaneExecutor {
         &self.default_app_kind
     }
 
+    /// Configures a runtime-scoped peer seed so document peer IDs match
+    /// `saveDocument` / `openDocumentSession` / TypeScript `crdtPeerSeed.ts`
+    /// (`JSON([runtimeSeed, userId, localId, ...optionalPeerSalt])`).
+    #[must_use]
+    pub fn with_runtime_peer_seed(mut self, runtime_peer_seed: impl Into<String>) -> Self {
+        self.set_runtime_peer_seed(Some(runtime_peer_seed.into()));
+        self
+    }
+
+    /// Sets or clears the runtime-scoped peer seed (zeroized on replace/drop).
+    pub fn set_runtime_peer_seed(&mut self, runtime_peer_seed: Option<String>) {
+        self.runtime_peer_seed = runtime_peer_seed
+            .filter(|s| !s.is_empty())
+            .map(Zeroizing::new);
+    }
+
+    /// Runtime-scoped peer seed when configured.
+    #[must_use]
+    pub fn runtime_peer_seed(&self) -> Option<&str> {
+        self.runtime_peer_seed.as_deref().map(String::as_str)
+    }
+
     /// Base Loro peer ID before any persisted per-document `peer_salt` rotation.
     #[must_use]
     pub const fn peer_id(&self) -> u64 {
         self.peer_id
     }
 
-    /// Resolves the effective Loro peer ID for `local_id`, honoring any durable
-    /// `documents.peer_salt` written by a prior `409` peer-refusal rebase.
+    /// Resolves the effective Loro peer ID for `local_id`, honoring
+    /// `runtime_peer_seed` (when configured) and any durable `documents.peer_salt`
+    /// written by a prior `409` peer-refusal rebase.
     ///
     /// # Errors
     /// Returns [`SyncError`] on SQLite read failure.
@@ -231,10 +257,11 @@ impl DefaultSyncLaneExecutor {
         app_kind: &str,
         local_id: &str,
     ) -> Result<u64, SyncError> {
-        resolve_document_peer_id(
+        resolve_document_peer_id_with_seed(
             storage,
             app_kind,
             local_id,
+            self.runtime_peer_seed(),
             self.peer_id,
             &self.author.signer_user_id,
         )
@@ -265,7 +292,12 @@ impl DefaultSyncLaneExecutor {
         )
     }
 
-    #[cfg(test)]
+    /// Verified user device-chain snapshot for `user_id`, if already synced.
+    #[must_use]
+    pub fn trusted_user_chain(&self, user_id: &str) -> Option<&UserDeviceChain> {
+        self.trusted_user_chains.get(user_id)
+    }
+
     pub(super) const fn trusted_chain_histories(
         &self,
     ) -> &BTreeMap<String, TrustedUserChainHistory> {

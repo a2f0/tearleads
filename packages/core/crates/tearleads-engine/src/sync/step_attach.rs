@@ -1,0 +1,224 @@
+//! Explicit resumable step-phase state machine for `AttachmentSync`
+//! ([`AttachmentSyncStepMachine`]): verified projection + KEK hydration,
+//! pending upload/bind, removed-slot detach reconciliation, and verified
+//! Loro-driven attachment hydration.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use serde_json::Value;
+use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+
+use super::SyncError;
+use super::executor_keys::build_attachment_access_material;
+use super::step_attach_detach::DetachRemovedSlotsStep;
+use super::step_attach_hydrate::HydrateAttachmentsStep;
+use super::step_attach_hydrate_download::HydrateDownloadLimits;
+pub use super::step_attach_hydrate_download::MAX_HYDRATE_BLOB_BYTES;
+use super::step_attach_upload::UploadPendingAttachmentsStep;
+use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use super::step_key_logs::HydrateContainerKeksStep;
+use super::step_projection::FetchVerifiedProjectionStep;
+
+enum AttachPhase {
+    Init,
+    FetchInitialProjection(Box<FetchVerifiedProjectionStep>),
+    HydrateInitialKeks {
+        doc_projection: Value,
+        sub: Box<HydrateContainerKeksStep>,
+    },
+    UploadPending(Box<UploadPendingAttachmentsStep>),
+    DetachRemoved(Box<DetachRemovedSlotsStep>),
+    HydrateMissing(Box<HydrateAttachmentsStep>),
+    Done,
+}
+
+/// Resumable step-phase state machine for one `AttachmentSync` lane pass.
+pub struct AttachmentSyncStepMachine {
+    local_id: String,
+    document_id: String,
+    warmed_users: BTreeSet<String>,
+    download_limits: HydrateDownloadLimits,
+    phase: AttachPhase,
+}
+
+impl fmt::Debug for AttachmentSyncStepMachine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AttachmentSyncStepMachine")
+            .field("local_id", &self.local_id)
+            .field("document_id", &self.document_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AttachmentSyncStepMachine {
+    /// Creates a new resumable `AttachmentSync` step machine for `(local_id, document_id)`.
+    #[must_use]
+    pub fn new(local_id: impl Into<String>, document_id: impl Into<String>) -> Self {
+        Self {
+            local_id: local_id.into(),
+            document_id: document_id.into(),
+            warmed_users: BTreeSet::new(),
+            download_limits: HydrateDownloadLimits::default(),
+            phase: AttachPhase::Init,
+        }
+    }
+
+    /// Configures the upper bound in bytes for total downloaded blob size on
+    /// constrained hosts (e.g. browser OPFS `256 MiB` blob limit).
+    #[must_use]
+    pub const fn with_max_download_bytes(mut self, max_bytes: u64) -> Self {
+        self.download_limits.max_download_bytes = Some(max_bytes);
+        self
+    }
+
+    /// Configures the upper bound in bytes for unranged single-GET API blob
+    /// downloads (e.g. `GET /blobs/{id}/bytes` across the WASM HTTP bridge).
+    #[must_use]
+    pub const fn with_max_unranged_download_bytes(mut self, max_bytes: u64) -> Self {
+        self.download_limits.unranged_byte_cap = Some(max_bytes);
+        self
+    }
+
+    /// Configures the per-request byte chunk size for HTTP `Range` downloads
+    /// from signed object-storage URLs (defaults to `8 MiB`).
+    #[must_use]
+    pub const fn with_range_chunk_bytes(mut self, chunk_bytes: u64) -> Self {
+        self.download_limits.range_chunk_bytes = if chunk_bytes == 0 { 1 } else { chunk_bytes };
+        self
+    }
+
+    /// Advances the machine until the next HTTP boundary or completion.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
+    /// crypto failure, blob I/O error, or SQLite error.
+    pub fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        loop {
+            if let Some(progress) = self.step_phase(deps, incoming.take())? {
+                return Ok(progress);
+            }
+        }
+    }
+
+    fn step_init<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        if get_document_purge_checkpoint(deps.storage, &self.document_id)?.is_some() {
+            return Err(SyncError::Protocol(format!(
+                "refusing attachment sync for terminally purged document {}",
+                self.document_id
+            )));
+        }
+        self.phase = AttachPhase::FetchInitialProjection(Box::new(
+            FetchVerifiedProjectionStep::document(self.document_id.clone()),
+        ));
+        Ok(None)
+    }
+
+    fn step_phase<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        match std::mem::replace(&mut self.phase, AttachPhase::Done) {
+            AttachPhase::Init => self.step_init(deps),
+            AttachPhase::FetchInitialProjection(mut sub) => {
+                match sub.step(deps, incoming, &mut self.warmed_users)? {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.phase = AttachPhase::FetchInitialProjection(sub);
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(proj) => {
+                        let sub =
+                            Box::new(HydrateContainerKeksStep::new(proj.clone(), false, false));
+                        self.phase = AttachPhase::HydrateInitialKeks {
+                            doc_projection: proj,
+                            sub,
+                        };
+                        Ok(None)
+                    }
+                }
+            }
+            AttachPhase::HydrateInitialKeks {
+                doc_projection,
+                mut sub,
+            } => match sub.step(deps, incoming)? {
+                SyncStepProgress::NeedHttp(req) => {
+                    self.phase = AttachPhase::HydrateInitialKeks {
+                        doc_projection,
+                        sub,
+                    };
+                    Ok(Some(SyncStepProgress::NeedHttp(req)))
+                }
+                SyncStepProgress::Done(()) => {
+                    let access =
+                        build_attachment_access_material(&doc_projection, &self.document_id)?;
+                    self.phase =
+                        AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::new(
+                            self.local_id.clone(),
+                            self.document_id.clone(),
+                            doc_projection,
+                            access,
+                        )));
+                    Ok(None)
+                }
+            },
+            AttachPhase::UploadPending(mut sub) => {
+                match sub.step(deps, incoming, &mut self.warmed_users)? {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.phase = AttachPhase::UploadPending(sub);
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(out) => {
+                        let next = DetachRemovedSlotsStep::new(
+                            self.local_id.clone(),
+                            self.document_id.clone(),
+                            out.doc_projection,
+                            out.access,
+                        );
+                        self.phase = AttachPhase::DetachRemoved(Box::new(next));
+                        Ok(None)
+                    }
+                }
+            }
+            AttachPhase::DetachRemoved(mut sub) => {
+                match sub.step(deps, incoming, &mut self.warmed_users)? {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.phase = AttachPhase::DetachRemoved(sub);
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(proj) => {
+                        let next = HydrateAttachmentsStep::new(
+                            self.local_id.clone(),
+                            self.document_id.clone(),
+                            proj,
+                            self.download_limits,
+                        );
+                        self.phase = AttachPhase::HydrateMissing(Box::new(next));
+                        Ok(None)
+                    }
+                }
+            }
+            AttachPhase::HydrateMissing(mut sub) => {
+                match sub.step(deps, incoming, &mut self.warmed_users)? {
+                    SyncStepProgress::NeedHttp(req) => {
+                        self.phase = AttachPhase::HydrateMissing(sub);
+                        Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    SyncStepProgress::Done(()) => {
+                        deps.exec.stats_mut().incr_attachment_sync();
+                        Ok(Some(SyncStepProgress::Done(())))
+                    }
+                }
+            }
+            AttachPhase::Done => Ok(Some(SyncStepProgress::Done(()))),
+        }
+    }
+}

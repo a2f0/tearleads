@@ -122,7 +122,7 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
         .iter()
         .map(|c| c.manifest_hash.clone())
         .collect();
-    dep_hashes.sort();
+    tearleads_core::canonical::sort_stable(&mut dep_hashes);
     dep_hashes.dedup();
 
     let (event_json, event_hash) = sign_access_event(

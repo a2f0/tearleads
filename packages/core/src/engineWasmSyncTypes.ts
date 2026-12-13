@@ -1,5 +1,6 @@
 import type {
   EngineRemoteAuthWorkflowInput,
+  EngineRemoteContainerMutationBaseInput,
   EngineRemoteContainerMutationInput,
   EngineRemoteOrgWorkflowInput,
   EngineRemoteRootAdminInput,
@@ -25,6 +26,14 @@ export interface EngineWasmSyncSessionInput {
   readonly token: string;
   readonly issuedAtMs: number;
   readonly loginWsTicket?: EngineWasmSyncLoginWsTicket;
+}
+
+export interface EngineWasmSyncCredentialsInput
+  extends Omit<
+    EngineRemoteContainerMutationBaseInput,
+    "claimToken" | "nowIso"
+  > {
+  readonly runtimePeerSeed?: string;
 }
 
 export interface EngineWasmSyncHttpHeader {
@@ -226,6 +235,7 @@ export type EngineWasmSyncWorkflowResult =
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
   readonly authenticated: boolean;
+  readonly credentialsInstalled: boolean;
   readonly realtimeState: EngineWasmRealtimeState;
   readonly treeReady: boolean;
   readonly pendingHttpRequestId: number | null;
@@ -239,6 +249,9 @@ export interface EngineWasmSyncStatus {
 export interface EngineWasmSyncMethods {
   syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
   syncSetSession(session: EngineWasmSyncSessionInput): EngineWasmSyncStatus;
+  syncInstallCredentials(
+    credentials: EngineWasmSyncCredentialsInput,
+  ): EngineWasmSyncStatus;
   syncRequestCrawl(options?: {
     readonly parentId?: string;
     readonly containerId?: string;

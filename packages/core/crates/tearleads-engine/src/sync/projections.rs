@@ -165,7 +165,7 @@ fn merge_used_citations(dst: &mut UsedHeldCitations, src: UsedHeldCitations) {
         .extend(src.directory_state_hashes);
 }
 
-fn evict_cited_or_clear(resp: &Value, held: &mut HeldProjectionCitations) {
+pub(super) fn evict_cited_or_clear(resp: &Value, held: &mut HeldProjectionCitations) {
     let mut cited = UsedHeldCitations::default();
     if let Some(omitted) = resp.get("omittedBundles").and_then(Value::as_array) {
         for h in omitted.iter().filter_map(Value::as_str) {
@@ -232,14 +232,108 @@ fn collect_kek_level_digests(resp: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-struct KeyLogSpec<'a> {
-    label: &'a str,
-    base_path: String,
-    id_field: &'a str,
-    expected_id: &'a str,
-    epoch_field: &'a str,
-    keyring_field: &'a str,
-    max_wraps: Option<usize>,
+pub(super) struct KeyLogSpec<'a> {
+    pub(super) label: &'a str,
+    pub(super) base_path: String,
+    pub(super) id_field: &'a str,
+    pub(super) expected_id: &'a str,
+    pub(super) epoch_field: &'a str,
+    pub(super) keyring_field: &'a str,
+    pub(super) max_wraps: Option<usize>,
+}
+
+pub(super) fn build_key_log_path(
+    base_path: &str,
+    after_key_epoch: Option<u32>,
+    keyring_for_epoch: Option<u32>,
+) -> String {
+    let mut params = Vec::new();
+    if let Some(after) = after_key_epoch {
+        params.push(format!("afterKeyEpoch={after}"));
+    }
+    if let Some(kr) = keyring_for_epoch {
+        params.push(format!("keyringForEpoch={kr}"));
+    }
+    if params.is_empty() {
+        base_path.to_owned()
+    } else {
+        format!("{base_path}?{}", params.join("&"))
+    }
+}
+
+pub(super) fn parse_key_log_page(
+    spec: &KeyLogSpec<'_>,
+    resp: &Value,
+    last_epoch: &mut u32,
+    keyrings_seen: &mut usize,
+    all_epochs: &mut Vec<Value>,
+) -> Result<bool, SyncError> {
+    if resp.get(spec.id_field).and_then(Value::as_str) != Some(spec.expected_id) {
+        return Err(SyncError::Protocol(format!(
+            "{} response {} mismatch",
+            spec.label, spec.id_field
+        )));
+    }
+    let epochs = resp
+        .get("epochs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::Protocol(format!("{} missing epochs", spec.label)))?;
+    if epochs.len() > KEY_LOG_PAGE_LIMIT {
+        return Err(SyncError::Protocol(format!(
+            "{} page exceeds limit",
+            spec.label
+        )));
+    }
+    for entry in epochs {
+        let raw_ep = entry
+            .get(spec.epoch_field)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                SyncError::Protocol(format!("{} missing {}", spec.label, spec.epoch_field))
+            })?;
+        let ep = u32::try_from(raw_ep)
+            .map_err(|_| SyncError::Protocol(format!("{} epoch exceeds u32", spec.label)))?;
+        if ep == 0 || ep <= *last_epoch {
+            return Err(SyncError::Protocol(format!(
+                "{} epochs must be strictly increasing",
+                spec.label
+            )));
+        }
+        if entry.get(spec.keyring_field).is_some_and(|v| !v.is_null()) {
+            *keyrings_seen += 1;
+        }
+        if let Some(limit) = spec.max_wraps
+            && let Some(wraps) = entry.get("wraps").and_then(Value::as_array)
+            && wraps.len() > limit
+        {
+            return Err(SyncError::Protocol(format!(
+                "{} epoch exceeds max wraps ({limit})",
+                spec.label
+            )));
+        }
+        *last_epoch = ep;
+        all_epochs.push(entry.clone());
+    }
+    if *keyrings_seen > 1 {
+        return Err(SyncError::Protocol(format!(
+            "{} contains more than one keyring across pages",
+            spec.label
+        )));
+    }
+    let has_more = resp
+        .get("hasMore")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| SyncError::Protocol(format!("{} missing hasMore", spec.label)))?;
+    if !has_more {
+        return Ok(false);
+    }
+    if epochs.is_empty() {
+        return Err(SyncError::Protocol(format!(
+            "{} returned hasMore: true with empty page",
+            spec.label
+        )));
+    }
+    Ok(true)
 }
 
 fn fetch_key_log_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
@@ -254,83 +348,17 @@ fn fetch_key_log_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     let mut keyrings_seen = 0_usize;
 
     for _ in 0..MAX_KEY_LOG_PAGES {
-        let mut params = Vec::new();
-        if let Some(after) = cursor {
-            params.push(format!("afterKeyEpoch={after}"));
-        }
-        if let Some(kr) = keyring_for_epoch {
-            params.push(format!("keyringForEpoch={kr}"));
-        }
-        let path = if params.is_empty() {
-            spec.base_path.clone()
-        } else {
-            format!("{}?{}", spec.base_path, params.join("&"))
-        };
+        let path = build_key_log_path(&spec.base_path, cursor, keyring_for_epoch);
         let resp = client.get_json(&path, true)?;
-        if resp.get(spec.id_field).and_then(Value::as_str) != Some(spec.expected_id) {
-            return Err(SyncError::Protocol(format!(
-                "{} response {} mismatch",
-                spec.label, spec.id_field
-            )));
-        }
-        let epochs = resp
-            .get("epochs")
-            .and_then(Value::as_array)
-            .ok_or_else(|| SyncError::Protocol(format!("{} missing epochs", spec.label)))?;
-        if epochs.len() > KEY_LOG_PAGE_LIMIT {
-            return Err(SyncError::Protocol(format!(
-                "{} page exceeds limit",
-                spec.label
-            )));
-        }
-        for entry in epochs {
-            let raw_ep = entry
-                .get(spec.epoch_field)
-                .and_then(Value::as_u64)
-                .ok_or_else(|| {
-                    SyncError::Protocol(format!("{} missing {}", spec.label, spec.epoch_field))
-                })?;
-            let ep = u32::try_from(raw_ep)
-                .map_err(|_| SyncError::Protocol(format!("{} epoch exceeds u32", spec.label)))?;
-            if ep == 0 || ep <= last_epoch {
-                return Err(SyncError::Protocol(format!(
-                    "{} epochs must be strictly increasing",
-                    spec.label
-                )));
-            }
-            if entry.get(spec.keyring_field).is_some_and(|v| !v.is_null()) {
-                keyrings_seen += 1;
-            }
-            if let Some(limit) = spec.max_wraps
-                && let Some(wraps) = entry.get("wraps").and_then(Value::as_array)
-                && wraps.len() > limit
-            {
-                return Err(SyncError::Protocol(format!(
-                    "{} epoch exceeds max wraps ({limit})",
-                    spec.label
-                )));
-            }
-            last_epoch = ep;
-            all_epochs.push(entry.clone());
-        }
-        if keyrings_seen > 1 {
-            return Err(SyncError::Protocol(format!(
-                "{} contains more than one keyring across pages",
-                spec.label
-            )));
-        }
-        let has_more = resp
-            .get("hasMore")
-            .and_then(Value::as_bool)
-            .ok_or_else(|| SyncError::Protocol(format!("{} missing hasMore", spec.label)))?;
+        let has_more = parse_key_log_page(
+            spec,
+            &resp,
+            &mut last_epoch,
+            &mut keyrings_seen,
+            &mut all_epochs,
+        )?;
         if !has_more {
             return Ok(all_epochs);
-        }
-        if epochs.is_empty() {
-            return Err(SyncError::Protocol(format!(
-                "{} returned hasMore: true with empty page",
-                spec.label
-            )));
         }
         cursor = Some(last_epoch);
     }

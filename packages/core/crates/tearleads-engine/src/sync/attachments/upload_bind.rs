@@ -25,19 +25,20 @@ use super::wire_types::{
     is_refused_carried_bind,
 };
 
-pub(super) struct PreparedBindEnvelope {
-    pub(super) base_body: Map<String, Value>,
-    pub(super) binding_id: String,
-    pub(super) blob_id: String,
-    pub(super) document_id: String,
-    pub(super) slot_id: String,
-    pub(super) expected_binding_id: Option<String>,
-    pub(super) document_manifest_hash: String,
-    pub(super) blob_access_manifest_hash: String,
-    pub(super) target_hash: String,
-    pub(super) content_key_epoch: u32,
-    pub(super) event_hash: String,
-    pub(super) write_header_hash: String,
+#[derive(Debug)]
+pub(crate) struct PreparedBindEnvelope {
+    pub(crate) base_body: Map<String, Value>,
+    pub(crate) binding_id: String,
+    pub(crate) blob_id: String,
+    pub(crate) document_id: String,
+    pub(crate) slot_id: String,
+    pub(crate) expected_binding_id: Option<String>,
+    pub(crate) document_manifest_hash: String,
+    pub(crate) blob_access_manifest_hash: String,
+    pub(crate) target_hash: String,
+    pub(crate) content_key_epoch: u32,
+    pub(crate) event_hash: String,
+    pub(crate) write_header_hash: String,
 }
 
 fn prepare_bind_targets_and_manifest(
@@ -63,13 +64,13 @@ fn prepare_bind_targets_and_manifest(
         .iter()
         .map(|t| t.container_manifest_hash.clone())
         .collect();
-    linked_cm.sort();
+    tearleads_core::canonical::sort_stable(&mut linked_cm);
     linked_cm.dedup();
     let mut linked_ke: Vec<String> = targets
         .iter()
         .map(|t| t.container_key_epoch_id.clone())
         .collect();
-    linked_ke.sort();
+    tearleads_core::canonical::sort_stable(&mut linked_ke);
     linked_ke.dedup();
     let manifest_hash = compute_blob_access_manifest_hash(&json!({
         "version": 1,
@@ -85,7 +86,7 @@ fn prepare_bind_targets_and_manifest(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
+pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
     rng: &mut R,
     signer: &AttachmentEventSigner<'_>,
     access: &AttachmentAccessMaterial,
@@ -253,7 +254,7 @@ where
     Ok(BindLoopOutcome::DocumentChangedExhausted)
 }
 
-fn assert_bind_ack_matches(
+pub(crate) fn assert_bind_ack_matches(
     ack: &BlobAttachmentBindAck,
     env: &PreparedBindEnvelope,
 ) -> Result<(), SyncError> {

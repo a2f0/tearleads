@@ -3,8 +3,11 @@
 
 use loro::LoroDoc;
 use serde_json::{Map, Value, json};
-use tearleads_client::repos::attachments::upsert_attachment_blob_projection;
+use tearleads_client::repos::attachments::{
+    list_pending_attachments, upsert_attachment_blob_projection,
+};
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
+use tearleads_client::repos::document_runtime::restore_attachment_slots;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
     list_document_projections_in_container, replace_document_container_links, upsert_document,
@@ -17,12 +20,14 @@ use tearleads_engine::crdt::document_shape::{
     read_document_kind, read_document_text, read_raw_structured_fields,
 };
 use tearleads_engine::crdt::{
-    create_document_with_peer_id, derive_peer_id, encode_base64, encode_encoded_version_vector,
+    create_document_with_peer_id, encode_base64, encode_encoded_version_vector,
     encode_version_vector, export_updates_since, merge_version_vectors,
 };
 use tearleads_engine::materializer::{
     DocumentMaterializationInput, materialize_document_projections,
 };
+use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
+use tearleads_engine::sync::derive_record_peer_id as engine_derive_record_peer_id;
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroize as _;
@@ -48,18 +53,8 @@ pub(crate) fn derive_record_peer_id(
     local_id: &str,
     peer_salt: Option<&str>,
 ) -> Result<u64, (&'static str, String)> {
-    let mut parts = Vec::with_capacity(4);
-    parts.push(runtime_seed);
-    parts.push(user_id.unwrap_or(""));
-    parts.push(local_id);
-    if let Some(salt) = peer_salt {
-        parts.push(salt);
-    }
-    let mut seed_json = serde_json::to_string(&parts)
-        .map_err(|e| ("crdt_error", format!("failed to serialize peer seed: {e}")))?;
-    let peer_id = derive_peer_id(seed_json.as_bytes());
-    seed_json.zeroize();
-    Ok(peer_id)
+    engine_derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)
+        .map_err(|e| ("crdt_error", e.to_string()))
 }
 
 fn load_or_init_document<H: EngineHostCallbacks>(
@@ -96,12 +91,17 @@ fn load_or_init_document<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId")?;
+    let user_id = opt_str(params, "userId")?.or_else(|| {
+        state
+            .sync
+            .as_ref()
+            .map(|r| r.engine.config().user_id.as_str())
+    });
     let document_kind = opt_str(params, "documentKind")?.unwrap_or("note");
     let container_id = opt_str(params, "containerId")?;
     let organization_id = opt_str(params, "organizationId")?;
@@ -159,36 +159,35 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         now_iso.clone(),
     );
 
-    let summary = run_in_savepoint(&mut storage, "engine_wasm_save_doc", |tx| {
-        let _ = upsert_document(tx, &doc_record)?;
-        append_history_updates(tx, std::slice::from_ref(&history_update))?;
-        let mat = materialize_document_projections(
-            tx,
-            &doc,
-            &DocumentMaterializationInput {
-                local_id,
-                document_id: doc_record.document_id.as_deref(),
-                container_id: effective_primary,
-                organization_id,
-                icon,
-                updated_at: &now_iso,
-            },
-        )
-        .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
-        if let Some(cid) = container_id {
-            let mut links = existing_links.clone();
-            if !links.iter().any(|existing_cid| existing_cid == cid) {
-                links.push(cid.to_owned());
-            }
-            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
-            replace_document_container_links(tx, local_id, &link_refs, &now_iso)?;
-        }
-        for att in &attachments_meta {
-            upsert_attachment_blob_projection(tx, att)?;
-        }
-        Ok(mat)
-    })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    let summary = persist_saved_document(
+        &mut storage,
+        &PersistSavedDocumentInput {
+            doc: &doc,
+            doc_record: &doc_record,
+            history_update: &history_update,
+            attachments_meta: &attachments_meta,
+            effective_primary,
+            container_id,
+            existing_links: &existing_links,
+            organization_id,
+            icon,
+            now_iso: &now_iso,
+        },
+    )?;
+
+    let doc_id = doc_record.document_id.as_deref();
+    let live_slot_ids: Vec<String> = list_document_attachments(&doc)
+        .into_iter()
+        .map(|a| a.slot_id)
+        .collect();
+    auto_enqueue_document_sync(
+        state,
+        &mut storage,
+        local_id,
+        doc_id,
+        &live_slot_ids,
+        !attachments_meta.is_empty(),
+    );
 
     Ok(json!({
         "localId": local_id,
@@ -202,6 +201,107 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         "contactProjected": summary.contact_projected,
         "contactChanged": summary.slice_changes.contact,
     }))
+}
+
+struct PersistSavedDocumentInput<'a> {
+    doc: &'a loro::LoroDoc,
+    doc_record: &'a tearleads_client::repos::documents::DocumentRecord,
+    history_update: &'a tearleads_client::repos::history::DocumentHistoryUpdate,
+    attachments_meta: &'a [tearleads_client::repos::attachments::AttachmentBlobProjectionRecord],
+    effective_primary: Option<&'a str>,
+    container_id: Option<&'a str>,
+    existing_links: &'a [String],
+    organization_id: Option<&'a str>,
+    icon: Option<&'a str>,
+    now_iso: &'a str,
+}
+
+fn persist_saved_document<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    input: &PersistSavedDocumentInput<'_>,
+) -> Result<tearleads_engine::materializer::DocumentMaterializationSummary, (&'static str, String)>
+{
+    let local_id = input.doc_record.local_id.as_str();
+    run_in_savepoint(storage, "engine_wasm_save_doc", |tx| {
+        let _ = upsert_document(tx, input.doc_record)?;
+        append_history_updates(tx, std::slice::from_ref(input.history_update))?;
+        let mat = materialize_document_projections(
+            tx,
+            input.doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: input.doc_record.document_id.as_deref(),
+                container_id: input.effective_primary,
+                organization_id: input.organization_id,
+                icon: input.icon,
+                updated_at: input.now_iso,
+            },
+        )
+        .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
+        if let Some(cid) = input.container_id {
+            let mut links = input.existing_links.to_vec();
+            if !links.iter().any(|existing_cid| existing_cid == cid) {
+                links.push(cid.to_owned());
+            }
+            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+            replace_document_container_links(tx, local_id, &link_refs, input.now_iso)?;
+        }
+        for att in input.attachments_meta {
+            upsert_attachment_blob_projection(tx, att)?;
+        }
+        Ok(mat)
+    })
+    .map_err(|e| ("repo_error", e.to_string()))
+}
+
+/// Derives from durable SQLite + current Loro attachment slots whether
+/// `AttachmentSync` has outbound work to do (pending local uploads or recorded
+/// server slots removed from Loro). Deliberately skipped/unhydrated remote
+/// slots are excluded so later text saves do not re-trigger no-op syncs.
+pub(crate) fn has_durable_attachment_work<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    live_slot_ids: &[String],
+) -> bool {
+    if list_pending_attachments(storage, local_id).is_ok_and(|rows| !rows.is_empty()) {
+        return true;
+    }
+    restore_attachment_slots(storage, app_kind, local_id, document_id).is_ok_and(|recorded| {
+        recorded
+            .iter()
+            .any(|s| !live_slot_ids.iter().any(|l| l == s))
+    })
+}
+
+/// Best-effort post-commit sync enqueue. Never fails an already-committed
+/// SQLite write; inspects durable attachment state so removals and staged
+/// uploads survive `closeDocumentSession` and worker restarts.
+pub(crate) fn auto_enqueue_document_sync<H: EngineHostCallbacks>(
+    state: &mut WasmEngineState,
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+    document_id: Option<&str>,
+    live_slot_ids: &[String],
+    attachment_touched: bool,
+) {
+    let Some(ref mut sync) = state.sync else {
+        return;
+    };
+    if sync.engine.lifecycle() != SyncEngineLifecycle::Active {
+        return;
+    }
+    let Some(doc_id) = document_id else {
+        return;
+    };
+    let app_kind = sync.engine.config().app_kind.clone();
+    sync.request_document_sync(local_id.to_owned(), doc_id.to_owned());
+    if attachment_touched
+        || has_durable_attachment_work(storage, &app_kind, local_id, doc_id, live_slot_ids)
+    {
+        sync.request_attachment_sync(local_id.to_owned(), doc_id.to_owned());
+    }
 }
 
 pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(

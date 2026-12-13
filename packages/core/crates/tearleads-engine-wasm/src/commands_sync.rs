@@ -12,8 +12,10 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
-use crate::session_state::{WasmEngineState, decode_blob_key_params};
-use crate::sync_effects::decode_http_response;
+use crate::session_state::{InstalledBlobEncryption, WasmEngineState, decode_blob_key_params};
+use crate::sync_effects::{
+    MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
+};
 use crate::sync_runtime::WasmSyncRuntime;
 
 fn req_u64(params: &Value, field: &str) -> Result<u64, (&'static str, String)> {
@@ -34,6 +36,23 @@ fn require_sync(
             "sync runtime is not initialized; call syncInit first".to_owned(),
         )
     })
+}
+
+fn split_sync(
+    state: &mut WasmEngineState,
+) -> Result<(&mut WasmSyncRuntime, Option<&InstalledBlobEncryption>), (&'static str, String)> {
+    let WasmEngineState {
+        ref blob_encryption,
+        ref mut sync,
+        ..
+    } = *state;
+    let runtime = sync.as_mut().ok_or_else(|| {
+        (
+            "sync_not_initialized",
+            "sync runtime is not initialized; call syncInit first".to_owned(),
+        )
+    })?;
+    Ok((runtime, blob_encryption.as_ref()))
 }
 
 pub(crate) fn cmd_install_blob_key(
@@ -128,7 +147,8 @@ pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
-    Ok(require_sync(state)?.step(host))
+    let (runtime, blob_enc) = split_sync(state)?;
+    Ok(runtime.step(host, blob_enc))
 }
 
 pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
@@ -137,11 +157,16 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
-    let runtime = require_sync(state)?;
-    match decode_http_response(params) {
-        Ok(response) => Ok(runtime.deliver_http(host, request_id, Ok(response))),
+    let (runtime, blob_enc) = split_sync(state)?;
+    let max_body_bytes = if runtime.driver.is_attachment_sync_request(request_id) {
+        MAX_SYNC_HTTP_BLOB_BODY_BYTES
+    } else {
+        MAX_SYNC_HTTP_BODY_BYTES
+    };
+    match decode_http_response(params, max_body_bytes) {
+        Ok(response) => Ok(runtime.deliver_http(host, blob_enc, request_id, Ok(response))),
         Err((_code, message)) => {
-            Ok(runtime.deliver_http(host, request_id, Err(PortError::Io(message))))
+            Ok(runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message))))
         }
     }
 }
@@ -153,14 +178,16 @@ pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
     let message = req_str(params, "message")?.to_owned();
-    Ok(require_sync(state)?.deliver_http(host, request_id, Err(PortError::Io(message))))
+    let (runtime, blob_enc) = split_sync(state)?;
+    Ok(runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message))))
 }
 
 pub(crate) fn cmd_sync_ws_open<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
-    require_sync(state)?.on_ws_open(host)
+    let (runtime, blob_enc) = split_sync(state)?;
+    runtime.on_ws_open(host, blob_enc)
 }
 
 pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
@@ -172,7 +199,8 @@ pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
         .get("text")
         .and_then(Value::as_str)
         .ok_or_else(|| ("invalid_params", "missing string field 'text'".to_owned()))?;
-    require_sync(state)?.on_ws_frame(host, text)
+    let (runtime, blob_enc) = split_sync(state)?;
+    runtime.on_ws_frame(host, blob_enc, text)
 }
 
 pub(crate) fn cmd_sync_ws_close<H: EngineHostCallbacks>(
@@ -202,7 +230,8 @@ pub(crate) fn cmd_sync_timer<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let timer_id = req_u64(params, "timerId")?;
-    Ok(require_sync(state)?.on_timer(host, timer_id))
+    let (runtime, blob_enc) = split_sync(state)?;
+    Ok(runtime.on_timer(host, blob_enc, timer_id))
 }
 
 pub(crate) fn cmd_sync_logout<H: EngineHostCallbacks>(

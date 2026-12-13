@@ -58,7 +58,9 @@ impl<'a> CanonicalObject<'a> {
     pub fn from_entries(
         mut entries: Vec<(Cow<'a, str>, CanonicalJson<'a>)>,
     ) -> Result<Self, KeyingVerificationError> {
-        entries.sort_unstable_by(|left, right| compare_canonical_strings(&left.0, &right.0));
+        crate::canonical::sort_stable_by(&mut entries, |left, right| {
+            compare_canonical_strings(&left.0, &right.0)
+        });
         let repeats = entries
             .windows(2)
             .any(|pair| matches!(pair, [left, right] if left.0 == right.0));

@@ -3,7 +3,7 @@
 //! (`SyncLaneConcurrency.tla`: `BoundedWorkers`, `ExclusiveLane`,
 //! `StructuralBarrier`, `BackoffIsLocal`, `TrailingRequestSurvives`).
 
-use std::collections::BTreeMap;
+use tearleads_core::canonical::StringMap;
 
 use tearleads_client::sync::lane::{
     CoordinatorLaneInput, SyncLanePhase, SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun,
@@ -117,7 +117,7 @@ impl ScheduledLane {
 /// Deterministic coordinator lane scheduler wrapping `select_coordinator_lane`.
 #[derive(Debug, Default, Clone)]
 pub struct SyncLaneScheduler {
-    lanes: BTreeMap<String, ScheduledLane>,
+    lanes: StringMap<ScheduledLane>,
     next_registration_index: u64,
     next_run_order: u64,
     next_token: u64,
@@ -129,7 +129,7 @@ impl SyncLaneScheduler {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            lanes: BTreeMap::new(),
+            lanes: StringMap::new(),
             next_registration_index: 1,
             next_run_order: 1,
             next_token: 1,
@@ -190,52 +190,63 @@ impl SyncLaneScheduler {
     /// Registers `kind` if absent (updating `kind` if refreshed) and queues an immediate pass.
     pub fn request_immediate(&mut self, kind: SyncLaneKind, priority_override: Option<f64>) {
         let default_prio = priority_override.unwrap_or_else(|| kind.default_priority());
-        let entry = self.get_or_insert_lane(kind, default_prio);
-        if let Some(p) = priority_override {
-            entry.priority = p;
+        if let Some(entry) = self.get_or_insert_lane(kind, default_prio) {
+            if let Some(p) = priority_override {
+                entry.priority = p;
+            }
+            entry.request =
+                transition_sync_lane_request(entry.request, SyncLaneRequestEvent::Request);
         }
-        entry.request = transition_sync_lane_request(entry.request, SyncLaneRequestEvent::Request);
     }
 
     /// Schedules a delayed pass for `kind` no earlier than `not_before_at_ms`.
     pub fn request_after(&mut self, kind: SyncLaneKind, not_before_at_ms: u64) {
         let default_prio = kind.default_priority();
-        let entry = self.get_or_insert_lane(kind, default_prio);
-        #[allow(clippy::cast_precision_loss)]
-        let ts = not_before_at_ms as f64;
-        entry.request = transition_sync_lane_request(
-            entry.request,
-            SyncLaneRequestEvent::RequestAfter {
-                not_before_at_ms: ts,
-            },
-        );
+        if let Some(entry) = self.get_or_insert_lane(kind, default_prio) {
+            #[allow(clippy::cast_precision_loss)]
+            let ts = not_before_at_ms as f64;
+            entry.request = transition_sync_lane_request(
+                entry.request,
+                SyncLaneRequestEvent::RequestAfter {
+                    not_before_at_ms: ts,
+                },
+            );
+        }
     }
 
-    fn get_or_insert_lane(&mut self, kind: SyncLaneKind, default_prio: f64) -> &mut ScheduledLane {
+    fn get_or_insert_lane(
+        &mut self,
+        kind: SyncLaneKind,
+        default_prio: f64,
+    ) -> Option<&mut ScheduledLane> {
         let key = kind.key();
-        let entry = self.lanes.entry(key).or_insert_with(|| {
+        if !self.lanes.contains_key(&key) {
             let reg = self.next_registration_index;
             self.next_registration_index = self.next_registration_index.saturating_add(1);
-            ScheduledLane {
-                kind: kind.clone(),
-                run: SyncLaneRun::Idle,
-                request: SyncLaneRequest::None,
-                priority: default_prio,
-                last_run_order: 0,
-                registration_index: reg,
-                consecutive_failures: 0,
-                backoff_until_ms: None,
-            }
-        });
+            let _ = self.lanes.insert(
+                key.clone(),
+                ScheduledLane {
+                    kind: kind.clone(),
+                    run: SyncLaneRun::Idle,
+                    request: SyncLaneRequest::None,
+                    priority: default_prio,
+                    last_run_order: 0,
+                    registration_index: reg,
+                    consecutive_failures: 0,
+                    backoff_until_ms: None,
+                },
+            );
+        }
+        let entry = self.lanes.get_mut(&key)?;
         entry.kind = kind;
-        entry
+        Some(entry)
     }
 
     /// Advances backoff timers and delayed requests that are due at `now_ms`.
     pub fn expire_timers(&mut self, now_ms: u64) {
         #[allow(clippy::cast_precision_loss)]
         let now_f64 = now_ms as f64;
-        for lane in self.lanes.values_mut() {
+        for lane in self.lanes.values_mut_unordered() {
             if let (SyncLaneRun::BackingOff { token }, Some(until)) =
                 (lane.run, lane.backoff_until_ms)
                 && now_ms >= until

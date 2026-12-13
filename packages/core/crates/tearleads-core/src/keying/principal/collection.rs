@@ -96,7 +96,7 @@ pub(super) fn normalize_run<'t>(
 ///
 /// One function orders every kind of collection, so the core holds one sort.
 fn canonical_order(mut keyed: Vec<(&str, &str, usize)>) -> Vec<usize> {
-    keyed.sort_unstable_by(|left, right| {
+    crate::canonical::sort_stable_by(&mut keyed, |left, right| {
         compare_canonical_strings(left.0, right.0)
             .then_with(|| compare_canonical_strings(left.1, right.1))
             .then_with(|| left.2.cmp(&right.2))

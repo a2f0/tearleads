@@ -245,7 +245,7 @@ pub fn list_recovery_folders<S: StoragePort + ?Sized>(
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
             .collect();
-        norm.sort_unstable();
+        tearleads_core::canonical::sort_stable(&mut norm);
         norm.dedup();
         (!norm.is_empty()).then_some(norm)
     });

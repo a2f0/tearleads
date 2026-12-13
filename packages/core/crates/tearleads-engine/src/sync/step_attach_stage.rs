@@ -1,0 +1,393 @@
+//! Pending attachment initialization, multipart part encryption/upload request
+//! builders, and signed bind request builders for
+//! [`super::step_attach_upload::UploadPendingAttachmentsStep`].
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest};
+use tearleads_client::repos::attachments::{PendingAttachmentRecord, pending_attachment_matches};
+use tearleads_core::hash::sha256_bytes;
+use zeroize::Zeroizing;
+
+use crate::blobs::SliceBlobSource;
+use crate::crdt::document_shape::list_document_attachments;
+use crate::crdt::encode_version_vector;
+
+use super::attachments::{
+    AttachmentAccessMaterial, AttachmentEventSigner, BlobEncryptionPlan,
+    MAX_MULTIPART_BLOB_PART_BYTES, MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest,
+    MultipartPartUploadGrantWire, MultipartStageStatusWire, PreparedBindEnvelope,
+    VerifiedDocumentBindVersion, build_signed_bind_envelope, ensure_persisted_upload_identity,
+    is_part_grant_fresh, prepare_blob_encryption,
+};
+use super::crypto_blobs::md5_base64;
+use super::document_pull::read_sendable_processed_cursor;
+use super::document_write::random_uuid_v4;
+use super::step_http::{StepPorts, StepRuntimeDeps};
+use super::tail_settlement::reconstruct_document_from_storage;
+use super::{SyncError, hex_lower, validate_path_segment};
+
+pub(super) struct ActiveAttachmentUpload {
+    pub(super) pending: PendingAttachmentRecord,
+    pub(super) expected_binding_id: Option<String>,
+    pub(super) raw_plain: Zeroizing<Vec<u8>>,
+    pub(super) plaintext_sha256: String,
+    pub(super) content_key: Zeroizing<[u8; 32]>,
+    pub(super) plan: BlobEncryptionPlan,
+    pub(super) initial_ver: VerifiedDocumentBindVersion,
+    pub(super) prepared_first_parts: BTreeMap<u32, (Vec<u8>, String)>,
+    pub(super) last_encrypted_chunk: Option<(u32, Vec<u8>)>,
+    pub(super) stage: Option<MultipartStageStatusWire>,
+    pub(super) uploaded_by_num: BTreeMap<u32, usize>,
+    pub(super) next_part_idx: usize,
+    pub(super) binding_id: Option<String>,
+    pub(super) access: AttachmentAccessMaterial,
+    pub(super) staged_org_id: String,
+    pub(super) access_refreshes: u32,
+}
+
+pub(super) enum PreparedStageStart {
+    SkipSlot,
+    ResumeStage {
+        active: Box<ActiveAttachmentUpload>,
+        resume_stage_id: String,
+        req: HttpRequest,
+    },
+    InitiateStage {
+        active: Box<ActiveAttachmentUpload>,
+        req: HttpRequest,
+    },
+}
+
+pub(super) fn prepare_pending_upload_start<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    local_id: &str,
+    document_id: &str,
+    access: &AttachmentAccessMaterial,
+    expected_binding_id: Option<String>,
+    mut pending: PendingAttachmentRecord,
+) -> Result<PreparedStageStart, SyncError> {
+    let app_kind = deps.exec.default_app_kind().to_owned();
+    let doc_peer_id = deps
+        .exec
+        .peer_id_for_document(deps.storage, &app_kind, local_id)?;
+    let recon = reconstruct_document_from_storage(deps.storage, &app_kind, local_id, doc_peer_id)?;
+    if !list_document_attachments(&recon.doc)
+        .iter()
+        .any(|s| s.slot_id == pending.slot_id)
+    {
+        return Ok(PreparedStageStart::SkipSlot);
+    }
+    let initial_vv = encode_version_vector(&recon.doc);
+    let initial_cursor = read_sendable_processed_cursor(
+        deps.storage,
+        &app_kind,
+        local_id,
+        document_id,
+        &initial_vv,
+    )?;
+    let initial_ver = VerifiedDocumentBindVersion {
+        document_version_vector: initial_vv,
+        processed_through_update_id: initial_cursor,
+    };
+    let blob_store = deps
+        .blob_store
+        .as_deref_mut()
+        .ok_or_else(|| SyncError::Protocol("attachment sync missing blob store".to_owned()))?;
+    let raw_plain = Zeroizing::new(
+        blob_store
+            .read_blob(&pending.storage_key)
+            .map_err(|e| SyncError::Crypto(format!("failed to read local attachment blob: {e}")))?
+            .ok_or_else(|| {
+                SyncError::Protocol("local pending attachment blob missing".to_owned())
+            })?,
+    );
+    let plaintext_sha256 = hex_lower(&sha256_bytes(&raw_plain));
+    let Some(identity) =
+        ensure_persisted_upload_identity(deps.storage, deps.rng, &mut pending, &plaintext_sha256)?
+    else {
+        return Ok(PreparedStageStart::SkipSlot);
+    };
+    let source = SliceBlobSource(&raw_plain);
+    let plan = prepare_blob_encryption(
+        deps.crypto,
+        &access.organization_id,
+        &identity.blob_id,
+        identity.content_key_epoch,
+        &identity.content_key,
+        &identity.nonce_seed,
+        &source,
+    )?;
+    let resume_stage_id = pending
+        .upload
+        .as_ref()
+        .and_then(|u| u.multipart.as_ref())
+        .map(|m| m.stage_id.clone());
+    let staged_org_id = access.organization_id.clone();
+    let active = Box::new(ActiveAttachmentUpload {
+        pending,
+        expected_binding_id,
+        raw_plain,
+        plaintext_sha256,
+        content_key: identity.content_key,
+        plan,
+        initial_ver,
+        prepared_first_parts: BTreeMap::new(),
+        last_encrypted_chunk: None,
+        stage: None,
+        uploaded_by_num: BTreeMap::new(),
+        next_part_idx: 0,
+        binding_id: None,
+        access: access.clone(),
+        staged_org_id,
+        access_refreshes: 0,
+    });
+    if let Some(sid) = resume_stage_id {
+        validate_path_segment(&sid, "stageId")?;
+        let req = deps.env.build_json_request(
+            HttpMethod::Get,
+            &format!("/blobs/stages/multipart/{sid}"),
+            None,
+            true,
+        )?;
+        return Ok(PreparedStageStart::ResumeStage {
+            active,
+            resume_stage_id: sid,
+            req,
+        });
+    }
+    if !pending_attachment_matches(
+        deps.storage,
+        &active.pending.local_id,
+        &active.pending.slot_id,
+        &active.pending.storage_key,
+        Some(&active.plan.blob_id),
+    )? {
+        return Ok(PreparedStageStart::SkipSlot);
+    }
+    build_initiate_stage_request(deps, active)
+}
+
+fn build_initiate_stage_request<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    mut active: Box<ActiveAttachmentUpload>,
+) -> Result<PreparedStageStart, SyncError> {
+    let first_count = active.plan.layout.part_count.min(MAX_MULTIPART_FIRST_PARTS);
+    if first_count == 0 {
+        return Err(SyncError::Protocol(format!(
+            "multipart stage initiation requires 1..={MAX_MULTIPART_FIRST_PARTS} firstParts"
+        )));
+    }
+    let mut first_reqs = Vec::with_capacity(first_count);
+    {
+        let source = SliceBlobSource(&active.raw_plain);
+        for idx in 0..first_count {
+            let part_num = u32::try_from(idx + 1).unwrap_or(1);
+            let bytes = active.plan.encrypt_transport_part_cached(
+                deps.crypto,
+                &source,
+                idx,
+                &mut active.last_encrypted_chunk,
+            )?;
+            let md5 = md5_base64(&bytes);
+            first_reqs.push(MultipartFirstPartRequest {
+                part_number: part_num,
+                byte_length: bytes.len(),
+                content_md5: md5.clone(),
+            });
+            let _ = active.prepared_first_parts.insert(part_num, (bytes, md5));
+        }
+    }
+    let parts_json: Vec<Value> = first_reqs
+        .iter()
+        .map(|p| {
+            json!({
+                "partNumber": p.part_number,
+                "byteLength": p.byte_length,
+                "contentMd5": p.content_md5,
+            })
+        })
+        .collect();
+    let req_body = json!({
+        "organizationId": active.plan.organization_id,
+        "byteLength": active.plan.encrypted_byte_length,
+        "sha256": active.plan.encrypted_sha256,
+        "firstParts": parts_json,
+    });
+    let req = deps.env.build_json_request(
+        HttpMethod::Post,
+        "/blobs/stages/multipart",
+        Some(&req_body),
+        true,
+    )?;
+    Ok(PreparedStageStart::InitiateStage { active, req })
+}
+
+pub(super) enum NextPartAction {
+    AllUploaded,
+    PutPart {
+        req: HttpRequest,
+    },
+    RequestGrant {
+        part_num: u32,
+        part_bytes: Vec<u8>,
+        md5: String,
+        req: HttpRequest,
+    },
+}
+
+pub(super) fn prepare_next_part_action<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    active: &mut ActiveAttachmentUpload,
+) -> Result<NextPartAction, SyncError> {
+    let part_count = active.plan.layout.part_count;
+    while active.next_part_idx < part_count {
+        let part_idx = active.next_part_idx;
+        let part_num = u32::try_from(part_idx + 1).unwrap_or(1);
+        let expected_len = active.plan.layout.part_byte_length(part_idx)?;
+        if active.uploaded_by_num.get(&part_num) == Some(&expected_len) {
+            active.next_part_idx = part_idx.saturating_add(1);
+            continue;
+        }
+        let (part_bytes, md5) = if let Some(pre) = active.prepared_first_parts.remove(&part_num) {
+            pre
+        } else {
+            let source = SliceBlobSource(&active.raw_plain);
+            let bytes = active.plan.encrypt_transport_part_cached(
+                deps.crypto,
+                &source,
+                part_idx,
+                &mut active.last_encrypted_chunk,
+            )?;
+            let md5 = md5_base64(&bytes);
+            (bytes, md5)
+        };
+        let stage = active
+            .stage
+            .as_ref()
+            .ok_or_else(|| SyncError::Protocol("missing active stage".to_owned()))?;
+        if let Some(pre_grant) = stage.initial_part_grants.get(&part_num)
+            && pre_grant.byte_length == part_bytes.len()
+            && pre_grant.content_md5 == md5
+            && is_part_grant_fresh(pre_grant, deps.env.now_ms)
+        {
+            let req = build_part_put_request(deps, pre_grant, part_bytes)?;
+            return Ok(NextPartAction::PutPart { req });
+        }
+        validate_path_segment(&stage.stage_id, "stageId")?;
+        if part_num == 0
+            || part_bytes.is_empty()
+            || part_bytes.len() > MAX_MULTIPART_BLOB_PART_BYTES
+        {
+            return Err(SyncError::Protocol(
+                "invalid multipart part parameters".to_owned(),
+            ));
+        }
+        let path = format!(
+            "/blobs/stages/multipart/{}/parts/{part_num}/upload",
+            stage.stage_id
+        );
+        let body = json!({
+            "uploadId": stage.upload_id,
+            "byteLength": part_bytes.len(),
+            "contentMd5": md5,
+        });
+        let req = deps
+            .env
+            .build_json_request(HttpMethod::Post, &path, Some(&body), true)?;
+        return Ok(NextPartAction::RequestGrant {
+            part_num,
+            part_bytes,
+            md5,
+            req,
+        });
+    }
+    Ok(NextPartAction::AllUploaded)
+}
+
+pub(super) fn build_part_put_request<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    grant: &MultipartPartUploadGrantWire,
+    part_bytes: Vec<u8>,
+) -> Result<HttpRequest, SyncError> {
+    if part_bytes.len() != grant.byte_length {
+        return Err(SyncError::Protocol(
+            "multipart part byte length mismatch".to_owned(),
+        ));
+    }
+    deps.env.build_put_raw_absolute(
+        &grant.signed_url,
+        &[HttpHeader {
+            name: "Content-MD5".to_owned(),
+            value: grant.content_md5.clone(),
+        }],
+        part_bytes,
+    )
+}
+
+pub(super) fn build_signed_bind_http_request<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    document_id: &str,
+    active: &mut ActiveAttachmentUpload,
+) -> Result<(HttpRequest, PreparedBindEnvelope), SyncError> {
+    if active.access.organization_id != active.staged_org_id {
+        return Err(SyncError::Crypto(
+            "attachment organization changed across projection refresh".to_owned(),
+        ));
+    }
+    let binding_id = if let Some(id) = active.binding_id.clone() {
+        id
+    } else {
+        let id = random_uuid_v4(deps.rng)?;
+        active.binding_id = Some(id.clone());
+        id
+    };
+    let stage_id = active
+        .stage
+        .as_ref()
+        .map(|s| s.stage_id.clone())
+        .ok_or_else(|| SyncError::Protocol("missing stage_id before bind".to_owned()))?;
+    let event_id = random_uuid_v4(deps.rng)?;
+    let author = deps.exec.author();
+    let signer = AttachmentEventSigner {
+        signer_user_id: &author.signer_user_id,
+        signer_device_id: &author.signer_device_id,
+        signer_public_key: &author.signer_public_key,
+        signer_secret_key: &author.signer_secret_key,
+    };
+    let prepared = build_signed_bind_envelope(
+        deps.rng,
+        &signer,
+        &active.access,
+        &active.plan,
+        &active.content_key,
+        &binding_id,
+        &event_id,
+        document_id,
+        &active.pending.slot_id,
+        active.expected_binding_id.as_deref(),
+        &stage_id,
+        deps.env.now_iso,
+    )?;
+    let mut req_map = prepared.base_body.clone();
+    req_map.insert(
+        "documentVersionVector".to_owned(),
+        Value::String(active.initial_ver.document_version_vector.clone()),
+    );
+    if let Some(ref cursor) = active.initial_ver.processed_through_update_id {
+        req_map.insert(
+            "processedThroughUpdateId".to_owned(),
+            Value::String(cursor.clone()),
+        );
+    }
+    validate_path_segment(&active.plan.blob_id, "blobId")?;
+    let body_val = Value::Object(req_map);
+    let req = deps.env.build_json_request(
+        HttpMethod::Post,
+        &format!("/blobs/{}/attachment-bindings", active.plan.blob_id),
+        Some(&body_val),
+        true,
+    )?;
+    Ok((req, prepared))
+}

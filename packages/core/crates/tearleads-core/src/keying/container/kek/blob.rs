@@ -232,7 +232,7 @@ fn active_bindings<'t>(
     // The TypeScript's sort keeps bindings of one id in the order given.
     let keys = bindings.iter().map(|binding| SortKey::from(binding.id));
     let mut order: Vec<(SortKey, usize)> = keys.zip(0..).collect();
-    order.sort();
+    crate::canonical::sort_stable(&mut order);
     let mut previous: Option<&SortKey> = None;
     let mut sorted = Vec::with_capacity(bindings.len());
     for (key, index) in &order {

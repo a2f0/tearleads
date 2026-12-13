@@ -122,7 +122,7 @@ fn read_manifest_hash_list<'t>(
     let hashes = read_hash_array(value, label)?;
     // A hash is lowercase hexadecimal, which bytes order as UTF-16 does.
     let mut canonical = hashes.clone();
-    canonical.sort_unstable();
+    crate::canonical::sort_stable(&mut canonical);
     canonical.dedup();
     if canonical.len() != hashes.len() {
         return refuse(

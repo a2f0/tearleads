@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use tearleads_core::canonical::StringMap;
+
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
@@ -42,7 +44,7 @@ pub struct SyncEngine {
     pub(super) scheduler: SyncLaneScheduler,
     pub(super) pause_gate: OrganizationPauseGate,
     pub(super) owed_resume: OwedDiscoveryResumeState,
-    pub(super) lane_refusals: BTreeMap<String, SyncRefusalCode>,
+    pub(super) lane_refusals: StringMap<SyncRefusalCode>,
     pub(super) purge_hint_document_ids: BTreeSet<String>,
     pub(super) tree_ready: bool,
 }
@@ -73,7 +75,7 @@ impl SyncEngine {
             scheduler: SyncLaneScheduler::new(),
             pause_gate: OrganizationPauseGate::new(),
             owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
-            lane_refusals: BTreeMap::new(),
+            lane_refusals: StringMap::new(),
             purge_hint_document_ids: BTreeSet::new(),
             tree_ready: false,
         }

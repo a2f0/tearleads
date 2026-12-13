@@ -182,7 +182,7 @@ pub(super) fn resolve_policy_signers_for_bundle(
         .ok_or_else(|| SyncError::Protocol("policy bundle missing currentState".to_owned()))?;
     let cur_ver = req_state_version(cur_state)?;
     ordered_states.push((cur_ver, cur_state));
-    ordered_states.sort_by_key(|(ver, _)| *ver);
+    tearleads_core::canonical::sort_stable_by_key(&mut ordered_states, |(ver, _)| *ver);
 
     let mut high_water_by_user: BTreeMap<&str, u64> = BTreeMap::new();
     let mut resolved: BTreeMap<(String, String), PrincipalPolicySignerKey> = BTreeMap::new();

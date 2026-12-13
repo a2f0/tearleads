@@ -75,7 +75,7 @@ fn refill_write_authorization_targets(
     }
 }
 
-pub(super) fn parse_multipart_stage(
+pub(crate) fn parse_multipart_stage(
     val: &Value,
     require_completed: bool,
 ) -> Result<MultipartStageStatusWire, SyncError> {
@@ -132,7 +132,7 @@ pub(super) fn parse_multipart_stage(
     })
 }
 
-pub(super) fn parse_part_grant(val: &Value) -> Result<MultipartPartUploadGrantWire, SyncError> {
+pub(crate) fn parse_part_grant(val: &Value) -> Result<MultipartPartUploadGrantWire, SyncError> {
     let obj = val
         .as_object()
         .ok_or_else(|| SyncError::Protocol("part upload grant must be object".to_owned()))?;
@@ -156,7 +156,7 @@ pub(super) fn parse_part_grant(val: &Value) -> Result<MultipartPartUploadGrantWi
     })
 }
 
-pub(super) fn parse_download_descriptor(
+pub(crate) fn parse_download_descriptor(
     val: &Value,
     expected_blob_id: &str,
 ) -> Result<BlobDownloadDescriptorWire, SyncError> {

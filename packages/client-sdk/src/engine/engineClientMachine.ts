@@ -257,6 +257,43 @@ export function canonicalizeSliceKey(
   return serialized === "{}" ? slice : `${slice}:${serialized}`;
 }
 
+export type EngineClientLifecycleState =
+  | { readonly status: "open" }
+  | { readonly status: "deleting"; readonly promise: Promise<void> }
+  | { readonly status: "closing"; readonly promise: Promise<void> }
+  | { readonly status: "closed"; readonly promise: Promise<void> };
+
+export type EngineClientLifecycleEvent =
+  | { readonly type: "BEGIN_DELETE"; readonly promise: Promise<void> }
+  | { readonly type: "DELETE_ABORTED" }
+  | { readonly type: "BEGIN_CLOSE"; readonly promise: Promise<void> }
+  | { readonly type: "CLOSE_SETTLED" };
+
+export const INITIAL_ENGINE_CLIENT_LIFECYCLE_STATE: EngineClientLifecycleState =
+  { status: "open" };
+
+export function transitionEngineClientLifecycle(
+  state: EngineClientLifecycleState,
+  event: EngineClientLifecycleEvent,
+): EngineClientLifecycleState {
+  switch (event.type) {
+    case "BEGIN_DELETE":
+      return state.status === "open"
+        ? { promise: event.promise, status: "deleting" }
+        : state;
+    case "DELETE_ABORTED":
+      return state.status === "deleting" ? { status: "open" } : state;
+    case "BEGIN_CLOSE":
+      return state.status === "open" || state.status === "deleting"
+        ? { promise: event.promise, status: "closing" }
+        : state;
+    case "CLOSE_SETTLED":
+      return state.status === "closing"
+        ? { promise: state.promise, status: "closed" }
+        : state;
+  }
+}
+
 /**
  * Normalizes both canonical {@link EngineSliceId} keys and legacy coarse
  * invalidation tokens (`"containers"`, `"documents"`, `"blobs"`) into a

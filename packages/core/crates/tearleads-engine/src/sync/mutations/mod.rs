@@ -65,6 +65,7 @@ pub use self::plan_create::{ChildContainerCreateInput, ContainerCreatePlan};
 pub(crate) use self::plan_create::{
     build_child_container_create_plan, build_root_container_create_plan,
 };
+pub(crate) use self::plan_helpers::read_projection_leaf;
 pub use self::plan_metadata_doc::MetadataDocumentCreatePlan;
 #[cfg(test)]
 pub(crate) use self::plan_metadata_doc::build_metadata_document_create_plan;

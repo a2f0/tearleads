@@ -59,6 +59,8 @@ export interface DirectEngineHost
 export interface EngineTransport {
   execute(command: EngineClientCommand): Promise<EngineClientCommandResult>;
   subscribePushEvents?(handlers: EngineTransportPushHandlers): () => void;
+  deleteDatabase?(): Promise<void>;
+  isClosed?(): boolean;
   close?(): Promise<void> | void;
 }
 
@@ -84,5 +86,6 @@ export interface EngineClient {
   getRevisions(): Promise<ReadonlyArray<EngineSliceRevisionEntry>>;
   onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void;
   onSyncError(listener: (message: string) => void): () => void;
+  deleteDatabase?(): Promise<void>;
   close(): Promise<void>;
 }

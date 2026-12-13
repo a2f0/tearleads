@@ -1,0 +1,324 @@
+//! Outgoing document push preparation, stale-heal DEK sealing, and HTTP push
+//! response settlement helpers for [`super::step_doc::DocumentSyncStepMachine`].
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
+use tearleads_client::repos::history::DocumentHistoryUpdate;
+use zeroize::Zeroizing;
+
+use super::SyncError;
+use super::crypto_dek::unwrap_document_dek_from_targets;
+use super::crypto_dek_seal::DocumentDekKeyringEntryInput;
+use super::document_push::{
+    DocumentPushOutcome, DocumentPushRequest, SentUpdateMeta, build_push_body,
+    encrypt_outgoing_batch, handle_push_conflict, settle_push_success,
+};
+use super::document_stale_heal::{ResolvedStaleHealMaterial, finish_stale_heal_with_prior_entries};
+use super::document_stale_heal_seal::{
+    build_authorizing_path_refs, build_refreshed_frontier, collect_authorizing_manifest_hashes,
+    extract_doc_org_id,
+};
+use super::document_stale_heal_support::{
+    collect_document_container_keks, req_field, verified_link_set_manifest_hash,
+};
+use super::document_sync_wire::DocumentPullFrontier;
+use super::executor_doc_purge::read_bundle_epoch;
+use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
+
+pub(super) struct PendingPushMeta {
+    pub(super) push_frontier: DocumentPullFrontier,
+    pub(super) sent_cursor: Option<String>,
+    pub(super) sent_meta: Vec<SentUpdateMeta>,
+    pub(super) total_queued: usize,
+    pub(super) healed: Option<ResolvedStaleHealMaterial>,
+    pub(super) after_409_repair: bool,
+}
+
+pub(super) struct StaleHealDekFetchState {
+    pub(super) base_frontier: DocumentPullFrontier,
+    pub(super) sent_cursor: Option<String>,
+    pub(super) queued: Vec<DocumentHistoryUpdate>,
+    pub(super) after_409_repair: bool,
+    pub(super) organization_id: String,
+    pub(super) link_set_manifest_hash: String,
+    pub(super) expected_target_hash: String,
+    pub(super) stale_epoch: u32,
+    pub(super) stale_commitment: String,
+    pub(super) direct_prior: Option<Zeroizing<[u8; 32]>>,
+    pub(super) collected_keks: BTreeMap<String, Zeroizing<[u8; 32]>>,
+}
+
+pub(super) fn init_stale_heal_state<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    document_id: &str,
+    proj: &Value,
+    base_frontier: DocumentPullFrontier,
+    sent_cursor: Option<String>,
+    queued: Vec<DocumentHistoryUpdate>,
+    after_409_repair: bool,
+) -> Result<StaleHealDekFetchState, SyncError> {
+    let doc_state = proj
+        .get("documentManifest")
+        .and_then(|m| m.get("state"))
+        .ok_or_else(|| SyncError::Protocol("documentManifest missing state".to_owned()))?;
+    let organization_id =
+        req_field(doc_state, "organizationId", "documentManifest.state")?.to_owned();
+    let stale_bundle = proj.get("contentKeyBundle").ok_or_else(|| {
+        SyncError::Protocol("document projection missing contentKeyBundle".to_owned())
+    })?;
+    let kek_targets = proj.get("documentKekTargets").ok_or_else(|| {
+        SyncError::Protocol("document projection missing documentKekTargets".to_owned())
+    })?;
+    let stale_epoch = read_bundle_epoch(proj)?;
+    let stale_commitment =
+        req_field(stale_bundle, "contentKeyCommitment", "contentKeyBundle")?.to_owned();
+    let link_set_manifest_hash = verified_link_set_manifest_hash(proj, kek_targets)?.to_owned();
+    let expected_target_hash =
+        req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?.to_owned();
+    let collected_keks = collect_document_container_keks(
+        deps.crypto,
+        proj,
+        deps.exec.caller_keys(),
+        deps.exec.known_container_keks(),
+    )?;
+    let direct_prior = unwrap_document_dek_from_targets(
+        document_id,
+        stale_epoch,
+        &stale_commitment,
+        stale_bundle.get("targets").and_then(Value::as_array),
+        &collected_keks,
+    )?;
+    Ok(StaleHealDekFetchState {
+        base_frontier,
+        sent_cursor,
+        queued,
+        after_409_repair,
+        organization_id,
+        link_set_manifest_hash,
+        expected_target_hash,
+        stale_epoch,
+        stale_commitment,
+        direct_prior,
+        collected_keks,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) fn build_stale_heal_push_request<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    proj: &Value,
+    rekey_passes: u32,
+    state: StaleHealDekFetchState,
+    prior_entries: &[DocumentDekKeyringEntryInput],
+) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
+    let healed = finish_stale_heal_with_prior_entries(
+        deps.crypto,
+        deps.rng,
+        proj,
+        document_id,
+        &state.organization_id,
+        &state.link_set_manifest_hash,
+        &state.expected_target_hash,
+        state.stale_epoch,
+        &state.stale_commitment,
+        prior_entries,
+        &state.collected_keks,
+        deps.exec.author(),
+        deps.env.now_iso,
+    )?;
+    let dek = healed.new_dek.clone();
+    let epoch = healed.content_key_epoch;
+    encrypt_and_build_push_request(
+        deps,
+        app_kind,
+        local_id,
+        proj,
+        rekey_passes,
+        &state.base_frontier,
+        state.sent_cursor,
+        &state.queued,
+        dek,
+        epoch,
+        Some(healed),
+        state.after_409_repair,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) fn build_current_dek_push_request<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    proj: &Value,
+    rekey_passes: u32,
+    base_frontier: &DocumentPullFrontier,
+    sent_cursor: Option<String>,
+    queued: &[DocumentHistoryUpdate],
+    after_409_repair: bool,
+    recollect: bool,
+) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
+    if recollect {
+        let collected = collect_document_container_keks(
+            deps.crypto,
+            proj,
+            deps.exec.caller_keys(),
+            deps.exec.known_container_keks(),
+        )?;
+        for (k, v) in collected {
+            let _ = deps.exec.known_container_keks_mut().insert(k, v);
+        }
+    }
+    let bundle = proj
+        .get("contentKeyBundle")
+        .ok_or_else(|| SyncError::Protocol("doc projection missing contentKeyBundle".to_owned()))?;
+    let epoch = read_bundle_epoch(proj)?;
+    let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let dek = unwrap_document_dek_from_targets(
+        document_id,
+        epoch,
+        comm,
+        bundle.get("targets").and_then(Value::as_array),
+        deps.exec.known_container_keks(),
+    )?
+    .ok_or_else(|| SyncError::Crypto("unable to unwrap current document DEK".to_owned()))?;
+    encrypt_and_build_push_request(
+        deps,
+        app_kind,
+        local_id,
+        proj,
+        rekey_passes,
+        base_frontier,
+        sent_cursor,
+        queued,
+        dek,
+        epoch,
+        None,
+        after_409_repair,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encrypt_and_build_push_request<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
+    proj: &Value,
+    rekey_passes: u32,
+    base_frontier: &DocumentPullFrontier,
+    sent_cursor: Option<String>,
+    queued: &[DocumentHistoryUpdate],
+    dek: Zeroizing<[u8; 32]>,
+    epoch: u32,
+    healed: Option<ResolvedStaleHealMaterial>,
+    after_409_repair: bool,
+) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
+    let doc_org_id = extract_doc_org_id(proj)?;
+    let auth_refs = build_authorizing_path_refs(proj)?;
+    let dep_hashes = collect_authorizing_manifest_hashes(proj)?;
+    let push_frontier = build_refreshed_frontier(base_frontier, proj, epoch)?;
+    let author = deps.exec.author();
+    let push_req = DocumentPushRequest {
+        app_kind,
+        local_id,
+        organization_id: &doc_org_id,
+        frontier: &push_frontier,
+        current_dek: dek,
+        authorizing_container_path_refs: &auth_refs,
+        dependency_manifest_hashes: &dep_hashes,
+        writer_user_id: &author.signer_user_id,
+        writer_device_id: &author.signer_device_id,
+        writer_public_key: &author.signer_public_key,
+        writer_secret_key: author.signer_secret_key.clone(),
+        content_key_bundle: healed.as_ref().map(|h| &h.request_bundle),
+        rekey_only_pass_count: rekey_passes,
+        now_iso: deps.env.now_iso,
+    };
+    let (outgoing_wires, sent_meta) =
+        encrypt_outgoing_batch(deps.crypto, deps.rng, &push_req, queued)?;
+    let body_val = build_push_body(&push_req, &outgoing_wires)?;
+    let path = format!("/documents/{}/sync", push_frontier.document_id);
+    let req = deps
+        .env
+        .build_json_request(HttpMethod::Post, &path, Some(&body_val), true)?;
+    let meta = PendingPushMeta {
+        push_frontier,
+        sent_cursor,
+        sent_meta,
+        total_queued: queued.len(),
+        healed,
+        after_409_repair,
+    };
+    Ok((req, meta))
+}
+
+pub(super) fn settle_push_http_response<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
+    rekey_passes: u32,
+    meta: &PendingPushMeta,
+    raw: Result<HttpResponse, PortError>,
+) -> Result<DocumentPushOutcome, SyncError> {
+    let empty_val = Value::Null;
+    let author = deps.exec.author();
+    let settle_req = DocumentPushRequest {
+        app_kind,
+        local_id,
+        organization_id: "",
+        frontier: &meta.push_frontier,
+        current_dek: Zeroizing::new([0_u8; 32]),
+        authorizing_container_path_refs: &empty_val,
+        dependency_manifest_hashes: &[],
+        writer_user_id: &author.signer_user_id,
+        writer_device_id: &author.signer_device_id,
+        writer_public_key: &author.signer_public_key,
+        writer_secret_key: Zeroizing::new(Vec::new()),
+        content_key_bundle: None,
+        rekey_only_pass_count: rekey_passes,
+        now_iso: deps.env.now_iso,
+    };
+    match decode_step_json_response(raw) {
+        Ok(resp_val) => settle_push_success(
+            deps.storage,
+            &settle_req,
+            &resp_val,
+            &meta.sent_meta,
+            meta.total_queued,
+        ),
+        Err(SyncError::HttpStatus {
+            status: 400,
+            code: Some(ref code),
+            ..
+        }) if code == "document_sync_content_key_epoch_ahead" => {
+            Ok(DocumentPushOutcome::ContentKeyEpochAhead)
+        }
+        Err(SyncError::HttpStatus {
+            status: 404,
+            code: Some(ref code),
+            ..
+        }) if code == "document_not_found" => Ok(DocumentPushOutcome::AuthoritativeNotFound),
+        Err(SyncError::HttpStatus {
+            status: 409,
+            ref code,
+            ref body,
+            ..
+        }) => handle_push_conflict(
+            deps.storage,
+            deps.rng,
+            &settle_req,
+            &meta.sent_meta,
+            meta.total_queued,
+            code.as_deref(),
+            body.as_ref(),
+        ),
+        Err(err) => Err(err),
+    }
+}

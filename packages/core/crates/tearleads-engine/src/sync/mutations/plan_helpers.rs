@@ -19,9 +19,9 @@ use super::super::crypto_kek_wrap::{
 use super::ack_verify::{expected_targets_json, req_str};
 use super::author::{ContainerDirectGrantInput, GroupPrincipalPolicyRef};
 
-pub(super) struct ProjectionLeaf<'a> {
-    pub(super) container_id: &'a str,
-    pub(super) organization_id: &'a str,
+pub(crate) struct ProjectionLeaf<'a> {
+    pub(crate) container_id: &'a str,
+    pub(crate) organization_id: &'a str,
     pub(super) parent_id: Option<&'a str>,
     pub(super) metadata_document_id: &'a str,
     pub(super) system_slot: Option<&'a str>,
@@ -39,7 +39,7 @@ pub(super) struct ProjectionLeaf<'a> {
     pub(super) container_keks: &'a [Value],
 }
 
-pub(super) fn read_projection_leaf(projection: &Value) -> Result<ProjectionLeaf<'_>, SyncError> {
+pub(crate) fn read_projection_leaf(projection: &Value) -> Result<ProjectionLeaf<'_>, SyncError> {
     let path = projection
         .get("path")
         .and_then(Value::as_array)
@@ -210,7 +210,7 @@ pub(super) fn sort_container_wraps_canonically(wraps: &mut [Value]) {
     fn field_str<'a>(v: &'a Value, key: &str) -> &'a str {
         v.get(key).and_then(Value::as_str).unwrap_or_default()
     }
-    wraps.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(wraps, |a, b| {
         compare_canonical_strings(
             field_str(a, "containerKeyEpochId"),
             field_str(b, "containerKeyEpochId"),
@@ -269,7 +269,7 @@ pub(super) fn sort_grants_and_heads(
     mut principal_heads: Vec<Value>,
     mut user_heads: Vec<Value>,
 ) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
-    grants.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut grants, |a, b| {
         let ka = format!(
             "{}:{}",
             a.get("subjectType")
@@ -290,7 +290,7 @@ pub(super) fn sort_grants_and_heads(
         );
         compare_canonical_strings(&ka, &kb)
     });
-    principal_heads.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut principal_heads, |a, b| {
         let ka = format!(
             "{}:{}",
             a.get("principalType")
@@ -311,7 +311,7 @@ pub(super) fn sort_grants_and_heads(
         );
         compare_canonical_strings(&ka, &kb)
     });
-    user_heads.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut user_heads, |a, b| {
         compare_canonical_strings(
             a.get("userId").and_then(Value::as_str).unwrap_or_default(),
             b.get("userId").and_then(Value::as_str).unwrap_or_default(),

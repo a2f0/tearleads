@@ -344,7 +344,7 @@ where
     Ok(repaired)
 }
 
-fn collect_stale_levels_for_document(
+pub(crate) fn collect_stale_levels_for_document(
     doc_projection: &Value,
     explicit_container_ids: Option<&[String]>,
 ) -> Vec<String> {
@@ -416,7 +416,7 @@ pub(super) fn fetch_single_container_projection<H: HttpPort + ?Sized, K: ClockPo
     )))
 }
 
-fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
+pub(crate) fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::ContainerAuthorAccess(_)
@@ -430,7 +430,7 @@ fn is_fetch_inaccessible_error(err: &SyncError) -> bool {
 
 /// Only access/key-reachability or HTTP 403 refusals on `POST /containers/{id}/rekey`
 /// classify as inaccessible; HTTP 404 on the rekey POST propagates as a routing/state error.
-fn is_rekey_inaccessible_error(err: &SyncError) -> bool {
+pub(crate) fn is_rekey_inaccessible_error(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::ContainerAuthorAccess(_)

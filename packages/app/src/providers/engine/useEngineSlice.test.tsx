@@ -219,6 +219,7 @@ test("useOptionalEngineSlice isolates slices, stabilizes params, and resets sync
   // Sync status push updates and clears cleanly on engine close.
   const nextSyncStatus: EngineWasmSyncStatus = {
     authenticated: true,
+    credentialsInstalled: false,
     effects: [],
     lastWorkflowResult: null,
     lifecycle: "active",

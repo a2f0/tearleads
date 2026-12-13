@@ -426,7 +426,7 @@ pub(super) fn extract_container_path_refs(
         path_refs.push(json!({ "containerId": cid, "manifestHash": mh }));
         dep_hashes.push(mh);
     }
-    dep_hashes.sort();
+    tearleads_core::canonical::sort_stable(&mut dep_hashes);
     dep_hashes.dedup();
     Ok((path_refs, dep_hashes))
 }

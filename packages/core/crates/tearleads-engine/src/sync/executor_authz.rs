@@ -174,7 +174,7 @@ fn build_historical_update_authorization(
         .get("state")
         .ok_or_else(|| SyncError::Protocol("document manifest missing state".to_owned()))?;
     let mut sorted_targets = resolve_update_target_refs(update, doc_projection, bundle_by_epoch)?;
-    sorted_targets.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut sorted_targets, |a, b| {
         let ca = a.get("containerId").and_then(Value::as_str).unwrap_or("");
         let cb = b.get("containerId").and_then(Value::as_str).unwrap_or("");
         compare_canonical_strings(ca, cb)

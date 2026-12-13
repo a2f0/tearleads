@@ -244,7 +244,7 @@ where
             })?;
         ranked.push((depth, cid, proj));
     }
-    ranked.sort_by(|a, b| {
+    tearleads_core::canonical::sort_stable_by(&mut ranked, |a, b| {
         a.0.cmp(&b.0)
             .then_with(|| compare_canonical_strings(a.1, b.1))
     });

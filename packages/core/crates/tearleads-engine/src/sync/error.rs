@@ -106,6 +106,18 @@ pub enum SyncError {
     /// Rotation or structural change exceeds `MAX_ROTATION_CONTAINER_REKEYS` (`container_carried_rekey_limit_reached`).
     #[error("container carried rekey limit reached")]
     ContainerCarriedRekeyLimit,
+    /// Attachment blob exceeds the runtime's local hydration limit (terminal for this host).
+    #[error(
+        "attachment blob {blob_id} size {byte_length} exceeds hydration limit {limit_bytes} bytes"
+    )]
+    BlobExceedsHydrationLimit {
+        /// Server blob identifier.
+        blob_id: String,
+        /// Server-reported encrypted byte length.
+        byte_length: u64,
+        /// Enforced limit in bytes.
+        limit_bytes: u64,
+    },
     /// `tearleads-core` envelope/PQC/canonicalization error.
     #[error(transparent)]
     Core(#[from] CoreError),

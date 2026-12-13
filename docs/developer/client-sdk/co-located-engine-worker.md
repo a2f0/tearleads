@@ -53,7 +53,7 @@ as well as [`packages/app-electrobun`](../../../packages/app-electrobun/) in
 | Asset | Package export | Role |
 | --- | --- | --- |
 | `/engine-worker.js` | `@tearleads/client-sdk/sqlite/engine-worker.js` | Dedicated Worker bundle entrypoint ([`engineWorkerEntrypoint.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerEntrypoint.ts)) |
-| `/tearleads_engine_wasm.wasm` | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | `tearleads-engine-wasm` `wasm32-wasip1` binary (≤ 1.35 MB gzip) |
+| `/tearleads_engine_wasm.wasm` | `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | `tearleads-engine-wasm` `wasm32-wasip1` binary (≤ 2,000,000 B gzip) |
 | `/sqlite3.wasm` | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | SQLite3MultipleCiphers WebAssembly loaded beside the worker |
 
 ## Host imports and WASM ABI
@@ -97,10 +97,19 @@ coordinate tabs on the same origin:
   [storage layout](../../storage-layout.md#co-located-rust-engine-worker-dual-pack-blobs)).
   SDK callers can wrap this store with
   [`createCoLocatedRustBlobStore`](../../../packages/client-sdk/src/data/blobs/coLocatedRustBlobStore.ts).
-- **Async sync runner:**
+- **Async sync runner & live step-driven sync lanes:**
   [`coLocatedRustSyncRunner.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts)
   executes `fetch`, `WebSocket`, and timer effects emitted by the Sans-I/O
   `WasmSyncRuntime` without blocking synchronous local SQLite UI commands.
+  Calling `syncInstallCredentials` installs the authenticated author keys,
+  unwrap keys, and trust maps (flipping `EngineWasmSyncStatus.credentialsInstalled`
+  to `true`) so `WasmSyncRuntime` drives live `DocumentSync` and
+  `AttachmentSync` step-phase state machines directly over worker `fetch()` turns
+  (with 64 MiB binary GET and 8 MiB `Range` chunked downloads, failing closed
+  unless a blob encryption key is installed via `installBlobKey`). Before
+  credentials are installed, `DocumentSync` and `AttachmentSync` requests buffer
+  in `pendingDocumentSyncs` / `pendingAttachmentSyncs` and drain automatically
+  once `syncInstallCredentials` runs.
 
 ## Reactive ViewModel slices and `EngineClient`
 
@@ -111,11 +120,14 @@ and `getSliceSnapshot` across all 10 canonical ViewModel slices (`runtime`,
 [`commands_slices.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_slices.rs)).
 
 - [`createEngineClient`](../../../packages/client-sdk/src/engine/engineClient.ts)
-  provides a host-agnostic `useSyncExternalStore`-compatible cache with an
-  explicit slice-fetch state machine
+  provides a host-agnostic `useSyncExternalStore`-compatible cache with explicit
+  slice-fetch and client lifecycle state machines
   ([`engineClientMachine.ts`](../../../packages/client-sdk/src/engine/engineClientMachine.ts)),
-  canonical parameter deduplication, global LRU eviction, and targeted push
-  invalidations ([`coLocatedRustPushHub.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustPushHub.ts)).
+  canonical parameter deduplication, global LRU eviction, targeted push
+  invalidations ([`coLocatedRustPushHub.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustPushHub.ts)),
+  and an optional `deleteDatabase?(): Promise<void>` teardown hook wired by the
+  worker, direct, and remote transports to drain in-flight work, close the host,
+  and purge local vault storage cleanly.
 - Three transports feed the same `EngineClient` contract:
   - [`createWorkerEngineTransport`](../../../packages/client-sdk/src/engine/workerEngineTransport.ts)
     for `/engine-worker.js` via `createBrowserRustEngineCoordinator`.
@@ -152,6 +164,15 @@ workflow families:
   `abandonPolicyJournal`, `discardUnreadablePolicyJournal`): backed directly by
   `tearleads-engine` SQLite/Loro pipelines and surfaced on `explorer` and
   `sync-queues` slice snapshots.
+- **Interactive document sessions, history, and bounded index backfill**
+  (`openDocumentSession`, `applyDocumentSessionEdit`, `closeDocumentSession`,
+  `inspectDocumentHistory`, `runIndexBackfillBatch`): keep live Loro CRDT
+  editing sessions in-engine (`commitMode`: `immediate`, `stageOnly`,
+  `deferRemoteSync`, plus `flush`, `settleDeferredInitialUpdate`, and
+  `markRelinkedElsewhere`), auto-enqueueing `DocumentSync` and durable
+  `AttachmentSync` work on commit/flush, while exposing read-only history stops
+  and bounded FTS5/calendar/container index backfill batches over the same
+  `EngineClient` command bus.
 - **Step-driven remote workflows** (`remoteContainerMutation`,
   `remoteAuthWorkflow`, `remoteOrgWorkflow`, `remoteRootAdmin`,
   `takeRemoteWorkflowResult`): share the single in-flight HTTP slot
@@ -193,5 +214,5 @@ lives in
 and
 [`cross-browser-baseline.json`](../../../packages/performance/results/engine-worker/cross-browser-baseline.json).
 To inspect `tearleads_engine_wasm.wasm` section and symbol attribution against
-its 1,750,000 B gzip ceiling, run
+its 2,000,000 B gzip ceiling, run
 `bun run perf:wasm-size -- --engine [--symbols]`.

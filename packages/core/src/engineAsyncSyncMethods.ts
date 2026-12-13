@@ -47,11 +47,56 @@ function createAsyncRemoteWorkflowMethods(
   };
 }
 
+function createAsyncSyncQueryMethods(
+  callJson: AsyncSyncCallJson,
+): Pick<
+  AsyncEngineSyncMethods,
+  | "syncFetchPurgeProof"
+  | "syncListDocumentAttachments"
+  | "syncPullDocumentPage"
+  | "syncQueryContainerProjections"
+> {
+  return {
+    async syncFetchPurgeProof(documentId, checkpointManifestHash) {
+      return decodeSyncStatus(
+        await callJson("syncFetchPurgeProof", {
+          documentId,
+          ...(checkpointManifestHash !== undefined
+            ? { checkpointManifestHash }
+            : {}),
+        }),
+      );
+    },
+    async syncListDocumentAttachments(documentId) {
+      return decodeSyncStatus(
+        await callJson("syncListDocumentAttachments", { documentId }),
+      );
+    },
+    async syncPullDocumentPage(frontier) {
+      return decodeSyncStatus(
+        await callJson("syncPullDocumentPage", { ...frontier }),
+      );
+    },
+    async syncQueryContainerProjections(containerIds, includeMetadataDocument) {
+      return decodeSyncStatus(
+        await callJson("syncQueryContainerProjections", {
+          containerIds: [...containerIds],
+          ...(includeMetadataDocument !== undefined
+            ? { includeMetadataDocument }
+            : {}),
+        }),
+      );
+    },
+  };
+}
+
 export function createAsyncSyncMethods(
   callJson: AsyncSyncCallJson,
+  runtimePeerSeed?: string,
 ): AsyncEngineSyncMethods {
   return {
     ...createAsyncRemoteWorkflowMethods(callJson),
+    ...createAsyncSyncQueryMethods(callJson),
     async syncDeliverHttpError(requestId, message) {
       return decodeSyncStatus(
         await callJson("syncDeliverHttpError", { message, requestId }),
@@ -68,22 +113,18 @@ export function createAsyncSyncMethods(
         }),
       );
     },
-    async syncFetchPurgeProof(documentId, checkpointManifestHash) {
-      return decodeSyncStatus(
-        await callJson("syncFetchPurgeProof", {
-          documentId,
-          ...(checkpointManifestHash !== undefined
-            ? { checkpointManifestHash }
-            : {}),
-        }),
-      );
-    },
     async syncInit(config) {
       return decodeSyncStatus(await callJson("syncInit", { ...config }));
     },
-    async syncListDocumentAttachments(documentId) {
+    async syncInstallCredentials(credentials) {
+      const effectivePeerSeed = credentials.runtimePeerSeed ?? runtimePeerSeed;
       return decodeSyncStatus(
-        await callJson("syncListDocumentAttachments", { documentId }),
+        await callJson("syncInstallCredentials", {
+          ...credentials,
+          ...(effectivePeerSeed !== undefined
+            ? { runtimePeerSeed: effectivePeerSeed }
+            : {}),
+        }),
       );
     },
     async syncLogout() {
@@ -102,21 +143,6 @@ export function createAsyncSyncMethods(
     },
     async syncOnWsOpen() {
       return decodeSyncStatus(await callJson("syncOnWsOpen", {}));
-    },
-    async syncPullDocumentPage(frontier) {
-      return decodeSyncStatus(
-        await callJson("syncPullDocumentPage", { ...frontier }),
-      );
-    },
-    async syncQueryContainerProjections(containerIds, includeMetadataDocument) {
-      return decodeSyncStatus(
-        await callJson("syncQueryContainerProjections", {
-          containerIds: [...containerIds],
-          ...(includeMetadataDocument !== undefined
-            ? { includeMetadataDocument }
-            : {}),
-        }),
-      );
     },
     async syncRequestAttachmentSync(localId, documentId) {
       return decodeSyncStatus(

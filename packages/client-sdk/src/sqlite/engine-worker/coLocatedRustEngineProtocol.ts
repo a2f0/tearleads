@@ -13,6 +13,7 @@ import type {
   EngineWasmSaveDocumentInput,
   EngineWasmSaveDocumentResult,
   EngineWasmSyncConfig,
+  EngineWasmSyncCredentialsInput,
   EngineWasmSyncSessionInput,
   EngineWasmSyncStatus,
   EngineWasmVersionInfo,
@@ -127,6 +128,14 @@ export type CoLocatedRustEngineRequest =
       readonly id: number;
       readonly method: "syncSetSession";
       readonly session: EngineWasmSyncSessionInput;
+    }
+  | {
+      readonly id: number;
+      readonly method: "syncInstallCredentials";
+      readonly credentials: Omit<
+        EngineWasmSyncCredentialsInput,
+        "runtimePeerSeed"
+      >;
     }
   | {
       readonly id: number;

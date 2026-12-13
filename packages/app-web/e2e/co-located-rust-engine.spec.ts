@@ -13,6 +13,7 @@ interface FixtureResult {
   readonly kind?: string;
   readonly bytes?: Uint8Array;
   readonly result?: unknown;
+  readonly snapshot?: Record<string, unknown>;
   readonly localIds?: ReadonlyArray<string>;
 }
 
@@ -167,6 +168,92 @@ async function verifyReloadAndEncryptedBackup(
     encrypted: true,
     format: "tearleads.local-backup.manifest",
     version: 19,
+  });
+}
+
+async function verifyInteractiveSessionHistoryAndBackfill(
+  pageB: Page,
+): Promise<void> {
+  const opened = await execOnPage(pageB, {
+    method: "openDocumentSession",
+    params: {
+      containerId: "ctr-opfs-1",
+      createIfMissing: true,
+      documentKind: "note",
+      initialSeedTag: "e2e-session-seed-v1",
+      initialText: "Initial browser session text",
+      localId: "doc-session-e2e-1",
+      organizationId: "org-e2e",
+      userId: "user-e2e",
+    },
+  });
+  expect(opened.kind).toBe("documentSessionSnapshot");
+  expect(opened.snapshot).toMatchObject({
+    created: true,
+    localId: "doc-session-e2e-1",
+    text: "Initial browser session text",
+  });
+
+  const staged = await execOnPage(pageB, {
+    method: "applyDocumentSessionEdit",
+    params: {
+      commitMode: "stageOnly",
+      edit: { kind: "setText", text: "Staged browser edit" },
+      localId: "doc-session-e2e-1",
+    },
+  });
+  expect(staged.kind).toBe("documentSessionSnapshot");
+  expect(staged.snapshot).toMatchObject({
+    persisted: false,
+    text: "Staged browser edit",
+    unsavedLocalEdits: true,
+  });
+
+  const flushed = await execOnPage(pageB, {
+    method: "applyDocumentSessionEdit",
+    params: { action: "flush", localId: "doc-session-e2e-1" },
+  });
+  expect(flushed.kind).toBe("documentSessionSnapshot");
+  expect(flushed.snapshot).toMatchObject({
+    persisted: true,
+    text: "Staged browser edit",
+    unsavedLocalEdits: false,
+  });
+
+  const history = await execOnPage(pageB, {
+    method: "inspectDocumentHistory",
+    params: {
+      includeDiff: true,
+      includeFoundingUpdate: true,
+      localId: "doc-session-e2e-1",
+      stopIndex: 0,
+    },
+  });
+  expect(history.kind).toBe("documentHistoryInspected");
+  expect(history.result).toMatchObject({
+    foundingUpdate: { seedTag: "e2e-session-seed-v1" },
+    localId: "doc-session-e2e-1",
+  });
+
+  const backfill = await execOnPage(pageB, {
+    batchLimit: 10,
+    method: "runIndexBackfillBatch",
+    readOnly: true,
+  });
+  expect(backfill.kind).toBe("indexBackfillBatch");
+  expect(backfill.result).toMatchObject({ done: true });
+
+  const closed = await execOnPage(pageB, {
+    localId: "doc-session-e2e-1",
+    method: "closeDocumentSession",
+  });
+  expect(closed).toEqual({
+    kind: "documentSessionClosed",
+    result: {
+      closed: true,
+      discardedUnsavedEdits: false,
+      localId: "doc-session-e2e-1",
+    },
   });
 }
 
@@ -325,6 +412,7 @@ test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted S
       timeout: 15_000,
     });
     await verifyReloadAndEncryptedBackup(pageB, secretText);
+    await verifyInteractiveSessionHistoryAndBackfill(pageB);
 
     await pageB.evaluate(() =>
       (

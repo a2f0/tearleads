@@ -100,7 +100,7 @@ pub(in crate::keying::container) fn sort_unique<T>(
     duplicate: &str,
 ) -> KeyingResult<Vec<T>> {
     let mut order: Vec<(SortKey, usize)> = keys.into_iter().zip(0..).collect();
-    order.sort();
+    crate::canonical::sort_stable(&mut order);
     let repeats = order
         .windows(2)
         .any(|pair| matches!(pair, [left, right] if left.0 == right.0));

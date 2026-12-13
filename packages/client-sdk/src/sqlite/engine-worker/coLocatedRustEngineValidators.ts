@@ -29,6 +29,7 @@ export const KNOWN_ENGINE_METHODS = new Set<string>([
   "restoreBackup",
   "syncStart",
   "syncSetSession",
+  "syncInstallCredentials",
   "syncNow",
   "syncStatus",
   "syncLogout",
@@ -234,6 +235,41 @@ function isValidSyncSession(session: unknown): boolean {
   );
 }
 
+function isValidSyncCredentials(credentials: unknown): boolean {
+  if (!isPlainRecord(credentials)) {
+    return false;
+  }
+  if (
+    prop(credentials, "runtimePeerSeed") !== undefined ||
+    prop(credentials, "peerId") !== undefined
+  ) {
+    return false;
+  }
+  const author = prop(credentials, "author");
+  if (
+    !isPlainRecord(author) ||
+    !isNonEmptyString(prop(author, "organizationId")) ||
+    !isNonEmptyString(prop(author, "signerUserId")) ||
+    !isNonEmptyString(prop(author, "signerDeviceId")) ||
+    !isNonEmptyString(prop(author, "signerPublicKeyBase64")) ||
+    !isNonEmptyString(prop(author, "signerSecretKeyBase64"))
+  ) {
+    return false;
+  }
+  const callerKeys = prop(credentials, "callerKeys");
+  const knownKeks = prop(credentials, "knownKeks");
+  const userTargets = prop(credentials, "userTargets");
+  const groupPolicies = prop(credentials, "groupPolicies");
+  const signerPublicKeys = prop(credentials, "signerPublicKeys");
+  return (
+    (callerKeys === undefined || isPlainRecord(callerKeys)) &&
+    (knownKeks === undefined || isPlainRecord(knownKeks)) &&
+    (userTargets === undefined || Array.isArray(userTargets)) &&
+    (groupPolicies === undefined || Array.isArray(groupPolicies)) &&
+    (signerPublicKeys === undefined || Array.isArray(signerPublicKeys))
+  );
+}
+
 function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
   const config = prop(obj, "config");
   const session = prop(obj, "session");
@@ -312,6 +348,8 @@ export function hasValidMethodPayload(
       return isValidSyncStartPayload(obj);
     case "syncSetSession":
       return isValidSyncSession(prop(obj, "session"));
+    case "syncInstallCredentials":
+      return isValidSyncCredentials(prop(obj, "credentials"));
     case "syncNow": {
       const parentId = prop(obj, "parentId");
       const containerId = prop(obj, "containerId");

@@ -89,7 +89,9 @@ pub(super) fn resolve_verified_wrap_targets(
             "documentKekTargets container set disagrees with linkedContainerIds".to_owned(),
         ));
     }
-    out.sort_by(|a, b| compare_canonical_strings(&a.id, &b.id));
+    tearleads_core::canonical::sort_stable_by(&mut out, |a, b| {
+        compare_canonical_strings(&a.id, &b.id)
+    });
     Ok(out)
 }
 
@@ -239,6 +241,29 @@ where
     }
 
     let log_epochs = fetch_document_dek_log(client, document_id, None, Some(stale_epoch))?;
+    recover_prior_document_deks_from_log(
+        crypto,
+        document_id,
+        stale_epoch,
+        stale_commitment,
+        stale_bundle,
+        direct_prior,
+        &log_epochs,
+        collected_keks,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn recover_prior_document_deks_from_log<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    document_id: &str,
+    stale_epoch: u32,
+    stale_commitment: &str,
+    stale_bundle: &Value,
+    direct_prior: Option<Zeroizing<[u8; 32]>>,
+    log_epochs: &[Value],
+    collected_keks: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<Vec<DocumentDekKeyringEntryInput>, SyncError> {
     let current_dek = if let Some(dek) = direct_prior {
         dek
     } else {
@@ -259,10 +284,6 @@ where
             SyncError::Crypto("unable to recover current document DEK from log".to_owned())
         })?
     };
-    // Pass an empty KEK map for epochs < stale_epoch so every historical DEK
-    // re-sealed into a newly signed keyring is transitively authenticated from
-    // the signed stale_epoch commitment (inline keyring or predecessorBridge
-    // chain), never laundered from an unsigned /dek-log target wrap backstop.
     let no_unauthenticated_backstops = BTreeMap::new();
     let recovered = recover_document_dek_epochs(
         crypto,
@@ -271,7 +292,7 @@ where
         &current_dek,
         stale_commitment,
         stale_bundle.get("sealedKeyring"),
-        &log_epochs,
+        log_epochs,
         &no_unauthenticated_backstops,
     )?;
     let mut entries = Vec::with_capacity(usize::try_from(stale_epoch).unwrap_or(0));
@@ -291,7 +312,7 @@ where
     Ok(entries)
 }
 
-fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
+pub(super) fn try_recover_inline_dek_history<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     document_id: &str,
     stale_epoch: u32,

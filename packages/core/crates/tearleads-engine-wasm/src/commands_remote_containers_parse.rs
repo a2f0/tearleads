@@ -111,7 +111,9 @@ fn parse_32_byte_secret(
     Ok(Zeroizing::new(arr))
 }
 
-fn parse_author(params: &Value) -> Result<ContainerMutationAuthor, (&'static str, String)> {
+pub(crate) fn parse_author(
+    params: &Value,
+) -> Result<ContainerMutationAuthor, (&'static str, String)> {
     let obj = params
         .get("author")
         .ok_or_else(|| ("invalid_params", "missing 'author' object".to_owned()))?;
@@ -147,7 +149,9 @@ fn parse_secret_map(obj: &Value, field: &str) -> Result<SecretBytesMap, (&'stati
     Ok(out)
 }
 
-fn parse_caller_keys(params: &Value) -> Result<CallerUnwrapKeys, (&'static str, String)> {
+pub(crate) fn parse_caller_keys(
+    params: &Value,
+) -> Result<CallerUnwrapKeys, (&'static str, String)> {
     let Some(obj) = params.get("callerKeys").filter(|v| !v.is_null()) else {
         return Ok(CallerUnwrapKeys::default());
     };
@@ -177,7 +181,7 @@ fn parse_string_vec(val: &Value, field: &str) -> Result<Vec<String>, (&'static s
     Ok(out)
 }
 
-fn parse_user_targets(
+pub(crate) fn parse_user_targets(
     params: &Value,
 ) -> Result<BTreeMap<String, UserEncryptionTarget>, (&'static str, String)> {
     let mut map = BTreeMap::new();
@@ -210,7 +214,7 @@ fn parse_user_targets(
     Ok(map)
 }
 
-fn parse_group_policies(
+pub(crate) fn parse_group_policies(
     params: &Value,
 ) -> Result<BTreeMap<String, GroupPrincipalPolicyRef>, (&'static str, String)> {
     let mut map = BTreeMap::new();
@@ -267,7 +271,7 @@ fn parse_group_policies(
     Ok(map)
 }
 
-fn parse_signer_public_keys(
+pub(crate) fn parse_signer_public_keys(
     params: &Value,
 ) -> Result<BTreeMap<WriterKeyIdentity, Vec<u8>>, (&'static str, String)> {
     let mut map = BTreeMap::new();
@@ -285,7 +289,7 @@ fn parse_signer_public_keys(
     Ok(map)
 }
 
-fn parse_known_keks(params: &Value) -> Result<KekMap, (&'static str, String)> {
+pub(crate) fn parse_known_keks(params: &Value) -> Result<KekMap, (&'static str, String)> {
     let mut map = BTreeMap::new();
     let Some(obj) = params.get("knownKeks").and_then(Value::as_object) else {
         return Ok(map);

@@ -158,7 +158,8 @@ fn list_attachments_with_order(doc: &LoroDoc) -> Vec<(DocumentAttachment, Option
             items.push(parsed);
         }
     });
-    items.sort_by(
+    tearleads_core::canonical::sort_stable_by(
+        &mut items,
         |(left, left_order), (right, right_order)| match (left_order, right_order) {
             (Some(l), Some(r)) => l
                 .total_cmp(r)
@@ -190,7 +191,9 @@ pub fn list_recorded_attachment_slot_ids(doc: &LoroDoc) -> Vec<String> {
             slot_ids.push(slot_id.to_owned());
         }
     });
-    slot_ids.sort_by(|a, b| compare_canonical_strings(a, b));
+    tearleads_core::canonical::sort_stable_by(&mut slot_ids, |a, b| {
+        compare_canonical_strings(a, b)
+    });
     slot_ids
 }
 
