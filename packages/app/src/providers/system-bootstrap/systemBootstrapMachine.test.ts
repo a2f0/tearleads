@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   hasSystemBootstrapCompleted,
   initialSystemBootstrapState,
+  isSystemBootstrapHeld,
   type SystemBootstrapEvent,
   type SystemBootstrapState,
   transitionSystemBootstrap,
@@ -434,6 +435,21 @@ describe("system bootstrap transitions", () => {
     expect(
       transitionSystemBootstrap({ ...runningA, wakePending: true }, event),
     ).toEqual(expected);
+  });
+
+  test("a bootstrap that waits, pauses for the account or failed is held", () => {
+    expect(
+      (
+        [
+          "idle",
+          "waiting",
+          "running",
+          "ready",
+          "error",
+          "awaiting-account",
+        ] as const
+      ).filter(isSystemBootstrapHeld),
+    ).toEqual(["waiting", "error", "awaiting-account"]);
   });
 
   test("only states that can carry an error do, and idle never completed", () => {

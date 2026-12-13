@@ -49,7 +49,13 @@ export function createSystemContainerMethods(
       chainContainerWrite(
         state,
         (isCurrent) =>
-          reslotLocalSystemContainer(state, containerId, systemSlot, isCurrent),
+          reslotLocalSystemContainer(
+            state,
+            syncAgent,
+            containerId,
+            systemSlot,
+            isCurrent,
+          ),
         [containerId],
       ),
   };

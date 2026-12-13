@@ -1,8 +1,14 @@
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { hasRemoteContainerMetadataState } from "../../../workflows/container-contents/remoteHydration";
+import { reconcileLocalOnlySystemContainers } from "../../../workflows/container-contents/remoteHydration/reconciliation";
 import { persistContainerState } from "../containerState/containerStatePersistence";
 import { getContainerContentsStoreLogLabel } from "../logLabel";
 import type { ContainerWriteGuard } from "../remoteWrites/writeGeneration";
-import type { ContainerState } from "../syncAgent";
+import { updateContainerContentsSnapshot } from "../state";
+import type {
+  ContainerContentsStoreSyncAgent,
+  ContainerState,
+} from "../syncAgent";
 import type { ContainerContentsStoreState } from "../types";
 import { toContainerNode } from "../utils";
 
@@ -30,35 +36,79 @@ async function hasNeverBeenUploaded(
   return !createIntents.some((intent) => intent.containerId === container.id);
 }
 
-function holdsSlotBesideIt(
+function findSiblingOnSlot(
   state: ContainerContentsStoreState,
   containerState: ContainerState,
   systemSlot: ContainerSystemSlot,
-): boolean {
+): ContainerState | null {
   for (const other of state.containersById.values()) {
     if (
       other !== containerState &&
       other.container.systemSlot === systemSlot &&
       other.container.parentId === containerState.container.parentId
     ) {
-      return true;
+      return other;
     }
   }
-  return false;
+  return null;
+}
+
+/**
+ * Folds the copy into the account's container on the slot it moves to, as
+ * a listing folds any local copy of a slot: its documents and children are
+ * re-homed under their own ids and the copy is gone. The fold decides by
+ * slot, so the copy takes the slot in memory for it, and takes its own back
+ * when the fold is not allowed (the account's container has no verified
+ * creator role yet).
+ */
+async function foldIntoAccountContainer(input: {
+  readonly accountState: ContainerState;
+  readonly containerState: ContainerState;
+  readonly isCurrent: ContainerWriteGuard;
+  readonly state: ContainerContentsStoreState;
+  readonly syncAgent: ContainerContentsStoreSyncAgent;
+}) {
+  const { accountState, containerState, isCurrent, state, syncAgent } = input;
+  const local = containerState.container;
+  containerState.container = {
+    ...local,
+    systemSlot: accountState.container.systemSlot ?? null,
+  };
+  let folded = 0;
+  try {
+    folded = await reconcileLocalOnlySystemContainers({
+      isCurrent,
+      remoteSystemState: accountState,
+      state,
+    });
+  } finally {
+    if (state.containersById.get(local.id) === containerState) {
+      containerState.container = local;
+    }
+  }
+  if (folded === 0 || !isCurrent()) return null;
+  state.documentStoresNeedPriming = true;
+  updateContainerContentsSnapshot(state);
+  syncAgent.scheduleSync();
+  return toContainerNode(accountState);
 }
 
 /**
  * Moves a system container this device has never uploaded onto another
- * system slot. The container keeps its id, its parent and its documents, so
- * nothing that shows it changes; only the slot its create will name does. A
- * later listing that finds the account's container on the new slot folds this
- * one into it, as it folds any local copy of a slot.
+ * system slot.
+ *
+ * When nothing holds that slot, the container keeps its id, its parent and
+ * its documents, so nothing that shows it changes; only the slot its create
+ * will name does. When the account's container already holds the slot, the
+ * copy folds into it at once and the account's node is returned.
  *
  * Null when the container is not a system child, may already be known to the
- * server on its slot, or has a sibling on the new slot.
+ * server on its slot, has a local sibling on the new slot, or cannot fold
+ * into the account's container yet.
  */
 export async function reslotLocalSystemContainer(
   state: ContainerContentsStoreState,
+  syncAgent: ContainerContentsStoreSyncAgent,
   containerId: string,
   systemSlot: ContainerSystemSlot,
   isCurrent: ContainerWriteGuard = () => true,
@@ -76,17 +126,34 @@ export async function reslotLocalSystemContainer(
     return null;
   }
   if (previousSlot === systemSlot) return toContainerNode(containerState);
-  if (holdsSlotBesideIt(state, containerState, systemSlot)) return null;
+  const sibling = findSiblingOnSlot(state, containerState, systemSlot);
+  if (sibling && !hasRemoteContainerMetadataState(sibling)) return null;
   const neverUploaded = await hasNeverBeenUploaded(state, containerState);
   if (!neverUploaded || !isCurrent()) return null;
 
+  const logLabel = getContainerContentsStoreLogLabel(state);
+  if (sibling) {
+    const account = await foldIntoAccountContainer({
+      accountState: sibling,
+      containerState,
+      isCurrent,
+      state,
+      syncAgent,
+    });
+    if (account) {
+      state.runtime.util.log(
+        `${logLabel}: folded local system container ${containerId} on slot "${previousSlot}" into ${account.id} on "${systemSlot}"`,
+      );
+    }
+    return account;
+  }
   const persisted = await persistContainerState(state, containerState, {
     isCurrent,
     patch: { systemSlot },
   });
   if (persisted.status !== "persisted" || !isCurrent()) return null;
   state.runtime.util.log(
-    `${getContainerContentsStoreLogLabel(state)}: moved local system container ${containerId} from slot "${previousSlot}" to "${systemSlot}"`,
+    `${logLabel}: moved local system container ${containerId} from slot "${previousSlot}" to "${systemSlot}"`,
   );
   return toContainerNode(containerState);
 }

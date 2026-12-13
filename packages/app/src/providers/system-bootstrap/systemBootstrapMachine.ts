@@ -20,6 +20,17 @@ export type SystemBootstrapStatus =
   | "error"
   | "awaiting-account";
 
+/**
+ * Whether a bootstrap in this status has neither completed nor a run in
+ * flight: it waits for its inputs, the device or the account, or its last run
+ * failed. What needs the bootstrap complete does not start on it now.
+ */
+export function isSystemBootstrapHeld(status: SystemBootstrapStatus): boolean {
+  return (
+    status === "waiting" || status === "awaiting-account" || status === "error"
+  );
+}
+
 /** Identity of one provisioning invocation, not its reusable input. */
 export type SystemBootstrapRunTag = object;
 
