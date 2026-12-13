@@ -21,6 +21,10 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import {
+  CREATE_WITH_METADATA_PATH,
+  contactsNodes,
+} from "../../../../test/helpers/paneContactsFolders";
+import {
   renderLifecyclePane,
   unmountLifecyclePane,
   waitForLifecycleConnection,
@@ -42,17 +46,7 @@ afterEach(async () => {
   await cleanupPaneTestEnvironment();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-const CREATE_WITH_METADATA_PATH = "/containers/with-metadata-document";
 const CONTACTS_TIMEOUT_MS = 30_000;
-
-function contactsNodes(sdk: Tearleads) {
-  return sdk.deviceFirst
-    .open()
-    .containerStore.getSnapshot()
-    .nodes.filter(
-      (node) => node.systemSlot != null && node.name === "Contacts",
-    );
-}
 
 async function registerPaneFromIdentityManager(pane: HTMLElement) {
   const identityManager = await openIdentityManagerForPane(pane);

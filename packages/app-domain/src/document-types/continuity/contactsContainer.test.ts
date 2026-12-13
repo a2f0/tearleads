@@ -117,15 +117,8 @@ function contactsNode(
     name: "Contacts",
     organizationId: "org-1",
     parentId: "root-1",
-    syncState: {
-      category: null,
-      lastError: null,
-      pendingAttachmentBytes: 0,
-      pendingAttachmentCount: 0,
-      pendingUpdateCount: 0,
-      refusalCode: null,
-      status,
-    },
+    // Only the status is read.
+    syncState: { status } as ContainerNode["syncState"],
     systemSlot,
   };
 }
