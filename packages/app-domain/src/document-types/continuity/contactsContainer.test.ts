@@ -6,6 +6,7 @@ import type {
 } from "@tearleads/client-sdk";
 import type { UserSystemContainer } from "../../stores/systemContainers";
 import {
+  continuityContactsDefinition,
   openReadyContainerTree,
   resolveContinuityContactsSlot,
 } from "./contactsContainer";
@@ -191,4 +192,51 @@ test("Continuity ensures the current-slot copy when the device holds one on each
     moves: [["contacts-local-only", CURRENT]],
     slot: CURRENT,
   });
+});
+
+/** A host that holds the signing key and, when enrolled, the epoch-1 key. */
+function sdkWithKeys(input: {
+  readonly enrolled: boolean;
+  readonly isAuthenticated: boolean;
+}): Tearleads {
+  return {
+    identity: {
+      signingKeyPair: { signingPrivateKey: new Uint8Array(32).fill(7) },
+    },
+    runtime: {
+      input: () => ({
+        crypto: {
+          userEncryptionSecretKeys: input.enrolled
+            ? [new Uint8Array(32).fill(9)]
+            : [],
+        },
+      }),
+    },
+    session: {
+      containerId: "root-1",
+      isAuthenticated: input.isAuthenticated,
+      organizationId: null,
+    },
+  } as unknown as Tearleads;
+}
+
+test("a signed-in host without its epoch-1 key gets no Contacts slot", async () => {
+  // The signing key alone gives the earlier slot, and signed in the folder
+  // would be uploaded on it.
+  await expect(
+    continuityContactsDefinition(
+      sdkWithKeys({ enrolled: false, isAuthenticated: true }),
+    ),
+  ).rejects.toThrow("enrolled user encryption key once signed in");
+
+  // Before the account exists the earlier slot is the only one there is.
+  const offline = await continuityContactsDefinition(
+    sdkWithKeys({ enrolled: false, isAuthenticated: false }),
+  );
+  expect(offline.legacySystemSlots).toBeUndefined();
+  const enrolled = await continuityContactsDefinition(
+    sdkWithKeys({ enrolled: true, isAuthenticated: true }),
+  );
+  expect(enrolled.legacySystemSlots).toEqual([offline.systemSlot]);
+  expect(enrolled.systemSlot).not.toBe(offline.systemSlot);
 });

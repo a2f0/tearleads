@@ -79,14 +79,16 @@ async function foldIntoAccountContainer(input: {
     remoteSystemState: accountState,
     state,
   });
-  // The fold takes every local copy on the slot; this one must be among them.
-  if (folded === 0 || state.containersById.has(localId) || !isCurrent()) {
-    return null;
-  }
+  if (folded === 0 || !isCurrent()) return null;
+  // The fold takes every local copy on the slot. Whatever it folded is gone
+  // from the tree and its documents are the account container's to sync.
   state.documentStoresNeedPriming = true;
   updateContainerContentsSnapshot(state);
   syncAgent.scheduleSync();
-  return toContainerNode(accountState);
+  // This copy must be among them to count as moved.
+  return state.containersById.has(localId)
+    ? null
+    : toContainerNode(accountState);
 }
 
 /**

@@ -139,3 +139,74 @@ test("a newer input ends the pause, and the pause it replaced starts nothing", a
   expect(controller.runs.runs).toHaveLength(2);
   expect(controller.status()).toBe("ready");
 });
+
+test("a rebuilt input for the same target does not cut the pause short", async () => {
+  // The provider rebuilds its input on every runtime publication.
+  const input = bootstrapInput("account");
+  const controller = mount(input, { accountPauseMs: () => 150 });
+
+  await controller.settle(0, "account-unknown");
+  for (let publication = 0; publication < 3; publication += 1) {
+    await act(async () =>
+      controller.view.rerender({
+        bootstrapInput: { ...input, appData: { ...input.appData } },
+        enabled: true,
+      }),
+    );
+  }
+  await pass(40);
+  expect(controller.runs.runs).toHaveLength(1);
+  expect(controller.status()).toBe("awaiting-account");
+
+  // The pause itself still asks, for the input that is current by then.
+  await waitFor(() => expect(controller.runs.runs).toHaveLength(2));
+});
+
+test("a rebuilt input that is signed out runs at once: it asks nobody", async () => {
+  const input = bootstrapInput("account");
+  const controller = mount(input, { accountPauseMs: () => 10_000 });
+
+  await controller.settle(0, "account-unknown");
+  const signedOut = {
+    ...input,
+    appData: {
+      ...input.appData,
+      auth: { ...input.appData.auth, isAuthenticated: false },
+    },
+  };
+  await act(async () =>
+    controller.view.rerender({ bootstrapInput: signedOut, enabled: true }),
+  );
+  await waitFor(() => expect(controller.runs.runs).toHaveLength(2));
+  expect(controller.runs.runs[1]?.input).toBe(signedOut);
+});
+
+test("an account that can be reached again is asked at once, and its pauses start over", async () => {
+  const unanswered: number[] = [];
+  const input = bootstrapInput("account");
+  const controller = mount(input, {
+    accountPauseMs: (runs) => {
+      unanswered.push(runs);
+      return runs === 1 ? 20 : 10_000;
+    },
+  });
+  const reach = (accountReachable: boolean) =>
+    act(async () =>
+      controller.view.rerender({
+        accountReachable,
+        bootstrapInput: input,
+        enabled: true,
+      }),
+    );
+
+  await controller.settle(0, "account-unknown");
+  await controller.settle(1, "account-unknown");
+  // The second pause is a long one, and the device goes offline in it.
+  expect(unanswered.at(-1)).toBe(2);
+  await reach(false);
+  await reach(true);
+  await waitFor(() => expect(controller.runs.runs).toHaveLength(3));
+
+  await controller.settle(2, "account-unknown");
+  await waitFor(() => expect(unanswered.at(-1)).toBe(1));
+});

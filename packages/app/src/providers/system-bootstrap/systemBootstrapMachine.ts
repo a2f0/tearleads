@@ -52,12 +52,15 @@ export type SystemBootstrapState =
       readonly status: "waiting";
       readonly hasCompleted: boolean;
       readonly attempt: SystemBootstrapAttempt | null;
+      /** Set while the account is being asked again; see awaiting-account. */
+      readonly unansweredRuns?: number | undefined;
     }
   | {
       readonly status: "running";
       readonly hasCompleted: boolean;
       readonly run: SystemBootstrapRunTag;
       readonly wakePending: boolean;
+      readonly unansweredRuns?: number | undefined;
     }
   | { readonly status: "ready" }
   | {
@@ -67,14 +70,19 @@ export type SystemBootstrapState =
     }
   /**
    * A signed-in run could not learn what the account holds, so it made no
-   * Contacts. Entering this state starts a pause of `pauseMs`; only that
-   * pause, tagged with the run that could not ask, ends it into a new run.
+   * Contacts. Entering this state starts a pause; only that pause, tagged
+   * with the run that could not ask, ends it into a new run.
+   * `unansweredRuns` counts the runs in a row the account could not answer,
+   * and sizes the pause. The pause ending and the run it starts carry the
+   * count; any other ending of a run, a missing input, or `account-reset`
+   * drops it. Like the run tag and the error, the count is carried here, not
+   * in the Rust machine, which decides the status alone.
    */
   | {
       readonly status: "awaiting-account";
       readonly hasCompleted: boolean;
-      readonly pauseMs: number;
       readonly run: SystemBootstrapRunTag;
+      readonly unansweredRuns: number;
     };
 
 export type SystemBootstrapEvent =
@@ -91,16 +99,20 @@ export type SystemBootstrapEvent =
   /** SQLite stayed busy behind another tab's transaction: pause, then retry. */
   | { readonly type: "run-busy"; readonly run: SystemBootstrapRunTag }
   | { readonly type: "busy-pause-ended"; readonly run: SystemBootstrapRunTag }
-  /** The account could not say what it holds: pause `pauseMs`, then ask again. */
+  /** The account could not say what it holds: pause, then ask again. */
   | {
       readonly type: "run-account-unknown";
       readonly run: SystemBootstrapRunTag;
-      readonly pauseMs: number;
     }
   | {
       readonly type: "account-pause-ended";
       readonly run: SystemBootstrapRunTag;
     }
+  /**
+   * Asking the account starts over: the run's target changed, or the
+   * account cannot be reached. The next pause is the shortest again.
+   */
+  | { readonly type: "account-reset" }
   | { readonly type: "contacts-persisted"; readonly run: SystemBootstrapRunTag }
   | { readonly type: "wake-consumed"; readonly run: SystemBootstrapRunTag }
   | {
@@ -164,7 +176,12 @@ function toProtoStatus(state: SystemBootstrapState): CoreSystemBootstrapStatus {
   }
 }
 
-function toProtoEvent(event: SystemBootstrapEvent): SystemBootstrapEventKind {
+type CoreBackedEvent = Exclude<
+  SystemBootstrapEvent,
+  { readonly type: "account-reset" }
+>;
+
+function toProtoEvent(event: CoreBackedEvent): SystemBootstrapEventKind {
   switch (event.type) {
     case "disable":
       return SystemBootstrapEventKind.DISABLE;
@@ -207,6 +224,45 @@ function currentRunTag(
   }
   if (state.status === "waiting") return state.attempt?.run ?? null;
   return null;
+}
+
+function unansweredRunsOf(state: SystemBootstrapState): number {
+  return state.status === "waiting" ||
+    state.status === "running" ||
+    state.status === "awaiting-account"
+    ? (state.unansweredRuns ?? 0)
+    : 0;
+}
+
+/**
+ * The count the next state carries. A run that ended some other way than
+ * unanswered, and a missing input, answer or abandon the question.
+ */
+function carriedUnansweredRuns(
+  state: SystemBootstrapState,
+  event: CoreBackedEvent,
+): number {
+  return event.type === "run-incomplete" || event.type === "input-missing"
+    ? 0
+    : unansweredRunsOf(state);
+}
+
+function forgetUnansweredRuns(
+  state: SystemBootstrapState,
+): SystemBootstrapState {
+  if (state.status === "awaiting-account") {
+    // The pause in progress becomes the shortest one, and so does the pause
+    // after the next unanswered run.
+    return state.unansweredRuns === 0 ? state : { ...state, unansweredRuns: 0 };
+  }
+  if (
+    (state.status !== "waiting" && state.status !== "running") ||
+    !state.unansweredRuns
+  ) {
+    return state;
+  }
+  const { unansweredRuns: _forgotten, ...rest } = state;
+  return rest;
 }
 
 function buildWaitingAttempt(
@@ -254,10 +310,12 @@ function decodeSystemBootstrapState(
     readonly wakePending: boolean;
   },
   state: SystemBootstrapState,
-  event: SystemBootstrapEvent,
+  event: CoreBackedEvent,
 ): SystemBootstrapState {
   const run =
     response.useEventRun && "run" in event ? event.run : currentRunTag(state);
+  const unanswered = carriedUnansweredRuns(state, event);
+  const asking = unanswered > 0 ? { unansweredRuns: unanswered } : {};
   switch (response.status) {
     case CoreSystemBootstrapStatus.IDLE:
       return SYSTEM_BOOTSTRAP_IDLE;
@@ -265,6 +323,7 @@ function decodeSystemBootstrapState(
       return { status: "ready" };
     case CoreSystemBootstrapStatus.WAITING:
       return {
+        ...asking,
         attempt: buildWaitingAttempt(response, run, state),
         hasCompleted: response.hasCompleted,
         status: "waiting",
@@ -272,6 +331,7 @@ function decodeSystemBootstrapState(
     case CoreSystemBootstrapStatus.RUNNING:
       if (!run) throw new Error("Missing SystemBootstrapRunTag for running");
       return {
+        ...asking,
         hasCompleted: response.hasCompleted,
         run,
         status: "running",
@@ -289,14 +349,12 @@ function decodeSystemBootstrapState(
         status: "error",
       };
     case CoreSystemBootstrapStatus.AWAITING_ACCOUNT:
-      if (!run || event.type !== "run-account-unknown") {
-        throw new Error("Missing run or pause for awaiting-account");
-      }
+      if (!run) throw new Error("Missing run for awaiting-account");
       return {
         hasCompleted: response.hasCompleted,
-        pauseMs: event.pauseMs,
         run,
         status: "awaiting-account",
+        unansweredRuns: unanswered + 1,
       };
     default:
       throw new Error(
@@ -315,6 +373,7 @@ export function transitionSystemBootstrap(
   state: SystemBootstrapState,
   event: SystemBootstrapEvent,
 ): SystemBootstrapState {
+  if (event.type === "account-reset") return forgetUnansweredRuns(state);
   const prevRun = currentRunTag(state);
   const response = getRustRuntimeViewModelClient().transitionSystemBootstrap({
     busyRetryPending:

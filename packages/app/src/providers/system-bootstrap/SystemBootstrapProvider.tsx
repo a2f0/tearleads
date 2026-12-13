@@ -198,8 +198,8 @@ export function SystemBootstrapProvider({
     tearleads,
   });
   // A run the account could not answer leaves the machine awaiting it; the
-  // machine's pause brings the next run. Offline, the pause waits: coming
-  // back online republishes the runtime, which starts a run.
+  // machine's pause brings the next run. Offline or signed out, the pause
+  // waits, and the account is asked at once when it can be reached again.
   const accountPauseMs = useCallback(
     (unansweredRuns: number) =>
       accountListingRetryDelayMs(unansweredRuns, accountListingRetryMs),

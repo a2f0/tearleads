@@ -24,8 +24,10 @@ import type {
   SystemBootstrapRunOutcome,
 } from "./systemBootstrapRun";
 import { accountListingRetryDelayMs } from "./systemContainerBootstrap";
-
-const BUSY_SYSTEM_BOOTSTRAP_RETRY_MS = 1_000;
+import {
+  type SystemBootstrapPause,
+  useSystemBootstrapPauses,
+} from "./useSystemBootstrapPauses";
 
 export interface SystemBootstrapContextValue {
   readonly ensureBootstrapped: () => Promise<SystemBootstrapResult>;
@@ -42,8 +44,7 @@ interface SystemBootstrapControllerInput {
   readonly accountPauseMs?: ((unansweredRuns: number) => number) | undefined;
   /**
    * False while asking the account again cannot succeed (signed out, or
-   * offline). The pause then waits; the change back makes a new input,
-   * which starts a run.
+   * offline). The pause then waits, and the change back asks at once.
    */
   readonly accountReachable?: boolean | undefined;
   readonly bootstrapInput: SystemBootstrapRunInput | null;
@@ -76,37 +77,39 @@ export function useSystemBootstrapController(
 ): SystemBootstrapContextValue {
   const { state, stateRef, dispatch } = useBootstrapMachine(input.enabled);
   const authority = useBootstrapAuthority(input);
-  const {
-    ensureBootstrapped,
-    completedInputRef,
-    inFlightRef,
-    unansweredRunsRef,
-  } = useBootstrapRunner(input, authority, { dispatch, stateRef });
+  const { ensureBootstrapped, completedInputRef, inFlightRef } =
+    useBootstrapRunner(input, authority, { dispatch, stateRef });
 
   useContactsPersistenceWakeup(input, authority, { dispatch, stateRef });
 
+  const lastTargetRef = useRef<SystemBootstrapRunInput | null>(null);
   useEffect(() => {
     if (!input.enabled) {
       completedInputRef.current = null;
-      unansweredRunsRef.current = 0;
+      lastTargetRef.current = null;
       dispatch({ type: "disable" });
       return;
     }
-    if (!input.bootstrapInput) {
-      // A sign-out or another account starts its pauses over.
-      unansweredRunsRef.current = 0;
+    const target = input.bootstrapInput;
+    // Another target is another question: its pauses start over.
+    if (target && !sameBootstrapTarget(lastTargetRef.current, target)) {
+      dispatch({ type: "account-reset" });
+    }
+    lastTargetRef.current = target;
+    if (!target) {
       if (!inFlightRef.current) {
         dispatch({ type: "input-missing" });
       }
       return;
     }
-    if (
-      matchesCompletedBootstrap(completedInputRef.current, input.bootstrapInput)
-    ) {
-      unansweredRunsRef.current = 0;
+    if (sameBootstrapTarget(completedInputRef.current, target)) {
       dispatch({ type: "target-complete" });
       return;
     }
+    // The input is rebuilt on every runtime publication. While the account
+    // is being awaited for this same target, a publication that changes
+    // nothing a run reads must not ask again before the pause ends.
+    if (pauseStandsFor(stateRef.current, target)) return;
 
     void ensureBootstrapped();
   }, [
@@ -116,7 +119,7 @@ export function useSystemBootstrapController(
     inFlightRef,
     input.bootstrapInput,
     input.enabled,
-    unansweredRunsRef,
+    stateRef,
   ]);
 
   useEffect(() => {
@@ -131,11 +134,23 @@ export function useSystemBootstrapController(
     if (next !== state) void ensureBootstrapped();
   }, [authority, dispatch, ensureBootstrapped, state, stateRef]);
 
-  usePauseThenRun({
+  // A busy pause belongs to the input that ran; the account pause to its
+  // target, whichever rebuilt input now names it.
+  const pauseIsCurrent = useCallback(
+    (pause: SystemBootstrapPause) => {
+      const latest = authority.latestRef.current;
+      return pause.type === "busy-pause-ended"
+        ? runBelongsToOwner(pause.run, latest)
+        : sameBootstrapTarget(runInput(pause.run), latest?.input ?? null);
+    },
+    [authority],
+  );
+  useSystemBootstrapPauses({
+    accountPauseMs: input.accountPauseMs ?? accountListingRetryDelayMs,
     accountReachable: input.accountReachable ?? true,
-    authority,
     dispatch,
     ensureBootstrapped,
+    pauseIsCurrent,
     state,
     stateRef,
   });
@@ -144,72 +159,6 @@ export function useSystemBootstrapController(
     () => toContextValue(state, ensureBootstrapped),
     [ensureBootstrapped, state],
   );
-}
-
-/** The pause a state is in: whose it is, how long, and the event ending it. */
-function pendingPause(
-  state: SystemBootstrapState,
-  accountReachable: boolean,
-): {
-  readonly ms: number;
-  readonly run: object;
-  readonly type: "account-pause-ended" | "busy-pause-ended";
-} | null {
-  if (state.status === "waiting" && state.attempt?.busyRetryPending) {
-    return {
-      ms: BUSY_SYSTEM_BOOTSTRAP_RETRY_MS,
-      run: state.attempt.run,
-      type: "busy-pause-ended",
-    };
-  }
-  if (state.status === "awaiting-account" && accountReachable) {
-    return { ms: state.pauseMs, run: state.run, type: "account-pause-ended" };
-  }
-  return null;
-}
-
-/**
- * Entering a paused state starts its pause, and the pause ending starts the
- * next run. Keyed on the state itself, so a newer pause replaces this one's
- * timer; the event carries the run that paused, so a timer that outlives its
- * state ends nothing.
- */
-function usePauseThenRun(input: {
-  readonly accountReachable: boolean;
-  readonly authority: ReturnType<typeof useBootstrapAuthority>;
-  readonly dispatch: BootstrapMachinePort["dispatch"];
-  readonly ensureBootstrapped: () => Promise<SystemBootstrapResult>;
-  readonly state: SystemBootstrapState;
-  readonly stateRef: BootstrapMachinePort["stateRef"];
-}) {
-  const {
-    accountReachable,
-    authority,
-    dispatch,
-    ensureBootstrapped,
-    state,
-    stateRef,
-  } = input;
-  useEffect(() => {
-    const pause =
-      state === stateRef.current ? pendingPause(state, accountReachable) : null;
-    if (!pause || !runBelongsToOwner(pause.run, authority.latestRef.current)) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      const before = stateRef.current;
-      const next = dispatch({ run: pause.run, type: pause.type });
-      if (next !== before) void ensureBootstrapped();
-    }, pause.ms);
-    return () => clearTimeout(timer);
-  }, [
-    accountReachable,
-    authority,
-    dispatch,
-    ensureBootstrapped,
-    state,
-    stateRef,
-  ]);
 }
 
 function useContactsPersistenceWakeup(
@@ -294,6 +243,29 @@ function runBelongsToOwner(run: object, owner: BootstrapOwner | null): boolean {
   return owner !== null && "owner" in run && run.owner === owner;
 }
 
+/** The input a run was started for. */
+function runInput(run: object): SystemBootstrapRunInput | null {
+  return bootstrapRuns.get(run)?.input ?? null;
+}
+
+/** Every run tag this module made, with the owner it ran for. */
+const bootstrapRuns = new WeakMap<object, BootstrapOwner>();
+
+/**
+ * Whether the machine awaits the account for `target` itself: the same
+ * target, still signed in. A run for a signed-out device asks nobody.
+ */
+function pauseStandsFor(
+  state: SystemBootstrapState,
+  target: SystemBootstrapRunInput,
+): boolean {
+  return (
+    state.status === "awaiting-account" &&
+    target.appData.auth.isAuthenticated &&
+    sameBootstrapTarget(runInput(state.run), target)
+  );
+}
+
 function useBootstrapRunner(
   input: SystemBootstrapControllerInput,
   authority: ReturnType<typeof useBootstrapAuthority>,
@@ -301,10 +273,6 @@ function useBootstrapRunner(
 ) {
   const completedInputRef = useRef<SystemBootstrapRunInput | null>(null);
   const inFlightRef = useRef<BootstrapFlight | null>(null);
-  // Consecutive runs the account could not answer; any other ending resets
-  // it. It only sizes the next pause.
-  const unansweredRunsRef = useRef(0);
-  const accountPauseMs = input.accountPauseMs ?? accountListingRetryDelayMs;
   const ensureBootstrapped =
     useCallback(async (): Promise<SystemBootstrapResult> => {
       const owner = authority.latestRef.current;
@@ -323,9 +291,10 @@ function useBootstrapRunner(
         if (!authority.isCurrent(owner))
           return { completed: false, skipped: true };
       }
-      if (matchesCompletedBootstrap(completedInputRef.current, owner.input))
+      if (sameBootstrapTarget(completedInputRef.current, owner.input))
         return { completed: true };
       const run = { owner };
+      bootstrapRuns.set(run, owner);
       dispatch({ run, type: "run-started" });
       const promise = bootstrapAttempt(
         { logError: input.logError, runBootstrap: input.runBootstrap },
@@ -333,14 +302,8 @@ function useBootstrapRunner(
         run,
         authority,
         dispatch,
-        (outcome) => {
-          if (outcome === "complete") completedInputRef.current = owner.input;
-          if (outcome !== "account-unknown") {
-            unansweredRunsRef.current = 0;
-            return 0;
-          }
-          unansweredRunsRef.current += 1;
-          return accountPauseMs(unansweredRunsRef.current);
+        () => {
+          completedInputRef.current = owner.input;
         },
       ).finally(() => {
         if (inFlightRef.current?.promise === promise)
@@ -348,30 +311,19 @@ function useBootstrapRunner(
       });
       inFlightRef.current = { owner, run, promise };
       return promise;
-    }, [
-      accountPauseMs,
-      authority,
-      dispatch,
-      input.logError,
-      input.runBootstrap,
-      stateRef,
-    ]);
-  return {
-    ensureBootstrapped,
-    completedInputRef,
-    inFlightRef,
-    unansweredRunsRef,
-  };
+    }, [authority, dispatch, input.logError, input.runBootstrap, stateRef]);
+  return { ensureBootstrapped, completedInputRef, inFlightRef };
 }
 
-function matchesCompletedBootstrap(
+function sameBootstrapTarget(
   completed: SystemBootstrapRunInput | null,
-  next: SystemBootstrapRunInput,
+  next: SystemBootstrapRunInput | null,
 ): boolean {
   // Snapshot objects change during ordinary runtime publication. Only reuse a
   // completed target within the SDK, domain and store that actually ran it.
   return (
     completed !== null &&
+    next !== null &&
     completed.targetKey === next.targetKey &&
     completed.tearleads === next.tearleads &&
     completed.appData.state.domainScope === next.appData.state.domainScope &&
@@ -385,8 +337,7 @@ function bootstrapAttempt(
   run: object,
   authority: ReturnType<typeof useBootstrapAuthority>,
   dispatch: BootstrapMachinePort["dispatch"],
-  /** Records how the run ended; returns the pause an unanswered run takes. */
-  settle: (outcome: SystemBootstrapRunOutcome | "failed") => number,
+  complete: () => void,
 ): Promise<SystemBootstrapResult> {
   const superseded = () => {
     if (authority.isCurrent(owner)) return false;
@@ -408,16 +359,18 @@ function bootstrapAttempt(
     })
     .then((outcome): SystemBootstrapResult => {
       if (superseded()) return { completed: false, skipped: true };
-      const pauseMs = settle(outcome);
       if (outcome === "complete") {
+        complete();
         dispatch({ run, type: "run-succeeded" });
         return { completed: true };
       }
-      dispatch(
-        outcome === "account-unknown"
-          ? { pauseMs, run, type: "run-account-unknown" }
-          : { run, type: "run-incomplete" },
-      );
+      dispatch({
+        run,
+        type:
+          outcome === "account-unknown"
+            ? "run-account-unknown"
+            : "run-incomplete",
+      });
       return { completed: false };
     })
     .catch((error: unknown): SystemBootstrapResult => {
@@ -426,7 +379,6 @@ function bootstrapAttempt(
         dispatch({ run, type: "run-busy" });
         return { completed: false };
       }
-      settle("failed");
       input.logError("Failed to bootstrap system containers", error);
       dispatch({ error, run, type: "run-failed" });
       return { completed: false, error };

@@ -1,5 +1,5 @@
 import type { ContainerNode } from "@tearleads/client-sdk";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 type ContactsSystemSlot = NonNullable<ContainerNode["systemSlot"]>;
 
@@ -51,15 +51,17 @@ export function useContactsSlotHeldWhileDeriving(input: {
     readonly identity: string;
     readonly systemSlot: ContactsSystemSlot;
   } | null>(null);
-  if (!input.deriving) {
-    heldRef.current =
-      input.identity && input.systemSlot
-        ? { identity: input.identity, systemSlot: input.systemSlot }
-        : null;
-    return input.systemSlot;
-  }
+  const { deriving, identity, systemSlot } = input;
+  // After each render: what the definitions say is what the next derivation
+  // holds, and a derivation for another identity holds nothing, then or later.
+  useEffect(() => {
+    if (deriving) {
+      if (heldRef.current?.identity !== identity) heldRef.current = null;
+      return;
+    }
+    heldRef.current = identity && systemSlot ? { identity, systemSlot } : null;
+  }, [deriving, identity, systemSlot]);
+  if (!deriving) return systemSlot;
   const held = heldRef.current;
-  return held && held.identity === input.identity
-    ? held.systemSlot
-    : input.systemSlot;
+  return held && held.identity === identity ? held.systemSlot : systemSlot;
 }

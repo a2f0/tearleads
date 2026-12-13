@@ -54,3 +54,15 @@ test("a slot is not held across identities, or once the definitions say there is
   view.rerender({ deriving: true, identity: "bob", systemSlot: null });
   expect(view.result.current).toBeNull();
 });
+
+test("a slot held for one identity does not come back after another identity derived", () => {
+  const view = renderHeldSlot({
+    deriving: false,
+    identity: "bob",
+    systemSlot: EARLIER,
+  });
+
+  view.rerender({ deriving: true, identity: "alice", systemSlot: null });
+  view.rerender({ deriving: true, identity: "bob", systemSlot: null });
+  expect(view.result.current).toBeNull();
+});
