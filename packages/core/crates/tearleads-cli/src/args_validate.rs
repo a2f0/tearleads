@@ -2,7 +2,7 @@
 
 use crate::args::{
     Command, FLAG_ACCEPT_TERMS, FLAG_ALL, FLAG_ENV_SET, FLAG_FORCE, FLAG_INSPECT, FLAG_NO_BLOBS,
-    FLAG_NO_PASSWORD, FLAG_OFFLINE, FlagValues,
+    FLAG_NO_PASSWORD, FLAG_OFFLINE, FLAG_ROSTER, FLAG_SKIP_REMOTE, FlagValues,
 };
 use crate::error::CliError;
 
@@ -74,12 +74,13 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
                 | Command::Orgs
                 | Command::Ls { .. }
                 | Command::Backup { .. }
+                | Command::Seed { .. }
                 | Command::RestoreMatrixSecrets { .. }
                 | Command::RestoreKeepass { .. }
         )
     {
         return Err(CliError::Usage(
-            "--ephemeral is only supported on register, whoami, orgs, ls, backup, restore-keepass, and restore-matrix-secrets"
+            "--ephemeral is only supported on register, whoami, orgs, ls, backup, seed, restore-keepass, and restore-matrix-secrets"
                 .to_owned(),
         ));
     }
@@ -91,6 +92,9 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
                 | Command::Orgs
                 | Command::Ls { .. }
                 | Command::Backup { .. }
+                | Command::Seed { .. }
+                | Command::VerifySeed { .. }
+                | Command::SeedSyncRefusals { .. }
                 | Command::RestoreMatrixSecrets { .. }
                 | Command::ExportMatrixSecrets { .. }
                 | Command::RestoreKeepass { .. }
@@ -98,7 +102,7 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
         )
     {
         return Err(CliError::Usage(
-            "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
+            "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
                 .to_owned(),
         ));
     }
@@ -107,6 +111,9 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
             command,
             Command::Ls { .. }
                 | Command::Backup { .. }
+                | Command::Seed { .. }
+                | Command::VerifySeed { .. }
+                | Command::SeedSyncRefusals { .. }
                 | Command::RestoreMatrixSecrets { .. }
                 | Command::ExportMatrixSecrets { .. }
                 | Command::RestoreKeepass { .. }
@@ -114,7 +121,7 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
         )
     {
         return Err(CliError::Usage(
-            "--org is only supported on ls, backup, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets"
+            "--org is only supported on ls, backup, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets"
                 .to_owned(),
         ));
     }
@@ -122,11 +129,7 @@ fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliEr
 }
 
 fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    if p.has(FLAG_ACCEPT_TERMS) && !matches!(command, Command::Register { .. }) {
-        return Err(CliError::Usage(
-            "--accept-terms is only supported on `register`".to_owned(),
-        ));
-    }
+    validate_seed_and_terms_flags(p, command)?;
     if p.label.is_some() {
         if !matches!(command, Command::Login { .. } | Command::Register { .. }) {
             return Err(CliError::Usage(
@@ -168,11 +171,19 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
             "--all is only supported on `logout`".to_owned(),
         ));
     }
-    if (p.has(FLAG_NO_BLOBS) || p.has(FLAG_NO_PASSWORD))
-        && !matches!(command, Command::Backup { .. })
+    if p.has(FLAG_NO_BLOBS) && !matches!(command, Command::Backup { .. }) {
+        return Err(CliError::Usage(
+            "--no-blobs is only supported on `backup`".to_owned(),
+        ));
+    }
+    if p.has(FLAG_NO_PASSWORD)
+        && !matches!(
+            command,
+            Command::Backup { .. } | Command::SeedSyncRefusals { .. }
+        )
     {
         return Err(CliError::Usage(
-            "--no-blobs and --no-password are only supported on `backup`".to_owned(),
+            "--no-password is only supported on `backup` and `seed-sync-refusals`".to_owned(),
         ));
     }
     if p.has(FLAG_INSPECT) && !matches!(command, Command::Restore { .. }) {
@@ -182,7 +193,9 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
     }
     if p.has(FLAG_FORCE) {
         match command {
-            Command::Backup { .. } | Command::Restore { inspect: false, .. } => {}
+            Command::Backup { .. }
+            | Command::Restore { inspect: false, .. }
+            | Command::SeedSyncRefusals { .. } => {}
             Command::Restore { inspect: true, .. } => {
                 return Err(CliError::Usage(
                     "--force cannot be combined with `restore --inspect`".to_owned(),
@@ -190,9 +203,56 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
             }
             _ => {
                 return Err(CliError::Usage(
-                    "--force is only supported on `backup` and `restore`".to_owned(),
+                    "--force is only supported on `backup`, `restore`, and `seed-sync-refusals`"
+                        .to_owned(),
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+fn validate_seed_and_terms_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
+    if p.has(FLAG_ROSTER) && !matches!(command, Command::Seed { .. }) {
+        return Err(CliError::Usage(
+            "--roster is only supported on `seed`".to_owned(),
+        ));
+    }
+    if p.has(FLAG_SKIP_REMOTE) && !matches!(command, Command::SeedSyncRefusals { .. }) {
+        return Err(CliError::Usage(
+            "--skip-remote is only supported on `seed-sync-refusals`".to_owned(),
+        ));
+    }
+    if p.dataset_dir.is_some()
+        && !matches!(command, Command::Seed { .. } | Command::VerifySeed { .. })
+    {
+        return Err(CliError::Usage(
+            "--dataset-dir is only supported on `seed` and `verify-seed`".to_owned(),
+        ));
+    }
+    if p.has(FLAG_ACCEPT_TERMS) {
+        if matches!(
+            command,
+            Command::SeedSyncRefusals {
+                skip_remote: true,
+                ..
+            }
+        ) {
+            return Err(CliError::Usage(
+                "--accept-terms cannot be combined with --skip-remote".to_owned(),
+            ));
+        }
+        let allowed = matches!(
+            command,
+            Command::Register { .. }
+                | Command::Seed { roster: true, .. }
+                | Command::SeedSyncRefusals { .. }
+        );
+        if !allowed {
+            return Err(CliError::Usage(
+                "--accept-terms is only supported on `register`, `seed --roster`, and `seed-sync-refusals`"
+                    .to_owned(),
+            ));
         }
     }
     Ok(())
@@ -206,6 +266,9 @@ fn validate_identity_flag(p: &FlagValues, command: &Command) -> Result<(), CliEr
             | Command::Ls { .. }
             | Command::Backup { .. }
             | Command::Restore { inspect: false, .. }
+            | Command::Seed { .. }
+            | Command::VerifySeed { .. }
+            | Command::SeedSyncRefusals { .. }
             | Command::RestoreMatrixSecrets { .. }
             | Command::ExportMatrixSecrets { .. }
             | Command::RestoreKeepass { .. }

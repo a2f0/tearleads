@@ -38,10 +38,10 @@ test("case durations add up per file, per task, across interleaved groups", () =
     "##[endgroup]",
     "##[group]src/empty.test.tsx:",
     "##[endgroup]",
-    "##[group]@tearleads/cli:test",
+    "##[group]@tearleads/bob-and-alice:test",
     "cache bypass, force executing 4d11b139a0b355cb",
-    "##[group]src/seed.e2e.test.ts:",
-    "(pass) seed uploads the pinned dataset [150752.25ms]",
+    "##[group]src/scenarios/groupPaths.test.ts:",
+    "(pass) syncs shared group paths [150752.25ms]",
     "##[endgroup]",
   ]
     .map((line) => stamp + line)
@@ -49,7 +49,7 @@ test("case durations add up per file, per task, across interleaved groups", () =
   const tasks = caseDurations(log);
   expect(tasks.map(({ name, hash }) => [name, hash])).toEqual([
     ["app", "e4e4b3fbe40ff109"],
-    ["@tearleads/cli", "4d11b139a0b355cb"],
+    ["@tearleads/bob-and-alice", "4d11b139a0b355cb"],
   ]);
   expect(Object.fromEntries(tasks[0]?.files ?? [])).toEqual({
     "src/a.test.tsx": 137.37,
@@ -57,7 +57,7 @@ test("case durations add up per file, per task, across interleaved groups", () =
     "src/empty.test.tsx": 0,
   });
   expect(Object.fromEntries(tasks[1]?.files ?? [])).toEqual({
-    "src/seed.e2e.test.ts": 150752.25,
+    "src/scenarios/groupPaths.test.ts": 150752.25,
   });
 });
 
@@ -65,7 +65,7 @@ test("test jobs and script paths are read as CI and package scripts name them", 
   for (const name of [
     "Build and test",
     "Test (app 1/3)",
-    "checks / Test (cli 5/5)",
+    "checks / Test (api 3/3)",
     "checks / Build and test",
   ])
     expect(isTestJob(name), name).toBe(true);

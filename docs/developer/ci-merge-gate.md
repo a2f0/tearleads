@@ -17,14 +17,14 @@ concurrency, and Windows CEF persistence to pass. It also waits for native
 purchase bridge compiles, Lean proofs, Rust/WASM core checks, and Terraform
 checks when their paths change.
 
-![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 16 Test shards, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native builds; Detect required checks gates conditional Rust and WASM core, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 11 Test shards, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional native builds; Detect required checks gates conditional Rust and WASM core, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
 
 The platform workflows are reusable and keep their standalone manual dispatch
 entry points. `Lint` passes pull-request names to
 `agent-tool branch check --pre-push` as stdin ref tuples, so the policy also
 applies to pull requests from clones without hooks.
 
-The API, app, client SDK, bob-and-alice, chaos-monkey, and CLI suites run in
+The API, app, client SDK, bob-and-alice, and chaos-monkey suites run in
 `Test (...)` jobs of their own, and `Build and test` runs the remaining package
 tests. chaos-monkey has a runner of its own though it is short, because its four
 scenario workers each run an API and several clients, and beside other packages

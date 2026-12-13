@@ -1,6 +1,5 @@
 //! Timestamped `--trace` / `TEARLEADS_TRACE=1` progress reporter and tracing
-//! [`HttpPort`] decorator matching `packages/cli/src/trace.ts` and
-//! `packages/cli/src/sdkTracing.ts`.
+//! [`HttpPort`] decorator.
 //!
 //! When tracing is disabled, [`Tracer`] holds `None` and incurs zero heap
 //! allocation, zero clock reads, and zero stderr output.
@@ -21,8 +20,8 @@ pub(crate) use crate::trace_http::format_endpoint_label;
 
 const SUMMARY_ENDPOINTS: usize = 10;
 
-/// Formats a millisecond duration matching `packages/cli/src/trace.ts`:
-/// `< 1000ms` as integer `Nms`, `>= 1000ms` as `S.SSs`.
+/// Formats a millisecond duration: `< 1000ms` as integer `Nms`, `>= 1000ms` as
+/// `S.SSs`.
 #[must_use]
 pub(crate) fn format_duration_ms(ms: u64) -> String {
     if ms < 1_000 {

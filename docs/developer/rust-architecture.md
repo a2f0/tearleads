@@ -22,7 +22,7 @@ rules, see [Rust standards](rust-standards.md).
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
 | Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC module (`0` host imports, ≤ 600 KB gzip) |
 | Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports + 5 synchronous `tearleads_host` imports serving domain/sync commands and all 10 live SQLite-backed ViewModel slices (≤ 1.35 MB gzip) |
-| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v4 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Bun CLI, Electrobun, and optional Capacitor iOS/Android builds |
+| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v4 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Electrobun and optional Capacitor iOS/Android builds |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
 | Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants |
@@ -56,9 +56,6 @@ rules, see [Rust standards](rust-standards.md).
    exposing both low-level SQLite/AEAD/keychain symbols and the unified Rust
    engine handle bus (`openNativeMemoryEngine`, `openNativePersistentEngine`,
    `NativeEngineHost.callRawJson`, and `createAsyncEngineHost`).
-   - **Bun CLI (`@tearleads/cli`)**: calls `installNativeCoreTransport()`, native
-     SQLite, `NativeBulkCrypto` AEAD, and native OS keychain symbols via
-     `bun:ffi`.
    - **Electrobun desktop**: loads `libtearleads_native.{dylib,so}` or
      `tearleads_native.dll` in the Bun main process for native SQLite, atomic
      disk blobs, and native Rust engine handles
@@ -79,17 +76,21 @@ rules, see [Rust standards](rust-standards.md).
      Shipped Fastlane mobile releases do not yet link these artifacts, so
      `TearleadsEngine` falls back to WebView storage until mobile builds bundle
      them.
-4. **Standalone native Rust host (`tearleads-host` + `tearleads-cli`)**:
-   compiles a zero-Bun native binary sharing the same on-disk store and OS
-   keychain format as `@tearleads/cli`, plus a Virtual Filesystem (`fs`) seam.
-   See [`crates/tearleads-cli/README.md`](../../packages/core/crates/tearleads-cli/README.md).
+4. **Standalone native Rust CLI (`tearleads-host` + `tearleads-cli`)**:
+   compiles the zero-Bun native `tearleads` binary (invoked by
+   `bun run tearleads` via
+   [`scripts/dev/runRustCli.sh`](../../scripts/dev/runRustCli.sh)), including
+   encrypted on-disk storage, OS keychain integration, `.tbu` backup/restore,
+   KeePass, matrix-secrets, Continuity seeding, and the Virtual Filesystem
+   (`fs`) seam. See
+   [`crates/tearleads-cli/README.md`](../../packages/core/crates/tearleads-cli/README.md).
 
 ## TypeScript-to-Rust bridge singletons
 
 Production TypeScript code accesses `tearleads-client` and
 `tearleads-viewmodels` synchronously over `defaultCoreTransport` (WASM in
-browsers/Workers, or native C ABI after `installNativeCoreTransport()` in the
-CLI) through two focused hubs:
+browsers/Workers, or native C ABI after `installNativeCoreTransport()` in
+Electrobun) through two focused hubs:
 
 - **Client SDK bridge
   ([`rustClient.ts`](../../packages/client-sdk/src/data/shared/rustClient.ts))**:

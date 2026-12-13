@@ -65,7 +65,12 @@ export function createLauncherSandbox(
 }
 
 /**
- * What every launcher runs before its command. No Keychain unlock and no
- * login: the command reads a one-time recovery key with --key-stdin.
+ * Setup commands run before invoking the native Rust `tearleads` CLI. Most
+ * launchers invoke `bun run tearleads` directly without installing workspace
+ * JS packages or building TS runtimes; `seedFromContinuity.sh` runs
+ * `bun install` first so the pinned `@a2f0/continuity` dataset is present.
  */
-export const launcherSetup = ["bun [install]", "bun [run] [build:runtime]"];
+export const launcherSetup: readonly string[] = [];
+
+/** Setup commands run before `seedFromContinuity.sh`. */
+export const continuitySeedSetup: readonly string[] = ["bun [install]"];

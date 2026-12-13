@@ -185,8 +185,8 @@ impl NativeAccountStore {
         )?;
         ensure_full_database_schema(&mut db, now_ms)?;
 
-        // Match `packages/cli/src/storage/openStore.ts` (`namespace: signingFingerprint`)
-        // so Rust and TypeScript hosts cross-read the exact same on-disk encrypted blobs.
+        // Scope the encrypted disk blob store under the identity's signing
+        // fingerprint namespace so per-identity blobs stay isolated on disk.
         let blobs = open_encrypted_disk_blob_store(
             location.blob_directory.clone(),
             signing_fingerprint,

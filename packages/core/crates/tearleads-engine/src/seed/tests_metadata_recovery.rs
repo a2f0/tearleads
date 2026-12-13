@@ -393,7 +393,8 @@ impl MemberRegistrar for FakeRegistrar {
             organization_id: actor.author.organization_id,
             device_id: actor.author.signer_device_id,
             signing_public_key: actor.author.signer_public_key,
-            encapsulation_public_key: actor.target.public_key,
+            encapsulation_public_key: actor.target.public_key.clone(),
+            user_encryption_public_key: actor.target.public_key,
             user_device_state_hash: actor.target.user_device_state_hash,
             user_key_epoch: u64::from(actor.target.user_key_epoch),
         })

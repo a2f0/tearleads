@@ -1,0 +1,291 @@
+//! Live-API regression tests for persistent-store `seed --roster` reruns and
+//! moved-folder handling:
+//! - Rerunning `seed --roster` on a persistent store refreshes collaborative
+//!   documents through the owner's session and performs zero member sign-ins.
+//! - Running plain `seed`, moving a seeded folder out of root, and then
+//!   running `seed --roster` leaves the moved folder untouched without failing
+//!   on member additions.
+//!
+//! Marked `#[ignore]`; run via `bun run test:rust-live-api`.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::too_many_lines
+)]
+
+use std::fs;
+
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use tearleads_client::ports::ClockPort;
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::seed::deterministic::seed_folder_id;
+use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::{ContainerMutationContext, move_container};
+use tearleads_host::account_store::NativeAccountStore;
+use tearleads_host::clock_rng::{NativeClock, NativeRng};
+use tearleads_host::identity_store::RecoveryKeyStore;
+use tearleads_host::keychain::MemoryKeychain;
+use tearleads_host::targets::TargetName;
+
+use crate::cli_live_keepass_auth_tests::{LiveOriginHttpFactory, TempDir, unique_phrase};
+use crate::io_ctx::{CliEnv, derive_identity_from_phrase, with_authenticated_session};
+use crate::runner::run_cli;
+use crate::sync_transfer::resolve_personal_account;
+use crate::sync_transfer_folders::{
+    caller_unwrap_keys_from_sync, group_policy_refs_from_sync, user_encryption_targets_from_sync,
+};
+use crate::test_support::{MockIo, argv};
+use crate::trace::Tracer;
+
+fn write_collab_seed_dataset(dir: &std::path::Path, seed_phrase: &str) {
+    fs::create_dir_all(dir.join("tearleads")).expect("mkdir tearleads");
+    let seed = json!({
+        "schemaVersion": 8,
+        "identitySeedPhrase": seed_phrase,
+        "contacts": [{"id": "bob-builder", "fields": {"firstName": "Bob", "lastName": "Builder"}}],
+        "files": [],
+        "groups": [{"name": "Family", "members": ["bob-builder"]}],
+        "folders": [{
+            "name": "Family",
+            "grants": [{"group": "Family", "access": "write"}],
+            "notes": [{
+                "text": "Shared family plan\n- Owner line",
+                "additions": [{"author": "bob-builder", "text": "- Bob persistent line"}]
+            }],
+            "files": []
+        }],
+        "notes": [{"text": "Root Note\nPersistent seed test."}]
+    });
+    let seed_bytes = serde_json::to_vec_pretty(&seed).expect("serialize seed.json");
+    let exp_bytes = b"{}\n";
+    fs::write(dir.join("tearleads/seed.json"), &seed_bytes).expect("write seed.json");
+    fs::write(dir.join("tearleads/expectations.json"), exp_bytes).expect("write expectations.json");
+    let manifest = json!({
+        "asOf": "2026-10-01",
+        "files": [
+            {"bytes": exp_bytes.len(), "path": "tearleads/expectations.json", "sha256": hex_lower(&Sha256::digest(exp_bytes))},
+            {"bytes": seed_bytes.len(), "path": "tearleads/seed.json", "sha256": hex_lower(&Sha256::digest(&seed_bytes))}
+        ]
+    });
+    fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest).expect("serialize manifest.json"),
+    )
+    .expect("write manifest.json");
+}
+
+#[test]
+#[ignore = "requires live @tearleads/api server; run via `bun run test:rust-live-api`"]
+fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folder_skip() {
+    let origin = std::env::var("TEARLEADS_LIVE_API_ORIGIN")
+        .expect("TEARLEADS_LIVE_API_ORIGIN must be set; run via `bun run test:rust-live-api`");
+    let tmp = TempDir::new("seed-persist");
+    let data_dir = tmp.0.join("data");
+    fs::create_dir_all(&data_dir).expect("mkdir data");
+    let mut env = CliEnv {
+        key_store: RecoveryKeyStore::new(MemoryKeychain::new()),
+        http_factory: LiveOriginHttpFactory(origin.clone()),
+        data_dir: Some(data_dir),
+        clock: NativeClock,
+        rng: NativeRng,
+        trace_by_default: false,
+    };
+
+    // 1. Persistent-store `seed --roster` rerun must refresh collaborative docs via owner
+    //    and perform ZERO member sign-ins on the second run.
+    let phrase1 = unique_phrase(0xC3);
+    let ds1 = tmp.0.join("ds1");
+    write_collab_seed_dataset(&ds1, &phrase1);
+    let ds1_s = ds1.to_string_lossy().into_owned();
+    let mut reg1 = MockIo::with_secret(&phrase1);
+    run_cli(
+        &argv(&["register", "--label", "persist", "--accept-terms"]),
+        &mut env,
+        &mut reg1,
+    )
+    .expect("register persist");
+
+    let mut run1 = MockIo::new();
+    run_cli(
+        &argv(&[
+            "seed",
+            "--roster",
+            "--accept-terms",
+            "--dataset-dir",
+            &ds1_s,
+            "--trace",
+        ]),
+        &mut env,
+        &mut run1,
+    )
+    .expect("seed --roster run 1");
+    let count_sign_ins = |io: &MockIo| {
+        io.stderr
+            .iter()
+            .filter(|l| l.contains("phase sign in:"))
+            .count()
+    };
+    assert!(run1.stdout_str().contains("1 new member line"));
+    assert_eq!(
+        count_sign_ins(&run1),
+        3,
+        "expected 3 sign-ins on first run (owner + roster + member addition):\n{}",
+        run1.stderr.join("\n")
+    );
+
+    let mut run2 = MockIo::new();
+    run_cli(
+        &argv(&[
+            "seed",
+            "--roster",
+            "--accept-terms",
+            "--dataset-dir",
+            &ds1_s,
+            "--trace",
+        ]),
+        &mut env,
+        &mut run2,
+    )
+    .expect("seed --roster run 2");
+    assert!(run2.stdout_str().contains("0 new member lines"));
+    assert_eq!(
+        count_sign_ins(&run2),
+        2,
+        "expected 0 member-addition sign-ins on persistent rerun (2 total: owner + roster lookup):\n{}",
+        run2.stderr.join("\n")
+    );
+
+    // 2. Plain `seed` -> move seeded `Family` folder into `Archive` -> `seed --roster`
+    //    must leave the moved folder alone without failing on member additions.
+    let phrase2 = unique_phrase(0xD4);
+    let ds2 = tmp.0.join("ds2");
+    write_collab_seed_dataset(&ds2, &phrase2);
+    let ds2_s = ds2.to_string_lossy().into_owned();
+    let mut reg2 = MockIo::with_secret(&phrase2);
+    run_cli(
+        &argv(&["register", "--label", "moved", "--accept-terms"]),
+        &mut env,
+        &mut reg2,
+    )
+    .expect("register moved");
+    let mut plain_io = MockIo::new();
+    run_cli(
+        &argv(&["seed", "--dataset-dir", &ds2_s]),
+        &mut env,
+        &mut plain_io,
+    )
+    .expect("plain seed");
+    let sec_dir = tmp.0.join("archive-src");
+    fs::create_dir_all(&sec_dir).expect("mkdir archive-src");
+    fs::write(sec_dir.join("a.env"), "K=V\n").expect("write a.env");
+    let sec_s = sec_dir.to_string_lossy().into_owned();
+    let mut arch_io = MockIo::new();
+    run_cli(
+        &argv(&["restore-matrix-secrets", &sec_s, "--name", "Archive"]),
+        &mut env,
+        &mut arch_io,
+    )
+    .expect("create Archive folder");
+
+    let derived2 = derive_identity_from_phrase(&phrase2).expect("derive moved");
+    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
+    let now_iso = env.clock.now_iso();
+    let mut mv_store = NativeAccountStore::open_ephemeral(
+        TargetName::Production,
+        &derived2.signing_fingerprint,
+        now_ms,
+    )
+    .expect("open ephemeral store");
+    let mut mv_io = MockIo::new();
+    let tracer = Tracer::disabled();
+    with_authenticated_session(
+        &mut env,
+        origin.trim_end_matches('/'),
+        &derived2,
+        None,
+        &tracer,
+        &mut mv_io,
+        |client, auth, rng| {
+            let mut acct = resolve_personal_account(
+                &mut mv_store,
+                client,
+                rng,
+                auth,
+                &derived2,
+                None,
+                "move-test",
+                &now_iso,
+                &tracer,
+            )?;
+            let family_id =
+                seed_folder_id(&derived2.keys.signing_secret_key, &acct.root_id, "Family")?;
+            let archive_id = acct
+                .containers
+                .iter()
+                .find(|c| c.display_name.as_deref() == Some("Archive"))
+                .map(|c| c.id.clone())
+                .expect("find Archive container");
+            let src_proj = acct
+                .container_projections
+                .get(&family_id)
+                .expect("Family proj")
+                .clone();
+            let dst_proj = acct
+                .container_projections
+                .get(&archive_id)
+                .expect("Archive proj")
+                .clone();
+            let caller_keys = caller_unwrap_keys_from_sync(&acct.keys);
+            let user_targets = user_encryption_targets_from_sync(&acct.keys);
+            let group_policies = group_policy_refs_from_sync(&acct.keys);
+            let mut known_keks = acct.keys.flat_container_keks();
+            let ctx = ContainerMutationContext {
+                author: &acct.author,
+                caller_keys: &caller_keys,
+                user_targets: &user_targets,
+                group_policies: &group_policies,
+                signer_public_keys: &acct.keys.writer_public_keys,
+                now_iso: &now_iso,
+            };
+            let _ = move_container(
+                mv_store.db_mut(),
+                client,
+                &PureRustBulkCrypto,
+                rng,
+                &mut acct.keys.held_citations,
+                &src_proj,
+                &dst_proj,
+                false,
+                &ctx,
+                &mut known_keks,
+            )?;
+            Ok(())
+        },
+    )
+    .expect("move Family into Archive");
+    mv_store.close_now();
+
+    let mut roster_after_move = MockIo::new();
+    run_cli(
+        &argv(&[
+            "seed",
+            "--roster",
+            "--accept-terms",
+            "--dataset-dir",
+            &ds2_s,
+        ]),
+        &mut env,
+        &mut roster_after_move,
+    )
+    .expect("seed --roster after moving folder must succeed");
+    assert!(
+        roster_after_move
+            .stdout_str()
+            .contains("Left 1 seeded folder you moved out of the root unchanged."),
+        "expected moved-folder message, got:\n{}",
+        roster_after_move.stdout_str()
+    );
+}

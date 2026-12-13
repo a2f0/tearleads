@@ -1,5 +1,5 @@
 //! Local encrypted storage inspection and lock-guarded cleanup commands
-//! (`storage path|status|clear`), matching `packages/cli/src/commands/storage.ts`.
+//! (`storage path|status|clear`).
 
 use tearleads_host::disk_paths::{
     clear_target_stores, inspect_store, list_stores, target_directory,

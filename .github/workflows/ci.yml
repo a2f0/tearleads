@@ -223,7 +223,6 @@ jobs:
           bun scripts/testing/runVerifiedTurbo.ts test
           --filter='!@tearleads/api' --filter='!app' --filter='!@tearleads/client-sdk'
           --filter='!@tearleads/bob-and-alice' --filter='!@tearleads/chaos-monkey'
-          --filter='!@tearleads/cli'
 
       - name: Build web application
         run: bun run --cwd packages/app-web build
@@ -239,10 +238,7 @@ jobs:
   # earlier run on this branch or main replays from the cache instead of
   # running.
   # Each suite's test script passes --timings, so its shards split by the
-  # per-file durations committed beside it instead of by file count. The CLI
-  # shards run one file at a time: each seed e2e file runs the whole Continuity
-  # seed against an in-process API, and their timeouts allow about 3x one
-  # file's usual time.
+  # per-file durations committed beside it instead of by file count.
   test:
     name: Test (${{ matrix.suite }})
     needs: core-wasm
@@ -263,11 +259,6 @@ jobs:
           - { suite: bob-and-alice 1/2, filter: "@tearleads/bob-and-alice", args: --shard=1/2 }
           - { suite: bob-and-alice 2/2, filter: "@tearleads/bob-and-alice", args: --shard=2/2 }
           - { suite: chaos-monkey, filter: "@tearleads/chaos-monkey" }
-          - { suite: cli 1/5, filter: "@tearleads/cli", args: --shard=1/5 }
-          - { suite: cli 2/5, filter: "@tearleads/cli", args: --shard=2/5 }
-          - { suite: cli 3/5, filter: "@tearleads/cli", args: --shard=3/5 }
-          - { suite: cli 4/5, filter: "@tearleads/cli", args: --shard=4/5 }
-          - { suite: cli 5/5, filter: "@tearleads/cli", args: --shard=5/5 }
 
     steps:
       - name: Checkout

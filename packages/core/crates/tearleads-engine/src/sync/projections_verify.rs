@@ -115,6 +115,8 @@ pub struct DocumentBundleVerificationContext<'a> {
     pub previous_manifest: Option<&'a Value>,
     /// Optional authorizing container paths JSON (`AuthorizingPaths` array of paths).
     pub authorizing_paths: Option<&'a Value>,
+    /// Optional inline principal policy directory (`{ membershipAt, policies }`).
+    pub principal_policies: Option<&'a Value>,
     /// Whether this verification is historical (`false` for live projection heads).
     pub historical: bool,
     /// Whether to enforce purge checkpoints and advance `access_manifest_checkpoints`.
@@ -290,6 +292,7 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
         "event": { "eventHash": event_hash, "event": raw_event },
         "previousManifest": ctx.previous_manifest.cloned().unwrap_or(Value::Null),
         "targetContainerPath": ctx.target_container_path,
+        "principalPolicies": ctx.principal_policies.cloned().unwrap_or(Value::Null),
         "historical": ctx.historical,
     }))?;
     let manifest_art = artifact_from_json(raw_manifest)?;

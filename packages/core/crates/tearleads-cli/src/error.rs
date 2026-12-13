@@ -4,6 +4,7 @@
 use tearleads_client::repos::RepoError;
 use tearleads_core::CoreError;
 use tearleads_engine::backup::EngineBackupError;
+use tearleads_engine::seed::SeedError;
 use tearleads_engine::sync::SyncError;
 use tearleads_host::error::HostError;
 use thiserror::Error;
@@ -26,6 +27,9 @@ pub(crate) enum CliError {
     /// Local `.tbu` v19 backup export/restore error.
     #[error(transparent)]
     Backup(#[from] EngineBackupError),
+    /// Continuity seeding, verification, or refusal-fixture error.
+    #[error(transparent)]
+    Seed(#[from] SeedError),
     /// SQLite repository error.
     #[error(transparent)]
     Repo(#[from] RepoError),

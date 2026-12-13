@@ -118,7 +118,7 @@ pub(crate) fn build_stored_container_from_req(
         "containerId": cid,
         "organizationId": org_id,
         "parentId": parent_id,
-        "systemSlot": Value::Null,
+        "systemSlot": body.get("systemSlot").cloned().unwrap_or(Value::Null),
         "manifestHead": { "epoch": 1, "manifestHash": derived.manifest_hash },
         "eventHash": event_hash,
         "createdAt": NOW,
@@ -130,6 +130,10 @@ pub(crate) fn build_stored_container_from_req(
             id: cid,
             org_id,
             parent_id,
+            system_slot: body
+                .get("systemSlot")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             meta_doc_id,
             manifest_hash: derived.manifest_hash,
             bundle,

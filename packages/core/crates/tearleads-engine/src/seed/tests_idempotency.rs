@@ -326,6 +326,7 @@ impl MemberRegistrar for IdemCollabRegistrar {
             device_id: self.0.author.signer_device_id.clone(),
             signing_public_key: self.0.author.signer_public_key.clone(),
             encapsulation_public_key: self.0.target.public_key.clone(),
+            user_encryption_public_key: self.0.target.public_key.clone(),
             user_device_state_hash: self.0.target.user_device_state_hash.clone(),
             user_key_epoch: u64::from(self.0.target.user_key_epoch),
         })

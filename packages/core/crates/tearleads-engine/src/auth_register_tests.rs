@@ -238,6 +238,7 @@ fn assert_containers_and_loro_seed<'a>(
     let root_kek: [u8; 32] = root_kek_raw.as_slice().try_into().unwrap();
 
     let trash_req = &body["initialSystemContainers"][0];
+    assert_principal_policy_ref_versions(body, trash_req);
     let trash_cid = trash_req["container"]["event"]["objectId"]
         .as_str()
         .unwrap();
@@ -312,14 +313,24 @@ fn assert_containers_and_loro_seed<'a>(
         &body["initialRootContainer"]["event"],
         &trash_req["container"]["event"],
     ] {
-        let access_event_art = artifact_from_json(ev).unwrap();
-        read_artifact(Some(&access_event_art), "ev", |v| {
-            AccessEvent::normalize(v).map(|_| ())
-        })
-        .unwrap()
-        .unwrap();
+        let art = artifact_from_json(ev).unwrap();
+        read_artifact(Some(&art), "ev", |v| AccessEvent::normalize(v).map(|_| ()))
+            .unwrap()
+            .unwrap();
     }
     (trash_cid, roster_cid)
+}
+
+fn assert_principal_policy_ref_versions(body: &Value, trash_req: &Value) {
+    for req in [
+        &body["initialRootContainer"],
+        &body["initialOrganizationMetadataContainer"]["container"],
+        &body["initialRosterProfileContainer"]["container"],
+        &trash_req["container"],
+    ] {
+        let refs = req["principalPolicyRefs"].as_array().unwrap();
+        assert!(!refs.is_empty() && refs.iter().all(|r| r["version"].as_u64() == Some(1)));
+    }
 }
 
 fn assert_registration_sqlite_state(

@@ -226,8 +226,8 @@ fn store_lock_background_heartbeat_keeps_idle_lock_alive_past_stale_after()
 
 #[test]
 fn ts_cli_storage_keys_index_and_encrypted_blob_parity() -> Result<(), Box<dyn std::error::Error>> {
-    // Golden vectors generated directly from packages/cli/src/storage/{storageKeys,fileBlobStore}.ts,
-    // packages/cli/src/identityIndex.ts, and @tearleads/client-sdk wrapEncryptedBlobStore.
+    // Pinned HKDF storage-key, identity-index, and encrypted-blob v2 KAT vectors
+    // preserving on-disk format compatibility across releases.
     let signing_key = [0x42_u8; 32];
     let fp = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let sqlite_key = crate::identity_index::derive_storage_key(

@@ -1,8 +1,8 @@
 //! Account registration command (`tearleads register [--label <label>] [--accept-terms]`).
 //!
-//! Mirrors the TypeScript CLI registration workflow (`packages/cli/src/commands/account.ts`,
-//! `registerAccount.ts`, `legalTerms.ts`, `cliDeviceDescriptor.ts`) on top of
-//! [`tearleads_engine::auth::register::register_user`].
+//! Probes existing sign-in, enforces legal-terms acceptance, registers via
+//! [`tearleads_engine::auth::register::register_user`], verifies sign-in, and
+//! stores the recovery key in the native OS keychain when appropriate.
 
 use std::time::Duration;
 
@@ -90,7 +90,7 @@ pub(crate) fn run_register<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         )?;
     }
 
-    let api_origin = resolve_api_origin(global).to_owned();
+    let api_origin = resolve_api_origin(env, global).to_owned();
     let api_label = global
         .api_url
         .as_deref()
@@ -182,7 +182,7 @@ fn check_keychain_ready<K: KeychainBackend, F: HttpPortFactory>(
     Ok(())
 }
 
-fn probe_existing_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+pub(crate) fn probe_existing_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     api_origin: &str,
     derived: &DerivedIdentity,
@@ -200,14 +200,14 @@ fn probe_existing_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     )
 }
 
-const fn is_unknown_account_error(err: &CliError) -> bool {
+pub(crate) const fn is_unknown_account_error(err: &CliError) -> bool {
     matches!(
         err,
         CliError::Sync(SyncError::HttpStatus { status: 404, .. })
     )
 }
 
-fn verify_authenticated_account(
+pub(crate) fn verify_authenticated_account(
     auth: &AuthenticatedSession,
     expected: Option<&RegisteredIdentity>,
 ) -> Result<String, CliError> {
@@ -229,7 +229,7 @@ fn verify_authenticated_account(
     Ok(auth.session.user_id.clone())
 }
 
-fn agree_to_legal_terms<I: CliIo>(
+pub(crate) fn agree_to_legal_terms<I: CliIo>(
     accept_terms: bool,
     io: &mut I,
 ) -> Result<&'static str, CliError> {
@@ -257,7 +257,7 @@ fn agree_to_legal_terms<I: CliIo>(
     }
 }
 
-fn create_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+pub(crate) fn create_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
     api_origin: &str,
@@ -326,7 +326,7 @@ fn create_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     }
 }
 
-/// Builds the CLI [`UserDeviceDescriptor`] matching `packages/cli/src/cliDeviceDescriptor.ts`.
+/// Builds the CLI [`UserDeviceDescriptor`] for the current host OS and version.
 #[must_use]
 pub(crate) fn cli_device_descriptor() -> UserDeviceDescriptor {
     let os = match std::env::consts::OS {

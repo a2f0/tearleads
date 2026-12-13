@@ -22,7 +22,7 @@ unless --inspect is used.
 EOF
 }
 
-# The CLI runs from packages/cli, so paths given from here must be absolute.
+# Resolve relative paths from the caller before changing to the repository root.
 absolute() {
   case "$1" in
     /*) printf '%s\n' "$1" ;;
@@ -134,8 +134,6 @@ fi
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 cd "$SCRIPT_DIR/../.." || exit 1
 
-bun install
-bun run build:runtime
 if [ -n "$identity_arg" ]; then
   bun run tearleads restore "$file" --env "$target" "$identity_arg" --trace "$@"
 else

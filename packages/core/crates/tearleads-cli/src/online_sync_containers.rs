@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, delete_containers_cascade, get_container, list_all_containers,
@@ -20,15 +20,14 @@ use tearleads_engine::sync::crypto_kek::{
 };
 use tearleads_engine::sync::document_write::random_uuid_v4;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::projections::{
-    ContainerBundleVerificationContext, fetch_container_kek_log, recover_container_kek_epochs,
-    verify_container_manifest_bundle,
-};
+use tearleads_engine::sync::projections::{fetch_container_kek_log, recover_container_kek_epochs};
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
+use crate::online_sync_graph::{BundleVerifyGraph, verify_bundle_in_graph};
 use crate::online_sync_keys::{DecodedEnv, SyncKeyContext, decode_envelope_refs, req_str, req_u32};
+use crate::online_sync_wire::manifest_path_entry;
 
 const MAX_CONTAINERS_PER_SYNC: usize = 100_000;
 
@@ -187,39 +186,39 @@ where
         .into());
     }
 
+    let mut bundles_by_hash: BTreeMap<&str, &Value> = BTreeMap::new();
+    for kek_level in kek_levels {
+        if let Some(hist) = kek_level
+            .get("containerManifestHistory")
+            .and_then(Value::as_array)
+        {
+            for b in hist {
+                if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
+                    let _ = bundles_by_hash.insert(mh, b);
+                }
+            }
+        }
+    }
+    for b in path {
+        if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
+            let _ = bundles_by_hash.insert(mh, b);
+        }
+    }
+
+    let mut graph = BundleVerifyGraph::default();
     let mut verified_entries: Vec<Value> = Vec::with_capacity(path.len());
-    for (bundle, kek_level) in path.iter().zip(kek_levels.iter()) {
-        let parent_path = if verified_entries.is_empty() {
-            None
-        } else {
-            Some(Value::Array(verified_entries.clone()))
-        };
-        let prev_manifest = verify_manifest_history(
+    let leaf_idx = path.len().saturating_sub(1);
+    for (idx, (bundle, kek_level)) in path.iter().zip(kek_levels.iter()).enumerate() {
+        let mh = req_str(bundle, "manifestHash", "container manifest bundle")?;
+        let cid = verify_bundle_in_graph(
             keys,
             storage,
             client,
-            kek_level
-                .get("containerManifestHistory")
-                .and_then(Value::as_array)
-                .map_or(&[], Vec::as_slice),
-            parent_path.as_ref(),
+            &bundles_by_hash,
+            &mut graph,
+            mh,
+            true,
             now_iso,
-        )?;
-        let signer_pk = keys.resolve_event_signer(storage, client, bundle, now_iso)?;
-        let principal_policies = keys.principal_policies_value();
-        let summary = verify_container_manifest_bundle(
-            storage,
-            &ContainerBundleVerificationContext {
-                bundle,
-                signer_public_key: &signer_pk,
-                previous_manifest: prev_manifest.as_ref(),
-                previous_container_path: None,
-                parent_container_path: parent_path.as_ref(),
-                destination_parent_container_path: None,
-                principal_policies: principal_policies.as_ref(),
-                persist_checkpoint: true,
-                now_iso,
-            },
         )?;
         unwrap_kek_level(
             keys,
@@ -227,7 +226,8 @@ where
             crypto,
             bundle,
             kek_level,
-            &summary.container_id,
+            &cid,
+            idx == leaf_idx,
         )?;
         if let Ok(served) = to_served_access_manifest_bundle(bundle) {
             keys.held_citations.insert_served_bundle(served);
@@ -237,42 +237,7 @@ where
     Ok(verified_entries)
 }
 
-fn verify_manifest_history<S, H, K>(
-    keys: &mut SyncKeyContext,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    history: &[Value],
-    parent_path: Option<&Value>,
-    now_iso: &str,
-) -> Result<Option<Value>, CliError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let mut prev: Option<Value> = None;
-    for hist_bundle in history {
-        let signer_pk = keys.resolve_event_signer(storage, client, hist_bundle, now_iso)?;
-        let principal_policies = keys.principal_policies_value();
-        let _ = verify_container_manifest_bundle(
-            storage,
-            &ContainerBundleVerificationContext {
-                bundle: hist_bundle,
-                signer_public_key: &signer_pk,
-                previous_manifest: prev.as_ref(),
-                previous_container_path: None,
-                parent_container_path: parent_path,
-                destination_parent_container_path: None,
-                principal_policies: principal_policies.as_ref(),
-                persist_checkpoint: false,
-                now_iso,
-            },
-        )?;
-        prev = Some(manifest_ref_obj(hist_bundle));
-    }
-    Ok(prev)
-}
-
+#[allow(clippy::too_many_arguments)]
 fn unwrap_kek_level<H, K, C>(
     keys: &mut SyncKeyContext,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -280,6 +245,7 @@ fn unwrap_kek_level<H, K, C>(
     bundle: &Value,
     kek_level: &Value,
     container_id: &str,
+    required: bool,
 ) -> Result<(), CliError>
 where
     H: HttpPort + ?Sized,
@@ -314,13 +280,17 @@ where
         .get("parentContainerKeyEpochId")
         .and_then(Value::as_str);
 
-    let kek = try_unwrap_direct_or_principal_kek(keys, wraps)
+    let Some(kek) = try_unwrap_direct_or_principal_kek(keys, wraps)
         .or_else(|| try_unwrap_parent_kek(keys, parent_epoch_id, wraps))
-        .ok_or_else(|| {
-            SyncError::Crypto(format!(
-                "could not unwrap container KEK {epoch_id} for {container_id}"
-            ))
-        })?;
+    else {
+        if !required {
+            return Ok(());
+        }
+        return Err(SyncError::Crypto(format!(
+            "could not unwrap container KEK {epoch_id} for {container_id}"
+        ))
+        .into());
+    };
 
     if compute_container_kek_material_id(container_id, epoch, &kek)? != epoch_id {
         return Err(SyncError::Crypto(
@@ -425,22 +395,4 @@ fn try_unwrap_parent_kek(
         }
     }
     None
-}
-
-/// Compact `{ manifestHash, state }` predecessor reference for manifest verification.
-pub(crate) fn manifest_ref_obj(bundle: &Value) -> Value {
-    json!({
-        "manifestHash": bundle.get("manifestHash").cloned().unwrap_or(Value::Null),
-        "state": bundle.get("state").cloned().unwrap_or(Value::Null),
-    })
-}
-
-/// Container path entry `{ manifestHash, state, principals }` for verification crossing.
-pub(crate) fn manifest_path_entry(bundle: &Value) -> Value {
-    json!({
-        "manifestHash": bundle.get("manifestHash").cloned().unwrap_or(Value::Null),
-        "state": bundle.get("state").cloned().unwrap_or(Value::Null),
-        // Principal membership is resolved via the inline `principalPolicies` directory.
-        "principals": [],
-    })
 }

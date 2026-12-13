@@ -21,6 +21,7 @@ import { IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE } from "./identityAcknowledgme
 import {
   ACCOUNT_SUSPENDED_MESSAGE,
   describeAuthenticationFailure,
+  SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE,
   useAuthenticateAction,
 } from "./useAuthenticateAction";
 
@@ -135,14 +136,16 @@ test("a login refused for a different acknowledged account is not reported as a 
   }
 });
 
-test("a suspended account is named instead of reported as a failed login", async () => {
-  const suspended = Object.assign(new Error("This account is suspended."), {
-    name: "AccountSuspendedError",
-  });
+test("a suspended account, and a local database that will not open, are named instead of reported as a failed login", async () => {
+  const refusal = {
+    error: Object.assign(new Error("This account is suspended."), {
+      name: "AccountSuspendedError",
+    }),
+  };
   const spies = [
     spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue({
       login: async () => {
-        throw suspended;
+        throw refusal.error;
       },
     } as unknown as CryptoSessionProvider.CryptoSessionContextValue),
     spyOn(LogProvider, "useLog").mockReturnValue({
@@ -159,6 +162,17 @@ test("a suspended account is named instead of reported as a failed login", async
       expect(await view.result.current.authenticate()).toBe(false);
     });
     expect(view.result.current.error).toBe(ACCOUNT_SUSPENDED_MESSAGE);
+
+    // What the provider throws when the database a sign-in needs stays shut.
+    refusal.error = new CryptoSessionProvider.SignInDatabaseUnavailableError(
+      new Error("SQLite database failed to initialize."),
+    );
+    await act(async () => {
+      expect(await view.result.current.authenticate()).toBe(false);
+    });
+    expect(view.result.current.error).toBe(
+      SIGN_IN_DATABASE_UNAVAILABLE_MESSAGE,
+    );
   } finally {
     for (const spy of spies) spy.mockRestore();
   }

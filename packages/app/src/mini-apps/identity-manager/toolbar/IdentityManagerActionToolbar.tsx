@@ -52,7 +52,8 @@ export function IdentityActionToolbar({
           disabled={identityBusy !== null}
           onClick={() => void handleAuthenticate()}
         >
-          Login
+          {/* A sign-in can wait on the local database, so it says it runs. */}
+          {identityBusy === "authenticate" ? "Logging in..." : "Login"}
         </MiniAppButton>
       )}
     </MiniAppToolbar>

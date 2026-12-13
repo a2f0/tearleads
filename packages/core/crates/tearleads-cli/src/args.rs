@@ -18,12 +18,15 @@ const FLAG_VERSION: u16 = 1 << 6;
 pub(crate) const FLAG_ENV_SET: u16 = 1 << 7;
 pub(crate) const FLAG_OFFLINE: u16 = 1 << 8;
 pub(crate) const FLAG_ACCEPT_TERMS: u16 = 1 << 9;
+pub(crate) const FLAG_ROSTER: u16 = 1 << 10;
+pub(crate) const FLAG_SKIP_REMOTE: u16 = 1 << 11;
 
 pub(crate) struct FlagValues {
     pub(crate) global: GlobalOptions,
     pub(crate) label: Option<String>,
     pub(crate) name: Option<String>,
     pub(crate) key_file: Option<PathBuf>,
+    pub(crate) dataset_dir: Option<PathBuf>,
     pub(crate) bits: u16,
     pub(crate) positionals: Vec<String>,
 }
@@ -39,6 +42,7 @@ impl FlagValues {
             || self.label.is_some()
             || self.name.is_some()
             || self.key_file.is_some()
+            || self.dataset_dir.is_some()
             || self.global.identity.is_some()
             || self.global.api_url.is_some()
             || self.global.key_stdin
@@ -103,6 +107,7 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
         label: None,
         name: None,
         key_file: None,
+        dataset_dir: None,
         bits: 0,
         positionals: Vec::new(),
     };
@@ -112,6 +117,10 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
         idx += 1;
         if after_double_dash {
             out.positionals.push(arg.clone());
+            continue;
+        }
+        if let Some((flag, inline_val)) = arg.strip_prefix("--").and_then(|s| s.split_once('=')) {
+            apply_value_flag(&mut out, &format!("--{flag}"), inline_val)?;
             continue;
         }
         match arg.as_str() {
@@ -128,49 +137,12 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
             "--force" => out.bits |= FLAG_FORCE,
             "--inspect" => out.bits |= FLAG_INSPECT,
             "--accept-terms" => out.bits |= FLAG_ACCEPT_TERMS,
-            "--env" => {
-                let raw = take_value(args, &mut idx, "--env")?;
-                out.global.target =
-                    TargetName::parse(&raw).map_err(|e| CliError::Usage(e.to_string()))?;
-                out.bits |= FLAG_ENV_SET;
-            }
-            "--identity" => {
-                let val = take_value(args, &mut idx, "--identity")?;
-                let trimmed = val.trim();
-                if trimmed.is_empty() {
-                    return Err(CliError::Usage("--identity cannot be empty".to_owned()));
-                }
-                out.global.identity = Some(trimmed.to_owned());
-            }
-            "--api-url" => {
-                let raw = take_value(args, &mut idx, "--api-url")?;
-                let valid =
-                    validate_api_origin(&raw).map_err(|e| CliError::Usage(e.to_string()))?;
-                out.global.api_url = Some(valid);
-            }
-            "--org" => {
-                let val = take_value(args, &mut idx, "--org")?;
-                let trimmed = val.trim();
-                if trimmed.is_empty() {
-                    return Err(CliError::Usage("--org cannot be empty".to_owned()));
-                }
-                out.global.org = Some(trimmed.to_owned());
-            }
-            "--label" => out.label = Some(take_value(args, &mut idx, "--label")?),
-            "--name" => {
-                let val = take_value(args, &mut idx, "--name")?;
-                let trimmed = val.trim();
-                if trimmed.is_empty() {
-                    return Err(CliError::Usage("--name cannot be empty".to_owned()));
-                }
-                out.name = Some(trimmed.to_owned());
-            }
-            "--key-file" => {
-                let val = take_value(args, &mut idx, "--key-file")?;
-                if val.is_empty() {
-                    return Err(CliError::Usage("--key-file cannot be empty".to_owned()));
-                }
-                out.key_file = Some(PathBuf::from(val));
+            "--roster" => out.bits |= FLAG_ROSTER,
+            "--skip-remote" => out.bits |= FLAG_SKIP_REMOTE,
+            "--env" | "--identity" | "--api-url" | "--org" | "--label" | "--name"
+            | "--key-file" | "--dataset-dir" => {
+                let raw = take_value(args, &mut idx, arg)?;
+                apply_value_flag(&mut out, arg, &raw)?;
             }
             other if other.starts_with('-') && other != "-" => {
                 return Err(CliError::Usage(format!("unknown flag '{other}'")));
@@ -179,6 +151,58 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
         }
     }
     Ok(out)
+}
+
+fn apply_value_flag(out: &mut FlagValues, flag: &str, raw: &str) -> Result<(), CliError> {
+    match flag {
+        "--env" => {
+            out.global.target =
+                TargetName::parse(raw).map_err(|e| CliError::Usage(e.to_string()))?;
+            out.bits |= FLAG_ENV_SET;
+        }
+        "--identity" => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Usage("--identity cannot be empty".to_owned()));
+            }
+            out.global.identity = Some(trimmed.to_owned());
+        }
+        "--api-url" => {
+            let valid = validate_api_origin(raw).map_err(|e| CliError::Usage(e.to_string()))?;
+            out.global.api_url = Some(valid);
+        }
+        "--org" => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Usage("--org cannot be empty".to_owned()));
+            }
+            out.global.org = Some(trimmed.to_owned());
+        }
+        "--label" => out.label = Some(raw.to_owned()),
+        "--name" => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Usage("--name cannot be empty".to_owned()));
+            }
+            out.name = Some(trimmed.to_owned());
+        }
+        "--key-file" => {
+            if raw.is_empty() {
+                return Err(CliError::Usage("--key-file cannot be empty".to_owned()));
+            }
+            out.key_file = Some(PathBuf::from(raw));
+        }
+        "--dataset-dir" => {
+            if raw.is_empty() {
+                return Err(CliError::Usage("--dataset-dir cannot be empty".to_owned()));
+            }
+            out.dataset_dir = Some(PathBuf::from(raw));
+        }
+        other => {
+            return Err(CliError::Usage(format!("unknown flag '{other}'")));
+        }
+    }
+    Ok(())
 }
 
 fn take_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, CliError> {
@@ -279,11 +303,42 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
         | "export-matrix-secrets"
         | "restore-keepass"
         | "export-keepass" => build_transfer_command(cmd, rest, p),
+        "seed" | "verify-seed" | "seed-sync-refusals" => build_seed_command(cmd, rest, p),
         "storage" => build_storage_command(rest),
         "fs" => build_fs_command(rest),
         other => Err(CliError::Usage(format!(
             "unknown command '{other}' (run `tearleads --help` for usage)"
         ))),
+    }
+}
+
+fn build_seed_command(cmd: &str, rest: &[String], p: &FlagValues) -> Result<Command, CliError> {
+    match cmd {
+        "seed" => {
+            expect_max_args("seed", rest, 0)?;
+            Ok(Command::Seed {
+                roster: p.has(FLAG_ROSTER),
+                accept_terms: p.has(FLAG_ACCEPT_TERMS),
+                dataset_dir: p.dataset_dir.clone(),
+            })
+        }
+        "verify-seed" => {
+            expect_max_args("verify-seed", rest, 0)?;
+            Ok(Command::VerifySeed {
+                dataset_dir: p.dataset_dir.clone(),
+            })
+        }
+        "seed-sync-refusals" => {
+            expect_max_args("seed-sync-refusals", rest, 1)?;
+            Ok(Command::SeedSyncRefusals {
+                output: rest.first().map(PathBuf::from),
+                no_password: p.has(FLAG_NO_PASSWORD),
+                force: p.has(FLAG_FORCE),
+                skip_remote: p.has(FLAG_SKIP_REMOTE),
+                accept_terms: p.has(FLAG_ACCEPT_TERMS),
+            })
+        }
+        _ => Err(CliError::Usage(format!("unknown command '{cmd}'"))),
     }
 }
 
