@@ -66,6 +66,7 @@ function renderRustEngineDatabaseHarness(
   }
 
   const hostConfig = createHostConfigForTest({
+    allowLocalSeeding: true,
     apiBaseUrl: "http://localhost:3001",
     createBlobStore: () => createMemoryBlobStore(),
     disableLocalIdentityPersistence: true,

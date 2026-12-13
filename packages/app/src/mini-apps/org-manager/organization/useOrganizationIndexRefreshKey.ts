@@ -30,7 +30,9 @@ export function useOrganizationIndexRefreshKey(input: {
   readonly tearleads: Tearleads;
 }): string {
   const engineClient = useIdentityEngineClient();
-  const { containerStore: tree } = useOptionalDeviceFirstContainerContents();
+  const { containerStore: tree } = useOptionalDeviceFirstContainerContents(
+    input.tearleads,
+  );
   const snapshot = useTearleadsExternalStoreSnapshot(tree);
   const [profileRevision, bumpProfileRevision] = useReducer(
     (revision: number) => revision + 1,
