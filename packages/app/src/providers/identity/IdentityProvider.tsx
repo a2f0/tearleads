@@ -450,3 +450,15 @@ export function useIdentity(): IdentityContextValue {
 
   return context;
 }
+
+/**
+ * Returns the active identity's signing fingerprint (`string | null`) when
+ * mounted under `IdentityProvider`, or `undefined` outside one.
+ */
+export function useOptionalIdentitySigningFingerprint():
+  | string
+  | null
+  | undefined {
+  const context = useContext(IdentityContext);
+  return context ? context.signingFingerprint : undefined;
+}

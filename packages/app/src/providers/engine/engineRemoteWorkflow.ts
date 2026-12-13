@@ -134,6 +134,24 @@ function resolveImmediateOrBufferedResult<
   );
 }
 
+function createWorkflowAbandonHandler(
+  client: EngineClient,
+  expectedWorkflowId: number | null,
+  claimToken: string | undefined,
+): (() => void) | undefined {
+  if (expectedWorkflowId === null) return undefined;
+  return () => {
+    recordConsumedWorkflowRequestId(
+      consumedRequestIdsByClient,
+      client,
+      expectedWorkflowId,
+    );
+    if (claimToken) {
+      scheduleAbandonedSecretCleanup(client, expectedWorkflowId, claimToken);
+    }
+  };
+}
+
 async function runSingleWorkflowAttempt<
   TResult extends EngineWasmSyncWorkflowResult,
 >(input: {
@@ -216,15 +234,11 @@ async function runSingleWorkflowAttempt<
   }
 
   return awaitWorkflowCompletion({
-    onAbandoned:
-      claimToken && expectedWorkflowId !== null
-        ? () =>
-            scheduleAbandonedSecretCleanup(
-              client,
-              expectedWorkflowId,
-              claimToken,
-            )
-        : undefined,
+    onAbandoned: createWorkflowAbandonHandler(
+      client,
+      expectedWorkflowId,
+      claimToken,
+    ),
     onResolveReady: (resolve) => {
       resolvePending = resolve;
     },

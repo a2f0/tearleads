@@ -1,7 +1,6 @@
 import {
   type CalendarItemRow,
   type CalendarQueryScope,
-  type CalendarSearchResultRow,
   type CalendarSourceRow,
   DOCUMENT_CALENDAR_CATEGORIES,
   type DocumentCalendarCategory,
@@ -9,8 +8,8 @@ import {
   type DocumentSearchInput,
   type DocumentSearchResult,
   type DocumentSearchResultRow,
-  type DocumentSearchSnippetSegment,
   type EngineClient,
+  isDocumentCalendarRecurrence,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import type {
@@ -20,19 +19,13 @@ import type {
   EngineWasmCalendarItem,
 } from "@tearleads/core/engine-wasm";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
+import {
+  buildHighlightSegments,
+  tokenizeSearchQuery,
+} from "./engineSearchText";
 
 const CALENDAR_CATEGORY_BY_NAME: ReadonlyMap<string, DocumentCalendarCategory> =
   new Map(DOCUMENT_CALENDAR_CATEGORIES.map((category) => [category, category]));
-
-const RECURRENCE_MAP: ReadonlyMap<string, DocumentCalendarRecurrence> = new Map(
-  [
-    ["", ""],
-    ["daily", "daily"],
-    ["weekly", "weekly"],
-    ["monthly", "monthly"],
-    ["yearly", "yearly"],
-  ],
-);
 
 export function parseEngineCalendarCategory(
   value: string,
@@ -43,73 +36,7 @@ export function parseEngineCalendarCategory(
 function parseRecurrence(
   value: string | undefined,
 ): DocumentCalendarRecurrence {
-  return value ? (RECURRENCE_MAP.get(value) ?? "") : "";
-}
-
-function collectHighlightSpans(
-  lower: string,
-  tokens: ReadonlyArray<string>,
-): Array<[number, number]> {
-  const spans: Array<[number, number]> = [];
-  for (const token of tokens) {
-    if (token.length === 0) continue;
-    let index = lower.indexOf(token);
-    while (index >= 0) {
-      spans.push([index, index + token.length]);
-      index = lower.indexOf(token, index + token.length);
-    }
-  }
-  return spans;
-}
-
-function mergeHighlightSpans(
-  spans: Array<[number, number]>,
-): Array<[number, number]> {
-  spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged: Array<[number, number]> = [];
-  for (const span of spans) {
-    const last = merged[merged.length - 1];
-    if (last && span[0] <= last[1]) {
-      last[1] = Math.max(last[1], span[1]);
-    } else {
-      merged.push([span[0], span[1]]);
-    }
-  }
-  return merged;
-}
-
-function buildHighlightSegments(
-  text: string,
-  tokens: ReadonlyArray<string>,
-): ReadonlyArray<DocumentSearchSnippetSegment> {
-  if (text.length === 0 || tokens.length === 0) {
-    return text.length > 0 ? [{ highlighted: false, text }] : [];
-  }
-  const spans = collectHighlightSpans(text.toLowerCase(), tokens);
-  if (spans.length === 0) {
-    return [{ highlighted: false, text }];
-  }
-  const segments: DocumentSearchSnippetSegment[] = [];
-  let cursor = 0;
-  for (const [start, end] of mergeHighlightSpans(spans)) {
-    if (start > cursor) {
-      segments.push({ highlighted: false, text: text.slice(cursor, start) });
-    }
-    segments.push({ highlighted: true, text: text.slice(start, end) });
-    cursor = end;
-  }
-  if (cursor < text.length) {
-    segments.push({ highlighted: false, text: text.slice(cursor) });
-  }
-  return segments;
-}
-
-function tokenizeQuery(query: string): string[] {
-  return query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((token) => token.length > 0);
+  return value && isDocumentCalendarRecurrence(value) ? value : "";
 }
 
 async function resolveVisibleSystemSlots(
@@ -148,7 +75,7 @@ async function resolveVisibleSystemSlots(
   return Array.from(merged);
 }
 
-async function mapScopeInput(
+export async function mapEngineQueryScopeInput(
   client: EngineClient,
   input: {
     readonly currentOrganizationId?: string | null | undefined;
@@ -238,7 +165,7 @@ export async function searchEngineDocuments(
   client: EngineClient,
   input: DocumentSearchInput,
 ): Promise<DocumentSearchResult> {
-  const scopeInput = await mapScopeInput(client, input);
+  const scopeInput = await mapEngineQueryScopeInput(client, input);
   const response = await client.dispatch({
     method: "searchDocumentsDetailed",
     options: {
@@ -255,7 +182,7 @@ export async function searchEngineDocuments(
   if (response.kind !== "searchDocumentsDetailed") {
     return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
   }
-  const tokens = tokenizeQuery(input.query);
+  const tokens = tokenizeSearchQuery(input.query);
   return {
     rows: response.result.items.map((item) => mapSearchItemToRow(item, tokens)),
     totalCount: response.result.totalCount,
@@ -352,7 +279,7 @@ export async function queryEngineCalendarData(
   readonly sources: ReadonlyArray<CalendarSourceRow>;
   readonly unhydratedDocumentCount: number;
 } | null> {
-  const scopeInput = await mapScopeInput(client, input);
+  const scopeInput = await mapEngineQueryScopeInput(client, input);
   const [detailedRes, sourcesRes] = await Promise.all([
     client.dispatch({
       method: "queryCalendarDetailed",
@@ -395,71 +322,4 @@ export async function queryEngineCalendarData(
       : 0,
   );
   return { items, sources, unhydratedDocumentCount };
-}
-
-export async function searchEngineCalendarItems(
-  client: EngineClient,
-  input: {
-    readonly categories: ReadonlyArray<DocumentCalendarCategory>;
-    readonly currentOrganizationId: string | null;
-    readonly documentKinds: ReadonlyArray<string>;
-    readonly excludedSourceLocalIds: ReadonlyArray<string>;
-    readonly limit: number;
-    readonly query: string;
-    readonly scope: CalendarQueryScope;
-    readonly visibleForeignSystemContainerNames?:
-      | ReadonlyArray<string>
-      | undefined;
-    readonly visibleSystemSlots: ReadonlyArray<string>;
-  },
-): Promise<{
-  readonly items: ReadonlyArray<CalendarSearchResultRow>;
-  readonly totalCount: number;
-  readonly unhydratedDocumentCount: number;
-}> {
-  const tokens = tokenizeQuery(input.query);
-  if (tokens.length === 0) {
-    return { items: [], totalCount: 0, unhydratedDocumentCount: 0 };
-  }
-  const scopeInput = await mapScopeInput(client, input);
-  const response = await client.dispatch({
-    method: "queryCalendarDetailed",
-    options: {
-      ...scopeInput,
-      categories: input.categories,
-      documentKinds: input.documentKinds,
-      endDate: "9999-12-31",
-      excludedSourceLocalIds: input.excludedSourceLocalIds,
-      startDate: "0001-01-01",
-    },
-  });
-  if (response.kind !== "calendarDetailed") {
-    return { items: [], totalCount: 0, unhydratedDocumentCount: 0 };
-  }
-  const allowedCategories = new Set(input.categories);
-  const matches: CalendarSearchResultRow[] = [];
-  for (const raw of response.result.items) {
-    const mapped = mapEngineCalendarItemFull(raw);
-    if (!mapped || !allowedCategories.has(mapped.category)) continue;
-    const haystack =
-      `${mapped.title}\n${mapped.location}\n${mapped.notes}`.toLowerCase();
-    if (!tokens.every((token) => haystack.includes(token))) continue;
-    const notesHasMatch =
-      mapped.notes.length > 0 &&
-      tokens.some((token) => mapped.notes.toLowerCase().includes(token));
-    matches.push({
-      ...mapped,
-      locationSegments: buildHighlightSegments(mapped.location, tokens),
-      matchSource: "word",
-      notesSnippet: notesHasMatch
-        ? buildHighlightSegments(mapped.notes, tokens)
-        : null,
-      titleSegments: buildHighlightSegments(mapped.title, tokens),
-    });
-  }
-  return {
-    items: matches.slice(0, input.limit),
-    totalCount: matches.length,
-    unhydratedDocumentCount: response.result.unhydratedDocumentCount,
-  };
 }

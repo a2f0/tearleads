@@ -9,6 +9,7 @@ import {
 import { projectFavoritesEngineSlice } from "../../mini-apps/favorites/hooks/projectFavoritesEngineSlice";
 import { loadCurrentSelfContactIdentityFromEngine } from "../../stores/contacts/currentSelfContactIdentity";
 import { mapEngineSecurityIncident } from "../../stores/security-incidents/useSecurityIncidentsLedger";
+import { searchEngineCalendarItems } from "./engineCalendarSearch";
 import {
   inspectEngineDocumentBlame,
   listEngineDocumentHistoryEntries,
@@ -25,7 +26,6 @@ import {
 import { readRecordField } from "./engineRemoteWorkflow";
 import {
   queryEngineCalendarData,
-  searchEngineCalendarItems,
   searchEngineDocuments,
 } from "./engineSearchAndCalendar";
 import {

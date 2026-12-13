@@ -40,7 +40,13 @@ export function resolveReadyEngineClientForIdentity(
   if (snapshot?.engineState.status !== "ready") {
     return null;
   }
-  if (snapshot.lifecycle.hasLifecycleOwner && expectedSigningFingerprint) {
+  if (
+    snapshot.lifecycle.hasLifecycleOwner &&
+    expectedSigningFingerprint !== undefined
+  ) {
+    if (expectedSigningFingerprint === null) {
+      return null;
+    }
     const expectedDbName = sqliteDbNameForSigningFingerprint(
       expectedSigningFingerprint,
     );

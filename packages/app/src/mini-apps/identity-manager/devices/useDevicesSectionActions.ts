@@ -1,13 +1,13 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { type Dispatch, useCallback, useEffect, useEffectEvent } from "react";
 import { descriptorFromDraft } from "../../../components/identity/device-descriptor/deviceDescriptorText";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   listEngineDevices,
   removeEngineDevice,
   renameEngineDevice,
   updateEngineDeviceDescriptor,
 } from "../../../providers/engine/engineDevicesAndTwoFactor";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useLog } from "../../../providers/logging/LogProvider";
 import {
   useTearleads,
@@ -174,7 +174,7 @@ export function useDevicesSectionActions(
   dispatch: Dispatch<DevicesEvent>,
 ) {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const scope = useTearleadsRuntime().state.domainScope;
   const { log, logError } = useLog();
 

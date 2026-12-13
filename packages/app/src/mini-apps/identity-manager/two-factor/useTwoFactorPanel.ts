@@ -1,4 +1,5 @@
 import {
+  type EngineClient,
   type TwoFactorAnswer,
   TwoFactorRequestError,
 } from "@tearleads/client-sdk";
@@ -12,7 +13,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   beginEngineTwoFactorSetup,
   disableEngineTwoFactor,
@@ -20,6 +20,7 @@ import {
   getEngineTwoFactorStatus,
   regenerateEngineTwoFactorRecoveryCodes,
 } from "../../../providers/engine/engineDevicesAndTwoFactor";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
   INITIAL_TWO_FACTOR_PANEL_STATE,
@@ -48,9 +49,7 @@ function describeTwoFactorFailure(error: unknown): string {
 
 function buildTwoFactorPanelActions(input: {
   readonly dispatch: Dispatch<TwoFactorPanelEvent>;
-  readonly engineClient:
-    | NonNullable<ReturnType<typeof useOptionalEngineHost>>["client"]
-    | null;
+  readonly engineClient: EngineClient | null;
   readonly run: (
     action: TwoFactorAction,
     work: (isCurrent: () => boolean) => Promise<TwoFactorPanelEvent>,
@@ -125,7 +124,7 @@ function buildTwoFactorPanelActions(input: {
  */
 export function useTwoFactorPanel() {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const setupChallengeRef = useRef<string>("");
   const [state, dispatch] = useReducer(
     transitionTwoFactorPanel,

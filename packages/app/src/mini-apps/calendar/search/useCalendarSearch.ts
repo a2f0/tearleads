@@ -13,7 +13,7 @@ import {
   useState,
 } from "react";
 import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
-import { searchEngineCalendarItems } from "../../../providers/engine/engineSearchAndCalendar";
+import { searchEngineCalendarItems } from "../../../providers/engine/engineCalendarSearch";
 import {
   useTearleads,
   useTearleadsRuntime,

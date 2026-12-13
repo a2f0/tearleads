@@ -12,7 +12,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import {
   getCachedEngineUserOrganizations,
   refreshEngineUserOrganizations,
@@ -20,6 +19,7 @@ import {
   setEngineOrgSyncPause,
   subscribeEngineUserOrganizations,
 } from "../../../providers/engine/engineOrgQueries";
+import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -192,7 +192,7 @@ function useEngineMembershipEffect(input: {
 /** The paused set on this device and the memberships the server reports. */
 function useMembershipState() {
   const tearleads = useTearleads();
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const runtime = useTearleadsRuntime();
   const scopeKey = runtime.state.domainScope;
   const canReachServer =

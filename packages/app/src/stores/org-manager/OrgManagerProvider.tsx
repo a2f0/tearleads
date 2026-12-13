@@ -20,7 +20,7 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { useOptionalEngineHost } from "../../providers/engine/EngineProvider";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import {
   defineFacadeKeys,
@@ -329,7 +329,7 @@ function OrgManagerEngineSliceProvider({ children }: PropsWithChildren) {
 export function OrgManagerProvider({ children }: PropsWithChildren) {
   const tearleads = useTearleads();
   const { organizations } = tearleads;
-  const engineClient = useOptionalEngineHost()?.client ?? null;
+  const engineClient = useIdentityEngineClient();
   const apiBaseUrl = useOptionalAppHostConfig()?.apiBaseUrl ?? "";
   const engineActions = useMemo(
     () =>

@@ -19,6 +19,15 @@ import {
 } from "./engineDocumentQueryMappers";
 
 const EMPTY_STRING_LIST: ReadonlyArray<string> = [];
+const EMPTY_RECOVERY_SUMMARY: RecoverySummary = {
+  activeOrgItemCount: 0,
+  detachedOrgItemCount: 0,
+  noticeCount: 0,
+  orphanedDocumentCount: 0,
+  pendingFolderMoveCount: 0,
+  retainedFolderCount: 0,
+  totalCount: 0,
+};
 
 export { mapEngineDocumentSummary };
 
@@ -177,7 +186,6 @@ async function loadEngineDocumentSyncState(
 
 function createEngineRecoveryQueryMethods(
   client: EngineClient,
-  fallback: ContainerDocumentQueries,
 ): Pick<
   ContainerDocumentQueries,
   | "discardRecoveryFolder"
@@ -213,7 +221,7 @@ function createEngineRecoveryQueryMethods(
     },
     async getRecoverySummary(input) {
       const summary = await loadEngineRecoverySummary(client, input);
-      return summary ?? fallback.getRecoverySummary(input);
+      return summary ?? EMPTY_RECOVERY_SUMMARY;
     },
     async hasOrphanedDocuments() {
       const response = await client.dispatch({ method: "listPendingWrites" });
@@ -278,7 +286,7 @@ export function createEngineDocumentQueries(
 ): ContainerDocumentQueries {
   return {
     ...fallback,
-    ...createEngineRecoveryQueryMethods(client, fallback),
+    ...createEngineRecoveryQueryMethods(client),
     async listLinkedContainerIdsByDocumentIds(documentIds) {
       const entries = await Promise.all(
         documentIds.map(async (id) => {

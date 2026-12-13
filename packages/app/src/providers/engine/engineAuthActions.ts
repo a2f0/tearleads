@@ -14,6 +14,7 @@ import {
   buildRootKeysFromIdentity,
   mapDeviceDescriptorInput,
   mapSessionTwoFactorInput,
+  readEngineBoundUserId,
   recordEngineIdentityAccountBinding,
   translateEngineAuthError,
 } from "./engineAuthSessionHelpers";
@@ -267,53 +268,47 @@ export type EngineRegisterOutcome =
   | { readonly status: "identity-already-bound"; readonly userId: string }
   | null;
 
-export async function registerViaEngine(
+async function checkLocallyBoundRegistration(
   client: EngineClient,
   tearleads: Tearleads,
   apiBaseUrl: string,
-  input: {
-    readonly acceptedLegalTermsVersion: string;
-    readonly deviceDescriptor: UserDeviceDescriptor;
-    readonly organizationProfileName?: string | undefined;
-    readonly rosterProfileNickname?: string | undefined;
-  },
-): Promise<EngineRegisterOutcome> {
-  const identitySnapshot = tearleads.identity.snapshot;
-  const sameSignIn = tearleads.session.captureSignIn();
-  const rootKeys = buildRootKeysFromIdentity(tearleads.identity);
-  if (!rootKeys) {
-    return null;
+  identitySnapshot: Tearleads["identity"]["snapshot"],
+  sameSignIn: () => boolean,
+): Promise<
+  | { readonly kind: "bound"; readonly userId: string }
+  | { readonly kind: "stale" }
+  | { readonly kind: "unbound" }
+> {
+  const signingFingerprint = tearleads.identity.signingFingerprint;
+  if (!signingFingerprint) {
+    return { kind: "unbound" };
   }
-  const rootContainerId = tearleads.session.containerId;
-  const deviceDescriptor = mapDeviceDescriptorInput(input.deviceDescriptor);
-  const data = await runEngineRemoteAuthWorkflow(client, {
-    acceptedLegalTermsVersion: input.acceptedLegalTermsVersion,
-    ...(deviceDescriptor ? { deviceDescriptor } : {}),
-    operation: "register",
-    ...(input.organizationProfileName
-      ? { organizationProfileName: input.organizationProfileName }
-      : {}),
-    ...(rootContainerId ? { rootContainerId } : {}),
-    rootKeys,
-    ...(input.rosterProfileNickname
-      ? { rosterProfileNickname: input.rosterProfileNickname }
-      : {}),
-    systemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS.map((spec) => ({
-      ...(spec.icon ? { icon: spec.icon } : {}),
-      name: spec.name,
-      slotNamespace: spec.slotNamespace,
-    })),
-  });
-
+  const existingBoundUserId = await readEngineBoundUserId(
+    client,
+    apiBaseUrl,
+    signingFingerprint,
+  );
   if (!sameSignIn() || tearleads.identity.snapshot !== identitySnapshot) {
-    return null;
+    return { kind: "stale" };
   }
+  return existingBoundUserId
+    ? { kind: "bound", userId: existingBoundUserId }
+    : { kind: "unbound" };
+}
 
+async function applyRegisteredEngineOutcome(
+  client: EngineClient,
+  tearleads: Tearleads,
+  apiBaseUrl: string,
+  identitySnapshot: Tearleads["identity"]["snapshot"],
+  acceptedLegalTermsVersion: string,
+  data: Readonly<Record<string, unknown>>,
+): Promise<EngineRegisterOutcome> {
   const outcome = readNonEmptyString(readRecordField(data, "outcome"));
   if (outcome === "legal_terms_outdated") {
     throw new LegalTermsOutdatedError(
       readNonEmptyString(readRecordField(data, "acceptedVersion")) ??
-        input.acceptedLegalTermsVersion,
+        acceptedLegalTermsVersion,
     );
   }
   if (outcome === "duplicate_signing_key") {
@@ -351,6 +346,70 @@ export async function registerViaEngine(
     ).catch(() => undefined);
   }
   return { challenge: loginChallenge };
+}
+
+export async function registerViaEngine(
+  client: EngineClient,
+  tearleads: Tearleads,
+  apiBaseUrl: string,
+  input: {
+    readonly acceptedLegalTermsVersion: string;
+    readonly deviceDescriptor: UserDeviceDescriptor;
+    readonly organizationProfileName?: string | undefined;
+    readonly rosterProfileNickname?: string | undefined;
+  },
+): Promise<EngineRegisterOutcome> {
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
+  const rootKeys = buildRootKeysFromIdentity(tearleads.identity);
+  if (!rootKeys) {
+    return null;
+  }
+  const bindingCheck = await checkLocallyBoundRegistration(
+    client,
+    tearleads,
+    apiBaseUrl,
+    identitySnapshot,
+    sameSignIn,
+  );
+  if (bindingCheck.kind === "stale") {
+    return null;
+  }
+  if (bindingCheck.kind === "bound") {
+    return { status: "identity-already-bound", userId: bindingCheck.userId };
+  }
+  const rootContainerId = tearleads.session.containerId;
+  const deviceDescriptor = mapDeviceDescriptorInput(input.deviceDescriptor);
+  const data = await runEngineRemoteAuthWorkflow(client, {
+    acceptedLegalTermsVersion: input.acceptedLegalTermsVersion,
+    ...(deviceDescriptor ? { deviceDescriptor } : {}),
+    operation: "register",
+    ...(input.organizationProfileName
+      ? { organizationProfileName: input.organizationProfileName }
+      : {}),
+    ...(rootContainerId ? { rootContainerId } : {}),
+    rootKeys,
+    ...(input.rosterProfileNickname
+      ? { rosterProfileNickname: input.rosterProfileNickname }
+      : {}),
+    systemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS.map((spec) => ({
+      ...(spec.icon ? { icon: spec.icon } : {}),
+      name: spec.name,
+      slotNamespace: spec.slotNamespace,
+    })),
+  });
+
+  if (!sameSignIn() || tearleads.identity.snapshot !== identitySnapshot) {
+    return null;
+  }
+  return applyRegisteredEngineOutcome(
+    client,
+    tearleads,
+    apiBaseUrl,
+    identitySnapshot,
+    input.acceptedLegalTermsVersion,
+    data,
+  );
 }
 
 export async function listEngineSessions(
