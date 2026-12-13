@@ -387,7 +387,13 @@ export async function runEngineShareContainerWithGroup(input: {
   const targetGroup = orgModelRes.readModel.groups.find(
     (g) => g.groupId === groupId,
   );
-  if (!targetGroup || targetGroup.name !== expectedGroupName) return false;
+  if (
+    !targetGroup ||
+    targetGroup.name !== expectedGroupName ||
+    !targetGroup.stateHash
+  ) {
+    return false;
+  }
 
   const signers = await collectVerifiedPolicySigners({
     callerRootSigner: {

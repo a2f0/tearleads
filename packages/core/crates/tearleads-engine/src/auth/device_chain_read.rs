@@ -228,14 +228,12 @@ where
         state_hash: head_hash,
         updated_at: now_iso.to_owned(),
     };
-    let checkpoint = if persist_checkpoint {
-        advance_user_device_chain_checkpoint(storage, &candidate_checkpoint)?
-    } else {
-        candidate_checkpoint
-    };
-    Ok(Some(build_verified_snapshot(
-        user_id, head_state, &advance, checkpoint,
-    )?))
+    let mut snapshot =
+        build_verified_snapshot(user_id, head_state, &advance, candidate_checkpoint)?;
+    if persist_checkpoint {
+        snapshot.checkpoint = advance_user_device_chain_checkpoint(storage, &snapshot.checkpoint)?;
+    }
+    Ok(Some(snapshot))
 }
 
 fn build_verified_snapshot(

@@ -9,6 +9,8 @@ import { isSeedRunnerBusy, type SeedRunnerState } from "./seedRunnerMachine";
 
 const RUST_ENGINE_UNWIRED_SEED_REASON =
   "This seed mode is not yet wired to the Rust engine.";
+const RUST_ENGINE_LOCAL_SEED_DISABLED_REASON =
+  "Local fixture seeding is disabled in this build.";
 
 function resolveOnlineSeedBlockReason(input: {
   readonly dbReady: boolean;
@@ -52,6 +54,7 @@ function computeSeedBlockReasons(input: {
   readonly accountBootstrapPhase: ReturnType<typeof useAccountBootstrapPhase>;
   readonly continuityAssetsAvailable: boolean;
   readonly dbReady: boolean;
+  readonly localSeedingAllowed: boolean;
   readonly runtime: ReturnType<typeof useTearleadsRuntime>;
   readonly rustEngineBacked: boolean;
   readonly sdkContainerId: string | null;
@@ -81,21 +84,27 @@ function computeSeedBlockReasons(input: {
   const signingIn =
     input.accountBootstrapPhase === "signing-in" ||
     input.accountBootstrapPhase === "creating-account";
+  const localSeedOptInBlocked =
+    input.rustEngineBacked && !input.localSeedingAllowed
+      ? RUST_ENGINE_LOCAL_SEED_DISABLED_REASON
+      : null;
   return {
     continuityBlockedReason: !input.continuityAssetsAvailable
       ? "Continuity dataset assets are not packaged on this host."
-      : onlineBlockReason,
+      : (localSeedOptInBlocked ?? onlineBlockReason),
     disasterRecoveryBlockedReason: unwiredOrOnline,
-    syncRefusalsLocalBlockedReason: resolveLocalOnlySeedBlockReason({
-      dbReady: input.dbReady,
-      hasIdentity: Boolean(crypto.signingFingerprint),
-      hasOrganization: Boolean(
-        auth.defaultOrganizationId ?? auth.organizationId,
-      ),
-      hasRoot: Boolean(auth.rootContainerId ?? input.sdkContainerId),
-      inOtherOrganization,
-      signingIn,
-    }),
+    syncRefusalsLocalBlockedReason:
+      localSeedOptInBlocked ??
+      resolveLocalOnlySeedBlockReason({
+        dbReady: input.dbReady,
+        hasIdentity: Boolean(crypto.signingFingerprint),
+        hasOrganization: Boolean(
+          auth.defaultOrganizationId ?? auth.organizationId,
+        ),
+        hasRoot: Boolean(auth.rootContainerId ?? input.sdkContainerId),
+        inOtherOrganization,
+        signingIn,
+      }),
     syncRefusalsRemoteBlockedReason: unwiredOrOnline,
   };
 }
@@ -118,6 +127,7 @@ export function useSeedPreconditions(state: SeedRunnerState) {
     accountBootstrapPhase,
     continuityAssetsAvailable,
     dbReady,
+    localSeedingAllowed: hostConfig.allowLocalSeeding === true,
     runtime,
     rustEngineBacked,
     sdkContainerId: sdk.session.containerId,

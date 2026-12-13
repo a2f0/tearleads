@@ -61,7 +61,9 @@ export function useSeedAccounts(): SeedAccounts {
 
   return useMemo((): SeedAccounts => {
     const useEngineSeedAccounts =
-      engineClient !== null && createSeedAccountEngineClient !== undefined;
+      engineClient !== null &&
+      createSeedAccountEngineClient !== undefined &&
+      createSeedAccountSQLiteRuntime !== undefined;
     if (!useEngineSeedAccounts && !createSeedAccountSQLiteRuntime) {
       return { status: "unsupported" };
     }
@@ -87,6 +89,9 @@ export function useSeedAccounts(): SeedAccounts {
             detectDeviceDescriptor,
             identityLinkUrl,
             log,
+            openDatabase: openSeedAccountDatabases(
+              createSeedAccountSQLiteRuntime,
+            ),
             signal,
           }),
         status: "ready",

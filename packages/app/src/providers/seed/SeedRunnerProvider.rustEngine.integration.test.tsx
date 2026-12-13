@@ -177,21 +177,25 @@ test("SeedRunnerProvider fails closed when Rust engine is opened without allowLo
 
   try {
     await waitFor(() => {
-      expect(captured.runner?.canRunSyncRefusalsLocalOnly).toBe(true);
+      expect(captured.runner?.canRunSyncRefusalsLocalOnly).toBe(false);
+      expect(captured.runner?.canRunContinuity).toBe(false);
+      expect(captured.runner?.syncRefusalsLocalBlockedReason).toMatch(
+        /disabled in this build/i,
+      );
+      expect(captured.runner?.continuityBlockedReason).toMatch(
+        /disabled in this build/i,
+      );
     });
 
-    act(() => {
-      captured.runner?.startSyncRefusalsSeed({ includeRemote: false });
-    });
-    await waitFor(
-      () => {
-        expect(captured.runner?.state.status).toBe("failed");
-      },
-      { timeout: 10_000 },
-    );
-    if (captured.runner?.state.status === "failed") {
-      expect(captured.runner.state.error).toMatch(/allowLocalSeeding/i);
-    }
+    // Defense-in-depth: direct runner execution also fails closed in Rust/transport.
+    await expect(
+      runBrowserSyncRefusalsSeed({
+        engineClient: booted.client,
+        includeRemote: false,
+        sdk: booted.tearleads,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow(/allowLocalSeeding/i);
   } finally {
     booted.unmount();
   }

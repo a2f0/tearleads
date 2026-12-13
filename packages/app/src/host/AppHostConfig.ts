@@ -252,6 +252,12 @@ export interface AppHostConfigOptions {
    */
   readonly createSeedAccountSQLiteRuntime?: CreateSQLiteRuntimeFn | undefined;
   /**
+   * Whether the Rust engine host permits local Continuity and Sync Refusals
+   * fixture seeding (`allowLocalSeeding: true` on engine worker/host startup).
+   * Production builds leave this `false`/unset so local seeding stays disabled.
+   */
+  readonly allowLocalSeeding?: boolean | undefined;
+  /**
    * Ephemeral in-memory Rust {@link EngineClient} factory (with
    * `allowLocalSeeding: true`) for each account a manual seed derives from the
    * owner's key in `"rust-engine"` mode.

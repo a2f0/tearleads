@@ -334,7 +334,9 @@ function createEngineContactsRuntime(input: {
   readonly loadDocumentSummary:
     | ContactsRuntime["loadDocumentSummary"]
     | undefined;
-  readonly moveDocumentToTrash: ContactsRuntime["moveDocumentToTrash"];
+  readonly moveDocumentToTrash:
+    | ContactsRuntime["moveDocumentToTrash"]
+    | undefined;
   readonly resolveTrashContainerForDocument: ContactsRuntime["resolveTrashContainerForDocument"];
   readonly tearleads: Tearleads;
 }): ContactsRuntime {
@@ -383,8 +385,9 @@ export function createContactsRuntimeForContainer(
   tearleads: Tearleads,
   documentsRuntime: ContactsRuntime["documents"],
   resolveTrashContainerForDocument: ContactsRuntime["resolveTrashContainerForDocument"] = undefined,
-  moveDocumentToTrash: ContactsRuntime["moveDocumentToTrash"] = () =>
-    Promise.resolve(null),
+  moveDocumentToTrash:
+    | ContactsRuntime["moveDocumentToTrash"]
+    | undefined = undefined,
   loadDocumentSummary:
     | ContactsRuntime["loadDocumentSummary"]
     | undefined = undefined,
@@ -411,7 +414,7 @@ export function createContactsRuntimeForContainer(
         tearleads.containerContents
           .documentQueries()
           .loadDocumentSummary(localId)),
-    moveDocumentToTrash,
+    moveDocumentToTrash: moveDocumentToTrash ?? (() => Promise.resolve(null)),
     openDocumentStore: (input) =>
       tearleads.documents.open(input, {
         workflowRuntime: documentsRuntime,

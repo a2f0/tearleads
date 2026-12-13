@@ -66,6 +66,7 @@ const continuityAssetsUrl =
 const allowLocalSeeding = continuityAssetsUrl !== undefined;
 
 const hostConfig = createAppHostConfig({
+  allowLocalSeeding,
   diagnostics,
   apiBaseUrl,
   // Stamped by scripts/lib/withBuildInfoEnv.sh and inlined by `bun build --env`.

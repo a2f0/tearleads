@@ -1,3 +1,4 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type {
   RegisteredSeedAccount,
   SeedAccountHost,
@@ -27,8 +28,13 @@ import {
   readRecordField,
   runEngineRemoteAuthWorkflow,
 } from "../engine/engineRemoteWorkflow";
+import type { SeedAccountDatabase } from "./browserSeedAccounts";
 import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
 import { createLiveSeedSession } from "./liveSeedSession";
+
+const SEED_ACCOUNT_PEER_SCOPE = "seed-accounts";
+const SEED_LOGOUT_REVOCATION_ERROR =
+  "Could not revoke a seed account's session on the API; it stays valid until it expires.";
 
 export interface EngineBrowserSeedAccountsOptions {
   readonly acceptedLegalTermsVersion: string;
@@ -37,6 +43,7 @@ export interface EngineBrowserSeedAccountsOptions {
   readonly detectDeviceDescriptor: () => Promise<UserDeviceDescriptor>;
   readonly identityLinkUrl: string;
   readonly log?: ((message: string) => void) | undefined;
+  readonly openDatabase?: (() => Promise<SeedAccountDatabase>) | undefined;
   readonly signal: AbortSignal;
 }
 
@@ -191,13 +198,100 @@ async function registerSeedAccountWithEngine(
   }
 }
 
-async function logoutAndCloseSeedClient(client: EngineClient): Promise<void> {
+async function logoutAndCloseSeedClient(
+  client: EngineClient,
+  options?: { readonly requireRevocation?: boolean | undefined },
+): Promise<void> {
   try {
-    await runEngineRemoteAuthWorkflow(client, {
-      operation: "logout",
-    }).catch(() => undefined);
+    if (options?.requireRevocation) {
+      try {
+        await runEngineRemoteAuthWorkflow(client, { operation: "logout" });
+      } catch (error) {
+        throw new Error(SEED_LOGOUT_REVOCATION_ERROR, { cause: error });
+      }
+    } else {
+      await runEngineRemoteAuthWorkflow(client, {
+        operation: "logout",
+      }).catch(() => undefined);
+    }
   } finally {
     await client.close().catch(() => undefined);
+  }
+}
+
+async function withEngineSeedAccountSession<T>(
+  options: EngineBrowserSeedAccountsOptions,
+  recoveryKey: string,
+  work: (session: SeedAccountSession) => Promise<T>,
+): Promise<T> {
+  throwIfSeedAborted(options.signal);
+  const signedIn = await loginSeedAccountWithEngine(options, recoveryKey);
+  if (!signedIn) {
+    throwIfSeedAborted(options.signal);
+    throw new Error("The API refused to sign in a seed account.");
+  }
+  if (options.signal.aborted) {
+    await logoutAndCloseSeedClient(signedIn.client);
+    throwIfSeedAborted(options.signal);
+  }
+  if (!options.openDatabase) {
+    await logoutAndCloseSeedClient(signedIn.client);
+    throw new Error(
+      "Seed account sessions require an in-memory database adapter.",
+    );
+  }
+  let database: SeedAccountDatabase | undefined;
+  let sdk: Tearleads | undefined;
+  let loggedOut = false;
+  try {
+    database = await options.openDatabase();
+    sdk = new Tearleads({
+      apiBaseUrl: options.apiBaseUrl,
+      automaticSessionRenewal: false,
+      blobStoreFactory: () => createMemoryBlobStore(),
+      database: { client: database.client, id: database.id },
+      documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+      identityProvisioning: "manual",
+      peerScope: SEED_ACCOUNT_PEER_SCOPE,
+      requestSignal: options.signal,
+    });
+    await sdk.identity.setKeyPairs({
+      encapsulationKeyPair: signedIn.encapsulationKeyPair,
+      seedPhrase: recoveryKey,
+      signingKeyPair: signedIn.signingKeyPair,
+    });
+    sdk.session.setContext({
+      authToken: signedIn.authToken,
+      containerId: signedIn.rootContainerId,
+      defaultOrganizationId: signedIn.organizationId,
+      isAuthenticated: true,
+      organizationId: signedIn.organizationId,
+      userId: signedIn.userId,
+    });
+    const session = createLiveSeedSession({
+      log: options.log,
+      sdk,
+      signal: options.signal,
+    });
+    const result = await work({ ...session, userId: signedIn.userId });
+    loggedOut = true;
+    try {
+      await runEngineRemoteAuthWorkflow(signedIn.client, {
+        operation: "logout",
+      });
+    } catch (error) {
+      throw new Error(SEED_LOGOUT_REVOCATION_ERROR, { cause: error });
+    }
+    return result;
+  } finally {
+    if (!loggedOut) {
+      await runEngineRemoteAuthWorkflow(signedIn.client, {
+        operation: "logout",
+      }).catch(() => undefined);
+    }
+    sdk?.dispose();
+    database?.close();
+    await signedIn.client.close().catch(() => undefined);
   }
 }
 
@@ -208,70 +302,14 @@ async function logoutAndCloseSeedClient(client: EngineClient): Promise<void> {
 export function createEngineBrowserSeedAccounts(
   options: EngineBrowserSeedAccountsOptions,
 ): SeedAccountHost {
-  const withSession = async <T>(
-    recoveryKey: string,
-    work: (session: SeedAccountSession) => Promise<T>,
-  ): Promise<T> => {
-    throwIfSeedAborted(options.signal);
-    const signedIn = await loginSeedAccountWithEngine(options, recoveryKey);
-    if (!signedIn) {
-      throwIfSeedAborted(options.signal);
-      throw new Error("The API refused to sign in a seed account.");
-    }
-    if (options.signal.aborted) {
-      await logoutAndCloseSeedClient(signedIn.client);
-      throwIfSeedAborted(options.signal);
-    }
-    const sdk = new Tearleads({
-      apiBaseUrl: options.apiBaseUrl,
-      automaticSessionRenewal: false,
-      blobStoreFactory: () => createMemoryBlobStore(),
-      identityProvisioning: "manual",
-      requestSignal: options.signal,
-    });
-    let loggedOut = false;
-    try {
-      await sdk.identity.setKeyPairs({
-        encapsulationKeyPair: signedIn.encapsulationKeyPair,
-        seedPhrase: recoveryKey,
-        signingKeyPair: signedIn.signingKeyPair,
-      });
-      sdk.session.setContext({
-        authToken: signedIn.authToken,
-        containerId: signedIn.rootContainerId,
-        defaultOrganizationId: signedIn.organizationId,
-        isAuthenticated: true,
-        organizationId: signedIn.organizationId,
-        userId: signedIn.userId,
-      });
-      const session = createLiveSeedSession({
-        log: options.log,
-        sdk,
-        signal: options.signal,
-      });
-      const result = await work({ ...session, userId: signedIn.userId });
-      loggedOut = true;
-      await runEngineRemoteAuthWorkflow(signedIn.client, {
-        operation: "logout",
-      }).catch(() => undefined);
-      return result;
-    } finally {
-      if (!loggedOut) {
-        await runEngineRemoteAuthWorkflow(signedIn.client, {
-          operation: "logout",
-        }).catch(() => undefined);
-      }
-      sdk.dispose();
-      await signedIn.client.close().catch(() => undefined);
-    }
-  };
-
   return {
     identityLinkUrl: options.identityLinkUrl,
     async registerAccount(recoveryKey): Promise<RegisteredSeedAccount> {
       const existing = await loginSeedAccountWithEngine(options, recoveryKey);
       if (existing) {
-        await logoutAndCloseSeedClient(existing.client);
+        await logoutAndCloseSeedClient(existing.client, {
+          requireRevocation: true,
+        });
         if (!existing.organizationId) {
           throw new Error(
             "The API did not return a seed account's organization.",
@@ -288,7 +326,9 @@ export function createEngineBrowserSeedAccounts(
       if (!created) {
         throw new Error("The API did not register a seed account.");
       }
-      await logoutAndCloseSeedClient(created.client);
+      await logoutAndCloseSeedClient(created.client, {
+        requireRevocation: true,
+      });
       if (!created.organizationId) {
         throw new Error(
           "The API did not return a seed account's organization.",
@@ -300,6 +340,7 @@ export function createEngineBrowserSeedAccounts(
         userId: created.userId,
       };
     },
-    withSession,
+    withSession: (recoveryKey, work) =>
+      withEngineSeedAccountSession(options, recoveryKey, work),
   };
 }

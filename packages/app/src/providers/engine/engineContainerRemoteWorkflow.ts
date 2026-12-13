@@ -392,10 +392,25 @@ function settleBufferedRootRefresh(
   return dispatchedStatus.rootRefreshInProgress === false ? false : null;
 }
 
-/**
- * Triggers a Rust `syncRefreshRootLane` refresh and awaits deterministic
- * `rootListingConfirmedGeneration` advancement (`#3946`).
- */
+async function readRootRefreshBaseline(
+  client: EngineClient,
+  bufferedStatuses: EngineWasmSyncStatus[],
+): Promise<number | null> {
+  const initial = await client
+    .dispatch({ method: "syncStatus" })
+    .catch(() => null);
+  if (!initial) return null;
+  let gen =
+    initial.kind === "syncStatus"
+      ? (initial.status.rootListingConfirmedGeneration ?? 0)
+      : 0;
+  for (const s of bufferedStatuses) {
+    gen = Math.max(gen, s.rootListingConfirmedGeneration ?? 0);
+  }
+  bufferedStatuses.length = 0;
+  return gen;
+}
+
 export async function runEngineRefreshRootLane(
   client: EngineClient,
   options?: EngineWasmRefreshRootLaneOptions & EngineRemoteWorkflowOptions,
@@ -403,21 +418,11 @@ export async function runEngineRefreshRootLane(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_CONTAINER_WORKFLOW_TIMEOUT_MS;
   const signal = options?.signal;
   if (signal?.aborted) return false;
-  let baselineGeneration = 0;
-  try {
-    const initial = await client.dispatch({ method: "syncStatus" });
-    if (initial.kind === "syncStatus") {
-      baselineGeneration = initial.status.rootListingConfirmedGeneration ?? 0;
-    }
-  } catch {
-    return false;
-  }
-
   const bufferedStatuses: EngineWasmSyncStatus[] = [];
   const tracker: RootRefreshTracker = { sawInProgress: false };
   let dispatchReturned = false;
+  let baselineGeneration = 0;
   let resolvePending: ((confirmed: boolean) => void) | null = null;
-
   const unsubscribe = client.onSyncStatus((status) => {
     if (dispatchReturned && resolvePending) {
       const settled = advanceRootRefreshTracker(
@@ -434,10 +439,14 @@ export async function runEngineRefreshRootLane(
     }
     bufferedStatuses.push(status);
   });
-
-  let dispatched: Awaited<ReturnType<EngineClient["dispatch"]>>;
-  try {
-    dispatched = await client.dispatch({
+  const baseline = await readRootRefreshBaseline(client, bufferedStatuses);
+  if (baseline === null) {
+    unsubscribe();
+    return false;
+  }
+  baselineGeneration = baseline;
+  const dispatched = await client
+    .dispatch({
       method: "syncRefreshRootLane",
       options: {
         ...(options?.confirmRootChildListing !== undefined
@@ -450,17 +459,12 @@ export async function runEngineRefreshRootLane(
           ? { organizationId: options.organizationId }
           : {}),
       },
-    });
-  } catch {
+    })
+    .catch(() => null);
+  if (dispatched?.kind !== "syncStatus") {
     unsubscribe();
     return false;
   }
-
-  if (dispatched.kind !== "syncStatus") {
-    unsubscribe();
-    return false;
-  }
-
   dispatchReturned = true;
   const immediate = settleBufferedRootRefresh(
     bufferedStatuses,
@@ -472,7 +476,6 @@ export async function runEngineRefreshRootLane(
     unsubscribe();
     return immediate;
   }
-
   return new Promise<boolean>((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;

@@ -53,11 +53,12 @@ export async function bootRealWasmAppRuntime(options: {
     });
     return openedClient;
   });
-  const hostConfig = options.continuityAssetsUrl
-    ? baseConfig.withOverrides({
-        continuityAssetsUrl: options.continuityAssetsUrl,
-      })
-    : baseConfig;
+  const hostConfig = baseConfig.withOverrides({
+    allowLocalSeeding: options.allowLocalSeeding === true,
+    ...(options.continuityAssetsUrl
+      ? { continuityAssetsUrl: options.continuityAssetsUrl }
+      : {}),
+  });
 
   const captured: {
     client: EngineClient | null;
