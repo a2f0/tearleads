@@ -371,6 +371,6 @@ pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
     let docs = list_document_projections_in_container(&mut storage, container_id)
         .map_err(|e| ("repo_error", e.to_string()))?;
-    let items = crate::commands_queries::encode_rich_document_summaries(&mut storage, &docs);
+    let items = crate::commands_queries::encode_rich_document_summaries(&mut storage, &docs)?;
     Ok(json!({ "documents": items }))
 }

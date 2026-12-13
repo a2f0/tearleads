@@ -5,9 +5,9 @@ import {
 } from "./coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "./coLocatedRustPushHub";
 
-const CLAIM_TOKEN = "claim-nonce-wave6b-0123456789abcdef";
+const CLAIM_TOKEN = "claim-nonce-query-proto-0123456789abcdef";
 
-describe("Wave 6B query, sync, auth, and org worker protocol validators", () => {
+describe("Engine query, sync, auth, and org worker protocol validators", () => {
   test("accepts valid query, sync, and new auth/org workflow requests", () => {
     const valid: ReadonlyArray<Record<string, unknown>> = [
       {

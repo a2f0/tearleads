@@ -12,7 +12,7 @@ import {
 } from "./index";
 
 const hasNative = isNativeLibraryAvailable();
-const CLAIM_TOKEN = "claim-nonce-sdk-wave6b-0123456789abc";
+const CLAIM_TOKEN = "claim-nonce-sdk-auth-org-0123456789abc";
 
 async function waitFor<T>(
   predicate: () => T | undefined,
@@ -28,7 +28,7 @@ async function waitFor<T>(
 }
 
 describe.if(hasNative)(
-  "Wave 6B EngineClient direct & remote transport parity",
+  "EngineClient auth, org, sync, and query direct & remote transport parity",
   () => {
     test("executes bootstrap, diagnostics, enriched queries, thumbnails, and newly exposed sync ops over DirectEngineTransport", async () => {
       const host = openNativeMemoryEngine({
@@ -142,7 +142,7 @@ describe.if(hasNative)(
             containerId: "ctr-root-w6b",
             documentId: "srv-doc-1",
             documentKind: "note",
-            fields: { title: "Wave 6B Spec" },
+            fields: { title: "Engine Query Spec" },
             icon: "book",
             localId: "doc-w6b-1",
             organizationId: "org-w6b",
@@ -277,7 +277,7 @@ describe.if(hasNative)(
       }
     });
 
-    test("executes Wave 6B query and sync commands over RemoteEngineTransport", async () => {
+    test("executes query and sync commands over RemoteEngineTransport", async () => {
       const nativeHost = openNativeMemoryEngine({
         blobEncryption: {
           key: new Uint8Array(32).fill(0x7c),

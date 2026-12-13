@@ -13,7 +13,7 @@ use tearleads_engine::editing::can_write_effective_access_level;
 
 use crate::commands::req_str;
 use crate::commands_queries::{
-    parse_opt_str_list, resolve_scope_filter, sql_raw_str, sql_str, sql_u64,
+    parse_opt_str_list, resolve_scope_filter, sql_placeholders, sql_raw_str, sql_str, sql_u64,
 };
 use crate::commands_search::count_unhydrated_documents;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -53,32 +53,29 @@ fn format_repeat_rule(repeat: &str, interval: i64, until: Option<&str>) -> Optio
 fn load_calendar_doc_joins<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_ids: &[String],
-) -> BTreeMap<String, CalendarDocJoin> {
+) -> Result<BTreeMap<String, CalendarDocJoin>, (&'static str, String)> {
     let mut map = BTreeMap::new();
     for chunk in local_ids.chunks(200) {
-        let ph: String = (1..=chunk.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let ph = sql_placeholders(chunk.len());
         let binds: Vec<SqlValue> = chunk.iter().map(|s| SqlValue::Text(s.clone())).collect();
-        let Ok(res) = storage.exec(&SqlQuery {
-            sql: format!(
-                r#"SELECT
-                     p.local_id, p.document_id, p.container_id, p.document_kind,
-                     p.title, p.updated_at,
-                     COALESCE(d.effective_access_level, 'admin') AS effective_access_level,
-                     ci.calendar_color
-                   FROM "document_projection" p
-                   LEFT JOIN "documents" d
-                     ON d.app_kind = 'documents' AND d.local_id = p.local_id
-                   LEFT JOIN "document_calendar_index" ci
-                     ON ci.local_id = p.local_id
-                   WHERE p.local_id IN ({ph})"#
-            ),
-            bindings: binds,
-        }) else {
-            continue;
-        };
+        let res = storage
+            .exec(&SqlQuery {
+                sql: format!(
+                    r#"SELECT
+                         p.local_id, p.document_id, p.container_id, p.document_kind,
+                         p.title, p.updated_at,
+                         COALESCE(d.effective_access_level, 'admin') AS effective_access_level,
+                         ci.calendar_color
+                       FROM "document_projection" p
+                       LEFT JOIN "documents" d
+                         ON d.app_kind = 'documents' AND d.local_id = p.local_id
+                       LEFT JOIN "document_calendar_index" ci
+                         ON ci.local_id = p.local_id
+                       WHERE p.local_id IN ({ph})"#
+                ),
+                bindings: binds,
+            })
+            .map_err(|e| ("repo_error", e.to_string()))?;
         for row in &res.rows {
             if let Some(lid) = sql_str(row, "local_id") {
                 let level = sql_raw_str(row, "effective_access_level");
@@ -98,7 +95,7 @@ fn load_calendar_doc_joins<S: StoragePort + ?Sized>(
             }
         }
     }
-    map
+    Ok(map)
 }
 
 #[inline(never)]
@@ -196,7 +193,7 @@ pub(crate) fn cmd_list_calendar_sources<H: EngineHostCallbacks>(
         &mut storage,
         scope.allowed_container_ids.as_ref(),
         document_kinds.as_deref(),
-    );
+    )?;
     Ok(json!({
         "sources": sources,
         "unhydratedDocumentCount": unhydrated,
@@ -231,7 +228,7 @@ pub(crate) fn cmd_query_calendar<H: EngineHostCallbacks>(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let joins = load_calendar_doc_joins(&mut storage, &unique_lids);
+    let joins = load_calendar_doc_joins(&mut storage, &unique_lids)?;
     let out: Vec<Value> = raw_items
         .into_iter()
         .filter_map(|item| {
@@ -261,7 +258,7 @@ pub(crate) fn cmd_query_calendar<H: EngineHostCallbacks>(
         &mut storage,
         scope.allowed_container_ids.as_ref(),
         document_kinds.as_deref(),
-    );
+    )?;
 
     Ok(json!({
         "items": out,

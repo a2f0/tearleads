@@ -12,7 +12,7 @@ use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use crate::commands::{opt_bool, opt_limit, opt_str};
 use crate::commands_queries::{
     decode_proj_row, encode_rich_document_summaries, opt_offset, parse_opt_str_list,
-    resolve_scope_filter, sql_raw_str, sql_str, sql_u64,
+    resolve_scope_filter, sql_placeholders, sql_raw_str, sql_str, sql_u64,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
@@ -21,22 +21,22 @@ pub(crate) fn count_unhydrated_documents<S: StoragePort + ?Sized>(
     storage: &mut S,
     allowed_containers: Option<&BTreeSet<String>>,
     document_kinds: Option<&[String]>,
-) -> u64 {
-    let Ok(res) = storage.exec(&SqlQuery {
-        sql: r#"SELECT p.local_id, p.container_id, p.document_kind
-                FROM "document_projection" p
-                INNER JOIN "documents" d
-                  ON d.app_kind = 'documents' AND d.local_id = p.local_id
-                WHERE d.document_id IS NOT NULL
-                  AND COALESCE(d.snapshot_end_version, '') = ''
-                  AND p.document_kind <> ?1"#
-            .to_owned(),
-        bindings: vec![SqlValue::Text(
-            ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
-        )],
-    }) else {
-        return 0;
-    };
+) -> Result<u64, (&'static str, String)> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT p.local_id, p.container_id, p.document_kind
+                    FROM "document_projection" p
+                    INNER JOIN "documents" d
+                      ON d.app_kind = 'documents' AND d.local_id = p.local_id
+                    WHERE d.document_id IS NOT NULL
+                      AND COALESCE(d.snapshot_end_version, '') = ''
+                      AND p.document_kind <> ?1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(
+                ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
+            )],
+        })
+        .map_err(|e| ("repo_error", e.to_string()))?;
     let mut count = 0_u64;
     for row in &res.rows {
         if let Some(allowed) = allowed_containers {
@@ -53,7 +53,7 @@ pub(crate) fn count_unhydrated_documents<S: StoragePort + ?Sized>(
         }
         count = count.saturating_add(1);
     }
-    count
+    Ok(count)
 }
 
 /// Backward-compatible structured search (`searchDocuments`): always returns
@@ -83,9 +83,9 @@ pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
         &mut storage,
         scope.allowed_container_ids.as_ref(),
         document_kinds.as_deref(),
-    );
+    )?;
 
-    let mut items: Vec<(String, String, String, Value)> = Vec::new();
+    let mut items: Vec<SearchCandidate> = Vec::new();
     if include_docs {
         collect_matching_doc_items(
             &mut storage,
@@ -108,11 +108,28 @@ pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
 
     apply_search_sort(params, &mut items);
     let total_count = items.len();
-    let page: Vec<Value> = items
+    let page_candidates: Vec<SearchCandidate> =
+        items.into_iter().skip(offset).take(limit).collect();
+    let page_doc_projs: Vec<DocumentProjectionRecord> = page_candidates
+        .iter()
+        .filter_map(|c| match &c.payload {
+            SearchPayload::Document(p) => Some(p.clone()),
+            SearchPayload::Container(_) => None,
+        })
+        .collect();
+    let mut rich_docs = encode_rich_document_summaries(&mut storage, &page_doc_projs)?.into_iter();
+    let page: Vec<Value> = page_candidates
         .into_iter()
-        .skip(offset)
-        .take(limit)
-        .map(|(_, _, _, v)| v)
+        .filter_map(|c| match c.payload {
+            SearchPayload::Document(_) => {
+                let mut obj = rich_docs.next()?;
+                if let Some(m) = obj.as_object_mut() {
+                    m.insert("itemKind".to_owned(), Value::String("document".to_owned()));
+                }
+                Some(obj)
+            }
+            SearchPayload::Container(v) => Some(v),
+        })
         .collect();
     let local_ids: Vec<String> = page
         .iter()
@@ -131,6 +148,20 @@ pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
     }))
 }
 
+enum SearchPayload {
+    Document(DocumentProjectionRecord),
+    Container(Value),
+}
+
+struct SearchCandidate {
+    updated_at: String,
+    title_lower: String,
+    kind: String,
+    payload: SearchPayload,
+}
+
+const HYBRID_SEARCH_CANDIDATE_CAP: usize = 100_000;
+
 #[inline(never)]
 fn collect_matching_doc_items<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -138,7 +169,7 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
     allow_empty_query: bool,
     allowed_containers: Option<&BTreeSet<String>>,
     document_kinds: Option<&[String]>,
-    items: &mut Vec<(String, String, String, Value)>,
+    items: &mut Vec<SearchCandidate>,
 ) -> Result<(), (&'static str, String)> {
     let candidate_doc_ids: Vec<String> = if query.trim().is_empty() {
         if allow_empty_query {
@@ -146,8 +177,7 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
                 .exec(&SqlQuery {
                     sql: r#"SELECT local_id FROM "document_projection"
                             WHERE document_kind <> ?1
-                            ORDER BY updated_at DESC, local_id ASC
-                            LIMIT 1000"#
+                            ORDER BY updated_at DESC, local_id ASC"#
                         .to_owned(),
                     bindings: vec![SqlValue::Text(
                         ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned(),
@@ -162,13 +192,13 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
             return Ok(());
         }
     } else {
-        search_documents_hybrid(storage, query, 500).map_err(|e| ("repo_error", e.to_string()))?
+        search_documents_hybrid(storage, query, HYBRID_SEARCH_CANDIDATE_CAP)
+            .map_err(|e| ("repo_error", e.to_string()))?
     };
     if candidate_doc_ids.is_empty() {
         return Ok(());
     }
     let mut by_id = load_projections_by_ids(storage, &candidate_doc_ids)?;
-    let mut matched_docs = Vec::new();
     for lid in &candidate_doc_ids {
         let Some(proj) = by_id.remove(lid) else {
             continue;
@@ -186,19 +216,12 @@ fn collect_matching_doc_items<S: StoragePort + ?Sized>(
         {
             continue;
         }
-        matched_docs.push(proj);
-    }
-    let rich_docs = encode_rich_document_summaries(storage, &matched_docs);
-    for (proj, mut obj) in matched_docs.into_iter().zip(rich_docs) {
-        if let Some(m) = obj.as_object_mut() {
-            m.insert("itemKind".to_owned(), Value::String("document".to_owned()));
-        }
-        items.push((
-            proj.updated_at,
-            proj.title.to_lowercase(),
-            proj.document_kind,
-            obj,
-        ));
+        items.push(SearchCandidate {
+            updated_at: proj.updated_at.clone(),
+            title_lower: proj.title.to_lowercase(),
+            kind: proj.document_kind.clone(),
+            payload: SearchPayload::Document(proj),
+        });
     }
     Ok(())
 }
@@ -210,10 +233,7 @@ fn load_projections_by_ids<S: StoragePort + ?Sized>(
 ) -> Result<BTreeMap<String, DocumentProjectionRecord>, (&'static str, String)> {
     let mut by_id = BTreeMap::new();
     for chunk in ids.chunks(200) {
-        let ph: String = (1..=chunk.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let ph = sql_placeholders(chunk.len());
         let binds: Vec<SqlValue> = chunk.iter().map(|s| SqlValue::Text(s.clone())).collect();
         let res = storage
             .exec(&SqlQuery {
@@ -240,7 +260,7 @@ fn collect_matching_container_items<S: StoragePort + ?Sized>(
     query: &str,
     allow_empty_query: bool,
     scope: &crate::commands_queries::ScopeFilter,
-    items: &mut Vec<(String, String, String, Value)>,
+    items: &mut Vec<SearchCandidate>,
 ) -> Result<(), (&'static str, String)> {
     let c_ids: Vec<String> = if query.trim().is_empty() {
         if allow_empty_query {
@@ -249,7 +269,8 @@ fn collect_matching_container_items<S: StoragePort + ?Sized>(
             return Ok(());
         }
     } else {
-        search_containers_hybrid(storage, query, 500).map_err(|e| ("repo_error", e.to_string()))?
+        search_containers_hybrid(storage, query, HYBRID_SEARCH_CANDIDATE_CAP)
+            .map_err(|e| ("repo_error", e.to_string()))?
     };
     for cid in c_ids {
         if let Some(ref allowed) = scope.allowed_container_ids
@@ -268,11 +289,11 @@ fn collect_matching_container_items<S: StoragePort + ?Sized>(
             }
             .to_owned()
         });
-        items.push((
-            c.local_updated_at.clone(),
-            title.to_lowercase(),
-            "container".to_owned(),
-            json!({
+        items.push(SearchCandidate {
+            updated_at: c.local_updated_at.clone(),
+            title_lower: title.to_lowercase(),
+            kind: "container".to_owned(),
+            payload: SearchPayload::Container(json!({
                 "itemKind": "container",
                 "id": c.id,
                 "parentId": c.parent_id,
@@ -280,14 +301,14 @@ fn collect_matching_container_items<S: StoragePort + ?Sized>(
                 "title": title,
                 "icon": c.icon,
                 "updatedAt": c.local_updated_at,
-            }),
-        ));
+            })),
+        });
     }
     Ok(())
 }
 
 #[inline(never)]
-fn apply_search_sort(params: &Value, items: &mut [(String, String, String, Value)]) {
+fn apply_search_sort(params: &Value, items: &mut [SearchCandidate]) {
     let sort_obj = params.get("sort").filter(|v| v.is_object());
     let key = sort_obj
         .and_then(|s| s.get("key"))
@@ -298,10 +319,25 @@ fn apply_search_sort(params: &Value, items: &mut [(String, String, String, Value
         .and_then(Value::as_str)
         == Some("asc");
     match key {
-        Some("modified") => items.sort_by(|a, b| if asc { a.0.cmp(&b.0) } else { b.0.cmp(&a.0) }),
-        Some("name") => items.sort_by(|a, b| if asc { a.1.cmp(&b.1) } else { b.1.cmp(&a.1) }),
+        Some("modified") => items.sort_by(|a, b| {
+            if asc {
+                a.updated_at.cmp(&b.updated_at)
+            } else {
+                b.updated_at.cmp(&a.updated_at)
+            }
+        }),
+        Some("name") => items.sort_by(|a, b| {
+            if asc {
+                a.title_lower.cmp(&b.title_lower)
+            } else {
+                b.title_lower.cmp(&a.title_lower)
+            }
+        }),
         Some("type") => items.sort_by(|a, b| {
-            let ord = a.2.cmp(&b.2).then_with(|| a.1.cmp(&b.1));
+            let ord = a
+                .kind
+                .cmp(&b.kind)
+                .then_with(|| a.title_lower.cmp(&b.title_lower));
             if asc { ord } else { ord.reverse() }
         }),
         _ => {}

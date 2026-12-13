@@ -38,6 +38,18 @@ type Asyncify<T> = {
     : T[K];
 };
 
+type QueryRpcSpec<A extends readonly unknown[], R> = {
+  readonly call: (...args: A) => readonly [string, Record<string, unknown>];
+  readonly decode: (raw: Record<string, unknown>) => R;
+};
+
+type QueryRpcTable = {
+  readonly [K in keyof EngineQueryMethods]: QueryRpcSpec<
+    Parameters<EngineQueryMethods[K]>,
+    ReturnType<EngineQueryMethods[K]>
+  >;
+};
+
 function decodeNullableDocSummary(res: Record<string, unknown>) {
   const raw = prop(res, "document");
   return raw === null || raw === undefined ? null : decodeDocumentSummary(raw);
@@ -57,141 +69,112 @@ function decodeDeleteThumbnail(res: Record<string, unknown>) {
   };
 }
 
-function createSyncIdentityAndDiagnosticsMethods(callJson: SyncCallJson) {
-  return {
-    bootstrapLocalRootContainer(
-      options?: Parameters<
-        EngineQueryMethods["bootstrapLocalRootContainer"]
-      >[0],
-    ) {
-      return decodeBootstrapLocalRoot(
-        callJson("bootstrapLocalRootContainer", options ? { ...options } : {}),
-      );
-    },
-    deleteBlobThumbnail(storageKey: string) {
-      return decodeDeleteThumbnail(
-        callJson("deleteBlobThumbnail", { storageKey }),
-      );
-    },
-    dismissLocalSyncNotice(id: string) {
-      return decodeDismissLocalSyncNotice(
-        callJson("dismissLocalSyncNotice", { id }),
-      );
-    },
-    getBlobThumbnail(storageKey: string) {
-      return decodeNullableThumbnail(
-        callJson("getBlobThumbnail", { storageKey }),
-      );
-    },
-    getBoundUserId(identityTrustDomain: string, signingKeyFingerprint: string) {
-      return optStringOrNull(
-        callJson("getBoundUserId", {
-          identityTrustDomain,
-          signingKeyFingerprint,
-        }),
-        "userId",
-        "getBoundUserId",
-      );
-    },
-    getDatabaseCharacteristics() {
-      return decodeDatabaseCharacteristics(
-        callJson("getDatabaseCharacteristics", {}),
-      );
-    },
-    listBlobsNeedingThumbnails(
-      options?: Parameters<EngineQueryMethods["listBlobsNeedingThumbnails"]>[0],
-    ) {
-      return decodeBlobsNeedingThumbnails(
-        callJson("listBlobsNeedingThumbnails", options ? { ...options } : {}),
-      );
-    },
-    listLocalOrganizations(requesterUserId?: string) {
-      return decodeLocalOrganizations(
-        callJson(
-          "listLocalOrganizations",
-          requesterUserId !== undefined ? { requesterUserId } : {},
-        ),
-      );
-    },
-    listPendingWrites(
-      options?: Parameters<EngineQueryMethods["listPendingWrites"]>[0],
-    ) {
-      return decodePendingWrites(
-        callJson("listPendingWrites", options ? { ...options } : {}),
-      );
-    },
-    recordBlobThumbnail(
-      input: Parameters<EngineQueryMethods["recordBlobThumbnail"]>[0],
-    ) {
-      return decodeBlobThumbnailRecord(
-        callJson("recordBlobThumbnail", { ...input }),
-      );
-    },
-    setIdentityAccountBinding(
-      input: Parameters<EngineQueryMethods["setIdentityAccountBinding"]>[0],
-    ) {
-      return decodeIdentityAccountBinding(
-        callJson("setIdentityAccountBinding", { ...input }),
-      );
-    },
+function optParams(options?: object): Record<string, unknown> {
+  return options ? { ...options } : {};
+}
+
+const QUERY_RPC_SPECS: QueryRpcTable = {
+  bootstrapLocalRootContainer: {
+    call: (options) => ["bootstrapLocalRootContainer", optParams(options)],
+    decode: decodeBootstrapLocalRoot,
+  },
+  deleteBlobThumbnail: {
+    call: (storageKey) => ["deleteBlobThumbnail", { storageKey }],
+    decode: decodeDeleteThumbnail,
+  },
+  dismissLocalSyncNotice: {
+    call: (id) => ["dismissLocalSyncNotice", { id }],
+    decode: decodeDismissLocalSyncNotice,
+  },
+  getBlobThumbnail: {
+    call: (storageKey) => ["getBlobThumbnail", { storageKey }],
+    decode: decodeNullableThumbnail,
+  },
+  getBoundUserId: {
+    call: (identityTrustDomain, signingKeyFingerprint) => [
+      "getBoundUserId",
+      { identityTrustDomain, signingKeyFingerprint },
+    ],
+    decode: (res) => optStringOrNull(res, "userId", "getBoundUserId"),
+  },
+  getDatabaseCharacteristics: {
+    call: () => ["getDatabaseCharacteristics", {}],
+    decode: decodeDatabaseCharacteristics,
+  },
+  listAllDocuments: {
+    call: (options) => ["listAllDocuments", optParams(options)],
+    decode: decodeListAllDocuments,
+  },
+  listBlobsNeedingThumbnails: {
+    call: (options) => ["listBlobsNeedingThumbnails", optParams(options)],
+    decode: decodeBlobsNeedingThumbnails,
+  },
+  listCalendarSources: {
+    call: (options) => ["listCalendarSources", optParams(options)],
+    decode: decodeListCalendarSources,
+  },
+  listContactIdentityCandidates: {
+    call: (options) => ["listContactIdentityCandidates", optParams(options)],
+    decode: decodeContactIdentityCandidates,
+  },
+  listLocalOrganizations: {
+    call: (requesterUserId) => [
+      "listLocalOrganizations",
+      requesterUserId !== undefined ? { requesterUserId } : {},
+    ],
+    decode: decodeLocalOrganizations,
+  },
+  listPendingWrites: {
+    call: (options) => ["listPendingWrites", optParams(options)],
+    decode: decodePendingWrites,
+  },
+  loadDocumentSummary: {
+    call: (localId, options) => [
+      "loadDocumentSummary",
+      {
+        localId,
+        ...(options?.requireHydrated !== undefined
+          ? { requireHydrated: options.requireHydrated }
+          : {}),
+      },
+    ],
+    decode: decodeNullableDocSummary,
+  },
+  queryCalendarDetailed: {
+    call: (options) => ["queryCalendar", { ...options }],
+    decode: decodeQueryCalendarDetailed,
+  },
+  recordBlobThumbnail: {
+    call: (input) => ["recordBlobThumbnail", { ...input }],
+    decode: decodeBlobThumbnailRecord,
+  },
+  searchDocumentsDetailed: {
+    call: (options) => ["searchDocuments", { ...options }],
+    decode: decodeSearchDocumentsDetailed,
+  },
+  setIdentityAccountBinding: {
+    call: (input) => ["setIdentityAccountBinding", { ...input }],
+    decode: decodeIdentityAccountBinding,
+  },
+};
+
+function bindSyncSpec<A extends readonly unknown[], R>(
+  spec: QueryRpcSpec<A, R>,
+  callJson: SyncCallJson,
+): (...args: A) => R {
+  return (...args: A) => {
+    const [method, params] = spec.call(...args);
+    return spec.decode(callJson(method, params));
   };
 }
 
-function createSyncDocumentAndCalendarMethods(callJson: SyncCallJson) {
-  return {
-    listAllDocuments(
-      options?: Parameters<EngineQueryMethods["listAllDocuments"]>[0],
-    ) {
-      return decodeListAllDocuments(
-        callJson("listAllDocuments", options ? { ...options } : {}),
-      );
-    },
-    listCalendarSources(
-      options?: Parameters<EngineQueryMethods["listCalendarSources"]>[0],
-    ) {
-      return decodeListCalendarSources(
-        callJson("listCalendarSources", options ? { ...options } : {}),
-      );
-    },
-    listContactIdentityCandidates(
-      options?: Parameters<
-        EngineQueryMethods["listContactIdentityCandidates"]
-      >[0],
-    ) {
-      return decodeContactIdentityCandidates(
-        callJson(
-          "listContactIdentityCandidates",
-          options ? { ...options } : {},
-        ),
-      );
-    },
-    loadDocumentSummary(
-      localId: string,
-      options?: Parameters<EngineQueryMethods["loadDocumentSummary"]>[1],
-    ) {
-      return decodeNullableDocSummary(
-        callJson("loadDocumentSummary", {
-          localId,
-          ...(options?.requireHydrated !== undefined
-            ? { requireHydrated: options.requireHydrated }
-            : {}),
-        }),
-      );
-    },
-    queryCalendarDetailed(
-      options: Parameters<EngineQueryMethods["queryCalendarDetailed"]>[0],
-    ) {
-      return decodeQueryCalendarDetailed(
-        callJson("queryCalendar", { ...options }),
-      );
-    },
-    searchDocumentsDetailed(
-      options: Parameters<EngineQueryMethods["searchDocumentsDetailed"]>[0],
-    ) {
-      return decodeSearchDocumentsDetailed(
-        callJson("searchDocuments", { ...options }),
-      );
-    },
+function bindAsyncSpec<A extends readonly unknown[], R>(
+  spec: QueryRpcSpec<A, R>,
+  callJson: AsyncCallJson,
+): (...args: A) => Promise<R> {
+  return async (...args: A) => {
+    const [method, params] = spec.call(...args);
+    return spec.decode(await callJson(method, params));
   };
 }
 
@@ -199,155 +182,65 @@ export function createEngineQueryMethods(
   callJson: SyncCallJson,
 ): EngineQueryMethods {
   return {
-    ...createSyncIdentityAndDiagnosticsMethods(callJson),
-    ...createSyncDocumentAndCalendarMethods(callJson),
-  };
-}
-
-function createAsyncIdentityAndDiagnosticsMethods(callJson: AsyncCallJson) {
-  return {
-    async bootstrapLocalRootContainer(
-      options?: Parameters<
-        EngineQueryMethods["bootstrapLocalRootContainer"]
-      >[0],
-    ) {
-      return decodeBootstrapLocalRoot(
-        await callJson(
-          "bootstrapLocalRootContainer",
-          options ? { ...options } : {},
-        ),
-      );
-    },
-    async deleteBlobThumbnail(storageKey: string) {
-      return decodeDeleteThumbnail(
-        await callJson("deleteBlobThumbnail", { storageKey }),
-      );
-    },
-    async dismissLocalSyncNotice(id: string) {
-      return decodeDismissLocalSyncNotice(
-        await callJson("dismissLocalSyncNotice", { id }),
-      );
-    },
-    async getBlobThumbnail(storageKey: string) {
-      return decodeNullableThumbnail(
-        await callJson("getBlobThumbnail", { storageKey }),
-      );
-    },
-    async getBoundUserId(
-      identityTrustDomain: string,
-      signingKeyFingerprint: string,
-    ) {
-      return optStringOrNull(
-        await callJson("getBoundUserId", {
-          identityTrustDomain,
-          signingKeyFingerprint,
-        }),
-        "userId",
-        "getBoundUserId",
-      );
-    },
-    async getDatabaseCharacteristics() {
-      return decodeDatabaseCharacteristics(
-        await callJson("getDatabaseCharacteristics", {}),
-      );
-    },
-    async listBlobsNeedingThumbnails(
-      options?: Parameters<EngineQueryMethods["listBlobsNeedingThumbnails"]>[0],
-    ) {
-      return decodeBlobsNeedingThumbnails(
-        await callJson(
-          "listBlobsNeedingThumbnails",
-          options ? { ...options } : {},
-        ),
-      );
-    },
-    async listLocalOrganizations(requesterUserId?: string) {
-      return decodeLocalOrganizations(
-        await callJson(
-          "listLocalOrganizations",
-          requesterUserId !== undefined ? { requesterUserId } : {},
-        ),
-      );
-    },
-    async listPendingWrites(
-      options?: Parameters<EngineQueryMethods["listPendingWrites"]>[0],
-    ) {
-      return decodePendingWrites(
-        await callJson("listPendingWrites", options ? { ...options } : {}),
-      );
-    },
-    async recordBlobThumbnail(
-      input: Parameters<EngineQueryMethods["recordBlobThumbnail"]>[0],
-    ) {
-      return decodeBlobThumbnailRecord(
-        await callJson("recordBlobThumbnail", { ...input }),
-      );
-    },
-    async setIdentityAccountBinding(
-      input: Parameters<EngineQueryMethods["setIdentityAccountBinding"]>[0],
-    ) {
-      return decodeIdentityAccountBinding(
-        await callJson("setIdentityAccountBinding", { ...input }),
-      );
-    },
-  };
-}
-
-function createAsyncDocumentAndCalendarMethods(callJson: AsyncCallJson) {
-  return {
-    async listAllDocuments(
-      options?: Parameters<EngineQueryMethods["listAllDocuments"]>[0],
-    ) {
-      return decodeListAllDocuments(
-        await callJson("listAllDocuments", options ? { ...options } : {}),
-      );
-    },
-    async listCalendarSources(
-      options?: Parameters<EngineQueryMethods["listCalendarSources"]>[0],
-    ) {
-      return decodeListCalendarSources(
-        await callJson("listCalendarSources", options ? { ...options } : {}),
-      );
-    },
-    async listContactIdentityCandidates(
-      options?: Parameters<
-        EngineQueryMethods["listContactIdentityCandidates"]
-      >[0],
-    ) {
-      return decodeContactIdentityCandidates(
-        await callJson(
-          "listContactIdentityCandidates",
-          options ? { ...options } : {},
-        ),
-      );
-    },
-    async loadDocumentSummary(
-      localId: string,
-      options?: Parameters<EngineQueryMethods["loadDocumentSummary"]>[1],
-    ) {
-      return decodeNullableDocSummary(
-        await callJson("loadDocumentSummary", {
-          localId,
-          ...(options?.requireHydrated !== undefined
-            ? { requireHydrated: options.requireHydrated }
-            : {}),
-        }),
-      );
-    },
-    async queryCalendarDetailed(
-      options: Parameters<EngineQueryMethods["queryCalendarDetailed"]>[0],
-    ) {
-      return decodeQueryCalendarDetailed(
-        await callJson("queryCalendar", { ...options }),
-      );
-    },
-    async searchDocumentsDetailed(
-      options: Parameters<EngineQueryMethods["searchDocumentsDetailed"]>[0],
-    ) {
-      return decodeSearchDocumentsDetailed(
-        await callJson("searchDocuments", { ...options }),
-      );
-    },
+    bootstrapLocalRootContainer: bindSyncSpec(
+      QUERY_RPC_SPECS.bootstrapLocalRootContainer,
+      callJson,
+    ),
+    deleteBlobThumbnail: bindSyncSpec(
+      QUERY_RPC_SPECS.deleteBlobThumbnail,
+      callJson,
+    ),
+    dismissLocalSyncNotice: bindSyncSpec(
+      QUERY_RPC_SPECS.dismissLocalSyncNotice,
+      callJson,
+    ),
+    getBlobThumbnail: bindSyncSpec(QUERY_RPC_SPECS.getBlobThumbnail, callJson),
+    getBoundUserId: bindSyncSpec(QUERY_RPC_SPECS.getBoundUserId, callJson),
+    getDatabaseCharacteristics: bindSyncSpec(
+      QUERY_RPC_SPECS.getDatabaseCharacteristics,
+      callJson,
+    ),
+    listAllDocuments: bindSyncSpec(QUERY_RPC_SPECS.listAllDocuments, callJson),
+    listBlobsNeedingThumbnails: bindSyncSpec(
+      QUERY_RPC_SPECS.listBlobsNeedingThumbnails,
+      callJson,
+    ),
+    listCalendarSources: bindSyncSpec(
+      QUERY_RPC_SPECS.listCalendarSources,
+      callJson,
+    ),
+    listContactIdentityCandidates: bindSyncSpec(
+      QUERY_RPC_SPECS.listContactIdentityCandidates,
+      callJson,
+    ),
+    listLocalOrganizations: bindSyncSpec(
+      QUERY_RPC_SPECS.listLocalOrganizations,
+      callJson,
+    ),
+    listPendingWrites: bindSyncSpec(
+      QUERY_RPC_SPECS.listPendingWrites,
+      callJson,
+    ),
+    loadDocumentSummary: bindSyncSpec(
+      QUERY_RPC_SPECS.loadDocumentSummary,
+      callJson,
+    ),
+    queryCalendarDetailed: bindSyncSpec(
+      QUERY_RPC_SPECS.queryCalendarDetailed,
+      callJson,
+    ),
+    recordBlobThumbnail: bindSyncSpec(
+      QUERY_RPC_SPECS.recordBlobThumbnail,
+      callJson,
+    ),
+    searchDocumentsDetailed: bindSyncSpec(
+      QUERY_RPC_SPECS.searchDocumentsDetailed,
+      callJson,
+    ),
+    setIdentityAccountBinding: bindSyncSpec(
+      QUERY_RPC_SPECS.setIdentityAccountBinding,
+      callJson,
+    ),
   };
 }
 
@@ -355,7 +248,64 @@ export function createAsyncQueryMethods(
   callJson: AsyncCallJson,
 ): Asyncify<EngineQueryMethods> {
   return {
-    ...createAsyncIdentityAndDiagnosticsMethods(callJson),
-    ...createAsyncDocumentAndCalendarMethods(callJson),
+    bootstrapLocalRootContainer: bindAsyncSpec(
+      QUERY_RPC_SPECS.bootstrapLocalRootContainer,
+      callJson,
+    ),
+    deleteBlobThumbnail: bindAsyncSpec(
+      QUERY_RPC_SPECS.deleteBlobThumbnail,
+      callJson,
+    ),
+    dismissLocalSyncNotice: bindAsyncSpec(
+      QUERY_RPC_SPECS.dismissLocalSyncNotice,
+      callJson,
+    ),
+    getBlobThumbnail: bindAsyncSpec(QUERY_RPC_SPECS.getBlobThumbnail, callJson),
+    getBoundUserId: bindAsyncSpec(QUERY_RPC_SPECS.getBoundUserId, callJson),
+    getDatabaseCharacteristics: bindAsyncSpec(
+      QUERY_RPC_SPECS.getDatabaseCharacteristics,
+      callJson,
+    ),
+    listAllDocuments: bindAsyncSpec(QUERY_RPC_SPECS.listAllDocuments, callJson),
+    listBlobsNeedingThumbnails: bindAsyncSpec(
+      QUERY_RPC_SPECS.listBlobsNeedingThumbnails,
+      callJson,
+    ),
+    listCalendarSources: bindAsyncSpec(
+      QUERY_RPC_SPECS.listCalendarSources,
+      callJson,
+    ),
+    listContactIdentityCandidates: bindAsyncSpec(
+      QUERY_RPC_SPECS.listContactIdentityCandidates,
+      callJson,
+    ),
+    listLocalOrganizations: bindAsyncSpec(
+      QUERY_RPC_SPECS.listLocalOrganizations,
+      callJson,
+    ),
+    listPendingWrites: bindAsyncSpec(
+      QUERY_RPC_SPECS.listPendingWrites,
+      callJson,
+    ),
+    loadDocumentSummary: bindAsyncSpec(
+      QUERY_RPC_SPECS.loadDocumentSummary,
+      callJson,
+    ),
+    queryCalendarDetailed: bindAsyncSpec(
+      QUERY_RPC_SPECS.queryCalendarDetailed,
+      callJson,
+    ),
+    recordBlobThumbnail: bindAsyncSpec(
+      QUERY_RPC_SPECS.recordBlobThumbnail,
+      callJson,
+    ),
+    searchDocumentsDetailed: bindAsyncSpec(
+      QUERY_RPC_SPECS.searchDocumentsDetailed,
+      callJson,
+    ),
+    setIdentityAccountBinding: bindAsyncSpec(
+      QUERY_RPC_SPECS.setIdentityAccountBinding,
+      callJson,
+    ),
   };
 }

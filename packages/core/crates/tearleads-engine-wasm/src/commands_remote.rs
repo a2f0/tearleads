@@ -397,7 +397,7 @@ impl WasmSyncRuntime {
                 .map(|r| Zeroizing::new(r.body.clone()))
         });
 
-        let step_result = run_in_remote_savepoint(&mut storage, |tx| {
+        let mut step_result = run_in_remote_savepoint(&mut storage, |tx| {
             let mut http = StepHttpPort::tape(std::mem::take(completed));
             let mut rng = HostRng::with_tape(host, rng_tape);
             let exec_res = dispatch_tape_spec(
@@ -441,13 +441,34 @@ impl WasmSyncRuntime {
             }
         });
 
-        if matches!(step_result, RemoteStepOutcome::Finished { ok: true, .. }) {
-            if let Some(scratch) = auth_scratch {
-                scratch.commit_to_runtime(self);
+        let is_logout = matches!(
+            input.spec,
+            RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, crate::commands_remote_auth_parse::AuthWorkflowSpec::Logout)
+        );
+        match &mut step_result {
+            RemoteStepOutcome::Finished { ok: true, .. } => {
+                if let Some(scratch) = auth_scratch {
+                    scratch.commit_to_runtime(self);
+                }
+                if let Some(initial) = input.initial_held {
+                    apply_held_citations_delta(
+                        self.engine.held_citations_mut(),
+                        initial,
+                        held_scratch,
+                    );
+                }
             }
-            if let Some(initial) = input.initial_held {
-                apply_held_citations_delta(self.engine.held_citations_mut(), initial, held_scratch);
+            RemoteStepOutcome::Finished {
+                ok: false,
+                invalidate_slices,
+                ..
+            } if is_logout => {
+                // Always clear local credentials on logout even when POST /auth/logout
+                // fails (network error, 5xx, etc.) so shared devices never remain signed in.
+                self.finalize_remote_logout();
+                *invalidate_slices = vec!["runtime", "sync-queues", "system-monitor"];
             }
+            _ => {}
         }
         step_result
     }

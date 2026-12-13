@@ -1,5 +1,7 @@
 import type {
+  AsyncEngineHost,
   EngineDomainMethods,
+  EngineQueryMethods,
   EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
@@ -31,53 +33,6 @@ type LocalQueryCommand = Exclude<
   SyncExtraCommand
 >;
 
-function dispatchExtraSyncCommand(
-  engine: EngineWasmSyncMethods,
-  request: SyncExtraCommand,
-  syncRunner?: CoLocatedRustSyncEffectRunner,
-): QueryOrSyncDispatchResult {
-  switch (request.method) {
-    case "syncRequestDocumentSync": {
-      engine.syncRequestDocumentSync(request.localId, request.documentId);
-      const status = engine.syncStep();
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncRequestAttachmentSync": {
-      engine.syncRequestAttachmentSync(request.localId, request.documentId);
-      const status = engine.syncStep();
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncPullDocumentPage": {
-      const status = engine.syncPullDocumentPage(request.frontier);
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncFetchPurgeProof": {
-      const status = engine.syncFetchPurgeProof(
-        request.documentId,
-        request.checkpointManifestHash,
-      );
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncQueryContainerProjections": {
-      const status = engine.syncQueryContainerProjections(
-        request.containerIds,
-        request.includeMetadataDocument,
-      );
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-    case "syncListDocumentAttachments": {
-      const status = engine.syncListDocumentAttachments(request.documentId);
-      syncRunner?.applyStatus(status);
-      return { kind: "syncStatus", status };
-    }
-  }
-}
-
 type IdentityOrQueryCommand = Extract<
   LocalQueryCommand,
   {
@@ -100,15 +55,33 @@ type QueueOrThumbnailCommand = Exclude<
   IdentityOrQueryCommand
 >;
 
-function dispatchIdentityOrQueryCommand(
-  engine: EngineDomainMethods,
+type SyncEngine = EngineDomainMethods & EngineWasmSyncMethods;
+type DispatchMode = "sync" | "async";
+type ModeValue<M extends DispatchMode, T> = M extends "async" ? Promise<T> : T;
+type QueryEngineForMode<M extends DispatchMode> = {
+  readonly [K in keyof EngineQueryMethods]: (
+    ...args: Parameters<EngineQueryMethods[K]>
+  ) => ModeValue<M, ReturnType<EngineQueryMethods[K]>>;
+};
+type QueryFinisher<M extends DispatchMode> = <T>(
+  val: ModeValue<M, T>,
+  wrap: (resolved: T) => QueryOrSyncDispatchResult,
+) => ModeValue<M, QueryOrSyncDispatchResult>;
+
+const finishSync: QueryFinisher<"sync"> = (value, wrap) => wrap(value);
+
+const finishAsync: QueryFinisher<"async"> = async (value, wrap) =>
+  wrap(await value);
+
+function dispatchIdentityOrQuery<M extends DispatchMode>(
+  engine: QueryEngineForMode<M>,
   request: IdentityOrQueryCommand,
-): QueryOrSyncDispatchResult {
+  finish: QueryFinisher<M>,
+): ModeValue<M, QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "bootstrapLocalRootContainer":
-      return {
-        kind: "localRootBootstrapped",
-        result: engine.bootstrapLocalRootContainer({
+      return finish(
+        engine.bootstrapLocalRootContainer({
           ...(request.containerId !== undefined
             ? { containerId: request.containerId }
             : {}),
@@ -116,122 +89,135 @@ function dispatchIdentityOrQueryCommand(
             ? { organizationId: request.organizationId }
             : {}),
         }),
-      };
+        (result) => ({ kind: "localRootBootstrapped", result }),
+      );
     case "getBoundUserId":
-      return {
-        kind: "boundUserId",
-        userId: engine.getBoundUserId(
+      return finish(
+        engine.getBoundUserId(
           request.identityTrustDomain,
           request.signingKeyFingerprint,
         ),
-      };
+        (userId) => ({ kind: "boundUserId", userId }),
+      );
     case "setIdentityAccountBinding":
-      return {
-        binding: engine.setIdentityAccountBinding(request.input),
-        kind: "identityAccountBinding",
-      };
+      return finish(
+        engine.setIdentityAccountBinding(request.input),
+        (binding) => ({
+          binding,
+          kind: "identityAccountBinding",
+        }),
+      );
     case "getDatabaseCharacteristics":
-      return {
-        characteristics: engine.getDatabaseCharacteristics(),
+      return finish(engine.getDatabaseCharacteristics(), (characteristics) => ({
+        characteristics,
         kind: "databaseCharacteristics",
-      };
+      }));
     case "listLocalOrganizations":
-      return {
-        kind: "localOrganizations",
-        organizations: engine.listLocalOrganizations(request.requesterUserId),
-      };
+      return finish(
+        engine.listLocalOrganizations(request.requesterUserId),
+        (organizations) => ({ kind: "localOrganizations", organizations }),
+      );
     case "listAllDocuments":
-      return {
+      return finish(engine.listAllDocuments(request.options), (result) => ({
         kind: "allDocuments",
-        result: engine.listAllDocuments(request.options),
-      };
+        result,
+      }));
     case "loadDocumentSummary":
-      return {
-        document: engine.loadDocumentSummary(
+      return finish(
+        engine.loadDocumentSummary(
           request.localId,
           request.requireHydrated !== undefined
             ? { requireHydrated: request.requireHydrated }
             : undefined,
         ),
-        kind: "documentSummary",
-      };
+        (document) => ({ document, kind: "documentSummary" }),
+      );
     case "searchDocumentsDetailed":
-      return {
-        kind: "searchDocumentsDetailed",
-        result: engine.searchDocumentsDetailed(request.options),
-      };
+      return finish(
+        engine.searchDocumentsDetailed(request.options),
+        (result) => ({ kind: "searchDocumentsDetailed", result }),
+      );
     case "queryCalendarDetailed":
-      return {
-        kind: "calendarDetailed",
-        result: engine.queryCalendarDetailed(request.options),
-      };
+      return finish(
+        engine.queryCalendarDetailed(request.options),
+        (result) => ({
+          kind: "calendarDetailed",
+          result,
+        }),
+      );
     case "listCalendarSources":
-      return {
+      return finish(engine.listCalendarSources(request.options), (result) => ({
         kind: "calendarSources",
-        result: engine.listCalendarSources(request.options),
-      };
+        result,
+      }));
   }
 }
 
-function dispatchQueueOrThumbnailCommand(
-  engine: EngineDomainMethods,
+function dispatchQueueOrThumbnail<M extends DispatchMode>(
+  engine: QueryEngineForMode<M>,
   request: QueueOrThumbnailCommand,
-): QueryOrSyncDispatchResult {
+  finish: QueryFinisher<M>,
+): ModeValue<M, QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "listPendingWrites":
-      return {
-        kind: "pendingWrites",
-        result: engine.listPendingWrites(
+      return finish(
+        engine.listPendingWrites(
           request.limit !== undefined ? { limit: request.limit } : undefined,
         ),
-      };
+        (result) => ({ kind: "pendingWrites", result }),
+      );
     case "dismissLocalSyncNotice":
-      return {
-        kind: "localSyncNoticeDismissed",
-        result: engine.dismissLocalSyncNotice(request.noticeId),
-      };
+      return finish(
+        engine.dismissLocalSyncNotice(request.noticeId),
+        (result) => ({
+          kind: "localSyncNoticeDismissed",
+          result,
+        }),
+      );
     case "getBlobThumbnail":
-      return {
-        kind: "blobThumbnail",
-        thumbnail: engine.getBlobThumbnail(request.storageKey),
-      };
+      return finish(
+        engine.getBlobThumbnail(request.storageKey),
+        (thumbnail) => ({
+          kind: "blobThumbnail",
+          thumbnail,
+        }),
+      );
     case "recordBlobThumbnail":
-      return {
-        kind: "blobThumbnail",
-        thumbnail: engine.recordBlobThumbnail({
+      return finish(
+        engine.recordBlobThumbnail({
           mimeType: request.mimeType,
           status: request.status,
           storageKey: request.storageKey,
         }),
-      };
-    case "deleteBlobThumbnail": {
-      const res = engine.deleteBlobThumbnail(request.storageKey);
-      return {
+        (thumbnail) => ({ kind: "blobThumbnail", thumbnail }),
+      );
+    case "deleteBlobThumbnail":
+      return finish(engine.deleteBlobThumbnail(request.storageKey), (res) => ({
         deleted: res.deleted,
         kind: "blobThumbnailDeleted",
         storageKey: res.storageKey,
-      };
-    }
+      }));
     case "listBlobsNeedingThumbnails":
-      return {
-        kind: "blobsNeedingThumbnails",
-        result: engine.listBlobsNeedingThumbnails({
+      return finish(
+        engine.listBlobsNeedingThumbnails({
           ...(request.after !== undefined ? { after: request.after } : {}),
           ...(request.limit !== undefined ? { limit: request.limit } : {}),
         }),
-      };
+        (result) => ({ kind: "blobsNeedingThumbnails", result }),
+      );
     case "listContactIdentityCandidates":
-      return {
-        candidates: engine.listContactIdentityCandidates(request.options),
-        kind: "contactIdentityCandidates",
-      };
+      return finish(
+        engine.listContactIdentityCandidates(request.options),
+        (candidates) => ({ candidates, kind: "contactIdentityCandidates" }),
+      );
   }
 }
 
-function dispatchLocalQueryCommand(
-  engine: EngineDomainMethods,
+function dispatchLocalQuery<M extends DispatchMode>(
+  engine: QueryEngineForMode<M>,
   request: LocalQueryCommand,
-): QueryOrSyncDispatchResult {
+  finish: QueryFinisher<M>,
+): ModeValue<M, QueryOrSyncDispatchResult> {
   switch (request.method) {
     case "listPendingWrites":
     case "dismissLocalSyncNotice":
@@ -240,14 +226,47 @@ function dispatchLocalQueryCommand(
     case "deleteBlobThumbnail":
     case "listBlobsNeedingThumbnails":
     case "listContactIdentityCandidates":
-      return dispatchQueueOrThumbnailCommand(engine, request);
+      return dispatchQueueOrThumbnail(engine, request, finish);
     default:
-      return dispatchIdentityOrQueryCommand(engine, request);
+      return dispatchIdentityOrQuery(engine, request, finish);
   }
 }
 
+function dispatchExtraSyncCommand(
+  engine: EngineWasmSyncMethods,
+  request: SyncExtraCommand,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
+): QueryOrSyncDispatchResult {
+  const status = (() => {
+    switch (request.method) {
+      case "syncRequestDocumentSync":
+        engine.syncRequestDocumentSync(request.localId, request.documentId);
+        return engine.syncStep();
+      case "syncRequestAttachmentSync":
+        engine.syncRequestAttachmentSync(request.localId, request.documentId);
+        return engine.syncStep();
+      case "syncPullDocumentPage":
+        return engine.syncPullDocumentPage(request.frontier);
+      case "syncFetchPurgeProof":
+        return engine.syncFetchPurgeProof(
+          request.documentId,
+          request.checkpointManifestHash,
+        );
+      case "syncQueryContainerProjections":
+        return engine.syncQueryContainerProjections(
+          request.containerIds,
+          request.includeMetadataDocument,
+        );
+      case "syncListDocumentAttachments":
+        return engine.syncListDocumentAttachments(request.documentId);
+    }
+  })();
+  syncRunner?.applyStatus(status);
+  return { kind: "syncStatus", status };
+}
+
 export function dispatchQueryOrSyncExtraCommand(
-  engine: EngineDomainMethods & EngineWasmSyncMethods,
+  engine: SyncEngine,
   request: CoLocatedRustEngineQueryCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): QueryOrSyncDispatchResult {
@@ -260,6 +279,13 @@ export function dispatchQueryOrSyncExtraCommand(
     case "syncListDocumentAttachments":
       return dispatchExtraSyncCommand(engine, request, syncRunner);
     default:
-      return dispatchLocalQueryCommand(engine, request);
+      return dispatchLocalQuery(engine, request, finishSync);
   }
+}
+
+export function dispatchAsyncLocalQueryShared(
+  engine: AsyncEngineHost,
+  request: LocalQueryCommand,
+): Promise<QueryOrSyncDispatchResult> {
+  return dispatchLocalQuery(engine, request, finishAsync);
 }

@@ -62,8 +62,8 @@ function createMemoryBlobStore(): EngineWasmBlobStore {
   };
 }
 
-describe("@tearleads/core Wave 6B EngineQueryMethods and dirty slices", () => {
-  test("exercises Wave 6B query commands on tearleads_engine_wasm.wasm", async () => {
+describe("@tearleads/core EngineQueryMethods and dirty slices", () => {
+  test("exercises query commands on tearleads_engine_wasm.wasm", async () => {
     const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
     const db = new Database(":memory:");
     const host = createEngineWasmHost({
@@ -151,7 +151,7 @@ describe("@tearleads/core Wave 6B EngineQueryMethods and dirty slices", () => {
   });
 
   test.if(isNativeLibraryAvailable())(
-    "matches Wave 6B query behavior on NativeEngineHost",
+    "matches query behavior on NativeEngineHost",
     () => {
       const host = openNativeMemoryEngine({
         blobEncryption: {
@@ -182,7 +182,7 @@ describe("@tearleads/core Wave 6B EngineQueryMethods and dirty slices", () => {
     },
   );
 
-  test("dirtyEngineSlicesForMethod covers Wave 6B commands and result hints", () => {
+  test("dirtyEngineSlicesForMethod covers query commands and result hints", () => {
     expect(
       dirtyEngineSlicesForMethod("bootstrapLocalRootContainer", {
         created: true,

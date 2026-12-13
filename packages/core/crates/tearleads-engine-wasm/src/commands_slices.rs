@@ -131,7 +131,7 @@ fn build_explorer_slice<H: EngineHostCallbacks>(
     state: &mut WasmEngineState,
     slice_params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let containers_res = cmd_list_containers(host, slice_params)?;
+    let containers_res = cmd_list_containers(host, state, slice_params)?;
     let documents = if opt_str(slice_params, "containerId")?.is_some() {
         take_field(cmd_list_documents(host, slice_params)?, "documents")
     } else {
@@ -255,6 +255,7 @@ fn build_org_manager_slice<H: EngineHostCallbacks>(
 
 fn build_favorites_slice<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     slice_params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let container_ids = parse_optional_id_list(slice_params, "containerIds")?;
@@ -268,7 +269,11 @@ fn build_favorites_slice<H: EngineHostCallbacks>(
             found_containers.push(c);
         }
     }
-    let containers = encode_container_summaries(&mut storage, &found_containers);
+    let containers = encode_container_summaries(
+        &mut storage,
+        &found_containers,
+        &mut state.primary_doc_cache,
+    )?;
     let mut found_docs = Vec::new();
     for lid in doc_ids {
         if let Some(d) =
@@ -277,7 +282,7 @@ fn build_favorites_slice<H: EngineHostCallbacks>(
             found_docs.push(d);
         }
     }
-    let documents = encode_rich_document_summaries(&mut storage, &found_docs);
+    let documents = encode_rich_document_summaries(&mut storage, &found_docs)?;
     Ok(json!({ "containers": containers, "documents": documents }))
 }
 
@@ -335,7 +340,7 @@ pub(crate) fn cmd_get_slice_snapshot<H: EngineHostCallbacks>(
         SliceId::Calendar => build_calendar_slice(host, slice_params)?,
         SliceId::SyncQueues => build_sync_queues_slice(host, state, slice_params)?,
         SliceId::OrgManager => build_org_manager_slice(host, slice_params)?,
-        SliceId::Favorites => build_favorites_slice(host, slice_params)?,
+        SliceId::Favorites => build_favorites_slice(host, state, slice_params)?,
         SliceId::Contacts => cmd_list_contacts(host, slice_params)?,
         SliceId::SystemMonitor => build_system_monitor_slice(host, state, slice_params)?,
     };

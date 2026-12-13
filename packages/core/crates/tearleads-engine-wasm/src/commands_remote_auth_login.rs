@@ -33,13 +33,30 @@ use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) const MAX_ACTIVE_PAIRINGS: usize = 8;
 
+/// Closed state transition for the runtime auth session produced by a
+/// `remoteAuthWorkflow` execution (making simultaneous install + clear
+/// unrepresentable).
+pub(crate) enum AuthSessionTransition {
+    Unchanged,
+    Install(Box<SessionContext>),
+    Clear,
+}
+
 /// Transactional scratch copy of in-memory auth runtime state mutated during
-/// `run_tape_step` and committed to `WasmSyncRuntime` ONLY on `Finished { ok: true }`.
+/// `run_tape_step` and committed to `WasmSyncRuntime` on completion.
+///
+/// Note on crash-safety under WASM tape replay: `remote_tape.rs` rolls back the
+/// SQLite savepoint on every `Yield` so each step replays deterministically.
+/// Consequently, intermediate `Pending` enrollment and
+/// `mark_pending_personal_org_rotation` writes issued by `device_recovery_enroll`
+/// and `finish_device_pairing` before their final commit POST are persisted
+/// atomically when the final HTTP response completes rather than prior to the
+/// POST; if the tab crashes mid-POST, re-running seed-phrase recovery or device
+/// pairing is idempotent.
 pub(crate) struct AuthRuntimeScratch {
     pub(crate) initiator_pairings: BTreeMap<String, InitiatorPairingSession>,
     pub(crate) inspected_pairings: BTreeMap<String, DevicePairingCandidate>,
-    pub(crate) installed_session: Option<SessionContext>,
-    pub(crate) cleared_session: bool,
+    pub(crate) session_transition: AuthSessionTransition,
     pub(crate) mutated_pairings: bool,
 }
 
@@ -48,14 +65,13 @@ impl AuthRuntimeScratch {
         Self {
             initiator_pairings: rt.initiator_pairings.clone(),
             inspected_pairings: rt.inspected_pairings.clone(),
-            installed_session: None,
-            cleared_session: false,
+            session_transition: AuthSessionTransition::Unchanged,
             mutated_pairings: false,
         }
     }
 
     pub(crate) fn commit_to_runtime(self, rt: &mut WasmSyncRuntime) {
-        if self.cleared_session {
+        if matches!(self.session_transition, AuthSessionTransition::Clear) {
             rt.finalize_remote_logout();
             return;
         }
@@ -63,11 +79,11 @@ impl AuthRuntimeScratch {
             rt.initiator_pairings = self.initiator_pairings;
             rt.inspected_pairings = self.inspected_pairings;
         }
-        if let Some(session) = self.installed_session
+        if let AuthSessionTransition::Install(session) = self.session_transition
             && rt.engine.lifecycle() == SyncEngineLifecycle::Active
             && rt.engine.config().user_id == session.user_id
         {
-            let _ = rt.set_session(session);
+            let _ = rt.set_session(*session);
         }
     }
 }
@@ -197,8 +213,8 @@ pub(crate) fn execute_login_logout_recovery<H: EngineHostCallbacks>(
     match spec {
         AuthWorkflowSpec::Login { .. } => exec_login(ctx, scratch, spec),
         AuthWorkflowSpec::Logout => {
+            scratch.session_transition = AuthSessionTransition::Clear;
             logout_session(ctx.client)?;
-            scratch.cleared_session = true;
             Ok((
                 json!({ "loggedOut": true }),
                 vec!["runtime", "sync-queues", "system-monitor"],
@@ -291,7 +307,8 @@ fn exec_login<H: EngineHostCallbacks>(
     );
     let authed = authenticate_with_signing_key(ctx.client, ctx.rng, &pk, &sk, &opts)?;
     if install_session.unwrap_or(true) {
-        scratch.installed_session = Some(authed.session.clone());
+        scratch.session_transition =
+            AuthSessionTransition::Install(Box::new(authed.session.clone()));
     }
     let ws_ticket = authed
         .session
@@ -337,20 +354,12 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
             "expected RecoverWithSeedPhrase spec".to_owned(),
         ));
     };
-    let (tf_cred, remember_device) = match two_factor {
-        Some(tf) => {
-            let cred = match tf.method {
-                tearleads_engine::auth::two_factor::TwoFactorMethod::Totp => {
-                    TwoFactorCredential::TotpCode(tf.code.as_str())
-                }
-                tearleads_engine::auth::two_factor::TwoFactorMethod::RecoveryCode => {
-                    TwoFactorCredential::RecoveryCode(tf.code.as_str())
-                }
-            };
-            (Some(cred), tf.remember_device)
-        }
-        None => (None, false),
-    };
+    let auth_opts = build_auth_options(
+        None,
+        None,
+        two_factor.as_ref(),
+        two_factor_device_token.as_deref().map(String::as_str),
+    );
     let outcome = recover_with_seed_phrase(
         ctx.storage,
         ctx.client,
@@ -361,9 +370,9 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
             label: label.as_deref(),
             descriptor: descriptor.as_ref(),
             remove_other_devices: *remove_other_devices,
-            two_factor: tf_cred,
-            remember_device,
-            two_factor_device_token: two_factor_device_token.as_deref().map(String::as_str),
+            two_factor: auth_opts.two_factor,
+            remember_device: auth_opts.remember_device,
+            two_factor_device_token: auth_opts.two_factor_device_token,
             expected_root_fingerprint: expected_root_fingerprint.as_deref(),
         },
         ctx.now_iso,
@@ -378,7 +387,8 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
         )),
         SeedPhraseRecoveryOutcome::Recovered(rec) => {
             if install_session.unwrap_or(true) {
-                scratch.installed_session = Some(rec.authenticated.session.clone());
+                scratch.session_transition =
+                    AuthSessionTransition::Install(Box::new(rec.authenticated.session.clone()));
             }
             let ws_ticket = rec
                 .authenticated

@@ -163,10 +163,11 @@ fn build_create_group_request<H: EngineHostCallbacks>(
                 },
             )?;
             let mut map = serde_json::Map::new();
+            map.insert("groupId".to_owned(), Value::String(group_id.to_owned()));
             if let Some(n) = &a.name {
                 map.insert("name".to_owned(), Value::String(n.clone()));
             }
-            map.insert("groupPolicy".to_owned(), signed.request_json);
+            map.insert("initialGroupPolicy".to_owned(), signed.request_json);
             if let Some(op) = &a.organization_policy {
                 map.insert("organizationPolicy".to_owned(), op.clone());
             }

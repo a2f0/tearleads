@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::containers::{ContainerRecord, list_all_containers, upsert_container};
+use tearleads_client::repos::containers::{
+    ContainerRecord, get_container, list_all_containers, upsert_container,
+};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
 };
@@ -112,32 +114,67 @@ fn ensure_container_metadata_doc<S: tearleads_client::ports::StoragePort + ?Size
 
 /// Idempotently ensures the local root container (`parent_id IS NULL` without
 /// `system_slot`) and its `container-metadata` document exist in SQLite.
+///
+/// Honors explicit `containerId` and `organizationId`:
+/// - When `containerId` is given, looks up that exact container (refusing if
+///   it is non-root, a system slot, or belongs to a different explicit
+///   `organizationId`) or creates it if absent.
+/// - Otherwise matches only a root container with the requested `organizationId`
+///   (defaulting to `""` for local-only pre-sync roots so synced organization
+///   roots are never silently adopted).
 #[inline(never)]
 pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let explicit_id = opt_str(params, "containerId")?.map(str::to_owned);
-    let organization_id = opt_str(params, "organizationId")?.unwrap_or("").to_owned();
+    let explicit_org_id = opt_str(params, "organizationId")?.map(str::to_owned);
+    let target_org_id = explicit_org_id.as_deref().unwrap_or("");
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
-    let candidate_id = match explicit_id {
-        Some(id) => id,
+    let candidate_id = match explicit_id.as_ref() {
+        Some(id) => id.clone(),
         None => random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?,
     };
     let (container_id, created) = run_in_savepoint(&mut storage, "bootstrap_local_root", |tx| {
-        let containers = list_all_containers(tx)?;
-        if let Some(existing) = containers
-            .iter()
-            .find(|c| c.parent_id.is_none() && c.system_slot.as_deref().is_none_or(str::is_empty))
-        {
-            ensure_container_metadata_doc(tx, existing, &now_iso)?;
-            return Ok((existing.id.clone(), false));
+        if let Some(ref req_id) = explicit_id {
+            if let Some(existing) = get_container(tx, req_id)? {
+                if existing.parent_id.is_some()
+                    || existing
+                        .system_slot
+                        .as_deref()
+                        .is_some_and(|s| !s.is_empty())
+                {
+                    return Err(RepoError::InvalidInput(format!(
+                        "container '{req_id}' is not a root container"
+                    )));
+                }
+                if let Some(ref req_org) = explicit_org_id
+                    && existing.organization_id != *req_org
+                {
+                    return Err(RepoError::InvalidInput(format!(
+                        "container '{req_id}' belongs to organization '{}', not '{req_org}'",
+                        existing.organization_id
+                    )));
+                }
+                ensure_container_metadata_doc(tx, &existing, &now_iso)?;
+                return Ok((existing.id, false));
+            }
+        } else {
+            let containers = list_all_containers(tx)?;
+            if let Some(existing) = containers.iter().find(|c| {
+                c.parent_id.is_none()
+                    && c.system_slot.as_deref().is_none_or(str::is_empty)
+                    && c.organization_id == target_org_id
+            }) {
+                ensure_container_metadata_doc(tx, existing, &now_iso)?;
+                return Ok((existing.id.clone(), false));
+            }
         }
         let record = ContainerRecord {
             id: candidate_id.clone(),
-            organization_id,
+            organization_id: target_org_id.to_owned(),
             parent_id: None,
             metadata_document_id: None,
             system_slot: None,
@@ -156,7 +193,10 @@ pub(crate) fn cmd_bootstrap_local_root_container<H: EngineHostCallbacks>(
         ensure_container_metadata_doc(tx, &record, &now_iso)?;
         Ok((record.id, true))
     })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+    .map_err(|e| match e {
+        RepoError::InvalidInput(msg) => ("invalid_params", msg),
+        other => ("repo_error", other.to_string()),
+    })?;
 
     Ok(json!({
         "containerId": container_id,

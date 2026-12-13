@@ -14,9 +14,9 @@ use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 
-const CLAIM_TOKEN: &str = "claim-nonce-wave6b-0123456789abcdef";
+const CLAIM_TOKEN: &str = "claim-nonce-auth-ops-0123456789abcdef";
 
-fn call_raw(
+pub(super) fn call_raw(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     method: &str,
@@ -70,7 +70,7 @@ pub(super) fn first_http(result: &Value) -> (u64, String, String, Value) {
         .unwrap()
         .iter()
         .find(|e| e["type"] == "sendHttp")
-        .expect("expected sendHttp effect");
+        .unwrap_or_else(|| panic!("expected sendHttp effect, got {result}"));
     let body = eff["bodyBase64"]
         .as_str()
         .and_then(decode_canonical_base64)

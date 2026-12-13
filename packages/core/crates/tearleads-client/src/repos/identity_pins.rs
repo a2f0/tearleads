@@ -143,6 +143,7 @@ pub fn get_bound_user_id_for_signing_key<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT user_id FROM "trusted_user_identity_pins"
            WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2
+           ORDER BY first_seen_at ASC, user_id ASC
            LIMIT 1"#,
         vec![
             SqlValue::Text(identity_trust_domain.to_owned()),

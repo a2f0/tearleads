@@ -6,10 +6,10 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::hex_lower;
 
-use crate::tests_wave6b_remote::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 
 #[test]
-fn remote_org_ops_and_import_verified_user_fingerprint_rollback() {
+fn remote_org_memberships_profile_and_roster_two_factor() {
     let (host, mut state) = setup_sync(true);
 
     // 1) listUserOrganizations

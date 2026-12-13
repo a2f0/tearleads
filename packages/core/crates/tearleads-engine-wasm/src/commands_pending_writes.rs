@@ -9,20 +9,23 @@ use tearleads_client::repos::intents::{
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 
 use crate::commands::{opt_limit, req_str};
+use crate::commands_queries::{sql_str, sql_u64};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
-fn col_str(row: &tearleads_client::ports::SqlRow, k: &str) -> Option<String> {
-    match row.columns.get(k) {
-        Some(SqlValue::Text(s)) if !s.is_empty() => Some(s.clone()),
-        _ => None,
-    }
-}
-
-fn col_u64(row: &tearleads_client::ports::SqlRow, k: &str) -> u64 {
-    match row.columns.get(k) {
-        Some(SqlValue::Integer(n)) => u64::try_from(*n).unwrap_or(0),
-        _ => 0,
-    }
+fn count_sql_rows<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    sql: &str,
+) -> Result<usize, (&'static str, String)> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: Vec::new(),
+        })
+        .map_err(|e| ("repo_error", e.to_string()))?;
+    Ok(res
+        .rows
+        .first()
+        .map_or(0, |r| usize::try_from(sql_u64(r, "cnt")).unwrap_or(0)))
 }
 
 /// Counts orphaned local documents (no container assignment and no linked
@@ -54,7 +57,7 @@ pub(crate) fn count_orphaned_documents<H: EngineHostCallbacks>(
     let count = res
         .rows
         .first()
-        .map_or(0, |r| usize::try_from(col_u64(r, "cnt")).unwrap_or(0));
+        .map_or(0, |r| usize::try_from(sql_u64(r, "cnt")).unwrap_or(0));
     Ok(count)
 }
 
@@ -71,17 +74,29 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
     let mut storage = HostStoragePort::new(host);
 
     let queued_updates = query_queued_updates(&mut storage, lim_i64)?;
+    let queued_updates_total = count_sql_rows(
+        &mut storage,
+        r#"SELECT COUNT(*) AS cnt FROM (
+             SELECT 1 FROM "document_history_updates"
+             WHERE update_id IS NOT NULL
+             GROUP BY app_kind, local_id
+           )"#,
+    )?;
     let pending_attachments = query_pending_attachments(&mut storage, lim_i64)?;
-    let local_intents = query_local_intents_json(&mut storage, limit)?;
+    let pending_attachments_total = count_sql_rows(
+        &mut storage,
+        r#"SELECT COUNT(*) AS cnt FROM "document_pending_attachments""#,
+    )?;
+    let (local_intents, local_intents_total) = query_local_intents_json(&mut storage, limit)?;
     let orphaned_document_ids = query_orphaned_document_ids(&mut storage, lim_i64)?;
     let orphaned_document_count = count_orphaned_documents(host)?;
     let retained_recovery_folder_ids = query_recovery_folder_ids(&mut storage, lim_i64)?;
     let retained_recovery_folder_count =
         crate::commands_projection::count_recovery_folders(host, None)?;
 
-    let total_count = queued_updates.len()
-        + pending_attachments.len()
-        + local_intents.len()
+    let total_count = queued_updates_total
+        + pending_attachments_total
+        + local_intents_total
         + orphaned_document_count
         + retained_recovery_folder_count;
 
@@ -128,17 +143,17 @@ fn query_queued_updates<H: EngineHostCallbacks>(
         .iter()
         .map(|row| {
             json!({
-                "appKind": col_str(row, "app_kind").unwrap_or_default(),
-                "localId": col_str(row, "local_id").unwrap_or_default(),
-                "documentId": col_str(row, "document_id"),
-                "containerId": col_str(row, "container_id"),
-                "documentKind": col_str(row, "document_kind"),
-                "title": col_str(row, "title"),
-                "updateCount": col_u64(row, "update_count"),
-                "oldestCreatedAt": col_str(row, "oldest_created_at"),
-                "newestCreatedAt": col_str(row, "newest_created_at"),
-                "syncFailureCode": col_str(row, "sync_failure_code"),
-                "syncFailureMessage": col_str(row, "sync_failure_message"),
+                "appKind": sql_str(row, "app_kind").unwrap_or_default(),
+                "localId": sql_str(row, "local_id").unwrap_or_default(),
+                "documentId": sql_str(row, "document_id"),
+                "containerId": sql_str(row, "container_id"),
+                "documentKind": sql_str(row, "document_kind"),
+                "title": sql_str(row, "title"),
+                "updateCount": sql_u64(row, "update_count"),
+                "oldestCreatedAt": sql_str(row, "oldest_created_at"),
+                "newestCreatedAt": sql_str(row, "newest_created_at"),
+                "syncFailureCode": sql_str(row, "sync_failure_code"),
+                "syncFailureMessage": sql_str(row, "sync_failure_message"),
             })
         })
         .collect())
@@ -167,16 +182,16 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
         .iter()
         .map(|row| {
             json!({
-                "localId": col_str(row, "local_id").unwrap_or_default(),
-                "slotId": col_str(row, "slot_id").unwrap_or_default(),
-                "name": col_str(row, "name").unwrap_or_default(),
-                "mimeType": col_str(row, "mime_type"),
-                "byteLength": col_u64(row, "byte_length"),
-                "createdAt": col_str(row, "created_at").unwrap_or_default(),
-                "requeued": col_u64(row, "requeued") != 0,
-                "documentId": col_str(row, "document_id"),
-                "containerId": col_str(row, "container_id"),
-                "title": col_str(row, "title"),
+                "localId": sql_str(row, "local_id").unwrap_or_default(),
+                "slotId": sql_str(row, "slot_id").unwrap_or_default(),
+                "name": sql_str(row, "name").unwrap_or_default(),
+                "mimeType": sql_str(row, "mime_type"),
+                "byteLength": sql_u64(row, "byte_length"),
+                "createdAt": sql_str(row, "created_at").unwrap_or_default(),
+                "requeued": sql_u64(row, "requeued") != 0,
+                "documentId": sql_str(row, "document_id"),
+                "containerId": sql_str(row, "container_id"),
+                "title": sql_str(row, "title"),
             })
         })
         .collect())
@@ -186,10 +201,11 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
 fn query_local_intents_json<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     limit: usize,
-) -> Result<Vec<Value>, (&'static str, String)> {
+) -> Result<(Vec<Value>, usize), (&'static str, String)> {
+    let total = count_sql_rows(storage, r#"SELECT COUNT(*) AS cnt FROM "local_intents""#)?;
     let intents =
         list_all_local_intents(storage, limit).map_err(|e| ("repo_error", e.to_string()))?;
-    Ok(intents
+    let rows = intents
         .into_iter()
         .map(|r| {
             let (hold_kind, hold_since) = match r.hold {
@@ -213,7 +229,8 @@ fn query_local_intents_json<H: EngineHostCallbacks>(
                 "updatedAt": r.updated_at,
             })
         })
-        .collect())
+        .collect();
+    Ok((rows, total))
 }
 
 #[inline(never)]
@@ -246,7 +263,7 @@ fn query_orphaned_document_ids<H: EngineHostCallbacks>(
     Ok(orphan_res
         .rows
         .iter()
-        .filter_map(|r| col_str(r, "local_id"))
+        .filter_map(|r| sql_str(r, "local_id"))
         .collect())
 }
 
@@ -270,7 +287,7 @@ fn query_recovery_folder_ids<H: EngineHostCallbacks>(
     Ok(recovery_res
         .rows
         .iter()
-        .filter_map(|r| col_str(r, "container_id"))
+        .filter_map(|r| sql_str(r, "container_id"))
         .collect())
 }
 

@@ -21,7 +21,8 @@ use zeroize::Zeroizing;
 use crate::commands::{opt_str, req_str};
 use crate::commands_remote_auth::AuthExecCtx;
 use crate::commands_remote_auth_login::{
-    AuthRuntimeScratch, build_auth_options, insert_bounded, parse_optional_two_factor,
+    AuthRuntimeScratch, AuthSessionTransition, build_auth_options, insert_bounded,
+    parse_optional_two_factor,
 };
 use crate::commands_remote_auth_parse::{
     AuthWorkflowSpec, OwnedDeviceActor, parse_descriptor, parse_device_actor,
@@ -251,6 +252,9 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
             ))
         })?;
     let auth_opts = build_auth_options(None, None, two_factor, two_factor_device_token);
+    // See `AuthRuntimeScratch` doc comment: under WASM tape replay, SQLite writes
+    // issued before the final commit POST are persisted when the final HTTP step
+    // completes; re-pairing after a mid-POST browser crash is idempotent.
     let finished = finish_device_pairing(
         ctx.storage,
         ctx.client,
@@ -263,7 +267,8 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
     scratch.initiator_pairings.remove(pairing_id);
     scratch.mutated_pairings = true;
     if install_session.unwrap_or(true) {
-        scratch.installed_session = Some(finished.authenticated.session.clone());
+        scratch.session_transition =
+            AuthSessionTransition::Install(Box::new(finished.authenticated.session.clone()));
     }
     let ws_ticket = finished
         .authenticated

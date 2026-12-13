@@ -1,11 +1,10 @@
 //! Container CRUD, tree listing, FTS5 hybrid search, cascade deletion, and
 //! hydration tombstone command handlers for `tearleads-engine-wasm`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, count_pending_container_intents, delete_containers_cascade,
     get_container, list_all_containers, list_child_containers, record_container_tombstone,
@@ -16,145 +15,11 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::{
     delete_container_search_entry, search_containers_hybrid, upsert_container_search_entry,
 };
-use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
-use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
 use crate::commands::{opt_bool, opt_limit, opt_str, req_str};
+pub(crate) use crate::commands_containers_summary::encode_container_summaries;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
-
-fn encode_container_summary_with(
-    c: &ContainerRecord,
-    primary_document_id: Option<&str>,
-    sync_state: &str,
-) -> Value {
-    json!({
-        "id": c.id,
-        "organizationId": c.organization_id,
-        "parentId": c.parent_id,
-        "metadataDocumentId": c.metadata_document_id,
-        "displayName": c.display_name,
-        "icon": c.icon,
-        "systemSlot": c.system_slot,
-        "effectiveAccessLevel": c.effective_access_level,
-        "rootLaneMember": c.root_lane_member,
-        "localCreatedAt": c.local_created_at,
-        "localUpdatedAt": c.local_updated_at,
-        "serverCreatedAt": c.server_created_at,
-        "serverUpdatedAt": c.server_updated_at,
-        "primaryDocumentId": primary_document_id,
-        "syncState": sync_state,
-    })
-}
-
-fn read_container_primary_document_id<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-) -> Option<String> {
-    let rec =
-        reconstruct_document_from_storage(storage, CONTAINER_METADATA_APP_KIND, container_id, 1)
-            .ok()?;
-    if rec.checkpoint.is_none() && rec.tail_rows.is_empty() {
-        return None;
-    }
-    let map = rec.doc.get_map("container");
-    match map.get("primaryDocumentId") {
-        Some(loro::ValueOrContainer::Value(loro::LoroValue::String(s))) if !s.trim().is_empty() => {
-            Some((*s).clone())
-        }
-        _ => None,
-    }
-}
-
-/// Computes `primaryDocumentId` and `syncState` (`"local-only" | "pending" | "synced" | "blocked"`)
-/// for a batch of containers in minimal SQL round-trips.
-#[inline(never)]
-pub(crate) fn encode_container_summaries<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    containers: &[ContainerRecord],
-) -> Vec<Value> {
-    if containers.is_empty() {
-        return Vec::new();
-    }
-    let mut blocked_ids = BTreeSet::new();
-    let mut pending_ids = BTreeSet::new();
-    if let Ok(res) = storage.exec(&SqlQuery {
-        sql: r#"SELECT subject_id, sync_status FROM "local_intents"
-                WHERE lane IN ('container.create', 'container.move')"#
-            .to_owned(),
-        bindings: Vec::new(),
-    }) {
-        for row in &res.rows {
-            if let (Some(SqlValue::Text(sid)), Some(SqlValue::Text(st))) = (
-                row.columns.get("subject_id"),
-                row.columns.get("sync_status"),
-            ) {
-                match st.as_str() {
-                    "blocked" | "denied" | "unavailable" => {
-                        blocked_ids.insert(sid.clone());
-                    }
-                    "pending" => {
-                        pending_ids.insert(sid.clone());
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    if let Ok(res) = storage.exec(&SqlQuery {
-        sql: r#"SELECT DISTINCT local_id FROM "document_history_updates"
-                WHERE app_kind = 'container-metadata' AND update_id IS NOT NULL"#
-            .to_owned(),
-        bindings: Vec::new(),
-    }) {
-        for row in &res.rows {
-            if let Some(SqlValue::Text(lid)) = row.columns.get("local_id") {
-                pending_ids.insert(lid.clone());
-            }
-        }
-    }
-    let mut meta_doc_ids = BTreeSet::new();
-    let mut meta_failure_map: BTreeMap<String, String> = BTreeMap::new();
-    if let Ok(res) = storage.exec(&SqlQuery {
-        sql: r#"SELECT local_id, sync_failure_code FROM "documents"
-                WHERE app_kind = 'container-metadata'"#
-            .to_owned(),
-        bindings: Vec::new(),
-    }) {
-        for row in &res.rows {
-            if let Some(SqlValue::Text(lid)) = row.columns.get("local_id") {
-                meta_doc_ids.insert(lid.clone());
-                if let Some(SqlValue::Text(code)) = row.columns.get("sync_failure_code")
-                    && !code.is_empty()
-                {
-                    meta_failure_map.insert(lid.clone(), code.clone());
-                }
-            }
-        }
-    }
-
-    containers
-        .iter()
-        .map(|c| {
-            let primary_doc_id = if meta_doc_ids.contains(&c.id) {
-                read_container_primary_document_id(storage, &c.id)
-            } else {
-                None
-            };
-            let sync_state = if blocked_ids.contains(&c.id) || meta_failure_map.contains_key(&c.id)
-            {
-                "blocked"
-            } else if pending_ids.contains(&c.id) {
-                "pending"
-            } else if c.server_created_at.is_none() && c.metadata_document_id.is_none() {
-                "local-only"
-            } else {
-                "synced"
-            };
-            encode_container_summary_with(c, primary_doc_id.as_deref(), sync_state)
-        })
-        .collect()
-}
 
 pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
     host: &H,
@@ -204,17 +69,25 @@ pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let id = req_str(params, "id")?;
     let mut storage = HostStoragePort::new(host);
     let found = get_container(&mut storage, id).map_err(|e| ("repo_error", e.to_string()))?;
-    let encoded = found.map(|c| {
-        encode_container_summaries(&mut storage, std::slice::from_ref(&c))
+    let encoded = match found {
+        Some(c) => Some(
+            encode_container_summaries(
+                &mut storage,
+                std::slice::from_ref(&c),
+                &mut state.primary_doc_cache,
+            )?
             .into_iter()
             .next()
-            .unwrap_or(Value::Null)
-    });
+            .unwrap_or(Value::Null),
+        ),
+        None => None,
+    };
     Ok(json!({
         "container": encoded,
     }))
@@ -222,6 +95,7 @@ pub(crate) fn cmd_get_container<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let org_filter = opt_str(params, "organizationId")?;
@@ -231,19 +105,20 @@ pub(crate) fn cmd_list_containers<H: EngineHostCallbacks>(
         .into_iter()
         .filter(|c| org_filter.is_none_or(|org| c.organization_id == org))
         .collect();
-    let items = encode_container_summaries(&mut storage, &filtered);
+    let items = encode_container_summaries(&mut storage, &filtered, &mut state.primary_doc_cache)?;
     Ok(json!({ "containers": items }))
 }
 
 pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
     host: &H,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let parent_id = req_str(params, "parentId")?;
     let mut storage = HostStoragePort::new(host);
     let children = list_child_containers(&mut storage, parent_id)
         .map_err(|e| ("repo_error", e.to_string()))?;
-    let items = encode_container_summaries(&mut storage, &children);
+    let items = encode_container_summaries(&mut storage, &children, &mut state.primary_doc_cache)?;
     Ok(json!({ "containers": items }))
 }
 
