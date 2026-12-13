@@ -86,9 +86,7 @@ export function kickActiveSyncAfterWrite(
   }
   try {
     const status = engine.syncStep();
-    if (status.effects.length > 0) {
-      syncRunner.applyStatus(status);
-    }
+    syncRunner.applyStatus(status);
   } catch (error: unknown) {
     syncRunner.reportError(error);
   }

@@ -34,7 +34,6 @@ export interface EngineWasmSyncCredentialsInput
     "claimToken" | "nowIso"
   > {
   readonly runtimePeerSeed?: string;
-  readonly peerId?: number;
 }
 
 export interface EngineWasmSyncHttpHeader {

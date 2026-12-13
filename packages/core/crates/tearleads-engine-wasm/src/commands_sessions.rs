@@ -145,19 +145,21 @@ pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
     let edit_att = !attachment_projections.is_empty() || edit_touches_attachments(&edit);
     let persisted = commit_mode != DocumentSessionCommitMode::StageOnly
         && (did_session_persist(pre_state.as_ref(), &snap) || !attachment_projections.is_empty());
-    if commit_mode == DocumentSessionCommitMode::StageOnly && edit_att {
-        state.staged_attachment_touch.insert(local_id.to_owned());
-    } else if persisted && commit_mode != DocumentSessionCommitMode::DeferRemoteSync {
-        let staged_att = state.staged_attachment_touch.remove(local_id);
+    if commit_mode == DocumentSessionCommitMode::StageOnly
+        || commit_mode == DocumentSessionCommitMode::DeferRemoteSync
+    {
+        if edit_att {
+            state.editing_sessions.mark_attachment_sync_needed(local_id);
+        }
+    } else if persisted {
+        let carried_att = state.editing_sessions.take_attachment_sync_needed(local_id);
         auto_enqueue_document_sync(
             state,
             &mut storage,
             local_id,
             snap.document_id.as_deref(),
-            edit_att || staged_att,
+            edit_att || carried_att,
         )?;
-    } else if persisted {
-        state.staged_attachment_touch.remove(local_id);
     }
     let mut encoded = encode_session_snapshot(&snap);
     if let Some(obj) = encoded.as_object_mut() {
@@ -217,14 +219,18 @@ fn apply_session_action<H: EngineHostCallbacks>(
             ));
         }
     };
-    if persisted {
-        let staged_att = state.staged_attachment_touch.remove(local_id);
+    let carried_att = if matches!(action, "flush" | "settleDeferredInitialUpdate") {
+        state.editing_sessions.take_attachment_sync_needed(local_id)
+    } else {
+        false
+    };
+    if persisted || carried_att {
         auto_enqueue_document_sync(
             state,
             storage,
             local_id,
             snap.document_id.as_deref(),
-            staged_att,
+            carried_att,
         )?;
     }
     let mut encoded = encode_session_snapshot(&snap);
@@ -278,7 +284,6 @@ pub(crate) fn cmd_close_document_session(
         ));
     }
     let closed = state.editing_sessions.close_session(local_id);
-    state.staged_attachment_touch.remove(local_id);
     Ok(json!({
         "localId": local_id,
         "closed": closed,

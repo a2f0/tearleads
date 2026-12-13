@@ -1,7 +1,7 @@
 //! Blocking `DocumentSync` lane entry point for [`super::executor::DefaultSyncLaneExecutor`],
 //! driving [`super::step_doc::DocumentSyncStepMachine`] synchronously over
-//! [`super::http::SyncHttpClient`] so CLI, native, live-API parity, and WASM
-//! share ONE implementation path.
+//! [`super::http::SyncHttpClient`] so `DefaultSyncLaneExecutor` (native/live-API
+//! parity) and `tearleads-engine-wasm` share the same step-machine path.
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 

@@ -18,21 +18,26 @@ use super::{SyncError, hex_lower};
 pub(super) const HYDRATE_RANGE_CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Hard upper bound (`256 MiB`) matching OPFS `MAX_BLOB_BYTES` and
-/// `MAX_ENGINE_WASM_PAYLOAD_BYTES`.
-pub(super) const MAX_HYDRATE_BLOB_BYTES: u64 = 256 * 1024 * 1024;
+/// `MAX_ENGINE_WASM_PAYLOAD_BYTES` (opted into by WASM hosts via
+/// [`super::step_attach::AttachmentSyncStepMachine::with_max_download_bytes`]).
+pub const MAX_HYDRATE_BLOB_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Configurable download bounds for [`super::step_attach::AttachmentSyncStepMachine`].
+/// Native/CLI hosts leave both optional byte limits `None` (unbounded unless a
+/// slot specifies `max_encrypted_bytes`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct HydrateDownloadLimits {
     pub(super) range_chunk_bytes: u64,
-    pub(super) max_unranged_download_bytes: Option<u64>,
+    pub(super) max_download_bytes: Option<u64>,
+    pub(super) unranged_byte_cap: Option<u64>,
 }
 
 impl Default for HydrateDownloadLimits {
     fn default() -> Self {
         Self {
             range_chunk_bytes: HYDRATE_RANGE_CHUNK_BYTES,
-            max_unranged_download_bytes: None,
+            max_download_bytes: None,
+            unranged_byte_cap: None,
         }
     }
 }
@@ -65,17 +70,18 @@ pub(super) fn start_blob_download<P: StepPorts>(
     if let Some(limit) = slot.max_encrypted_bytes
         && desc.byte_length > limit
     {
+        return Err(SyncError::Protocol(format!(
+            "blob {} size {} exceeds max expected encrypted bytes {limit}",
+            binding.blob_id, desc.byte_length
+        )));
+    }
+    if let Some(limit) = limits.max_download_bytes
+        && desc.byte_length > limit
+    {
         return Err(SyncError::BlobExceedsHydrationLimit {
             blob_id: binding.blob_id.clone(),
             byte_length: desc.byte_length,
             limit_bytes: limit,
-        });
-    }
-    if desc.byte_length > MAX_HYDRATE_BLOB_BYTES {
-        return Err(SyncError::BlobExceedsHydrationLimit {
-            blob_id: binding.blob_id.clone(),
-            byte_length: desc.byte_length,
-            limit_bytes: MAX_HYDRATE_BLOB_BYTES,
         });
     }
     match &desc.source {
@@ -103,7 +109,7 @@ pub(super) fn start_blob_download<P: StepPorts>(
             Ok((req, BlobDownloadMode::SingleGet))
         }
         BlobDownloadSourceWire::Api => {
-            if let Some(cap) = limits.max_unranged_download_bytes
+            if let Some(cap) = limits.unranged_byte_cap
                 && desc.byte_length > cap
             {
                 return Err(SyncError::BlobExceedsHydrationLimit {
@@ -214,11 +220,10 @@ fn validate_downloaded_ciphertext(
     if let Some(limit) = slot.max_encrypted_bytes
         && actual_len > limit
     {
-        return Err(SyncError::BlobExceedsHydrationLimit {
-            blob_id: binding.blob_id.clone(),
-            byte_length: actual_len,
-            limit_bytes: limit,
-        });
+        return Err(SyncError::Protocol(format!(
+            "downloaded blob {} size {actual_len} exceeds max expected encrypted bytes {limit}",
+            binding.blob_id
+        )));
     }
     if actual_len != desc.byte_length {
         return Err(SyncError::Protocol(format!(

@@ -251,7 +251,8 @@ fn ranged_blob_download_assembles_chunks_and_enforces_unranged_limit() {
     };
     let limits = HydrateDownloadLimits {
         range_chunk_bytes: 1024,
-        max_unranged_download_bytes: Some(1024),
+        max_download_bytes: Some(MAX_HYDRATE_BLOB_BYTES),
+        unranged_byte_cap: Some(1024),
     };
 
     // 1) SignedUrl > range_chunk_bytes fetches 3 exact 206 chunks and verifies total SHA-256.
@@ -353,4 +354,20 @@ fn ranged_blob_download_assembles_chunks_and_enforces_unranged_limit() {
             ..
         }
     ));
+
+    // 5) Default (native/CLI) limits leave max_download_bytes unbounded and start ranged GET.
+    let (native_req, _) = start_blob_download(
+        &deps,
+        HydrateDownloadLimits::default(),
+        &slot,
+        &binding,
+        &huge_desc,
+    )
+    .expect("default native limits must allow >256 MiB ranged downloads");
+    assert!(
+        native_req
+            .headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("range"))
+    );
 }

@@ -365,10 +365,12 @@ describe("engine-wasm interactive sessions, history/blame, and backfill", () => 
       "async-creds-seed",
     );
 
-    await asyncHost.syncInstallCredentials({ author, peerId: 42 });
-    expect(
-      Reflect.get(calls[1]?.params ?? {}, "runtimePeerSeed"),
-    ).toBeUndefined();
-    expect(Reflect.get(calls[1]?.params ?? {}, "peerId")).toBe(42);
+    await asyncHost.syncInstallCredentials({
+      author,
+      runtimePeerSeed: "explicit-override-seed",
+    });
+    expect(Reflect.get(calls[1]?.params ?? {}, "runtimePeerSeed")).toBe(
+      "explicit-override-seed",
+    );
   });
 });

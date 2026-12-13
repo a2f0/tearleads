@@ -22,7 +22,7 @@ use super::executor_doc_purge::{
 };
 use super::mutations::ancestor_repair::first_stale_document_container;
 use super::step_doc::{
-    DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, ProjectionRefreshKind,
+    DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
@@ -76,10 +76,10 @@ impl DocumentSyncStepMachine {
     pub(super) fn enter_push_or_pull_pass<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        after_409_repair: bool,
-        repaired_ancestors: bool,
+        entry: PassEntry,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        if !after_409_repair && !repaired_ancestors {
+        let after_409_repair = matches!(entry, PassEntry::After409Repair);
+        if matches!(entry, PassEntry::Fresh) {
             if self.pass_count >= MAX_DOCUMENT_SYNC_PASSES {
                 return Err(SyncError::Protocol(format!(
                     "document sync exceeded {MAX_DOCUMENT_SYNC_PASSES} passes for {}",
@@ -94,10 +94,10 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
-        if !repaired_ancestors && first_stale_document_container(&proj).is_some() {
+        if matches!(entry, PassEntry::Fresh) && first_stale_document_container(&proj).is_some() {
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {
-                after_409_repair,
+                after_409_repair: false,
                 sub: Box::new(RepairDocumentAncestorsStep::new(
                     self.document_id.clone(),
                     proj,
@@ -184,6 +184,12 @@ impl DocumentSyncStepMachine {
         queued: Vec<tearleads_client::repos::history::DocumentHistoryUpdate>,
         after_409_repair: bool,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        if let Some(stale) = first_stale_document_container(&proj) {
+            return Err(SyncError::Protocol(format!(
+                "cannot heal document content-key bundle while container {} has a stale KEK path",
+                stale.container_id
+            )));
+        }
         let state = init_stale_heal_state(
             deps,
             &self.document_id,
@@ -300,10 +306,7 @@ impl DocumentSyncStepMachine {
                 deps.exec.stats_mut().incr_rekey_retry();
                 self.budget.rekey_passes = settlement.next_rekey_only_pass_count;
                 if settlement.should_rearm {
-                    self.phase = DocSyncPhase::StartPass {
-                        after_409_repair: false,
-                        repaired_ancestors: false,
-                    };
+                    self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                     Ok(())
                 } else {
                     self.enter_pull_all(PullFinishAction::FinalizeSync)
@@ -364,10 +367,7 @@ impl DocumentSyncStepMachine {
                 {
                     self.budget.rebase_retries = self.budget.rebase_retries.saturating_add(1);
                     deps.exec.stats_mut().incr_peer_rebase();
-                    self.phase = DocSyncPhase::StartPass {
-                        after_409_repair: false,
-                        repaired_ancestors: false,
-                    };
+                    self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                     return Ok(());
                 }
                 self.enter_pull_all(PullFinishAction::RecordPeerRefusalAndFail(kind))

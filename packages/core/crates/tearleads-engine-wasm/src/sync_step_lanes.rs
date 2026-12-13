@@ -9,7 +9,7 @@ use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::AdmittedLane;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
+use tearleads_engine::sync::step_attach::{AttachmentSyncStepMachine, MAX_HYDRATE_BLOB_BYTES};
 use tearleads_engine::sync::step_doc::DocumentSyncStepMachine;
 use tearleads_engine::sync::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
@@ -164,6 +164,7 @@ impl WasmSyncRuntime {
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
             machine: AttachmentSyncStepMachine::new(local_id, document_id)
+                .with_max_download_bytes(MAX_HYDRATE_BLOB_BYTES)
                 .with_max_unranged_download_bytes(max_unranged),
             cancelled: false,
         });

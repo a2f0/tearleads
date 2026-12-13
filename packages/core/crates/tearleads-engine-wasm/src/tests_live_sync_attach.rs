@@ -253,60 +253,78 @@ fn live_attachment_sync_uploads_binds_and_hydrates_over_encrypted_blob_store() {
     assert_eq!(projections[0].content_sha256, sha);
 }
 
-#[test]
-fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
-    let (host, mut state, actor) = setup_authed_engine(true);
-    let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
+fn seed_removable_attachment_doc(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    slot_ids: &[&str],
+) {
     let plaintext = b"Attachment to be removed via session edit";
     let sha = hex_lower(&sha256_bytes(plaintext));
-
     let _ = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "installBlobKey",
         &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-rm" }),
     );
     let _ = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "writeBlob",
         &json!({ "storageKey": "att-rm-1", "dataBase64": encode_canonical_base64(plaintext) }),
     );
+    let attachments: Vec<Value> = slot_ids
+        .iter()
+        .map(|slot_id| {
+            json!({
+                "slotId": slot_id, "name": format!("{slot_id}.txt"), "mimeType": "text/plain",
+                "byteLength": plaintext.len(), "contentSha256": sha,
+            })
+        })
+        .collect();
+    let projections: Vec<Value> = slot_ids
+        .iter()
+        .enumerate()
+        .map(|(idx, slot_id)| {
+            json!({
+                "slotId": slot_id, "storageKey": "att-rm-1", "blobId": format!("blob-rm-{idx}"),
+                "name": format!("{slot_id}.txt"), "mimeType": "text/plain",
+                "byteLength": plaintext.len(), "contentSha256": sha,
+            })
+        })
+        .collect();
     let _ = call_ok(
-        &host,
-        &mut state,
+        host,
+        state,
         "saveDocument",
         &json!({
             "appKind": "documents", "localId": "local-rm-1", "documentId": DOC_ID,
             "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
             "title": "Remove Attachment", "text": "Initial",
             "runtimePeerSeed": RUNTIME_SEED,
-            "attachments": [{
-                "slotId": "slot-rm", "name": "drop.txt", "mimeType": "text/plain",
-                "byteLength": plaintext.len(), "contentSha256": sha,
-            }],
-            "attachmentProjections": [{
-                "slotId": "slot-rm", "storageKey": "att-rm-1", "blobId": "blob-rm-1",
-                "name": "drop.txt", "mimeType": "text/plain",
-                "byteLength": plaintext.len(), "contentSha256": sha,
-            }],
+            "attachments": attachments,
+            "attachmentProjections": projections,
         }),
     );
+    let mut storage = HostStoragePort::new(host);
+    let owned_slots: Vec<String> = slot_ids.iter().map(|s| (*s).to_owned()).collect();
+    assert!(
+        record_attachment_slots(
+            &mut storage,
+            "documents",
+            "local-rm-1",
+            DOC_ID,
+            &owned_slots,
+            "2026-04-07T00:00:00.000Z",
+        )
+        .unwrap()
+    );
+}
 
-    {
-        let mut storage = HostStoragePort::new(&host);
-        assert!(
-            record_attachment_slots(
-                &mut storage,
-                "documents",
-                "local-rm-1",
-                DOC_ID,
-                &["slot-rm".to_owned()],
-                "2026-04-07T00:00:00.000Z",
-            )
-            .unwrap()
-        );
-    }
+#[test]
+fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
+    let (host, mut state, actor) = setup_authed_engine(true);
+    let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
+    seed_removable_attachment_doc(&host, &mut state, &["slot-rm", "slot-rm-deferred"]);
 
     let att_syncs = |st: &WasmEngineState| {
         st.sync
@@ -341,7 +359,7 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
         }),
     );
     assert_eq!(snap["persisted"], true);
-    assert_eq!(snap["attachments"].as_array().unwrap().len(), 0);
+    assert_eq!(snap["attachments"].as_array().unwrap().len(), 1);
 
     let (trace1, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
     assert_eq!(
@@ -353,6 +371,35 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
         trace1.seen_steps.contains(&"list_attachments"),
         "session removeAttachments must auto-enqueue AttachmentSync to detach removed slot, saw {:?}",
         trace1.seen_steps
+    );
+
+    // Also verify `deferRemoteSync` removeAttachments carries its attachment touch forward to `flush`!
+    let deferred = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({
+            "localId": "local-rm-1",
+            "commitMode": "deferRemoteSync",
+            "edit": { "kind": "removeAttachments", "slotIds": ["slot-rm-deferred"] },
+        }),
+    );
+    assert_eq!(deferred["persisted"], true);
+    assert_eq!(deferred["attachments"].as_array().unwrap().len(), 0);
+    assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
+    let att_before_flush = att_syncs(&state);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "applyDocumentSessionEdit",
+        &json!({ "localId": "local-rm-1", "action": "flush" }),
+    );
+    let (trace2, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
+    assert_eq!(att_syncs(&state), att_before_flush + 1);
+    assert!(
+        trace2.seen_steps.contains(&"list_attachments"),
+        "flushing after deferRemoteSync removeAttachments must enqueue AttachmentSync, saw {:?}",
+        trace2.seen_steps
     );
 }
 

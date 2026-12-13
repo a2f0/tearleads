@@ -186,8 +186,11 @@ impl HydrateAttachmentsStep {
                     binding,
                 } => {
                     let raw = require_incoming_response(incoming.take(), "hydrate_download_desc")?;
-                    let req = self.handle_download_descriptor(deps, state, slot, binding, raw)?;
-                    return Ok(SyncStepProgress::NeedHttp(req));
+                    if let Some(req) =
+                        self.handle_download_descriptor(deps, state, slot, binding, raw)?
+                    {
+                        return Ok(SyncStepProgress::NeedHttp(req));
+                    }
                 }
                 HydratePhase::AwaitDownloadBytes {
                     state,
@@ -359,15 +362,25 @@ impl HydrateAttachmentsStep {
 
     fn handle_download_descriptor<P: StepPorts>(
         &mut self,
-        deps: &StepRuntimeDeps<'_, P>,
+        deps: &mut StepRuntimeDeps<'_, P>,
         state: Box<HydrateWorkState>,
         slot: DocumentAttachmentSlotIntent,
         binding: Box<BlobAttachmentSummaryWire>,
         raw: Result<HttpResponse, PortError>,
-    ) -> Result<HttpRequest, SyncError> {
+    ) -> Result<Option<HttpRequest>, SyncError> {
         let resp = decode_step_json_response(raw)?;
         let desc = parse_download_descriptor(&resp, &binding.blob_id)?;
-        let (req, mode) = start_blob_download(deps, self.limits, &slot, &binding, &desc)?;
+        let (req, mode) = match start_blob_download(deps, self.limits, &slot, &binding, &desc) {
+            Ok(started) => started,
+            Err(SyncError::BlobExceedsHydrationLimit { .. }) => {
+                // Skip oversized slot so later slots hydrate without starving.
+                let key = (slot.slot_id, binding.binding_id, slot.content_sha256);
+                let _ = deps.exec.rejected_served_bindings_mut().insert(key);
+                self.phase = HydratePhase::DriveSlots(state);
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
         self.phase = HydratePhase::AwaitDownloadBytes {
             state,
             slot,
@@ -375,7 +388,7 @@ impl HydrateAttachmentsStep {
             desc,
             mode,
         };
-        Ok(req)
+        Ok(Some(req))
     }
 
     fn verify_and_request_download<P: StepPorts>(
@@ -444,11 +457,7 @@ impl HydrateAttachmentsStep {
             return Ok(());
         }
         let storage_key = format!("blob-{}", binding.blob_id);
-        let replacing_different_key = state
-            .held_slots
-            .get(&slot.slot_id)
-            .map(|(old_key, _)| old_key.as_str())
-            != Some(storage_key.as_str());
+        let old_key = state.held_slots.get(&slot.slot_id).map(|(k, _)| k.as_str());
         let blob_store = deps
             .blob_store
             .as_deref_mut()
@@ -470,14 +479,12 @@ impl HydrateAttachmentsStep {
                 detached_at: None,
             },
         ) {
-            if replacing_different_key {
+            if old_key != Some(storage_key.as_str()) {
                 let _ = blob_store.delete_blob(&storage_key);
             }
             return Err(err.into());
         }
-        if let Some((old_storage_key, _)) = state.held_slots.get(&slot.slot_id)
-            && old_storage_key != &storage_key
-        {
+        if let Some(old_storage_key) = old_key.filter(|&k| k != storage_key) {
             let _ = blob_store.delete_blob(old_storage_key);
         }
         Ok(())

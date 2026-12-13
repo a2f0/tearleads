@@ -126,6 +126,10 @@ mod step_doc_settle;
 pub mod step_http;
 mod step_key_logs;
 #[cfg(test)]
+mod step_machine_attach_security_tests;
+#[cfg(test)]
+mod step_machine_detach_policy_security_tests;
+#[cfg(test)]
 mod step_machine_http_tests;
 #[cfg(test)]
 mod step_machine_repair_fixture;

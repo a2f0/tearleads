@@ -117,9 +117,7 @@ export function createAsyncSyncMethods(
       return decodeSyncStatus(await callJson("syncInit", { ...config }));
     },
     async syncInstallCredentials(credentials) {
-      const effectivePeerSeed =
-        credentials.runtimePeerSeed ??
-        (credentials.peerId === undefined ? runtimePeerSeed : undefined);
+      const effectivePeerSeed = credentials.runtimePeerSeed ?? runtimePeerSeed;
       return decodeSyncStatus(
         await callJson("syncInstallCredentials", {
           ...credentials,

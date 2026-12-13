@@ -92,9 +92,7 @@ export function createEngineWasmSyncMethods(
       return decodeSyncStatus(callJson("syncInit", { ...config }));
     },
     syncInstallCredentials(credentials) {
-      const effectivePeerSeed =
-        credentials.runtimePeerSeed ??
-        (credentials.peerId === undefined ? runtimePeerSeed : undefined);
+      const effectivePeerSeed = credentials.runtimePeerSeed ?? runtimePeerSeed;
       return decodeSyncStatus(
         callJson("syncInstallCredentials", {
           ...credentials,

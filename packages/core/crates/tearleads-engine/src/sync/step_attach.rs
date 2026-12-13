@@ -15,6 +15,7 @@ use super::executor_keys::build_attachment_access_material;
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
+pub use super::step_attach_hydrate_download::MAX_HYDRATE_BLOB_BYTES;
 use super::step_attach_upload::UploadPendingAttachmentsStep;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::HydrateContainerKeksStep;
@@ -64,11 +65,19 @@ impl AttachmentSyncStepMachine {
         }
     }
 
+    /// Configures the upper bound in bytes for total downloaded blob size on
+    /// constrained hosts (e.g. browser OPFS `256 MiB` blob limit).
+    #[must_use]
+    pub const fn with_max_download_bytes(mut self, max_bytes: u64) -> Self {
+        self.download_limits.max_download_bytes = Some(max_bytes);
+        self
+    }
+
     /// Configures the upper bound in bytes for unranged single-GET API blob
     /// downloads (e.g. `GET /blobs/{id}/bytes` across the WASM HTTP bridge).
     #[must_use]
     pub const fn with_max_unranged_download_bytes(mut self, max_bytes: u64) -> Self {
-        self.download_limits.max_unranged_download_bytes = Some(max_bytes);
+        self.download_limits.unranged_byte_cap = Some(max_bytes);
         self
     }
 

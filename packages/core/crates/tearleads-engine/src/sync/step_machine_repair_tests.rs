@@ -42,28 +42,21 @@ fn json_resp(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
-#[test]
-fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
-    let mut storage = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut storage, 1_775_044_800_000).unwrap();
-    let org_id = "11111111-2222-4333-8444-555555555555";
-    let user_id = "44444444-5555-4666-8777-888888888888";
-    let dev_id = "55555555-6666-4777-8888-999999999999";
-    let doc_id = "33333333-4444-4555-8666-777777777777";
-    let actor = TestActor::new(41, org_id, user_id, dev_id);
-    let mut rng = TestRng(11);
-    let (doc_batch, leaf_batch, stale_mid_id) =
-        build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id);
-
+fn seed_queued_doc(
+    storage: &mut NativeSqliteConnection,
+    local_id: &str,
+    doc_id: &str,
+    update_id: &str,
+) {
     let doc = create_document_with_peer_id(77).unwrap();
     initialize_document_kind(&doc, "note").unwrap();
     set_document_text(&doc, "Hello through direct grant").unwrap();
     let update_bytes = export_updates_since(&doc, None).unwrap();
     upsert_document(
-        &mut storage,
+        storage,
         &DocumentRecord {
             app_kind: "documents".to_owned(),
-            local_id: "local-stale-anc".to_owned(),
+            local_id: local_id.to_owned(),
             document_id: Some(doc_id.to_owned()),
             access_epoch: 1,
             access_state_hash: None,
@@ -82,13 +75,12 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
         },
     )
     .unwrap();
-    let update_id = "11111111-2222-4333-8444-555555555501";
     append_history_updates(
-        &mut storage,
+        storage,
         &[DocumentHistoryUpdate {
             id: format!("queued:{update_id}"),
             app_kind: "documents".to_owned(),
-            local_id: "local-stale-anc".to_owned(),
+            local_id: local_id.to_owned(),
             update_data: encode_base64(&update_bytes),
             created_at: "2026-04-07T00:00:00.000Z".to_owned(),
             state: HistoryUpdateState::QueuedLocal {
@@ -99,6 +91,26 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
         }],
     )
     .unwrap();
+}
+
+#[test]
+fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
+    let mut storage = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut storage, 1_775_044_800_000).unwrap();
+    let org_id = "11111111-2222-4333-8444-555555555555";
+    let user_id = "44444444-5555-4666-8777-888888888888";
+    let dev_id = "55555555-6666-4777-8888-999999999999";
+    let doc_id = "33333333-4444-4555-8666-777777777777";
+    let actor = TestActor::new(41, org_id, user_id, dev_id);
+    let mut rng = TestRng(11);
+    let (doc_batch, leaf_batch, stale_mid_id) =
+        build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id, false);
+    seed_queued_doc(
+        &mut storage,
+        "local-stale-anc",
+        doc_id,
+        "11111111-2222-4333-8444-555555555501",
+    );
 
     let mut exec =
         DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys, "documents", 77);
@@ -185,5 +197,90 @@ fn inaccessible_stale_ancestor_with_direct_grant_repairs_once_and_pushes() {
     assert_eq!(
         stale_mid_fetches, 2,
         "must attempt inaccessible ancestor repair once per phase"
+    );
+}
+
+#[test]
+fn stale_content_key_bundle_refused_when_ancestor_remains_stale_after_server_decides() {
+    let mut storage = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut storage, 1_775_044_800_000).unwrap();
+    let org_id = "11111111-2222-4333-8444-555555555555";
+    let user_id = "44444444-5555-4666-8777-888888888888";
+    let dev_id = "55555555-6666-4777-8888-999999999999";
+    let doc_id = "33333333-4444-4555-8666-777777777777";
+    let actor = TestActor::new(42, org_id, user_id, dev_id);
+    let mut rng = TestRng(12);
+    let (doc_batch, leaf_batch, stale_mid_id) =
+        build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id, true);
+    seed_queued_doc(
+        &mut storage,
+        "local-stale-heal-refused",
+        doc_id,
+        "11111111-2222-4333-8444-555555555502",
+    );
+
+    let mut exec =
+        DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys, "documents", 77);
+    exec.register_trusted_signer_key(
+        WriterKeyIdentity::new(user_id, dev_id, &actor.signer_fp),
+        actor.author.signer_public_key.clone(),
+    )
+    .unwrap();
+    let mut held = HeldProjectionCitations::default();
+    let env = StepHttpEnv {
+        api_origin: "https://api.example",
+        bearer_token: Some("tok-1"),
+        now_ms: 1_775_044_800_000,
+        now_iso: "2026-04-07T00:00:05.000Z",
+    };
+    let mut machine = DocumentSyncStepMachine::new("documents", "local-stale-heal-refused", doc_id);
+    let mut incoming = None;
+    let mut err_msg = None;
+
+    for _ in 0..16 {
+        let mut deps = StepRuntimeDeps::<
+            ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
+        > {
+            exec: &mut exec,
+            storage: &mut storage,
+            blob_store: None,
+            crypto: &PureRustBulkCrypto,
+            rng: &mut rng,
+            held_citations: &mut held,
+            env,
+        };
+        match machine.step(&mut deps, incoming.take()) {
+            Ok(SyncStepProgress::Done(())) => panic!("must refuse healing onto stale ancestor KEK"),
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                if req.url.ends_with("/documents/writer-projections/query") {
+                    incoming = Some(Ok(json_resp(200, &doc_batch)));
+                } else if req.url.ends_with("/containers/writer-projections/query") {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    if body["containerIds"][0].as_str().unwrap() == stale_mid_id {
+                        incoming = Some(Ok(json_resp(
+                            403,
+                            &json!({ "code": "forbidden", "error": "no access to ancestor" }),
+                        )));
+                    } else {
+                        incoming = Some(Ok(json_resp(200, &leaf_batch)));
+                    }
+                } else {
+                    panic!(
+                        "unexpected HTTP request before stale-heal refusal: {}",
+                        req.url
+                    );
+                }
+            }
+            Err(err) => {
+                err_msg = Some(err.to_string());
+                break;
+            }
+        }
+    }
+    let msg = err_msg.expect("expected stale-heal refusal error");
+    assert!(
+        msg.contains("cannot heal document content-key bundle while container")
+            && msg.contains("has a stale KEK path"),
+        "unexpected error: {msg}"
     );
 }

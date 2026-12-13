@@ -214,6 +214,7 @@ pub(super) fn build_stale_ancestor_doc_fixture(
     actor: &TestActor,
     org_id: &str,
     doc_id: &str,
+    stale_content_key_bundle: bool,
 ) -> (Value, Value, String) {
     let root_old = build_signed_level(
         rng,
@@ -304,6 +305,28 @@ pub(super) fn build_stale_ancestor_doc_fixture(
     .unwrap();
     let target_hash =
         compute_document_content_key_target_hash(&json!([dek_wrap.target_ref_json()])).unwrap();
+    let (bundle_dek_wrap, bundle_target_hash) = if stale_content_key_bundle {
+        let old_leaf_ep = compute_container_kek_material_id(&leaf.id, 1, &[0x99; 32]).unwrap();
+        let old_wrap = wrap_document_dek_for_container(
+            rng,
+            &DocumentDekWrapTarget {
+                document_id: doc_id,
+                content_key_epoch: 1,
+                container_id: &leaf.id,
+                container_manifest_hash: &leaf.manifest_hash,
+                container_key_epoch_id: &old_leaf_ep,
+                container_key_epoch: 1,
+                container_public_key_b64: &leaf.key_pk_b64,
+            },
+            &dek,
+        )
+        .unwrap();
+        let old_th =
+            compute_document_content_key_target_hash(&json!([old_wrap.target_ref_json()])).unwrap();
+        (old_wrap, old_th)
+    } else {
+        (dek_wrap.clone(), target_hash.clone())
+    };
     let doc_path = vec![
         root_cur.manifest_hash.clone(),
         mid_fresh.manifest_hash.clone(),
@@ -401,10 +424,10 @@ pub(super) fn build_stale_ancestor_doc_fixture(
                 },
                 "contentKeyBundle": {
                     "documentId": doc_id, "contentKeyEpoch": 1, "contentKeyCommitment": comm,
-                    "linkSetManifestHash": doc_derived.manifest_hash, "targetHash": target_hash,
+                    "linkSetManifestHash": doc_derived.manifest_hash, "targetHash": bundle_target_hash,
                     "signedBundle": signed_bundle.signed_bundle, "bundleHash": signed_bundle.bundle_hash,
                     "predecessorBridge": Value::Null, "sealedKeyring": Value::Null,
-                    "targets": [dek_wrap.to_json()],
+                    "targets": [bundle_dek_wrap.to_json()],
                 },
             },
         }],

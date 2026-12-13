@@ -31,7 +31,7 @@ export async function kickActiveAsyncSyncAfterWrite(
   }
   try {
     const status = await engine.syncStep();
-    if (!isClosed?.() && status.effects.length > 0) {
+    if (!isClosed?.()) {
       syncRunner.applyStatus(status);
     }
   } catch (error: unknown) {

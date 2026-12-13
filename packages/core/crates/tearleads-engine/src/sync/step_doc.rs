@@ -63,13 +63,17 @@ pub(super) struct HydratePushKeksState {
     pub(super) sub: Box<HydrateContainerKeksStep>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PassEntry {
+    Fresh,
+    AfterRepair,
+    After409Repair,
+}
+
 pub(super) enum DocSyncPhase {
     Init,
     FetchInitialProjection(Box<FetchVerifiedProjectionStep>),
-    StartPass {
-        after_409_repair: bool,
-        repaired_ancestors: bool,
-    },
+    StartPass(PassEntry),
     RepairAncestors {
         after_409_repair: bool,
         sub: Box<RepairDocumentAncestorsStep>,
@@ -169,20 +173,12 @@ impl DocumentSyncStepMachine {
                         }
                         SyncStepProgress::Done(proj) => {
                             self.doc_projection = Some(proj);
-                            self.phase = DocSyncPhase::StartPass {
-                                after_409_repair: false,
-                                repaired_ancestors: false,
-                            };
+                            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         }
                     }
                 }
-                DocSyncPhase::StartPass {
-                    after_409_repair,
-                    repaired_ancestors,
-                } => {
-                    if let Some(req) =
-                        self.enter_push_or_pull_pass(deps, after_409_repair, repaired_ancestors)?
-                    {
+                DocSyncPhase::StartPass(entry) => {
+                    if let Some(req) = self.enter_push_or_pull_pass(deps, entry)? {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
@@ -199,10 +195,11 @@ impl DocumentSyncStepMachine {
                     }
                     SyncStepProgress::Done(refreshed) => {
                         self.doc_projection = Some(refreshed);
-                        self.phase = DocSyncPhase::StartPass {
-                            after_409_repair,
-                            repaired_ancestors: true,
-                        };
+                        self.phase = DocSyncPhase::StartPass(if after_409_repair {
+                            PassEntry::After409Repair
+                        } else {
+                            PassEntry::AfterRepair
+                        });
                     }
                 },
                 DocSyncPhase::HydratePushKeks(state) => {
@@ -374,18 +371,12 @@ impl DocumentSyncStepMachine {
                 match kind {
                     ProjectionRefreshKind::StateStale => {
                         self.doc_projection = Some(refreshed);
-                        self.phase = DocSyncPhase::StartPass {
-                            after_409_repair: false,
-                            repaired_ancestors: false,
-                        };
+                        self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                     }
                     ProjectionRefreshKind::EpochAhead { old_epoch } => {
                         if read_bundle_epoch(&refreshed)? < old_epoch {
                             self.doc_projection = Some(refreshed);
-                            self.phase = DocSyncPhase::StartPass {
-                                after_409_repair: false,
-                                repaired_ancestors: false,
-                            };
+                            self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         } else {
                             return Err(SyncError::Protocol(format!(
                                 "server refused contentKeyEpoch {old_epoch} as ahead without reporting an older epoch"
@@ -434,10 +425,7 @@ impl DocumentSyncStepMachine {
                 self.doc_projection = Some(updated_proj);
                 match after {
                     PullFinishAction::ContinuePass => {
-                        self.phase = DocSyncPhase::StartPass {
-                            after_409_repair: false,
-                            repaired_ancestors: false,
-                        };
+                        self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         Ok(None)
                     }
                     PullFinishAction::FinalizeSync => {

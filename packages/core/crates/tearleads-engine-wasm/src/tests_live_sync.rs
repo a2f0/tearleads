@@ -458,16 +458,16 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     assert_eq!(restarted_method, "POST");
     assert!(restarted_url.ends_with("/documents/writer-projections/query"));
 
-    // Missing runtimePeerSeed & peerId or peerId=0 must be rejected.
+    // Missing or empty runtimePeerSeed must be rejected (peerId-only installs are not accepted).
     let mut no_seed = actor.credentials_json(RUNTIME_SEED);
     no_seed.as_object_mut().unwrap().remove("runtimePeerSeed");
     let err_missing = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
     assert_eq!(err_missing["ok"], false);
     assert_eq!(err_missing["code"], "invalid_params");
-    no_seed["peerId"] = json!(0);
-    let err_zero = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
-    assert_eq!(err_zero["ok"], false);
-    assert_eq!(err_zero["code"], "invalid_params");
+    no_seed["runtimePeerSeed"] = json!("");
+    let err_empty = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
+    assert_eq!(err_empty["ok"], false);
+    assert_eq!(err_empty["code"], "invalid_params");
 
     // Logout drops the executor (zeroizing keys on drop) and refuses further authenticated steps.
     let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));

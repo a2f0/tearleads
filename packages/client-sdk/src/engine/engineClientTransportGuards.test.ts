@@ -95,6 +95,61 @@ describe("EngineClient transport guards, post-write kick error isolation, and bl
       "syncStep transient failure",
       "async syncStep transient failure",
     ]);
+
+    // Unconditional status delivery even when `effects` is empty (e.g. buffered pendingDocumentSyncs).
+    const observedStatuses: EngineWasmSyncStatus[] = [];
+    const statusRunner = new CoLocatedRustSyncEffectRunner(
+      { runSerializedSyncCallback: async () => {} },
+      {
+        onSyncStatus: (status) => {
+          observedStatuses.push(status);
+        },
+      },
+    );
+    statusRunner.applyStatus(activeSyncStatus());
+    const bufferedStatus: EngineWasmSyncStatus = {
+      ...activeSyncStatus(),
+      credentialsInstalled: false,
+      pendingDocumentSyncs: [{ documentId: "doc-1", localId: "loc-1" }],
+    };
+    const bufferedSyncEngine = {
+      syncStep: () => bufferedStatus,
+    } as unknown as EngineWasmSyncMethods;
+    kickActiveSyncAfterWrite(bufferedSyncEngine, statusRunner);
+    expect(observedStatuses.at(-1)?.pendingDocumentSyncs).toEqual([
+      { documentId: "doc-1", localId: "loc-1" },
+    ]);
+  });
+
+  test("EngineClient.deleteDatabase coalesces concurrent calls so purge callback runs once", async () => {
+    let purgeCalls = 0;
+    let releasePurge: (() => void) | undefined;
+    const client = createEngineClient(
+      createRemoteEngineTransport(
+        {
+          callRawJson: async () =>
+            JSON.stringify({ ok: true, result: { revisions: [] } }),
+        },
+        {
+          deleteDatabase: () =>
+            new Promise<void>((resolve) => {
+              purgeCalls += 1;
+              releasePurge = resolve;
+            }),
+        },
+      ),
+    );
+    const p1 = client.deleteDatabase?.();
+    const p2 = client.deleteDatabase?.();
+    // Wait one tick so closeTransportAndDrain completes and enters deleteDatabase callback.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(purgeCalls).toBe(1);
+    releasePurge?.();
+    await Promise.all([p1, p2]);
+    expect(purgeCalls).toBe(1);
+    await expect(client.deleteDatabase?.()).rejects.toThrow(
+      /EngineClient is closed/,
+    );
   });
 
   test("remoteEngineTransport.deleteDatabase aborts purge when drain times out and closes EngineClient", async () => {

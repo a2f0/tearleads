@@ -76,25 +76,35 @@ class EngineClientImpl implements EngineClient {
   private nextRequestId = 1;
   private closed = false;
   private closePromise: Promise<void> | null = null;
+  private deletePromise: Promise<void> | null = null;
 
   readonly deleteDatabase?: () => Promise<void>;
 
   constructor(private readonly transport: EngineTransport) {
     if (typeof transport.deleteDatabase === "function") {
       const deleteDb = transport.deleteDatabase.bind(transport);
-      this.deleteDatabase = async () => {
+      this.deleteDatabase = () => {
+        if (this.deletePromise !== null) {
+          return this.deletePromise;
+        }
         if (this.closed) {
-          throw new Error("EngineClient is closed.");
+          return Promise.reject(new Error("EngineClient is closed."));
         }
-        try {
-          await deleteDb();
-        } catch (error: unknown) {
-          if (this.transport.isClosed?.()) {
+        const pending = (async () => {
+          try {
+            await deleteDb();
             await this.close();
+          } catch (error: unknown) {
+            if (this.transport.isClosed?.()) {
+              await this.close();
+            }
+            throw error;
+          } finally {
+            this.deletePromise = null;
           }
-          throw error;
-        }
-        await this.close();
+        })();
+        this.deletePromise = pending;
+        return pending;
       };
     }
     if (typeof transport.subscribePushEvents === "function") {

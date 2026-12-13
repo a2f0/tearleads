@@ -7,7 +7,7 @@ use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::derive_record_peer_id;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
-use crate::commands::opt_str;
+use crate::commands::req_str;
 use crate::commands_remote_containers_parse::{
     parse_author, parse_caller_keys, parse_group_policies, parse_known_keks,
     parse_signer_public_keys, parse_user_targets,
@@ -55,36 +55,18 @@ pub(crate) fn cmd_sync_install_credentials(
     let group_policies = parse_group_policies(params)?;
     let signer_public_keys = parse_signer_public_keys(params)?;
     let known_keks = parse_known_keks(params)?;
-    let runtime_peer_seed = opt_str(params, "runtimePeerSeed")?;
-    let explicit_peer_id = match params.get("peerId") {
-        None | Some(Value::Null) => None,
-        Some(raw) => Some(raw.as_u64().filter(|&id| id > 0).ok_or_else(|| {
-            (
-                "invalid_params",
-                "'peerId' must be a positive integer".to_owned(),
-            )
-        })?),
-    };
-    let peer_id = match (explicit_peer_id, runtime_peer_seed) {
-        (Some(id), _) => id,
-        (None, Some(seed)) => {
-            derive_record_peer_id(seed, Some(&author.signer_user_id), "__executor__", None)
-                .map_err(|e| ("crdt_error", e.to_string()))?
-        }
-        (None, None) => {
-            return Err((
-                "invalid_params",
-                "syncInstallCredentials requires non-empty 'runtimePeerSeed' or positive 'peerId'"
-                    .to_owned(),
-            ));
-        }
-    };
+    let runtime_peer_seed = req_str(params, "runtimePeerSeed")?;
+    let peer_id = derive_record_peer_id(
+        runtime_peer_seed,
+        Some(&author.signer_user_id),
+        "__executor__",
+        None,
+    )
+    .map_err(|e| ("crdt_error", e.to_string()))?;
 
     let mut executor =
         DefaultSyncLaneExecutor::new(author, caller_keys, cfg.app_kind.clone(), peer_id);
-    if let Some(seed) = runtime_peer_seed {
-        executor.set_runtime_peer_seed(Some(seed.to_owned()));
-    }
+    executor.set_runtime_peer_seed(Some(runtime_peer_seed.to_owned()));
     for target in user_targets.into_values() {
         executor.register_user_target(target);
     }

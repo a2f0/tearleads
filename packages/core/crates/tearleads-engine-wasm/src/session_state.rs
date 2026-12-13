@@ -2,7 +2,7 @@
 //! encryption key (installed once on open and zeroized on close/dispose) and
 //! the persistent step-driven [`WasmSyncRuntime`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -104,7 +104,6 @@ pub struct WasmEngineState {
     pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
     pub(crate) sync: Option<WasmSyncRuntime>,
     pub(crate) editing_sessions: DocumentSessionManager,
-    pub(crate) staged_attachment_touch: BTreeSet<String>,
     pub(crate) backup_sessions: BackupStreamSessionStore,
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
     pub(crate) slice_badge_counts: SliceBadgeCountCache,
@@ -129,7 +128,6 @@ impl WasmEngineState {
         self.blob_encryption = None;
         self.sync = None;
         self.editing_sessions.clear();
-        self.staged_attachment_touch.clear();
         self.backup_sessions.clear_metadata_only();
         self.slice_badge_counts.clear();
     }
