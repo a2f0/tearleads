@@ -7,6 +7,7 @@ import type {
   CoLocatedRustEngineWorkflowCommand,
   CoLocatedRustEngineWorkflowResultPayload,
 } from "./coLocatedRustEngineWorkflowProtocol";
+import { kickActiveSyncAfterWrite } from "./coLocatedRustSyncDispatch";
 import type { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 
 export type WorkflowDispatchResult =
@@ -158,13 +159,16 @@ function dispatchProjectionAndRemoteCommand(
     case "remoteRootAdmin":
     case "takeRemoteWorkflowResult":
       return dispatchRemoteWorkflowCommand(engine, request, syncRunner);
-    case "setContainerPrimaryDocument":
+    case "setContainerPrimaryDocument": {
+      const result = engine.setContainerPrimaryDocument(
+        pickPrimaryDocParams(request.params),
+      );
+      kickActiveSyncAfterWrite(engine, syncRunner);
       return {
         kind: "containerPrimaryDocumentUpdated",
-        result: engine.setContainerPrimaryDocument(
-          pickPrimaryDocParams(request.params),
-        ),
+        result,
       };
+    }
     case "listRecoveryFolders":
       return {
         kind: "recoveryFolders",

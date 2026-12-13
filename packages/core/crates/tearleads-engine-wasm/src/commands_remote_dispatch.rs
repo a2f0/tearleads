@@ -3,9 +3,11 @@
 use serde_json::Value;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
+use crate::commands_container_delete_purge::execute_container_delete_purge;
 use crate::commands_remote_auth::execute_auth_workflow;
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_containers::execute_container_mutation;
@@ -31,6 +33,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
     clock: FixedClock,
     rng: &mut HostRng<'_, H>,
     held: &mut HeldProjectionCitations,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
     auth: Option<&mut AuthRuntimeScratch>,
     input: &TapeStepInput<'_>,
     last_ok_body: Option<&[u8]>,
@@ -43,6 +46,15 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         RemoteTapeSpec::ContainerMutation(s) => {
             execute_container_mutation(tx, &mut sync_client, rng, held, s, input.now_iso)
         }
+        RemoteTapeSpec::ContainerDeletePurge(s) => execute_container_delete_purge(
+            tx,
+            &mut sync_client,
+            rng,
+            held,
+            executor,
+            s,
+            input.now_iso,
+        ),
         RemoteTapeSpec::AuthWorkflow(s) => {
             let scratch =
                 auth.ok_or_else(|| SyncError::Protocol("missing auth runtime scratch".to_owned()))?;

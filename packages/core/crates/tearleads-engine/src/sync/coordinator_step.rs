@@ -85,7 +85,10 @@ impl SyncEngine {
                 local_id: lid,
                 document_id: did,
             } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
-            SyncLaneKind::ContainerParent { .. } | SyncLaneKind::ContainerDocuments { .. } => true,
+            SyncLaneKind::ContainerParent { .. }
+            | SyncLaneKind::ContainerDocuments { .. }
+            | SyncLaneKind::LocalIntents
+            | SyncLaneKind::MetadataDocumentSync { .. } => true,
         });
     }
 
@@ -97,8 +100,12 @@ impl SyncEngine {
             SyncLaneKind::ContainerParent {
                 parent_id: Some(id),
             }
-            | SyncLaneKind::ContainerDocuments { container_id: id } => !deleted_ids.contains(id),
+            | SyncLaneKind::ContainerDocuments { container_id: id }
+            | SyncLaneKind::MetadataDocumentSync {
+                container_id: id, ..
+            } => !deleted_ids.contains(id),
             SyncLaneKind::ContainerParent { parent_id: None }
+            | SyncLaneKind::LocalIntents
             | SyncLaneKind::DocumentSync { .. }
             | SyncLaneKind::AttachmentSync { .. } => true,
         });

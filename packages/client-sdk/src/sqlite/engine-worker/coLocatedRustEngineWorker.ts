@@ -203,6 +203,9 @@ class CoLocatedRustEngineWorkerHostImpl
         ? openOptions.runtimePeerSeed
         : this.defaultRuntimePeerSeed;
     return createEngineWasmHost({
+      ...(this.options.allowLocalSeeding === true
+        ? { allowLocalSeeding: true }
+        : {}),
       blobEncryption: { key: derivedBlobKey, namespace: openOptions.scopeKey },
       blobs,
       database: adaptCoLocatedSqliteDatabase(db),

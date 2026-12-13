@@ -29,6 +29,12 @@ export interface CreateEngineWasmHostOptions {
    * single random UUID for this host instance.
    */
   readonly runtimePeerSeed?: string;
+  /**
+   * Opt-in gate enabling mutating local seed commands (`seedLocalContinuity`,
+   * `seedLocalSyncRefusals`) on this engine instance. Defaults to `false` and
+   * cannot be escalated to `true` after initialization.
+   */
+  readonly allowLocalSeeding?: boolean;
   readonly nowMs?: () => number;
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
 }
@@ -66,11 +72,16 @@ export interface EngineWasmContainerInput {
   readonly id: string;
   readonly organizationId: string;
   readonly parentId?: string;
+  readonly metadataDocumentId?: string;
   readonly displayName?: string;
   readonly systemSlot?: string;
   readonly icon?: string;
   readonly effectiveAccessLevel?: string;
   readonly rootLaneMember?: boolean;
+  readonly localCreatedAt?: string;
+  readonly localUpdatedAt?: string;
+  readonly serverCreatedAt?: string;
+  readonly serverUpdatedAt?: string;
 }
 
 export type EngineWasmContainerSyncState =

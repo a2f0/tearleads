@@ -60,6 +60,7 @@ pub(crate) fn encode_logout_cancelled_workflow(op: PendingHttpOp) -> Option<Valu
         PendingHttpOp::MintWsTicket { .. }
         | PendingHttpOp::ParentLanePage(_)
         | PendingHttpOp::DocumentLanePage(_)
+        | PendingHttpOp::IntentReplay(_)
         | PendingHttpOp::DocumentSync(_)
         | PendingHttpOp::AttachmentSync(_)
         | PendingHttpOp::Logout { .. } => None,
@@ -193,6 +194,10 @@ impl WasmSyncRuntime {
             "credentialsInstalled": self.executor.is_some(),
             "realtimeState": realtime_state,
             "treeReady": self.engine.is_tree_ready(),
+            "rootListingConfirmed": self.root_listing_refresh.is_confirmed(),
+            "rootListingConfirmedGeneration": self.root_listing_refresh.confirmed_generation(),
+            "rootListingConfirmedAt": self.root_listing_refresh.confirmed_at(),
+            "rootRefreshInProgress": self.root_listing_refresh.is_refresh_in_progress(),
             "pendingHttpRequestId": self.driver.pending_http_request_id(),
             "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
             "pendingDocumentSyncs": pending_docs,

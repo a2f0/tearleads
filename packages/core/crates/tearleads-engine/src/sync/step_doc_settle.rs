@@ -425,6 +425,15 @@ impl DocumentSyncStepMachine {
             &new_rev,
             deps.env.now_iso,
         )?;
+        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            let _ = crate::editing::refresh_container_projection_from_metadata(
+                deps.storage,
+                &self.local_id,
+                doc_peer_id,
+                deps.env.now_iso,
+            )
+            .map_err(|err| SyncError::Protocol(err.to_string()))?;
+        }
         let _ = set_document_sync_failure(
             deps.storage,
             &self.app_kind,

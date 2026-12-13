@@ -62,6 +62,9 @@ export class EngineWasmHostImpl {
         type: "INITIALIZED",
       });
       this.callJson("installBlobKey", {
+        ...(options.allowLocalSeeding === true
+          ? { allowLocalSeeding: true }
+          : {}),
         blobKeyBase64: encodeBase64(blobEnc.key),
         blobNamespace: blobEnc.namespace,
       });

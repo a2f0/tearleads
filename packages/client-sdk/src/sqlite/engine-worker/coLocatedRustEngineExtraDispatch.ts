@@ -9,6 +9,9 @@ import type {
   CoLocatedRustEngineExtraCommand,
   CoLocatedRustEngineExtraResultPayload,
 } from "./coLocatedRustEngineExtraProtocol";
+import { dispatchMutationEngineCommand } from "./coLocatedRustEngineMutationDispatch";
+import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
+import { isMutationEngineCommand } from "./coLocatedRustEngineMutationValidators";
 import { dispatchQueryOrSyncExtraCommand } from "./coLocatedRustEngineQueryDispatch";
 import type { CoLocatedRustEngineQueryCommand } from "./coLocatedRustEngineQueryProtocol";
 import { dispatchWorkflowEngineCommand } from "./coLocatedRustEngineWorkflowDispatch";
@@ -57,6 +60,7 @@ type OrgSliceExtraRequest = Exclude<
   CoLocatedRustEngineExtraCommand,
   | ContainerDocExtraRequest
   | SessionBackfillExtraRequest
+  | CoLocatedRustEngineMutationCommand
   | CoLocatedRustEngineQueryCommand
   | CoLocatedRustEngineWorkflowCommand
 >;
@@ -286,6 +290,9 @@ export function dispatchExtraEngineCommand(
   request: CoLocatedRustEngineExtraCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): ExtraDispatchResult {
+  if (isMutationEngineCommand(request)) {
+    return dispatchMutationEngineCommand(engine, request, syncRunner);
+  }
   switch (request.method) {
     case "getContainer":
     case "listChildContainers":

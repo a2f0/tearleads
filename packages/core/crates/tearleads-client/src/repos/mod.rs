@@ -16,6 +16,8 @@ mod checkpoint_decisions;
 /// Monotonic anti-rollback checkpoints (`access_manifest_checkpoints`,
 /// `document_purge_checkpoints`, and `principal_policy_checkpoints`).
 pub mod checkpoints;
+/// Container hierarchy invariants (cycle freedom, org scope, and depth limits).
+pub mod container_hierarchy;
 /// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
 pub mod container_reconcile;
 /// Containers, hydration tombstones, verified session roots, superseded
@@ -42,6 +44,8 @@ mod history_types;
 pub mod identity_pins;
 /// Security incidents repository with canonical `incident_v1_<sha256>` IDs.
 pub mod incidents;
+/// CAS settlement, error/hold updates, move abandonment, and blocked-create discard for `local_intents`.
+pub mod intent_ops;
 /// Local outbox intents and local sync notices repositories.
 pub mod intents;
 /// Immutable organization founders and terminal principal grant retirements.

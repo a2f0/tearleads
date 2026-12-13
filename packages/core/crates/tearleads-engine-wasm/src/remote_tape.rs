@@ -15,6 +15,7 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use zeroize::{Zeroize as _, Zeroizing};
 
+use crate::commands_container_delete_purge::ContainerDeletePurgeSpec;
 use crate::commands_remote_auth::AuthWorkflowSpec;
 use crate::commands_remote_containers::ContainerMutationSpec;
 use crate::commands_remote_org::OrgWorkflowSpec;
@@ -124,6 +125,7 @@ pub(crate) enum RemoteStepOutcome {
 /// Typed payload stored in a tape-driven remote workflow operation.
 pub(crate) enum RemoteTapeSpec {
     ContainerMutation(Box<ContainerMutationSpec>),
+    ContainerDeletePurge(Box<ContainerDeletePurgeSpec>),
     AuthWorkflow(Box<AuthWorkflowSpec>),
     OrgWorkflow(Box<OrgWorkflowSpec>),
     RootAdmin(Box<RootAdminSpec>),
@@ -133,6 +135,7 @@ impl RemoteTapeSpec {
     pub(crate) const fn workflow_kind(&self) -> &'static str {
         match self {
             Self::ContainerMutation(_) => "remoteContainerMutation",
+            Self::ContainerDeletePurge(_) => "containerDeletePurge",
             Self::AuthWorkflow(_) => "remoteAuthWorkflow",
             Self::OrgWorkflow(_) => "remoteOrgWorkflow",
             Self::RootAdmin(_) => "remoteRootAdmin",
@@ -142,6 +145,7 @@ impl RemoteTapeSpec {
     pub(crate) const fn operation_name(&self) -> &'static str {
         match self {
             Self::ContainerMutation(s) => s.operation_name(),
+            Self::ContainerDeletePurge(s) => s.operation_name(),
             Self::AuthWorkflow(s) => s.operation_name(),
             Self::OrgWorkflow(s) => s.operation_name(),
             Self::RootAdmin(s) => s.operation_name(),

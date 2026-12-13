@@ -213,7 +213,8 @@ export type EngineWasmRemoteWorkflowKind =
   | "remoteContainerMutation"
   | "remoteAuthWorkflow"
   | "remoteOrgWorkflow"
-  | "remoteRootAdmin";
+  | "remoteRootAdmin"
+  | "containerDeletePurge";
 
 export type EngineRemoteWorkflowClaimResult =
   | {

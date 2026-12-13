@@ -172,6 +172,7 @@ pub struct WasmEngineState {
     pub(crate) slice_revisions: [SliceRevision; SliceId::ALL.len()],
     pub(crate) slice_badge_counts: SliceBadgeCountCache,
     pub(crate) primary_doc_cache: ContainerPrimaryDocCache,
+    local_seeding_policy: Option<bool>,
 }
 
 impl WasmEngineState {
@@ -179,6 +180,35 @@ impl WasmEngineState {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns `true` only when the host explicitly opted into local seeding at
+    /// initialization (`installBlobKey` with `allowLocalSeeding: true`).
+    #[must_use]
+    pub const fn local_seeding_enabled(&self) -> bool {
+        matches!(self.local_seeding_policy, Some(true))
+    }
+
+    /// Latches the per-instance local-seeding capability once on initialization.
+    /// Attempting to escalate from `false` to `true` after initialization fails.
+    ///
+    /// # Errors
+    /// Returns `("local_seeding_disabled", message)` on escalation attempts.
+    pub fn latch_local_seeding_policy(
+        &mut self,
+        allow: bool,
+    ) -> Result<(), (&'static str, String)> {
+        match self.local_seeding_policy {
+            None => {
+                self.local_seeding_policy = Some(allow);
+                Ok(())
+            }
+            Some(false) if allow => Err((
+                "local_seeding_disabled",
+                "cannot enable local seeding after engine initialization".to_owned(),
+            )),
+            Some(_) => Ok(()),
+        }
     }
 
     /// Installs (or replaces) the 32-byte AES-256-GCM blob key and namespace.
@@ -196,6 +226,9 @@ impl WasmEngineState {
         self.backup_sessions.clear_metadata_only();
         self.slice_badge_counts.clear();
         self.primary_doc_cache.clear();
+        // Deliberately preserve `local_seeding_policy` across `clearSession` so
+        // an instance initialized with `allowLocalSeeding: false` cannot be
+        // escalated to `true` via `clearSession` + `installBlobKey`.
     }
 
     /// Returns the monotonic revision counter for `slice`.

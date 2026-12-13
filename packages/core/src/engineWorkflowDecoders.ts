@@ -112,7 +112,7 @@ export function decodeAbortBackupSession(
   };
 }
 
-function decodeProjectionContainerNode(
+export function decodeProjectionContainerNode(
   raw: unknown,
 ): EngineProjectionContainerNode {
   const ctx = "projectionContainerNode";
@@ -322,7 +322,8 @@ export function isRemoteWorkflowKind(
     kind === "remoteContainerMutation" ||
     kind === "remoteAuthWorkflow" ||
     kind === "remoteOrgWorkflow" ||
-    kind === "remoteRootAdmin"
+    kind === "remoteRootAdmin" ||
+    kind === "containerDeletePurge"
   );
 }
 

@@ -59,7 +59,9 @@ pub(crate) fn cmd_install_blob_key(
     state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
+    let allow_local_seeding = opt_bool(params, "allowLocalSeeding", false)?;
     let (key, namespace) = decode_blob_key_params(params)?;
+    state.latch_local_seeding_policy(allow_local_seeding)?;
     state.install_blob_encryption(key, namespace);
     Ok(json!({ "installed": true }))
 }
@@ -143,6 +145,24 @@ pub(crate) fn cmd_sync_request_crawl(
     Ok(runtime.status_json(&[]))
 }
 
+pub(crate) fn cmd_sync_refresh_root_lane<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let confirm_root_child_listing = opt_bool(params, "confirmRootChildListing", false)?;
+    let include_active_root_child_lane = opt_bool(params, "includeActiveRootChildLane", false)?;
+    let organization_id = opt_str(params, "organizationId")?;
+    let (runtime, blob_enc) = split_sync(state)?;
+    runtime.refresh_root_lane(
+        host,
+        blob_enc,
+        confirm_root_child_listing,
+        include_active_root_child_lane,
+        organization_id,
+    )
+}
+
 pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
@@ -163,12 +183,16 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
     } else {
         MAX_SYNC_HTTP_BODY_BYTES
     };
-    match decode_http_response(params, max_body_bytes) {
-        Ok(response) => Ok(runtime.deliver_http(host, blob_enc, request_id, Ok(response))),
+    let status = match decode_http_response(params, max_body_bytes) {
+        Ok(response) => runtime.deliver_http(host, blob_enc, request_id, Ok(response)),
         Err((_code, message)) => {
-            Ok(runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message))))
+            runtime.deliver_http(host, blob_enc, request_id, Err(PortError::Io(message)))
         }
+    };
+    if runtime.take_primary_doc_cache_dirty() {
+        state.primary_doc_cache.clear();
     }
+    Ok(status)
 }
 
 pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
