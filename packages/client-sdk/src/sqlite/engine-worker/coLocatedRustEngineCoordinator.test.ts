@@ -2,14 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  LocalBroadcastHub,
   realSqliteWasmBackend,
   TestLockManager,
   waitUntil,
 } from "./coLocatedEngine.testUtils";
-import type {
-  CoLocatedRustBroadcastChannel,
-  CoLocatedRustCrossTabMessage,
-} from "./coLocatedRustCrossTab";
 import {
   type CoLocatedRustDedicatedWorker,
   createCoLocatedRustEngineCoordinator,
@@ -32,85 +29,6 @@ const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
   "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
 );
-
-class TestRustBroadcastHub {
-  private readonly channelsByName = new Map<
-    string,
-    Set<TestRustChannelEndpoint>
-  >();
-
-  create(name: string): TestRustChannelEndpoint {
-    const endpoint = new TestRustChannelEndpoint(name, this);
-    const group = this.channelsByName.get(name) ?? new Set();
-    group.add(endpoint);
-    this.channelsByName.set(name, group);
-    return endpoint;
-  }
-
-  broadcast(
-    name: string,
-    sender: TestRustChannelEndpoint,
-    message: CoLocatedRustCrossTabMessage,
-  ): void {
-    for (const target of this.channelsByName.get(name) ?? []) {
-      if (target !== sender) {
-        target.deliver(message);
-      }
-    }
-  }
-
-  remove(name: string, endpoint: TestRustChannelEndpoint): void {
-    this.channelsByName.get(name)?.delete(endpoint);
-  }
-}
-
-class TestRustChannelEndpoint implements CoLocatedRustBroadcastChannel {
-  closed = false;
-  private readonly messageListeners = new Set<
-    (event: MessageEvent<unknown>) => void
-  >();
-
-  constructor(
-    private readonly name: string,
-    private readonly hub: TestRustBroadcastHub,
-  ) {}
-
-  addEventListener(
-    _type: "message",
-    listener: (e: MessageEvent<unknown>) => void,
-  ): void {
-    this.messageListeners.add(listener);
-  }
-  removeEventListener(
-    _type: "message",
-    listener: (e: MessageEvent<unknown>) => void,
-  ): void {
-    this.messageListeners.delete(listener);
-  }
-  postMessage(message: CoLocatedRustCrossTabMessage): void {
-    if (!this.closed) this.hub.broadcast(this.name, this, message);
-  }
-
-  deliver(message: CoLocatedRustCrossTabMessage): void {
-    if (this.closed) {
-      return;
-    }
-    queueMicrotask(() => {
-      if (!this.closed) {
-        const event = new MessageEvent("message", { data: message });
-        for (const fn of this.messageListeners) {
-          fn(event);
-        }
-      }
-    });
-  }
-
-  close(): void {
-    this.closed = true;
-    this.messageListeners.clear();
-    this.hub.remove(this.name, this);
-  }
-}
 
 class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
   terminated = false;
@@ -220,7 +138,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
     const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
     const wasmModule = await WebAssembly.compile(wasmBytes);
     const locks = new TestLockManager();
-    const hub = new TestRustBroadcastHub();
+    const hub = new LocalBroadcastHub();
     const sharedBlobs = createInMemoryEngineBlobStore();
 
     // Reuse one ChaCha20 SQLite handle across leader handover to simulate persistent OPFS storage.
@@ -369,7 +287,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       new Uint8Array(await readFile(ENGINE_WASM_PATH)),
     );
     const locks = new TestLockManager();
-    const hub = new TestRustBroadcastHub();
+    const hub = new LocalBroadcastHub();
     const blobs = createInMemoryEngineBlobStore();
     const openOptions: CoLocatedEngineOpenOptions = {
       cipher: "chacha20",

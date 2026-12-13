@@ -210,6 +210,80 @@ describe("NativeEngineManager (stub backend)", () => {
     expect(manager.hasOpenPersistentConnection()).toBe(true);
     manager.closeAll();
   });
+
+  test("deletes an unopened persistent database by params.dbName without disturbing another open database", async () => {
+    const engineDir = join(rootDir, "native-engine-unopened-delete");
+    const manager = new NativeEngineManager({
+      backend: {
+        openMemory: () => ({ callRawJson: () => "{}", close() {} }),
+        openPersistent: () => ({ callRawJson: () => "{}", close() {} }),
+      },
+      engineDir,
+    });
+    const key = randomBytes(32).toString("base64");
+    const blobKey = randomBytes(32).toString("base64");
+    expect(
+      await manager.handleRequest({
+        connectionId: "c-active",
+        method: "open",
+        params: {
+          blobKeyBase64: blobKey,
+          blobNamespace: "ns-active",
+          cipher: "chacha20",
+          dbName: "active-identity",
+          key,
+          persistence: "opfs-sahpool",
+        },
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      await manager.handleRequest({
+        connectionId: "c-inactive",
+        method: "open",
+        params: {
+          blobKeyBase64: blobKey,
+          blobNamespace: "ns-inactive",
+          cipher: "chacha20",
+          dbName: "inactive-identity",
+          key,
+          persistence: "opfs-sahpool",
+        },
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      await manager.handleRequest({
+        connectionId: "c-inactive",
+        method: "close",
+      }),
+    ).toEqual({ ok: true });
+
+    // Delete inactive-identity from a fresh connection ID using params.dbName.
+    expect(
+      await manager.handleRequest({
+        connectionId: "c-delete-unopened",
+        method: "delete",
+        params: { dbName: "inactive-identity" },
+      }),
+    ).toEqual({ ok: true });
+
+    // Active connection stays open and callable.
+    expect(
+      await manager.handleRequest({
+        connectionId: "c-active",
+        method: "call",
+        params: { requestJson: '{"method":"version","params":{}}' },
+      }),
+    ).toMatchObject({ ok: true });
+
+    // Invalid dbName is rejected cleanly.
+    const badDelete = await manager.handleRequest({
+      connectionId: "c-delete-bad",
+      method: "delete",
+      params: { dbName: "" },
+    });
+    expect(badDelete.ok).toBe(false);
+    manager.closeAll();
+  });
 });
 
 describe.if(hasNativeLibrary)(

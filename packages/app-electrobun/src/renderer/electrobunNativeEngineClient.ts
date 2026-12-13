@@ -4,7 +4,10 @@ import {
   deriveRemoteEngineBlobKey,
   type EngineClient,
 } from "@tearleads/client-sdk";
-import type { CreateEngineClientOptions } from "app/host/AppHostConfig";
+import type {
+  CreateEngineClientOptions,
+  DeleteEngineDatabaseOptions,
+} from "app/host/AppHostConfig";
 import { ELECTROBUN_NATIVE_ENGINE_PATH } from "../nativeBridgeProtocol";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
@@ -119,9 +122,48 @@ export async function createElectrobunNativeEngineClient(
     },
     {
       closeChannelOnClose: true,
+      deleteDatabase: () => postElectrobunEngineDelete(bridge, connectionId),
       runtimePeerSeed: options.runtimePeerSeed,
       syncNetwork: {},
     },
   );
   return createEngineClient(transport);
+}
+
+async function postElectrobunEngineDelete(
+  bridge: ElectrobunNativeBridgeClient,
+  connectionId: string,
+  dbName?: string,
+): Promise<void> {
+  const envelope = parseRpcEnvelope(
+    await bridge.postJson(
+      ELECTROBUN_NATIVE_ENGINE_PATH,
+      {
+        connectionId,
+        method: "delete",
+        ...(dbName !== undefined ? { params: { dbName } } : {}),
+      },
+      { keepalive: true },
+    ),
+  );
+  if (!envelope.ok) {
+    throw new Error(
+      envelope.message ??
+        "Failed to delete Electrobun native Rust engine database.",
+    );
+  }
+}
+
+/**
+ * Deletes an unopened persistent Electrobun native Rust engine database and
+ * its encrypted blob directory by `dbName`.
+ */
+export async function deleteElectrobunNativeEngineDatabase(
+  bridge: ElectrobunNativeBridgeClient,
+  options: DeleteEngineDatabaseOptions,
+): Promise<void> {
+  if (options.persistence === "memory") {
+    return;
+  }
+  await postElectrobunEngineDelete(bridge, crypto.randomUUID(), options.dbName);
 }

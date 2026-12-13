@@ -1,10 +1,25 @@
 import { expect, test } from "bun:test";
 import { base64ToBytes } from "@tearleads/encoding";
-import { createCapacitorNativeEngineClient } from "./capacitorNativeEngineClient";
+import {
+  createCapacitorNativeEngineClient,
+  deleteCapacitorNativeEngineDatabase,
+} from "./capacitorNativeEngineClient";
 import {
   resolveCapacitorNativeEngineCapabilities,
   type TearleadsEnginePlugin,
 } from "./tearleadsEnginePlugin";
+
+function assert32ByteBlobKeyBase64(paramsJson: string | undefined): void {
+  const openParams: unknown = JSON.parse(paramsJson ?? "{}");
+  const blobKeyBase64 =
+    typeof openParams === "object" && openParams !== null
+      ? Reflect.get(openParams, "blobKeyBase64")
+      : null;
+  expect(typeof blobKeyBase64).toBe("string");
+  if (typeof blobKeyBase64 === "string") {
+    expect(base64ToBytes(blobKeyBase64).byteLength).toBe(32);
+  }
+}
 
 test("createCapacitorNativeEngineClient opens persistent native engine, dispatches commands, and closes cleanly", async () => {
   const rpcCalls: Array<{
@@ -80,15 +95,7 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
 
   try {
     expect(rpcCalls[0]?.method).toBe("open");
-    const openParams: unknown = JSON.parse(rpcCalls[0]?.paramsJson ?? "{}");
-    const blobKeyBase64 =
-      typeof openParams === "object" && openParams !== null
-        ? Reflect.get(openParams, "blobKeyBase64")
-        : null;
-    expect(typeof blobKeyBase64).toBe("string");
-    if (typeof blobKeyBase64 === "string") {
-      expect(base64ToBytes(blobKeyBase64).byteLength).toBe(32);
-    }
+    assert32ByteBlobKeyBase64(rpcCalls[0]?.paramsJson);
 
     const versionRes = await client.dispatch({ method: "version" });
     expect(versionRes).toEqual({
@@ -197,4 +204,72 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine an
     nativeKeystore: false,
     nativeSqlite: true,
   });
+});
+
+test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitorNativeEngineDatabase handles unopened deletes safely", async () => {
+  const rpcCalls: Array<{
+    readonly connectionId: string;
+    readonly method: string;
+    readonly paramsJson?: string;
+  }> = [];
+  let failDelete = false;
+  const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
+    async engineRpc({ connectionId, method, paramsJson }) {
+      rpcCalls.push({
+        connectionId,
+        method,
+        ...(paramsJson !== undefined ? { paramsJson } : {}),
+      });
+      if (method === "delete" && failDelete) {
+        return {
+          responseJson: JSON.stringify({ message: "delete failed", ok: false }),
+        };
+      }
+      return { responseJson: JSON.stringify({ ok: true }) };
+    },
+  };
+
+  const client = await createCapacitorNativeEngineClient(plugin, {
+    dbName: "mobile-active",
+    key: "secret-key",
+    persistence: "opfs-sahpool",
+    scopeKey: "mobile-scope",
+  });
+  expect(client.deleteDatabase).toBeFunction();
+  await client.deleteDatabase?.();
+  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "close", "delete"]);
+  expect(rpcCalls[2]?.connectionId).toBe(rpcCalls[0]?.connectionId);
+
+  // Unopened persistent delete without key fails closed.
+  await expect(
+    deleteCapacitorNativeEngineDatabase(plugin, {
+      dbName: "mobile-unopened",
+      persistence: "opfs-sahpool",
+      scopeKey: "mobile-scope-2",
+    }),
+  ).rejects.toThrow(/requires the SQLite cipher key/);
+
+  // Unopened persistent delete opens short-lived handle with derived 32-byte blob key then deletes.
+  rpcCalls.length = 0;
+  await deleteCapacitorNativeEngineDatabase(plugin, {
+    dbName: "mobile-unopened",
+    key: "secret-key",
+    persistence: "opfs-sahpool",
+    scopeKey: "mobile-scope-2",
+  });
+  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "delete"]);
+  assert32ByteBlobKeyBase64(rpcCalls[0]?.paramsJson);
+
+  // If delete RPC fails, close is still dispatched to avoid leaking the temporary handle.
+  rpcCalls.length = 0;
+  failDelete = true;
+  await expect(
+    deleteCapacitorNativeEngineDatabase(plugin, {
+      dbName: "mobile-unopened",
+      key: "secret-key",
+      persistence: "opfs-sahpool",
+      scopeKey: "mobile-scope-2",
+    }),
+  ).rejects.toThrow("delete failed");
+  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "delete", "close"]);
 });

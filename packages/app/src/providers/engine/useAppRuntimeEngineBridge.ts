@@ -1,5 +1,9 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
+import type {
+  DatabasePersistenceMode,
+  SQLiteRuntime,
+  WipeOpfsStorageResult,
+} from "@tearleads/client-sdk/sqlite";
 import {
   type MutableRefObject,
   useCallback,
@@ -39,32 +43,44 @@ export interface AppRuntimeLifecycleContextValue {
 
 export interface UseAppRuntimeEngineBridgeInput {
   readonly bootstrapSystem?: AsyncRuntimeStep | undefined;
+  readonly clearNativeCache?: (() => Promise<void>) | undefined;
   readonly createLocalKeyring: LocalKeyringFactory | undefined;
+  readonly createSQLiteRuntime?: (() => SQLiteRuntime) | undefined;
   readonly engineHost: EngineHostContextValue | null;
   readonly isLocked: boolean;
   readonly localIdentityNamespace: string | null;
+  readonly log?: ((message: string) => void) | undefined;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly mode: AppEngineRuntimeMode;
+  readonly onStateChange?: ((state: AppRuntimeState) => void) | undefined;
   readonly persistence: DatabasePersistenceMode;
   readonly restoreSession?: AsyncRuntimeStep | undefined;
   readonly sessionRestoreSettled: boolean;
   readonly signingFingerprint: string | null;
   readonly systemBootstrapError: unknown;
   readonly systemBootstrapStatus: SystemBootstrapStatus;
+  readonly wipeOpfs?: (() => Promise<WipeOpfsStorageResult>) | undefined;
 }
 
 function useBridgeDynamicRefs(
   input: UseAppRuntimeEngineBridgeInput,
   keyResolver: AppRuntimeEngineKeyResolver,
 ): BridgeDynamicRefs {
+  const peerSeedOwnerRef = useRef<object>({});
   const bootstrapSystem = useRef(input.bootstrapSystem);
   bootstrapSystem.current = input.bootstrapSystem;
+  const clearNativeCache = useRef(input.clearNativeCache);
+  clearNativeCache.current = input.clearNativeCache;
+  const createSQLiteRuntime = useRef(input.createSQLiteRuntime);
+  createSQLiteRuntime.current = input.createSQLiteRuntime;
   const engineHost = useRef(input.engineHost);
   engineHost.current = input.engineHost;
   const keyResolverRef = useRef(keyResolver);
   keyResolverRef.current = keyResolver;
   const localIdentityNamespace = useRef(input.localIdentityNamespace);
   localIdentityNamespace.current = input.localIdentityNamespace;
+  const log = useRef(input.log);
+  log.current = input.log;
   const logError = useRef(input.logError);
   logError.current = input.logError;
   const persistence = useRef(input.persistence);
@@ -73,16 +89,23 @@ function useBridgeDynamicRefs(
   restoreSession.current = input.restoreSession;
   const signingFingerprint = useRef(input.signingFingerprint);
   signingFingerprint.current = input.signingFingerprint;
+  const wipeOpfs = useRef(input.wipeOpfs);
+  wipeOpfs.current = input.wipeOpfs;
   return useMemo(
     () => ({
       bootstrapSystem,
+      clearNativeCache,
+      createSQLiteRuntime,
       engineHost,
       keyResolver: keyResolverRef,
       localIdentityNamespace,
+      log,
       logError,
+      peerSeedOwner: peerSeedOwnerRef.current,
       persistence,
       restoreSession,
       signingFingerprint,
+      wipeOpfs,
     }),
     [],
   );
@@ -360,6 +383,8 @@ export function useAppRuntimeEngineBridge(
     initialAppRuntimeState(input.isLocked),
   );
   const stateRef = useRef<AppRuntimeState>(state);
+  const onStateChangeRef = useRef(input.onStateChange);
+  onStateChangeRef.current = input.onStateChange;
   const mountedRef = useRef(true);
   const activeFingerprintRef = useRef<string | null>(null);
   const previousModeRef = useRef<AppEngineRuntimeMode>(mode);
@@ -387,6 +412,7 @@ export function useAppRuntimeEngineBridge(
       const next = transitionAppRuntimeState(stateRef.current, event);
       stateRef.current = next.state;
       if (mountedRef.current && next.changed) {
+        onStateChangeRef.current?.(next.state);
         setState(next.state);
       }
       if (next.effect === "close_engine") {

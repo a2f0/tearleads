@@ -40,7 +40,10 @@ export interface CoLocatedSqliteDatabase {
 export interface CoLocatedDatabaseBackend {
   open(options: CoLocatedEngineOpenOptions): Promise<CoLocatedSqliteDatabase>;
   close(db: CoLocatedSqliteDatabase | null): Promise<void>;
-  delete(db: CoLocatedSqliteDatabase | null): Promise<void>;
+  delete(
+    db: CoLocatedSqliteDatabase | null,
+    options?: CoLocatedEngineOpenOptions,
+  ): Promise<void>;
 }
 
 /** Configuration required to open an encrypted database in the engine worker. */
@@ -50,6 +53,8 @@ export interface CoLocatedEngineOpenOptions {
   readonly key: string;
   readonly persistence?: DatabasePersistenceMode;
   readonly scopeKey: string;
+  /** Optional explicit 32-byte AES-256-GCM key for encrypted local blobs. */
+  readonly blobKey?: Uint8Array;
   /** Optional device-local CRDT peer seed forwarded to `tearleads-engine-wasm`. */
   readonly runtimePeerSeed?: string;
 }

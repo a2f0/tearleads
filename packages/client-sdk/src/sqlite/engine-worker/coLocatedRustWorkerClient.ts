@@ -1,4 +1,5 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
+import { stripBlobKeyFromOpenOptions } from "./coLocatedRustEngineDispatch";
 import {
   type CoLocatedRustEnginePushEvent,
   type CoLocatedRustEngineRequest,
@@ -101,18 +102,28 @@ function describeError(error: unknown): string {
  * inside the leader tab.
  */
 export class CoLocatedRustWorkerClient {
+  private readonly sanitizedOpenOptions: CoLocatedEngineOpenOptions;
+  private blobKeyCopy: Uint8Array | null;
   private state: WorkerClientState = { status: "idle" };
   private nextGeneration = 1;
   private nextRequestId = 1;
   private readonly pending = new Map<number, PendingWorkerRequest>();
 
   constructor(
-    private readonly openOptions: CoLocatedEngineOpenOptions,
+    openOptions: CoLocatedEngineOpenOptions,
     private readonly createWorker: () => CoLocatedRustDedicatedWorker,
     private readonly commandTimeoutMs: number,
     private readonly onFailure: (reason: string) => void,
     private readonly pushHandlers: CoLocatedRustWorkerPushHandlers,
-  ) {}
+  ) {
+    this.sanitizedOpenOptions = stripBlobKeyFromOpenOptions(openOptions);
+    this.blobKeyCopy = openOptions.blobKey ? openOptions.blobKey.slice() : null;
+  }
+
+  clearSecrets(): void {
+    this.blobKeyCopy?.fill(0);
+    this.blobKeyCopy = null;
+  }
 
   getStatus(): CoLocatedRustWorkerClientStatus {
     return this.state.status;
@@ -289,10 +300,13 @@ export class CoLocatedRustWorkerClient {
     try {
       const openId = this.nextRequestId;
       this.nextRequestId += 1;
+      const openPayloadOptions: CoLocatedEngineOpenOptions = this.blobKeyCopy
+        ? { ...this.sanitizedOpenOptions, blobKey: this.blobKeyCopy.slice() }
+        : this.sanitizedOpenOptions;
       await this.sendRequest(worker, {
         id: openId,
         method: "open",
-        options: this.openOptions,
+        options: openPayloadOptions,
       });
       if (!this.isOpeningGeneration(generation)) {
         return;
@@ -341,7 +355,18 @@ export class CoLocatedRustWorkerClient {
 
       this.pending.set(request.id, { reject, resolve, timeoutId });
       try {
-        worker.postMessage(request);
+        const blobKey =
+          request.method === "open" ? request.options.blobKey : undefined;
+        if (
+          blobKey !== undefined &&
+          blobKey.buffer instanceof ArrayBuffer &&
+          blobKey.byteOffset === 0 &&
+          blobKey.byteLength === blobKey.buffer.byteLength
+        ) {
+          worker.postMessage(request, [blobKey.buffer]);
+        } else {
+          worker.postMessage(request);
+        }
       } catch (error: unknown) {
         clearTimeout(timeoutId);
         this.pending.delete(request.id);

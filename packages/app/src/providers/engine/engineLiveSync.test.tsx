@@ -1,0 +1,293 @@
+import { afterEach, expect, test } from "bun:test";
+import type { EngineClient, EngineClientCommand } from "@tearleads/client-sdk";
+import {
+  generateKemSeedAndKeyPair,
+  generateSigningSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import {
+  type EngineLiveSyncTarget,
+  INITIAL_ENGINE_LIVE_SYNC_STATE,
+  transitionEngineLiveSyncState,
+} from "./engineLiveSyncMachine";
+import {
+  resolveCanonicalApiOrigin,
+  type UseEngineLiveSyncInput,
+  useEngineLiveSync,
+} from "./useEngineLiveSync";
+
+afterEach(cleanup);
+
+function makeTarget(
+  overrides: Partial<EngineLiveSyncTarget> = {},
+): EngineLiveSyncTarget {
+  return {
+    apiOrigin: "https://api.example.test",
+    appKind: "documents",
+    authToken: "tok-1",
+    credentialsFingerprint: "cred-1",
+    deviceId: "dev-1",
+    organizationId: "org-1",
+    userId: "user-1",
+    ...overrides,
+  };
+}
+
+test("transitionEngineLiveSyncState drives start, pending updates, session refresh, credentials, restart, and logout", () => {
+  const t1 = makeTarget();
+  const starting = transitionEngineLiveSyncState(
+    INITIAL_ENGINE_LIVE_SYNC_STATE,
+    { target: t1, type: "inputs-changed" },
+  );
+  expect(starting.state.status).toBe("starting");
+  expect(starting.effects).toEqual([
+    { generation: 1, target: t1, type: "start" },
+  ]);
+
+  // Token and credential change while starting is preserved until start-succeeded.
+  const t2 = makeTarget({
+    authToken: "tok-2",
+    credentialsFingerprint: "cred-2",
+  });
+  const queued = transitionEngineLiveSyncState(starting.state, {
+    target: t2,
+    type: "inputs-changed",
+  });
+  expect(queued.effects).toEqual([]);
+
+  const active = transitionEngineLiveSyncState(queued.state, {
+    generation: 1,
+    type: "start-succeeded",
+  });
+  expect(active.state.status).toBe("active");
+  expect(active.effects).toEqual([
+    { generation: 1, target: t2, type: "set-session" },
+    { generation: 1, target: t2, type: "install-credentials" },
+  ]);
+
+  // Same config + token refresh only emits set-session.
+  const t3 = makeTarget({
+    authToken: "tok-3",
+    credentialsFingerprint: "cred-2",
+  });
+  const refreshed = transitionEngineLiveSyncState(active.state, {
+    target: t3,
+    type: "inputs-changed",
+  });
+  expect(refreshed.effects).toEqual([
+    { generation: 1, target: t3, type: "set-session" },
+  ]);
+
+  // Device ID change restarts sync from scratch with bumped generation.
+  const t4 = makeTarget({
+    authToken: "tok-3",
+    credentialsFingerprint: "cred-3",
+    deviceId: "enrolled-device-9",
+  });
+  const restarted = transitionEngineLiveSyncState(refreshed.state, {
+    target: t4,
+    type: "inputs-changed",
+  });
+  expect(restarted.state.status).toBe("starting");
+  expect(restarted.state.generation).toBe(2);
+  expect(restarted.effects).toEqual([
+    { generation: 2, target: t4, type: "start" },
+  ]);
+
+  // Logout transitions back to stopped and emits logout effect.
+  const loggedOut = transitionEngineLiveSyncState(restarted.state, {
+    target: null,
+    type: "inputs-changed",
+  });
+  expect(loggedOut.state.status).toBe("stopped");
+  expect(loggedOut.effects).toEqual([{ generation: 3, type: "logout" }]);
+});
+
+test("resolveCanonicalApiOrigin normalizes absolute and origin-relative API URLs", () => {
+  expect(resolveCanonicalApiOrigin("https://api.tearleads.com/v1/extra")).toBe(
+    "https://api.tearleads.com",
+  );
+  expect(resolveCanonicalApiOrigin("http://localhost:3001/api")).toBe(
+    "http://localhost:3001",
+  );
+  expect(resolveCanonicalApiOrigin("   ")).toBeNull();
+  expect(resolveCanonicalApiOrigin("ftp://invalid.example")).toBeNull();
+});
+
+test("useEngineLiveSync dispatches syncStart, syncInstallCredentials (preserving live keys), syncSetSession, onSyncError, and syncLogout", async () => {
+  const dispatched: EngineClientCommand[] = [];
+  let emitSyncError: ((message: string) => void) | undefined;
+  const loggedErrors: string[] = [];
+
+  const client: EngineClient = {
+    async close() {},
+    async dispatch(command) {
+      dispatched.push(command);
+      return {
+        kind: "syncStatus",
+        status: {
+          authenticated: true,
+          credentialsInstalled: command.method === "syncInstallCredentials",
+          effects: [],
+          lastWorkflowResult: null,
+          lifecycle: command.method === "syncLogout" ? "logged_out" : "active",
+          pendingAttachmentSyncs: [],
+          pendingDocumentSyncs: [],
+          pendingHttpRequestId: null,
+          primaryAttention: null,
+          realtimeState: "disconnected",
+          treeReady: false,
+        },
+      };
+    },
+    async getRevisions() {
+      return [];
+    },
+    getSnapshot() {
+      throw new Error("not used");
+    },
+    onSyncError(listener) {
+      emitSyncError = listener;
+      return () => {
+        emitSyncError = undefined;
+      };
+    },
+    onSyncStatus: () => () => undefined,
+    async refreshSlice() {
+      throw new Error("not used");
+    },
+    subscribe: () => () => undefined,
+  };
+
+  const signingKeyPair = generateSigningSeedAndKeyPair();
+  const kemKeyPair = generateKemSeedAndKeyPair();
+  const expectedKemFp = await toFingerprint(kemKeyPair.publicKey);
+  const signingSecretBefore = signingKeyPair.signingPrivateKey.slice();
+  const kemSecretBefore = kemKeyPair.secretKey.slice();
+
+  function Harness({ input }: { readonly input: UseEngineLiveSyncInput }) {
+    useEngineLiveSync(input);
+    return null;
+  }
+
+  const baseInput: UseEngineLiveSyncInput = {
+    apiBaseUrl: "https://api.tearleads.com/v1",
+    authToken: "token-a",
+    crypto: {
+      artifactSigner: null,
+      encapsulationKeyPair: kemKeyPair,
+      signingFingerprint: "fp-user-1",
+      signingKeyPair,
+      userEncryptionSecretKeys: [kemKeyPair.secretKey],
+    },
+    enabled: true,
+    engineClient: client,
+    isAuthenticated: true,
+    logError: (msg) =>
+      loggedErrors.push(msg instanceof Error ? msg.message : msg),
+    online: true,
+    organizationId: "org-1",
+    signingFingerprint: "fp-user-1",
+    syncEnabled: true,
+    userId: "user-1",
+  };
+
+  const view = render(<Harness input={baseInput} />);
+
+  await waitFor(() => {
+    expect(dispatched.map((c) => c.method)).toEqual([
+      "syncStart",
+      "syncInstallCredentials",
+    ]);
+  });
+
+  const startCmd = dispatched[0];
+  expect(startCmd?.method).toBe("syncStart");
+  if (startCmd?.method === "syncStart") {
+    expect(startCmd.config.apiOrigin).toBe("https://api.tearleads.com");
+    expect(startCmd.config.userId).toBe("user-1");
+    expect(startCmd.session.token).toBe("token-a");
+  }
+
+  const credsCmd = dispatched[1];
+  expect(credsCmd?.method).toBe("syncInstallCredentials");
+  if (credsCmd?.method === "syncInstallCredentials") {
+    expect(credsCmd.credentials.author.organizationId).toBe("org-1");
+    expect(credsCmd.credentials.author.signerPublicKeyBase64).toBe(
+      bytesToBase64(
+        signingSecretBefore.length > 0
+          ? signingKeyPair.signingPublicKey
+          : new Uint8Array(),
+      ),
+    );
+    expect(
+      credsCmd.credentials.callerKeys?.userSecretKeysByFingerprint?.[
+        expectedKemFp
+      ],
+    ).toBe(bytesToBase64(kemSecretBefore));
+  }
+  // Caller's live Tearleads key buffers must never be mutated/zeroized.
+  expect(signingKeyPair.signingPrivateKey).toEqual(signingSecretBefore);
+  expect(kemKeyPair.secretKey).toEqual(kemSecretBefore);
+
+  // Push sync errors route to logError.
+  act(() => {
+    emitSyncError?.("ws backoff exceeded");
+  });
+  expect(loggedErrors).toContain("Rust engine sync error: ws backoff exceeded");
+
+  // Token refresh sends syncSetSession without restarting.
+  view.rerender(<Harness input={{ ...baseInput, authToken: "token-b" }} />);
+  await waitFor(() => {
+    expect(dispatched.map((c) => c.method)).toEqual([
+      "syncStart",
+      "syncInstallCredentials",
+      "syncSetSession",
+    ]);
+  });
+
+  // Device signer enrollment changes deviceId -> restarts syncStart + syncInstallCredentials.
+  const baseCrypto = baseInput.crypto;
+  if (!baseCrypto) return;
+  const deviceKeyPair = generateSigningSeedAndKeyPair();
+  view.rerender(
+    <Harness
+      input={{
+        ...baseInput,
+        authToken: "token-b",
+        crypto: {
+          ...baseCrypto,
+          artifactSigner: {
+            deviceName: "laptop-1",
+            fingerprint: "fp-device-1",
+            privateKey: deviceKeyPair.signingPrivateKey,
+            publicKey: deviceKeyPair.signingPublicKey,
+          },
+        },
+      }}
+    />,
+  );
+  await waitFor(() => {
+    expect(dispatched.map((c) => c.method)).toEqual([
+      "syncStart",
+      "syncInstallCredentials",
+      "syncSetSession",
+      "syncStart",
+      "syncInstallCredentials",
+    ]);
+  });
+  const secondStart = dispatched[3];
+  if (secondStart?.method === "syncStart") {
+    expect(secondStart.config.deviceId).toBe("laptop-1");
+  }
+
+  // Disabling sync stops live sync via syncLogout.
+  view.rerender(<Harness input={{ ...baseInput, syncEnabled: false }} />);
+  await waitFor(() => {
+    expect(dispatched.at(-1)?.method).toBe("syncLogout");
+  });
+
+  view.unmount();
+});

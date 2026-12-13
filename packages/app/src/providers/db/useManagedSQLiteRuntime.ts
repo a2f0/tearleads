@@ -52,6 +52,8 @@ export interface DatabaseContextValue {
   purgeWorker: (current?: () => boolean) => Promise<void>;
   /** Wipe only this fingerprint's database, including when it is not open. */
   purgeIdentityDatabase: (signingFingerprint: string) => Promise<void>;
+  /** True when `DatabaseProvider` is bridged onto the Rust `EngineProvider`. */
+  readonly rustEngineBacked?: boolean;
   /** True while boot is retrying behind another tab's restore or transaction. */
   waitingForAnotherTab?: boolean;
 }

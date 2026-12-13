@@ -1,14 +1,22 @@
+import type { DatabasePersistenceMode } from "@tearleads/sqlite-worker/types";
+import { DEFAULT_RUST_COMMAND_TIMEOUT_MS } from "./coLocatedRustCoordinatorTypes";
 import {
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustEngineCoordinator,
   type CreateCoLocatedRustEngineCoordinatorOptions,
   createCoLocatedRustEngineCoordinator,
 } from "./coLocatedRustEngineCoordinator";
+import type { CoLocatedRustEngineResponse } from "./coLocatedRustEngineProtocol";
+import type { EngineWorkerLeaderState } from "./engineWorkerLeaderMachine";
 
 export const DEFAULT_RUST_ENGINE_WORKER_URL = "/engine-worker.js";
+const UNOPENED_DELETE_PLACEHOLDER_KEY = "0".repeat(64);
+const ELECTING_WAIT_NOTICE_DELAY_MS = 250;
 
 export interface CreateBrowserRustEngineCoordinatorOptions
   extends Omit<CreateCoLocatedRustEngineCoordinatorOptions, "createWorker"> {
+  /** Optional callback reporting when election/failover waits behind another tab. */
+  readonly onWaitingForAnotherTab?: ((waiting: boolean) => void) | undefined;
   /** URL of the bundled co-located Rust engine worker (default `"/engine-worker.js"`). */
   readonly workerUrl?: string | URL;
   /** Optional custom `Worker` constructor for tests or specialized browser shells. */
@@ -16,6 +24,92 @@ export interface CreateBrowserRustEngineCoordinatorOptions
     scriptURL: string | URL,
     options?: WorkerOptions,
   ) => CoLocatedRustDedicatedWorker;
+}
+
+export interface DeleteBrowserRustEngineDatabaseOptions {
+  readonly commandTimeoutMs?: number | undefined;
+  readonly dbName: string;
+  readonly key?: string | undefined;
+  readonly persistence: DatabasePersistenceMode;
+  readonly scopeKey: string;
+  readonly workerConstructor?:
+    | (new (
+        scriptURL: string | URL,
+        options?: WorkerOptions,
+      ) => CoLocatedRustDedicatedWorker)
+    | undefined;
+  readonly workerUrl?: string | URL | undefined;
+}
+
+function resolveWorkerConstructor(
+  workerConstructor?: new (
+    scriptURL: string | URL,
+    options?: WorkerOptions,
+  ) => CoLocatedRustDedicatedWorker,
+): new (
+  scriptURL: string | URL,
+  options?: WorkerOptions,
+) => CoLocatedRustDedicatedWorker {
+  const ResolvedWorker =
+    workerConstructor ?? (typeof Worker === "function" ? Worker : undefined);
+  if (!ResolvedWorker) {
+    throw new Error(
+      "Dedicated Worker API is unavailable; pass workerConstructor in options.",
+    );
+  }
+  return ResolvedWorker;
+}
+
+function isDeleteWorkerResponse(
+  data: unknown,
+): data is CoLocatedRustEngineResponse {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    Reflect.get(data, "id") === 1 &&
+    typeof Reflect.get(data, "ok") === "boolean"
+  );
+}
+
+function composeWaitingForAnotherTabStateHandler(
+  onStateChange: ((state: EngineWorkerLeaderState) => void) | undefined,
+  onWaitingForAnotherTab: ((waiting: boolean) => void) | undefined,
+): ((state: EngineWorkerLeaderState) => void) | undefined {
+  if (!onWaitingForAnotherTab) {
+    return onStateChange;
+  }
+  let reportedWaiting = false;
+  let electingTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearTimer = () => {
+    if (electingTimer !== null) {
+      clearTimeout(electingTimer);
+      electingTimer = null;
+    }
+  };
+  const setWaiting = (next: boolean) => {
+    if (reportedWaiting === next) return;
+    reportedWaiting = next;
+    onWaitingForAnotherTab(next);
+  };
+  return (state) => {
+    onStateChange?.(state);
+    if (state.status === "follower" && state.leaderId === null) {
+      clearTimer();
+      setWaiting(true);
+      return;
+    }
+    if (state.status === "electing") {
+      if (electingTimer === null && !reportedWaiting) {
+        electingTimer = setTimeout(() => {
+          electingTimer = null;
+          setWaiting(true);
+        }, ELECTING_WAIT_NOTICE_DELAY_MS);
+      }
+      return;
+    }
+    clearTimer();
+    setWaiting(false);
+  };
 }
 
 /**
@@ -28,17 +122,101 @@ export interface CreateBrowserRustEngineCoordinatorOptions
 export function createBrowserRustEngineCoordinator(
   options: CreateBrowserRustEngineCoordinatorOptions,
 ): CoLocatedRustEngineCoordinator {
-  const { workerUrl = DEFAULT_RUST_ENGINE_WORKER_URL, workerConstructor } =
-    options;
-  const ResolvedWorker =
-    workerConstructor ?? (typeof Worker === "function" ? Worker : undefined);
-  if (!ResolvedWorker) {
-    throw new Error(
-      "Dedicated Worker API is unavailable; pass workerConstructor in options.",
-    );
-  }
+  const {
+    onStateChange,
+    onWaitingForAnotherTab,
+    workerUrl = DEFAULT_RUST_ENGINE_WORKER_URL,
+    workerConstructor,
+    ...rest
+  } = options;
+  const ResolvedWorker = resolveWorkerConstructor(workerConstructor);
+  const composedOnStateChange = composeWaitingForAnotherTabStateHandler(
+    onStateChange,
+    onWaitingForAnotherTab,
+  );
   return createCoLocatedRustEngineCoordinator({
-    ...options,
+    ...rest,
+    ...(composedOnStateChange !== undefined
+      ? { onStateChange: composedOnStateChange }
+      : {}),
     createWorker: () => new ResolvedWorker(workerUrl, { type: "module" }),
   });
+}
+
+/**
+ * Deletes an unopened (non-active) browser Rust engine database and its OPFS
+ * dual-pack blob directory by spawning a short-lived `/engine-worker.js`
+ * Dedicated Worker and issuing `{ method: "delete", options }`.
+ */
+export async function deleteBrowserRustEngineDatabase(
+  options: DeleteBrowserRustEngineDatabaseOptions,
+): Promise<void> {
+  if (options.persistence === "memory") {
+    return;
+  }
+  const ResolvedWorker = resolveWorkerConstructor(options.workerConstructor);
+  const workerUrl = options.workerUrl ?? DEFAULT_RUST_ENGINE_WORKER_URL;
+  const timeoutMs = options.commandTimeoutMs ?? DEFAULT_RUST_COMMAND_TIMEOUT_MS;
+  const worker = new ResolvedWorker(workerUrl, { type: "module" });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timeoutId);
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+      };
+      const timeoutId = setTimeout(() => {
+        cleanup();
+        reject(
+          new Error(
+            `Deleting unopened Rust engine database "${options.dbName}" timed out after ${timeoutMs}ms.`,
+          ),
+        );
+      }, timeoutMs);
+      const onMessage = (event: MessageEvent<unknown>) => {
+        if (!isDeleteWorkerResponse(event.data)) {
+          return;
+        }
+        cleanup();
+        if (event.data.ok) {
+          resolve();
+        } else {
+          reject(new Error(event.data.error));
+        }
+      };
+      const onError = (event: Event) => {
+        cleanup();
+        const message =
+          typeof Reflect.get(event, "message") === "string"
+            ? String(Reflect.get(event, "message"))
+            : "Co-located Rust engine worker failed during unopened delete.";
+        reject(new Error(message));
+      };
+      worker.addEventListener("message", onMessage);
+      worker.addEventListener("error", onError);
+      try {
+        worker.postMessage({
+          id: 1,
+          method: "delete",
+          options: {
+            cipher: "chacha20",
+            dbName: options.dbName,
+            key:
+              options.key && options.key.length > 0
+                ? options.key
+                : UNOPENED_DELETE_PLACEHOLDER_KEY,
+            persistence: options.persistence,
+            scopeKey: options.scopeKey,
+          },
+        });
+      } catch (postError) {
+        cleanup();
+        reject(
+          postError instanceof Error ? postError : new Error(String(postError)),
+        );
+      }
+    });
+  } finally {
+    worker.terminate();
+  }
 }

@@ -142,6 +142,19 @@ function parseCallParams(value: unknown): { readonly requestJson: string } {
   return { requestJson };
 }
 
+function parseDeleteDbName(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Engine delete params must be an object.");
+  }
+  const dbName = Reflect.get(value, "dbName");
+  if (dbName === undefined) return undefined;
+  if (typeof dbName !== "string" || dbName.trim().length === 0) {
+    throw new Error("Engine delete dbName must be a non-empty string.");
+  }
+  return dbName;
+}
+
 async function unlinkIfPresent(filePath: string): Promise<void> {
   try {
     await unlink(filePath);
@@ -269,7 +282,7 @@ export class NativeEngineManager {
           this.closeConnection(request.connectionId);
           return { ok: true };
         case "delete":
-          return await this.handleDelete(request.connectionId);
+          return await this.handleDelete(request.connectionId, request.params);
         case "wipeStorage":
           return await this.handleWipeStorage();
         default:
@@ -415,13 +428,24 @@ export class NativeEngineManager {
 
   private async handleDelete(
     connectionId: string,
+    rawParams?: unknown,
   ): Promise<NativeEngineRpcResponse> {
-    const closed = this.closeConnection(connectionId);
-    const target =
-      closed?.target ??
-      this.lastPersistentTargetByConnection.get(connectionId) ??
-      null;
-    this.lastPersistentTargetByConnection.delete(connectionId);
+    const explicitDbName = parseDeleteDbName(rawParams);
+    let target: PersistentEngineTarget | null;
+    if (explicitDbName !== undefined) {
+      const dbHash = sha256Hex(explicitDbName);
+      target = {
+        blobDir: join(this.engineDir, `${dbHash}.blobs`),
+        dbFile: join(this.engineDir, `${dbHash}.sqlite3`),
+      };
+    } else {
+      const closed = this.closeConnection(connectionId);
+      target =
+        closed?.target ??
+        this.lastPersistentTargetByConnection.get(connectionId) ??
+        null;
+      this.lastPersistentTargetByConnection.delete(connectionId);
+    }
     if (target) {
       this.closeConnectionsForFile(target.dbFile);
       for (const [id, remembered] of [

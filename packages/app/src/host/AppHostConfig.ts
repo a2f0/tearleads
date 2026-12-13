@@ -56,6 +56,7 @@ export interface CreateEngineClientOptions {
    * enforce identical key format validation.
    */
   readonly key: string;
+  readonly onWaitingForAnotherTab?: ((waiting: boolean) => void) | undefined;
   readonly persistence: "memory" | "opfs-sahpool";
   readonly runtimePeerSeed?: string | undefined;
   readonly scopeKey: string;
@@ -64,6 +65,18 @@ export interface CreateEngineClientOptions {
 export type CreateEngineClientFn = (
   options: CreateEngineClientOptions,
 ) => Promise<EngineClient>;
+/** @public */
+export interface DeleteEngineDatabaseOptions {
+  readonly dbName: string;
+  /** Optional database encryption key (used by native hosts that reopen to delete). */
+  readonly key?: string | undefined;
+  readonly persistence: "memory" | "opfs-sahpool";
+  readonly scopeKey: string;
+}
+/** @public */
+export type DeleteEngineDatabaseFn = (
+  options: DeleteEngineDatabaseOptions,
+) => Promise<void>;
 /** @public */
 export type CreateLocalKeyringFn = () => LocalKeyring;
 /** @public */
@@ -171,6 +184,11 @@ export interface AppHostConfigOptions {
    * `libtearleads_native` C-ABI host (`app-electrobun`, `app-capacitor`).
    */
   readonly createEngineClient?: CreateEngineClientFn | undefined;
+  /**
+   * Deletes an unopened (non-active) Rust engine database and its encrypted
+   * local blobs when purging another local identity.
+   */
+  readonly deleteEngineDatabase?: DeleteEngineDatabaseFn | undefined;
   readonly createLocalKeyring?: CreateLocalKeyringFn | undefined;
   /**
    * Optional manifest persistence backend for the local keyring. When omitted,

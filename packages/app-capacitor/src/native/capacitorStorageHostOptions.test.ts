@@ -111,7 +111,8 @@ describe("resolveCapacitorStorageHostOptions", () => {
     expect(options.releaseDatabaseOnPageHide).toBe(true);
     expect(options.storagePersistence).toBe(PERSISTENT_STORAGE_POLICY);
     expect(options.createBackingBlobStore).toBeUndefined();
-    expect(options.createEngineClient).toBeUndefined();
+    expect(options.createEngineClient).toBeFunction();
+    expect(options.deleteEngineDatabase).toBeFunction();
     expect(options.createSQLiteRuntime).toBe(createCapacitorSQLiteRuntime);
     expect(options.createWrappingKeyKeystore).toBeUndefined();
     expect(options.localKeyringKeyMaterialStorage).toBe("raw-bytes");
@@ -131,7 +132,8 @@ describe("resolveCapacitorStorageHostOptions", () => {
     expect(options.reuseDatabaseWorker).toBe(true);
     expect(options.releaseDatabaseOnPageHide).toBe(true);
     expect(options.createBackingBlobStore).toBeUndefined();
-    expect(options.createEngineClient).toBeUndefined();
+    expect(options.createEngineClient).toBeFunction();
+    expect(options.deleteEngineDatabase).toBeFunction();
     expect(options.createSQLiteRuntime).toBe(createCapacitorSQLiteRuntime);
     expect(options.createWrappingKeyKeystore).toBeUndefined();
     expect(options.localKeyringKeyMaterialStorage).toBeUndefined();

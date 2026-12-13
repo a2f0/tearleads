@@ -348,6 +348,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
   const {
     status: databaseStatus,
+    rustEngineBacked,
     purgeIdentityDatabase,
     clearWorker: clearDatabaseForIdentitySwitch,
     ensureIdentityReady: ensureIdentityDatabaseReady,
@@ -403,7 +404,8 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     onIdentitiesChanged: setIdentities,
     persistSessionBeforeIdentityTransition,
     setTransitionInFlight: setIdentityTransitionInFlight,
-    skipLegacyDatabaseBootstrap: databaseStatus === "disabled",
+    skipLegacyDatabaseBootstrap:
+      databaseStatus === "disabled" || Boolean(rustEngineBacked),
     tearleads,
     transitionInFlightRef,
   });

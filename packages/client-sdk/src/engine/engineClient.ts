@@ -256,7 +256,25 @@ class EngineClientImpl implements EngineClient {
     return promise;
   }
 
-  private async performClose(): Promise<void> {
+  terminateNow(): void {
+    if (this.lifecycle.status === "closed") return;
+    this.clearSubscriptionsAndCaches();
+    if (this.transport.terminateNow) {
+      this.transport.terminateNow();
+    } else {
+      void Promise.resolve(this.transport.close?.()).catch(() => undefined);
+    }
+    const settled = Promise.resolve();
+    this.lifecycle = transitionEngineClientLifecycle(
+      transitionEngineClientLifecycle(this.lifecycle, {
+        promise: settled,
+        type: "BEGIN_CLOSE",
+      }),
+      { type: "CLOSE_SETTLED" },
+    );
+  }
+
+  private clearSubscriptionsAndCaches(): void {
     this.unsubscribeTransportPush?.();
     for (const slice of ENGINE_SLICE_IDS) {
       this.bySlice[slice].clear();
@@ -264,6 +282,10 @@ class EngineClientImpl implements EngineClient {
     this.accessOrder.clear();
     this.syncStatusListeners.clear();
     this.syncErrorListeners.clear();
+  }
+
+  private async performClose(): Promise<void> {
+    this.clearSubscriptionsAndCaches();
     try {
       await this.transport.close?.();
     } finally {

@@ -1,5 +1,8 @@
+import { createBrowserRustEngineCoordinator } from "../sqlite/engine-worker/browserRustEngineCoordinator";
 import type { CoLocatedRustEngineCoordinator } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
-import type { EngineTransport } from "./engineClientTypes";
+import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protocol";
+import { createEngineClient } from "./engineClient";
+import type { EngineClient, EngineTransport } from "./engineClientTypes";
 
 export interface CreateWorkerEngineTransportOptions {
   /**
@@ -32,5 +35,54 @@ export function createWorkerEngineTransport(
     subscribePushEvents(handlers) {
       return coordinator.subscribePushEvents(handlers);
     },
+    terminateNow() {
+      if (closeCoordinatorOnClose) {
+        coordinator.terminateNow?.();
+      }
+    },
   };
+}
+
+/**
+ * Opens a reactive browser {@link EngineClient} backed by the co-located
+ * `/engine-worker.js` Dedicated Worker coordinator with ownership of its
+ * coordinator teardown (`closeCoordinatorOnClose: true`).
+ */
+export function createBrowserRustEngineClient(options: {
+  readonly blobKey?: Uint8Array | undefined;
+  readonly cipher?: CoLocatedEngineOpenOptions["cipher"] | undefined;
+  readonly dbName: string;
+  readonly key: string;
+  readonly onWaitingForAnotherTab?: ((waiting: boolean) => void) | undefined;
+  readonly persistence?: CoLocatedEngineOpenOptions["persistence"] | undefined;
+  readonly runtimePeerSeed?: string | undefined;
+  readonly scopeKey: string;
+  readonly workerUrl?: string | URL | undefined;
+}): EngineClient {
+  const coordinator = createBrowserRustEngineCoordinator({
+    ...(options.onWaitingForAnotherTab !== undefined
+      ? { onWaitingForAnotherTab: options.onWaitingForAnotherTab }
+      : {}),
+    openOptions: {
+      ...(options.blobKey !== undefined ? { blobKey: options.blobKey } : {}),
+      cipher: options.cipher ?? "chacha20",
+      dbName: options.dbName,
+      key: options.key,
+      ...(options.persistence !== undefined
+        ? { persistence: options.persistence }
+        : {}),
+      ...(options.runtimePeerSeed !== undefined
+        ? { runtimePeerSeed: options.runtimePeerSeed }
+        : {}),
+      scopeKey: options.scopeKey,
+    },
+    ...(options.workerUrl !== undefined
+      ? { workerUrl: options.workerUrl }
+      : {}),
+  });
+  return createEngineClient(
+    createWorkerEngineTransport(coordinator, {
+      closeCoordinatorOnClose: true,
+    }),
+  );
 }

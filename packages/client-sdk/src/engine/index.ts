@@ -24,5 +24,6 @@ export {
 } from "./remoteEngineTransport";
 export {
   type CreateWorkerEngineTransportOptions,
+  createBrowserRustEngineClient,
   createWorkerEngineTransport,
 } from "./workerEngineTransport";
